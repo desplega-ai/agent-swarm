@@ -1,0 +1,101 @@
+---
+title: 'Reviewing the impact of a partner API change with AI agents'
+description: "Agent Swarm gathers a partner change notice, integration docs, code, tickets and playbooks into a source-linked impact list that engineering and operations owners review."
+agent:
+  offer: false
+  when: "Someone wants engineering and operations to assess which business workflows a partner API change could affect before its deadline"
+---
+
+Agent Swarm can assemble the evidence one planned partner API change needs, collecting the notice, the integration documentation, the code that reads the field, related tickets and internal playbooks into one source-linked list of potentially affected workflows and unknowns, then handing it to named engineering and operations owners. Those owners validate the actual dependencies, prioritize the work, approve the changes and own every partner and customer message. What it takes off the team is the assembly: one field change can touch code, a documented integration contract and a manual operational step, each held by a different person.
+
+The scope is one planned partner change, reviewed before its deadline. It is not whether a new partner is ready to launch ([that guide](/docs/playbooks/use-cases/partner-onboarding-readiness)), not customer impact after an incident has already reached production, not a review of external operating rules or regulation, and not matching purchase orders against confirmations. Each is a separate decision with its own owners and evidence.
+
+## When another tool fits better
+
+**A small change an engineer handles directly.** One field, one caller, one repository the engineer already knows: reading the notice and following the reference is a short job. A workflow adds a queue, a stored brief and a gate to a job that needs none.
+
+**An existing change-management system that already tracks the change and its owners.** If a system records the partner change, the services it touches and a named approver per service, it is the cheaper answer. A workflow that rebuilds that view duplicates the tool the team already runs.
+
+Agent Swarm fits a different shape: the evidence is spread across a partner notice, integration documentation, code, tickets and operations playbooks, each owned by a different team, and nobody holds the whole picture before the deadline. [Choosing an AI operating model](/docs/playbooks/use-cases/choosing-an-ai-operating-model) sets out where that work belongs.
+
+## An illustrative workflow
+
+This is a fictional scenario and a custom setup. It is not a built-in API monitoring feature, not a shipped integration and not a customer result. Collection skills for the booking channel, the ticket system and the playbooks are custom work your team builds and tests.
+
+<Mermaid title="Illustrative partner API impact review: a notice arrives, owners name sources and rules, configured collection reads notice, docs, code, tickets and playbooks, checks emit JSON, an agent drafts a source-linked list, a human gate approves or holds." chart={`flowchart LR
+  A["Partner change<br/>notice arrives"] --> B["Owners name<br/>sources and rules"] --> C["Configured collection<br/>(notice, docs, code,<br/>tickets, playbooks)"]
+  C --> D["Deterministic checks<br/>swarm-script to JSON"] --> E["Agent drafts<br/>source-linked impact list"]
+  E --> F{{"human-in-the-loop<br/>engineering + operations"}}
+  F -- "approve changes" --> R["Owners run the change<br/>in their own process"]
+  F -- "hold" --> S["Held, one named owner<br/>per evidence gap"]
+`} />
+
+**1. A booking channel notifies the team that a field changes.** The notice says the reservation status value `confirmed` becomes `accepted` from 30 April 2027, and that the old value stops being sent. One engineer and one operations lead open the review.
+
+**2. The two owners name the sources and the rules.** Which integration documentation version is current, which repositories call the booking channel, which ticket queue holds related work, and which playbooks describe what a person does with a confirmed reservation. They also define what counts as evidence: a file and line, a document section with its revision, a ticket key, a playbook step.
+
+**3. Configured collection reads each source.** Scripts reach the ticket system and the partner's documentation through [script connections](/docs/guides/script-connections), and credentials come from the [scripts credential broker](/docs/guides/scripts-credential-broker), so a raw secret stays out of script source. Code search runs over the repositories the owners named.
+
+**4. Deterministic steps normalize what was collected.** A `swarm-script` node emits JSON, one record per candidate: source type, path or key, matched text, read time. No model decides whether a workflow is affected. [Reports from multiple sources](/docs/playbooks/reports-multiple-sources) documents that split, collection in code, synthesis in an agent.
+
+**5. An agent drafts the impact list.** The [Researcher and Coder agents](/docs/playbooks/feature-development) follow each reference into the repository and the documents and write one line per potentially affected workflow, with its evidence and its unknowns. Shared research on [agent-fs](https://github.com/desplega-ai/agent-fs) keeps the list beside the sources it cites.
+
+**6. Engineering and operations owners work the list.** An engineer confirms the code paths the search found and looks for the ones it cannot see. The operations owner confirms which playbooks and manual steps depend on the value. Each line becomes confirmed, not affected or unknown, with a name against the call.
+
+**7. A person decides.** A [human-in-the-loop gate](/docs/playbooks/patterns/hitl-gates) pauses the workflow, posts a summary in Slack with a link to the full list, and resumes only on a human response. Approve sends the confirmed items into the team's normal change process. Hold keeps the list open with one named owner per evidence gap.
+
+## Example output
+
+Every row below is invented. No partner, product or company is named, and none is a customer case. Confidence is a label from the evidence type, not a probability.
+
+| Potentially affected workflow | Evidence and link type | Confidence | Unknown | Suggested owner |
+| --- | --- | --- | --- | --- |
+| Reservation confirmation in the property app | Code reference: the status field is read in `src/channels/booking/handlers.ts` | High | Whether the app compares the string or passes it through | Backend engineer |
+| Nightly occupancy feed into the revenue forecast | Integration doc: booking channel contract, "Reservation object", revision older than the notice | Medium | Doc revision predates the notice, so the mapping may be superseded | Operations lead |
+| Arrival checklist sent to housekeeping | Ops playbook: step 4 keys off a confirmed reservation | Medium | Playbook has no owner since the last handover | Operations lead |
+| No-show and cancellation fee calculation | Ticket: a prior status rename recorded in the ticket system | Low | Ticket names the field but not the code path, so the branch is unconfirmed | Backend engineer |
+
+## When evidence is missing
+
+- **A dependency the code search cannot confirm.** A field name assembled from configuration at runtime, or read by a service outside the repositories the owners named, does not appear. The line says the dependency is unconfirmed and names the engineer who can check the running system.
+- **A document that is stale or missing.** Integration documentation whose revision is older than the notice, or with no section for the field, is listed as a gap with the person who maintains it. It is never read as evidence that nothing changed.
+- **A workflow with no owner.** An operational step that depends on the value but belongs to nobody appears as owner unknown and goes to the operations lead, who assigns it before sign-off.
+- **Nothing is filled in.** Each line carries the gap, the source that would settle it and the person who holds that source. The list never fills a gap with a plausible value, and it never closes one by asking someone to paste a record into a chat channel.
+
+## Limits
+
+- **Access and collection require configuration.** Nothing here watches a partner API for changes. It reads a notice a person forwarded and a source the team has connected and permissioned.
+- **Code search may miss dynamic dependencies.** Field names built at runtime, values read from configuration, and consumers in other repositories or in partner systems sit outside the search.
+- **Documentation can be stale.** A playbook last edited before the previous rename describes the old behaviour. The list reports the edit date rather than trusting the text.
+- **Agent output is a list of candidates, not proof of production impact.** Confirming that a workflow breaks, and how, needs an engineer on the running system and a test.
+- **No built-in safety net.** There is no API change monitoring, no verified integration coverage and no guarantee that the review finds every dependency.
+
+## Configuration and permissions
+
+- **Read-only access, granted per source.** Each connection is read access to one system. Nothing in the workflow writes to the partner, the repository or the ticket queue.
+- **A governance record with a named owner.** The connections, purpose and approver live in the workflow's [governance](/docs/playbooks/use-cases/ai-operations-governance) record.
+- **The brief stored on [agent-fs](https://github.com/desplega-ai/agent-fs).** The impact list sits beside the sources it cites, and the gate message links it instead of pasting code or ticket text into a channel.
+- **Custom collection skills where a source has no connection.** The team writes and tests them against its own access rules. A source the swarm cannot read is reported as a gap with the owner who can grant it.
+
+## What stays with people
+
+- **Validating actual dependencies.** Whether a workflow breaks, and how, is an engineer's call on the running system.
+- **Prioritizing and approving code or process changes.** Which items are fixed before the deadline, and what waits, is a decision with names on it.
+- **Partner and customer communication.** Questions to the partner, any response to the notice, and what customers are told all belong to people, never to the workflow.
+
+## Acceptance checklist
+
+- [ ] Every listed workflow has a source link a reader can open.
+- [ ] Every unknown has a named owner and a source that would settle it.
+- [ ] An engineer has checked the dynamic dependencies the search cannot see.
+- [ ] The operations owner has reviewed the affected playbooks and manual steps.
+- [ ] The change plan is approved by the named owners before the deadline.
+- [ ] Partner and customer messages are drafted by people, not by the workflow.
+
+## Related
+
+- [Reports from multiple sources](/docs/playbooks/reports-multiple-sources)
+- [Feature development](/docs/playbooks/feature-development)
+- [HITL gates](/docs/playbooks/patterns/hitl-gates)
+- [Reviewing marketplace partner launch readiness with AI agents](/docs/playbooks/use-cases/partner-onboarding-readiness)
+- [Choosing an AI operating model](/docs/playbooks/use-cases/choosing-an-ai-operating-model)

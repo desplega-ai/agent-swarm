@@ -19,6 +19,7 @@
     "marketplace-catalog-discrepancy-review",
     "partner-data-feed-freshness-review",
     "partner-onboarding-readiness",
+    "partner-integration-dependency-review",
     "marketing-campaign-launch-review",
     "digital-content-license-rights-review",
     "ai-inventory-exception-handoff",

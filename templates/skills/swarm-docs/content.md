@@ -72,6 +72,7 @@ Fetch the page as markdown: `curl -fsSL https://docs.agent-swarm.dev/llms.mdx/do
 - [Reviewing inconsistent product listings across sales channels with AI agents](https://docs.agent-swarm.dev/docs/playbooks/use-cases/marketplace-catalog-discrepancy-review). Reference.
 - [Investigating a stale partner data feed with AI agents](https://docs.agent-swarm.dev/docs/playbooks/use-cases/partner-data-feed-freshness-review). Reference.
 - [Reviewing marketplace partner launch readiness with AI agents](https://docs.agent-swarm.dev/docs/playbooks/use-cases/partner-onboarding-readiness). Reference.
+- [Reviewing the impact of a partner API change with AI agents](https://docs.agent-swarm.dev/docs/playbooks/use-cases/partner-integration-dependency-review). Reference.
 - [Preparing a campaign launch review with AI agents](https://docs.agent-swarm.dev/docs/playbooks/use-cases/marketing-campaign-launch-review). Reference.
 - [Preparing a digital asset license review for a human rights owner with AI agents](https://docs.agent-swarm.dev/docs/playbooks/use-cases/digital-content-license-rights-review). Reference.
 - [Handing off inventory discrepancies from operations to purchasing with AI agents](https://docs.agent-swarm.dev/docs/playbooks/use-cases/ai-inventory-exception-handoff). Reference.
