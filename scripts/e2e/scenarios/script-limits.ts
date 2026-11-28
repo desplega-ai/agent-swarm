@@ -125,6 +125,44 @@ export const scriptLimits: Scenario = {
       )}`,
     );
 
+    // ── quickjs parses a host call's arguments only once a slot admits it ──
+    // Parsed arguments can take ~24x their JSON length, so a queued call must
+    // hold only the budgeted JSON string. 16 calls fill the concurrency slots;
+    // the 17th carries malformed JSON. Parsed at call time it throws at once;
+    // parsed after admission it fails only once an earlier call frees a slot.
+    const deferredParse = await runScript(ctx, agentId, {
+      source: `export default async function (_args, ctx) {
+  const settled = [];
+  const held = Array.from({ length: 16 }, (_, i) =>
+    ctx.swarm.kv_get({ key: "e2e-arg-parse-" + i }).then(() => settled.push(i), () => settled.push(i)),
+  );
+  let threwAtCall = null;
+  let queued;
+  try {
+    queued = globalThis.__host_call("swarm.kv_get", "[{not json");
+  } catch (e) {
+    threwAtCall = String(e && e.name);
+  }
+  let error = null;
+  let settledBefore = -1;
+  if (queued) {
+    const envelope = JSON.parse(await queued);
+    settledBefore = settled.length;
+    error = envelope.error ? envelope.error.name : null;
+  }
+  await Promise.all(held);
+  return { threwAtCall, error, settledBefore };
+}`,
+      executor: "quickjs",
+      intent: `e2e quickjs deferred host-call arg parse ${ctx.nonce}`,
+    });
+    expectRunOk(deferredParse, "quickjs deferred host-call arg parse run");
+    const parsed = asRecord(deferredParse.result);
+    expect(
+      parsed.threwAtCall === null && parsed.error === "SyntaxError" && Number(parsed.settledBefore) > 0,
+      `quickjs must parse a queued host call's arguments only after a slot admits it: ${JSON.stringify(parsed)}`,
+    );
+
     // ── both executors run a trivial script and report the same envelope shape ──
     for (const executor of ["native", "quickjs"] as const) {
       const run = await runScript(ctx, agentId, {
