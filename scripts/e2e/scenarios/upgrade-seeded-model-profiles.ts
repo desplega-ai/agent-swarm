@@ -1,0 +1,79 @@
+import { editDbFixture, loadDbFixture } from "../db";
+import { type ApiClient, asRecord, expect, expectStatus } from "../http";
+import type { Scenario } from "../run";
+
+// The shipped `<harness>-<tier>` profiles follow the tier map on upgrade, and an
+// operator's edit stays. The base fixture holds the seeds an older release wrote
+// (codex smart gpt-6.1-sol, ultra gpt-6-astra, ...). Before the API boots on it,
+// this scenario edits two of them the way an operator would:
+//   - codex-ultra: effort set           -> kept, old model and all
+//   - cursor-smol: a fallback list set  -> kept
+// The untouched seeds move to today's map. The main API pins the fresh-DB values.
+const TODAY: Record<string, string> = {
+  "codex-smart": "gpt-6.2-sol",
+  "codex-ultra": "gpt-6.2-astra",
+  "claude-managed-ultra": "claude-fable-5-2",
+  "pi-smart": "openrouter/moonshotai/kimi-k3.1-pro",
+};
+
+async function profile(api: ApiClient, name: string): Promise<Record<string, unknown>> {
+  const response = await api("GET", `/api/model-profiles/${name}`);
+  expectStatus(response, [200], `read profile ${name}`);
+  return asRecord(response.json);
+}
+
+export const upgradeSeededModelProfiles: Scenario = {
+  name: "upgrade-seeded-model-profiles",
+  order: 9_156,
+  async run(ctx) {
+    for (const [name, model] of Object.entries(TODAY)) {
+      const fresh = await profile(ctx.api, name);
+      expect(fresh.model === model, `fresh DB: ${name} is ${String(fresh.model)}, not ${model}`);
+    }
+
+    const edited = editDbFixture(await loadDbFixture("base-db"), "seeded-model-profiles", (db) => {
+      const model = (name: string) =>
+        db.get<{ model: string }>("SELECT model FROM model_profiles WHERE name = ?", [name])?.model;
+      const before = {
+        codexSmart: model("codex-smart"),
+        codexUltra: model("codex-ultra"),
+        cursorSmol: model("cursor-smol"),
+      };
+      expect(
+        before.codexSmart !== TODAY["codex-smart"] && before.codexUltra !== TODAY["codex-ultra"],
+        `base fixture already holds today's codex seeds: ${JSON.stringify(before)}`,
+      );
+      const set = (sql: string, name: string) =>
+        expect(db.run(sql, [name]) === 1, `base fixture: no ${name} profile`);
+      set("UPDATE model_profiles SET effort = 'high' WHERE name = ?", "codex-ultra");
+      set(
+        `UPDATE model_profiles SET fallbacks = '["cursor-regular"]' WHERE name = ?`,
+        "cursor-smol",
+      );
+      return before;
+    });
+    const fixture = await ctx.startFixtureSut(edited.fixture);
+    try {
+      for (const name of ["codex-smart", "claude-managed-ultra", "pi-smart"]) {
+        const row = await profile(fixture.api, name);
+        expect(
+          row.model === TODAY[name] && row.effort === null,
+          `${name}: an untouched seed stayed at ${String(row.model)} (effort ${String(row.effort)})`,
+        );
+      }
+      const ultra = await profile(fixture.api, "codex-ultra");
+      expect(
+        ultra.model === edited.result.codexUltra && ultra.effort === "high",
+        `codex-ultra: an operator's edit was overwritten: ${String(ultra.model)} / ${String(ultra.effort)}`,
+      );
+      const smol = await profile(fixture.api, "cursor-smol");
+      expect(
+        smol.model === edited.result.cursorSmol &&
+          JSON.stringify(smol.fallbacks) === '["cursor-regular"]',
+        `cursor-smol: an operator's edit was overwritten: ${String(smol.model)} / ${JSON.stringify(smol.fallbacks)}`,
+      );
+    } finally {
+      await fixture.stop();
+    }
+  },
+};
