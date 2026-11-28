@@ -63,15 +63,16 @@ const MAX_CONCURRENT_HOST_CALLS = 16;
 const MAX_PENDING_HOST_CALLS = 1024;
 // A binary fetch body crosses the bridge as base64 and is decoded on the host.
 // One body decodes to at most this many bytes, and the binary bodies a run has
-// queued or in flight total at most MAX_PENDING_BINARY_BODY_BYTES. Both are
-// checked before decoding, so a rejected request never reaches fetch.
+// in flight total at most MAX_PENDING_BINARY_BODY_BYTES. Both are checked
+// before decoding, so a rejected request never reaches fetch. A queued call
+// holds only its JSON arguments, which MAX_PENDING_HOST_CALL_ARG_BYTES bounds.
 const MAX_BINARY_BODY_BYTES = 16 * 1024 * 1024;
 const MAX_BINARY_BODY_BASE64_LENGTH = Math.ceil(MAX_BINARY_BODY_BYTES / 3) * 4;
 const MAX_PENDING_BINARY_BODY_BYTES = 64 * 1024 * 1024;
-// Each host call copies its JSON arguments into host memory before it queues,
-// so the calls a run has queued or in flight hold at most this many argument
-// bytes (JSON string length). Twice SCRIPT_FS_MAX_BYTES, so one largest
-// ctx.fs write always fits.
+// Each host call copies its JSON arguments into host memory as one string and
+// parses it only once a concurrency slot admits the call. The calls a run has
+// queued or in flight hold at most this many argument bytes (JSON string
+// length). Twice SCRIPT_FS_MAX_BYTES, so one largest ctx.fs write always fits.
 const MAX_PENDING_HOST_CALL_ARG_BYTES = 128 * 1024 * 1024;
 // After a run ends, its host calls are aborted. Wait this long for them to settle.
 const HOST_CALL_SETTLE_MS = 1_000;
@@ -439,10 +440,9 @@ class HostCallScope {
 
   /**
    * Track a host call. `limited` calls share the per-run concurrency budget.
-   * `bodyBytes` counts against the per-run binary body budget and `argBytes`
-   * against the per-run argument budget until the call settles.
+   * `argBytes` counts against the per-run argument budget until it settles.
    */
-  call<T>(run: () => Promise<T>, limited: boolean, bodyBytes = 0, argBytes = 0): Promise<T> {
+  call<T>(run: () => Promise<T>, limited: boolean, argBytes = 0): Promise<T> {
     if (this.ops.size >= MAX_PENDING_HOST_CALLS) {
       return Promise.reject(
         new Error(
@@ -450,34 +450,37 @@ class HostCallScope {
         ),
       );
     }
-    if (this.bodyBytes + bodyBytes > MAX_PENDING_BINARY_BODY_BYTES) {
+    if (this.argBytes + argBytes > MAX_PENDING_HOST_CALL_ARG_BYTES) {
       return Promise.reject(
         new RangeError(
-          `Pending fetch binary bodies in one script run exceed ${MAX_PENDING_BINARY_BODY_BYTES} bytes`,
+          `Pending host call arguments in one script run exceed ${MAX_PENDING_HOST_CALL_ARG_BYTES} bytes; await earlier calls before starting more`,
         ),
       );
     }
-    const overArgs = this.argBudgetError(argBytes);
-    if (overArgs) return Promise.reject(overArgs);
-    this.bodyBytes += bodyBytes;
     this.argBytes += argBytes;
     const op = limited ? this.limited(run) : run();
     this.ops.add(op);
     const settle = () => {
       this.ops.delete(op);
-      this.bodyBytes -= bodyBytes;
       this.argBytes -= argBytes;
     };
     void op.then(settle, settle);
     return op;
   }
 
-  /** The error `call` rejects with when `argBytes` more would pass the argument budget. */
-  argBudgetError(argBytes: number): RangeError | undefined {
-    if (this.argBytes + argBytes <= MAX_PENDING_HOST_CALL_ARG_BYTES) return undefined;
-    return new RangeError(
-      `Pending host call arguments in one script run exceed ${MAX_PENDING_HOST_CALL_ARG_BYTES} bytes; await earlier calls before starting more`,
-    );
+  /** Hold `bytes` of the per-run binary body budget while `run` is in flight. */
+  async withBody<T>(bytes: number, run: () => Promise<T>): Promise<T> {
+    if (this.bodyBytes + bytes > MAX_PENDING_BINARY_BODY_BYTES) {
+      throw new RangeError(
+        `Pending fetch binary bodies in one script run exceed ${MAX_PENDING_BINARY_BODY_BYTES} bytes`,
+      );
+    }
+    this.bodyBytes += bytes;
+    try {
+      return await run();
+    } finally {
+      this.bodyBytes -= bytes;
+    }
   }
 
   sleep(ms: number): Promise<null> {
@@ -664,21 +667,22 @@ async function evaluateJob(
   define("__host_call", (pathHandle, argsHandle) => {
     const path = ctx.getString(pathHandle);
     const argsJson = ctx.getString(argsHandle);
-    const argBytes = argsJson.length;
-    // Refuse before JSON.parse makes a second copy. No closure below captures
-    // argsJson, so a queued call holds only its parsed arguments.
-    const overArgs = host.argBudgetError(argBytes);
-    if (overArgs) return bridge(() => Promise.reject(overArgs));
-    const callArgs = JSON.parse(argsJson) as unknown[];
-    return bridge(async () => {
-      const bodyBytes = FETCH_PATHS.has(path) ? binaryBodySize(callArgs?.[0]) : 0;
-      return host.call(
-        () => dispatchCall(hostCtx, namespaces, sqlApiSlugs, path, callArgs, host.signal),
+    // A queued call holds only argsJson, the string the argument budget
+    // counts. Parsed arguments can take many times its length, so parse only
+    // once a concurrency slot admits the call.
+    return bridge(() =>
+      host.call(
+        async () => {
+          const callArgs = JSON.parse(argsJson) as unknown[];
+          const bodyBytes = FETCH_PATHS.has(path) ? binaryBodySize(callArgs?.[0]) : 0;
+          return host.withBody(bodyBytes, () =>
+            dispatchCall(hostCtx, namespaces, sqlApiSlugs, path, callArgs, host.signal),
+          );
+        },
         true,
-        bodyBytes,
-        argBytes,
-      );
-    });
+        argsJson.length,
+      ),
+    );
   });
   define("__host_sync", (opHandle, valueHandle) => {
     let envelope: unknown;
