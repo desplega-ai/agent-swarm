@@ -1,6 +1,7 @@
 import { sql } from "../db";
 import { asRecord, expect, expectStatus } from "../http";
 import type { Scenario } from "../run";
+import { cancelQuietly } from "./core-helpers";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -121,6 +122,8 @@ export const taskLifecycle: Scenario = {
     response = await ctx.api("GET", `/api/tasks?tags=${encodeURIComponent(`unused-${ctx.nonce}`)}`);
     expectStatus(response, [200], "filter tasks by an unused tag");
     expect(records(response.json, "tasks").length === 0, "An unused tag matched a task");
+
+    await cancelQuietly(ctx, String(alertTaskId));
 
     expectStatus(await ctx.api("GET", `/api/agents/${agentId}`), [200], "read agent");
     response = await ctx.api("GET", "/api/agents");
