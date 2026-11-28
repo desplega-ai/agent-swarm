@@ -90,6 +90,41 @@ export const scriptLimits: Scenario = {
       "quickjs must cap stdout at 1 MiB too",
     );
 
+    // ── quickjs caps the argument bytes a run's pending host calls hold (128 MiB) ──
+    // 40 unawaited 4 MiB writes total 160 MiB, so the last calls must be refused
+    // before they queue. Once the burst settles, the budget is free again.
+    const argBurst = await runScript(ctx, agentId, {
+      source: `export default async function (_args, ctx) {
+  const big = "x".repeat(4 * 1024 * 1024);
+  const calls = [];
+  for (let i = 0; i < 40; i++) {
+    calls.push(ctx.fs.writeFile("/tmp/arg-burst.txt", big).then(() => "ok", (e) => "err:" + e.message));
+  }
+  const results = await Promise.all(calls);
+  const after = await ctx.fs.writeFile("/tmp/arg-burst.txt", big).then(() => "ok", (e) => "err:" + e.message);
+  return {
+    ok: results.filter((r) => r === "ok").length,
+    rejected: results.filter((r) => r !== "ok"),
+    after,
+  };
+}`,
+      executor: "quickjs",
+      intent: `e2e quickjs host-call arg budget ${ctx.nonce}`,
+    });
+    expectRunOk(argBurst, "quickjs host-call arg budget run");
+    const burst = asRecord(argBurst.result);
+    const rejected = Array.isArray(burst.rejected) ? burst.rejected.map(String) : [];
+    expect(
+      rejected.length > 0 &&
+        rejected.every((r) => r.includes("Pending host call arguments in one script run exceed")) &&
+        Number(burst.ok) > 0 &&
+        Number(burst.ok) + rejected.length === 40 &&
+        burst.after === "ok",
+      `quickjs must refuse host calls past the pending argument budget and free it on settle: ${JSON.stringify(
+        { ...burst, rejected: rejected.slice(0, 2), rejectedCount: rejected.length },
+      )}`,
+    );
+
     // ── both executors run a trivial script and report the same envelope shape ──
     for (const executor of ["native", "quickjs"] as const) {
       const run = await runScript(ctx, agentId, {
