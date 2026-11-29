@@ -14,17 +14,33 @@ const SOURCE_SCRIPT = `export default async function main() {
 }
 `;
 
-function definition(scriptId: string): Record<string, unknown> {
+// Seven of these pass three at a time (SYNC_PASS_CONCURRENCY), so one sync takes ~64 s,
+// past the 60 s schedule fire deadline, while each source stays under its own 30 s limit.
+const SLOW_SOURCE_SCRIPT = `export default async function main() {
+  await new Promise((resolve) => setTimeout(resolve, 21_500));
+  return [{ key: "a", fields: { label: "row a" } }];
+}
+`;
+const SLOW_MODELS = 7;
+
+function itemModel(scriptId: string): Record<string, unknown> {
   return {
-    models: {
-      item: {
-        columns: {
-          key: { kind: "string" },
-          label: { kind: "string", source: { of: "feed", field: "label" } },
-        },
-        sources: { feed: { connector: "script", scriptId, joinKey: "key" } },
-      },
+    columns: {
+      key: { kind: "string" },
+      label: { kind: "string", source: { of: "feed", field: "label" } },
     },
+    sources: { feed: { connector: "script", scriptId, joinKey: "key" } },
+  };
+}
+
+function definition(scriptId: string, models = 1): Record<string, unknown> {
+  return {
+    models:
+      models === 1
+        ? { item: itemModel(scriptId) }
+        : Object.fromEntries(
+            Array.from({ length: models }, (_, i) => [`item${i}`, itemModel(scriptId)]),
+          ),
     queries: {},
     actions: {},
     pages: { main: { root: "root", elements: { root: { type: "Container", props: {} } } } },
@@ -131,6 +147,43 @@ export const knowledgeAppsSyncScheduleInProcess: Scenario = {
       );
       const failedRun = await latestRun();
       expect(failedRun?.status === "failed", `a failed sync must record a failed run`);
+
+      // A sync past the 60 s deadline fails the fire at the deadline, as the sandbox does, and
+      // records a failed run, so it does not hold the serial poller.
+      const slowSource = await upsertScript(ctx, owner, {
+        name: `e2e-app-sync-schedule-slow-${ctx.nonce}`,
+        scope: "agent",
+        description: "Slow app sync source fixture",
+        intent: "Return one record after 21.5 s",
+        source: SLOW_SOURCE_SCRIPT,
+      });
+      const slowApp = await ctx.api("POST", "/api/apps", {
+        agentId: owner,
+        body: {
+          name: `E2E slow sync schedule ${ctx.nonce}`,
+          description: "scheduled sync deadline",
+          definition: definition(slowSource.id, SLOW_MODELS),
+        },
+      });
+      expectStatus(slowApp, [201], "create the slow app");
+      const slowAppId = asString(asRecord(asRecord(slowApp.json).app).id, "slow app id");
+      const slow = await schedule("slow", { appId: slowAppId });
+      const slowStarted = Date.now();
+      const timedOut = await ctx.api("POST", `/api/schedules/${slow}/run`, {
+        agentId: owner,
+        timeoutMs: 110_000,
+      });
+      const slowMs = Date.now() - slowStarted;
+      expectStatus(timedOut, [500], "run a schedule whose sync outlasts the deadline");
+      expect(
+        slowMs < 63_000 && /timed out after 60000 ms/.test(timedOut.text),
+        `the fire must fail at the 60 s deadline: ${slowMs} ms, ${timedOut.text}`,
+      );
+      const timedOutRun = await latestRun();
+      expect(
+        timedOutRun?.status === "failed",
+        `a timed-out sync must record a failed run: ${JSON.stringify(timedOutRun)}`,
+      );
 
       // Edited copy: the sandbox runs it and forwards to the (stubbed) bridge.
       await upsertScript(ctx, lead, {

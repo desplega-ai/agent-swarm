@@ -91,6 +91,9 @@ const appSyncRunArgsSchema = z.object({
   source: z.string().optional(),
 });
 
+/** Wall-clock budget for one scheduled script fire, sandboxed or in-process. */
+const SCHEDULE_SCRIPT_TIMEOUT_MS = 60_000;
+
 /**
  * Execute a schedule's `targetType='script'` target directly via the
  * scripts-runtime — no agent/LLM in the loop. Reuses the same `runScriptWithRunCredential()`
@@ -131,11 +134,28 @@ export async function executeScheduleScript(schedule: ScheduledTask): Promise<vo
       if (!parsed.success) throw new Error(`invalid args: ${parsed.error.message}`);
       // Like the script, an empty model or source means "all".
       const { appId, model, source } = parsed.data;
-      const result = await syncAppForAgent(agentId, {
-        appId,
-        model: model || undefined,
-        source: source || undefined,
+      // Keep the sandbox's deadline so a long sync releases the serial poller. Like a
+      // killed sandbox, this does not stop the sync: it finishes in the background.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const deadline = new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () =>
+            reject(
+              new Error(
+                `Script '${script.name}' timed out after ${SCHEDULE_SCRIPT_TIMEOUT_MS} ms (timeout)`,
+              ),
+            ),
+          SCHEDULE_SCRIPT_TIMEOUT_MS,
+        );
       });
+      const result = await Promise.race([
+        syncAppForAgent(agentId, {
+          appId,
+          model: model || undefined,
+          source: source || undefined,
+        }),
+        deadline,
+      ]).finally(() => clearTimeout(timer));
       // Same text the script throws, so schedule error accounting is unchanged.
       if (!result.ok) throw new Error(`app sync failed: ${result.message}`);
       await recordScheduleScriptRun({
@@ -169,7 +189,7 @@ export async function executeScheduleScript(schedule: ScheduledTask): Promise<vo
         agentFs: credentials.agentFs,
         apiConnections: await getScriptApiConnectionDescriptors({ agentId }),
         mcpConnections: await getScriptMcpConnectionDescriptors({ agentId }),
-        timeoutMs: 60_000,
+        timeoutMs: SCHEDULE_SCRIPT_TIMEOUT_MS,
       },
       { sourceScriptRunId: record.id },
     );
