@@ -42,6 +42,8 @@ const REPO_ROOT = join(import.meta.dir, "..");
  * file importing one of these counts as gated.
  */
 const GATE_HELPER_SPECIFIERS = [
+  "tools/write-gate", // denyUnless checks restricted writes.
+  "worker-write-restriction", // canWriteSchedule checks edits and deletes, including deferrals.
   "realtime/auth", // Room tools enforce namespace access through the shared guard.
   "kv-write-auth", // kv-set / kv-delete / kv-incr shared write guard
   "task-tool-ctx", // assertOwnsTask → task.read.own / task.cancel.own / task.action.own
@@ -130,8 +132,6 @@ const UNGATED_TOOL_FILES: Record<string, string> = {
   "src/tools/repos/get-repos.ts": PIN_REASON,
   "src/tools/request-human-input.ts": PIN_REASON,
   "src/tools/resolve-user.ts": PIN_REASON,
-  "src/tools/schedules/create-schedule.ts": PIN_REASON,
-  "src/tools/schedules/delete-schedule.ts": PIN_REASON,
   "src/tools/schedules/list-schedules.ts": PIN_REASON,
   "src/tools/script-delete.ts": PIN_REASON,
   "src/tools/script-query-types.ts": PIN_REASON,
@@ -144,7 +144,6 @@ const UNGATED_TOOL_FILES: Record<string, string> = {
   "src/tools/skills/skill-list.ts": PIN_REASON,
   "src/tools/skills/skill-publish.ts": PIN_REASON,
   "src/tools/skills/skill-search.ts": PIN_REASON,
-  "src/tools/skills/skill-sync-remote.ts": PIN_REASON,
   "src/tools/slack-download-file.ts": PIN_REASON,
   "src/tools/slack-list-channels.ts": PIN_REASON,
   "src/tools/slack-reply.ts": PIN_REASON,
@@ -158,17 +157,12 @@ const UNGATED_TOOL_FILES: Record<string, string> = {
   "src/tools/tracker/tracker-unlink.ts": PIN_REASON,
   "src/tools/whatsapp-message.ts": PIN_REASON,
   "src/tools/workflows/cancel-workflow-run.ts": PIN_REASON,
-  "src/tools/workflows/create-workflow.ts": PIN_REASON,
-  "src/tools/workflows/delete-workflow.ts": PIN_REASON,
   "src/tools/workflows/get-workflow-run.ts": PIN_REASON,
   "src/tools/workflows/get-workflow.ts": PIN_REASON,
   "src/tools/workflows/list-workflow-runs.ts": PIN_REASON,
   "src/tools/workflows/list-workflows.ts": PIN_REASON,
-  "src/tools/workflows/patch-workflow-node.ts": PIN_REASON,
-  "src/tools/workflows/patch-workflow.ts": PIN_REASON,
   "src/tools/workflows/retry-workflow-run.ts": PIN_REASON,
   "src/tools/workflows/trigger-workflow.ts": PIN_REASON,
-  "src/tools/workflows/update-workflow.ts": PIN_REASON,
 };
 
 function walk(dir: string, out: string[] = []): string[] {
