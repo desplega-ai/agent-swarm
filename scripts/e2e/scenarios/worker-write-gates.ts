@@ -1,5 +1,5 @@
 import { asRecord, asString, expect, expectStatus, pollUntil } from "../http";
-import type { Scenario } from "../run";
+import type { Scenario, ScenarioContext } from "../run";
 import {
   claimTask,
   createAssignedTask,
@@ -9,6 +9,69 @@ import {
   registerWorker,
   retireAgent,
 } from "./core-helpers";
+
+async function checkLeadDeferrals(ctx: ScenarioContext, lead: string, worker: string) {
+  const leadMcp = await ctx.connectMcp(lead);
+  try {
+    for (const owner of [lead, worker]) {
+      const ownerMcp = owner === lead ? leadMcp : await ctx.connectMcp(owner);
+      try {
+        for (const transport of ["http", "mcp"]) {
+          const taskId = await createAssignedTask(ctx, owner, "Check lead deferral management");
+          await claimTask(ctx, owner, taskId);
+          const deferred = await expectToolOk(ownerMcp, "defer-task", {
+            taskId,
+            summary: "Waiting",
+            note: "Check again",
+            delayMs: 600000,
+          });
+          const scheduleId = asString(deferred.data.scheduleId, "deferral id");
+          const path = `/api/schedules/${scheduleId}`;
+          const changes =
+            owner === lead
+              ? [
+                  { description: "deferred by lead" },
+                  { targetAgentId: worker },
+                  { targetAgentId: null },
+                  { targetAgentId: lead },
+                ]
+              : [{ description: "worker deferral edited by lead" }];
+          for (const change of changes) {
+            if (transport === "http") {
+              expectStatus(
+                await ctx.api("PATCH", path, { agentId: lead, body: change }),
+                [200],
+                "lead edits deferral",
+              );
+            } else {
+              await expectToolOk(leadMcp, "patch-schedule", { scheduleId, ...change });
+            }
+            const read = await ctx.api("GET", path);
+            expectStatus(read, [200], "read edited deferral");
+            const row = asRecord(read.json);
+            for (const [field, value] of Object.entries(change)) {
+              expect((row[field] ?? null) === value, `lead's ${transport} edit persisted ${field}`);
+            }
+          }
+          if (transport === "http") {
+            expectStatus(
+              await ctx.api("DELETE", path, { agentId: lead }),
+              [200],
+              "lead deletes deferral",
+            );
+          } else {
+            await expectToolOk(leadMcp, "delete-schedule", { scheduleId });
+          }
+          expectStatus(await ctx.api("GET", path), [404], "deleted deferral is gone");
+        }
+      } finally {
+        if (owner !== lead) await ownerMcp.close();
+      }
+    }
+  } finally {
+    await leadMcp.close();
+  }
+}
 
 export const workerWriteGates: Scenario = {
   name: "worker-write-gates",
@@ -67,6 +130,7 @@ export const workerWriteGates: Scenario = {
     };
     try {
       const settingId = await setMode("deny");
+      await checkLeadDeferrals(ctx, lead, worker);
       expectStatus(
         await ctx.api("POST", "/api/memory/index", {
           agentId: worker,
@@ -331,6 +395,7 @@ export const workerWriteGates: Scenario = {
       }
     } finally {
       await setMode("allow");
+      await checkLeadDeferrals(ctx, lead, worker);
       for (const [tool, args] of [
         ["create-workflow", workflow],
         ["create-schedule", schedule],
