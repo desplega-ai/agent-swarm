@@ -1766,14 +1766,13 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
     icon: Shield,
     entries: [
       {
-        key: "WORKER_CATALOG_WRITES",
-        label: "Worker workflow and schedule writes",
+        key: "RESTRICT_WORKER_WRITES",
+        label: "Restrict worker writes",
         description:
-          "Allow workers to change workflows and schedules. Deny restricts these writes to leads and humans. Workers can still manage their own deferrals.",
-        kind: "enum",
-        options: ["allow", "deny"],
-        defaultValue: "allow",
-        docsUrl: `${DOCS}ui/configuration#worker-catalog-writes`,
+          "When on, non-lead workers cannot create, change or delete workflows or schedules, index memory for another agent, or change skills they do not own. They can still trigger workflows, run schedules and manage their own deferrals. Leads, the operator and users keep their existing permissions.",
+        kind: "boolean",
+        defaultValue: "false",
+        docsUrl: `${DOCS}ui/configuration#restrict-worker-writes`,
       },
       {
         key: "RUNTIME_TOKEN_TTL_HOURS",

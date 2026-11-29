@@ -2,8 +2,8 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { authorizeAssetKeyWrite } from "@/be/asset-key-auth";
 import { resolveTaskAuditUserId } from "@/be/audit-user";
-import { workerCatalogWritesAllowed } from "@/be/catalog-write-permission";
 import { createWorkflow } from "@/be/db";
+import { workerWritesRestricted } from "@/be/worker-write-restriction";
 import {
   createToolRegistrar,
   findLongScriptTimeoutHint,
@@ -38,7 +38,7 @@ export const registerCreateWorkflowTool = (server: McpServer) => {
       title: "Create Workflow",
       annotations: { destructiveHint: false },
       description:
-        "Create a new automation workflow. Workers can write workflows by default. With WORKER_CATALOG_WRITES=deny, changes require a lead, operator, or user. Key concepts:\n" +
+        "Create a new automation workflow. Workers can write workflows by default. With RESTRICT_WORKER_WRITES=true, changes require a lead, operator, or user. Key concepts:\n" +
         "- Nodes are linked via 'next' (string or port-based record).\n" +
         "- CROSS-NODE DATA: To use output from an upstream node, you MUST declare an 'inputs' mapping on the downstream node. " +
         'Example: inputs: { "cityData": "generate-city" } → then use {{cityData.taskOutput.field}} in config templates. ' +
@@ -155,8 +155,7 @@ export const registerCreateWorkflowTool = (server: McpServer) => {
       },
       requestInfo,
     ) => {
-      const allowMode = workerCatalogWritesAllowed();
-      if (allowMode && !requestInfo.agentId) {
+      if (!workerWritesRestricted() && !requestInfo.agentId) {
         return toolErr("Agent ID required.");
       }
       const denied = await denyUnless(

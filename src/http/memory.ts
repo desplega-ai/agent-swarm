@@ -1,6 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
-import { workerCatalogWritesAllowed } from "../be/catalog-write-permission";
 import { getAgentById, getTaskById } from "../be/db";
 import { withLoopPath } from "../be/event-loop-lag";
 import { getEmbeddingProvider, getMemoryStore } from "../be/memory";
@@ -42,6 +41,7 @@ import { dropReviewTaskCompletions, isReviewTaskId } from "../be/memory/review-r
 import { searchMemoryCandidates } from "../be/memory/search-candidates";
 import { getUsefulnessStats } from "../be/memory/usefulness-stats";
 import { getStorage } from "../be/storage";
+import { workerWritesRestricted } from "../be/worker-write-restriction";
 import { shouldPersistAutomaticTaskMemory } from "../memory/automatic-task-gate";
 import { buildRecallQuery } from "../memory/recall-query";
 import { memoryRelevance, SIMILARITY_THRESHOLD } from "../prompts/memories";
@@ -51,9 +51,9 @@ import { getRequestAuth } from "../utils/request-auth-context";
 import { scrubSecrets } from "../utils/secret-scrubber";
 import {
   agentFirstPrincipal,
-  catalogWritePrincipal,
   rejectGuest,
   requestPrincipal,
+  writePrincipal,
 } from "./request-principal";
 import { bodyTask, route } from "./route-def";
 import { jsonError, parseQueryParams } from "./utils";
@@ -845,7 +845,7 @@ export async function handleMemory(
     const auth = getRequestAuth(req);
     const writerPrincipal = auth?.page
       ? await ingestPrincipal(req, myAgentId)
-      : await catalogWritePrincipal(auth, callerAgentId, "anonymous-agent");
+      : await writePrincipal(auth, callerAgentId, "anonymous-agent");
     const memoryAgentId = agentId ?? (scope === "agent" ? myAgentId : undefined);
     // A worker may publish unowned swarm memory. An explicit owner must match the worker.
     // Ask `can()` only when a refusal is possible: it audits every call, and indexing is a hot path.
@@ -854,7 +854,7 @@ export async function handleMemory(
       (writerPrincipal.kind === "agent" &&
         memoryAgentId !== undefined &&
         memoryAgentId !== writerPrincipal.agentId);
-    const legacyToken = auth?.kind === "agent" && workerCatalogWritesAllowed();
+    const legacyToken = auth?.kind === "agent" && !workerWritesRestricted();
     if (
       needsOwnerCheck &&
       !can({

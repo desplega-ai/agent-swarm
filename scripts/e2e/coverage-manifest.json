@@ -896,7 +896,7 @@
       "scenarios": ["workflow-schedules"]
     },
     "schedule-target-owner": {
-      "description": "Worker workflow and schedule writes follow the human-only catalog setting. Existing schedule ownership checks apply in allow mode.",
+      "description": "Worker workflow and schedule writes follow the human-only worker write setting. Existing schedule ownership checks apply when the restriction is off.",
       "scenarios": ["schedule-target-owner", "worker-write-gates"]
     },
     "route-caller-identity": {

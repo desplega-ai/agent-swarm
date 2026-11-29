@@ -101,35 +101,43 @@ export const workerWriteGates: Scenario = {
     const wf = await make("/api/workflows", workflow);
     const sc = await make("/api/schedules", schedule);
     const other = await registerWorker(ctx, "other-write-worker");
-    const admin = await createUser(ctx, "catalog-admin");
+    const admin = await createUser(ctx, "write-settings-admin");
     const token = await ctx.api("POST", `/api/users/${admin}/mcp-tokens`, {
-      body: { label: "catalog write settings" },
+      body: { label: "worker write restrictions" },
     });
     expectStatus(token, [200], "mint configuration admin token");
     const apiKey = asString(asRecord(token.json).plaintext, "admin token");
-    const key = "WORKER_CATALOG_WRITES";
-    const setMode = async (value: "allow" | "deny") => {
+    const key = "RESTRICT_WORKER_WRITES";
+    const setRestriction = async (restricted: boolean) => {
       const write = await ctx.api("PUT", "/api/config", {
         apiKey,
-        body: { scope: "global", key, value },
+        body: { scope: "global", key, value: String(restricted) },
       });
-      expectStatus(write, [200], `set ${key} to ${value}`);
+      expectStatus(write, [200], `set ${key} to ${restricted}`);
       const ready = await pollUntil(
         async () => {
           const probe = await ctx.api("PUT", `/api/workflows/${wf}`, {
             agentId: worker,
             body: { description: "worker mode probe" },
           });
-          return probe.status === (value === "allow" ? 200 : 403);
+          return probe.status === (restricted ? 403 : 200);
         },
         10000,
         100,
       );
-      expect(ready, `the debounced reload applied ${value}`);
+      expect(ready, `the debounced reload applied ${restricted}`);
       return asString(asRecord(write.json).id, "setting id");
     };
     try {
-      const settingId = await setMode("deny");
+      expectStatus(
+        await ctx.api("PUT", "/api/config", {
+          apiKey,
+          body: { scope: "global", key, value: "invalid" },
+        }),
+        [400],
+        "the setting accepts only boolean values",
+      );
+      const settingId = await setRestriction(true);
       await checkLeadDeferrals(ctx, lead, worker);
       expectStatus(
         await ctx.api("POST", "/api/memory/index", {
@@ -187,7 +195,7 @@ export const workerWriteGates: Scenario = {
         for (const skillId of skillIds) await ctx.api("DELETE", `/api/skills/${skillId}`);
       }
       for (const agentId of [worker, lead]) {
-        const change = { scope: "global", key, value: "allow" };
+        const change = { scope: "global", key, value: "false" };
         expectStatus(
           await ctx.api("PUT", "/api/config", { agentId, body: change }),
           [403],
@@ -394,7 +402,7 @@ export const workerWriteGates: Scenario = {
         await conn.close();
       }
     } finally {
-      await setMode("allow");
+      await setRestriction(false);
       await checkLeadDeferrals(ctx, lead, worker);
       for (const [tool, args] of [
         ["create-workflow", workflow],

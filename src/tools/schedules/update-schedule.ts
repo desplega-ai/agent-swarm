@@ -3,7 +3,6 @@ import { CronExpressionParser } from "cron-parser";
 import * as z from "zod";
 import { authorizeAssetKeyWrite } from "@/be/asset-key-auth";
 import { resolveTaskAuditUserId } from "@/be/audit-user";
-import { canWriteSchedule, workerCatalogWritesAllowed } from "@/be/catalog-write-permission";
 import {
   extensionAgentAssignmentError,
   getAgentById,
@@ -25,7 +24,8 @@ import {
   validateRecurringTiming,
 } from "@/be/schedules/validate";
 import { getScript } from "@/be/scripts/db";
-import { catalogWritePrincipal } from "@/http/request-principal";
+import { canWriteSchedule, workerWritesRestricted } from "@/be/worker-write-restriction";
+import { writePrincipal } from "@/http/request-principal";
 import { can } from "@/rbac";
 import { calculateNextRun } from "@/scheduler";
 import {
@@ -163,7 +163,7 @@ export const registerUpdateScheduleTool = (server: McpServer) => {
       title: "Update Scheduled Task",
       annotations: { idempotentHint: true },
       description:
-        "Update an existing scheduled task. Workers can manage schedules by default. With WORKER_CATALOG_WRITES=deny, workers can only edit or delete their own deferrals.",
+        "Update an existing scheduled task. Workers can manage schedules by default. With RESTRICT_WORKER_WRITES=true, workers can only edit or delete their own deferrals.",
       inputSchema: updateScheduleInputSchema,
       outputSchema: swarmToolOutputSchema({
         yourAgentId: z.string().optional(),
@@ -200,8 +200,8 @@ export const registerUpdateScheduleTool = (server: McpServer) => {
       requestInfo,
       _meta,
     ) => {
-      const allowMode = workerCatalogWritesAllowed();
-      if (allowMode && !requestInfo.agentId) {
+      const restricted = workerWritesRestricted();
+      if (!restricted && !requestInfo.agentId) {
         return toolErr('Agent ID not found. Set the "X-Agent-ID" header.');
       }
       // Find the schedule
@@ -215,24 +215,24 @@ export const registerUpdateScheduleTool = (server: McpServer) => {
         return toolErr("Schedule not found.");
       }
 
-      if (allowMode && requestInfo.agentId && !(await getAgentById(requestInfo.agentId))) {
+      if (!restricted && requestInfo.agentId && !(await getAgentById(requestInfo.agentId))) {
         return toolErr("Agent not found.");
       }
 
-      const principal = await catalogWritePrincipal(
+      const principal = await writePrincipal(
         getCurrentRequestAuth(),
         requestInfo.agentId,
         "anonymous-agent",
       );
       if (!canWriteSchedule(principal, schedule, "mcp", { taskType, targetType, targetAgentId })) {
-        if (allowMode && schedule.taskType === "deferred" && principal.kind === "agent") {
+        if (!restricted && schedule.taskType === "deferred" && principal.kind === "agent") {
           return toolErr(
             `Schedule "${schedule.name}" defers another agent's task. Only that agent or a lead can change it.`,
           );
         }
         return toolErr(
           "Changing schedules requires a lead, operator, user, or the owner of a deferral.",
-          allowMode ? undefined : { data: { reason: "catalog_write_denied" } },
+          restricted ? { data: { reason: "worker_write_restricted" } } : undefined,
         );
       }
 
@@ -255,7 +255,7 @@ export const registerUpdateScheduleTool = (server: McpServer) => {
       ) {
         return toolErr(
           `Schedule "${schedule.name}" runs as the agent that created it. Only that agent or a lead can change its targetType, taskTemplate, workflowId, scriptName or scriptArgs.`,
-          allowMode ? undefined : { data: { reason: "catalog_write_denied" } },
+          restricted ? { data: { reason: "worker_write_restricted" } } : undefined,
         );
       }
 

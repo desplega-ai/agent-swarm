@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { CronExpressionParser } from "cron-parser";
 import { z } from "zod";
-import { canWriteSchedule, workerCatalogWritesAllowed } from "@/be/catalog-write-permission";
+import { canWriteSchedule, workerWritesRestricted } from "@/be/worker-write-restriction";
 import { AssetKeyAuthorizationError } from "../be/asset-key-auth";
 import { resolveHttpAuditUserId, resolveHttpRequesterUserId } from "../be/audit-user";
 import { parseScheduleInstant } from "../be/date-utils";
@@ -45,11 +45,7 @@ import {
 import { getRequestAuth } from "../utils/request-auth-context";
 import { authorizeHttpAssetKeyWrite } from "./asset-key-write";
 import { resolveHttpFavoriteOwner } from "./favorite-owner";
-import {
-  agentFirstPrincipal,
-  catalogWritePrincipal,
-  refuseCatalogWrite,
-} from "./request-principal";
+import { agentFirstPrincipal, refuseRestrictedWrite, writePrincipal } from "./request-principal";
 import { route } from "./route-def";
 import { jsonError } from "./utils";
 
@@ -337,7 +333,7 @@ export async function handleSchedules(
   if (createSchedule.match(req.method, pathSegments)) {
     const parsed = await createSchedule.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
-    if (await refuseCatalogWrite(req, res, myAgentId, "schedule.write.any")) return true;
+    if (await refuseRestrictedWrite(req, res, myAgentId, "schedule.write.any")) return true;
     const body = parsed.body;
 
     const isOneTime = body.scheduleType === "one_time";
@@ -646,13 +642,11 @@ export async function handleSchedules(
       jsonError(res, "Schedule not found", 404);
       return true;
     }
-    const principal = await catalogWritePrincipal(getRequestAuth(req), myAgentId);
+    const principal = await writePrincipal(getRequestAuth(req), myAgentId);
     if (!canWriteSchedule(principal, existing, "http", parsed.body)) {
       jsonError(
         res,
-        workerCatalogWritesAllowed() &&
-          principal.kind === "agent" &&
-          existing.taskType === "deferred"
+        !workerWritesRestricted() && principal.kind === "agent" && existing.taskType === "deferred"
           ? `Schedule "${existing.name}" defers another agent's task. Only that agent or a lead can change it.`
           : "Forbidden: changing schedules requires a lead, operator, user, or the owner of a deferral.",
         403,
@@ -890,7 +884,7 @@ export async function handleSchedules(
       jsonError(res, "Schedule not found", 404);
       return true;
     }
-    const principal = await catalogWritePrincipal(getRequestAuth(req), myAgentId);
+    const principal = await writePrincipal(getRequestAuth(req), myAgentId);
     if (!canWriteSchedule(principal, existing, "http")) {
       jsonError(
         res,

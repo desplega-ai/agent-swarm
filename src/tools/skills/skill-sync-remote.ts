@@ -4,7 +4,7 @@ import { resolveTaskAuditUserId } from "@/be/audit-user";
 import { getSkillById, listSkills, updateSkill } from "@/be/db";
 import { parseSkillContent } from "@/be/skill-parser";
 import { fetchRemoteSkillFile } from "@/github/skill-file";
-import { catalogWritePrincipal } from "@/http/request-principal";
+import { writePrincipal } from "@/http/request-principal";
 import { can } from "@/rbac";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
 import { getCurrentRequestAuth } from "@/utils/request-auth-context";
@@ -44,7 +44,7 @@ export const registerSkillSyncRemoteTool = (server: McpServer) => {
     async (args, requestInfo, _meta) => {
       try {
         const target = args.skillId ? await getSkillById(args.skillId) : null;
-        const principal = await catalogWritePrincipal(
+        const principal = await writePrincipal(
           getCurrentRequestAuth(),
           requestInfo.agentId,
           "anonymous-agent",

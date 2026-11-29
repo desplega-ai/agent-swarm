@@ -214,7 +214,7 @@ Native `targetType` replaces the old "workflow trigger references a schedule" in
 
 Use `targetType: "script"` plus `scriptName` / `scriptArgs` when the scheduled work is a reusable script and does not need an interactive agent task. Each fire records a completed or failed run under Script Runs. To keep that table small, the run stores a pointer to the script version instead of a copy of the source.
 
-Workers can manage schedules by default. With `WORKER_CATALOG_WRITES=deny`, workers can only edit or delete their own deferrals. Existing deferral and target ownership checks also apply in allow mode.
+Workers can manage schedules by default. With `RESTRICT_WORKER_WRITES=true`, workers can only edit or delete their own deferrals. Existing deferral and target ownership checks also apply when the restriction is off.
 
 ## Related
 

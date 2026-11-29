@@ -1,6 +1,5 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
-import { canWriteSchedule, workerCatalogWritesAllowed } from "@/be/catalog-write-permission";
 import {
   deleteScheduledTask,
   getAgentById,
@@ -8,7 +7,8 @@ import {
   getScheduledTaskByName,
 } from "@/be/db";
 import { createEvent } from "@/be/events";
-import { catalogWritePrincipal } from "@/http/request-principal";
+import { canWriteSchedule, workerWritesRestricted } from "@/be/worker-write-restriction";
+import { writePrincipal } from "@/http/request-principal";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
 import { getCurrentRequestAuth } from "@/utils/request-auth-context";
 
@@ -19,7 +19,7 @@ export const registerDeleteScheduleTool = (server: McpServer) => {
       rbac: { permission: "schedule.write.any" },
       title: "Delete Scheduled Task",
       description:
-        "Delete a scheduled task permanently. Workers can manage schedules by default. With WORKER_CATALOG_WRITES=deny, workers can only edit or delete their own deferrals.",
+        "Delete a scheduled task permanently. Workers can manage schedules by default. With RESTRICT_WORKER_WRITES=true, workers can only edit or delete their own deferrals.",
       annotations: { destructiveHint: true },
 
       inputSchema: z.object({
@@ -37,8 +37,8 @@ export const registerDeleteScheduleTool = (server: McpServer) => {
       }),
     },
     async ({ scheduleId, name }, requestInfo, _meta) => {
-      const allowMode = workerCatalogWritesAllowed();
-      if (allowMode && !requestInfo.agentId) {
+      const restricted = workerWritesRestricted();
+      if (!restricted && !requestInfo.agentId) {
         return toolErr('Agent ID not found. Set the "X-Agent-ID" header.');
       }
       if (!scheduleId && !name) {
@@ -56,11 +56,11 @@ export const registerDeleteScheduleTool = (server: McpServer) => {
         return toolErr("Schedule not found.");
       }
 
-      if (allowMode && requestInfo.agentId && !(await getAgentById(requestInfo.agentId))) {
+      if (!restricted && requestInfo.agentId && !(await getAgentById(requestInfo.agentId))) {
         return toolErr("Agent not found.");
       }
 
-      const principal = await catalogWritePrincipal(
+      const principal = await writePrincipal(
         getCurrentRequestAuth(),
         requestInfo.agentId,
         "anonymous-agent",
@@ -68,7 +68,7 @@ export const registerDeleteScheduleTool = (server: McpServer) => {
       if (!canWriteSchedule(principal, schedule, "mcp")) {
         return toolErr(
           "Changing schedules requires a lead, operator, user, or the owner of a deferral.",
-          allowMode ? undefined : { data: { reason: "catalog_write_denied" } },
+          restricted ? { data: { reason: "worker_write_restricted" } } : undefined,
         );
       }
 

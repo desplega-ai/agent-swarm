@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { allowsLegacyCatalogWrites } from "../be/catalog-write-permission";
 import { getAgentById } from "../be/db";
+import { allowsUnrestrictedWrite } from "../be/worker-write-restriction";
 import { can, type PermissionVerb, type RbacPrincipal, type RbacResource } from "../rbac";
 import {
   authUser,
@@ -154,8 +154,8 @@ export async function agentFirstPrincipal(
   }))!;
 }
 
-/** Resolve catalog writers. In-process MCP calls without an identity use an anonymous agent. */
-export async function catalogWritePrincipal(
+/** Resolve write principals. In-process MCP calls without an identity use an anonymous agent. */
+export async function writePrincipal(
   auth: HttpRequestAuth | null | undefined,
   agentId: string | undefined,
   unauthenticatedFallback: "operator" | "anonymous-agent" = "operator",
@@ -167,14 +167,14 @@ export async function catalogWritePrincipal(
   }))!;
 }
 
-export async function refuseCatalogWrite(
+export async function refuseRestrictedWrite(
   req: IncomingMessage,
   res: ServerResponse,
   agentId: string | undefined,
   verb: "workflow.write.any" | "schedule.write.any",
 ): Promise<boolean> {
-  const principal = await catalogWritePrincipal(getRequestAuth(req), agentId);
-  if (allowsLegacyCatalogWrites(principal)) return false;
+  const principal = await writePrincipal(getRequestAuth(req), agentId);
+  if (allowsUnrestrictedWrite(principal)) return false;
   const decision = can({ principal, verb, resource: { kind: "none" }, source: "http" });
   if (decision.allow) return false;
   jsonError(res, `Forbidden: ${decision.reason}`, 403);

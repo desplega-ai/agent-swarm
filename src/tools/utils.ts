@@ -453,8 +453,8 @@ const appActionRunningNudge = (r: SwarmToolResult): string | undefined =>
     ? "The run is still going: call `app-action-status` with `waitSeconds: 25` until `run.settled` is true, instead of sleeping or polling app rows."
     : undefined;
 
-const catalogWriteNudge = (r: SwarmToolResult): string | undefined =>
-  !r.ok && r.data?.reason === "catalog_write_denied"
+const restrictedWriteNudge = (r: SwarmToolResult): string | undefined =>
+  !r.ok && r.data?.reason === "worker_write_restricted"
     ? "If the tool requires a lead, send the lead the exact tool call and arguments for the change."
     : undefined;
 
@@ -468,18 +468,18 @@ export const NUDGES: Record<string, (result: SwarmToolResult) => string | undefi
   "script-upsert": scriptAuthoringNudge,
   "launch-script-run": scriptAuthoringNudge,
   "get-script-run": scriptAuthoringNudge,
-  "create-workflow": (r) => catalogWriteNudge(r) ?? workflowLongScriptTimeoutNudge(r),
-  "update-workflow": (r) => catalogWriteNudge(r) ?? workflowLongScriptTimeoutNudge(r),
-  "patch-workflow": (r) => catalogWriteNudge(r) ?? workflowLongScriptTimeoutNudge(r),
-  "patch-workflow-node": (r) => catalogWriteNudge(r) ?? workflowLongScriptTimeoutNudge(r),
+  "create-workflow": (r) => restrictedWriteNudge(r) ?? workflowLongScriptTimeoutNudge(r),
+  "update-workflow": (r) => restrictedWriteNudge(r) ?? workflowLongScriptTimeoutNudge(r),
+  "patch-workflow": (r) => restrictedWriteNudge(r) ?? workflowLongScriptTimeoutNudge(r),
+  "patch-workflow-node": (r) => restrictedWriteNudge(r) ?? workflowLongScriptTimeoutNudge(r),
   "slack-download-file": slackDownloadFileNudge,
   "send-task": modelTierDeprecatedNudge,
   "task-action": modelTierDeprecatedNudge,
-  "create-schedule": (r) => catalogWriteNudge(r) ?? modelTierDeprecatedNudge(r),
-  "update-schedule": (r) => catalogWriteNudge(r) ?? modelTierDeprecatedNudge(r),
-  "patch-schedule": (r) => catalogWriteNudge(r) ?? modelTierDeprecatedNudge(r),
-  "delete-workflow": catalogWriteNudge,
-  "delete-schedule": catalogWriteNudge,
+  "create-schedule": (r) => restrictedWriteNudge(r) ?? modelTierDeprecatedNudge(r),
+  "update-schedule": (r) => restrictedWriteNudge(r) ?? modelTierDeprecatedNudge(r),
+  "patch-schedule": (r) => restrictedWriteNudge(r) ?? modelTierDeprecatedNudge(r),
+  "delete-workflow": restrictedWriteNudge,
+  "delete-schedule": restrictedWriteNudge,
   "slack-read": slackReadNudge,
   "data-query": (r) => {
     if (!r.ok) return undefined;

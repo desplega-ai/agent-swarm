@@ -1,17 +1,15 @@
 import { can, type RbacPrincipal } from "../rbac";
 import type { ScheduledTask } from "../types";
+import { isEnvFlagEnabled } from "../utils/env-flag";
 
-/**
- * Global config overrides the deployment env on each integrations reload.
- * An unset or empty value means the default, `allow`. Any other value denies.
- */
-export function workerCatalogWritesAllowed(): boolean {
-  return (process.env.WORKER_CATALOG_WRITES?.trim() || "allow") === "allow";
+/** Read the effective value after global configuration has been loaded into the environment. */
+export function workerWritesRestricted(): boolean {
+  return isEnvFlagEnabled("RESTRICT_WORKER_WRITES", false);
 }
 
-export function allowsLegacyCatalogWrites(principal: RbacPrincipal): boolean {
+export function allowsUnrestrictedWrite(principal: RbacPrincipal): boolean {
   return (
-    workerCatalogWritesAllowed() &&
+    !workerWritesRestricted() &&
     (principal.kind === "operator" ||
       principal.kind === "user" ||
       (principal.kind === "agent" && principal.agentId !== ""))
@@ -19,7 +17,7 @@ export function allowsLegacyCatalogWrites(principal: RbacPrincipal): boolean {
 }
 
 /**
- * In deny mode a deferral must keep waking the worker that deferred. An edit that
+ * When restrictions are enabled, a worker must keep its deferral assigned to itself. An edit that
  * moves it to another agent, or clears the assignee, would schedule work for
  * someone else, which is the write the gate refuses. A delete changes no assignee.
  */
@@ -44,7 +42,7 @@ export function canWriteSchedule(
     targetAgentId?: string | null;
   },
 ): boolean {
-  const allowed = allowsLegacyCatalogWrites(principal);
+  const allowed = allowsUnrestrictedWrite(principal);
   if (allowed && (principal.kind !== "agent" || !change || schedule.taskType !== "deferred"))
     return true;
   // An owner can manage a deferral while it remains that agent's deferred task.

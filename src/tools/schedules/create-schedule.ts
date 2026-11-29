@@ -4,7 +4,6 @@ import * as z from "zod";
 import { authorizeAssetKeyWrite } from "@/be/asset-key-auth";
 import { resolveTaskAuditUserId, resolveTaskGroupKey } from "@/be/audit-user";
 import { fileCallerSessionIntoGroup } from "@/be/caller-session-group";
-import { workerCatalogWritesAllowed } from "@/be/catalog-write-permission";
 import {
   createScheduledTask,
   extensionAgentAssignmentError,
@@ -16,6 +15,7 @@ import {
 import { modelGroupRefError, modelProfileRefError, taskProfileError } from "@/be/db/model-profiles";
 import { explicitModelErrorForAgent } from "@/be/model-validation";
 import { getScript } from "@/be/scripts/db";
+import { workerWritesRestricted } from "@/be/worker-write-restriction";
 import { calculateNextRun } from "@/scheduler";
 import {
   createToolRegistrar,
@@ -224,8 +224,7 @@ export const registerCreateScheduleTool = (server: McpServer) => {
       requestInfo,
       _meta,
     ) => {
-      const allowMode = workerCatalogWritesAllowed();
-      if (allowMode && !requestInfo.agentId) {
+      if (!workerWritesRestricted() && !requestInfo.agentId) {
         return toolErr('Agent ID not found. Set the "X-Agent-ID" header.');
       }
       const denied = await denyUnless(

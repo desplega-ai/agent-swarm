@@ -1,7 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
 import { resolveHttpAuditActor, resolveHttpAuditUserId } from "../be/audit-user";
-import { workerCatalogWritesAllowed } from "../be/catalog-write-permission";
 import {
   createSkill,
   deleteSkill,
@@ -27,6 +26,7 @@ import {
   syncSkillsToFilesystem,
 } from "../be/skill-sync";
 import { getSkillUsageDetail, getSkillUsageSummary, SKILL_USAGE_WINDOWS } from "../be/skill-usage";
+import { workerWritesRestricted } from "../be/worker-write-restriction";
 import { fetchRemoteSkillFile } from "../github/skill-file";
 import { can, type PermissionVerb, type RbacResource } from "../rbac";
 import {
@@ -36,7 +36,7 @@ import {
   SkillWithInstallInfoSchema,
 } from "../types";
 import { getRequestAuth } from "../utils/request-auth-context";
-import { catalogWritePrincipal } from "./request-principal";
+import { writePrincipal } from "./request-principal";
 import { route } from "./route-def";
 import { jsonError } from "./utils";
 
@@ -595,7 +595,7 @@ async function refuseSkillWrite(
   resource: RbacResource = { kind: "none" },
 ): Promise<boolean> {
   const auth = getRequestAuth(req);
-  const principal = await catalogWritePrincipal(auth, agentId, "anonymous-agent");
+  const principal = await writePrincipal(auth, agentId, "anonymous-agent");
   // Admission checks the role of a user. The legacy skill rules apply to agents.
   if (principal.kind === "user" || principal.kind === "operator") return false;
   if (
@@ -609,7 +609,7 @@ async function refuseSkillWrite(
   if (decision.allow) return false;
   jsonError(
     res,
-    workerCatalogWritesAllowed() && auth?.kind === "agent"
+    !workerWritesRestricted() && auth?.kind === "agent"
       ? `Forbidden: ${decision.reason}`
       : "Forbidden: this skill change requires the lead agent or the skill owner.",
     403,
