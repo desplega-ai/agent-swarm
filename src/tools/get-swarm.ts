@@ -66,11 +66,17 @@ export const registerGetSwarmTool = (server: McpServer) => {
     async ({ includeFull }, requestInfo, _meta) => {
       // A pool agent without a live runtime reports "offline", but a task sent
       // to it starts a runtime. Mark it, so a Lead does not read it as unavailable.
-      const agents = await Promise.all(
+      const listed = await Promise.all(
         (await getAllAgents({ slim: !includeFull })).map(async (a) =>
           (await isAgentOnDemand(a)) ? { ...a, onDemand: true } : a,
         ),
       );
+      // The caller goes first: past the MCP wire limit the agents array is cut from the
+      // end, and a large swarm would otherwise drop the caller's own entry.
+      const agents = [
+        ...listed.filter((a) => a.id === requestInfo.agentId),
+        ...listed.filter((a) => a.id !== requestInfo.agentId),
+      ];
 
       // Include the ID — send-task targets agents by ID, and text-only
       // harnesses never see the structured data to look it up.

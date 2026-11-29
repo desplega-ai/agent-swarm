@@ -122,6 +122,11 @@ export type E2eResult = {
     passed: boolean;
   };
   ok: boolean;
+  /**
+   * Set on the file the runner rewrites after each scenario, absent on the final one. A run
+   * killed before it ends (a CI job timeout) leaves this behind instead of no file.
+   */
+  partial?: { completed: number; lastScenario: string };
 };
 
 export type Options = {

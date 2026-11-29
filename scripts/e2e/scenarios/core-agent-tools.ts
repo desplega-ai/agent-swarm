@@ -28,8 +28,9 @@ async function overviewTools(ctx: ScenarioContext, conn: McpConnection, workerId
   );
   expect(outcome.text.includes(workerId), "get-swarm text channel omits the worker id");
   let agents = asRecords(outcome.data, "agents");
-  const slim = agents.find((agent) => agent.id === workerId);
-  expect(slim !== undefined, "get-swarm omitted the calling agent");
+  // First, so a list cut at the wire limit (a large swarm) still carries the caller.
+  const slim = agents[0];
+  expect(slim?.id === workerId, "get-swarm does not list the calling agent first");
   expect(outcome.data.yourAgentId === workerId, "get-swarm yourAgentId is wrong");
   expect(!("soulMd" in slim) && !("claudeMd" in slim), "Slim get-swarm carries identity markdown");
 

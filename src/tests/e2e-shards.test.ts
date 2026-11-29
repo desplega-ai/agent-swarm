@@ -121,6 +121,20 @@ describe("merge", () => {
     );
     expect(failed.ok).toBe(false);
     expect(failed.mergeProblems).toContain("shard 3/3 failed");
+
+    const killed = shard(3, { calledTools: ["t2"] }, false);
+    killed.result = { ...killed.result!, partial: { completed: 1, lastScenario: "s3" } };
+    const partial = mergeShardResults(
+      [shards[0]!, shards[1]!, killed],
+      EMPTY_MANIFEST,
+      [],
+      "2026-11-11",
+      strict,
+    );
+    expect(partial.ok).toBe(false);
+    expect(partial.mergeProblems).toContain(
+      "shard-3.json: the shard stopped after s3 (1 scenarios)",
+    );
   });
 
   test("an expired quarantine entry fails the merged run", () => {
