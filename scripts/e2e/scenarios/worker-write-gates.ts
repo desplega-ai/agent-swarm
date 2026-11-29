@@ -17,7 +17,10 @@ async function checkLeadDeferrals(ctx: ScenarioContext, lead: string, worker: st
       const ownerMcp = owner === lead ? leadMcp : await ctx.connectMcp(owner);
       try {
         for (const transport of ["http", "mcp"]) {
-          const taskId = await createAssignedTask(ctx, owner, "Check lead deferral management");
+          // Claim this fixture before the lead's pending worker follow-ups.
+          const taskId = await createAssignedTask(ctx, owner, "Check lead deferral management", {
+            priority: owner === lead ? 100 : 50,
+          });
           await claimTask(ctx, owner, taskId);
           const deferred = await expectToolOk(ownerMcp, "defer-task", {
             taskId,
