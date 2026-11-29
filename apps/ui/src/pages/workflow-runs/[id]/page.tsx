@@ -20,6 +20,7 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { readStringParam, useUrlSearchState } from "@/hooks/use-url-search-state";
 import { foreachParentIds, parseSyntheticStepId } from "@/lib/synthetic-step-id";
 import { formatElapsed, formatSmartTime } from "@/lib/utils";
+import { scrollBehavior } from "../../../lib/scroll-behavior";
 import { MobileRunView, type StepListEntry } from "./mobile-run-view";
 
 export default function WorkflowRunDetailPage() {
@@ -184,7 +185,7 @@ export default function WorkflowRunDetailPage() {
       if (isMobile) return;
       requestAnimationFrame(() => {
         const el = stepRefs.current.get(ownStepIds[0] ?? nodeId);
-        el?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        el?.scrollIntoView({ behavior: scrollBehavior(), block: "nearest" });
       });
     },
     [

@@ -16,10 +16,10 @@ interface CpuIconProps extends HTMLAttributes<HTMLDivElement> {
   size?: number;
 }
 
+// One 300ms ease-out pass, like the other nav icons (DESIGN.md § Motion).
 const TRANSITION: Transition = {
-  duration: 0.5,
-  ease: "easeInOut",
-  repeat: 1,
+  duration: 0.3,
+  ease: [0.2, 0, 0, 1],
 };
 
 const Y_VARIANTS: Variants = {

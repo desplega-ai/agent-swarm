@@ -90,8 +90,9 @@ export function CodeViewer({
             onClick={() => setWrap((w) => !w)}
             aria-pressed={wrap}
             aria-label={wrap ? "Disable line wrap" : "Wrap long lines"}
+            data-slot="button"
             className={cn(
-              "inline-flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted-foreground/15 hover:text-foreground",
+              "inline-flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted-foreground/15 hover:text-foreground active:scale-[0.97] motion-reduce:active:scale-100",
               wrap && "bg-muted-foreground/15 text-foreground",
             )}
           >
@@ -101,8 +102,9 @@ export function CodeViewer({
             type="button"
             onClick={() => copy(source)}
             aria-label={copied ? "Copied" : "Copy source"}
+            data-slot="button"
             className={cn(
-              "inline-flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted-foreground/15 hover:text-foreground",
+              "inline-flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted-foreground/15 hover:text-foreground active:scale-[0.97] motion-reduce:active:scale-100",
               copied && "text-status-success-strong",
             )}
           >

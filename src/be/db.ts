@@ -649,6 +649,10 @@ export async function getSlackRenderV2ActivatedAt(): Promise<string | null> {
 }
 
 export async function ensureSlackRenderV2Activation(): Promise<string> {
+  // The row is written once and never changes. Every render pass calls this, so read first (the
+  // repository caches the read) and insert only when it is missing: an insert drops that cache.
+  const existing = await getSlackRenderV2ActivatedAt();
+  if (existing) return existing;
   const activatedAt = new Date().toISOString();
   await getStorage().repos.slack.ensureRenderV2Activation(activatedAt);
   const persisted = await getSlackRenderV2ActivatedAt();
@@ -662,6 +666,9 @@ export async function getSlackDelegationActivatedAt(): Promise<string | null> {
 }
 
 export async function ensureSlackDelegationActivation(): Promise<string> {
+  // Same as ensureSlackRenderV2Activation: set once, so a present value needs no write.
+  const existing = await getSlackDelegationActivatedAt();
+  if (existing) return existing;
   const activatedAt = new Date().toISOString();
   await getStorage().repos.slack.ensureDelegationActivation(activatedAt);
   const persisted = await getSlackDelegationActivatedAt();
