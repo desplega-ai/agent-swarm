@@ -29233,7 +29233,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List RBAC roles with their verbs */
+        /** List RBAC roles with their verbs and dashboard sections */
         get: operations["rbac_listRoles"];
         put?: never;
         post?: never;
@@ -34773,6 +34773,9 @@ export interface components {
             tags: string[];
             createdAt: string;
         };
+        RbacCatalogRole: components["schemas"]["RbacRole"] & {
+            sections: ("home" | "sessions" | "files" | "pages" | "apps" | "schedules" | "workflows" | "approvals" | "channels" | "tools" | "ai-providers" | "agents" | "tasks" | "skills" | "memory" | "scripts" | "usage" | "people" | "roles" | "configuration" | "extensions" | "runtime-pools" | "repos" | "debug" | "secrets" | "templates" | "playground" | "fetch-credentials")[];
+        };
         RbacRole: {
             id: string;
             name: string;
@@ -39352,7 +39355,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        roles: components["schemas"]["RbacRole"][];
+                        roles: components["schemas"]["RbacCatalogRole"][];
                     };
                 };
             };

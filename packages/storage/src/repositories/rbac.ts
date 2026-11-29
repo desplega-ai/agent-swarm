@@ -14,6 +14,7 @@ export type RoleRow = {
   description: string | null;
   isBuiltin: number;
   grantsAll: number;
+  sections: string | null;
   createdAt: string;
 };
 
@@ -46,6 +47,16 @@ export type BuiltinRoleSeed = {
   name: string;
   description: string;
   grantsAll: boolean;
+  sections: string | null;
+};
+
+export type CustomRoleWrite = {
+  id: string;
+  name: string;
+  description: string | null;
+  sections: string | null;
+  verbs: readonly string[];
+  actorUserId: string | null;
 };
 
 export interface RbacRepository {
@@ -64,6 +75,13 @@ export interface RbacRepository {
   listRoles(): Promise<RoleRow[]>;
   /** Every role permission, by verb then role id (the primary key). */
   listRolePermissions(): Promise<{ roleId: string; verb: string }[]>;
+  insertCustomRole(role: CustomRoleWrite): Promise<void>;
+  /** Replaces the role fields and verbs. Returns the number of roles updated. */
+  updateCustomRole(role: CustomRoleWrite): Promise<number>;
+  /** Returns the number of custom roles deleted. */
+  deleteCustomRole(roleId: string): Promise<number>;
+  /** Counts existing users who hold the role and are not merge sources. */
+  countRoleHolders(roleId: string): Promise<number>;
   /** Attaches the role; a role the user already holds is left as it is. */
   attachUserRole(userId: string, roleId: string, createdBy: string | null): Promise<void>;
   detachUserRole(userId: string, roleId: string): Promise<void>;
@@ -139,7 +157,7 @@ export abstract class BaseRbacRepository implements RbacRepository {
 
   listUserRoles(userId: string): Promise<RoleRow[]> {
     return this.db.query<RoleRow>(sql`
-      SELECT r.id, r.name, r.description, r."isBuiltin", r."grantsAll", r."createdAt"
+      SELECT r.id, r.name, r.description, r."isBuiltin", r."grantsAll", r.sections, r."createdAt"
       FROM principal_roles pr
       JOIN roles r ON r.id = pr."roleId"
       WHERE pr."principalType" = 'user' AND pr."principalId" = ${userId}
@@ -148,12 +166,69 @@ export abstract class BaseRbacRepository implements RbacRepository {
 
   listRoles(): Promise<RoleRow[]> {
     return this.db.query<RoleRow>(
-      sql`SELECT id, name, description, "isBuiltin", "grantsAll", "createdAt" FROM roles ORDER BY name`,
+      sql`SELECT id, name, description, "isBuiltin", "grantsAll", sections, "createdAt" FROM roles ORDER BY name`,
     );
   }
 
   listRolePermissions(): Promise<{ roleId: string; verb: string }[]> {
     return this.db.query(sql`SELECT "roleId", verb FROM role_permissions ORDER BY verb, "roleId"`);
+  }
+
+  async insertCustomRole(role: CustomRoleWrite): Promise<void> {
+    await this.db.transaction(async () => {
+      await this.db.run(sql`
+        INSERT INTO roles (id, name, description, sections, "isBuiltin", "grantsAll", created_by)
+        VALUES (${role.id}, ${role.name}, ${role.description}, ${role.sections}, ${false}, ${false}, ${role.actorUserId})`);
+      await this.insertCustomRoleVerbs(role.id, role.verbs, role.actorUserId);
+    });
+  }
+
+  updateCustomRole(role: CustomRoleWrite): Promise<number> {
+    return this.db.transaction(async () => {
+      const { changes } = await this.db.run(sql`
+        UPDATE roles
+        SET name = ${role.name}, description = ${role.description}, sections = ${role.sections},
+            "lastUpdatedAt" = ${nowText}, updated_by = ${role.actorUserId}
+        WHERE id = ${role.id} AND "isBuiltin" = ${false}`);
+      if (changes === 0) return 0;
+      // Apply only the difference, so a kept grant keeps its created_by and createdAt.
+      const held = new Set(await this.listRoleVerbs(role.id));
+      const wanted = new Set(role.verbs);
+      for (const verb of held) {
+        if (!wanted.has(verb)) await this.deleteRolePermission(role.id, verb);
+      }
+      const added = [...wanted].filter((verb) => !held.has(verb));
+      await this.insertCustomRoleVerbs(role.id, added, role.actorUserId);
+      return changes;
+    });
+  }
+
+  private async insertCustomRoleVerbs(
+    roleId: string,
+    verbs: readonly string[],
+    actorUserId: string | null,
+  ): Promise<void> {
+    for (const verb of new Set(verbs)) {
+      await this.db.run(sql`
+        INSERT INTO role_permissions ("roleId", verb, created_by)
+        VALUES (${roleId}, ${verb}, ${actorUserId})`);
+    }
+  }
+
+  async deleteCustomRole(roleId: string): Promise<number> {
+    const { changes } = await this.db.run(sql`
+      DELETE FROM roles WHERE id = ${roleId} AND "isBuiltin" = ${false}`);
+    return changes;
+  }
+
+  async countRoleHolders(roleId: string): Promise<number> {
+    const row = await this.db.get<{ n: number | string }>(sql`
+      SELECT COUNT(*) AS n
+      FROM principal_roles pr
+      JOIN users u ON u.id = pr."principalId"
+      WHERE pr."roleId" = ${roleId} AND pr."principalType" = 'user'
+        AND u."mergedIntoUserId" IS NULL`);
+    return Number(row?.n ?? 0);
   }
 
   async attachUserRole(userId: string, roleId: string, createdBy: string | null): Promise<void> {
@@ -238,8 +313,8 @@ export abstract class BaseRbacRepository implements RbacRepository {
 
   async insertBuiltinRole(r: BuiltinRoleSeed): Promise<number> {
     const result = await this.db.run(sql`
-      INSERT INTO roles (id, name, description, "isBuiltin", "grantsAll")
-      VALUES (${r.id}, ${r.name}, ${r.description}, ${true}, ${r.grantsAll})
+      INSERT INTO roles (id, name, description, "isBuiltin", "grantsAll", sections)
+      VALUES (${r.id}, ${r.name}, ${r.description}, ${true}, ${r.grantsAll}, ${r.sections})
       ON CONFLICT DO NOTHING`);
     return result.changes;
   }
@@ -248,13 +323,14 @@ export abstract class BaseRbacRepository implements RbacRepository {
     const result = await this.db.run(sql`
       UPDATE roles
       SET name = ${r.name}, description = ${r.description}, "isBuiltin" = ${true},
-          "grantsAll" = ${r.grantsAll}, "lastUpdatedAt" = ${nowText}
+          "grantsAll" = ${r.grantsAll}, sections = ${r.sections}, "lastUpdatedAt" = ${nowText}
       WHERE id = ${r.id}
         AND (
           name <> ${r.name}
           OR COALESCE(description, '') <> COALESCE(${r.description}, '')
           OR "isBuiltin" <> ${true}
           OR "grantsAll" <> ${r.grantsAll}
+          OR sections IS DISTINCT FROM ${r.sections}
         )`);
     return result.changes;
   }

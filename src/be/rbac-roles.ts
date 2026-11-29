@@ -1,6 +1,12 @@
 import type { RoleGrantRow, RoleRow, RoleSummaryRow } from "@desplega/storage";
 import type { PermissionVerb } from "../rbac";
 import { PermissionVerbSchema } from "../rbac";
+import {
+  DASHBOARD_SECTION_IDS,
+  type DashboardSectionId,
+  isSectionId,
+  LEGACY_OPEN_SECTIONS,
+} from "../rbac/sections";
 import { invalidateTelemetryUserRole } from "../telemetry-identity";
 import { isEnvFlagEnabled } from "../utils/env-flag";
 import { getStorage } from "./storage";
@@ -15,6 +21,7 @@ type BuiltinRoleDefinition = {
   name: string;
   description: string;
   grantsAll: boolean;
+  sections: readonly DashboardSectionId[] | null;
   verbs: PermissionVerb[];
 };
 
@@ -25,6 +32,7 @@ export const BUILTIN_ROLES = [
     description: "Full access including verb-less routes (legacy-equivalent default).",
     isBuiltin: true,
     grantsAll: true,
+    sections: null,
     verbs: [] as PermissionVerb[],
   },
   {
@@ -33,6 +41,7 @@ export const BUILTIN_ROLES = [
     description: "Own-task lifecycle: what legacy policy grants user principals.",
     isBuiltin: true,
     grantsAll: false,
+    sections: LEGACY_OPEN_SECTIONS,
     verbs: [
       "task.create.own",
       "task.read.own",
@@ -57,6 +66,7 @@ export const BUILTIN_ROLES = [
     description: "Read-only: no task, approval or script writes.",
     isBuiltin: true,
     grantsAll: false,
+    sections: LEGACY_OPEN_SECTIONS,
     verbs: [
       "checklist.write.own",
       "favorite.write.own",
@@ -77,6 +87,7 @@ export const BUILTIN_ROLES = [
     description: "Extra role: opt in to every user's tasks and sessions, read-only.",
     isBuiltin: true,
     grantsAll: false,
+    sections: [],
     verbs: ["session.read.all"],
   },
   {
@@ -88,6 +99,7 @@ export const BUILTIN_ROLES = [
       "Extra role: create and follow own tasks (optionally bound to a Slack thread), trigger workflows, send workflow events, and launch or cancel durable runs of the global scripts in SCRIPT_RUN_USER_ALLOWLIST (each runs as its owning agent).",
     isBuiltin: true,
     grantsAll: false,
+    sections: [],
     verbs: [
       "task.create.own",
       "task.read.own",
@@ -310,7 +322,28 @@ export async function listUserRoles(userId: string): Promise<UserRole[]> {
   return rows.map(roleRowToUserRole);
 }
 
-export type RbacRoleCatalogEntry = UserRole & { primary: boolean; verbs: string[] };
+function parseRoleSections(stored: string | null): DashboardSectionId[] {
+  if (stored === null) return [];
+  try {
+    const parsed: unknown = JSON.parse(stored);
+    return Array.isArray(parsed) ? parsed.filter(isSectionId) : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function getUserSections(userId: string): Promise<DashboardSectionId[]> {
+  const roles = await rbacRepo().listUserRoles(userId);
+  if (roles.some((role) => role.grantsAll === 1)) return [...DASHBOARD_SECTION_IDS];
+
+  return [...new Set(roles.flatMap((role) => parseRoleSections(role.sections)))];
+}
+
+export type RbacRoleCatalogEntry = UserRole & {
+  primary: boolean;
+  verbs: string[];
+  sections: DashboardSectionId[];
+};
 
 /** Every role with its verbs, for the role picker. */
 export async function listRbacRoles(): Promise<RbacRoleCatalogEntry[]> {
@@ -320,6 +353,7 @@ export async function listRbacRoles(): Promise<RbacRoleCatalogEntry[]> {
     ...roleRowToUserRole(row),
     primary: PRIMARY_ROLE_NAMES.includes(row.name),
     verbs: perms.filter((p) => p.roleId === row.id).map((p) => p.verb),
+    sections: parseRoleSections(row.sections),
   }));
 }
 
@@ -445,6 +479,7 @@ export async function ensureRbacSeedsSynced(opts?: {
         name: role.name,
         description: role.description,
         grantsAll: Boolean(role.grantsAll),
+        sections: role.sections === null ? null : JSON.stringify(role.sections),
       };
       const inserted = await rbac.insertBuiltinRole(seed);
       stats.rolesInserted += inserted;

@@ -5647,6 +5647,57 @@
           "createdAt"
         ]
       },
+      "RbacCatalogRole": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/RbacRole"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "sections": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "home",
+                    "sessions",
+                    "files",
+                    "pages",
+                    "apps",
+                    "schedules",
+                    "workflows",
+                    "approvals",
+                    "channels",
+                    "tools",
+                    "ai-providers",
+                    "agents",
+                    "tasks",
+                    "skills",
+                    "memory",
+                    "scripts",
+                    "usage",
+                    "people",
+                    "roles",
+                    "configuration",
+                    "extensions",
+                    "runtime-pools",
+                    "repos",
+                    "debug",
+                    "secrets",
+                    "templates",
+                    "playground",
+                    "fetch-credentials"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "sections"
+            ]
+          }
+        ]
+      },
       "RbacRole": {
         "type": "object",
         "properties": {
@@ -72369,7 +72420,7 @@
     "/api/rbac/roles": {
       "get": {
         "operationId": "rbac_listRoles",
-        "summary": "List RBAC roles with their verbs",
+        "summary": "List RBAC roles with their verbs and dashboard sections",
         "tags": [
           "Users"
         ],
@@ -72389,7 +72440,7 @@
                     "roles": {
                       "type": "array",
                       "items": {
-                        "$ref": "#/components/schemas/RbacRole"
+                        "$ref": "#/components/schemas/RbacCatalogRole"
                       }
                     }
                   },

@@ -256,7 +256,7 @@ Changes against the proposed table: Configuration lost `extension.install.inline
 - [x] The agent prints the final area table from `AREAS` with a one-off `bun -e` script and checks that 116 verbs (plus any new ones on main) each appear exactly once across areas and exclusions.
 
 #### Manual Verification:
-- [ ] Taras confirms the area table and the exclusion list.
+- [x] Taras confirms the area table and the exclusion list.
 
 **Implementation Note**: After this phase, pause for manual confirmation. Commit as `[phase 1] rbac page and area registries` after verification passes.
 
@@ -285,14 +285,14 @@ The `roles` table has a `sections` column on both engines, and the storage layer
 ### Success Criteria:
 
 #### Automated Verification:
-- [ ] Both chains agree: `bun run check:schema-parity && bash scripts/check-migration-conflicts.sh && bun run check:no-new-triggers`
-- [ ] Text column check passes: `bun scripts/check-text-columns.ts`
-- [ ] Storage contract tests pass on both engines: `bun test packages/storage-sqlite/test/contract.test.ts && bun run test:storage:postgres`
-- [ ] Storage boundary checks pass: `bun run check:storage-boundary && bun run check:sql-portability`
-- [ ] A fresh database applies the migration and the default-role trigger still works, on both engines: `bun run e2e --only trigger-rbac-default-role && bun run e2e --engine postgres --only trigger-rbac-default-role`
+- [x] Both chains agree: `bun run check:schema-parity && bash scripts/check-migration-conflicts.sh && bun run check:no-new-triggers`
+- [x] Text column check passes: `bun scripts/check-text-columns.ts`
+- [x] Storage contract tests pass on both engines: `bun test packages/storage-sqlite/test/contract.test.ts && bun run test:storage:postgres`
+- [x] Storage boundary checks pass: `bun run check:storage-boundary && bun run check:sql-portability`
+- [x] A fresh database applies the migration and the default-role trigger still works, on both engines: `bun run e2e --only trigger-rbac-default-role && bun run e2e --engine postgres --only trigger-rbac-default-role`
 
 #### Automated QA:
-- [ ] The agent boots the API on a copy of an existing SQLite database (`DATABASE_PATH=<copy> DESPLEGA_TELEMETRY_ENV=test bun run start:http`), calls `GET /api/rbac/roles`, confirms that `requester` and `viewer` return the eight legacy pages in `sections`, and stops the server.
+- [x] The agent boots the API on a copy of an existing SQLite database (`DATABASE_PATH=<copy> DESPLEGA_TELEMETRY_ENV=test bun run start:http`), calls `GET /api/rbac/roles`, confirms that `requester` and `viewer` return the eight legacy pages in `sections`, and stops the server.
 
 #### Manual Verification:
 - [ ] None.
@@ -335,7 +335,7 @@ Extend `RbacRoleSchema` and `GET /api/rbac/roles`: each role returns `verbs`, `s
 
 #### 5. Scenarios and docs
 **File**: `scripts/e2e/scenarios/rbac-role-management.ts` (new), `scripts/e2e/scenarios/platform-users.ts` (scenario `platform-users-access`), `scripts/e2e/scenarios/invites.ts`, `scripts/e2e/coverage-manifest.json`, `openapi.json`
-**Changes**: Cover create, duplicate, built-in and reserved name, unknown area and page, a page of an area at None, a body with `verbs` or `grantsAll` (400), a rename attempt (400), levels expansion, page tuning, patch, built-in read-only, delete while held, delete, a user token without grant-all, an agent, no auth, a custom role as the only role of a user, an invite with a custom role, whoami sections for a viewer, a custom role and an admin, a role whose only holder was deleted (delete succeeds), and MCP tool admission on `/mcp-user` for a user token with a custom role (one allowed tool, one refused). Switch `rbac-area-levels` from the storage helper to the API. Run `bun run docs:openapi`.
+**Changes**: Cover create, duplicate, built-in and reserved name, unknown area and page, a page of an area at None, a body with `verbs` or `grantsAll` (400), a rename attempt (400), levels expansion, page tuning, patch, built-in read-only, delete while held, delete, a user token without grant-all, an agent, no auth, a custom role as the only role of a user, an invite with a custom role, whoami sections for a viewer, a custom role and an admin, whoami sections for a user with a custom main role plus an extra role whose pages overlap (the union, no duplicates; this is the only proof of `getUserSections` from Phase 2, on both engines), a role whose only holder was deleted (delete succeeds), and MCP tool admission on `/mcp-user` for a user token with a custom role (one allowed tool, one refused). Switch `rbac-area-levels` from the storage helper to the API. Run `bun run docs:openapi`.
 
 ### Success Criteria:
 

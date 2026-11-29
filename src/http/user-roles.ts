@@ -21,21 +21,29 @@ import {
 } from "../be/rbac-roles";
 import { recordIdentityEvent } from "../be/users";
 import { can, isRbacEnabled } from "../rbac";
+import { DASHBOARD_SECTION_IDS } from "../rbac/sections";
 import { RbacRoleSchema, UserRbacRolesSchema } from "../types";
 import { getOperatorActor } from "./operator-actor";
 import { agentFirstPrincipal, authUserId, rejectGuest, requireAuthKind } from "./request-principal";
 import { route } from "./route-def";
 import { jsonError } from "./utils";
 
+const RbacCatalogRoleSchema = RbacRoleSchema.extend({
+  sections: z.array(z.enum(DASHBOARD_SECTION_IDS)),
+}).openapi("RbacCatalogRole");
+
 const listRolesRoute = route({
   method: "get",
   path: "/api/rbac/roles",
   pattern: ["api", "rbac", "roles"],
   operationId: "rbac_listRoles",
-  summary: "List RBAC roles with their verbs",
+  summary: "List RBAC roles with their verbs and dashboard sections",
   tags: ["Users"],
   responses: {
-    200: { description: "Role catalog", schema: z.object({ roles: z.array(RbacRoleSchema) }) },
+    200: {
+      description: "Role catalog",
+      schema: z.object({ roles: z.array(RbacCatalogRoleSchema) }),
+    },
   },
 });
 
@@ -78,7 +86,8 @@ const setUserRolesRoute = route({
 async function composeRoles(userId: string) {
   const [catalog, held] = await Promise.all([listRbacRoles(), listUserRoles(userId)]);
   const names = new Set(held.map((role) => role.name));
-  return { userId, roles: catalog.filter((role) => names.has(role.name)) };
+  const roles = catalog.filter((role) => names.has(role.name)).map(({ sections, ...role }) => role);
+  return { userId, roles };
 }
 
 /** Operator or user only; agents never change human roles, even with the shared key. */
