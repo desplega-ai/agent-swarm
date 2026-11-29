@@ -8013,6 +8013,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "Agent token names another agent or its task",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -8053,6 +8063,16 @@
                   "required": [
                     "deleted"
                   ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Session belongs to another agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -8099,6 +8119,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "Session belongs to another agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -8139,6 +8169,16 @@
                   "required": [
                     "updated"
                   ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Session belongs to another agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -8203,6 +8243,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "Session belongs to another agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -8250,6 +8300,16 @@
                   "required": [
                     "cleaned"
                   ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Agent token cleans up beyond its own sessions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
