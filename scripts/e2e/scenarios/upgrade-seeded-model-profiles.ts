@@ -8,6 +8,9 @@ import type { Scenario } from "../run";
 // this scenario edits two of them the way an operator would:
 //   - codex-ultra: effort set           -> kept, old model and all
 //   - cursor-smol: a fallback list set  -> kept
+//   - dsh-smart: a malformed fallback list, opencode-smart: a malformed effort.
+//     Parsing reads both back as none, but the stored row is not the seed's:
+//     kept, and their `seed` badge reads `edited`, not `refresh-pending`.
 // The untouched seeds move to today's map. The main API pins the fresh-DB values
 // and the `seed` status: a fresh seed reads `default`, an edit `edited`, and a
 // PATCH with `seed.defaults` resets it.
@@ -60,15 +63,22 @@ export const upgradeSeededModelProfiles: Scenario = {
     expect(resetState === "default", `claude-smart after a reset reads ${String(resetState)}`);
 
     // A model the tier once shipped is `refresh-pending`: the next boot moves it.
-    const codexDefaults = { body: asRecord(asRecord((await profile(ctx.api, "codex-smart")).seed).defaults) };
+    const codexDefaults = {
+      body: asRecord(asRecord((await profile(ctx.api, "codex-smart")).seed).defaults),
+    };
     try {
       expectStatus(
-        await ctx.api("PATCH", "/api/model-profiles/codex-smart", { body: { model: "gpt-6.1-sol" } }),
+        await ctx.api("PATCH", "/api/model-profiles/codex-smart", {
+          body: { model: "gpt-6.1-sol" },
+        }),
         [200],
         "set codex-smart to a retired seed model",
       );
       const pending = await seedState(ctx.api, "codex-smart");
-      expect(pending === "refresh-pending", `codex-smart on a retired model reads ${String(pending)}`);
+      expect(
+        pending === "refresh-pending",
+        `codex-smart on a retired model reads ${String(pending)}`,
+      );
     } finally {
       expectStatus(
         await ctx.api("PATCH", "/api/model-profiles/codex-smart", codexDefaults),
@@ -84,6 +94,8 @@ export const upgradeSeededModelProfiles: Scenario = {
         codexSmart: model("codex-smart"),
         codexUltra: model("codex-ultra"),
         cursorSmol: model("cursor-smol"),
+        dshSmart: model("dsh-smart"),
+        opencodeSmart: model("opencode-smart"),
       };
       expect(
         before.codexSmart !== TODAY["codex-smart"] && before.codexUltra !== TODAY["codex-ultra"],
@@ -96,6 +108,8 @@ export const upgradeSeededModelProfiles: Scenario = {
         `UPDATE model_profiles SET fallbacks = '["cursor-regular"]' WHERE name = ?`,
         "cursor-smol",
       );
+      set(`UPDATE model_profiles SET fallbacks = '{"k":"x"}' WHERE name = ?`, "dsh-smart");
+      set("UPDATE model_profiles SET effort = 'legacy-effort' WHERE name = ?", "opencode-smart");
       return before;
     });
     const fixture = await ctx.startFixtureSut(edited.fixture);
@@ -122,6 +136,18 @@ export const upgradeSeededModelProfiles: Scenario = {
           JSON.stringify(smol.fallbacks) === '["cursor-regular"]',
         `cursor-smol: an operator's edit was overwritten: ${String(smol.model)} / ${JSON.stringify(smol.fallbacks)}`,
       );
+      // A malformed column parses to none; the badge still reads the stored row.
+      for (const [name, oldModel] of [
+        ["dsh-smart", edited.result.dshSmart],
+        ["opencode-smart", edited.result.opencodeSmart],
+      ] as const) {
+        const row = await profile(fixture.api, name);
+        const state = asRecord(row.seed).state;
+        expect(
+          row.model === oldModel && state === "edited",
+          `${name}: a malformed stored column reads ${String(row.model)} / seed ${String(state)}`,
+        );
+      }
     } finally {
       await fixture.stop();
     }
