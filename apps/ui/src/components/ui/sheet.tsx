@@ -41,16 +41,21 @@ function SheetContent({
   children,
   side = "right",
   showCloseButton = true,
+  instant = false,
   ...props
 }: React.ComponentProps<typeof SheetPrimitive.Content> & {
   side?: "top" | "right" | "bottom" | "left";
   showCloseButton?: boolean;
+  /** Open and close in one frame, with no slide and no backdrop fade. For a
+   * sheet toggled from the keyboard (DESIGN.md § Motion). */
+  instant?: boolean;
 }) {
   return (
     <SheetPortal>
-      <SheetOverlay />
+      <SheetOverlay data-sheet-instant={instant || undefined} />
       <SheetPrimitive.Content
         data-slot="sheet-content"
+        data-sheet-instant={instant || undefined}
         className={cn(
           // Large-surface motion: the swift sheet curve, exit faster than
           // enter (the user is already moving on) — DESIGN.md § Motion.

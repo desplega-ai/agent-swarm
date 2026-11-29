@@ -16,7 +16,7 @@ collapse/reveal via the shared `AnimatedReveal` (`components/shared/animated-rev
 150/120 `speed="fast"`
 for frequently-toggled surfaces like session-log expanders (click-driven toggles animate; data CHANGES never do);
 global sidebar rail width/left
-200ms on `ease-swift`
+200ms on `ease-swift` on a click (Cmd+B and route changes snap via `withNavInstant` in `lib/nav-instant.ts`; under 768px, Ctrl+B and Escape open and close the sidebar sheet through `SheetContent instant`)
 (the stock shadcn `ease-linear` is banned, no linear easing anywhere except shimmer loops). Keep Radix overlays on the shadcn CSS `animate-in/out` classes, do not rebase them onto motion/react.
 
 `Button` transitions live in the un-layered `[data-slot="button"]` block in `globals.css`, NOT in Tailwind classes: colors follow linger timing while transform presses at 100ms and releases at 200ms.

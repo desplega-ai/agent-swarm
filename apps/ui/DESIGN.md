@@ -303,7 +303,7 @@ Utilitarian and crisp: small radii (6–10px), 36px control heights, restrained 
   Frequently-toggled surfaces (session-log expanders: tool cards, step groups, thinking rows, raw JSON) use the `fast` tier
   (150/120): the frequency rule shaves the budget, it doesn't zero it, because these are CLICK-driven.
   Data CHANGES (polls, rows streaming in, list refreshes) still get no animation, with one exception: while a task runs, text that grows between polls reveals word by word (`useRevealText` in `hooks/use-reveal-text.ts`, pacing in `lib/reveal-text.ts`) and transcript rows that a poll adds fade in (200 ms). History, first load, a finished task and reduced motion render at once. The header chevron rotates (150ms) instead of swapping glyphs.
-  The global sidebar rail (shadcn `sidebar.tsx`) runs its width/left transitions at 200ms on `ease-swift`.
+  The global sidebar rail (shadcn `sidebar.tsx`) runs its width/left transitions at 200ms on `ease-swift` when a click toggles it; Cmd+B and route-driven collapses snap through `withNavInstant` (`lib/nav-instant.ts`). Under 768px the rail is a sheet: Ctrl+B and Escape open and close it in one frame (`<SheetContent instant>`), and a tap still slides it.
   The stock `ease-linear` is banned, like all linear easing outside shimmer liveness loops.
 
 ### Animated icons

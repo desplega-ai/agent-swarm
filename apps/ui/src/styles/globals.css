@@ -506,14 +506,25 @@ button[data-slot="sidebar-rail"] {
   transition: none !important;
 }
 
-/* Nav toggled by a route or a panel, set by use-collapse-nav-while.ts for
- * two frames: route changes get no animation (DESIGN.md § Motion). A click
- * on the nav buttons or Cmd+B keeps the 200ms rail transition. Un-layered,
+/* Nav toggled by a route, a panel or Cmd+B, set by lib/nav-instant.ts for
+ * two frames: route changes and keyboard shortcuts get no animation
+ * (DESIGN.md § Motion). A click on the nav buttons keeps the 200ms rail
+ * transition. Un-layered,
  * so it outranks the sidebar's layered transition utilities. */
 .nav-instant [data-slot="sidebar-gap"],
 .nav-instant [data-slot="sidebar-container"],
 .nav-instant [data-slot="sidebar-container"] * {
   transition: none;
+}
+
+/* A sheet toggled from the keyboard (`<SheetContent instant>`, the narrow
+ * layout's sidebar on Ctrl+B or Escape): the panel and its backdrop land in
+ * one frame. An attribute rather than an `animate-none` class, which
+ * tailwind-merge would keep next to `animate-in/out`. Un-layered, so it
+ * outranks those layered utilities. With no animation, Radix unmounts a
+ * closing sheet at once. */
+[data-sheet-instant] {
+  animation: none;
 }
 
 /* Scrollbar */
