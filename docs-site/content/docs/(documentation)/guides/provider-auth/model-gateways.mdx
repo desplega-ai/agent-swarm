@@ -71,8 +71,12 @@ Key rotation or route changes miss the cache. Optional `ttlMs` is a positive
 integer up to 3,600,000; its default is 300,000. Negative/backoff TTL is 30 seconds.
 
 Transient network, 429 or server failures may reuse last-known-good facts for
-at most 24 hours, marked stale. Access denial (401/403), malformed metadata,
-404/405 and a successful response without the alias invalidate previous facts.
+at most 24 hours, marked stale. Interrupted response streams are transient
+failures, not malformed metadata. Access denial (401/403) invalidates every
+cached alias and execution scope on that credential route, suppresses older
+in-flight results and starts a route-wide 30-second backoff. Other credentials
+and routes are unaffected. Malformed metadata, 404/405 and a successful response
+without the alias invalidate that alias's previous facts.
 Metadata failures fall back to valid explicit, catalog or legacy behavior and
 emit a classified warning without response/error bodies. Reduced backend limits
 cannot be learned during an outage: stale use is **not** fail-closed safety.
@@ -93,7 +97,11 @@ confirming that gateway's semantics; this yields `1050000` with a derived basis.
 OpenCode 2.4.2 compacts against `min(input, context)` with a safety reserve and
 fits output within context. Conservative context may compact early. Swarm's
 usage numerator stays input + cache read + cache create + output; no second
-output subtraction is made.
+output subtraction is made. If a gateway reports an output maximum larger than
+the effective context (for example 32k input and 64k output), the inherited
+output maximum is capped at context for the harness. Original discovery facts
+remain unchanged in provenance. Explicit output above effective context is
+still rejected rather than silently capped.
 
 Optional operator policy is `"limits":{"example-large-chat":{"context":1050000}}`
 inside the provider object. Explicit policy wins, but preparation rejects a

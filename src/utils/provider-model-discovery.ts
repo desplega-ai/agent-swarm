@@ -127,9 +127,13 @@ const BACKOFF_MS = 30000;
 export function createModelDiscovery(deps: { fetchImpl?: typeof fetch; now?: () => number } = {}) {
   const cache = new Map<
     string,
-    { result: DiscoveryResult; nextAt: number; good?: DiscoveryResult }
+    { routeIdentity: string; result: DiscoveryResult; nextAt: number; good?: DiscoveryResult }
   >();
-  const inFlight = new Map<string, Promise<DiscoveryResult>>();
+  const inFlight = new Map<
+    string,
+    { state: { routeIdentity: string; revoked: boolean }; promise: Promise<DiscoveryResult> }
+  >();
+  const deniedRoutes = new Map<string, number>();
   const now = deps.now ?? Date.now;
   return async (route: DiscoveryRoute): Promise<DiscoveryResult> => {
     let endpoint: string;
@@ -140,17 +144,23 @@ export function createModelDiscovery(deps: { fetchImpl?: typeof fetch; now?: () 
     } catch {
       return { diagnostic: "invalid-route" };
     }
-    const identity = createHash("sha256")
+    const routeIdentity = createHash("sha256")
       .update(
         JSON.stringify([
           route.provider,
           new URL(route.baseURL).href.replace(/\/+$/, ""),
           route.key,
-          route.modelId,
-          route.scope,
         ]),
       )
       .digest("hex");
+    const identity = createHash("sha256")
+      .update(JSON.stringify([routeIdentity, route.modelId, route.scope]))
+      .digest("hex");
+    const deniedUntil = deniedRoutes.get(routeIdentity);
+    if (deniedUntil !== undefined) {
+      if (now() < deniedUntil) return { diagnostic: "access-denied" };
+      deniedRoutes.delete(routeIdentity);
+    }
     const previous = cache.get(identity);
     if (previous && now() < previous.nextAt) {
       // A negative backoff must not extend the maximum stale age.
@@ -159,9 +169,13 @@ export function createModelDiscovery(deps: { fetchImpl?: typeof fetch; now?: () 
       return structuredClone(previous.result);
     }
     const pending = inFlight.get(identity);
-    if (pending) return structuredClone(await pending);
+    if (pending) {
+      const result = await pending.promise;
+      return pending.state.revoked ? { diagnostic: "access-denied" } : structuredClone(result);
+    }
     // Bound in-flight work as well as settled entries, without evicting a live promise.
     if (inFlight.size >= MAX_ENTRIES) return { diagnostic: "unavailable" };
+    const flight = { routeIdentity, revoked: false };
     const request = (async (): Promise<DiscoveryResult> => {
       const abort = new AbortController();
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -189,6 +203,19 @@ export function createModelDiscovery(deps: { fetchImpl?: typeof fetch; now?: () 
                   : response.status === 404 || response.status === 405
                     ? "unsupported"
                     : "unavailable";
+              if (failure.diagnostic === "access-denied") {
+                // Authorization belongs to the credential route, not one alias
+                // or agent scope. Invalidate synchronously, before body cleanup.
+                for (const [id, entry] of cache) {
+                  if (entry.routeIdentity === routeIdentity) cache.delete(id);
+                }
+                for (const entry of inFlight.values()) {
+                  if (entry.state.routeIdentity === routeIdentity) entry.state.revoked = true;
+                }
+                if (deniedRoutes.size >= MAX_ENTRIES)
+                  deniedRoutes.delete(deniedRoutes.keys().next().value as string);
+                deniedRoutes.set(routeIdentity, now() + BACKOFF_MS);
+              }
               await response.body?.cancel();
               return undefined;
             }
@@ -202,7 +229,9 @@ export function createModelDiscovery(deps: { fetchImpl?: typeof fetch; now?: () 
             const chunks: Uint8Array[] = [];
             let size = 0;
             while (true) {
+              failure.diagnostic = "unavailable";
               const next = await reader.read();
+              failure.diagnostic = "invalid-metadata";
               if (next.done) break;
               size += next.value.byteLength;
               if (size > MAX_RESPONSE_BYTES) {
@@ -240,6 +269,9 @@ export function createModelDiscovery(deps: { fetchImpl?: typeof fetch; now?: () 
         abort.abort();
         void reader?.cancel().catch(() => {});
       }
+      // A denial observed by any alias supersedes this request even if it later
+      // succeeds, or if its denial-backoff entry was evicted while it ran.
+      if (flight.revoked) return { diagnostic: "access-denied" };
       const { diagnostic } = failure;
       const good = diagnostic !== "unavailable" || success ? undefined : previous?.good;
       const stale = good?.limits && now() - (good.observedAt ?? 0) <= MAX_STALE_MS;
@@ -247,15 +279,17 @@ export function createModelDiscovery(deps: { fetchImpl?: typeof fetch; now?: () 
         success ?? (stale ? { ...good, stale: true, diagnostic } : { diagnostic });
       if (cache.size >= MAX_ENTRIES) cache.delete(cache.keys().next().value as string);
       cache.set(identity, {
+        routeIdentity,
         result,
         nextAt: now() + (success?.limits ? (route.ttlMs ?? 300000) : BACKOFF_MS),
         good: success?.limits ? success : good,
       });
       return result;
     })();
-    inFlight.set(identity, request);
+    inFlight.set(identity, { state: flight, promise: request });
     try {
-      return structuredClone(await request);
+      const result = await request;
+      return flight.revoked ? { diagnostic: "access-denied" } : structuredClone(result);
     } finally {
       inFlight.delete(identity);
     }

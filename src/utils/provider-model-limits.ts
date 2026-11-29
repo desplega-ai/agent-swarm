@@ -33,7 +33,7 @@ export function effectiveModelLimits(options: {
   }
   const facts = discovered ?? catalog;
   const input = explicit?.input ?? facts?.input;
-  const output = explicit?.output ?? facts?.output;
+  let output = explicit?.output ?? facts?.output;
   if (
     explicit?.context &&
     discovered?.input &&
@@ -59,6 +59,9 @@ export function effectiveModelLimits(options: {
     contextBasis = "fallback";
   }
   if (!explicit?.context && !discovered && catalog?.context) contextBasis = "fallback";
+  // Gateway/catalog output is a maximum, not a required generation size. A
+  // conservative combined window can be smaller; explicit contradictions still fail.
+  if (output && !explicit?.output) output = Math.min(output, context);
   if (
     !positiveTokenLimit(context) ||
     (explicit?.input && explicit.input > context) ||

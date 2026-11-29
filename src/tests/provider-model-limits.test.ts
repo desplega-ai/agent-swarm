@@ -59,4 +59,27 @@ describe("effective route limits", () => {
       }),
     ).toThrow();
   });
+  test("caps inherited asymmetric output at conservative context without altering discovered facts", () => {
+    const facts = { input: 32000, output: 64000 };
+    expect(effectiveModelLimits({ discovered: facts })).toMatchObject({
+      input: 32000,
+      context: 32000,
+      output: 32000,
+      contextBasis: "input-conservative",
+    });
+    expect(facts).toEqual({ input: 32000, output: 64000 });
+    expect(
+      effectiveModelLimits({ discovered: facts, semantics: "input-plus-output" }),
+    ).toMatchObject({ context: 96000, output: 64000 });
+    expect(effectiveModelLimits({ catalog: { context: 32000, output: 64000 } }).output).toBe(32000);
+    expect(() => effectiveModelLimits({ discovered: facts, explicit: { output: 64000 } })).toThrow(
+      "contradictory",
+    );
+    expect(() =>
+      effectiveModelLimits({ discovered: facts, explicit: { context: 16000, output: 32000 } }),
+    ).toThrow("contradictory");
+    expect(() => effectiveModelLimits({ discovered: facts, explicit: { output: 64001 } })).toThrow(
+      "gateway",
+    );
+  });
 });

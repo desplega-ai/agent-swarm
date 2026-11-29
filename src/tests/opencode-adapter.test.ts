@@ -434,6 +434,59 @@ test("partial deployment facts do not acquire a discovery-sourced output from SD
   }
 });
 
+test("asymmetric gateway limits start with capped output and the same conservative telemetry window", async () => {
+  const server = Bun.serve({
+    port: 0,
+    fetch: () =>
+      Response.json({
+        data: [
+          {
+            model_name: "example-asymmetric-chat",
+            model_info: { max_input_tokens: 32000, max_output_tokens: 64000 },
+          },
+        ],
+      }),
+  });
+  try {
+    const baseURL = `http://127.0.0.1:${server.port}/v1`;
+    const { host, session, emitted } = await startSession(
+      [],
+      testConfig({
+        model: "openrouter/example-asymmetric-chat",
+        env: {
+          OPENROUTER_BASE_URL: baseURL,
+          OPENROUTER_API_KEY: "synthetic-asymmetric-key",
+          PROVIDER_MODEL_DISCOVERY: JSON.stringify({ openrouter: { mode: "litellm", baseURL } }),
+        },
+      }),
+    );
+    try {
+      expect(configOf(host).provider.openrouter.models["example-asymmetric-chat"].limit).toEqual({
+        input: 32000,
+        output: 32000,
+        context: 32000,
+      });
+      await waitFor(() => host.prompts.length === 1);
+      session.handleOpencodeEvent(
+        ev("session.step.ended", { sessionID: SESSION_ID, tokens: tokens(15000, 1000) }),
+      );
+      expect(emitted.find((event) => event.type === "context_usage")).toMatchObject({
+        contextTotalTokens: 32000,
+        contextPercent: 50,
+      });
+      const init = emitted.find((event) => event.type === "session_init");
+      expect(init?.type === "session_init" && init.harnessVariantMeta?.modelLimits).toMatchObject({
+        output: 32000,
+        discovered: { input: 32000, output: 64000 },
+      });
+    } finally {
+      await session.abort();
+    }
+  } finally {
+    server.stop(true);
+  }
+});
+
 const prevEnv: Record<string, string | undefined> = {};
 beforeAll(() => {
   for (const key of ["SKIP_SESSION_SUMMARY", "CONTEXT_MODE_DISABLED", "OPENCODE_SDK_PATH"]) {
