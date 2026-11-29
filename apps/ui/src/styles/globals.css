@@ -476,6 +476,23 @@ button[data-slot="sidebar-rail"] {
   }
 }
 
+/* Reduced motion for every Radix overlay (dialog, alert-dialog, popover,
+ * menus, select, tooltip, hover-card, sheet). tw-animate-css ships no
+ * reduced-motion rule and MotionConfig does not reach CSS keyframes, so the
+ * `zoom-*` and `slide-*` utilities would still play. Its `enter` / `exit`
+ * keyframes read these variables: zeroing them keeps the fade and drops the
+ * zoom and slide. Un-layered, so it outranks the layered utilities. */
+@media (prefers-reduced-motion: reduce) {
+  [data-state] {
+    --tw-enter-scale: 1;
+    --tw-exit-scale: 1;
+    --tw-enter-translate-x: 0;
+    --tw-enter-translate-y: 0;
+    --tw-exit-translate-x: 0;
+    --tw-exit-translate-y: 0;
+  }
+}
+
 /* Theme switch, set by use-theme.ts for the one frame the dark class or
  * preset flips, so the new palette lands at once instead of smearing through
  * each control's own color transition. */

@@ -6,6 +6,7 @@ import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard";
 import { useIsPhone } from "@/hooks/use-mobile";
 import { useTheme } from "@/hooks/use-theme";
 import { cn } from "@/lib/utils";
+import { scrollBehavior } from "../../lib/scroll-behavior";
 import type { SourceAnchor, StepBlock } from "./source-map";
 import { stepTypeMeta } from "./step-shared";
 
@@ -102,12 +103,12 @@ export function SourceView({
     const container = scrollRef.current;
     if (!row || !container) return;
     if (container.scrollHeight <= container.clientHeight + 1) {
-      row.scrollIntoView({ behavior: "smooth", block: "center" });
+      row.scrollIntoView({ behavior: scrollBehavior(), block: "center" });
       return;
     }
     const offset = row.getBoundingClientRect().top - container.getBoundingClientRect().top;
     const target = container.scrollTop + offset - container.clientHeight * 0.3;
-    container.scrollTo({ top: Math.max(0, target), behavior: "smooth" });
+    container.scrollTo({ top: Math.max(0, target), behavior: scrollBehavior() });
   }, [selectedBlock, selectedAnchor]);
 
   const isSelected = (region: Region): boolean => {

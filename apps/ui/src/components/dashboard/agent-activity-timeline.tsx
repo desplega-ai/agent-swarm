@@ -1068,7 +1068,7 @@ export function AgentActivityTimeline({
     >
       {live ? (
         <span className="relative flex h-2 w-2">
-          <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-status-active opacity-60" />
+          <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-status-active opacity-60 motion-reduce:animate-none" />
           <span className="relative inline-flex h-2 w-2 rounded-full bg-status-active" />
         </span>
       ) : (

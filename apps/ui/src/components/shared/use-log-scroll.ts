@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 import type { StreamRow } from "@/components/shared/session-log-messages";
+import { prefersReducedMotion, scrollBehavior } from "../../lib/scroll-behavior";
 
 /** Above this many rows, the log renders through the virtualizer. */
 const VIRTUALIZE_THRESHOLD = 120;
@@ -212,13 +213,7 @@ export function useLogScroll({
       // User-initiated jumps glide; the auto-follow callers stay instant (they
       // fire per content-growth frame, and animating those would fight the
       // stream). Reduced motion keeps everything instant.
-      if (
-        behavior === "smooth" &&
-        !(
-          typeof window !== "undefined" &&
-          window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
-        )
-      ) {
+      if (behavior === "smooth" && !prefersReducedMotion()) {
         if (pageMode && virtualize && rows.length > 0) {
           // Page mode opens at the top, so the rows on the way down were
           // never measured, and their size fixes stop a plain glide short.
@@ -327,11 +322,11 @@ export function useLogScroll({
   const scrollToRow = useCallback(
     (index: number, id: string) => {
       if (virtualize) {
-        virtualizer.scrollToIndex(index, { align: "center", behavior: "smooth" });
+        virtualizer.scrollToIndex(index, { align: "center", behavior: scrollBehavior() });
       } else {
         parentRef.current
           ?.querySelector(`[data-row-id="${id}"]`)
-          ?.scrollIntoView({ block: "center", behavior: "smooth" });
+          ?.scrollIntoView({ block: "center", behavior: scrollBehavior() });
       }
     },
     [virtualize, virtualizer],
