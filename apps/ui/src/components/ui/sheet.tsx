@@ -54,7 +54,7 @@ function SheetContent({
         className={cn(
           // Large-surface motion: the swift sheet curve, exit faster than
           // enter (the user is already moving on) — DESIGN.md § Motion.
-          "bg-background data-[state=open]:animate-in data-[state=closed]:animate-out fixed z-50 flex flex-col gap-4 shadow-lg transition ease-swift data-[state=closed]:duration-250 data-[state=open]:duration-400",
+          "bg-background data-[state=open]:animate-in data-[state=closed]:animate-out fixed z-50 flex flex-col gap-4 shadow-lg transition ease-swift data-[state=closed]:duration-200 data-[state=open]:duration-280",
           side === "right" &&
             "data-[state=closed]:slide-out-to-right data-[state=open]:slide-in-from-right inset-y-0 right-0 h-full w-3/4 border-l sm:max-w-sm",
           side === "left" &&

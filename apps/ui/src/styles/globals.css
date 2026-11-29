@@ -452,19 +452,19 @@ button[data-slot="sidebar-rail"] {
   transition-delay: 0s;
 }
 
-/* vaul Drawer (components/ui/drawer.tsx): the large-surface timing, 400ms
- * open and 250ms close. vaul's own curve is ease-swift, so only the
+/* vaul Drawer (components/ui/drawer.tsx): the large-surface timing, 280ms
+ * open and 200ms close. vaul's own curve is ease-swift, so only the
  * durations change. vaul injects un-layered CSS at runtime, so these rules
  * add selectors to outrank it instead of relying on source order. A drag
  * release that snaps back keeps vaul's own inline transition. */
 [data-vaul-drawer][data-vaul-drawer-direction][data-state="open"],
 [data-vaul-overlay][data-vaul-snap-points][data-state="open"] {
-  animation-duration: 400ms;
+  animation-duration: 280ms;
 }
 
 [data-vaul-drawer][data-vaul-drawer-direction][data-state="closed"],
 [data-vaul-overlay][data-vaul-snap-points][data-state="closed"] {
-  animation-duration: 250ms;
+  animation-duration: 200ms;
 }
 
 /* Reduced motion keeps the fade and drops the slide (vaul ships the

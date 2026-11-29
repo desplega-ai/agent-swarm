@@ -270,7 +270,7 @@ Utilitarian and crisp: small radii (6–10px), 36px control heights, restrained 
 
 ### Rules
 - **Budget:** every UI animation under 300ms. Enters ease-out at 150-250ms; exits FASTER than enters (the user is already moving on).
-  Large gesture surfaces (sheets, drawers) are the one exception: 400ms open / 250ms close on the swift curve.
+  Large gesture surfaces (sheets, drawers) use the swift curve at 280ms open / 200ms close, still inside the budget.
 - **Two named curves** (tokens in `globals.css`, utilities `ease-swift` / `ease-snappy`):
   - `--ease-swift: cubic-bezier(0.32, 0.72, 0, 1)`: sheets, drawers, large surfaces.
   - `--ease-snappy: cubic-bezier(0.2, 0, 0, 1)`: menus, popovers, small user-initiated reveals.
@@ -298,7 +298,7 @@ Utilitarian and crisp: small radii (6–10px), 36px control heights, restrained 
   Popover / DropdownMenu / Select / Tooltip 150ms in, 100ms out.
   Tooltips fade only (no zoom or slide): they open with no delay on every hover.
   Sheets and drawers
-  stay on the swift 400/250 large-surface exception.
+  run 280/200 on the swift curve.
 - **Collapse pattern:** user-initiated toggles animate height/width + fade via the shared `AnimatedReveal` (`components/shared/animated-reveal.tsx`, also used by `CollapsibleSection` and the settings rail): 200ms open, 150ms close, snappy; under reduced motion the movement drops and only the fade remains.
   Frequently-toggled surfaces (session-log expanders: tool cards, step groups, thinking rows, raw JSON) use the `fast` tier
   (150/120): the frequency rule shaves the budget, it doesn't zero it, because these are CLICK-driven.

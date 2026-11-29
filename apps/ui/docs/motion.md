@@ -11,7 +11,7 @@ ContextMenu no entrance, 100ms exit fade;
 Popover/DropdownMenu/Select/Tooltip
 150ms in / 100ms out (Tooltip fades only, no zoom or slide);
 Sheet/Drawer
-400/250 on `ease-swift` (the large-surface exception);
+280/200 on `ease-swift`;
 collapse/reveal via the shared `AnimatedReveal` (`components/shared/animated-reveal.tsx`), 200/150 default (`CollapsibleSection`, settings rail),
 150/120 `speed="fast"`
 for frequently-toggled surfaces like session-log expanders (click-driven toggles animate; data CHANGES never do);
