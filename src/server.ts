@@ -39,8 +39,10 @@ import { registerCancelApprovalRequestTool } from "./tools/cancel-approval-reque
 import { registerCancelTaskTool } from "./tools/cancel-task";
 import { registerChatOpenDmTool } from "./tools/chat-open-dm";
 import { registerChatPostTool } from "./tools/chat-post";
+import { registerChatReadMessageTool } from "./tools/chat-read-message";
 import { registerChatReadThreadTool } from "./tools/chat-read-thread";
 import { registerChatReplyTool } from "./tools/chat-reply";
+import { registerChatSetReactionTool } from "./tools/chat-set-reaction";
 import { registerContextDiffTool } from "./tools/context-diff";
 import { registerContextHistoryTool } from "./tools/context-history";
 import { registerCreateChannelTool } from "./tools/create-channel";
@@ -812,6 +814,8 @@ export async function createServer(
     registerChatPostTool(server);
     registerChatOpenDmTool(server);
     registerChatReadThreadTool(server);
+    registerChatReadMessageTool(server);
+    registerChatSetReactionTool(server);
     registerRegisterChatChannelTool(server);
     registerUnregisterChatChannelTool(server);
   }

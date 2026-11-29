@@ -142,6 +142,8 @@ export const SDK_TOOL_NAME_MAP = {
   chat_post: "chat-post", // external: sends to a chat platform
   chat_openDm: "chat-open-dm", // external: opens a platform DM
   chat_readThread: "chat-read-thread",
+  chat_readMessage: "chat-read-message",
+  chat_setReaction: "chat-set-reaction",
   chat_registerChannel: "register-chat-channel",
   chat_unregisterChannel: "unregister-chat-channel", // destructive
 

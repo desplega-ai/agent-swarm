@@ -84,6 +84,10 @@ const UNGATED_TOOL_FILES: Record<string, string> = {
     "open to all agents per the Chat SDK plan (2026-10-13); Slack's equivalent `slack-post` / `slack-read` is lead-gated, parity is an open decision for the operator",
   "src/tools/chat-read-thread.ts":
     "open to all agents per the Chat SDK plan (2026-10-13); Slack's equivalent `slack-post` / `slack-read` is lead-gated, parity is an open decision for the operator",
+  "src/tools/chat-read-message.ts":
+    "chat-access helper validates stored-task ownership or integration.chat.read before adapter access",
+  "src/tools/chat-set-reaction.ts":
+    "chat-access helper validates stored-task ownership or integration.chat.post before adapter access",
   "src/tools/create-channel.ts": PIN_REASON,
   "src/tools/create-metric.ts": PIN_REASON,
   "src/tools/create-page.ts": PIN_REASON,

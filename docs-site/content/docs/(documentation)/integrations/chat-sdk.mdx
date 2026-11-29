@@ -364,6 +364,8 @@ Agents get these tools when the channel is on (capability `chat-sdk`). The param
 | `chat-reply` | Post to the thread of the current chat task. Use it for a question, a progress note, or to send files. The final output posts by itself. |
 | `chat-post` | Lead only. Post to any thread or channel id (for example `telegram:12345` or topic `telegram:-100123:42`). A channel-only post uses its registered default topic when set. |
 | `chat-read-thread` | Read the recent messages of a thread, oldest first. Every agent can read the thread of its current task. Other threads are lead only. |
+| `chat-read-message` | Read the exact task trigger, thread root, or a requested message with platform membership validation (currently Rocket.Chat). |
+| `chat-set-reaction` | Set the configured bot's `eyes` reaction `present` or `absent` on a verified message (currently Rocket.Chat). Never toggles. |
 | `chat-open-dm` | Lead only. Open or find the direct-message thread with a user. |
 | `register-chat-channel` | Lead only. Route a channel to a fixed agent or workflow. Optionally set `defaultThreadId` for Telegram channel-only posts. |
 | `unregister-chat-channel` | Lead only. Remove that mapping. |
@@ -375,6 +377,45 @@ To give a Telegram channel a default topic, call `register-chat-channel` with `a
 A worker gets thread access only through a chat task that it is assigned or created. `send-task` and `POST /api/tasks` refuse a `parentTaskId` that a non-lead agent neither owns nor created, so a child task cannot inherit a foreign thread.
 
 The `chat-sdk` skill is seeded for every agent, so there is nothing to install. It covers formatting per platform, reply etiquette and thread ids.
+
+### Bounded history and exact messages
+
+`chat-read-thread` reads **one page**, default 30 messages, maximum 100. Pass its `nextCursor` as `cursor` to request an older page. Messages within each page are oldest first. An adapter may return fewer messages than requested because of its own limit; a short page is not proof of exhaustion. Invalid cursors, nonprogressing cursors and oversized Rocket.Chat pages fail explicitly rather than silently restarting or truncating a page.
+
+The result distinguishes:
+
+- `pagination.status`: `more`, `exhausted`, `unsupported` or `unknown`. `exhausted` describes this endpoint and direction, not all historical messages.
+- `completeness.page: "complete"`: all messages of the returned bounded adapter page, not a complete thread. Model-context overflow can still replace a large result with an explicit KV retrieval pointer; retrieve that payload before treating a preview as the page.
+- `completeness.thread`: `partial` when more pages exist or this is a continuation, otherwise `unknown`. This tool never promises a complete historical snapshot, including across concurrent edits or new messages.
+- `scope` and `root`: whether a root is established and included in this page. A root missing from a page does not mean it does not exist.
+
+Each message carries `id`, `userId`, canonical ISO `sentAt` when valid, normalized `text`, `isMe` and `botStatus` (`bot`, `human`, `unknown`). The legacy `isBot` boolean is returned only when known; unknown is not `false`. Text is secret-scrubbed. The task's injected, formatted history is only a partial summary, not structured history.
+
+Use `chat-read-message` with `target: "trigger"`, `"root"`, or `"message"` plus `messageId`. A trigger is the stored task's `mentionMessageId` (the newest message of an inbound batch), not an ID extracted from message text. The root is derived from adapter thread metadata; it can equal the trigger. Rocket.Chat `rocketchat:room:tmid` has a message root; `rocketchat:room` is room-level context and does not acquire a root merely because its trigger has no `tmid`. Exact reads check the raw room, thread and message ID. Unavailable roots and adapters return `unsupported`; missing messages return `not_found`; unverified responses return `unverifiable` without message content.
+
+Native worker calls resolve the stored task from the authenticated session context, check ownership or permitted creation, and derive the destination from that task. Reading elsewhere retains `integration.chat.read`; setting reactions elsewhere retains `integration.chat.post`. These operations grant no additional channel access. Message text, URLs and tool arguments cannot change the adapter credentials or authorize another destination.
+
+Script SDK methods are `ctx.swarm.chat_readThread`, `chat_readMessage` and `chat_setReaction`. Scripts and workflows **do not inherit native Chat SDK task authority** from `taskId`, `threadId`, or audit attribution. Without a native task binding they need the existing destination permission. There is no new identity or task-context header to set in scripts.
+
+### Explicit eyes reactions
+
+After application-specific admission checks, call `chat-set-reaction` with a verified `messageId`, `emoji: "eyes"`, and `state: "present"` or `"absent"`. An optional `threadId` selects a destination but never authorizes it. Rocket.Chat sends `chat.react` with `shouldReact: true` or `false`, as the configured adapter bot. Repeating `present` never removes eyes.
+
+| `status` | Guarantee |
+|---|---|
+| `confirmed` | Point-in-time read-back shows the configured bot has the requested state. |
+| `unverified` | The setter succeeded, but bot-specific verification is unavailable. Not a confirmed acknowledgement. |
+| `unknown` | A transport/upstream failure left the attempted write's outcome uncertain. |
+| `not_applied` | Read-back did not show the requested bot state. |
+| `refused` / `unsupported` | No setter was attempted, or the platform explicitly refused it. |
+
+Only `confirmed` is a successful tool outcome. Rocket.Chat reactions list usernames: verification resolves the configured bot user ID through `users.info` instead of trusting its configured mention name. Another user's eyes do not confirm anything about the bot. Missing reaction metadata or unavailable identity lookup yields unknown state, never an invented absence.
+
+**Uncertain-result recovery:** read the same message with `chat-read-message` and inspect `reaction.state` (`present`, `absent`, `unknown`). Do not blindly repeat a write. The native/QuickJS SDK makes no automatic retry for this setter, even for keyed calls or rate limits. A keyed bridge replay retains attempted-write outcomes (`unknown`, `unverified`, `not_applied`) rather than re-executing them. A server crash before recording the result can still lose that record; idempotency is not an exactly-once guarantee. Use read-back and an explicit application decision before a new attempt.
+
+Verified exact reads and explicit setters currently require the optional message-access capability implemented by Rocket.Chat. Other adapters return `unsupported`. History pagination without trustworthy end metadata remains `unknown`; Telegram's bounded cache reports `unsupported` pagination. Existing automatic Telegram lifecycle reactions remain separate and best-effort. No permanent eyes reaction is added automatically to Rocket.Chat inbound messages.
+
+The returned message count is bounded on every adapter. Rocket.Chat performs one upstream history-page request per call. **Pinned Chat SDK 4.45.0 Slack limitation:** its backward-history implementation internally walks upstream pages to find the latest window; the tool's message limit does not bound that adapter's network work. This contribution preserves existing Slack read semantics and does not claim bounded upstream work for that path.
 
 ## Extensions
 

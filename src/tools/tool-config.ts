@@ -120,11 +120,13 @@ export const DEFERRED_TOOLS = new Set([
   "send-whatsapp-message",
   "reply-whatsapp-message",
 
-  // Chat SDK (6)
+  // Chat SDK (8)
   "chat-reply",
   "chat-post",
   "chat-open-dm",
   "chat-read-thread",
+  "chat-read-message",
+  "chat-set-reaction",
   "register-chat-channel",
   "unregister-chat-channel",
 

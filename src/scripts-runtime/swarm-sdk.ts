@@ -532,6 +532,7 @@ const READ_TOOLS = new Set([
   "slack-read",
   "slack-list-channels",
   "chat-read-thread",
+  "chat-read-message",
   "app-rows-list",
   "app-row-get",
   "app-history",
@@ -612,6 +613,7 @@ async function bridgeFetch(
   init: RequestInit,
   { repeatSafe, readOnly }: { repeatSafe: boolean; readOnly: boolean },
   signal: AbortSignal | undefined,
+  noRetry = false,
 ): Promise<Response> {
   const started = Date.now();
   const remaining = () => BRIDGE_RETRY_BUDGET_MS - (Date.now() - started);
@@ -630,7 +632,13 @@ async function bridgeFetch(
       const delay = backoffMs(attempt, BRIDGE_MIN_DELAY_MS, BRIDGE_MAX_DELAY_MS);
       // An abort means the run is ending: settle now, never wait and retry.
       const aborted = signal?.aborted || (error instanceof Error && error.name === "AbortError");
-      if (aborted || !repeatSafe || attempt > BRIDGE_MAX_RETRIES || (readOnly && !fits(delay)))
+      if (
+        noRetry ||
+        aborted ||
+        !repeatSafe ||
+        attempt > BRIDGE_MAX_RETRIES ||
+        (readOnly && !fits(delay))
+      )
         throw error;
       previous = { error };
       await sleep(delay, signal);
@@ -638,7 +646,7 @@ async function bridgeFetch(
       continue;
     }
     const retryable = res.status === 429 || (repeatSafe && READ_RETRY_STATUSES.has(res.status));
-    if (!retryable || attempt > BRIDGE_MAX_RETRIES || signal?.aborted) return res;
+    if (noRetry || !retryable || attempt > BRIDGE_MAX_RETRIES || signal?.aborted) return res;
     const delay =
       (res.status === 429 ? retryAfterMs(res.headers.get("retry-after")) : undefined) ??
       backoffMs(attempt, BRIDGE_MIN_DELAY_MS, BRIDGE_MAX_DELAY_MS);
@@ -745,6 +753,7 @@ async function sendBridgeRequest(
       // A keyed write is safe to repeat: the bridge answers the repeat from its record.
       bridgeSafety(isReadOnlyBridgeCall(name, "POST"), options.idempotencyKey !== undefined),
       options.signal,
+      mcpToolName === "chat-set-reaction",
     );
     const data = await readScriptSdkJsonResponse(res, `ctx.swarm.${name}`);
     if (!res.ok && options.throwOnError) {

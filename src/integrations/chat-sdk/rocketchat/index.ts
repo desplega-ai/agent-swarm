@@ -24,11 +24,11 @@ import type {
   WebhookOptions,
 } from "chat";
 import { ConsoleLogger, defaultEmojiResolver, Message } from "chat";
+import type { ChatMessageAccess, MessagePage } from "../message-access";
 import { RocketChatFormatConverter } from "./markdown";
 import type {
   RocketChatAdapterConfig,
   RocketChatDeleteMessageResponse,
-  RocketChatErrorResponse,
   RocketChatGetMessageResponse,
   RocketChatGetThreadMessagesResponse,
   RocketChatMessage,
@@ -108,6 +108,47 @@ export class RocketChatAdapter implements Adapter<RocketChatThreadId, RocketChat
   get botUserId(): string | undefined {
     return this._botUserId;
   }
+
+  readonly messageAccess: ChatMessageAccess = {
+    scope: (threadId) => {
+      const { tmid } = this.decodeThreadId(threadId);
+      return tmid ? { kind: "thread", rootMessageId: tmid } : { kind: "room" };
+    },
+    validate: (threadId, message, messageId) => {
+      const raw = message.raw as RocketChatRawMessage;
+      if (!raw?.message)
+        throw new ValidationError("rocketchat", "Unverifiable message membership.");
+      this.validateMessageMembership(threadId, raw.message, messageId ?? message.id);
+    },
+    setEyes: async (threadId, messageId, present) => {
+      if (present) await this.addReaction(threadId, messageId, "eyes");
+      else await this.removeReaction(threadId, messageId, "eyes");
+    },
+    readEyes: async (threadId, messageId) => {
+      // Reaction membership uses usernames. Never trust the configured mention
+      // name: resolve the credential's user id against the platform each time.
+      const message = await this.fetchMessage(threadId, messageId);
+      if (!message) return { state: "unknown" };
+      const { user } = await this.request<RocketChatUserInfoResponse>("GET", "/users.info", {
+        query: { userId: this._botUserId },
+      });
+      if (user?._id !== this._botUserId || !user.username) return { state: "unknown" };
+      const reactions = message.raw.message.reactions;
+      if (!reactions || typeof reactions !== "object" || Array.isArray(reactions))
+        return { state: "unknown" };
+      const eyes = reactions[":eyes:"] ?? reactions.eyes;
+      if (
+        eyes !== undefined &&
+        (!Array.isArray(eyes.usernames) ||
+          !eyes.usernames.every((name) => typeof name === "string"))
+      )
+        return { state: "unknown" };
+      return {
+        state: eyes?.usernames.includes(user.username) ? "present" : "absent",
+        botUserId: this._botUserId,
+      };
+    },
+  };
 
   constructor(config: RocketChatAdapterConfig = {}) {
     const baseUrl = config.baseUrl ?? process.env.ROCKETCHAT_URL;
@@ -212,18 +253,45 @@ export class RocketChatAdapter implements Adapter<RocketChatThreadId, RocketChat
     if (!response.ok) {
       await this.throwApiError(response, method, path);
     }
-    return (await response.json()) as T;
+    const result = (await response.json()) as T;
+    if (result && typeof result === "object" && "success" in result && result.success === false) {
+      throw new ValidationError("rocketchat", "Rocket.Chat rejected the operation.");
+    }
+    if (
+      ["/chat.getMessage", "/chat.getThreadMessages", "/rooms.history", "/users.info"].includes(
+        path,
+      ) &&
+      (!result || typeof result !== "object" || !("success" in result) || result.success !== true)
+    ) {
+      throw new NetworkError("rocketchat", "Unverifiable Rocket.Chat response envelope.");
+    }
+    return result;
   }
 
   protected async throwApiError(response: Response, method: string, path: string): Promise<never> {
-    const detail = await response.text().catch(() => "");
     this.logger.debug("Rocket.Chat API error", {
       method,
       path,
       status: response.status,
-      detail,
     });
-    const parsed = parseRocketChatErrorMessage(detail);
+    if (response.status === 400 && method === "GET" && path === "/chat.getMessage") {
+      // Rocket.Chat returns API.v1.failure() for an unavailable message:
+      // HTTP 400 with only {success:false}. Do not turn arbitrary validation
+      // errors into not-found, and never log/forward the protected error body.
+      const failure: unknown = await response.json().catch(() => undefined);
+      if (
+        failure &&
+        typeof failure === "object" &&
+        !Array.isArray(failure) &&
+        Object.keys(failure).length === 1 &&
+        "success" in failure &&
+        failure.success === false
+      ) {
+        throw new ResourceNotFoundError("rocketchat", "message", "unavailable");
+      }
+    } else {
+      await response.body?.cancel();
+    }
     switch (response.status) {
       case 401:
         throw new AuthenticationError(
@@ -242,11 +310,11 @@ export class RocketChatAdapter implements Adapter<RocketChatThreadId, RocketChat
         );
       }
       case 400:
-        throw new ValidationError("rocketchat", parsed ?? `Invalid request: ${method} ${path}`);
+        throw new ValidationError("rocketchat", `Invalid request: ${method} ${path}`);
       default:
         throw new NetworkError(
           "rocketchat",
-          `Rocket.Chat API error ${response.status}: ${parsed ?? detail}`,
+          `Rocket.Chat API error ${response.status}: ${method} ${path}`,
         );
     }
   }
@@ -467,13 +535,18 @@ export class RocketChatAdapter implements Adapter<RocketChatThreadId, RocketChat
     messageId: string,
     emoji: EmojiValue | string,
   ): Promise<void> {
-    await this.request<{ success: boolean }>("POST", "/chat.react", {
+    const response = await this.request<{ success: boolean }>("POST", "/chat.react", {
       body: {
         messageId,
         emoji: this.toRocketChatEmoji(emoji),
         shouldReact: true,
       },
     });
+    if (response?.success !== true)
+      throw new NetworkError(
+        "rocketchat",
+        "Reaction response rejected: acceptance could not be verified.",
+      );
   }
 
   /**
@@ -484,13 +557,18 @@ export class RocketChatAdapter implements Adapter<RocketChatThreadId, RocketChat
     messageId: string,
     emoji: EmojiValue | string,
   ): Promise<void> {
-    await this.request<{ success: boolean }>("POST", "/chat.react", {
+    const response = await this.request<{ success: boolean }>("POST", "/chat.react", {
       body: {
         messageId,
         emoji: this.toRocketChatEmoji(emoji),
         shouldReact: false,
       },
     });
+    if (response?.success !== true)
+      throw new NetworkError(
+        "rocketchat",
+        "Reaction response rejected: acceptance could not be verified.",
+      );
   }
 
   /**
@@ -523,12 +601,23 @@ export class RocketChatAdapter implements Adapter<RocketChatThreadId, RocketChat
   async fetchMessages(
     threadId: string,
     options?: FetchOptions,
-  ): Promise<FetchResult<RocketChatRawMessage>> {
+  ): Promise<FetchResult<RocketChatRawMessage> & Pick<MessagePage, "paginationStatus">> {
     const thread = this.decodeThreadId(threadId);
     const limit = options?.limit ?? 50;
     const direction = options?.direction ?? "backward";
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+      throw new ValidationError("rocketchat", "Invalid page limit (1-100).");
+    }
 
     if (thread.tmid) {
+      const cursor = options?.cursor;
+      if (
+        cursor !== undefined &&
+        (!/^(0|[1-9]\d*)$/.test(cursor) || !Number.isSafeInteger(Number(cursor)))
+      ) {
+        throw new ValidationError("rocketchat", "Invalid pagination cursor.");
+      }
+      const offset = cursor === undefined ? 0 : Number(cursor);
       const response = await this.request<RocketChatGetThreadMessagesResponse>(
         "GET",
         "/chat.getThreadMessages",
@@ -536,14 +625,23 @@ export class RocketChatAdapter implements Adapter<RocketChatThreadId, RocketChat
           query: {
             tmid: thread.tmid,
             count: limit,
-            offset:
-              options?.cursor && /^\d+$/.test(options.cursor)
-                ? Number.parseInt(options.cursor, 10)
-                : undefined,
+            offset,
             sort: JSON.stringify({ ts: direction === "backward" ? -1 : 1 }),
           },
         },
       );
+      this.validatePage(threadId, response.messages, limit);
+      if (
+        ![response.offset, response.count, response.total].every(
+          (n) => Number.isSafeInteger(n) && n >= 0,
+        ) ||
+        response.offset !== offset ||
+        response.count !== response.messages.length ||
+        (response.count > 0 && response.offset + response.count > response.total) ||
+        (response.count === 0 && offset < response.total)
+      ) {
+        throw new ValidationError("rocketchat", "Unverifiable pagination metadata.");
+      }
       const messages = response.messages
         .map((message) => this.buildMessage({ message, roomId: thread.roomId }))
         .sort((a, b) => a.metadata.dateSent.getTime() - b.metadata.dateSent.getTime());
@@ -551,6 +649,7 @@ export class RocketChatAdapter implements Adapter<RocketChatThreadId, RocketChat
       return {
         messages,
         nextCursor: nextOffset < response.total ? String(nextOffset) : undefined,
+        paginationStatus: nextOffset < response.total ? "more" : "exhausted",
       };
     }
 
@@ -561,16 +660,29 @@ export class RocketChatAdapter implements Adapter<RocketChatThreadId, RocketChat
         ...(direction === "backward" ? { previous: options?.cursor } : { next: options?.cursor }),
       },
     });
+    this.validatePage(threadId, response.messages, limit);
     // rooms.history returns messages newest first; the SDK expects
     // chronological (oldest first) order within the page.
     const messages = [...response.messages]
       .reverse()
       .map((message) => this.buildMessage({ message, roomId: thread.roomId }));
+    const directionCursor =
+      direction === "backward" ? response.cursor?.previous : response.cursor?.next;
     const nextCursor =
       direction === "backward"
         ? (response.cursor?.previous ?? undefined)
         : (response.cursor?.next ?? undefined);
-    return { messages, nextCursor };
+    if (
+      nextCursor !== undefined &&
+      (typeof nextCursor !== "string" || !nextCursor || nextCursor === options?.cursor)
+    ) {
+      throw new ValidationError("rocketchat", "Nonprogressing pagination cursor.");
+    }
+    return {
+      messages,
+      nextCursor,
+      paginationStatus: nextCursor ? "more" : directionCursor === null ? "exhausted" : "unknown",
+    };
   }
 
   /**
@@ -585,6 +697,7 @@ export class RocketChatAdapter implements Adapter<RocketChatThreadId, RocketChat
       const response = await this.request<RocketChatGetMessageResponse>("GET", "/chat.getMessage", {
         query: { msgId: messageId },
       });
+      this.validateMessageMembership(threadId, response.message, messageId);
       return this.buildMessage({
         message: response.message,
         roomId: thread.roomId,
@@ -595,6 +708,33 @@ export class RocketChatAdapter implements Adapter<RocketChatThreadId, RocketChat
       }
       throw error;
     }
+  }
+
+  /** Validate raw platform identity before normalizing with a requested destination. */
+  validateMessageMembership(
+    threadId: string,
+    message: RocketChatMessage,
+    messageId = message._id,
+  ): void {
+    const { roomId, tmid } = this.decodeThreadId(threadId);
+    if (
+      message.rid !== roomId ||
+      message._id !== messageId ||
+      (tmid && !(message.tmid === tmid || (message._id === tmid && !message.tmid)))
+    ) {
+      throw new ValidationError("rocketchat", "Message membership could not be verified.");
+    }
+  }
+
+  private validatePage(threadId: string, messages: RocketChatMessage[], limit: number): void {
+    if (
+      !Array.isArray(messages) ||
+      messages.length > limit ||
+      new Set(messages.map((message) => message._id)).size !== messages.length
+    ) {
+      throw new ValidationError("rocketchat", "Upstream page exceeded its bound.");
+    }
+    for (const message of messages) this.validateMessageMembership(threadId, message);
   }
 
   /**
@@ -706,24 +846,6 @@ export class RocketChatAdapter implements Adapter<RocketChatThreadId, RocketChat
     }
     return roomId;
   }
-}
-
-/**
- * Pull a readable message out of a Rocket.Chat error body
- * (`{ success: false, error, errorType? }`).
- */
-function parseRocketChatErrorMessage(detail: string): string | undefined {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(detail);
-  } catch {
-    return undefined;
-  }
-  if (typeof parsed !== "object" || parsed === null) {
-    return undefined;
-  }
-  const { error } = parsed as RocketChatErrorResponse;
-  return typeof error === "string" ? error : undefined;
 }
 
 /**

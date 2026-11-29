@@ -356,7 +356,7 @@
       "scenarios": ["core-budgets", "budget-pool-fallback"]
     },
     "chat-sdk-tools": {
-      "description": "Chat tool discovery, channel registration, task access, disabled adapters, input validation, Telegram messages through a loopback mock, and the Rocket.Chat webhook and REST round trip.",
+      "description": "Chat tool discovery, channel registration, own-task authorization, Telegram lifecycle/replies, and bounded Rocket.Chat history, exact messages, verified eyes setters and uncertain-result replay through loopback mocks.",
       "scenarios": ["platform-chat-sdk", "platform-chat-sdk-rocketchat"]
     },
     "config-roundtrip": {

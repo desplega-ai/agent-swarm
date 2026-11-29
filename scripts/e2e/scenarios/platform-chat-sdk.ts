@@ -16,6 +16,8 @@ const CHAT_TOOLS = [
   "chat-open-dm",
   "chat-post",
   "chat-read-thread",
+  "chat-read-message",
+  "chat-set-reaction",
   "chat-reply",
   "register-chat-channel",
   "unregister-chat-channel",
@@ -27,7 +29,7 @@ export const platformChatSdk: Scenario = {
   async run(ctx) {
     expect(
       CHAT_TOOLS.every((name) => listedMcpTools().has(name)),
-      "The initial tool universe must include all six Chat SDK tools",
+      "The initial tool universe must include all Chat SDK tools",
     );
     const workerId = await registerAgent(ctx, "chat-worker");
     const leadId = await registerAgent(ctx, "chat-lead", { lead: true });
@@ -454,6 +456,28 @@ export const platformChatSdk: Scenario = {
             (message) => message.text === `reply ${ctx.nonce}`,
           ),
         "Thread history includes the reply from this task",
+      );
+      expect(
+        asRecord(history.data.pagination).status === "unsupported" &&
+          asRecord(history.data.completeness).thread === "unknown",
+        "Telegram cached history is not complete platform history",
+      );
+      const callCount = calls.length;
+      const unsupportedRead = await callTool(lead, "chat-read-message", {
+        target: "root",
+        threadId,
+      });
+      const unsupportedSet = await callTool(lead, "chat-set-reaction", {
+        messageId: "1001",
+        emoji: "eyes",
+        state: "present",
+        threadId,
+      });
+      expect(
+        unsupportedRead.data.status === "unsupported" &&
+          unsupportedSet.data.status === "unsupported" &&
+          calls.length === callCount,
+        "Explicit unsupported operations are not successful no-ops or lifecycle calls",
       );
     } finally {
       try {

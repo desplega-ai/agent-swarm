@@ -232,8 +232,21 @@ export async function handleMcpBridge(
       const outcome = await runIdempotentToolCall(
         { principal: idempotency.principal, tool: toolName, key: idempotency.key },
         invoke,
-        // A refusal (toolErr) changed nothing: let a retry run it again.
-        (value) => !(value && typeof value === "object" && "isError" in value && value.isError),
+        // Most refusals changed nothing. A reaction setter may instead report
+        // an attempted write with unknown/unverified state: retain that result
+        // so a durable replay cannot blindly execute the setter again.
+        (value) => {
+          if (
+            toolName === "chat-set-reaction" &&
+            value &&
+            typeof value === "object" &&
+            "structuredContent" in value
+          ) {
+            const status = (value.structuredContent as { status?: string } | undefined)?.status;
+            if (status && ["unknown", "unverified", "not_applied"].includes(status)) return true;
+          }
+          return !(value && typeof value === "object" && "isError" in value && value.isError);
+        },
       );
       if (outcome.replayed) res.setHeader(IDEMPOTENT_REPLAYED_HEADER, "true");
       result = outcome.result;

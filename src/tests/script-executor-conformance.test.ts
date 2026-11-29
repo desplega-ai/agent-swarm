@@ -623,6 +623,60 @@ describe("retries match across executors", () => {
         CHILD_PROCESS_TEST_BUDGET_MS,
       );
 
+    retryTest("chat reaction setters never automatically retry even with a key", async () => {
+      for (const status of [429, 504]) {
+        let attempts = 0;
+        const mock = Bun.serve({
+          port: 0,
+          fetch() {
+            attempts++;
+            return Response.json({ error: "uncertain" }, { status: attempts === 1 ? status : 200 });
+          },
+        });
+        try {
+          const output = await run(
+            makeExecutor,
+            `export default async (_args, ctx) => {
+            try { await ctx.swarm.chat_setReaction({ messageId: "trigger", emoji: "eyes", state: "present" }, { idempotencyKey: "eyes-once" }); } catch {}
+            return "settled";
+          };`,
+            {},
+            mock.url.origin,
+          );
+          expect(output.error).toBeUndefined();
+          expect(attempts).toBe(1);
+        } finally {
+          mock.stop(true);
+        }
+      }
+      const connections = new Set<object>();
+      const dropped = Bun.listen({
+        hostname: "127.0.0.1",
+        port: 0,
+        socket: {
+          data(socket) {
+            connections.add(socket);
+            socket.end();
+          },
+        },
+      });
+      try {
+        const output = await run(
+          makeExecutor,
+          `export default async (_args, ctx) => {
+          try { await ctx.swarm.chat_setReaction({ messageId: "trigger", emoji: "eyes", state: "present" }, { idempotencyKey: "uncertain-network" }); } catch {}
+          return "settled";
+        };`,
+          {},
+          `http://127.0.0.1:${dropped.port}`,
+        );
+        expect(output.error).toBeUndefined();
+        expect(connections.size).toBe(1);
+      } finally {
+        dropped.stop(true);
+      }
+    });
+
     retryTest("retry() handles sync and async functions", async () => {
       const output = await run(
         makeExecutor,

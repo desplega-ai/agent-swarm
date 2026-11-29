@@ -233,6 +233,8 @@ SDK allowlist instead), and HTTP REST routes are generally not gated.
   - [chat-post](#chat-post)
   - [chat-open-dm](#chat-open-dm)
   - [chat-read-thread](#chat-read-thread)
+  - [chat-read-message](#chat-read-message)
+  - [chat-set-reaction](#chat-set-reaction)
   - [register-chat-channel](#register-chat-channel)
   - [unregister-chat-channel](#unregister-chat-channel)
 - [Swarm X Tools](#swarm-x-tools)
@@ -2870,12 +2872,38 @@ Lead only. Open (or find) the direct-message thread with a user on a Chat SDK ad
 
 **Read recent messages of a chat thread**
 
-Read the most recent messages of a Chat SDK thread, oldest first. Every agent can read the thread of its current task. Other threads are lead only. Limits per platform: Telegram has no history API, so you get the history the SDK stored in the swarm database, capped at 100 messages and 7 days. Teams needs the Chat.Read.* Graph permission. Slack and Discord return platform history.
+Read one bounded page of a Chat SDK destination, oldest first within the page. Pass nextCursor as cursor for older messages. Pagination exhaustion is not complete-thread history or root inclusion; inspect pagination, completeness and root. isBot is omitted when unknown; botStatus preserves unknown. Native workers can read their current task's thread; other destinations and unbound scripts need integration.chat.read. Telegram has only a bounded SDK cache (100 messages, 7 days), not complete platform history. Teams needs Chat.Read.* Graph permission.
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
 | `threadId` | `string` | Yes | - | Full SDK thread id with the adapter prefix, such as telegram:12345. |
 | `limit` | `number` | No | - | Number of messages to return (default 30). |
+| `cursor` | `string` | No | - | Adapter cursor from nextCursor; reads one bounded page toward older messages. |
+
+### chat-read-message
+
+**Read a verified chat message**
+
+Read the exact trigger of your current Chat SDK task, its thread root, or a message within its authorized destination. Root lookup is unsupported for room-level context. Other destinations require integration.chat.read. Unsupported or unverifiable membership never returns message content. eyes state, when available, belongs to the configured bot, not another user.
+
+| Parameter | Type | Required | Default | Description |
+|-----------|------|----------|---------|-------------|
+| `target` | `trigger \| root \| message` | Yes | - | - |
+| `messageId` | `string` | No | - | - |
+| `threadId` | `string` | No | - | - |
+
+### chat-set-reaction
+
+**Set the bot**
+
+Explicitly set eyes present or absent, never toggle. Own Chat SDK task destination is available to workers; other destinations require integration.chat.post. Only adapters with validated setter support are accepted (currently Rocket.Chat). confirmed requires configured-bot read-back; unverified is not acknowledgement. After unknown, read the exact message's reaction before considering another write. Never blindly retry uncertain writes. Independent of automatic lifecycle reactions.
+
+| Parameter | Type | Required | Default | Description |
+|-----------|------|----------|---------|-------------|
+| `messageId` | `string` | Yes | - | - |
+| `emoji` | `string` | Yes | - | Supported value: eyes. |
+| `state` | `present \| absent` | Yes | - | - |
+| `threadId` | `string` | No | - | - |
 
 ### register-chat-channel
 

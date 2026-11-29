@@ -35,8 +35,10 @@ const TEST_DB_PATH = "./test-chat-sdk-tools.sqlite";
 const CHAT_TOOLS = [
   "chat-open-dm",
   "chat-post",
+  "chat-read-message",
   "chat-read-thread",
   "chat-reply",
+  "chat-set-reaction",
   "register-chat-channel",
   "unregister-chat-channel",
 ];
@@ -125,7 +127,7 @@ afterAll(async () => {
 });
 
 describe("chat-sdk tool registration", () => {
-  test("the six tools register only when CHAT_SDK_ENABLED is true", async () => {
+  test("the chat tools register only when CHAT_SDK_ENABLED is true", async () => {
     try {
       delete process.env.CHAT_SDK_ENABLED;
       expect(await chatToolNames()).toEqual([]);

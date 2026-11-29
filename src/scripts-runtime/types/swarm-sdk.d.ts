@@ -696,7 +696,18 @@ declare module "swarm-sdk" {
       limit?: number;
     }): Promise<unknown>;
     // --- chat sdk ---
-    chat_readThread(args: { threadId: string; limit?: number }): Promise<unknown>;
+    chat_readThread(args: { threadId: string; limit?: number; cursor?: string }): Promise<unknown>;
+    /** Exact membership-verified message. trigger needs native task context; script args do not confer it. */
+    chat_readMessage(args: {
+      target: "trigger" | "root" | "message";
+      messageId?: string;
+      threadId?: string;
+    }): Promise<unknown>;
+    /** One eyes setter attempt; inspect status, then read back after an unknown outcome before considering another write. */
+    chat_setReaction(
+      args: { messageId: string; emoji: "eyes"; state: "present" | "absent"; threadId?: string },
+      options?: { idempotencyKey?: string },
+    ): Promise<unknown>;
     // --- messaging ---
     message_read(args?: {
       channel?: string;
