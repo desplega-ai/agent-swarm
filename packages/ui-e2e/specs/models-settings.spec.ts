@@ -20,21 +20,14 @@ function profileRow(page: Page, name: string) {
   return page.getByRole("row").filter({ has: page.getByText(name, { exact: true }) });
 }
 
-test("model profiles: create, edit and delete a profile; edit and reset a seed", async ({
-  page,
-  api,
-  clean,
-}) => {
+// Remote-safe: it touches only a profile it creates. The tests that edit or reset a tier
+// seed are `@local` (the config drops them in remote mode): a reset there would erase the
+// target's own seed edits.
+test("model profiles: create, edit and delete a profile", async ({ page, api, clean }) => {
   const name = `claude-test-${Date.now()}`;
-  const smart = await api.get<Profile>("/api/model-profiles/claude-smart");
-  expect(smart.seed?.state).toBe("default");
   let created = false;
   try {
     await page.goto("/settings/models");
-    await expect(
-      profileRow(page, "claude-smart").getByText("Default", { exact: true }),
-    ).toBeVisible();
-
     await page.getByRole("button", { name: "New profile", exact: true }).click();
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("textbox", { name: "Name", exact: false }).fill(name);
@@ -66,7 +59,24 @@ test("model profiles: create, edit and delete a profile; edit and reset a seed",
     await expect(profileRow(page, name)).toHaveCount(0);
     created = false;
 
-    // A seed: edit its effort, see Edited, reset, see Default.
+    await page.getByRole("tab", { name: "Groups", exact: true }).click();
+    await expect(page.getByText("smart", { exact: true }).first()).toBeVisible();
+    await clean.assertClean();
+  } finally {
+    if (created) await api.delete(`/api/model-profiles/${name}`);
+  }
+});
+
+test("model profiles: edit and reset a seed", { tag: "@local" }, async ({ page, api, clean }) => {
+  const smart = await api.get<Profile>("/api/model-profiles/claude-smart");
+  expect(smart.seed?.state).toBe("default");
+  try {
+    await page.goto("/settings/models");
+    const dialog = page.getByRole("dialog");
+    // Edit its effort, see Edited, reset, see Default.
+    await expect(
+      profileRow(page, "claude-smart").getByText("Default", { exact: true }),
+    ).toBeVisible();
     await profileRow(page, "claude-smart").getByText("claude-smart", { exact: true }).click();
     await dialog.getByRole("combobox", { name: "Reasoning effort", exact: true }).click();
     await page.getByRole("option", { name: "Low", exact: true }).click();
@@ -80,12 +90,8 @@ test("model profiles: create, edit and delete a profile; edit and reset a seed",
     await page.getByRole("alertdialog").getByRole("button", { name: "Reset", exact: true }).click();
     await expect(smartRow.getByText("Default", { exact: true })).toBeVisible();
     expect((await api.get<Profile>("/api/model-profiles/claude-smart")).effort).toBeNull();
-
-    await page.getByRole("tab", { name: "Groups", exact: true }).click();
-    await expect(page.getByText("smart", { exact: true }).first()).toBeVisible();
     await clean.assertClean();
   } finally {
-    if (created) await api.delete(`/api/model-profiles/${name}`);
     if (smart.seed?.defaults)
       await api.patch("/api/model-profiles/claude-smart", smart.seed.defaults);
   }
@@ -124,10 +130,10 @@ test("model profiles: a profile a schedule holds shows the 409 reason on delete"
 const READ_ONLY_NOTICE = "Read only: writing model profiles needs the operator API key.";
 
 // Its own test: the mocked 403s are failed responses, which `clean` would flag.
-test("model profiles: a 403 closes the open write dialog and turns the page read only", async ({
-  page,
-  api,
-}) => {
+// `@local`: it edits and resets the claude-regular seed.
+test("model profiles: a 403 closes the open write dialog and turns the page read only", {
+  tag: "@local",
+}, async ({ page, api }) => {
   const name = `claude-locked-${Date.now()}`;
   const seed = await api.get<Profile>("/api/model-profiles/claude-regular");
   await api.post("/api/model-profiles", { name, harness: "claude", model: seed.model });
@@ -190,11 +196,10 @@ test("model profiles: a 403 closes the open write dialog and turns the page read
 test.describe("phone", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
 
-  test("model profiles: delete a custom profile and reset an edited seed at 390px", async ({
-    page,
-    api,
-    clean,
-  }) => {
+  // `@local`: it edits and resets the claude-ultra seed.
+  test("model profiles: delete a custom profile and reset an edited seed at 390px", {
+    tag: "@local",
+  }, async ({ page, api, clean }) => {
     const name = `claude-phone-${Date.now()}`;
     const seed = await api.get<Profile>("/api/model-profiles/claude-ultra");
     await api.post("/api/model-profiles", { name, harness: "claude", model: seed.model });
