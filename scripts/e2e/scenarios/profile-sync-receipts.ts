@@ -104,6 +104,23 @@ export const profileSyncReceipts: Scenario = {
       (await listReceipts(ctx, other)).receipts.length === 0,
       "Another agent lists this agent's receipts",
     );
+    // An agent token reads its own receipts but not another agent's.
+    const minted = await ctx.api("POST", `/api/agents/${other}/token`, { body: {} });
+    expectStatus(minted, [200], "mint the other agent's token");
+    const otherToken = String(asRecord(minted.json).plaintext);
+    expectStatus(
+      await ctx.api("GET", path, { agentId: other, apiKey: otherToken }),
+      [403],
+      "another agent's token reads the receipts",
+    );
+    expectStatus(
+      await ctx.api("GET", `/api/agents/${other}/profile-sync-receipts`, {
+        agentId: other,
+        apiKey: otherToken,
+      }),
+      [200],
+      "an agent token reads its own receipts",
+    );
     expectStatus(
       await ctx.api("GET", "/api/agents/00000000-0000-4000-8000-00000000dead/profile-sync-receipts"),
       [404],

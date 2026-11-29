@@ -29,6 +29,7 @@ import {
 import { isMultiRuntimeEnabled } from "../utils/multi-runtime";
 import { getRequestAuth } from "../utils/request-auth-context";
 import { scrubSecrets } from "../utils/secret-scrubber";
+import { ensureHttpPermission } from "./config";
 import { bodyTask, route, runtimeInstanceHeader } from "./route-def";
 import { readableByFor, resolveSessionActor } from "./session-access";
 import { jsonError } from "./utils";
@@ -232,8 +233,11 @@ const listProfileSyncReceiptsRoute = route({
         currentProfileDigest: z.string(),
       }),
     },
+    403: { description: "Caller is neither the agent nor allowed to read every agent" },
     404: { description: "Agent not found" },
   },
+  // Receipts name tasks across sessions: the agent itself, the lead, the operator or a user with the verb.
+  rbac: { permission: "config.write.any" },
 });
 
 const FOREIGN_SESSION_DENIED = "Agent tokens can only change their own agent's active sessions";
@@ -308,6 +312,16 @@ export async function handleActiveSessions(
   if (listProfileSyncReceiptsRoute.match(req.method, pathSegments)) {
     const parsed = await listProfileSyncReceiptsRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
+    if (
+      myAgentId !== parsed.params.id &&
+      !(await ensureHttpPermission(
+        req,
+        res,
+        "config.write.any",
+        "Only the agent itself or the lead can read its profile sync receipts",
+      ))
+    )
+      return true;
     const agent = await getAgentById(parsed.params.id);
     if (!agent) {
       jsonError(res, "Agent not found", 404);
