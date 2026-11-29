@@ -110,13 +110,16 @@ export const knowledgeAppsSyncScheduleInProcess: Scenario = {
         schedules.push(id);
         return id;
       };
-      const runNow = (id: string) => ctx.api("POST", `/api/schedules/${id}/run`, { agentId: owner });
+      const runNow = (id: string) =>
+        ctx.api("POST", `/api/schedules/${id}/run`, { agentId: owner });
       const latestRun = async () => {
         const response = await ctx.api("GET", `/api/script-runs?agentId=${owner}`, {
           agentId: owner,
         });
         expectStatus(response, [200], "list the owner's script runs");
-        const runs = asRecords(response.json, "runs").filter((r) => r.scriptName === "app-sync-run");
+        const runs = asRecords(response.json, "runs").filter(
+          (r) => r.scriptName === "app-sync-run",
+        );
         return runs.sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)))[0];
       };
       const rowCount = async () => {
@@ -179,10 +182,14 @@ export const knowledgeAppsSyncScheduleInProcess: Scenario = {
         slowMs < 63_000 && /timed out after 60000 ms/.test(timedOut.text),
         `the fire must fail at the 60 s deadline: ${slowMs} ms, ${timedOut.text}`,
       );
+      // A new row, not the missing-app failure above, and it stores the timeout error.
       const timedOutRun = await latestRun();
       expect(
-        timedOutRun?.status === "failed",
-        `a timed-out sync must record a failed run: ${JSON.stringify(timedOutRun)}`,
+        timedOutRun !== undefined &&
+          timedOutRun.id !== failedRun?.id &&
+          timedOutRun.status === "failed" &&
+          /timed out after 60000 ms/.test(String(timedOutRun.error)),
+        `a timed-out sync must record a new failed run with the timeout error: ${JSON.stringify(timedOutRun)}`,
       );
 
       // Edited copy: the sandbox runs it and forwards to the (stubbed) bridge.
@@ -193,7 +200,10 @@ export const knowledgeAppsSyncScheduleInProcess: Scenario = {
       });
       const edited = await schedule("edited", { appId });
       expectStatus(await runNow(edited), [500], "run the edited app-sync-run schedule");
-      expect(bridgeCalls() > 0, "an edited app-sync-run must run in the sandbox and call the bridge");
+      expect(
+        bridgeCalls() > 0,
+        "an edited app-sync-run must run in the sandbox and call the bridge",
+      );
     } finally {
       for (const id of schedules) await ctx.api("DELETE", `/api/schedules/${id}`);
       if (original !== undefined) {
