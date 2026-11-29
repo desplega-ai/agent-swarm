@@ -22,9 +22,11 @@ import {
   setUserRoles,
 } from "../be/rbac-roles";
 import { getStorage } from "../be/storage";
+import { RBAC_DEFAULT_ROLE_KEY } from "../be/swarm-config-guard";
 import { recordIdentityEvent } from "../be/users";
 import { can, isRbacEnabled } from "../rbac";
 import { AREAS, expandLevels, type Level } from "../rbac/permission-areas";
+import { RoleNameSchema } from "../rbac/role-name";
 import { DASHBOARD_SECTION_IDS, type DashboardSectionId } from "../rbac/sections";
 import { RbacRoleSchema, UserRbacRolesSchema } from "../types";
 import { getRequestAuth } from "../utils/request-auth-context";
@@ -95,10 +97,7 @@ const createRoleRoute = route({
     "Creates a main role with grants derived from area levels. Missing areas default to none. Missing sections default to all pages from enabled areas. When sections are supplied, each enabled area must retain at least one page.",
   tags: ["Users"],
   body: roleFields.extend({
-    name: z
-      .string()
-      .max(40)
-      .regex(/^[a-z][a-z0-9-]*$/),
+    name: RoleNameSchema,
   }),
   responses: {
     201: { description: "The created role", schema: RbacRoleSchema },
@@ -350,7 +349,7 @@ export async function handleUserRoles(
       if ((await repo.countRoleHolders(id)) > 0) {
         return { status: 409, error: "Role still has holders" };
       }
-      const configs = await getSwarmConfigs({ scope: "global", key: "RBAC_DEFAULT_ROLE" });
+      const configs = await getSwarmConfigs({ scope: "global", key: RBAC_DEFAULT_ROLE_KEY });
       if (configs.some((config) => config.scopeId === null && config.value === row.name)) {
         return { status: 409, error: "Role is configured as the default" };
       }

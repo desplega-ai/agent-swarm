@@ -4,7 +4,6 @@ import { editDbFixture, loadDbFixture, sql } from "../db";
 import { type ApiClient, asRecord, asRecords, asString, expect, expectStatus } from "../http";
 import type { Scenario, ScenarioContext } from "../run";
 import { createUser, expectToolOk, registerLead, retireAgent, withMcp } from "./core-helpers";
-import { deleteConfig, putConfig } from "./platform-helpers";
 import { toolText } from "./script-helpers";
 
 const rolesPath = "/api/rbac/roles";
@@ -433,15 +432,20 @@ export const rbacRoleManagement: Scenario = {
       await retireAgent(ctx, lead);
     }
 
-    const config = await putConfig(ctx, {
-      key: "RBAC_DEFAULT_ROLE",
-      value: name,
-      exportToEnv: false,
+    const config = await api("PUT", "/api/config", {
+      apiKey: adminKey,
+      body: { scope: "global", key: "RBAC_DEFAULT_ROLE", value: name, exportToEnv: false },
     });
+    expectStatus(config, [200], "set the default role");
+    const configId = asString(asRecord(config.json).id, "default role config id");
     try {
       expectStatus(await api("DELETE", path), [409], "cannot delete the stored default role");
     } finally {
-      await deleteConfig(ctx, asString(config.id, "default role config id"));
+      expectStatus(
+        await api("DELETE", `/api/config/${configId}`, { apiKey: adminKey }),
+        [200],
+        "clear the default role",
+      );
     }
     const deleted = await api("DELETE", path, { apiKey: adminKey });
     expectStatus(deleted, [200], "delete role after its last holder was deleted");

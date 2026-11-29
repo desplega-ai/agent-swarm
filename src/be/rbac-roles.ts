@@ -10,7 +10,9 @@ import {
 } from "../rbac/sections";
 import { invalidateTelemetryUserRole } from "../telemetry-identity";
 import { isEnvFlagEnabled } from "../utils/env-flag";
+import { getSwarmConfigs } from "./db";
 import { getStorage } from "./storage";
+import { RBAC_DEFAULT_ROLE_KEY } from "./swarm-config-guard";
 import { findUserById, isLiveUserToken, revokeAllUserCredentials } from "./users";
 
 const rbacRepo = () => getStorage().repos.rbac;
@@ -116,9 +118,8 @@ export const BUILTIN_ROLES = [
 ] satisfies (BuiltinRoleDefinition & { isBuiltin: true })[];
 
 /**
- * Verbs only the operator key may grant. Every new user is a grant-all admin,
- * so letting a grant-all user add a role with one of these would let any user
- * grant it to itself.
+ * Verbs only the operator key may grant. A user can receive grant-all by
+ * default, so these verbs require an explicit operator grant.
  */
 export const OPERATOR_GRANTED_VERBS: readonly PermissionVerb[] = ["session.read.all"];
 
@@ -126,6 +127,35 @@ const BUILTIN_PRIMARY_NAMES = ["admin", "requester", "viewer"];
 
 function isPrimaryRole(row: RoleRow): boolean {
   return row.isBuiltin === 0 || BUILTIN_PRIMARY_NAMES.includes(row.name);
+}
+
+export async function findEligibleDefaultRole(name: string): Promise<RoleRow | null> {
+  const repo = rbacRepo();
+  const role = await repo.findRoleByName(name);
+  if (!role || !isPrimaryRole(role)) return null;
+  const restricted = await repo.listRoleNamesWithVerbs([role.id], OPERATOR_GRANTED_VERBS);
+  return restricted.length === 0 ? role : null;
+}
+
+async function getDefaultRoleName(): Promise<string> {
+  const configs = await getSwarmConfigs({ scope: "global", key: RBAC_DEFAULT_ROLE_KEY });
+  const stored = configs.find((config) => config.scopeId === null);
+  if (stored) return stored.value;
+  const { getDeploymentEnvValue } = await import("../http/core");
+  return getDeploymentEnvValue(RBAC_DEFAULT_ROLE_KEY) ?? "admin";
+}
+
+/** Apply inside the transaction that attaches the user's initial admin role. */
+export async function applyDefaultRole(userId: string): Promise<void> {
+  const name = await getDefaultRoleName();
+  if (!name || name === "admin") return;
+
+  const role = await findEligibleDefaultRole(name);
+  const repo = rbacRepo();
+  if (!role || (await repo.countOtherActiveGrantAllUsers(userId)) === 0) return;
+
+  await repo.detachUserRole(userId, DEFAULT_ROLE_ID);
+  await repo.attachUserRole(userId, role.id, null);
 }
 
 export type EffectiveGrant = {
@@ -552,11 +582,11 @@ export async function ensureRbacSeedsSynced(opts?: {
 
     await rbac.ensureDefaultRoleTrigger();
 
-    // DES-445 pre-GA heal: zero user roles is never intentional today; users
-    // are deactivated, not stripped. When RBAC reaches GA with real role
-    // management, zero roles becomes a deliberate deny-all posture and this
-    // auto-attach MUST be removed. Keep the CLI as the explicit operator tool.
-    stats.usersBackfilled += await rbac.attachRoleToRolelessUsers(DEFAULT_ROLE_ID);
+    const healedUserIds = await rbac.attachRoleToRolelessUsers(DEFAULT_ROLE_ID);
+    for (const userId of healedUserIds) {
+      await applyDefaultRole(userId);
+    }
+    stats.usersBackfilled += healedUserIds.length;
     return stats;
   });
 

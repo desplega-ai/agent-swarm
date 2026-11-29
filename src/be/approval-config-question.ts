@@ -13,6 +13,7 @@ import {
   isApiOnlyConfigKey,
   isInternalConfigKey,
   isReservedConfigKey,
+  normalizeConfigKey,
   reservedKeyError,
   validateConfigEntry,
 } from "./swarm-config-guard";
@@ -123,7 +124,7 @@ async function readConfigRow(
   const row = await getStorage().repos.config.findConfigByScopeKey(
     settings.scope,
     scopeId,
-    settings.key,
+    normalizeConfigKey(settings.key),
   );
   if (!row) return null;
   // API-only keys are never readable over HTTP, so they count as secret here.
@@ -173,7 +174,7 @@ export async function normalizeConfigQuestion<Q extends ConfigQuestionInput>(
     return fail('a config question needs approvers.policy "any" (a config value has one author)');
   }
 
-  const settings = { ...parsed.data };
+  const settings = { ...parsed.data, key: normalizeConfigKey(parsed.data.key) };
   if (settings.scope === "agent" && !settings.scopeId && ctx.callerAgentId) {
     settings.scopeId = ctx.callerAgentId;
   }
@@ -321,7 +322,7 @@ function result(
 ): ConfigResult {
   const { key, scope, scopeId } = question.config;
   return {
-    key,
+    key: normalizeConfigKey(key),
     scope,
     scopeId: scope === "global" ? null : (scopeId ?? null),
     isSecret,

@@ -354,7 +354,7 @@ Extend `RbacRoleSchema` and `GET /api/rbac/roles`: each role returns `verbs`, `s
 - [x] The agent runs the "Role API" block of the Manual E2E section against a local API and attaches the responses.
 
 #### Manual Verification:
-- [ ] Taras reads the request and response shapes in the regenerated API reference.
+- [x] Taras reads the request and response shapes in the regenerated API reference.
 
 **Implementation Note**: Pause for manual confirmation. Commit as `[phase 3] role CRUD API, main role rule, whoami sections`.
 
@@ -370,11 +370,11 @@ An operator sets which role a new user gets outside invites. The setting is a gl
 
 #### 1. Config key
 **File**: `src/be/swarm-config-guard.ts`, `apps/ui/src/lib/configuration-catalog.ts`, `docs-site/content/docs/(documentation)/ui/configuration.mdx`
-**Changes**: Add `RBAC_DEFAULT_ROLE` (a role name, default `admin`). Sync shape validator in `VALIDATED_KEYS`. Add it to `HUMAN_ONLY_CONFIG_KEYS`, so no agent and no holder of the shared key can change it. A write therefore needs a user token or a dashboard user session with grant-all. The operator key alone gets 403. `PUT /api/config` checks that the role exists and is a main role. Catalog entry in the Security group, kind `string`, not restart-required. The description says that only the stored value counts: a deployment env value is ignored.
+**Changes**: Add `RBAC_DEFAULT_ROLE` (a role name, default `admin`). Sync shape validator in `VALIDATED_KEYS`. Add it to `HUMAN_ONLY_CONFIG_KEYS`, so no agent and no holder of the shared key can change it. A write therefore needs a user token or a dashboard user session with grant-all. The operator key alone gets 403. `PUT /api/config` checks that the role exists and is a main role. Catalog entry in the Security group, kind `string`, not restart-required. The stored value wins, then the deployment env value, then admin (Taras, 2026-11-29, after the Phase 4 review: the original plan ignored the env value, and the dashboard then showed a wrong source).
 
 #### 2. Apply at user creation
 **File**: `src/be/db.ts` (`createUser`, `:9339`), `src/be/users.ts` (`findOrCreateUserByEmail`, `:364`), `src/be/rbac-roles.ts`
-**Changes**: One helper, `applyDefaultRole(tx, userId)`, called in the same transaction as the insert. It reads the config row from the database. When the configured role is not admin, exists, is a main role, and at least one other active grant-all user exists, it replaces the trigger's admin row with the configured role. The main-role check runs here too, because the onboarding config writer (`src/be/onboarding.ts:767`) and approval config answers write config without the `PUT /api/config` check. In every other case the user keeps admin. The trigger stays untouched. The boot heal for users with no role uses the same helper. Confirm during implementation that both call sites run inside a transaction, and wrap them when they do not.
+**Changes**: One helper, `applyDefaultRole(tx, userId)`, called in the same transaction as the insert. It reads the config row from the database, with the deployment env value as the fallback. When the configured role is not admin, exists, is a main role, and at least one other active grant-all user exists, it replaces the trigger's admin row with the configured role. The main-role check runs here too, because the onboarding config writer (`src/be/onboarding.ts:767`) and approval config answers write config without the `PUT /api/config` check. In every other case the user keeps admin. The trigger stays untouched. The boot heal for users with no role uses the same helper. Confirm during implementation that both call sites run inside a transaction, and wrap them when they do not.
 
 #### 3. Scenarios
 **File**: `scripts/e2e/scenarios/rbac-default-role.ts` (new), `scripts/e2e/scenarios/trigger-rbac-default-role.ts`
@@ -383,14 +383,14 @@ An operator sets which role a new user gets outside invites. The setting is a gl
 ### Success Criteria:
 
 #### Automated Verification:
-- [ ] The scenarios pass on both engines: `bun run e2e --only rbac-default-role` and `bun run e2e --engine postgres --only rbac-default-role`
-- [ ] The trigger scenario still passes: `bun run e2e --only trigger-rbac-default-role`
+- [x] The scenarios pass on both engines: `bun run e2e --only rbac-default-role` and `bun run e2e --engine postgres --only rbac-default-role`
+- [x] The trigger scenario still passes: `bun run e2e --only trigger-rbac-default-role`
 - [ ] The strict contract passes: `bun run e2e --strict`
-- [ ] Dashboard build passes with the new catalog entry: `cd apps/ui && bun install --frozen-lockfile && bun run lint && bunx tsc -b`
-- [ ] Docs index is fresh if frontmatter changed: `bun run build:docs-index`
+- [x] Dashboard build passes with the new catalog entry: `cd apps/ui && bun install --frozen-lockfile && bun run lint && bunx tsc -b`
+- [x] Docs index is fresh if frontmatter changed: `bun run build:docs-index`
 
 #### Automated QA:
-- [ ] The agent runs the "Default role" block of the Manual E2E section and attaches the responses.
+- [x] The agent runs the "Default role" block of the Manual E2E section and attaches the responses.
 
 #### Manual Verification:
 - [ ] None.

@@ -125,7 +125,7 @@ export interface RbacRepository {
    */
   ensureDefaultRoleTrigger(): Promise<void>;
   /** Attach `roleId` to every user that holds no role. Returns rows inserted. */
-  attachRoleToRolelessUsers(roleId: string): Promise<number>;
+  attachRoleToRolelessUsers(roleId: string): Promise<string[]>;
 }
 
 export abstract class BaseRbacRepository implements RbacRepository {
@@ -408,8 +408,8 @@ export abstract class BaseRbacRepository implements RbacRepository {
 
   abstract ensureDefaultRoleTrigger(): Promise<void>;
 
-  async attachRoleToRolelessUsers(roleId: string): Promise<number> {
-    const result = await this.db.run(sql`
+  async attachRoleToRolelessUsers(roleId: string): Promise<string[]> {
+    const rows = await this.db.query<{ principalId: string }>(sql`
       INSERT INTO principal_roles ("principalType", "principalId", "roleId")
       SELECT 'user', u.id, ${roleId}
       FROM users u
@@ -417,7 +417,8 @@ export abstract class BaseRbacRepository implements RbacRepository {
         SELECT 1 FROM principal_roles pr
         WHERE pr."principalType" = 'user' AND pr."principalId" = u.id
       )
-      ON CONFLICT DO NOTHING`);
-    return result.changes;
+      ON CONFLICT DO NOTHING
+      RETURNING "principalId"`);
+    return rows.map((row) => row.principalId).sort();
   }
 }

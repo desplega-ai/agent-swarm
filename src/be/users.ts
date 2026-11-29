@@ -27,6 +27,7 @@ import type { ScriptRunProvenance } from "../utils/request-auth-context";
 import { registerVolatileSecret, unregisterVolatileSecret } from "../utils/secret-scrubber";
 import { closeSessionTokenConnections } from "../utils/session-token-connections";
 import { randomChars } from "../utils/short-id";
+import { applyDefaultRole } from "./rbac-roles";
 import { getStorage } from "./storage";
 import { validateRuntimeTokenTtlHours } from "./swarm-config-guard";
 
@@ -396,6 +397,7 @@ export async function findOrCreateUserByEmail(
       now,
     });
     if (!row) throw new Error("Failed to create user");
+    await applyDefaultRole(id);
     await recordIdentityEvent(id, "identity_added", actor, null, { email, name });
     return rowToUser(row);
   });

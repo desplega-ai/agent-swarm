@@ -31,6 +31,7 @@ import {
 } from "../be/db";
 import { getUserGrant } from "../be/rbac-roles";
 import { getStorage } from "../be/storage";
+import { DefaultRoleConfigError } from "../be/swarm-config-guard";
 import { findUserById } from "../be/users";
 import { can, isRbacEnabled, type RbacPrincipal } from "../rbac";
 import type { User } from "../types";
@@ -729,6 +730,9 @@ export async function answerApprovalRequest(
         : { kind: "unavailable" as const, configWrites };
     })
     .catch((error: unknown) => {
+      if (error instanceof DefaultRoleConfigError) {
+        return { kind: "invalid-config" as const, message: error.message };
+      }
       if (!(error instanceof ConfigRespondAbort)) throw error;
       // Rolled back: nothing was written.
       return error.kind === "conflict"
@@ -736,6 +740,9 @@ export async function answerApprovalRequest(
         : { kind: "unavailable" as const, configWrites: [] as ConfigWrite[] };
     });
 
+  if (outcome.kind === "invalid-config") {
+    return { kind: "error", status: 400, message: outcome.message };
+  }
   if (outcome.kind === "conflict") {
     return { kind: "error", status: 409, message: outcome.message };
   }

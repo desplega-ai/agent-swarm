@@ -1421,11 +1421,10 @@ export async function handleUsers(
           userId = existing.id;
           await deleteUnusedInviteCodes(userId);
         } else {
-          const user = await createUser({
-            name: name ?? (email.split("@")[0] || email),
-            email,
-            status: "invited",
-          });
+          const user = await createUser(
+            { name: name ?? (email.split("@")[0] || email), email, status: "invited" },
+            { skipDefaultRole: true },
+          );
           userId = user.id;
           await recordIdentityEvent(userId, "identity_added", actor, null, {
             email,

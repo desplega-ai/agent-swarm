@@ -330,8 +330,10 @@ export function rbacContract(engine: ContractEngine): void {
       await addUser("ct-u1");
       await addUser("ct-u2");
       const before = await repo.listUserRoles("ct-u1");
-      expect(await repo.attachRoleToRolelessUsers("ct-default")).toBe(before.length === 0 ? 2 : 0);
-      expect(await repo.attachRoleToRolelessUsers("ct-default")).toBe(0);
+      expect(await repo.attachRoleToRolelessUsers("ct-default")).toEqual(
+        before.length === 0 ? ["ct-u1", "ct-u2"] : [],
+      );
+      expect(await repo.attachRoleToRolelessUsers("ct-default")).toEqual([]);
     });
   });
 }
