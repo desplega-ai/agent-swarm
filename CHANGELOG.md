@@ -6,6 +6,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.16.2] - 2026-11-29
+
+### Added
+- Lead: when a person repeats the same kind of ask, Lead offers a workflow in its reply; new `integration-status` MCP tool, and `create-workflow` accepts `requires` and `enabled: false` drafts (#3765).
+
+### Changed
+- agent-fs pins bumped 0.18.40 -> 0.18.41.
+- Worker image: pi, amp, kiro, qwen and dsh bumped (#3775, #3777).
+- Performance: each background Slack render pass gets its own request memo scope (#3779).
+- CI: Slack Visuals images publish to agent-fs share links (#3762); heartbeat spec synced with main (#3774).
+
+### Fixed
+- MCP: Claude Code agent sessions preload the core swarm tools when `TASK_TOOL_PRELOAD_ENABLED` is on (#3776).
+- Skills: remote SKILL.md reads use the server's GitHub token, so private-repo installs and syncs work (#3771).
+- Runner: registry templates are validated, and `TEMPLATE_SHA256` pins the exact template body (#3769).
+- Script runs: durable runs use their own agent token (#3770) and per-run harness routes bind to the run's agent (#3773).
+- Scripts: `ctx.fs` and `ctx.sh` calls run one at a time (#3780); quickjs caps the argument bytes held by pending host calls (#3781) and parses a host call's arguments only after a slot admits it (#3782); the upsert typecheck stays off host files (#3763).
+- Slack: an answered wake-up no longer re-removes reactions (#3767).
+- UI dev: copied app scripts run in the quickjs sandbox in local mode (#3761).
+- Tests and e2e: the gitleaks and retention-defaults tests no longer share a port (#3778); the PostgreSQL agent-registration budget is refreshed (#3783); leftover task fixtures retire before harness polling (#3786).
+
 ## [2.16.1] - 2026-11-28
 
 ### Added

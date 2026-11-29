@@ -54,7 +54,7 @@ describe("lookupModelCost", () => {
     const haiku = await lookupModelCost("claude", "haiku");
     expect(haiku?.id).toBe("claude-haiku-5-5");
     const fable = await lookupModelCost("claude", "fable");
-    expect(fable?.id).toBe("claude-fable-5-1");
+    expect(fable?.id).toBe("claude-fable-5-2");
   });
 
   test("unknown shortnames still return null", async () => {

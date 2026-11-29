@@ -83,12 +83,14 @@ test(
     const fixture = join(directory, "spawns-child.test.ts");
     const pidFile = join(directory, "child.pid");
     // Same shape as the suites that boot `bun src/http.ts`: inherited env, stopped in afterAll.
+    // The child writes its own PID once its code runs: Bun arms the parent-death hook at
+    // startup, so a PID written by the parent right after spawn let the kill land before it.
+    const childSource = `require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000);`;
     await Bun.write(
       fixture,
       `import { test } from "bun:test";
 test("holds a child open", async () => {
-  const child = Bun.spawn(["bun", "-e", "setInterval(() => {}, 1000)"], { env: { ...process.env } });
-  await Bun.write(${JSON.stringify(pidFile)}, String(child.pid));
+  Bun.spawn(["bun", "-e", ${JSON.stringify(childSource)}], { env: { ...process.env } });
   await new Promise(() => {});
 }, 60_000);
 `,

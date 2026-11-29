@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Agent Swarm API",
-    "version": "2.16.1",
+    "version": "2.16.2",
     "description": "Multi-agent orchestration API for Claude Code, Codex, and Gemini CLI. Enables task distribution, agent communication, and service discovery.\n\nMCP tools are documented separately in [MCP.md](./MCP.md)."
   },
   "servers": [
@@ -8013,6 +8013,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "Agent token names another agent or its task",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -8053,6 +8063,16 @@
                   "required": [
                     "deleted"
                   ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Session belongs to another agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -8099,6 +8119,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "Session belongs to another agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -8139,6 +8169,16 @@
                   "required": [
                     "updated"
                   ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Session belongs to another agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -8203,6 +8243,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "Session belongs to another agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -8250,6 +8300,16 @@
                   "required": [
                     "cleaned"
                   ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Agent token cleans up beyond its own sessions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -20318,6 +20378,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "Agent token without the budget.write permission",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       },
@@ -20360,6 +20430,16 @@
         "responses": {
           "204": {
             "description": "Budget deleted"
+          },
+          "403": {
+            "description": "Agent token without the budget.write permission",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "404": {
             "description": "Budget not configured",
