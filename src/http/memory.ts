@@ -847,14 +847,18 @@ export async function handleMemory(
       : await catalogWritePrincipal(auth, callerAgentId, "anonymous-agent");
     const memoryAgentId = agentId ?? (scope === "agent" ? myAgentId : undefined);
     // A worker may publish unowned swarm memory. An explicit owner must match the worker.
-    const indexOwner =
-      memoryAgentId ??
-      (writerPrincipal.kind === "agent" ? writerPrincipal.agentId || undefined : undefined);
+    // Ask `can()` only when a refusal is possible: it audits every call, and indexing is a hot path.
+    const needsOwnerCheck =
+      writerPrincipal.kind === "guest" ||
+      (writerPrincipal.kind === "agent" &&
+        memoryAgentId !== undefined &&
+        memoryAgentId !== writerPrincipal.agentId);
     if (
+      needsOwnerCheck &&
       !can({
         principal: writerPrincipal,
         verb: "memory.index",
-        resource: { kind: "owned", ownerAgentId: indexOwner, scope },
+        resource: { kind: "owned", ownerAgentId: memoryAgentId, scope },
         source: "http",
       }).allow
     ) {
