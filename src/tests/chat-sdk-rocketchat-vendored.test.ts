@@ -145,11 +145,12 @@ describe("in-repo Rocket.Chat adapter", () => {
       ":eyes:": { usernames: ["swarm", "someone-else"] },
     };
     let userId = "rc-bot-user-id";
+    let userName: unknown = "actual-bot";
     const mock = Bun.serve({
       port: 0,
       fetch(request) {
         if (new URL(request.url).pathname.endsWith("users.info"))
-          return Response.json({ success: true, user: { _id: userId, username: "actual-bot" } });
+          return Response.json({ success: true, user: { _id: userId, username: userName } });
         return Response.json({
           success: true,
           message: {
@@ -200,6 +201,12 @@ describe("in-repo Rocket.Chat adapter", () => {
       reactions = { eyes: { usernames: [] } };
       expect((await access.readEyes("rocketchat:room:root", "root")).state).toBe("absent");
       reactions = { eyes: { usernames: ["actual-bot"] } };
+      expect((await access.readEyes("rocketchat:room:root", "root")).state).toBe("present");
+      for (const malformed of [42, true, null, undefined, "", "   ", [], {}]) {
+        userName = malformed;
+        expect((await access.readEyes("rocketchat:room:root", "root")).state).toBe("unknown");
+      }
+      userName = "actual-bot";
       expect((await access.readEyes("rocketchat:room:root", "root")).state).toBe("present");
     } finally {
       mock.stop(true);

@@ -132,7 +132,12 @@ export class RocketChatAdapter implements Adapter<RocketChatThreadId, RocketChat
       const { user } = await this.request<RocketChatUserInfoResponse>("GET", "/users.info", {
         query: { userId: this._botUserId },
       });
-      if (user?._id !== this._botUserId || !user.username) return { state: "unknown" };
+      if (
+        user?._id !== this._botUserId ||
+        typeof user.username !== "string" ||
+        user.username.trim().length === 0
+      )
+        return { state: "unknown" };
       const reactions = message.raw.message.reactions;
       if (!reactions || typeof reactions !== "object" || Array.isArray(reactions))
         return { state: "unknown" };

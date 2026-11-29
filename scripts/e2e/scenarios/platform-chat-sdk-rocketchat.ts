@@ -47,6 +47,7 @@ export const platformChatSdkRocketchat: Scenario = {
     const reactions: Array<Record<string, unknown>> = [];
     let botReacted = false;
     let reactionMode = "normal";
+    let identityUsername: unknown = "actual-bot";
     let historyMode = "normal";
     const posts: Array<{ authToken: string | null; body: Record<string, unknown> }> = [];
     const origin = asString(
@@ -110,7 +111,7 @@ export const platformChatSdkRocketchat: Scenario = {
             return Response.json({ success: false }, { status: 403 });
           return Response.json({
             ...(reactionMode === "bad-identity-envelope" ? {} : { success: true }),
-            user: { _id: BOT_USER_ID, username: "actual-bot" },
+            user: { _id: BOT_USER_ID, username: identityUsername },
           });
         }
         if (path === "/api/v1/chat.react") {
@@ -120,7 +121,8 @@ export const platformChatSdkRocketchat: Scenario = {
             request.headers.get("x-user-id") === BOT_USER_ID,
             "Setter always acts as adapter bot",
           );
-          if (reactionMode !== "other-user") botReacted = body.shouldReact === true;
+          if (reactionMode !== "other-user" && reactionMode !== "malformed-identity")
+            botReacted = body.shouldReact === true;
           if (reactionMode === "disconnect")
             return new Response("protected gateway timeout", { status: 504 });
           if (reactionMode === "refused")
@@ -547,6 +549,34 @@ export const platformChatSdkRocketchat: Scenario = {
           );
         }
       }
+      reactionMode = "malformed-identity";
+      botReacted = true;
+      for (const malformed of [42, true, null, "", "   ", [], {}]) {
+        identityUsername = malformed;
+        const read = expectToolOk(
+          await callTool(bound, "chat-read-message", { target: "trigger" }),
+          "read with malformed bot identity",
+        );
+        expect(
+          asRecord(read.data.reaction).state === "unknown",
+          "Malformed bot username cannot prove absence",
+        );
+        for (const state of ["present", "absent"]) {
+          const result = await callTool(bound, "chat-set-reaction", {
+            messageId: "trigger",
+            emoji: "eyes",
+            state,
+          });
+          expect(
+            result.isError &&
+              result.data.status === "unverified" &&
+              result.data.observedState === "unknown" &&
+              botReacted,
+            "Malformed bot identity cannot confirm either state while eyes remain present",
+          );
+        }
+      }
+      identityUsername = "actual-bot";
       reactionMode = "disconnect";
       const count = reactions.length;
       const uncertain = await callTool(bound, "chat-set-reaction", {
