@@ -71,12 +71,15 @@ export const registerGetSwarmTool = (server: McpServer) => {
           (await isAgentOnDemand(a)) ? { ...a, onDemand: true } : a,
         ),
       );
-      // The caller goes first: past the MCP wire limit the agents array is cut from the
-      // end, and a large swarm would otherwise drop the caller's own entry.
-      const agents = [
-        ...listed.filter((a) => a.id === requestInfo.agentId),
-        ...listed.filter((a) => a.id !== requestInfo.agentId),
-      ];
+      // Slim mode lists the caller first: past the MCP wire limit the agents array is cut
+      // from the end, and a large swarm would otherwise drop the caller's own entry. Full
+      // mode keeps name order: a caller whose markdown alone exceeds the limit would empty it.
+      const agents = includeFull
+        ? listed
+        : [
+            ...listed.filter((a) => a.id === requestInfo.agentId),
+            ...listed.filter((a) => a.id !== requestInfo.agentId),
+          ];
 
       // Include the ID — send-task targets agents by ID, and text-only
       // harnesses never see the structured data to look it up.

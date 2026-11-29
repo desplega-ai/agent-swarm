@@ -1,5 +1,4 @@
 import { randomBytes } from "node:crypto";
-import { rename } from "node:fs/promises";
 import { basename, resolve } from "node:path";
 import type { SlackMock } from "@desplega.ai/slack-mock";
 import { type SimulatedAgent, type SimulatedAgentOptions, startSimulatedAgent } from "./agent-sim";
@@ -51,6 +50,7 @@ import {
   SkipError,
   type StorageCounts,
   writeReports,
+  writeResultJson,
 } from "./report";
 import { rerunPlan, settleRerun } from "./rerun";
 import { loadScenarios } from "./scenarios/registry";
@@ -742,8 +742,6 @@ async function main(): Promise<number> {
   const scenarioResults: ScenarioResult[] = [];
   const threadMarks: ThreadMark[] = [];
   // No reruns, coverage or gates yet: a reader must not take this file for a finished run.
-  // Written beside the target and renamed over it, so a kill mid-write leaves the last
-  // whole file.
   const writePartial = async (lastScenario: string) => {
     const result: E2eResult = {
       startedAt,
@@ -762,8 +760,7 @@ async function main(): Promise<number> {
       ok: false,
       partial: { completed: scenarioResults.length, lastScenario },
     };
-    await Bun.write(`${options.jsonPath}.partial`, `${JSON.stringify(result, null, 2)}\n`);
-    await rename(`${options.jsonPath}.partial`, options.jsonPath);
+    await writeResultJson(result, options.jsonPath);
   };
   for (const scenario of scenarios) {
     if (options.only && !options.only.has(scenario.name)) continue;

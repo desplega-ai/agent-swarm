@@ -1,8 +1,12 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { EMPTY_MANIFEST, emptyCoverage } from "../../scripts/e2e/coverage";
 import { mergeShardResults, type ShardFile } from "../../scripts/e2e/merge";
 import { type E2eResult, markdownSummary, parseOptions } from "../../scripts/e2e/report";
 import { bandOf, bandProblems, type Observations, parseShard } from "../../scripts/e2e/shard";
+import { runChild } from "./test-proc";
 
 describe("shard bands", () => {
   test("cuts at 130, 140, 190, 500 and 9006", () => {
@@ -147,5 +151,30 @@ describe("merge", () => {
     );
     expect(merged.ok).toBe(false);
     expect(merged.quarantine?.problems[0]).toContain("expired");
+  });
+});
+
+describe("result file", () => {
+  test("a final write that fails leaves the last checkpoint whole", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "e2e-result-"));
+    try {
+      const jsonPath = join(dir, "e2e-results.json");
+      const checkpoint = { partial: { completed: 3, lastScenario: "s3" } };
+      await Bun.write(jsonPath, JSON.stringify(checkpoint));
+      // An 8 KiB file-size limit stops the 20 KB final write part way through.
+      const report = resolve(import.meta.dir, "../../scripts/e2e/report.ts");
+      const writer = `const { writeReports } = await import(${JSON.stringify(report)}); await writeReports({ big: "x".repeat(20000) }, ${JSON.stringify(jsonPath)});`;
+      const child = await runChild([
+        "bash",
+        "-c",
+        `ulimit -f 8; exec "$0" -e "$1"`,
+        process.execPath,
+        writer,
+      ]);
+      expect(child.exitCode === 0 && child.signalCode === null).toBe(false);
+      expect(JSON.parse(await readFile(jsonPath, "utf8"))).toEqual(checkpoint);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });
