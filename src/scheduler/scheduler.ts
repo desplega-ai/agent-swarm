@@ -1,4 +1,5 @@
 import { CronExpressionParser } from "cron-parser";
+import { z } from "zod";
 import { notifyAutomationPreflightFailure } from "@/automation-preflight-alert";
 import {
   getAutomationSetupStates,
@@ -38,7 +39,6 @@ import type { ExecutorRegistry } from "@/workflows/executors/registry";
 import { handleScheduleTrigger } from "@/workflows/triggers";
 import { computeContentHash } from "../be/db";
 import { withLoopPath } from "../be/event-loop-lag";
-import { argsSchema as appSyncRunArgsSchema } from "../be/seed-scripts/catalog/app-sync-run";
 import appSyncRunSrc from "../be/seed-scripts/catalog/app-sync-run.ts" with { type: "text" };
 import { ensure } from "../utils/business-use";
 import { scrubObject, scrubSecrets } from "../utils/secret-scrubber";
@@ -83,6 +83,13 @@ function resolveExecutorRegistry(): ExecutorRegistry | null {
 // Bun text imports type as the module; the runtime value is the source string.
 const asText = (value: unknown): string => value as string;
 const APP_SYNC_RUN_HASH = computeContentHash(asText(appSyncRunSrc));
+// The catalog script's own args schema. Not imported from it: `bun build --compile`
+// cannot load one file both as text and as a module.
+const appSyncRunArgsSchema = z.object({
+  appId: z.string(),
+  model: z.string().optional(),
+  source: z.string().optional(),
+});
 
 /**
  * Execute a schedule's `targetType='script'` target directly via the
@@ -122,7 +129,13 @@ export async function executeScheduleScript(schedule: ScheduledTask): Promise<vo
     try {
       const parsed = appSyncRunArgsSchema.safeParse(args);
       if (!parsed.success) throw new Error(`invalid args: ${parsed.error.message}`);
-      const result = await syncAppForAgent(agentId, parsed.data);
+      // Like the script, an empty model or source means "all".
+      const { appId, model, source } = parsed.data;
+      const result = await syncAppForAgent(agentId, {
+        appId,
+        model: model || undefined,
+        source: source || undefined,
+      });
       // Same text the script throws, so schedule error accounting is unchanged.
       if (!result.ok) throw new Error(`app sync failed: ${result.message}`);
       await recordScheduleScriptRun({
