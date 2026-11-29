@@ -269,20 +269,36 @@ Utilitarian and crisp: small radii (6–10px), 36px control heights, restrained 
 **Doctrine: speed beats delight.** The operator is in a task; motion exists to carry state, feedback, and continuity, never to perform. (Derived from animations.dev / Emil Kowalski's published rules, filtered through Mission Control restraint.)
 
 ### Rules
-- **Budget:** every UI animation under 300ms. Enters ease-out at 150-250ms; exits FASTER than enters (the user is already moving on). Large gesture surfaces (sheets, drawers) are the one exception: 400ms open / 250ms close on the swift curve.
+- **Budget:** every UI animation under 300ms. Enters ease-out at 150-250ms; exits FASTER than enters (the user is already moving on).
+  Large gesture surfaces (sheets, drawers) are the one exception: 400ms open / 250ms close on the swift curve.
 - **Two named curves** (tokens in `globals.css`, utilities `ease-swift` / `ease-snappy`):
   - `--ease-swift: cubic-bezier(0.32, 0.72, 0, 1)`: sheets, drawers, large surfaces.
   - `--ease-snappy: cubic-bezier(0.2, 0, 0, 1)`: menus, popovers, small user-initiated reveals.
   - Never `ease-in` on UI. Never linear except shimmer-class liveness loops.
 - **Animate `transform` and `opacity` only.** No layout properties, no box-shadow tweens. Popovers and menus scale from their trigger via `origin-(--radix-*-transform-origin)` (already wired in the primitives).
 - **Frequency rule:** the more often an interaction happens, the less motion it gets. Keyboard-initiated actions, table polls, list updates, and route changes get NO animation.
-- **Motivated or absent:** every animation names its job: state ("shimmer = an agent is working"), feedback (`active:scale-[0.98]` on buttons), hierarchy, or spatial continuity. "It looks cool" fails review.
+- **Motivated or absent:** every animation names its job:
+  state ("shimmer = an agent is working"), feedback (`active:scale-[0.98]` on buttons), hierarchy, or spatial continuity.
+  "It looks cool" fails review.
 - **Interruptible:** rapidly-triggered motion must retarget from its current state (CSS transitions, springs), never restarting keyframes on hot paths.
 - **Reduced motion is gentler, not zero:** `MotionConfig reducedMotion="user"` wraps the app (drops movement, keeps fades); handwritten CSS animations gate via `prefers-reduced-motion` blocks like the shimmer does.
 - **The linger rule (hover timing is asymmetric):** hover states ENTER instantly and RELEASE softly: a ~50ms delay, then a ~200ms snappy fade (the Linear hover). Implemented as the `.hover-linger` utility in `globals.css`: a pure timing modifier that composes with the element's existing `transition-property`. Applies to pointer-hover surfaces (sidebar items, nav rows, flyout entries). Never on keyboard-driven highlights (menus, command palette), never on anything transitioning `transform`, and never on anything transitioning layout properties (width/height/padding): the linger's rest delay makes contents trail their animating container (this was the sidebar collapse lag). Controls that need both get a per-property split: see `[data-slot="button"]` and `[data-sidebar="menu-button"]` in `globals.css`.
-- **Press feedback (buttons):** `active:scale-[0.98]` (0.97 on sm/icon sizes, where 2% of a 24–36px control is sub-pixel) with a per-property transition split: transform presses FAST (100ms) and eases back slightly slower (200ms) on release, while the button's colors ride the linger timing (instant in, 50ms + 200ms out). Implemented as the un-layered `[data-slot="button"]` block in `globals.css`: this split is what makes linger safe on a control that also transitions `transform`. `motion-reduce` pins the scale to 1. Sidebar nav rows deliberately do NOT press-scale: they navigate on click, and a full-width row wobbling on a high-frequency surface fails the frequency rule.
-- **Overlay timing:** overlays keep the shadcn CSS `animate-in/out` mechanism (no motion-library rebase), retimed onto `ease-snappy`: Dialog / AlertDialog 200ms in, 150ms out; Popover / DropdownMenu / Select / Tooltip 150ms in, 100ms out. Sheets and drawers stay on the swift 400/250 large-surface exception.
-- **Collapse pattern:** user-initiated toggles animate height/width + fade via the shared `AnimatedReveal` (`components/shared/animated-reveal.tsx`, also used by `CollapsibleSection` and the settings rail): 200ms open, 150ms close, snappy; under reduced motion the movement drops and only the fade remains. Frequently-toggled surfaces (session-log expanders: tool cards, step groups, thinking rows, raw JSON) use the `fast` tier (150/120): the frequency rule shaves the budget, it doesn't zero it, because these are CLICK-driven. Data CHANGES (polls, rows streaming in, list refreshes) still get no animation, with one exception: while a task runs, text that grows between polls reveals word by word (`useRevealText` in `hooks/use-reveal-text.ts`, pacing in `lib/reveal-text.ts`) and transcript rows that a poll adds fade in (200 ms). History, first load, a finished task and reduced motion render at once. The header chevron rotates (150ms) instead of swapping glyphs. The global sidebar rail (shadcn `sidebar.tsx`) runs its width/left transitions at 200ms on `ease-swift`. The stock `ease-linear` is banned, like all linear easing outside shimmer liveness loops.
+- **Press feedback (buttons):** `active:scale-[0.98]` (0.97 on sm/icon sizes, where 2% of a 24–36px control is sub-pixel)
+  with a per-property transition split: transform presses FAST (100ms) and eases back slightly slower (200ms) on release, while the button's colors ride the linger timing (instant in, 50ms + 200ms out).
+  Implemented as the un-layered `[data-slot="button"]` block in `globals.css`: this split is what makes linger safe on a control that also transitions `transform`.
+  `motion-reduce` pins the scale to 1.
+  Sidebar nav rows deliberately do NOT press-scale: they navigate on click, and a full-width row wobbling on a high-frequency surface fails the frequency rule.
+- **Overlay timing:** overlays keep the shadcn CSS `animate-in/out` mechanism (no motion-library rebase), retimed onto `ease-snappy`:
+  Dialog / AlertDialog 200ms in, 150ms out;
+  Popover / DropdownMenu / Select / Tooltip 150ms in, 100ms out.
+  Sheets and drawers
+  stay on the swift 400/250 large-surface exception.
+- **Collapse pattern:** user-initiated toggles animate height/width + fade via the shared `AnimatedReveal` (`components/shared/animated-reveal.tsx`, also used by `CollapsibleSection` and the settings rail): 200ms open, 150ms close, snappy; under reduced motion the movement drops and only the fade remains.
+  Frequently-toggled surfaces (session-log expanders: tool cards, step groups, thinking rows, raw JSON) use the `fast` tier
+  (150/120): the frequency rule shaves the budget, it doesn't zero it, because these are CLICK-driven.
+  Data CHANGES (polls, rows streaming in, list refreshes) still get no animation, with one exception: while a task runs, text that grows between polls reveals word by word (`useRevealText` in `hooks/use-reveal-text.ts`, pacing in `lib/reveal-text.ts`) and transcript rows that a poll adds fade in (200 ms). History, first load, a finished task and reduced motion render at once. The header chevron rotates (150ms) instead of swapping glyphs.
+  The global sidebar rail (shadcn `sidebar.tsx`) runs its width/left transitions at 200ms on `ease-swift`.
+  The stock `ease-linear` is banned, like all linear easing outside shimmer liveness loops.
 
 ### Animated icons
 Vendored per-icon into `src/components/icons/`: we own the files; they run on `motion/react` and expose a `startAnimation`/`stopAnimation` imperative handle. Sources, in preference order: **lucide-animated** (`pqoqubbw/icons`, MIT, `bunx shadcn@latest add "https://lucide-animated.com/r/<icon>.json"`), **animateicons** (`Avijit07x/animateicons`, MIT, `https://animateicons.in/r/lu-<icon>.json`) for icons the first lacks, and hand-written files on the same pattern (exact lucide path data + a subtle variant animation) when neither ships one (see `list-todo.tsx` / `cable.tsx`).
