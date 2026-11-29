@@ -628,6 +628,7 @@ export async function handleCore(
         method: req.method ?? "",
         rbac: def?.rbac,
         routeKnown: def !== undefined,
+        userToken: auth?.kind === "user" && !!auth.tokenId && !auth.page,
         grant,
       });
       enqueueAdmissionRow({

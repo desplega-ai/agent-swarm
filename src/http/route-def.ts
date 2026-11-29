@@ -106,7 +106,7 @@ export interface RouteDef<
    */
   rbac?:
     | { permission: PermissionVerb; alsoAdmits?: readonly PermissionVerb[] }
-    | { ungated: string };
+    | { ungated: string; userTokenSelf?: true };
 }
 
 /**

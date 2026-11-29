@@ -17,7 +17,7 @@ export type HttpRequestAuth = (
    * for a page session. Credential and identity writes recheck it in their
    * write transaction (`assertMayActOnOperatorGrantedTarget`).
    */
-  | { kind: "user"; userId: string; user: User; tokenId?: string }
+  | { kind: "user"; userId: string; user: User; tokenId?: string; tokenExpiresAt?: string | null }
   /** Password-page viewer with no user identity. Least privilege: every gate denies it. */
   | { kind: "guest" }
   | { kind: "controller"; controllerId: string; tokenId: string; expiresAt: string }

@@ -58,7 +58,13 @@ export async function resolveHttpRequestAuth(
     const resolved = await resolveUserToken(bearer);
     const user = resolved?.user ?? null;
     if (resolved && isActiveUser(user)) {
-      return { kind: "user", userId: user.id, user, tokenId: resolved.tokenId };
+      return {
+        kind: "user",
+        userId: user.id,
+        user,
+        tokenId: resolved.tokenId,
+        tokenExpiresAt: resolved.expiresAt,
+      };
     }
   }
 

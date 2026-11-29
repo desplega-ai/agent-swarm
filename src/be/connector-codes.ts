@@ -26,6 +26,11 @@ const usersRepo = () => getStorage().repos.users;
 
 export type ConnectorCodeKind = "connector" | "invite";
 
+// The stored hash covers the prefix and the random code. Exchanging a studio code
+// always produces an expiring token, regardless of the client's request fields.
+export const STUDIO_CODE_PREFIX = "hexy.";
+const STUDIO_TOKEN_TTL_MS = 8 * 60 * 60_000;
+
 export const CONNECTOR_CODE_TTL_MS = 10 * 60 * 1000;
 export const INVITE_CODE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 /** Expired rows stay this long before the heartbeat sweep deletes them. */
@@ -43,11 +48,11 @@ export async function createConnectorCode(
   label: string,
   actor: IdentityActor,
   now = new Date(),
-  opts: { kind?: ConnectorCodeKind; ttlMs?: number } = {},
+  opts: { kind?: ConnectorCodeKind; ttlMs?: number; studio?: boolean } = {},
 ): Promise<{ code: string; expiresAt: string }> {
   const kind = opts.kind ?? "connector";
   const ttlMs = opts.ttlMs ?? CONNECTOR_CODE_TTL_MS;
-  const code = randomBytes(32).toString("base64url");
+  const code = (opts.studio ? STUDIO_CODE_PREFIX : "") + randomBytes(32).toString("base64url");
   const expiresAt = new Date(now.getTime() + ttlMs).toISOString();
   // Check and insert under one write lock, so an operator grant cannot land
   // between them (OperatorGrantedTargetError for another user's auditor).
@@ -109,8 +114,12 @@ export async function exchangeConnectorCode(
       );
     }
 
+    const studio = kind === "connector" && code.startsWith(STUDIO_CODE_PREFIX);
     const { plaintext } = await mintToken(row.user_id, row.label, actor, {
-      source: kind === "invite" ? "invite_exchange" : "connector_exchange",
+      source: studio ? "hexy_studio" : kind === "invite" ? "invite_exchange" : "connector_exchange",
+      ...(studio && {
+        expiresAt: new Date(Date.parse(nowIso) + STUDIO_TOKEN_TTL_MS).toISOString(),
+      }),
     });
     return { token: plaintext, userId: row.user_id };
   });

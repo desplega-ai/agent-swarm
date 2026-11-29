@@ -1,5 +1,5 @@
 import { useMutation, useQueries, useQuery } from "@tanstack/react-query";
-import { AlertCircle, ArrowRight, Loader2, MousePointer2, RotateCw } from "lucide-react";
+import { AlertCircle, ArrowRight, Hexagon, Loader2, MousePointer2, RotateCw } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import type { User } from "@/api/types";
@@ -35,12 +35,14 @@ import {
   type ConnectClient,
   connectionsForCustomReturnTo,
   defaultConnectorLabel,
+  hexyCallback,
   lastUserStorageKey,
   parseClient,
   pickPreferredUser,
   resolveUserStep,
   selectConnectionStep,
   validateReturnTo,
+  validHexyState,
 } from "./connect-flow";
 
 const ALLOW_LOCALHOST = import.meta.env.DEV;
@@ -70,6 +72,7 @@ function writeLastUser(connectionId: string, userId: string): void {
 }
 
 function ClientMark({ client, className }: { client: ConnectClient; className?: string }) {
+  if (client === "hexy") return <Hexagon aria-hidden className={cn("size-5", className)} />;
   if (client === "cursor") return <MousePointer2 aria-hidden className={cn("size-5", className)} />;
   return (
     <ProviderIcon
@@ -122,7 +125,10 @@ export default function ConnectPage() {
   const rawReturnTo = params.get("return_to");
   const connections = useMemo(() => getConnections(), []);
 
-  const staticReturnTo = validateReturnTo(rawReturnTo, { allowLocalhost: ALLOW_LOCALHOST });
+  const hexy = client === "hexy";
+  const staticReturnTo = hexy
+    ? null
+    : validateReturnTo(rawReturnTo, { allowLocalhost: ALLOW_LOCALHOST });
   // Not a built-in connector origin: it may still be a swarm's own
   // CONNECTOR_CONNECT_URL, which each server reports through discovery. Such a
   // destination is bound to the swarms that report it: only they are offered.
@@ -136,18 +142,34 @@ export default function ConnectPage() {
       staleTime: 60_000,
     })),
   });
-  const boundConnections = needsDiscovery
-    ? connectionsForCustomReturnTo(
-        rawReturnTo,
-        connections.map((connection, i) => ({
-          connection,
-          connectUrl: discoveries[i]?.data?.connectUrl,
-        })),
-      )
-    : connections;
+  const boundConnections = hexy
+    ? connections.filter((_, i) => hexyCallback(rawReturnTo, discoveries[i]?.data?.hexyConnectUrl))
+    : needsDiscovery
+      ? connectionsForCustomReturnTo(
+          rawReturnTo,
+          connections.map((connection, i) => ({
+            connection,
+            connectUrl: discoveries[i]?.data?.connectUrl,
+          })),
+        )
+      : connections;
   const returnTo =
     staticReturnTo ?? (boundConnections.length > 0 ? new URL(rawReturnTo as string) : null);
 
+  if (hexy && !validHexyState(params.get("state"))) {
+    return <ConnectShell client={client} title="Start sign-in from Hexy Studio" />;
+  }
+  if (hexy && connections.length === 0) {
+    return (
+      <ConnectShell client={client} title="Connect your swarm first">
+        <Button asChild>
+          <Link to="/setup" state={{ from: `/connect?${params}` }}>
+            Add a connection
+          </Link>
+        </Button>
+      </ConnectShell>
+    );
+  }
   if (!returnTo) {
     if (needsDiscovery && discoveries.some((query) => query.isPending)) {
       return <ConnectShell client={client} title="Checking this connect link…" />;
@@ -155,7 +177,11 @@ export default function ConnectPage() {
     return (
       <ConnectShell
         client={client}
-        title="This connect link is not from agent-swarm.dev"
+        title={
+          hexy
+            ? "This swarm has not enabled this Hexy Studio"
+            : "This connect link is not from agent-swarm.dev"
+        }
         description="Start again from the connector page. This tab will not send you anywhere."
       />
     );
@@ -358,6 +384,7 @@ function UserStep({
         client={client}
         connection={connection}
         user={confirmUser}
+        self={!!selfUser}
         returnTo={returnTo}
         initialLabel={label || defaultConnectorLabel(client)}
         onPickAnother={
@@ -382,7 +409,11 @@ function UserStep({
     <ConnectShell
       client={client}
       title="Who are you?"
-      description={`${clientName} will send and read tasks on ${host} as this person.`}
+      description={
+        client === "hexy"
+          ? "Choose the person who will create a portrait."
+          : `${clientName} will send and read tasks on ${host} as this person.`
+      }
     >
       <Command className="rounded-md border">
         <CommandInput placeholder="Search people…" />
@@ -431,6 +462,7 @@ function ConfirmStep({
   client,
   connection,
   user,
+  self,
   returnTo,
   initialLabel,
   onPickAnother,
@@ -439,6 +471,7 @@ function ConfirmStep({
   client: ConnectClient;
   connection: Connection;
   user: User;
+  self: boolean;
   returnTo: URL;
   initialLabel: string;
   onPickAnother?: () => void;
@@ -446,6 +479,7 @@ function ConfirmStep({
 }) {
   const clientName = CONNECT_CLIENT_NAMES[client];
   const host = hostOf(connection.apiUrl);
+  const [params] = useSearchParams();
   const [label, setLabel] = useState(initialLabel);
   const [redirecting, setRedirecting] = useState(false);
   const submitRef = useRef<HTMLButtonElement>(null);
@@ -460,15 +494,19 @@ function ConfirmStep({
         connection,
         user.id,
         label.trim() || initialLabel,
+        client === "hexy" ? { self } : undefined,
       );
       // Re-check at the last moment. Only this swarm's own connect URL may
       // extend the allowlist, so the code goes nowhere another swarm chose.
-      const target = validateReturnTo(returnTo.toString(), {
-        extraOrigins: [connectUrl],
-        allowLocalhost: ALLOW_LOCALHOST,
-      });
+      const target =
+        client === "hexy"
+          ? hexyCallback(returnTo.href, connectUrl)
+          : validateReturnTo(returnTo.toString(), {
+              extraOrigins: [connectUrl],
+              allowLocalhost: ALLOW_LOCALHOST,
+            });
       if (!target) throw new Error("This connect link is not from agent-swarm.dev.");
-      return buildConnectorRedirect(target, connectUrl, client);
+      return buildConnectorRedirect(target, connectUrl, client, params.get("state"));
     },
     onSuccess: (redirectUrl) => {
       setRedirecting(true);
@@ -485,6 +523,8 @@ function ConfirmStep({
       title={`Connect ${clientName} as ${user.name}?`}
       description={
         <>
+          {client === "hexy" &&
+            "Hexy Studio creates portraits and applies the version you choose. "}
           The token can do what {user.name} can do on{" "}
           <span className="font-medium text-foreground">{host}</span>
           {user.role ? ` (${user.role})` : ""}, nothing more. You then go back to{" "}
@@ -519,7 +559,7 @@ function ConfirmStep({
           </AlertCallout>
         ) : null}
         {redirecting ? (
-          <p className="text-sm text-muted-foreground">Taking you back to agent-swarm.dev…</p>
+          <p className="text-sm text-muted-foreground">Returning to {returnTo.host}…</p>
         ) : null}
         <div className="flex flex-wrap items-center gap-2">
           <Button ref={submitRef} type="submit" disabled={busy}>

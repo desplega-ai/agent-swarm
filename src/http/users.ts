@@ -42,6 +42,7 @@ import {
   deleteUnusedInviteCodes,
   exchangeConnectorCode,
   INVITE_CODE_TTL_MS,
+  STUDIO_CODE_PREFIX,
 } from "../be/connector-codes";
 import {
   createUser,
@@ -96,6 +97,7 @@ import {
 } from "../be/users";
 import { isRbacEnabled } from "../rbac";
 import {
+  UrlIconSchema,
   UserAvatarSchema,
   UserCommsPrefsSchema,
   UserMergeJobSchema,
@@ -245,11 +247,32 @@ const whoamiRoute = route({
         // answers for the user picked in `X-Swarm-User-Id`. Absent on older
         // servers.
         sessionReadAll: z.boolean().optional(),
+        selfAvatar: z.boolean().optional(),
       }),
     },
     401: { description: "Unauthorized" },
   },
   auth: { apiKey: true },
+});
+
+const selfAvatarRoute = route({
+  method: "patch",
+  path: "/api/me/avatar",
+  pattern: ["api", "me", "avatar"],
+  summary: "Set the avatar of the authenticated Swarm user",
+  tags: ["Users"],
+  body: z.strictObject({ avatar: UrlIconSchema.strict() }),
+  responses: {
+    200: { description: "Avatar saved", schema: z.object({ ok: z.boolean() }) },
+    400: { description: "Invalid avatar" },
+    401: { description: "Unauthorized" },
+    403: { description: "A user token is required" },
+  },
+  auth: { apiKey: true },
+  rbac: {
+    ungated: "The bearer identifies the only user this route can update",
+    userTokenSelf: true,
+  },
 });
 
 const listUsers = route({
@@ -540,6 +563,24 @@ const revokeUserMcpTokenRoute = route({
   rbac: { ungated: "same posture as POST /api/users/{id}/mcp-tokens (operator-only admission)" },
 });
 
+const connectorCodeResponses = {
+  201: {
+    description: "Connect code, its expiry and the connector URL",
+    schema: z.object({
+      code: z.string(),
+      expiresAt: z.string(),
+      connectUrl: z.string(),
+    }),
+  },
+  400: { description: "The public API origin or CONNECTOR_CONNECT_URL is not HTTPS" },
+  401: { description: "Unauthorized" },
+  403: {
+    description:
+      "Target holds an operator-granted role (auditor) and the caller is not the operator key",
+  },
+  404: { description: "User not found" },
+} as const;
+
 const createConnectorCodeRoute = route({
   method: "post",
   path: "/api/users/{id}/connector-codes",
@@ -551,26 +592,26 @@ const createConnectorCodeRoute = route({
   params: z.object({ id: z.string() }),
   body: z.object({
     label: z.string().min(1).optional(),
+    client: z.literal("hexy").optional(),
   }),
-  responses: {
-    201: {
-      description: "Connect code, its expiry and the connector URL",
-      schema: z.object({
-        code: z.string(),
-        expiresAt: z.string(),
-        connectUrl: z.string(),
-      }),
-    },
-    400: { description: "The public API origin or CONNECTOR_CONNECT_URL is not HTTPS" },
-    401: { description: "Unauthorized" },
-    403: {
-      description:
-        "Target holds an operator-granted role (auditor) and the caller is not the operator key",
-    },
-    404: { description: "User not found" },
-  },
+  responses: connectorCodeResponses,
   auth: { apiKey: true },
   rbac: { ungated: "same posture as POST /api/users/{id}/mcp-tokens (operator-only admission)" },
+});
+
+const selfConnectorCodeRoute = route({
+  method: "post",
+  path: "/api/me/connector-codes",
+  pattern: ["api", "me", "connector-codes"],
+  summary: "Authorize Hexy Studio as the authenticated user",
+  tags: ["Users"],
+  body: z.strictObject({ client: z.literal("hexy"), label: z.string().min(1).max(150).optional() }),
+  responses: connectorCodeResponses,
+  auth: { apiKey: true },
+  rbac: {
+    ungated: "Only a user token can authorize its own account for the configured studio",
+    userTokenSelf: true,
+  },
 });
 
 const exchangeConnectorCodeRoute = route({
@@ -693,6 +734,7 @@ const connectorDiscoveryRoute = route({
         apiUrl: z.string(),
         appUrl: z.string().optional(),
         connectUrl: z.string().nullable(),
+        hexyConnectUrl: z.string().optional(),
       }),
     },
   },
@@ -1001,6 +1043,24 @@ function getConnectorConnectUrl(): URL | null {
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
+function hexyConnectUrl(): URL | null {
+  try {
+    const origin = new URL(process.env.HEXY_STUDIO_URL ?? "");
+    if (
+      !isConnectableSwarmOrigin(origin.origin) ||
+      origin.username ||
+      origin.password ||
+      origin.pathname !== "/" ||
+      origin.search ||
+      origin.hash
+    )
+      return null;
+    return new URL("/studio/callback", origin);
+  } catch {
+    return null;
+  }
+}
+
 /**
  * The connector only links https swarms in production. A loopback http
  * origin also passes, for local stacks: there the connector's own SSRF guard
@@ -1071,7 +1131,8 @@ export async function handleUsers(
   if (whoamiRoute.match(req.method, pathSegments)) {
     const parsed = await whoamiRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
-    const user = authUser(getRequestAuth(req));
+    const auth = getRequestAuth(req);
+    const user = authUser(auth);
     const scopeActor = await resolveSessionActor(req, undefined, { allUsers: true });
     const sessionReadAll = scopeActor.kind === "bypass" || scopeActor.readAll === true;
     if (user) {
@@ -1080,6 +1141,7 @@ export async function handleUsers(
       whoamiRoute.respond(res, 200, {
         kind: "user",
         user,
+        selfAvatar: auth?.kind === "user" && !!auth.tokenId && !auth.page,
         grants: {
           grantsAll,
           verbs: grantsAll ? [] : [...grant.verbs].sort(),
@@ -1095,6 +1157,37 @@ export async function handleUsers(
         sessionReadAll,
       });
     }
+    return true;
+  }
+
+  if (selfAvatarRoute.match(req.method, pathSegments)) {
+    const parsed = await selfAvatarRoute.parse(req, res, pathSegments, queryParams);
+    if (!parsed) return true;
+    const auth = getRequestAuth(req);
+    if (auth?.kind !== "user" || !auth.tokenId || auth.page) {
+      jsonError(res, "A Swarm user token is required", 403);
+      return true;
+    }
+    const { avatar } = parsed.body;
+    const updated = await getStorage().transaction(async () => {
+      const before = await getUserById(auth.userId);
+      if (!before || before.status !== "active" || before.mergedIntoUserId) {
+        return false;
+      }
+      if (before.avatar?.type !== "url" || before.avatar.url !== avatar.url) {
+        await updateUser(auth.userId, { avatar });
+        await recordIdentityEvent(
+          auth.userId,
+          "profile_changed",
+          { kind: "user", id: auth.userId },
+          { avatar: before.avatar ?? null },
+          { avatar },
+        );
+      }
+      return true;
+    });
+    if (!updated) jsonError(res, "Active user required", 403);
+    else selfAvatarRoute.respond(res, 200, { ok: true });
     return true;
   }
 
@@ -1301,12 +1394,21 @@ export async function handleUsers(
   }
 
   // ─── POST /api/users/:id/connector-codes ──────────────────────────────────
-  if (createConnectorCodeRoute.match(req.method, pathSegments)) {
-    const parsed = await createConnectorCodeRoute.parse(req, res, pathSegments, queryParams);
+  const selfConnect = selfConnectorCodeRoute.match(req.method, pathSegments);
+  if (selfConnect || createConnectorCodeRoute.match(req.method, pathSegments)) {
+    const auth = getRequestAuth(req);
+    if (selfConnect && auth?.kind !== "user") {
+      jsonError(res, "A Swarm user token is required", 403);
+      return true;
+    }
+    const parsed = selfConnect
+      ? await selfConnectorCodeRoute.parse(req, res, pathSegments, queryParams)
+      : await createConnectorCodeRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
+    const userId = parsed.params?.id ?? authUser(auth)?.id;
     const actor = getOperatorActor(req, res);
     if (!actor) return true;
-    if (!(await getUserById(parsed.params.id))) {
+    if (!userId || !(await getUserById(userId))) {
       jsonError(res, "User not found", 404);
       return true;
     }
@@ -1321,22 +1423,43 @@ export async function handleUsers(
       );
       return true;
     }
-    const connect = getConnectorConnectUrl();
+    const hexy = parsed.body.client === "hexy";
+    if (
+      hexy &&
+      auth?.kind === "user" &&
+      (!auth.tokenId || auth.tokenExpiresAt !== null || auth.page)
+    ) {
+      jsonError(res, "Use your dashboard user token to authorize Hexy Studio", 403);
+      return true;
+    }
+    const connect = hexy ? hexyConnectUrl() : getConnectorConnectUrl();
     if (!connect) {
-      jsonError(res, "CONNECTOR_CONNECT_URL must be an https:// URL.", 400);
+      jsonError(
+        res,
+        hexy
+          ? "Configure HEXY_STUDIO_URL for this swarm"
+          : "CONNECTOR_CONNECT_URL must be an https:// URL.",
+        400,
+      );
       return true;
     }
 
     try {
       const { code, expiresAt } = await createConnectorCode(
-        parsed.params.id,
-        parsed.body.label ?? DEFAULT_CONNECTOR_CODE_LABEL,
+        userId,
+        parsed.body.label ?? (hexy ? "Hexy Studio" : DEFAULT_CONNECTOR_CODE_LABEL),
         actor,
+        new Date(),
+        { studio: hexy },
       );
       connect.searchParams.set("swarm", swarmOrigin);
       connect.searchParams.set("code", code);
       const connectUrl = connect.toString();
-      createConnectorCodeRoute.respond(res, 201, { code, expiresAt, connectUrl });
+      (selfConnect ? selfConnectorCodeRoute : createConnectorCodeRoute).respond(res, 201, {
+        code,
+        expiresAt,
+        connectUrl,
+      });
     } catch (err) {
       // createConnectorCode runs the operator-granted check with its insert.
       if (respondOperatorGrantedRefusal(res, err)) return true;
@@ -1356,6 +1479,7 @@ export async function handleUsers(
       apiUrl: await resolveMcpBaseUrl(),
       ...(appUrl ? { appUrl } : {}),
       connectUrl: getConnectorConnectUrl()?.toString() ?? null,
+      hexyConnectUrl: hexyConnectUrl()?.href,
     });
     return true;
   }
@@ -1371,7 +1495,12 @@ export async function handleUsers(
     if (!parsed) return true;
 
     // Reject anything that is not a generated code shape before hashing it.
-    if (!CONNECTOR_CODE_PATTERN.test(parsed.body.code)) {
+    const code = parsed.body.code;
+    if (
+      !CONNECTOR_CODE_PATTERN.test(
+        code.startsWith(STUDIO_CODE_PREFIX) ? code.slice(STUDIO_CODE_PREFIX.length) : code,
+      )
+    ) {
       jsonError(res, "code_invalid", 404);
       return true;
     }

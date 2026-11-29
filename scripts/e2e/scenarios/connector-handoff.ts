@@ -151,6 +151,18 @@ async function handoff(ctx: ScenarioContext, userId: string, publicOrigin: strin
   const principal = whoami.json as { kind: string; user: { id: string } | null };
   expect(principal.kind === "user" && principal.user?.id === userId, "token resolves to the user");
 
+  const viewer = await ctx.api("POST", "/api/users", { body: { name: "Studio viewer" } });
+  const viewerId = (viewer.json as { user: { id: string } }).user.id;
+  expectStatus(
+    await ctx.api("PUT", `/api/users/${viewerId}/roles`, { body: { roles: ["viewer"] } }),
+    [200],
+    "limited pilot user",
+  );
+  const personal = await ctx.api("POST", `/api/users/${viewerId}/mcp-tokens`, {
+    body: { label: "Dashboard sign-in" },
+  });
+  await checkStudio(ctx, viewerId, (personal.json as { plaintext: string }).plaintext);
+
   const client = new Client({ name: "agent-swarm-e2e-connector", version: "1.0.0" });
   await client.connect(
     new StreamableHTTPClientTransport(new URL(`${ctx.baseUrl}/mcp-user`), {
@@ -176,4 +188,98 @@ async function handoff(ctx: ScenarioContext, userId: string, publicOrigin: strin
     limited = response.status === 429;
   }
   expect(limited, "exchange is rate limited per IP");
+}
+
+async function checkStudio(ctx: ScenarioContext, userId: string, token: string) {
+  const origin = "https://studio.example";
+  const avatar = { type: "url", url: origin + "/h/portrait.png" };
+  const before = await ctx.api("GET", "/api/whoami", { apiKey: token });
+  expect((before.json as { selfAvatar?: boolean }).selfAvatar === true, "self avatar capability");
+  expectStatus(
+    await ctx.api("PATCH", "/api/me/avatar", { body: { avatar } }),
+    [403],
+    "self avatar requires a user bearer",
+  );
+  expectStatus(
+    await ctx.api("PATCH", "/api/me/avatar", {
+      apiKey: token,
+      body: { avatar, userId: "another" },
+    }),
+    [400],
+    "self avatar rejects identity fields",
+  );
+  expectStatus(
+    await ctx.api("PATCH", "/api/me/avatar", { apiKey: token, body: { avatar } }),
+    [200],
+    "set own avatar",
+  );
+  const after = await ctx.api("GET", "/api/whoami", { apiKey: token });
+  expect(
+    (after.json as { user: { avatar: { url: string } } }).user.avatar.url === avatar.url,
+    "own avatar persisted",
+  );
+
+  const config = await ctx.api("PUT", "/api/config", {
+    body: { scope: "global", key: "HEXY_STUDIO_URL", value: origin, isSecret: false },
+  });
+  expectStatus(config, [200, 201], "configure Hexy Studio");
+  try {
+    await reloadConfig(ctx);
+    const discovery = await ctx.api("GET", "/api/connector/discovery", { apiKey: null });
+    const callback = origin + "/studio/callback";
+    expect(
+      (discovery.json as { hexyConnectUrl?: string }).hexyConnectUrl === callback,
+      "studio callback advertised",
+    );
+    expectStatus(
+      await ctx.api("POST", "/api/me/connector-codes", {
+        apiKey: token,
+        body: { client: "hexy", userId: "another" },
+      }),
+      [400],
+      "reject alternate identity",
+    );
+    const code = await ctx.api("POST", "/api/me/connector-codes", {
+      apiKey: token,
+      body: { client: "hexy" },
+    });
+    expectStatus(code, [201], "authorize studio as self");
+    const issued = new URL((code.json as { connectUrl: string }).connectUrl);
+    expect(issued.origin + issued.pathname === callback, "bound callback");
+    const exchange = await ctx.api("POST", "/api/connector/exchange", {
+      apiKey: null,
+      body: { code: issued.searchParams.get("code") },
+    });
+    expectStatus(exchange, [200], "exchange studio code");
+    const studioToken = (exchange.json as { token: string }).token;
+    expectStatus(
+      await ctx.api("PATCH", "/api/me/avatar", { apiKey: studioToken, body: { avatar } }),
+      [200],
+      "studio user can update own avatar",
+    );
+    expectStatus(
+      await ctx.api("POST", "/api/me/connector-codes", {
+        apiKey: studioToken,
+        body: { client: "hexy" },
+      }),
+      [403],
+      "studio tokens cannot extend their session",
+    );
+    expectStatus(
+      await ctx.api("PATCH", `/api/users/${userId}`, {
+        apiKey: studioToken,
+        body: { role: "operator" },
+      }),
+      [403],
+      "studio viewer cannot edit administrative fields",
+    );
+
+    expect(
+      (exchange.json as { userId: string }).userId === userId,
+      "token belongs to original user",
+    );
+  } finally {
+    await ctx.api("DELETE", "/api/config/" + (config.json as { id: string }).id);
+    await reloadConfig(ctx);
+  }
 }

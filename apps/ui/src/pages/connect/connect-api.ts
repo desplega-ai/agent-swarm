@@ -53,6 +53,7 @@ export interface ConnectorDiscovery {
   apiUrl: string;
   appUrl?: string;
   connectUrl: string | null;
+  hexyConnectUrl?: string;
 }
 
 /** Null on servers that predate `/api/connector/discovery`. */
@@ -85,10 +86,13 @@ export function createConnectorCode(
   connection: Connection,
   userId: string,
   label: string,
+  hexy?: { self: boolean },
 ): Promise<ConnectorCodeResponse> {
   return request<ConnectorCodeResponse>(
     connection,
-    `/api/users/${encodeURIComponent(userId)}/connector-codes`,
-    { method: "POST", body: JSON.stringify({ label }) },
+    hexy?.self
+      ? "/api/me/connector-codes"
+      : `/api/users/${encodeURIComponent(userId)}/connector-codes`,
+    { method: "POST", body: JSON.stringify({ label, ...(hexy && { client: "hexy" }) }) },
   );
 }

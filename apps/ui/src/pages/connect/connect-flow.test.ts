@@ -3,6 +3,7 @@ import {
   buildConnectorRedirect,
   connectionsForCustomReturnTo,
   defaultConnectorLabel,
+  hexyCallback,
   parseClient,
   pickPreferredUser,
   resolveUserStep,
@@ -194,4 +195,23 @@ describe("parseClient", () => {
     expect(parseClient(null)).toBe("chatgpt");
     expect(defaultConnectorLabel("claude")).toBe("Claude connector");
   });
+});
+
+test("Hexy Studio binds state and callback to the consenting swarm", () => {
+  const callback = new URL("https://studio.example/studio/callback");
+  const issued = `${callback.href}?swarm=https%3A%2F%2Fswarm.example&code=sample`;
+  const state = "b".repeat(43);
+  expect(parseClient("hexy")).toBe("hexy");
+  const redirect = new URL(buildConnectorRedirect(callback, issued, "hexy", state));
+  expect(redirect.searchParams.get("state")).toBe(state);
+  expect(redirect.searchParams.get("client")).toBe("hexy");
+  expect(hexyCallback(callback.href, null)).toBeNull();
+  expect(hexyCallback(`${callback.href}?next=elsewhere`, issued)).toBeNull();
+  expect(() => buildConnectorRedirect(callback, issued, "hexy", "short")).toThrow();
+  expect(() =>
+    buildConnectorRedirect(new URL("https://other.example/studio/callback"), issued, "hexy", state),
+  ).toThrow();
+  expect(
+    new URL(buildConnectorRedirect(callback, issued, "chatgpt", state)).searchParams.has("state"),
+  ).toBe(false);
 });

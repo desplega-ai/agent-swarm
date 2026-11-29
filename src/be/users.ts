@@ -27,6 +27,7 @@ import type { ScriptRunProvenance } from "../utils/request-auth-context";
 import { registerVolatileSecret, unregisterVolatileSecret } from "../utils/secret-scrubber";
 import { closeSessionTokenConnections } from "../utils/session-token-connections";
 import { randomChars } from "../utils/short-id";
+import { parseUserAvatar } from "./db/users/avatar";
 import { getStorage } from "./storage";
 import { validateRuntimeTokenTtlHours } from "./swarm-config-guard";
 
@@ -103,6 +104,7 @@ function rowToUser(row: UserRow): User {
     dailyBudgetUsd: row.dailyBudgetUsd ?? null,
     status: (row.status as "invited" | "active" | "suspended") ?? "active",
     ...(row.mergedIntoUserId ? { mergedIntoUserId: row.mergedIntoUserId } : {}),
+    avatar: parseUserAvatar(row.avatar),
     createdAt: row.createdAt,
     lastUpdatedAt: row.lastUpdatedAt,
   };
@@ -481,7 +483,7 @@ export async function mintToken(
   userId: string,
   label: string | null,
   actor: IdentityActor,
-  options: { source?: string } = {},
+  options: { source?: string; expiresAt?: string } = {},
 ): Promise<{ tokenId: string; plaintext: string }> {
   // 24 uniformly random base62 chars (~143 bits of entropy).
   const plaintext = `${TOKEN_PREFIX}${randomChars(TOKEN_ALPHABET, 24)}`;
@@ -498,7 +500,7 @@ export async function mintToken(
       tokenHash: hash,
       tokenPreview: preview,
       createdAt: now,
-      expiresAt: null,
+      expiresAt: options.expiresAt ?? null,
     });
     await recordIdentityEvent(userId, "token_minted", actor, null, {
       tokenId,
@@ -601,7 +603,7 @@ export async function resolveUserByToken(plaintext: string): Promise<User | null
 /** Like `resolveUserByToken`, plus the id of the `user_tokens` row that matched. */
 export async function resolveUserToken(
   plaintext: string,
-): Promise<{ user: User | null; tokenId: string } | null> {
+): Promise<{ user: User | null; tokenId: string; expiresAt: string | null } | null> {
   const hash = sha256Hex(plaintext);
 
   const row = await usersRepo().findUserTokenByHash(hash);
@@ -620,7 +622,7 @@ export async function resolveUserToken(
     }
   }
 
-  return { user: await findUserById(row.userId), tokenId: row.id };
+  return { user: await findUserById(row.userId), tokenId: row.id, expiresAt: row.expiresAt };
 }
 
 /**

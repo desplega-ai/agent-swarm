@@ -7,7 +7,7 @@
  * so the rules are unit-testable on their own.
  */
 
-export const CONNECT_CLIENTS = ["chatgpt", "claude", "codex", "cursor"] as const;
+export const CONNECT_CLIENTS = ["chatgpt", "claude", "codex", "cursor", "hexy"] as const;
 export type ConnectClient = (typeof CONNECT_CLIENTS)[number];
 
 export const CONNECT_CLIENT_NAMES: Record<ConnectClient, string> = {
@@ -15,6 +15,7 @@ export const CONNECT_CLIENT_NAMES: Record<ConnectClient, string> = {
   claude: "Claude",
   codex: "Codex",
   cursor: "Cursor",
+  hexy: "Hexy Studio",
 };
 
 /** Matches the server's DEFAULT_CONNECTOR_CONNECT_URL. */
@@ -92,6 +93,29 @@ export function connectionsForCustomReturnTo<C>(
     .map(({ connection }) => connection);
 }
 
+export function hexyCallback(raw: string | null, configured?: string | null): URL | null {
+  const url = parseUrl(raw);
+  const trusted = parseUrl(configured);
+  if (!url || !trusted || url.username || url.password || trusted.username || trusted.password)
+    return null;
+  if (
+    url.protocol !== "https:" &&
+    !(url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname))
+  )
+    return null;
+  return url.pathname === "/studio/callback" &&
+    !url.search &&
+    !url.hash &&
+    trusted.origin === url.origin &&
+    trusted.pathname === url.pathname
+    ? url
+    : null;
+}
+
+export function validHexyState(state: string | null): state is string {
+  return state !== null && /^[A-Za-z0-9_-]{43}$/.test(state);
+}
+
 /**
  * The connector URL to navigate to. The server's `connectUrl` carries
  * `swarm` and `code` on its own (env-configured) base; the base is replaced
@@ -102,6 +126,7 @@ export function buildConnectorRedirect(
   returnTo: URL,
   connectUrl: string,
   client: ConnectClient,
+  state: string | null = null,
 ): string {
   const issued = new URL(connectUrl);
   const swarm = issued.searchParams.get("swarm");
@@ -113,6 +138,11 @@ export function buildConnectorRedirect(
   target.searchParams.set("swarm", swarm);
   target.searchParams.set("code", code);
   target.searchParams.set("client", client);
+  if (client === "hexy") {
+    if (!validHexyState(state) || !hexyCallback(returnTo.href, connectUrl))
+      throw new Error("Invalid Hexy sign-in link.");
+    target.searchParams.set("state", state);
+  }
   return target.toString();
 }
 
