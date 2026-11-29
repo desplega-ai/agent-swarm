@@ -20,6 +20,7 @@ GlobalRegistrator.register();
 // react-dom reads the DOM when it first loads: import it after the DOM exists
 // (a static import would load it first and leave later files without events).
 const { createRoot } = await import("react-dom/client");
+const { MemoryRouter } = await import("react-router-dom");
 // Radix picks a no-op layout effect when it first loads with no document.
 mock.module("@radix-ui/react-use-layout-effect", () => ({ useLayoutEffect }));
 afterAll(async () => {
@@ -468,22 +469,25 @@ async function mountSettings(harness: string, credStatus?: Agent["credStatus"]) 
   const root = createRoot(container);
   await act(async () => {
     root.render(
-      <TooltipProvider>
-        <AgentRuntimeSettings
-          agent={
-            {
-              id: "agent-1",
-              name: "Worker",
-              isLead: false,
-              status: "idle",
-              harnessProvider: harness,
-              credStatus,
-              createdAt: "",
-              lastUpdatedAt: "",
-            } as Agent
-          }
-        />
-      </TooltipProvider>,
+      // The profile select links to Settings > Models.
+      <MemoryRouter>
+        <TooltipProvider>
+          <AgentRuntimeSettings
+            agent={
+              {
+                id: "agent-1",
+                name: "Worker",
+                isLead: false,
+                status: "idle",
+                harnessProvider: harness,
+                credStatus,
+                createdAt: "",
+                lastUpdatedAt: "",
+              } as Agent
+            }
+          />
+        </TooltipProvider>
+      </MemoryRouter>,
     );
   });
   return {
