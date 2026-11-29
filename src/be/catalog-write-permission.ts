@@ -1,12 +1,15 @@
 import { can, type RbacPrincipal } from "../rbac";
 import type { ScheduledTask } from "../types";
 
-/** Global config overrides the deployment env on each integrations reload. */
+/**
+ * Global config overrides the deployment env on each integrations reload.
+ * An unset or empty value means the default, `allow`. Any other value denies.
+ */
 export function allowsWorkerCatalogWrites(principal: RbacPrincipal): boolean {
   return (
     principal.kind === "agent" &&
     principal.agentId !== "" &&
-    (process.env.WORKER_CATALOG_WRITES?.trim() ?? "allow") === "allow"
+    (process.env.WORKER_CATALOG_WRITES?.trim() || "allow") === "allow"
   );
 }
 
