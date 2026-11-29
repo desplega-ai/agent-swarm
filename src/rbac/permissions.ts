@@ -193,6 +193,11 @@ export const PERMISSIONS = {
     description: "Run the heartbeat sweep or the heartbeat checklist check on demand.",
     namespace: "heartbeat",
   },
+  "budget.write": {
+    description:
+      "Create, change, or delete a global, agent, or user daily budget that claim admission enforces.",
+    namespace: "budget",
+  },
   "integration.kapso.manage": {
     description: "Register or unregister a Kapso inbound number.",
     namespace: "integration",

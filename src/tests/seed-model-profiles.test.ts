@@ -16,8 +16,17 @@ import {
 } from "../be/db";
 import { getModelProfileByName, listModelProfiles } from "../be/db/model-profiles";
 import { recordClaimModelResolution } from "../be/model-tier-resolution";
-import { seedModelProfiles } from "../be/seed-model-profiles";
-import { DEFAULT_MODEL_TIER_MAP, type MODEL_TIERS, type ProviderName } from "../types";
+import {
+  RETIRED_TIER_SEEDS,
+  reconcileSeededModelProfiles,
+  seedModelProfiles,
+} from "../be/seed-model-profiles";
+import {
+  DEFAULT_MODEL_TIER_MAP,
+  type MODEL_TIERS,
+  type ModelTier,
+  type ProviderName,
+} from "../types";
 
 const TEST_DB_PATH = "./test-seed-model-profiles.sqlite";
 
@@ -73,10 +82,14 @@ describe("tier seeds", () => {
       expect(profile.effort).toBeNull();
     }
     expect((await getModelProfileByName("claude-smart"))?.model).toBe("opus");
-    expect((await getModelProfileByName("codex-ultra"))?.model).toBe("gpt-6-astra");
+    expect((await getModelProfileByName("codex-smart"))?.model).toBe("gpt-6.2-sol");
+    expect((await getModelProfileByName("codex-ultra"))?.model).toBe("gpt-6.2-astra");
+    expect((await getModelProfileByName("claude-managed-ultra"))?.model).toBe("claude-fable-5-2");
+    // A fresh DB has nothing to move.
+    expect(await reconcileSeededModelProfiles()).toBe(0);
   });
 
-  test("a global MODEL_TIER row overrides the seed's model; reseeding never overwrites", async () => {
+  test("a global MODEL_TIER row overrides the seed's model; reseeding moves only untouched seeds", async () => {
     await upsertSwarmConfig({
       scope: "global",
       key: "MODEL_TIER_CLAUDE_SMART",
@@ -90,6 +103,50 @@ describe("tier seeds", () => {
     );
     expect(await seedModelProfiles()).toBe(0);
     expect((await getModelProfileByName("claude-regular"))?.model).toBe("edited");
+
+    // An existing DB from an older release: codex-smart still holds the seed's
+    // old model, codex-ultra holds an old seed model plus an operator's effort,
+    // cursor-smol an old model an operator typed with a fallback list.
+    const client = getDbClient();
+    await client.run("UPDATE model_profiles SET model = 'gpt-6.1-sol' WHERE name = 'codex-smart'");
+    await client.run(
+      "UPDATE model_profiles SET model = 'gpt-6-astra', effort = 'high' WHERE name = 'codex-ultra'",
+    );
+    await client.run(
+      `UPDATE model_profiles SET model = 'gpt-5.4-mini', fallbacks = '["cursor-regular"]' WHERE name = 'cursor-smol'`,
+    );
+    // A global tier row pins the target: claude-managed-ultra moves to it, not the map.
+    await client.run(
+      "UPDATE model_profiles SET model = 'claude-fable-5' WHERE name = 'claude-managed-ultra'",
+    );
+    await upsertSwarmConfig({
+      scope: "global",
+      key: "MODEL_TIER_CLAUDE_MANAGED_ULTRA",
+      value: "claude-fable-5-1",
+    });
+
+    expect(await reconcileSeededModelProfiles()).toBe(2);
+    expect((await getModelProfileByName("codex-smart"))?.model).toBe("gpt-6.2-sol");
+    expect(await getModelProfileByName("codex-ultra")).toMatchObject({
+      model: "gpt-6-astra",
+      effort: "high",
+    });
+    expect((await getModelProfileByName("cursor-smol"))?.model).toBe("gpt-5.4-mini");
+    expect((await getModelProfileByName("claude-managed-ultra"))?.model).toBe("claude-fable-5-1");
+    expect((await getModelProfileByName("claude-regular"))?.model).toBe("edited");
+    expect(await reconcileSeededModelProfiles()).toBe(0);
+
+    // A retired model is never the current one, or the seed would move a row to itself.
+    for (const [harness, tiers] of Object.entries(RETIRED_TIER_SEEDS)) {
+      for (const [tier, models] of Object.entries(tiers ?? {})) {
+        const current = DEFAULT_MODEL_TIER_MAP[harness as ProviderName][tier as ModelTier];
+        expect({ harness, tier, retired: models.includes(current) }).toEqual({
+          harness,
+          tier,
+          retired: false,
+        });
+      }
+    }
   });
 });
 

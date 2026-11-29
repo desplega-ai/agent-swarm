@@ -29,8 +29,8 @@ function skillMarkdown(name: string): string {
 /**
  * Flow `agent-access-tokens`: an agent-bound token must hold the route's permission on
  * swarm-wide admin routes (heartbeat, MCP OAuth, MCP servers, repos, script endpoints,
- * skills, prompt templates, trackers). The shared key with an X-Agent-ID, and the lead's own
- * token, still pass.
+ * skills, prompt templates, trackers, budget writes). The shared key with an X-Agent-ID,
+ * and the lead's own token, still pass.
  */
 export const platformAgentTokenPermissions: Scenario = {
   name: "platform-agent-token-permissions",
@@ -380,6 +380,38 @@ export default async function (_args: z.infer<typeof argsSchema>, _ctx: any) {
         }),
         [200],
         "PUT a global template with the shared key",
+      );
+
+      // ── budgets: reads stay open, writes need budget.write ─────────────────
+      const workerBudget = `/api/budgets/agent/${worker.id}`;
+      expectStatus(
+        await ctx.api("PUT", workerBudget, { body: { dailyBudgetUsd: 3 } }),
+        [200],
+        "PUT a worker budget with the shared key",
+      );
+      cleanups.push(() => ctx.api("DELETE", workerBudget));
+      expectStatus(await ctx.api("GET", workerBudget, asWorker), [200], "GET a budget as a worker");
+      for (const [method, path, body] of [
+        ["PUT", workerBudget, { dailyBudgetUsd: 1000 }],
+        ["PUT", `/api/budgets/agent/${other.id}`, { dailyBudgetUsd: 1000 }],
+        ["DELETE", workerBudget, undefined],
+      ] as const) {
+        expectStatus(
+          await ctx.api(method, path, { ...asWorker, body }),
+          [403],
+          `${method} ${path} with a worker token`,
+        );
+      }
+      expect(
+        ctx.db.get<{ daily_budget_usd: number }>(
+          sql`SELECT daily_budget_usd FROM budgets WHERE scope = 'agent' AND scope_id = ${worker.id}`,
+        )?.daily_budget_usd === 3,
+        "A worker token changed its own budget",
+      );
+      expectStatus(
+        await ctx.api("PUT", workerBudget, { ...asLead, body: { dailyBudgetUsd: 5 } }),
+        [200],
+        "PUT a worker budget with the lead token",
       );
 
       // ── trackers (disabled in the suite: the shared key gets the 503 contract) ──

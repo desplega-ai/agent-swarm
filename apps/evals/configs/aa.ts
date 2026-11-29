@@ -466,6 +466,8 @@ export const AA_UNMATCHED_CONFIG_IDS: Record<string, string> = {
   "codex-6.1-sol": "released after the 2026-06-12 AA snapshot",
   "codex-5.6": "released after the 2026-06-12 AA snapshot",
   "codex-6.1-terra": "released after the 2026-06-12 AA snapshot",
+  "codex-6.2-sol": "released after the 2026-06-12 AA snapshot",
+  "codex-6.2-astra": "released after the 2026-06-12 AA snapshot",
 };
 
 /** Joined blocks, built eagerly so a mapping → missing-row typo fails at import. */
