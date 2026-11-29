@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { prettyPrintLine } from "../utils/pretty-print";
 
-const ANSI = /\x1b\[[0-9;]*m/g;
+const ANSI = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, "g");
 
 let restore: (() => void) | undefined;
 
@@ -22,24 +22,18 @@ function captured(line: string): string {
 
 describe("prettyPrintLine result label", () => {
   test("snake_case is_error without subtype is labelled error", () => {
-    const output = captured(
-      JSON.stringify({ type: "result", is_error: true, result: "failed" }),
-    );
+    const output = captured(JSON.stringify({ type: "result", is_error: true, result: "failed" }));
     expect(output).toContain("✗ Done (error)");
     expect(output).not.toContain("Done (success)");
   });
 
   test("camelCase isError without subtype is labelled error", () => {
-    const output = captured(
-      JSON.stringify({ type: "result", isError: true, result: "failed" }),
-    );
+    const output = captured(JSON.stringify({ type: "result", isError: true, result: "failed" }));
     expect(output).toContain("✗ Done (error)");
   });
 
   test("successful result without subtype stays labelled success", () => {
-    const output = captured(
-      JSON.stringify({ type: "result", result: "done" }),
-    );
+    const output = captured(JSON.stringify({ type: "result", result: "done" }));
     expect(output).toContain("✓ Done (success)");
   });
 
