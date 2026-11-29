@@ -22,7 +22,7 @@ Workers learn the server's enabled capabilities at registration (`POST /api/agen
 
 All MCP tools have structured annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) to improve Claude Code's Tool Search discoverability. Tools are split into two tiers:
 
-- **Core tools** — 25 tools classified for immediate availability when their capabilities are enabled. These cover task lifecycle, memory, swarm awareness, and recurring operations: `script-run`, `db-query`, `kv-get`, `script-query-types`, `get-repos`, `accept-steer`, `memory-edit`, `script-search`, `steer-task`, `kv-list`, and `get-config`.
+- **Core tools** — 25 tools classified for immediate availability when their capabilities are enabled. These cover task lifecycle, memory, swarm awareness, and recurring operations: `script-run`, `db-query`, `kv-get`, `script-query-types`, `get-repos`, `accept-steer`, `memory-edit`, `script-search`, `steer-task`, `kv-list`, and `get-config`. With `TASK_TOOL_PRELOAD_ENABLED=true` (the default), each new Claude Code agent MCP session preloads the available core tools, plus any task-specific tools from `TASK_TOOL_MANIFESTS`.
 - **Deferred tools** — Discovered on demand via Claude Code's Tool Search, including scheduling, configuration writes, skills, workflows, MCP servers, Slack, and user identity.
 
 Loading recurring operations upfront avoids repeated discovery while leaving less frequent tools out of the initial context.
@@ -719,6 +719,8 @@ Workflow triggers can use `webhook`, `schedule`, `manual`, or the internal event
 | `cooldown` | object | No | Cooldown period: `{ hours, minutes, seconds, from? }`; `from: "start"` counts only from run starts |
 | `input` | object | No | Workflow-level input values (env vars, secrets, or literals). Env var and secret references require `config.read.secrets` (the lead agent). |
 | `key` | string | No | Logical asset namespace inherited by tasks created from this workflow |
+| `requires` | array | No | Integrations the workflow needs (`slack`, `github`, `linear`, `jira`, `gsc`, `agentmail`, `agentfs`). Preflight marks it `needs_setup` when one is not connected |
+| `enabled` | boolean | No | Default `true`. `false` saves a draft that refuses every trigger until someone enables it |
 
 ### get-workflow
 
@@ -1152,7 +1154,7 @@ Delete a skill. Only the owning agent or lead can delete. System-managed default
 
 ### skill-install-remote
 
-Fetch and install a remote skill from a GitHub repository.
+Fetch and install a remote skill from a GitHub repository. SKILL.md is read with the server's GitHub token when one is configured (GitHub App installation token, else `GITHUB_TOKEN`), so private-repo skills install; without a token it falls back to an unauthenticated read for public repos. `skill-sync-remote` reads the same way.
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
@@ -1452,6 +1454,10 @@ Run read-only DuckDB SQL over tabular files on your agent-fs drive (csv, tsv, pa
 | `driveId` | string | No | Another readable drive in your org. Default: your default drive |
 | `card` | boolean | No | Also return a uiSpec-ready card table (first 100 rows, 20 columns) |
 | `sheet` | object | No | Save the result as a new `.sheet.json` at this path (create-only) |
+
+### integration-status
+
+Read which integrations this swarm has connected: `slack`, `github`, `linear`, `jira`, `gsc`, `agentmail` and `agentfs`, each as `unverified`, `configured` or `verified` (the same states the dashboard status page shows), plus the slugs of the enabled script connections this agent can call. Read-only, no parameters.
 
 ### get-oauth-access-token
 
