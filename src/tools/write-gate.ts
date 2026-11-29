@@ -1,4 +1,7 @@
-import { allowsLegacyCatalogWrites } from "@/be/catalog-write-permission";
+import {
+  allowsLegacyCatalogWrites,
+  workerCatalogWritesAllowed,
+} from "@/be/catalog-write-permission";
 import { catalogWritePrincipal } from "@/http/request-principal";
 import { can } from "@/rbac";
 import { getCurrentRequestAuth } from "@/utils/request-auth-context";
@@ -17,6 +20,9 @@ export async function denyUnless(
   if (allowsLegacyCatalogWrites(principal)) return null;
   if (can({ principal, verb, resource: { kind: "none" }, source: "mcp" }).allow) return null;
   return toolErr(message, {
-    data: { yourAgentId: requestInfo.agentId, reason: "catalog_write_denied" },
+    data: {
+      yourAgentId: requestInfo.agentId,
+      ...(workerCatalogWritesAllowed() ? {} : { reason: "catalog_write_denied" }),
+    },
   });
 }

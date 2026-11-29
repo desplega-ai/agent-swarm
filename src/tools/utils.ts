@@ -18,7 +18,6 @@ import type {
   ToolAnnotations,
 } from "@modelcontextprotocol/sdk/types.js";
 import * as z from "zod";
-import { workerCatalogWritesAllowed } from "../be/catalog-write-permission";
 import { upsertKv } from "../be/db";
 import { bindLoopPath } from "../be/event-loop-lag";
 import { getStorage } from "../be/storage";
@@ -455,7 +454,7 @@ const appActionRunningNudge = (r: SwarmToolResult): string | undefined =>
     : undefined;
 
 const catalogWriteNudge = (r: SwarmToolResult): string | undefined =>
-  !r.ok && r.data?.reason === "catalog_write_denied" && !workerCatalogWritesAllowed()
+  !r.ok && r.data?.reason === "catalog_write_denied"
     ? "If the tool requires a lead, send the lead the exact tool call and arguments for the change."
     : undefined;
 

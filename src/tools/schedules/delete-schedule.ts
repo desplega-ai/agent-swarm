@@ -68,7 +68,7 @@ export const registerDeleteScheduleTool = (server: McpServer) => {
       if (!canWriteSchedule(principal, schedule, "mcp")) {
         return toolErr(
           "Changing schedules requires a lead, operator, user, or the owner of a deferral.",
-          { data: { reason: "catalog_write_denied" } },
+          allowMode ? undefined : { data: { reason: "catalog_write_denied" } },
         );
       }
 
