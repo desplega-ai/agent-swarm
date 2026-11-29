@@ -6,7 +6,7 @@ import {
   getDefaultAuthorizationIdForProvider,
   getOAuthTokens,
 } from "../../be/db-queries/oauth";
-import { isLinearEnabled } from "../../linear/app";
+import { isLinearEnabled, linearInitSettled } from "../../linear/app";
 import { getLinearAuthorizationUrl, revokeLinearToken } from "../../linear/oauth";
 import { handleLinearWebhook } from "../../linear/webhook";
 import { forceRefreshAuthorizationOrThrow } from "../../oauth/ensure-token";
@@ -199,6 +199,8 @@ export async function handleLinearTracker(
     }
 
     try {
+      // The boot path seeds the oauth_apps row while /health already answers.
+      await linearInitSettled();
       const url = await getLinearAuthorizationUrl(
         allowedCredentialRedirect(parsed.query.redirect),
         initiator.userId,

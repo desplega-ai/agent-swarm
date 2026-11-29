@@ -1,6 +1,12 @@
 import { asRecord, asString, expect, expectStatus } from "../http";
 import type { Scenario } from "../run";
-import { cancelQuietly, claimTask, createAssignedTask } from "./core-helpers";
+import {
+  cancelQuietly,
+  claimTask,
+  createAssignedTask,
+  registerWorker,
+  retireAgent,
+} from "./core-helpers";
 import { callTool, ensureLead, expectToolError, expectToolOk } from "./knowledge-helpers";
 
 // Remote skill install from a private GitHub repo. The API restarts with GITHUB_URL and
@@ -110,13 +116,16 @@ export const skillInstallRemotePrivate: Scenario = {
 
       // An ACP task token never reads with the server's token: its sync of the private skill
       // is unauthenticated, so GitHub answers 404.
-      const tokenTask = await createAssignedTask(ctx, lead, `Private skill sync ${ctx.nonce}`);
-      await claimTask(ctx, lead, tokenTask);
+      // A worker of its own: the shared lead's poll queue holds earlier scenarios' tasks on a
+      // shared DB, so it would not be dispatched this task within the poll window.
+      const worker = await registerWorker(ctx, "skill-sync");
+      const tokenTask = await createAssignedTask(ctx, worker, `Private skill sync ${ctx.nonce}`);
+      await claimTask(ctx, worker, tokenTask);
       const minted = await ctx.api("POST", "/api/sessions/tokens", {
-        body: { agentId: lead, taskId: tokenTask, ttlMs: 600_000 },
+        body: { agentId: worker, taskId: tokenTask, ttlMs: 600_000 },
       });
       expectStatus(minted, [200, 201], "mint task-scoped token");
-      const scoped = await ctx.connectMcp(lead, {
+      const scoped = await ctx.connectMcp(worker, {
         apiKey: String(asRecord(minted.json).plaintext),
         headers: { "X-Source-Task-Id": tokenTask },
       });
@@ -137,6 +146,7 @@ export const skillInstallRemotePrivate: Scenario = {
         `task-token sync sends no token, got ${JSON.stringify(scopedAuths)}`,
       );
       await cancelQuietly(ctx, tokenTask);
+      await retireAgent(ctx, worker);
 
       // A missing file is a 404, and its error says so, not "auth failed".
       const missing = await callTool(sessionLead, "skill-install-remote", {
