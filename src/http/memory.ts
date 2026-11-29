@@ -841,36 +841,47 @@ export async function handleMemory(
       persistMemory,
       contextKey,
     } = parsed.body;
-    // Use the signed execution agent for page writes, as for other memory operations.
-    const auth = getRequestAuth(req);
-    const writerPrincipal = auth?.page
-      ? await ingestPrincipal(req, myAgentId)
-      : await writePrincipal(auth, callerAgentId, "anonymous-agent");
     const memoryAgentId = agentId ?? (scope === "agent" ? myAgentId : undefined);
-    // A worker may publish unowned swarm memory. An explicit owner must match the worker.
-    // Ask `can()` only when a refusal is possible: it audits every call, and indexing is a hot path.
-    const needsOwnerCheck =
-      writerPrincipal.kind === "guest" ||
-      (writerPrincipal.kind === "agent" &&
-        memoryAgentId !== undefined &&
-        memoryAgentId !== writerPrincipal.agentId);
-    const legacyToken = auth?.kind === "agent" && !workerWritesRestricted();
-    if (
-      needsOwnerCheck &&
+    const auth = getRequestAuth(req);
+    // Set only when RESTRICT_WORKER_WRITES is on. The default mode resolves the writer as before.
+    let restrictedWriter: RbacPrincipal | undefined;
+    if (workerWritesRestricted()) {
+      // Every agent caller is judged, also a worker that sends the shared key with its agent id.
+      // A page write keeps its signed execution agent, as for other memory operations.
+      restrictedWriter = auth?.page
+        ? await ingestPrincipal(req, myAgentId)
+        : await writePrincipal(auth, callerAgentId, "anonymous-agent");
+      // Ask `can()` only when a refusal is possible: it audits every call, and indexing is a hot path.
+      const needsOwnerCheck =
+        restrictedWriter.kind === "guest" ||
+        (restrictedWriter.kind === "agent" &&
+          memoryAgentId !== undefined &&
+          memoryAgentId !== restrictedWriter.agentId);
+      if (
+        needsOwnerCheck &&
+        !can({
+          principal: restrictedWriter,
+          verb: "memory.index",
+          resource: { kind: "owned", ownerAgentId: memoryAgentId, scope },
+          source: "http",
+        }).allow
+      ) {
+        jsonError(res, "A memory can be written only as the calling agent", 403);
+        return true;
+      }
+    } else if (
+      // An agent-bound token writes its own memory. Another agent's needs a lead.
+      auth?.kind === "agent" &&
+      memoryAgentId !== undefined &&
+      memoryAgentId !== auth.agentId &&
       !can({
-        principal: writerPrincipal,
-        verb: legacyToken ? "memory.edit.any" : "memory.index",
-        resource: { kind: "owned", ownerAgentId: memoryAgentId, ...(legacyToken ? {} : { scope }) },
+        principal: await ingestPrincipal(req, myAgentId),
+        verb: "memory.edit.any",
+        resource: { kind: "owned", ownerAgentId: memoryAgentId },
         source: "http",
       }).allow
     ) {
-      jsonError(
-        res,
-        legacyToken
-          ? "An agent token can index memory only for its own agent"
-          : "A memory can be written only as the calling agent",
-        403,
-      );
+      jsonError(res, "An agent token can index memory only for its own agent", 403);
       return true;
     }
 
@@ -906,7 +917,10 @@ export async function handleMemory(
         tags,
         contextKey: resolvedContextKey,
         // The caller, not the memory's owner (`agentId` in the body can name another agent).
-        writer: { principal: writerPrincipal, source: "http" },
+        writer: {
+          principal: restrictedWriter ?? (await ingestPrincipal(req, myAgentId)),
+          source: "http",
+        },
       });
     } catch (err) {
       // sourcePath doubles as the key, so it is held to the same checks as memory-store's `key`.

@@ -13,7 +13,6 @@ import {
   createAssignedTask,
   createUser,
   expectToolOk,
-  registerLead,
   registerWorker,
   retireAgent,
 } from "./core-helpers";
@@ -480,7 +479,7 @@ export const auditAttributionSkills: Scenario = {
   order: 585,
   async run(ctx) {
     const a = await actor(ctx, await registerWorker(ctx, "audit-skill-a"), "skill-a");
-    const b = await actor(ctx, await registerLead(ctx, "audit-skill-b"), "skill-b");
+    const b = await actor(ctx, await registerWorker(ctx, "audit-skill-b"), "skill-b");
     const skillIds: string[] = [];
     try {
       // ── MCP create by A, HTTP update by B, MCP update with no person ───────────────────
@@ -580,7 +579,6 @@ export const auditAttributionSkills: Scenario = {
       for (const id of skillIds) await ctx.api("DELETE", `/api/skills/${id}`);
       await cancelQuietly(ctx, a.taskId);
       await cancelQuietly(ctx, b.taskId);
-      await retireAgent(ctx, b.agentId);
     }
   },
 };

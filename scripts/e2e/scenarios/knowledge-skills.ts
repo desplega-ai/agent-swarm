@@ -56,7 +56,6 @@ export const knowledgeSkills: Scenario = {
       // ── HTTP create / read / filter ─────────────────────────────────────────────────────────
       const httpName = `e2e-skill-http-${ctx.nonce}`;
       response = await ctx.api("POST", "/api/skills", {
-        agentId: owner,
         body: {
           content: skillMarkdown(httpName, "HTTP skill under test", "Step one. Step two."),
           scope: "agent",
@@ -129,18 +128,7 @@ export const knowledgeSkills: Scenario = {
       );
 
       // ── Update ──────────────────────────────────────────────────────────────────────────────
-      for (const [method, path, body] of [
-        ["PUT", `/api/skills/${httpId}`, { isEnabled: false }],
-        ["DELETE", `/api/skills/${httpId}`, undefined],
-        ["PUT", `/api/skills/${httpId}/files/readme.md`, { content: "foreign" }],
-        ["POST", "/api/skills/sync-remote", { skillId: httpId }],
-        ["POST", "/api/skills/sync-remote", {}],
-      ] as const) {
-        response = await ctx.api(method, path, { agentId: other, body });
-        expectStatus(response, [403], `non-owner ${method} ${path}`);
-      }
       response = await ctx.api("PUT", `/api/skills/${httpId}`, {
-        agentId: owner,
         body: { content: skillMarkdown(httpName, "Rewritten description", "Rewritten body.") },
       });
       expectStatus(response, [200], "update skill content");
@@ -692,14 +680,8 @@ export const knowledgeSkills: Scenario = {
       expect(asRecord(response.json).checked === 0, "sync-remote unknown skill checks nothing");
       response = await ctx.api("POST", "/api/skills/sync-remote", { body: { skillId: 7 } });
       expectStatus(response, [400], "sync-remote with an invalid skillId");
-      // A worker may not sync a global remote skill it does not own; the lead may.
-      expectToolError(
-        await callTool(sessionOwner, "skill-sync-remote", { skillId: toolRemote.id }),
-        "skill-sync-remote of a global remote skill as worker",
-        /Forbidden/i,
-      );
       outcome = expectToolOk(
-        await callTool(sessionLead, "skill-sync-remote", { skillId: toolRemote.id }),
+        await callTool(sessionOwner, "skill-sync-remote", { skillId: toolRemote.id }),
         "skill-sync-remote complex",
       );
       expect(outcome.data.checked === 1 && outcome.data.updated === 0, "skill-sync-remote counts");

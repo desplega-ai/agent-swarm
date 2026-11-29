@@ -2,7 +2,7 @@ import { sql } from "../db";
 // An agent-bound token (aseph_) acts only as its own agent on three routes that take an
 // agent identity from the request: a script endpoint's run-as agent, a manual schedule run,
 // and the owner of indexed memory. The lead's token keeps cross-agent access. The shared
-// key with a registered worker ID also enforces memory ownership.
+// key, with or without an X-Agent-ID, behaves as before.
 import { asRecord, asString, expect, expectStatus } from "../http";
 import type { Scenario, ScenarioContext } from "../run";
 import { retireAgent } from "./core-helpers";
@@ -45,7 +45,6 @@ export const routeCallerIdentity: Scenario = {
     const missingAgentId = crypto.randomUUID();
     let scheduleId: string | undefined;
     const endpointPaths: string[] = [];
-    const pageIds: string[] = [];
     const otherMcp = await ctx.connectMcp(other.id, { apiKey: other.token });
     const ownerMcp = await ctx.connectMcp(owner.id, { apiKey: owner.token });
 
@@ -166,63 +165,11 @@ export default async function (_args: z.infer<typeof argsSchema>, _ctx: any) {
           agentId: other.id,
           body: indexBody(owner.id, "shared"),
         }),
-        [403],
-        "the shared key with a registered worker ID cannot index another agent's memory",
+        [202],
+        "the shared key with an X-Agent-ID indexes memory for another agent",
       );
-      const shared = await ctx.api("POST", "/api/memory/index", {
-        apiKey: other.token,
-        body: {
-          content: "Shared by a worker",
-          name: `unowned-${ctx.nonce}`,
-          scope: "swarm",
-          source: "manual",
-        },
-      });
-      expectStatus(shared, [202], "worker publishes swarm memory without an owner");
-      expect(
-        ctx.db.get<{ agentId: string | null }>(
-          sql`SELECT "agentId" FROM agent_memory WHERE name = ${`unowned-${ctx.nonce}`}`,
-        )?.agentId === null,
-        "swarm-scope memory retains a null owner",
-      );
-      for (const pageOwner of [lead, other]) {
-        const page = await ctx.api("POST", "/api/pages", {
-          agentId: pageOwner.id,
-          body: {
-            slug: `memory-writer-${pageOwner.id}`,
-            title: "Memory writer",
-            contentType: "text/html",
-            body: "<p>Memory writer</p>",
-          },
-        });
-        expectStatus(page, [201], "create the memory writer's page");
-        const pageId = asString(asRecord(page.json).id, "page id");
-        pageIds.push(pageId);
-        const launch = await ctx.api("POST", `/api/pages/${pageId}/launch`);
-        expectStatus(launch, [204], "launch page as the operator");
-        const cookie = launch.headers
-          .getSetCookie()
-          .find((value) => value.startsWith(`page_session_${pageId}=`));
-        expect(cookie, "launch returned a signed page cookie");
-        expectStatus(
-          await ctx.api("POST", "/@swarm/api/memory/index", {
-            apiKey: null,
-            headers: { Cookie: cookie.split(";")[0]!, "X-Swarm-Page-Id": pageId },
-            body: {
-              name: "Page memory writer",
-              content: "Keep an entry in the timeline.",
-              scope: "agent",
-              source: "manual",
-              sourcePath: `/longterm/timeline/daily/${pageId}`,
-            },
-          }),
-          [pageOwner === lead ? 202 : 403],
-          "the page uses its execution agent for a consolidated memory write",
-        );
-      }
-      expect(memoryRows(owner.id) === 1, "only the lead indexed the owner's memory");
+      expect(memoryRows(owner.id) === 2, "the lead and shared-key indexes wrote the owner's rows");
     } finally {
-      for (const pageId of pageIds) await ctx.api("DELETE", `/api/pages/${pageId}`);
       for (const path of endpointPaths) await ctx.api("DELETE", path);
       if (scheduleId) await ctx.api("DELETE", `/api/schedules/${scheduleId}`);
       await otherMcp.close();

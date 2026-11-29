@@ -36,7 +36,7 @@ import {
   SkillWithInstallInfoSchema,
 } from "../types";
 import { getRequestAuth } from "../utils/request-auth-context";
-import { writePrincipal } from "./request-principal";
+import { refuseAgentTokenWithout, writePrincipal } from "./request-principal";
 import { route } from "./route-def";
 import { jsonError } from "./utils";
 
@@ -587,16 +587,19 @@ const getAgentSkillsBundleRoute = route({
 
 // ─── Handler ─────────────────────────────────────────────────────────────────
 
-async function refuseSkillWrite(
+/**
+ * Skill write check for RESTRICT_WORKER_WRITES. It judges every agent caller, including
+ * a worker that sends the shared key with its agent id. A user and the operator pass:
+ * admission checks a user's role.
+ */
+async function refuseRestrictedSkillWrite(
   req: IncomingMessage,
   res: ServerResponse,
   agentId: string | undefined,
   verb: PermissionVerb,
   resource: RbacResource = { kind: "none" },
 ): Promise<boolean> {
-  const auth = getRequestAuth(req);
-  const principal = await writePrincipal(auth, agentId, "anonymous-agent");
-  // Admission checks the role of a user. The legacy skill rules apply to agents.
+  const principal = await writePrincipal(getRequestAuth(req), agentId, "anonymous-agent");
   if (principal.kind === "user" || principal.kind === "operator") return false;
   if (
     resource.kind === "agent" &&
@@ -605,16 +608,25 @@ async function refuseSkillWrite(
     principal.agentId === resource.agentId
   )
     return false;
-  const decision = can({ principal, verb, resource, source: "http" });
-  if (decision.allow) return false;
-  jsonError(
-    res,
-    !workerWritesRestricted() && auth?.kind === "agent"
-      ? `Forbidden: ${decision.reason}`
-      : "Forbidden: this skill change requires the lead agent or the skill owner.",
-    403,
-  );
+  if (can({ principal, verb, resource, source: "http" }).allow) return false;
+  jsonError(res, "Forbidden: this skill change requires the lead agent or the skill owner.", 403);
   return true;
+}
+
+/**
+ * The same check in both modes, for the call sites whose condition does not change:
+ * the restricted check when RESTRICT_WORKER_WRITES is on, else the agent-token check.
+ */
+async function refuseSkillWrite(
+  req: IncomingMessage,
+  res: ServerResponse,
+  agentId: string | undefined,
+  verb: PermissionVerb,
+  resource?: RbacResource,
+): Promise<boolean> {
+  return workerWritesRestricted()
+    ? refuseRestrictedSkillWrite(req, res, agentId, verb, resource)
+    : refuseAgentTokenWithout(req, res, verb, resource);
 }
 
 export async function handleSkills(
@@ -722,18 +734,21 @@ export async function handleSkills(
     const parsed = await syncRemoteRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
 
-    const target = parsed.body.skillId ? await getSkillById(parsed.body.skillId) : null;
-    if (
-      await refuseSkillWrite(req, res, myAgentId, "skill.update.any", {
-        kind: "owned",
-        ownerAgentId: target?.ownerAgentId ?? null,
-      })
-    )
-      return true;
+    if (workerWritesRestricted()) {
+      const target = parsed.body.skillId ? await getSkillById(parsed.body.skillId) : null;
+      if (
+        await refuseRestrictedSkillWrite(req, res, myAgentId, "skill.update.any", {
+          kind: "owned",
+          ownerAgentId: target?.ownerAgentId ?? null,
+        })
+      )
+        return true;
+    }
     const remoteSkills = parsed.body.skillId
-      ? target?.type === "remote"
-        ? [target]
-        : []
+      ? await (async () => {
+          const s = await getSkillById(parsed.body.skillId!);
+          return s && s.type === "remote" ? [s] : [];
+        })()
       : await listSkills({ type: "remote" });
 
     let updated = 0;
@@ -819,11 +834,12 @@ export async function handleSkills(
       jsonError(res, "Skill not found", 404);
       return true;
     }
+    const installTarget = { kind: "agent", agentId: parsed.body.agentId } as const;
     if (
-      await refuseSkillWrite(req, res, myAgentId, "skill.install.any", {
-        kind: "agent",
-        agentId: parsed.body.agentId,
-      })
+      workerWritesRestricted()
+        ? await refuseRestrictedSkillWrite(req, res, myAgentId, "skill.install.any", installTarget)
+        : parsed.body.agentId !== myAgentId &&
+          (await refuseAgentTokenWithout(req, res, "skill.install.any", installTarget))
     ) {
       return true;
     }
@@ -841,11 +857,18 @@ export async function handleSkills(
   if (uninstallSkillRoute.match(req.method, pathSegments)) {
     const parsed = await uninstallSkillRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
+    const uninstallTarget = { kind: "agent", agentId: parsed.params.agentId } as const;
     if (
-      await refuseSkillWrite(req, res, myAgentId, "skill.uninstall.any", {
-        kind: "agent",
-        agentId: parsed.params.agentId,
-      })
+      workerWritesRestricted()
+        ? await refuseRestrictedSkillWrite(
+            req,
+            res,
+            myAgentId,
+            "skill.uninstall.any",
+            uninstallTarget,
+          )
+        : parsed.params.agentId !== myAgentId &&
+          (await refuseAgentTokenWithout(req, res, "skill.uninstall.any", uninstallTarget))
     ) {
       return true;
     }
@@ -1078,18 +1101,25 @@ export async function handleSkills(
   if (createSkillRoute.match(req.method, pathSegments)) {
     const parsed = await createSkillRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
-    const { ownerAgentId, scope, systemDefault } = parsed.body;
-    const selfScoped = ownerAgentId && (scope ?? "agent") === "agent" && !systemDefault;
-    if (
-      await refuseSkillWrite(
-        req,
-        res,
-        myAgentId,
-        "skill.create.swarm",
-        selfScoped ? { kind: "agent", agentId: ownerAgentId } : { kind: "none" },
+    if (workerWritesRestricted()) {
+      const { ownerAgentId, scope, systemDefault } = parsed.body;
+      const selfScoped = ownerAgentId && (scope ?? "agent") === "agent" && !systemDefault;
+      if (
+        await refuseRestrictedSkillWrite(
+          req,
+          res,
+          myAgentId,
+          "skill.create.swarm",
+          selfScoped ? { kind: "agent", agentId: ownerAgentId } : { kind: "none" },
+        )
       )
-    )
+        return true;
+    } else if (
+      ((parsed.body.scope ?? "agent") !== "agent" || parsed.body.systemDefault === true) &&
+      (await refuseAgentTokenWithout(req, res, "skill.create.swarm"))
+    ) {
       return true;
+    }
 
     try {
       const pm = parseSkillContent(parsed.body.content);
@@ -1123,7 +1153,8 @@ export async function handleSkills(
     const parsed = await updateSkillRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
 
-    if (workerWritesRestricted()) {
+    const restricted = workerWritesRestricted();
+    if (restricted) {
       const field = z.boolean().optional().safeParse(parsed.body.systemDefault);
       if (!field.success) {
         jsonError(res, `Validation error: systemDefault: ${field.error.issues[0]!.message}`, 400);
@@ -1142,7 +1173,7 @@ export async function handleSkills(
     const { scope, systemDefault, ownerAgentId } = parsed.body;
     if (
       ((scope !== undefined && scope !== existing.scope && scope !== "agent") ||
-        (systemDefault != null && systemDefault !== false && systemDefault !== 0) ||
+        systemDefault === true ||
         (Object.hasOwn(parsed.body, "ownerAgentId") && ownerAgentId !== existing.ownerAgentId)) &&
       (await refuseSkillWrite(req, res, myAgentId, "skill.promote.swarm", owned))
     ) {
