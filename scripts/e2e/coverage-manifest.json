@@ -327,6 +327,7 @@
         "knowledge-apps-primitives",
         "knowledge-apps-session-thread-files",
         "knowledge-apps-sync-batched-writes",
+        "knowledge-apps-sync-schedule-in-process",
         "knowledge-apps-template-refs"
       ]
     },
