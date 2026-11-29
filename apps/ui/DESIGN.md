@@ -301,7 +301,7 @@ Utilitarian and crisp: small radii (6–10px), 36px control heights, restrained 
   run 280/200 on the swift curve.
 - **Collapse pattern:** user-initiated toggles animate height/width + fade via the shared `AnimatedReveal` (`components/shared/animated-reveal.tsx`, also used by `CollapsibleSection` and the settings rail): 200ms open, 150ms close, snappy; under reduced motion the movement drops and only the fade remains.
   Frequently-toggled surfaces (session-log expanders: tool cards, step groups, thinking rows, raw JSON) use the `fast` tier
-  (150/120): the frequency rule shaves the budget, it doesn't zero it, because these are CLICK-driven.
+  (150/120, opacity only): the content snaps to its new height and fades, so no layout property animates on a hot path.
   Data CHANGES (polls, rows streaming in, list refreshes) still get no animation, with one exception: while a task runs, text that grows between polls reveals word by word (`useRevealText` in `hooks/use-reveal-text.ts`, pacing in `lib/reveal-text.ts`) and transcript rows that a poll adds fade in (200 ms). History, first load, a finished task and reduced motion render at once. The header chevron rotates (150ms) instead of swapping glyphs.
   The global sidebar rail (shadcn `sidebar.tsx`) runs its width/left transitions at 200ms on `ease-swift` when a click toggles it; Cmd+B and route-driven collapses snap through `withNavInstant` (`lib/nav-instant.ts`). Under 768px the rail is a sheet: Ctrl+B and Escape open and close it in one frame (`<SheetContent instant>`), and a tap still slides it.
   The stock `ease-linear` is banned, like all linear easing outside shimmer liveness loops.

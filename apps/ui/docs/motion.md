@@ -13,7 +13,7 @@ Popover/DropdownMenu/Select/Tooltip
 Sheet/Drawer
 280/200 on `ease-swift`;
 collapse/reveal via the shared `AnimatedReveal` (`components/shared/animated-reveal.tsx`), 200/150 default (`CollapsibleSection`, settings rail),
-150/120 `speed="fast"`
+150/120 fade-only `speed="fast"` (no height tween)
 for frequently-toggled surfaces like session-log expanders (click-driven toggles animate; data CHANGES never do);
 global sidebar rail width/left
 200ms on `ease-swift` on a click (Cmd+B and route changes snap via `withNavInstant` in `lib/nav-instant.ts`; under 768px, Ctrl+B and Escape open and close the sidebar sheet through `SheetContent instant`)
