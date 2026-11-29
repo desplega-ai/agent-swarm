@@ -20318,6 +20318,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "Agent token without the budget.write permission",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       },
@@ -20360,6 +20370,16 @@
         "responses": {
           "204": {
             "description": "Budget deleted"
+          },
+          "403": {
+            "description": "Agent token without the budget.write permission",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "404": {
             "description": "Budget not configured",

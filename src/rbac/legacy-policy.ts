@@ -306,6 +306,7 @@ export const LEGACY_POLICY = {
   "repo.exec-config.write": leadOrOperatorOrUser,
   "repo.delete": leadOrOperatorOrUser,
   "heartbeat.trigger": leadOrOperatorOrUser,
+  "budget.write": leadOrOperatorOrUser,
   "integration.kapso.manage": leadOnly,
   "integration.chat.manage": leadOnly,
   "integration.chat.post": leadOnly,
