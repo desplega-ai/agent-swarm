@@ -7,7 +7,10 @@ import {
   getScheduledTaskByName,
 } from "@/be/db";
 import { createEvent } from "@/be/events";
+import { canWriteSchedule, workerWritesRestricted } from "@/be/worker-write-restriction";
+import { writePrincipal } from "@/http/request-principal";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
+import { getCurrentRequestAuth } from "@/utils/request-auth-context";
 
 export const registerDeleteScheduleTool = (server: McpServer) => {
   createToolRegistrar(server)(
@@ -33,10 +36,10 @@ export const registerDeleteScheduleTool = (server: McpServer) => {
       }),
     },
     async ({ scheduleId, name }, requestInfo, _meta) => {
-      if (!requestInfo.agentId) {
+      const restricted = workerWritesRestricted();
+      if (!restricted && !requestInfo.agentId) {
         return toolErr('Agent ID not found. Set the "X-Agent-ID" header.');
       }
-
       if (!scheduleId && !name) {
         return toolErr("Either scheduleId or name must be provided.");
       }
@@ -52,9 +55,22 @@ export const registerDeleteScheduleTool = (server: McpServer) => {
         return toolErr("Schedule not found.");
       }
 
-      const caller = await getAgentById(requestInfo.agentId);
-      if (!caller) {
+      if (!restricted && requestInfo.agentId && !(await getAgentById(requestInfo.agentId))) {
         return toolErr("Agent not found.");
+      }
+
+      if (restricted) {
+        const principal = await writePrincipal(
+          getCurrentRequestAuth(),
+          requestInfo.agentId,
+          "anonymous-agent",
+        );
+        if (!canWriteSchedule(principal, schedule, "mcp")) {
+          return toolErr(
+            "Changing schedules requires a lead, operator, user, or the owner of a deferral.",
+            { data: { reason: "worker_write_restricted" } },
+          );
+        }
       }
 
       try {

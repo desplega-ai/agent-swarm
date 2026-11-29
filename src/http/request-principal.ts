@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { getAgentById } from "../be/db";
+import { workerWritesRestricted } from "../be/worker-write-restriction";
 import { can, type PermissionVerb, type RbacPrincipal, type RbacResource } from "../rbac";
 import {
   authUser,
@@ -32,6 +33,9 @@ export type ResolvePrincipalOptions = {
    * instead of `{ kind: "agent", agentId, isLead: false }`.
    */
   requireRegisteredAgent?: boolean;
+  /** For agent-first operator auth, an unknown agent ID retains operator access.
+   * This takes precedence over requireRegisteredAgent for operator auth only. */
+  unregisteredAgentIsOperator?: boolean;
 };
 
 async function resolveAgentPrincipal(
@@ -59,16 +63,26 @@ export async function resolveRequestPrincipal(
   myAgentId: string | undefined,
   options?: ResolvePrincipalOptions,
 ): Promise<RbacPrincipal | null> {
+  return resolvePrincipalFromAuth(getRequestAuth(req), myAgentId, options);
+}
+
+export async function resolvePrincipalFromAuth(
+  auth: HttpRequestAuth | null | undefined,
+  myAgentId: string | undefined,
+  options?: ResolvePrincipalOptions,
+): Promise<RbacPrincipal | null> {
   const precedence = options?.precedence ?? "operator-first";
   const fallback = options?.unauthenticatedFallback ?? null;
   const requireRegisteredAgent = options?.requireRegisteredAgent ?? false;
-  const auth = getRequestAuth(req);
   if (!auth) {
     return resolveAgentPrincipal(myAgentId, fallback, requireRegisteredAgent);
   }
   switch (auth.kind) {
     case "operator":
       if (precedence === "agent-first" && myAgentId) {
+        if (options?.unregisteredAgentIsOperator) {
+          return (await resolveAgentPrincipal(myAgentId, null, true)) ?? { kind: "operator" };
+        }
         return resolveAgentPrincipal(myAgentId, "operator", requireRegisteredAgent);
       }
       return { kind: "operator" };
@@ -138,6 +152,44 @@ export async function agentFirstPrincipal(
     precedence: "agent-first",
     unauthenticatedFallback: options?.unauthenticatedFallback ?? "operator",
   }))!;
+}
+
+/**
+ * The caller for a RESTRICT_WORKER_WRITES check. Call it only when the setting is on.
+ * In-process MCP calls without an identity use an anonymous agent.
+ * A page session is the agent that owns the page, whoever views it: the page's code is
+ * agent-authored, so a viewer's operator or user identity must not widen what it may write.
+ */
+export async function writePrincipal(
+  auth: HttpRequestAuth | null | undefined,
+  agentId: string | undefined,
+  unauthenticatedFallback: "operator" | "anonymous-agent" = "operator",
+): Promise<RbacPrincipal> {
+  // A guest viewer stays a guest, which every check refuses.
+  if (auth?.page && (auth.kind === "user" || auth.kind === "operator")) {
+    const pageAgentId = auth.page.executionAgentId;
+    const pageAgent = pageAgentId ? await getAgentById(pageAgentId) : null;
+    return { kind: "agent", agentId: pageAgentId ?? "", isLead: pageAgent?.isLead === true };
+  }
+  return (await resolvePrincipalFromAuth(auth, agentId, {
+    precedence: "agent-first",
+    unauthenticatedFallback,
+    unregisteredAgentIsOperator: true,
+  }))!;
+}
+
+export async function refuseRestrictedWrite(
+  req: IncomingMessage,
+  res: ServerResponse,
+  agentId: string | undefined,
+  verb: "workflow.write.any" | "schedule.write.any",
+): Promise<boolean> {
+  if (!workerWritesRestricted()) return false;
+  const principal = await writePrincipal(getRequestAuth(req), agentId);
+  const decision = can({ principal, verb, resource: { kind: "none" }, source: "http" });
+  if (decision.allow) return false;
+  jsonError(res, `Forbidden: ${decision.reason}`, 403);
+  return true;
 }
 
 /**

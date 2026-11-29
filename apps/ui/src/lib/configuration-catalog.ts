@@ -1766,6 +1766,15 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
     icon: Shield,
     entries: [
       {
+        key: "RESTRICT_WORKER_WRITES",
+        label: "Restrict worker writes",
+        description:
+          "When on, non-lead workers cannot create, change or delete workflows or schedules, index memory for another agent, or change skills they do not own. They can still trigger workflows, run schedules and manage their own deferrals. Leads, the operator and users keep their existing permissions.",
+        kind: "boolean",
+        defaultValue: "false",
+        docsUrl: `${DOCS}ui/configuration#restrict-worker-writes`,
+      },
+      {
         key: "RUNTIME_TOKEN_TTL_HOURS",
         label: "Runtime token lifetime",
         description:

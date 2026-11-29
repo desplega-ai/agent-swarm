@@ -41,6 +41,7 @@ import { dropReviewTaskCompletions, isReviewTaskId } from "../be/memory/review-r
 import { searchMemoryCandidates } from "../be/memory/search-candidates";
 import { getUsefulnessStats } from "../be/memory/usefulness-stats";
 import { getStorage } from "../be/storage";
+import { workerWritesRestricted } from "../be/worker-write-restriction";
 import { shouldPersistAutomaticTaskMemory } from "../memory/automatic-task-gate";
 import { buildRecallQuery } from "../memory/recall-query";
 import { memoryRelevance, SIMILARITY_THRESHOLD } from "../prompts/memories";
@@ -48,7 +49,12 @@ import { can, type RbacPrincipal } from "../rbac";
 import { AgentMemorySchema, AgentMemoryScopeSchema, AgentMemorySourceSchema } from "../types";
 import { getRequestAuth } from "../utils/request-auth-context";
 import { scrubSecrets } from "../utils/secret-scrubber";
-import { agentFirstPrincipal, rejectGuest, requestPrincipal } from "./request-principal";
+import {
+  agentFirstPrincipal,
+  rejectGuest,
+  requestPrincipal,
+  writePrincipal,
+} from "./request-principal";
 import { bodyTask, route } from "./route-def";
 import { jsonError, parseQueryParams } from "./utils";
 
@@ -836,9 +842,35 @@ export async function handleMemory(
       contextKey,
     } = parsed.body;
     const memoryAgentId = agentId ?? (scope === "agent" ? myAgentId : undefined);
-    // An agent-bound token writes its own memory. Another agent's needs a lead.
     const auth = getRequestAuth(req);
-    if (
+    // Set only when RESTRICT_WORKER_WRITES is on. The default mode resolves the writer as before.
+    let restrictedWriter: RbacPrincipal | undefined;
+    if (workerWritesRestricted()) {
+      // Every agent caller is judged, also a worker that sends the shared key with its agent id.
+      // A page write keeps its signed execution agent, as for other memory operations.
+      restrictedWriter = auth?.page
+        ? await ingestPrincipal(req, myAgentId)
+        : await writePrincipal(auth, callerAgentId, "anonymous-agent");
+      // Ask `can()` only when a refusal is possible: it audits every call, and indexing is a hot path.
+      const needsOwnerCheck =
+        restrictedWriter.kind === "guest" ||
+        (restrictedWriter.kind === "agent" &&
+          memoryAgentId !== undefined &&
+          memoryAgentId !== restrictedWriter.agentId);
+      if (
+        needsOwnerCheck &&
+        !can({
+          principal: restrictedWriter,
+          verb: "memory.index",
+          resource: { kind: "owned", ownerAgentId: memoryAgentId, scope },
+          source: "http",
+        }).allow
+      ) {
+        jsonError(res, "A memory can be written only as the calling agent", 403);
+        return true;
+      }
+    } else if (
+      // An agent-bound token writes its own memory. Another agent's needs a lead.
       auth?.kind === "agent" &&
       memoryAgentId !== undefined &&
       memoryAgentId !== auth.agentId &&
@@ -885,7 +917,10 @@ export async function handleMemory(
         tags,
         contextKey: resolvedContextKey,
         // The caller, not the memory's owner (`agentId` in the body can name another agent).
-        writer: { principal: await ingestPrincipal(req, myAgentId), source: "http" },
+        writer: {
+          principal: restrictedWriter ?? (await ingestPrincipal(req, myAgentId)),
+          source: "http",
+        },
       });
     } catch (err) {
       // sourcePath doubles as the key, so it is held to the same checks as memory-store's `key`.
