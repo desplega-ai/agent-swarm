@@ -9,6 +9,7 @@ export const taskCreateIdempotency: Scenario = {
   name: "task-create-idempotency",
   order: 31,
   async run(ctx) {
+    const taskIds: string[] = [];
     const key = `task-idem-${ctx.nonce}`;
     const body = { task: `Idempotent follow-up ${ctx.nonce}`, source: "ui" };
     const countTasks = (task: string) =>
@@ -20,6 +21,7 @@ export const taskCreateIdempotency: Scenario = {
     });
     expectStatus(first, [201], "keyed create");
     const taskId = asString(asRecord(first.json).id, "keyed task id");
+    taskIds.push(taskId);
     expect(first.headers.get("idempotent-replayed") === null, "first create is not a replay");
 
     const retry = await ctx.api("POST", "/api/tasks", {
@@ -58,13 +60,16 @@ export const taskCreateIdempotency: Scenario = {
         return asString(asRecord(response.json).id, "fresh-key task id");
       }),
     );
+    taskIds.push(...freshIds);
     expect(freshIds.size === 1, "a key raced from three requests creates one task");
     expect(countTasks(freshBody.task) === 1, "the raced key left exactly one task row");
 
     // Without a key nothing changes: two sends are two tasks.
     const plain = { task: `Unkeyed ${ctx.nonce}`, source: "ui" };
     for (const label of ["unkeyed create 1", "unkeyed create 2"]) {
-      expectStatus(await ctx.api("POST", "/api/tasks", { body: plain }), [201], label);
+      const response = await ctx.api("POST", "/api/tasks", { body: plain });
+      expectStatus(response, [201], label);
+      taskIds.push(asString(asRecord(response.json).id, "unkeyed task id"));
     }
     expect(countTasks(plain.task) === 2, "unkeyed creates are not deduplicated");
 
@@ -76,6 +81,8 @@ export const taskCreateIdempotency: Scenario = {
     expect(String(asRecord(badKey.json).error).includes("Idempotency-Key"), "malformed key error");
 
     await replayNeedsSessionRead(ctx);
+    // Leave no pool work for later scenarios' claim assertions.
+    for (const id of taskIds) await cancelQuietly(ctx, id);
   },
 };
 
