@@ -196,9 +196,32 @@ export const workerWriteGates: Scenario = {
           ["PUT", `${foreign}/files/readme.md`, { content: "checked" }],
           ["POST", "/api/skills/sync-remote", { skillId: skillIds[1] }],
           ["POST", "/api/skills/sync-remote", {}],
+          // A worker manages skill installs for itself only.
+          ["POST", `/api/skills/${skillIds[0]}/install`, { agentId: other }],
+          ["DELETE", `/api/skills/${skillIds[0]}/install/${other}`, undefined],
         ] as const) {
           expectStatus(await ctx.api(method, path, { agentId: worker, body }), [403], path);
         }
+        expectStatus(
+          await ctx.api("POST", `/api/skills/${skillIds[0]}/install`, {
+            agentId: worker,
+            body: { agentId: worker },
+          }),
+          [200],
+          "a worker installs its own skill for itself",
+        );
+        expectStatus(
+          await ctx.api("DELETE", `/api/skills/${skillIds[0]}/install/${worker}`, {
+            agentId: worker,
+          }),
+          [200, 204],
+          "a worker uninstalls its own skill from itself",
+        );
+        expectStatus(
+          await ctx.api("DELETE", `/api/schedules/${crypto.randomUUID()}`, { agentId: worker }),
+          [404],
+          "a restricted delete of a missing schedule is a 404, not a 403",
+        );
         const connection = await ctx.connectMcp(worker);
         try {
           for (const args of [{ skillId: skillIds[1] }, {}]) {
