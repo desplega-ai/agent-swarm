@@ -9,6 +9,7 @@ import {
   FlaskConical,
   Key,
   KeyRound,
+  Layers,
   ListChecks,
   type LucideIcon,
   Palette,
@@ -61,6 +62,7 @@ const SETTINGS_NAV: SettingsNavItem[] = [
   { title: "People", path: "/people", icon: Contact },
   { title: "Appearance", path: "/settings/appearance", icon: Palette, everyone: true },
   { title: "Configuration", path: "/settings/configuration", icon: SlidersHorizontal },
+  { title: "Models", path: "/settings/models", icon: Layers },
   { title: "Extensions", path: "/settings/extensions", icon: Blocks },
   {
     title: "Runtime pools",

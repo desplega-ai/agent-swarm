@@ -223,6 +223,7 @@ const footerNav: FooterItem[] = [
       { title: "People", path: "/people", adminOnly: true },
       { title: "Appearance", path: "/settings/appearance" },
       { title: "Configuration", path: "/settings/configuration", adminOnly: true },
+      { title: "Models", path: "/settings/models", adminOnly: true },
       { title: "Extensions", path: "/settings/extensions", adminOnly: true },
       {
         title: "Runtime pools",

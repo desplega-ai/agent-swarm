@@ -2,6 +2,7 @@ import { nearestReasoningLevel, openAICompatibleKeyVars } from "@desplega/model-
 import { AlertTriangle, ArrowUpCircle, Info, Save } from "lucide-react";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import {
   useAgentRuntime,
@@ -648,6 +649,12 @@ export function AgentRuntimeSettings({ agent }: { agent: Agent }) {
                     ) : null}
                   </SelectContent>
                 </Select>
+                <Link
+                  to="/settings/models"
+                  className="text-xs text-muted-foreground hover:text-foreground hover:underline"
+                >
+                  Manage profiles
+                </Link>
                 {modelProfileActive ? (
                   <ModelProfileCheckSummary
                     loading={modelProfileCheckable && modelProfileCheckQuery.isLoading}

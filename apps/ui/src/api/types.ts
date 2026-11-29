@@ -67,6 +67,76 @@ export interface ModelProfile {
   fallbacks?: string[];
   createdAt: string;
   lastUpdatedAt: string;
+  /** Seed status. Null for a custom profile; unset on older APIs. */
+  seed?: ModelProfileSeed | null;
+}
+
+/** The columns a tier seed writes. A PATCH with them resets the profile. */
+export interface ModelProfileSeedDefaults {
+  model: string;
+  effort: null;
+  allowCustomModel: boolean;
+  description: string;
+  fallbacks: string[];
+  credentials: null;
+}
+
+/**
+ * `default`: every column is the seed's. `refresh-pending`: only the model
+ * differs, and the next boot moves it. `edited`: the boot refresh leaves it.
+ */
+export type ModelProfileSeedState = "default" | "refresh-pending" | "edited";
+
+export interface ModelProfileSeed {
+  source: "tier" | "agent-config";
+  tier?: ModelTier;
+  state?: ModelProfileSeedState;
+  defaults?: ModelProfileSeedDefaults;
+}
+
+/** `POST /api/model-profiles`. Name and harness are fixed after create. */
+export interface ModelProfileCreateInput {
+  name: string;
+  harness: ProviderName;
+  model: string;
+  effort?: ReasoningEffortLevel | null;
+  allowCustomModel?: boolean;
+  description?: string | null;
+  fallbacks?: string[];
+}
+
+/** `PATCH /api/model-profiles/{name}`. An omitted field keeps its value. */
+export interface ModelProfileUpdateInput {
+  model?: string;
+  effort?: ReasoningEffortLevel | null;
+  allowCustomModel?: boolean;
+  description?: string | null;
+  fallbacks?: string[];
+  /** Only a reset sends it (null: the whole pool); the dialog never edits the allowlist. */
+  credentials?: null;
+}
+
+/**
+ * One row of `GET /api/model-groups`: a named, ordered list of profiles that
+ * may span harnesses. Not `ModelGroup`, which names a model picker section.
+ */
+export interface SwarmModelGroup {
+  id: string;
+  name: string;
+  description: string | null;
+  /** `tier:<tier>` for a boot seed, null otherwise. */
+  seededFrom: string | null;
+  /** Profile names, first preferred. */
+  members: string[];
+  createdAt: string;
+  lastUpdatedAt: string;
+  /** Seed status. Null for a custom group; unset on older APIs. */
+  seed?: {
+    source: "tier";
+    tier: ModelTier;
+    state: "default" | "edited";
+    defaults: { description: string; members: string[] };
+  } | null;
 }
 /** One check's verdict: only `fail` blocks; `unverified` means nothing to judge yet. */
 export type ModelProfileCheckState = "pass" | "warn" | "fail" | "unverified";

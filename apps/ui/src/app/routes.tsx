@@ -18,6 +18,7 @@ import {
   Globe,
   Key,
   KeyRound,
+  Layers,
   LayoutDashboard,
   LayoutGrid,
   LineChart,
@@ -82,6 +83,9 @@ const ConnectionsPage = lazyRoute(() => import("@/pages/settings/connections-pag
 const AppearancePage = lazyRoute(() => import("@/pages/settings/appearance-page"));
 const SecretsPage = lazyRoute(() => import("@/pages/settings/secrets-page"));
 const ConfigurationPage = lazyRoute(() => import("@/pages/settings/configuration-page"));
+const ModelsSettingsPage = lazyRoute(
+  withModelsSnapshot(() => import("@/pages/settings/models-page")),
+);
 const ExtensionsPage = lazyRoute(() => import("@/pages/settings/extensions-page"));
 const ExtensionCatalogPage = lazyRoute(() => import("@/pages/settings/extension-catalog-page"));
 const RuntimePoolsPage = lazyRoute(() => import("@/pages/settings/runtime-pools-page"));
@@ -541,6 +545,17 @@ export const appRoutes: RouteObject[] = [
               icon: SlidersHorizontal,
               parent: "Settings",
               keywords: ["env", "flags"],
+              adminOnly: true,
+            }),
+          },
+          {
+            path: "models",
+            element: admin(<ModelsSettingsPage />),
+            handle: nav({
+              title: "Models",
+              icon: Layers,
+              parent: "Settings",
+              keywords: ["profile", "group", "tier", "model"],
               adminOnly: true,
             }),
           },

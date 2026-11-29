@@ -85,6 +85,7 @@ describe("SettingsLayout", () => {
       "People",
       "Appearance",
       "Configuration",
+      "Models",
       "Extensions",
       "Repos",
       "Debug",

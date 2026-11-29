@@ -100,6 +100,8 @@ import type {
   MintTokenResponse,
   ModelProfile,
   ModelProfileCheckResult,
+  ModelProfileCreateInput,
+  ModelProfileUpdateInput,
   ModelTierPreview,
   OAuthAppDiscoveryResult,
   OAuthAuthorization,
@@ -180,6 +182,7 @@ import type {
   SubscriptionPlansResponse,
   SwarmConfig,
   SwarmConfigsResponse,
+  SwarmModelGroup,
   SwarmRepo,
   SwarmReposResponse,
   TaskAttachment,
@@ -445,6 +448,28 @@ export class RuntimePoolApiError extends Error {
   }
 }
 
+/**
+ * A failed model profile or model group request. `status` tells a 403 (the
+ * dashboard key may not write profiles) from a 409 (the profile is in use).
+ */
+export class ModelsApiError extends Error {
+  readonly status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "ModelsApiError";
+    this.status = status;
+  }
+}
+
+/** Parse a model profile or group route response or throw a `ModelsApiError`. */
+async function modelsResponse<T>(res: Response, label: string): Promise<T> {
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+    throw new ModelsApiError(body.error || body.message || `${label} (${res.status})`, res.status);
+  }
+  return (await res.json()) as T;
+}
+
 /** Parse a runtime pool route response or throw a `RuntimePoolApiError`. */
 async function runtimePoolResponse<T>(res: Response, label: string): Promise<T> {
   if (!res.ok) {
@@ -586,6 +611,40 @@ class ApiClient {
     const res = await fetch(url, { headers: this.getHeaders() });
     if (!res.ok) throw new Error(`Failed to fetch model profiles: ${res.status}`);
     return res.json();
+  }
+
+  async createModelProfile(input: ModelProfileCreateInput): Promise<ModelProfile> {
+    const res = await fetch(`${this.getBaseUrl()}/api/model-profiles`, {
+      method: "POST",
+      headers: this.getHeaders(),
+      body: JSON.stringify(input),
+    });
+    return modelsResponse<ModelProfile>(res, "Failed to create model profile");
+  }
+
+  async updateModelProfile(name: string, input: ModelProfileUpdateInput): Promise<ModelProfile> {
+    const res = await fetch(`${this.getBaseUrl()}/api/model-profiles/${encodeURIComponent(name)}`, {
+      method: "PATCH",
+      headers: this.getHeaders(),
+      body: JSON.stringify(input),
+    });
+    return modelsResponse<ModelProfile>(res, "Failed to update model profile");
+  }
+
+  async deleteModelProfile(name: string): Promise<void> {
+    const res = await fetch(`${this.getBaseUrl()}/api/model-profiles/${encodeURIComponent(name)}`, {
+      method: "DELETE",
+      headers: this.getHeaders(),
+    });
+    await modelsResponse<{ deleted: true }>(res, "Failed to delete model profile");
+  }
+
+  /** Model groups (`GET /api/model-groups`), each an ordered list of profile names. */
+  async fetchSwarmModelGroups(): Promise<{ groups: SwarmModelGroup[] }> {
+    const res = await fetch(`${this.getBaseUrl()}/api/model-groups`, {
+      headers: this.getHeaders(),
+    });
+    return modelsResponse<{ groups: SwarmModelGroup[] }>(res, "Failed to fetch model groups");
   }
 
   /** Whether the agent, on its saved harness, can run the profile. Read-only. */
