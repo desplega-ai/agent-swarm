@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { CronExpressionParser } from "cron-parser";
 import { z } from "zod";
-import { canWriteSchedule } from "@/be/catalog-write-permission";
+import { canWriteSchedule, workerCatalogWritesAllowed } from "@/be/catalog-write-permission";
 import { AssetKeyAuthorizationError } from "../be/asset-key-auth";
 import { resolveHttpAuditUserId, resolveHttpRequesterUserId } from "../be/audit-user";
 import { parseScheduleInstant } from "../be/date-utils";
@@ -650,7 +650,11 @@ export async function handleSchedules(
     if (!canWriteSchedule(principal, existing, "http", parsed.body)) {
       jsonError(
         res,
-        "Forbidden: changing schedules requires a lead, operator, user, or the owner of a deferral.",
+        workerCatalogWritesAllowed() &&
+          principal.kind === "agent" &&
+          existing.taskType === "deferred"
+          ? `Schedule "${existing.name}" defers another agent's task. Only that agent or a lead can change it.`
+          : "Forbidden: changing schedules requires a lead, operator, user, or the owner of a deferral.",
         403,
       );
       return true;

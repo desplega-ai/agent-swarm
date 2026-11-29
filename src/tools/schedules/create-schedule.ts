@@ -4,6 +4,7 @@ import * as z from "zod";
 import { authorizeAssetKeyWrite } from "@/be/asset-key-auth";
 import { resolveTaskAuditUserId, resolveTaskGroupKey } from "@/be/audit-user";
 import { fileCallerSessionIntoGroup } from "@/be/caller-session-group";
+import { workerCatalogWritesAllowed } from "@/be/catalog-write-permission";
 import {
   createScheduledTask,
   extensionAgentAssignmentError,
@@ -223,6 +224,10 @@ export const registerCreateScheduleTool = (server: McpServer) => {
       requestInfo,
       _meta,
     ) => {
+      const allowMode = workerCatalogWritesAllowed();
+      if (allowMode && !requestInfo.agentId) {
+        return toolErr('Agent ID not found. Set the "X-Agent-ID" header.');
+      }
       const denied = await denyUnless(
         requestInfo,
         "schedule.write.any",

@@ -5,11 +5,16 @@ import type { ScheduledTask } from "../types";
  * Global config overrides the deployment env on each integrations reload.
  * An unset or empty value means the default, `allow`. Any other value denies.
  */
-export function allowsWorkerCatalogWrites(principal: RbacPrincipal): boolean {
+export function workerCatalogWritesAllowed(): boolean {
+  return (process.env.WORKER_CATALOG_WRITES?.trim() || "allow") === "allow";
+}
+
+export function allowsLegacyCatalogWrites(principal: RbacPrincipal): boolean {
   return (
-    principal.kind === "agent" &&
-    principal.agentId !== "" &&
-    (process.env.WORKER_CATALOG_WRITES?.trim() || "allow") === "allow"
+    workerCatalogWritesAllowed() &&
+    (principal.kind === "operator" ||
+      principal.kind === "user" ||
+      (principal.kind === "agent" && principal.agentId !== ""))
   );
 }
 
@@ -39,8 +44,9 @@ export function canWriteSchedule(
     targetAgentId?: string | null;
   },
 ): boolean {
-  const allowed = allowsWorkerCatalogWrites(principal);
-  if (allowed && (!change || schedule.taskType !== "deferred")) return true;
+  const allowed = allowsLegacyCatalogWrites(principal);
+  if (allowed && (principal.kind !== "agent" || !change || schedule.taskType !== "deferred"))
+    return true;
   // An owner can manage a deferral while it remains that agent's deferred task.
   if (
     schedule.taskType === "deferred" &&

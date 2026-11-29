@@ -3,7 +3,7 @@ import { CronExpressionParser } from "cron-parser";
 import * as z from "zod";
 import { authorizeAssetKeyWrite } from "@/be/asset-key-auth";
 import { resolveTaskAuditUserId } from "@/be/audit-user";
-import { canWriteSchedule } from "@/be/catalog-write-permission";
+import { canWriteSchedule, workerCatalogWritesAllowed } from "@/be/catalog-write-permission";
 import {
   extensionAgentAssignmentError,
   getAgentById,
@@ -200,6 +200,10 @@ export const registerUpdateScheduleTool = (server: McpServer) => {
       requestInfo,
       _meta,
     ) => {
+      const allowMode = workerCatalogWritesAllowed();
+      if (allowMode && !requestInfo.agentId) {
+        return toolErr('Agent ID not found. Set the "X-Agent-ID" header.');
+      }
       // Find the schedule
       const schedule = scheduleId
         ? await getScheduledTaskById(scheduleId)
@@ -211,12 +215,21 @@ export const registerUpdateScheduleTool = (server: McpServer) => {
         return toolErr("Schedule not found.");
       }
 
+      if (allowMode && requestInfo.agentId && !(await getAgentById(requestInfo.agentId))) {
+        return toolErr("Agent not found.");
+      }
+
       const principal = await catalogWritePrincipal(
         getCurrentRequestAuth(),
         requestInfo.agentId,
         "anonymous-agent",
       );
       if (!canWriteSchedule(principal, schedule, "mcp", { taskType, targetType, targetAgentId })) {
+        if (allowMode && schedule.taskType === "deferred" && principal.kind === "agent") {
+          return toolErr(
+            `Schedule "${schedule.name}" defers another agent's task. Only that agent or a lead can change it.`,
+          );
+        }
         return toolErr(
           "Changing schedules requires a lead, operator, user, or the owner of a deferral.",
           { data: { reason: "catalog_write_denied" } },
@@ -242,7 +255,7 @@ export const registerUpdateScheduleTool = (server: McpServer) => {
       ) {
         return toolErr(
           `Schedule "${schedule.name}" runs as the agent that created it. Only that agent or a lead can change its targetType, taskTemplate, workflowId, scriptName or scriptArgs.`,
-          { data: { reason: "catalog_write_denied" } },
+          allowMode ? undefined : { data: { reason: "catalog_write_denied" } },
         );
       }
 

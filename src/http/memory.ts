@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
+import { workerCatalogWritesAllowed } from "../be/catalog-write-permission";
 import { getAgentById, getTaskById } from "../be/db";
 import { withLoopPath } from "../be/event-loop-lag";
 import { getEmbeddingProvider, getMemoryStore } from "../be/memory";
@@ -853,16 +854,23 @@ export async function handleMemory(
       (writerPrincipal.kind === "agent" &&
         memoryAgentId !== undefined &&
         memoryAgentId !== writerPrincipal.agentId);
+    const legacyToken = auth?.kind === "agent" && workerCatalogWritesAllowed();
     if (
       needsOwnerCheck &&
       !can({
         principal: writerPrincipal,
-        verb: "memory.index",
-        resource: { kind: "owned", ownerAgentId: memoryAgentId, scope },
+        verb: legacyToken ? "memory.edit.any" : "memory.index",
+        resource: { kind: "owned", ownerAgentId: memoryAgentId, ...(legacyToken ? {} : { scope }) },
         source: "http",
       }).allow
     ) {
-      jsonError(res, "A memory can be written only as the calling agent", 403);
+      jsonError(
+        res,
+        legacyToken
+          ? "An agent token can index memory only for its own agent"
+          : "A memory can be written only as the calling agent",
+        403,
+      );
       return true;
     }
 

@@ -276,6 +276,24 @@ export const workerWriteGates: Scenario = {
       }
     } finally {
       await setMode("allow");
+      for (const [tool, args] of [
+        ["create-workflow", workflow],
+        ["create-schedule", schedule],
+        ["patch-schedule", { scheduleId: sc, enabled: false }],
+        ["update-schedule", { scheduleId: sc, enabled: false }],
+        ["delete-schedule", { scheduleId: sc }],
+      ] as const) {
+        const res = await ctx.api("POST", "/api/mcp-bridge", { body: { tool, args } });
+        const result = asRecord(res.json);
+        const message =
+          tool === "create-workflow"
+            ? "Agent ID required."
+            : 'Agent ID not found. Set the "X-Agent-ID" header.';
+        expect(
+          result.success === false && result.message === message,
+          `legacy missing ID error for ${tool}`,
+        );
+      }
       const allowed = await ctx.connectMcp(worker);
       try {
         await expectToolOk(allowed, "update-workflow", { id: wf, description: "worker edit" });

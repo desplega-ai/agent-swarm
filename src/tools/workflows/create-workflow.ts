@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { authorizeAssetKeyWrite } from "@/be/asset-key-auth";
 import { resolveTaskAuditUserId } from "@/be/audit-user";
+import { workerCatalogWritesAllowed } from "@/be/catalog-write-permission";
 import { createWorkflow } from "@/be/db";
 import {
   createToolRegistrar,
@@ -154,6 +155,10 @@ export const registerCreateWorkflowTool = (server: McpServer) => {
       },
       requestInfo,
     ) => {
+      const allowMode = workerCatalogWritesAllowed();
+      if (allowMode && !requestInfo.agentId) {
+        return toolErr("Agent ID required.");
+      }
       const denied = await denyUnless(
         requestInfo,
         "workflow.write.any",

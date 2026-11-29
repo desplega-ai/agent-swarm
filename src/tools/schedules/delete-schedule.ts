@@ -1,7 +1,12 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
-import { canWriteSchedule } from "@/be/catalog-write-permission";
-import { deleteScheduledTask, getScheduledTaskById, getScheduledTaskByName } from "@/be/db";
+import { canWriteSchedule, workerCatalogWritesAllowed } from "@/be/catalog-write-permission";
+import {
+  deleteScheduledTask,
+  getAgentById,
+  getScheduledTaskById,
+  getScheduledTaskByName,
+} from "@/be/db";
 import { createEvent } from "@/be/events";
 import { catalogWritePrincipal } from "@/http/request-principal";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
@@ -32,6 +37,10 @@ export const registerDeleteScheduleTool = (server: McpServer) => {
       }),
     },
     async ({ scheduleId, name }, requestInfo, _meta) => {
+      const allowMode = workerCatalogWritesAllowed();
+      if (allowMode && !requestInfo.agentId) {
+        return toolErr('Agent ID not found. Set the "X-Agent-ID" header.');
+      }
       if (!scheduleId && !name) {
         return toolErr("Either scheduleId or name must be provided.");
       }
@@ -45,6 +54,10 @@ export const registerDeleteScheduleTool = (server: McpServer) => {
 
       if (!schedule) {
         return toolErr("Schedule not found.");
+      }
+
+      if (allowMode && requestInfo.agentId && !(await getAgentById(requestInfo.agentId))) {
+        return toolErr("Agent not found.");
       }
 
       const principal = await catalogWritePrincipal(
