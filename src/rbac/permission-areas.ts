@@ -152,6 +152,10 @@ export const PERMISSION_AREA_MAP = {
   "task.cancel.any": { excluded: "no effect for a user" },
   "task.steer.any": { excluded: "no effect for a user" },
   "memory.learning.inject": { excluded: "no effect for a user" },
+  // From #3802: checked only through can(), whose legacy rules admit every user.
+  "workflow.write.any": { excluded: "no effect for a user" },
+  "schedule.write.any": { excluded: "no effect for a user" },
+  "memory.index": { excluded: "no effect for a user" },
   // The inline install check uses can(), whose legacy rule admits every user.
   "extension.install.inline": { excluded: "no effect for a user" },
   "channel.delete": { excluded: "no effect for a user" },

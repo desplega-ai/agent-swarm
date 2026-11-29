@@ -243,6 +243,8 @@ Exclusions by reason:
 
 Changes against the proposed table: Configuration lost `extension.install.inline` (its check uses `can()`, and the legacy rule admits every user). Sessions & tasks gained `task.progress.write`. Memory gained `memory.write.consolidated` and `memory.edit.any`. Skills has six verbs, not seven (`skill.promote.swarm` changes nothing for a user). The `models.*` write verbs other than `models.groups.write` are refused by their handlers. Known gap: the scenario writes the role grants from its own probe table, so it cannot catch a verb moved to the wrong area. Phase 3 closes it: the scenario then creates roles from levels through the API.
 
+Rebase on #3802 (merged 2026-11-29): its verbs `workflow.write.any`, `schedule.write.any` and `memory.index` are checked only through `can()`, whose legacy rules admit every user, so they are excluded as "no effect for a user" (not Automations or Memory Manage as guessed above).
+
 Phase 3 change (review finding, Taras decision 2026-11-29): Configuration also lost `config.write.any` and `config.delete.any`, now grant-all only. A scoped role can read the Configuration page but cannot change swarm config.
 
 ### Success Criteria:
