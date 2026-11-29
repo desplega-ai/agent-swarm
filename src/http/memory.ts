@@ -840,25 +840,21 @@ export async function handleMemory(
       persistMemory,
       contextKey,
     } = parsed.body;
-    // Check the same owner we will store. This is independent of publication scope: workers
-    // can still index shared memory from /workspace/shared/memory with their own token.
-    const writerPrincipal = await catalogWritePrincipal(
-      getRequestAuth(req),
-      callerAgentId,
-      "anonymous-agent",
-    );
-    const memoryAgentId =
-      agentId ??
-      (writerPrincipal.kind === "agent"
-        ? writerPrincipal.agentId || undefined
-        : scope === "agent"
-          ? myAgentId
-          : undefined);
+    // Use the signed execution agent for page writes, as for other memory operations.
+    const auth = getRequestAuth(req);
+    const writerPrincipal = auth?.page
+      ? await ingestPrincipal(req, myAgentId)
+      : await catalogWritePrincipal(auth, callerAgentId, "anonymous-agent");
+    const memoryAgentId = agentId ?? (scope === "agent" ? myAgentId : undefined);
+    // A worker may publish unowned swarm memory. An explicit owner must match the worker.
+    const indexOwner =
+      memoryAgentId ??
+      (writerPrincipal.kind === "agent" ? writerPrincipal.agentId || undefined : undefined);
     if (
       !can({
         principal: writerPrincipal,
         verb: "memory.index",
-        resource: { kind: "owned", ownerAgentId: memoryAgentId, scope },
+        resource: { kind: "owned", ownerAgentId: indexOwner, scope },
         source: "http",
       }).allow
     ) {

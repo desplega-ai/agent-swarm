@@ -19,12 +19,10 @@ async function registerWithToken(
   ctx: ScenarioContext,
   label: string,
   isLead = false,
-  agentId?: string,
 ): Promise<Agent> {
   // "zz-" keeps the lead out of first place in the by-name lead lookup.
   const name = `zz-ident-${label}-${ctx.nonce}`;
   const created = await ctx.api("POST", "/api/agents", {
-    agentId,
     body: isLead ? { name, isLead: true } : { name, role: "worker", status: "online" },
   });
   expectStatus(created, [201], `register ${label}`);
@@ -41,24 +39,13 @@ export const routeCallerIdentity: Scenario = {
   // database, so nothing may run for long after that restart.
   order: 667,
   async run(ctx) {
-    // The API records the header as creator. Reserve the worker ID before registration,
-    // while the shared key still authenticates as operator.
-    const ownerId = crypto.randomUUID();
-    const created = await ctx.api("POST", "/api/schedules", {
-      agentId: ownerId,
-      body: {
-        name: `e2e-ident-sched-${ctx.nonce}`,
-        cronExpression: YEARLY,
-        taskTemplate: "identity check",
-      },
-    });
-    expectStatus(created, [201], "the operator creates a schedule for the future owner");
-    const scheduleId = asString(asRecord(created.json).id, "schedule id");
-    const owner = await registerWithToken(ctx, "owner", false, ownerId);
+    const owner = await registerWithToken(ctx, "owner");
     const other = await registerWithToken(ctx, "other");
     const lead = await registerWithToken(ctx, "lead", true);
     const missingAgentId = crypto.randomUUID();
+    let scheduleId: string | undefined;
     const endpointPaths: string[] = [];
+    const pageIds: string[] = [];
     const otherMcp = await ctx.connectMcp(other.id, { apiKey: other.token });
     const ownerMcp = await ctx.connectMcp(owner.id, { apiKey: owner.token });
 
@@ -103,6 +90,17 @@ export default async function (_args: z.infer<typeof argsSchema>, _ctx: any) {
       );
 
       // ── manual schedule run ──────────────────────────────────────────────────
+      const created = await ctx.api("POST", "/api/schedules", {
+        agentId: owner.id,
+        body: {
+          name: `e2e-ident-sched-${ctx.nonce}`,
+          cronExpression: YEARLY,
+          taskTemplate: "identity check",
+          targetAgentId: owner.id,
+        },
+      });
+      expectStatus(created, [201], "the owner creates a schedule");
+      scheduleId = asString(asRecord(created.json).id, "schedule id");
       const runPath = `/api/schedules/${scheduleId}/run`;
 
       const refused = await ctx.api("POST", runPath, { apiKey: other.token });
@@ -171,8 +169,60 @@ export default async function (_args: z.infer<typeof argsSchema>, _ctx: any) {
         [403],
         "the shared key with a registered worker ID cannot index another agent's memory",
       );
+      const shared = await ctx.api("POST", "/api/memory/index", {
+        apiKey: other.token,
+        body: {
+          content: "Shared by a worker",
+          name: `unowned-${ctx.nonce}`,
+          scope: "swarm",
+          source: "manual",
+        },
+      });
+      expectStatus(shared, [202], "worker publishes swarm memory without an owner");
+      expect(
+        ctx.db.get<{ agentId: string | null }>(
+          sql`SELECT "agentId" FROM agent_memory WHERE name = ${`unowned-${ctx.nonce}`}`,
+        )?.agentId === null,
+        "swarm-scope memory retains a null owner",
+      );
+      for (const pageOwner of [lead, other]) {
+        const page = await ctx.api("POST", "/api/pages", {
+          agentId: pageOwner.id,
+          body: {
+            slug: `memory-writer-${pageOwner.id}`,
+            title: "Memory writer",
+            contentType: "text/html",
+            body: "<p>Memory writer</p>",
+          },
+        });
+        expectStatus(page, [201], "create the memory writer's page");
+        const pageId = asString(asRecord(page.json).id, "page id");
+        pageIds.push(pageId);
+        const launch = await ctx.api("POST", `/api/pages/${pageId}/launch`);
+        expectStatus(launch, [204], "launch page as the operator");
+        const cookie = launch.headers
+          .getSetCookie()
+          .find((value) => value.startsWith(`page_session_${pageId}=`));
+        expect(cookie, "launch returned a signed page cookie");
+        expectStatus(
+          await ctx.api("POST", "/@swarm/api/memory/index", {
+            apiKey: null,
+            headers: { Cookie: cookie.split(";")[0]!, "X-Swarm-Page-Id": pageId },
+            body: {
+              name: "Page memory writer",
+              content: "Keep an entry in the timeline.",
+              scope: "agent",
+              source: "manual",
+              sourcePath: `/longterm/timeline/daily/${pageId}`,
+            },
+          }),
+          [pageOwner === lead ? 202 : 403],
+          "the page uses its execution agent for a consolidated memory write",
+        );
+      }
       expect(memoryRows(owner.id) === 1, "only the lead indexed the owner's memory");
     } finally {
+      for (const pageId of pageIds) await ctx.api("DELETE", `/api/pages/${pageId}`);
       for (const path of endpointPaths) await ctx.api("DELETE", path);
       if (scheduleId) await ctx.api("DELETE", `/api/schedules/${scheduleId}`);
       await otherMcp.close();
