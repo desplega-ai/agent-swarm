@@ -120,6 +120,87 @@ async function taskSessionWrites(ctx: ScenarioContext): Promise<void> {
   }
 }
 
+/** /api/active-sessions writes: an agent token changes only its own agent's session rows. */
+async function activeSessionWrites(ctx: ScenarioContext): Promise<void> {
+  const workerA = await registerWorker(ctx, "active-owner-a");
+  const workerB = await registerWorker(ctx, "active-owner-b");
+  const taskA = await createAssignedTask(ctx, workerA, `active owner A ${ctx.nonce}`);
+  const taskB = await createAssignedTask(ctx, workerB, `active owner B ${ctx.nonce}`);
+  const tokenA = await mintAgentToken(ctx, workerA);
+  const beatOf = (taskId: string) =>
+    ctx.db.get<{ lastHeartbeatAt: string }>(
+      sql`SELECT "lastHeartbeatAt" FROM active_sessions WHERE "taskId" = ${taskId}`,
+    )?.lastHeartbeatAt ?? null;
+  const open = async (agentId: string, taskId: string, apiKey?: string) => {
+    const response = await ctx.api("POST", "/api/active-sessions", {
+      ...(apiKey ? { apiKey } : {}),
+      body: { agentId, taskId, triggerType: "task_assigned" },
+    });
+    expectStatus(response, [201], `open the active session of ${taskId}`);
+    return String(asRecord(asRecord(response.json).session).id);
+  };
+  try {
+    const rowB = await open(workerB, taskB);
+    const beatB = beatOf(taskB);
+    const refused: Array<[string, string, Record<string, unknown> | undefined]> = [
+      ["POST", "/api/active-sessions/cleanup", { agentId: workerB }],
+      ["POST", "/api/active-sessions/cleanup", { maxAgeMinutes: 0 }],
+      ["POST", "/api/active-sessions/cleanup", undefined],
+      ["DELETE", `/api/active-sessions/by-task/${taskB}`, undefined],
+      ["DELETE", `/api/active-sessions/${rowB}`, undefined],
+      ["PUT", `/api/active-sessions/heartbeat/${taskB}`, undefined],
+      ["PUT", `/api/active-sessions/provider-session/${taskB}`, { providerSessionId: "x" }],
+      ["POST", "/api/active-sessions", { agentId: workerB, triggerType: "task_assigned" }],
+      ["POST", "/api/active-sessions", { agentId: workerA, taskId: taskB, triggerType: "x" }],
+    ];
+    for (const [method, path, body] of refused) {
+      const response = await ctx.api(method, path, { apiKey: tokenA, body });
+      expectStatus(response, [403], `agent token ${method} ${path} on another agent's session`);
+    }
+    expect(beatOf(taskB) === beatB, "A refused write changed the other agent's session row");
+    const providerB = ctx.db.get<{ providerSessionId: string | null }>(
+      sql`SELECT "providerSessionId" FROM active_sessions WHERE id = ${rowB}`,
+    );
+    expect(providerB?.providerSessionId === null, "A refused write set a provider session id");
+
+    // Allowed: the agent token on its own session.
+    await open(workerA, taskA, tokenA);
+    for (const [method, path, body] of [
+      ["PUT", `/api/active-sessions/heartbeat/${taskA}`, undefined],
+      ["PUT", `/api/active-sessions/provider-session/${taskA}`, { providerSessionId: "own" }],
+      ["DELETE", `/api/active-sessions/by-task/${taskA}`, undefined],
+    ] as const) {
+      const response = await ctx.api(method, path, { apiKey: tokenA, body });
+      expectStatus(response, [200], `agent token ${method} ${path} on its own session`);
+    }
+    const ownId = await open(workerA, taskA, tokenA);
+    expectStatus(
+      await ctx.api("DELETE", `/api/active-sessions/${ownId}`, { apiKey: tokenA }),
+      [200],
+      "agent token deletes its own session by id",
+    );
+    expectStatus(
+      await ctx.api("POST", "/api/active-sessions/cleanup", {
+        apiKey: tokenA,
+        body: { agentId: workerA },
+      }),
+      [200],
+      "agent token cleans up its own sessions",
+    );
+
+    // Unchanged: the shared key changes any agent's session.
+    const response = await ctx.api("DELETE", `/api/active-sessions/by-task/${taskB}`);
+    expectStatus(response, [200], "shared key deletes another agent's session");
+    expect(asRecord(response.json).deleted === true, "Shared-key delete removed nothing");
+  } finally {
+    await ctx.api("DELETE", `/api/agents/${workerA}/token`);
+    for (const taskId of [taskA, taskB]) {
+      await ctx.api("DELETE", `/api/active-sessions/by-task/${taskId}`);
+      await cancelQuietly(ctx, taskId);
+    }
+  }
+}
+
 /** POST /api/memory/re-embed: a worker token is refused, a lead token and the shared key run. */
 async function memoryReembed(ctx: ScenarioContext, leadId: string): Promise<void> {
   const worker = await registerWorker(ctx, "reembed-worker");
@@ -184,8 +265,8 @@ async function scriptApiEndpointIds(ctx: ScenarioContext, leadId: string): Promi
 }
 
 /**
- * Agent session tokens act only on what their agent owns: their own task's provider session,
- * and a memory re-embed needs a lead. The shared key behaves as before. The script-apis tool
+ * Agent session tokens act only on what their agent owns: their own task's provider session
+ * and their own active-session rows, and a memory re-embed needs a lead. The shared key behaves as before. The script-apis tool
  * builds endpoint paths from endpoint-id-shaped values only.
  */
 export const coreCallerScopedWrites: Scenario = {
@@ -193,6 +274,7 @@ export const coreCallerScopedWrites: Scenario = {
   order: 229,
   async run(ctx) {
     await taskSessionWrites(ctx);
+    await activeSessionWrites(ctx);
     const leadId = await registerLead(ctx, "caller-scoped");
     try {
       await memoryReembed(ctx, leadId);
