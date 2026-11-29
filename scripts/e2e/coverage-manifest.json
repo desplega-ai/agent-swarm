@@ -897,11 +897,11 @@
       "scenarios": ["workflow-schedules"]
     },
     "schedule-target-owner": {
-      "description": "Only a schedule's creator, a lead or a human changes what it runs, over MCP and HTTP; other agents keep the other edits",
-      "scenarios": ["schedule-target-owner"]
+      "description": "Worker workflow and schedule writes follow the human-only worker write setting. Existing schedule ownership checks apply when the restriction is off.",
+      "scenarios": ["schedule-target-owner", "worker-write-gates"]
     },
     "route-caller-identity": {
-      "description": "An agent-bound token acts only as its own agent for a script endpoint's run-as agent, a manual schedule run and indexed memory; the lead token and the shared key keep their access",
+      "description": "An agent-bound token acts only as its own agent for a script endpoint's run-as agent, a manual schedule run and indexed memory; a shared key with a registered agent ID enforces memory ownership",
       "scenarios": ["route-caller-identity"]
     },
     "llm-emulator-backend": {

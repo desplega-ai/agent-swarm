@@ -71,6 +71,7 @@ import {
   readIdempotencyKey,
   replayAcceptedOperation,
 } from "./idempotency-key";
+import { refuseRestrictedWrite } from "./request-principal";
 import { route } from "./route-def";
 import { jsonError, parseBody, readWebhookBody, triggerSchemaErrorResponse } from "./utils";
 
@@ -740,6 +741,7 @@ export async function handleWorkflows(
     if (idempotency === null) return true;
     const parsed = await createWorkflowRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
+    if (await refuseRestrictedWrite(req, res, myAgentId, "workflow.write.any")) return true;
     const claim: WorkflowIdempotencyClaim | undefined = idempotency && {
       ...idempotency,
       operation: "workflow.create",
@@ -865,6 +867,7 @@ export async function handleWorkflows(
   if (patchWorkflowNodeRoute.match(req.method, pathSegments)) {
     const parsed = await patchWorkflowNodeRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
+    if (await refuseRestrictedWrite(req, res, myAgentId, "workflow.write.any")) return true;
     const { id, nodeId } = parsed.params;
 
     const updatedBy0 = (await resolveHttpAuditUserId(req, myAgentId)) ?? undefined;
@@ -903,6 +906,7 @@ export async function handleWorkflows(
   if (patchWorkflowRoute.match(req.method, pathSegments)) {
     const parsed = await patchWorkflowRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
+    if (await refuseRestrictedWrite(req, res, myAgentId, "workflow.write.any")) return true;
     const { id } = parsed.params;
 
     const updatedBy1 = await resolveHttpAuditUserId(req, myAgentId);
@@ -965,6 +969,7 @@ export async function handleWorkflows(
   if (updateWorkflowRoute.match(req.method, pathSegments)) {
     const parsed = await updateWorkflowRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
+    if (await refuseRestrictedWrite(req, res, myAgentId, "workflow.write.any")) return true;
     const { id } = parsed.params;
     const body = parsed.body;
 
@@ -1064,6 +1069,7 @@ export async function handleWorkflows(
   if (deleteWorkflowRoute.match(req.method, pathSegments)) {
     const parsed = await deleteWorkflowRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
+    if (await refuseRestrictedWrite(req, res, myAgentId, "workflow.write.any")) return true;
     try {
       const deleted = await deleteWorkflow(parsed.params.id, "api");
       res.writeHead(deleted ? 204 : 404);
