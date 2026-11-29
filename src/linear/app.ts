@@ -6,7 +6,7 @@ import { resetLinearClient } from "./client";
 import { linearApiUrl, linearWebUrl } from "./host";
 import { initLinearOutboundSync, teardownLinearOutboundSync } from "./outbound";
 
-let initialized = false;
+let initPromise: Promise<boolean> | null = null;
 let unsubscribeRefresh: (() => void) | null = null;
 
 export function isLinearEnabled(): boolean {
@@ -21,13 +21,25 @@ export function resetLinear(): void {
     unsubscribeRefresh();
     unsubscribeRefresh = null;
   }
-  initialized = false;
+  initPromise = null;
 }
 
-export async function initLinear(): Promise<boolean> {
-  if (initialized) return isLinearEnabled();
-  initialized = true;
+/** Idempotent: every caller awaits the same run. */
+export function initLinear(): Promise<boolean> {
+  initPromise ??= runInitLinear();
+  return initPromise;
+}
 
+/**
+ * Settles once a run that already started has finished (at once when none has). The boot path
+ * starts the run before /health answers, so a request that needs the oauth_apps row waits for
+ * the seed instead of reading an empty table.
+ */
+export async function linearInitSettled(): Promise<void> {
+  await initPromise?.catch(() => undefined);
+}
+
+async function runInitLinear(): Promise<boolean> {
   if (!isLinearEnabled()) {
     console.log("[Linear] Integration disabled or LINEAR_CLIENT_ID not set");
     return false;
