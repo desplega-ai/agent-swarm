@@ -119,6 +119,8 @@ export const platformChatSdkRocketchat: Scenario = {
           if (reactionMode === "disconnect")
             return new Response("protected gateway timeout", { status: 504 });
           if (reactionMode === "refused")
+            return Response.json({ success: false, error: `protected-${token}` }, { status: 400 });
+          if (reactionMode === "false-success")
             return Response.json({ success: false, error: `protected-${token}` });
           return Response.json({ success: true });
         }
@@ -631,6 +633,32 @@ export const platformChatSdkRocketchat: Scenario = {
         asRecord(recovered.data.reaction).state === "present",
         "Recovery reads state without another write",
       );
+      reactionMode = "false-success";
+      for (const state of ["present", "absent"]) {
+        const writesBefore = reactions.length;
+        const ambiguous = () =>
+          ctx.api("POST", "/api/mcp-bridge", {
+            agentId: leadId,
+            headers: { "Idempotency-Key": `false-success-${state}-${ctx.nonce}` },
+            body: {
+              tool: "chat-set-reaction",
+              args: { messageId: "trigger", threadId, emoji: "eyes", state },
+            },
+          });
+        const attempted = await ambiguous();
+        expect(
+          asRecord(attempted.json).status === "unknown" &&
+            !attempted.text.includes("protected-") &&
+            !attempted.text.includes(token),
+          "HTTP 200 false success is uncertain, without protected response data",
+        );
+        const replayed = await ambiguous();
+        expect(
+          asRecord(replayed.json).status === "unknown" && reactions.length === writesBefore + 1,
+          "False-success setter outcome is retained without repeating the write",
+        );
+      }
+      reactionMode = "normal";
       const roomRoot = await callTool(lead, "chat-read-message", {
         target: "root",
         threadId: `rocketchat:${roomId}`,

@@ -324,8 +324,11 @@ describe("in-repo Rocket.Chat adapter", () => {
     });
     try {
       const adapter = adapterFor(mock.url.origin);
-      await expect(adapter.addReaction("rocketchat:room", "m1", "eyes")).rejects.toThrow(
-        "rejected",
+      await expect(adapter.addReaction("rocketchat:room", "m1", "eyes")).rejects.toBeInstanceOf(
+        NetworkError,
+      );
+      await expect(adapter.removeReaction("rocketchat:room", "m1", "eyes")).rejects.toBeInstanceOf(
+        NetworkError,
       );
       status = 500;
       try {
@@ -337,6 +340,7 @@ describe("in-repo Rocket.Chat adapter", () => {
       }
       expect(bodies).toEqual([
         { messageId: "m1", emoji: "eyes", shouldReact: true },
+        { messageId: "m1", emoji: "eyes", shouldReact: false },
         { messageId: "m1", emoji: "eyes", shouldReact: false },
       ]);
     } finally {

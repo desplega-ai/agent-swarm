@@ -254,7 +254,15 @@ export class RocketChatAdapter implements Adapter<RocketChatThreadId, RocketChat
       await this.throwApiError(response, method, path);
     }
     const result = (await response.json()) as T;
-    if (result && typeof result === "object" && "success" in result && result.success === false) {
+    // Reaction setters own acceptance verification: an ambiguous 2xx must
+    // remain unknown so keyed replay retains it instead of repeating a write.
+    if (
+      path !== "/chat.react" &&
+      result &&
+      typeof result === "object" &&
+      "success" in result &&
+      result.success === false
+    ) {
       throw new ValidationError("rocketchat", "Rocket.Chat rejected the operation.");
     }
     if (
