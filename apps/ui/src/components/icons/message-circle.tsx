@@ -24,15 +24,16 @@ const ICON_VARIANTS: Variants = {
   animate: {
     scale: 1.05,
     rotate: [0, -7, 7, 0],
+    // One 300ms ease-out pass with no overshoot (DESIGN.md § Motion).
     transition: {
       rotate: {
-        duration: 0.5,
-        ease: "easeInOut",
+        duration: 0.3,
+        ease: [0.2, 0, 0, 1],
       },
       scale: {
         type: "spring",
-        stiffness: 400,
-        damping: 10,
+        duration: 0.3,
+        bounce: 0,
       },
     },
   },
