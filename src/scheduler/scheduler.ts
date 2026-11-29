@@ -30,12 +30,16 @@ import { seededWorkflowState } from "@/be/seed/workflows-seeder";
 import { getStorage } from "@/be/storage";
 import { SCHEDULER_INTERVAL_MS_BOUNDS } from "@/be/swarm-config-guard";
 import { telemetry } from "@/telemetry";
+import { syncAppForAgent } from "@/tools/app-sync";
 import type { AgentTask, ScheduledTask, Workflow } from "@/types";
 import { getExecutorRegistry as getWorkflowExecutorRegistry } from "@/workflows";
 import { startWorkflowExecution } from "@/workflows/engine";
 import type { ExecutorRegistry } from "@/workflows/executors/registry";
 import { handleScheduleTrigger } from "@/workflows/triggers";
+import { computeContentHash } from "../be/db";
 import { withLoopPath } from "../be/event-loop-lag";
+import { argsSchema as appSyncRunArgsSchema } from "../be/seed-scripts/catalog/app-sync-run";
+import appSyncRunSrc from "../be/seed-scripts/catalog/app-sync-run.ts" with { type: "text" };
 import { ensure } from "../utils/business-use";
 import { scrubObject, scrubSecrets } from "../utils/secret-scrubber";
 
@@ -74,6 +78,12 @@ function resolveExecutorRegistry(): ExecutorRegistry | null {
   }
 }
 
+// shortcut: one hard-coded catalog script. Generalize to a registry if a second
+// catalog script needs an in-process path.
+// Bun text imports type as the module; the runtime value is the source string.
+const asText = (value: unknown): string => value as string;
+const APP_SYNC_RUN_HASH = computeContentHash(asText(appSyncRunSrc));
+
 /**
  * Execute a schedule's `targetType='script'` target directly via the
  * scripts-runtime — no agent/LLM in the loop. Reuses the same `runScriptWithRunCredential()`
@@ -104,6 +114,32 @@ export async function executeScheduleScript(schedule: ScheduledTask): Promise<vo
     args,
     startedAt: new Date().toISOString(),
   };
+
+  // An unedited `app-sync-run` only forwards to the app-sync tool, so call that
+  // in-process: the sandbox subprocess, credential build and HTTP bridge hop
+  // cost ~200 ms per fire on a 1-minute cron. An edited copy keeps the sandbox.
+  if (script.name === "app-sync-run" && script.contentHash === APP_SYNC_RUN_HASH) {
+    try {
+      const parsed = appSyncRunArgsSchema.safeParse(args);
+      if (!parsed.success) throw new Error(`invalid args: ${parsed.error.message}`);
+      const result = await syncAppForAgent(agentId, parsed.data);
+      // Same text the script throws, so schedule error accounting is unchanged.
+      if (!result.ok) throw new Error(`app sync failed: ${result.message}`);
+      await recordScheduleScriptRun({
+        ...record,
+        status: "completed",
+        output: { ok: true, message: result.message, data: result.data },
+      });
+    } catch (err) {
+      await recordScheduleScriptRun({
+        ...record,
+        status: "failed",
+        error: err instanceof Error ? err.message : String(err),
+      });
+      throw err;
+    }
+    return;
+  }
 
   let output: Awaited<ReturnType<typeof runScriptWithRunCredential>>;
   try {

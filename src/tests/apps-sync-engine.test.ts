@@ -40,6 +40,7 @@ import {
   getDbClient,
   getKv,
   initDb,
+  listScriptRuns,
 } from "../be/db";
 import { upsertScriptConnection } from "../be/script-connections";
 import * as credentialBroker from "../be/script-credential-broker";
@@ -54,11 +55,13 @@ import { resolveHttpRequestAuth } from "../http/auth";
 import { handleScripts } from "../http/scripts";
 import { getPathSegments, parseQueryParams } from "../http/utils";
 import { LEGACY_POLICY, type LegacyRule } from "../rbac";
+import { executeScheduleScript } from "../scheduler/scheduler";
 import { validateScriptImports } from "../scripts-runtime/import-allowlist";
 import { runtimeFetchJson } from "../scripts-runtime/stdlib/fetch";
 import { registerAppGetTool } from "../tools/app-get";
 import { registerAppSyncTool } from "../tools/app-sync";
 import { registerScriptDeleteTool } from "../tools/script-delete";
+import type { ScheduledTask } from "../types";
 import { setRequestAuth } from "../utils/request-auth-context";
 import { refreshSecretScrubberCache } from "../utils/secret-scrubber";
 import { SKIP_SANDBOX_SPAWN_TESTS } from "./sandbox-spawn-test-helpers";
@@ -2046,6 +2049,65 @@ spawnDescribe("app-sync MCP tool", () => {
     )) as StructuredResult<{ success: boolean; message: string }>;
     expect(missing.isError).toBe(true);
     expect(missing.structuredContent.message).toContain("not found");
+  });
+});
+
+spawnDescribe("app-sync-run schedule fast path", () => {
+  const seeded = SEED_SCRIPTS.find((entry) => entry.name === "app-sync-run");
+
+  function scheduleFor(appId: string): ScheduledTask {
+    return {
+      id: crypto.randomUUID(),
+      name: `sync-${appId}`,
+      taskTemplate: "",
+      targetType: "script",
+      scriptName: "app-sync-run",
+      scriptArgs: { appId },
+      tags: [],
+      priority: 50,
+      enabled: true,
+      scheduleType: "recurring",
+      consecutiveErrors: 0,
+      createdByAgentId: OWNER_AGENT_ID,
+      createdAt: new Date().toISOString(),
+      lastUpdatedAt: new Date().toISOString(),
+    } as ScheduledTask;
+  }
+
+  test("an unedited app-sync-run syncs in-process and records a completed run", async () => {
+    await saveScript({ name: "app-sync-run", source: seeded?.source ?? "" });
+    const script = await fixtureScript("fast-path", [ghRecord(1), ghRecord(2)]);
+    const appId = await createSyncApp(issueDefinition(script.id));
+
+    // MCP_BASE_URL points at a server with no /api/mcp-bridge route, so a
+    // sandbox run (which calls the bridge) could not have synced these rows.
+    await executeScheduleScript(scheduleFor(appId));
+
+    expect(await rowsOf(appId)).toHaveLength(2);
+    const run = (await listScriptRuns({ limit: 20 })).find((r) => r.scriptName === "app-sync-run");
+    expect(run?.status).toBe("completed");
+  });
+
+  test("a failed sync throws the script's error text and records a failed run", async () => {
+    const scheduleMissing = scheduleFor(crypto.randomUUID());
+    await expect(executeScheduleScript(scheduleMissing)).rejects.toThrow(
+      /^app sync failed: App .* not found\.$/,
+    );
+    const runs = await listScriptRuns({ limit: 20 });
+    expect(runs.find((r) => r.scriptName === "app-sync-run")?.status).toBe("failed");
+  });
+
+  test("an edited app-sync-run keeps the sandbox path", async () => {
+    await saveScript({
+      name: "app-sync-run",
+      source: `${seeded?.source ?? ""}\n// operator edit\n`,
+    });
+    const script = await fixtureScript("fast-path-edited", [ghRecord(1)]);
+    const appId = await createSyncApp(issueDefinition(script.id));
+
+    // The sandbox forwards through the bridge, which this server does not serve.
+    await expect(executeScheduleScript(scheduleFor(appId))).rejects.toThrow();
+    expect(await rowsOf(appId)).toHaveLength(0);
   });
 });
 

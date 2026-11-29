@@ -5,7 +5,13 @@ import { getApp } from "@/apps/store";
 import { runAppSync, type SyncPassResult } from "@/apps/sync";
 import { getAgentById } from "@/be/db";
 import { can } from "@/rbac";
-import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
+import {
+  createToolRegistrar,
+  type SwarmToolResult,
+  swarmToolOutputSchema,
+  toolErr,
+  toolOk,
+} from "@/tools/utils";
 
 function cell(value: unknown): string {
   return String(value ?? "—")
@@ -38,6 +44,63 @@ function renderPasses(passes: SyncPassResult[]): string {
   return [header, separator, ...body.map((row) => `|${row}|`), ...warnings].join("\n");
 }
 
+/**
+ * The `app-sync` tool body, callable without the MCP/bridge hop. The scheduler
+ * runs `app-sync-run` schedules through it in-process.
+ */
+export async function syncAppForAgent(
+  agentId: string,
+  { appId, model, source }: { appId: string; model?: string; source?: string },
+): Promise<SwarmToolResult> {
+  const agent = await getAgentById(agentId);
+  const decision = can({
+    principal: { kind: "agent", agentId: agentId, isLead: agent?.isLead ?? false },
+    verb: "app.use",
+    resource: { kind: "app", appId },
+    source: "mcp",
+  });
+  if (!decision.allow) return toolErr(decision.reason);
+  const app = await getApp(appId);
+  if (!app) return toolErr(`App ${appId} not found.`);
+
+  const result = await runAppSync({
+    appId,
+    ...(model === undefined ? {} : { model }),
+    ...(source === undefined ? {} : { source }),
+    invokedBy: `agent:${agentId}`,
+  });
+
+  if (result.issues && result.issues.length > 0) {
+    // Covers both "no matching pair" and "definition needs repair".
+    return toolErr(`Cannot sync app "${app.name}" (${app.id}).`, {
+      details: result.issues.map((issue) => `${issue.path}: ${issue.message}`).join("\n"),
+      data: { ok: false },
+    });
+  }
+
+  const totals = result.passes.reduce(
+    (sum, pass) => ({
+      created: sum.created + pass.created,
+      updated: sum.updated + pass.updated,
+      refreshed: sum.refreshed + pass.refreshed,
+      markedStale: sum.markedStale + pass.markedStale,
+    }),
+    { created: 0, updated: 0, refreshed: 0, markedStale: 0 },
+  );
+  const summary =
+    `${result.passes.length} pass(es): ${totals.created} created, ${totals.updated} updated, ` +
+    `${totals.refreshed} refreshed, ${totals.markedStale} marked stale.`;
+  const details = renderPasses(result.passes);
+  const data = { ok: result.ok, passes: result.passes };
+  if (!result.ok) {
+    return toolErr(`Sync failed for app "${app.name}" (${app.id}) — ${summary}`, {
+      details,
+      data,
+    });
+  }
+  return toolOk(`Synced app "${app.name}" (${app.id}) — ${summary}`, { details, data });
+}
+
 export const registerAppSyncTool = (server: McpServer) => {
   createToolRegistrar(server)(
     "app-sync",
@@ -60,53 +123,7 @@ export const registerAppSyncTool = (server: McpServer) => {
     },
     async ({ appId, model, source }, requestInfo) => {
       if (!requestInfo.agentId) return toolErr('Agent ID not found. Set the "X-Agent-ID" header.');
-      const agent = await getAgentById(requestInfo.agentId);
-      const decision = can({
-        principal: { kind: "agent", agentId: requestInfo.agentId, isLead: agent?.isLead ?? false },
-        verb: "app.use",
-        resource: { kind: "app", appId },
-        source: "mcp",
-      });
-      if (!decision.allow) return toolErr(decision.reason);
-      const app = await getApp(appId);
-      if (!app) return toolErr(`App ${appId} not found.`);
-
-      const result = await runAppSync({
-        appId,
-        ...(model === undefined ? {} : { model }),
-        ...(source === undefined ? {} : { source }),
-        invokedBy: `agent:${requestInfo.agentId}`,
-      });
-
-      if (result.issues && result.issues.length > 0) {
-        // Covers both "no matching pair" and "definition needs repair".
-        return toolErr(`Cannot sync app "${app.name}" (${app.id}).`, {
-          details: result.issues.map((issue) => `${issue.path}: ${issue.message}`).join("\n"),
-          data: { ok: false },
-        });
-      }
-
-      const totals = result.passes.reduce(
-        (sum, pass) => ({
-          created: sum.created + pass.created,
-          updated: sum.updated + pass.updated,
-          refreshed: sum.refreshed + pass.refreshed,
-          markedStale: sum.markedStale + pass.markedStale,
-        }),
-        { created: 0, updated: 0, refreshed: 0, markedStale: 0 },
-      );
-      const summary =
-        `${result.passes.length} pass(es): ${totals.created} created, ${totals.updated} updated, ` +
-        `${totals.refreshed} refreshed, ${totals.markedStale} marked stale.`;
-      const details = renderPasses(result.passes);
-      const data = { ok: result.ok, passes: result.passes };
-      if (!result.ok) {
-        return toolErr(`Sync failed for app "${app.name}" (${app.id}) — ${summary}`, {
-          details,
-          data,
-        });
-      }
-      return toolOk(`Synced app "${app.name}" (${app.id}) — ${summary}`, { details, data });
+      return syncAppForAgent(requestInfo.agentId, { appId, model, source });
     },
   );
 };
