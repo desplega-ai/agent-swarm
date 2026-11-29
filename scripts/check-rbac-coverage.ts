@@ -43,7 +43,7 @@ const REPO_ROOT = join(import.meta.dir, "..");
  */
 const GATE_HELPER_SPECIFIERS = [
   "tools/write-gate", // denyUnless checks catalog writes.
-  "schedules/write-permission", // canWriteSchedule checks edits and deletes, including deferrals.
+  "catalog-write-permission", // canWriteSchedule checks edits and deletes, including deferrals.
   "realtime/auth", // Room tools enforce namespace access through the shared guard.
   "kv-write-auth", // kv-set / kv-delete / kv-incr shared write guard
   "task-tool-ctx", // assertOwnsTask → task.read.own / task.cancel.own / task.action.own

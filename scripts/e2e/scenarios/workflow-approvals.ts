@@ -784,6 +784,8 @@ export const workflowApprovals: Scenario = {
             { id: "no", type: "script", config: { runtime: "bash", script: "echo declined" } },
           ],
         },
+        {},
+        workerId,
       );
       const approvedRun = await triggerWorkflow(ctx, hitlId, {}, { agentId: workerId });
       const card = await waitForApproval(ctx, approvedRun.runId);
@@ -865,6 +867,8 @@ export const workflowApprovals: Scenario = {
             { id: "slow", type: "script", config: { runtime: "bash", script: "echo slow" } },
           ],
         },
+        {},
+        workerId,
       );
       const timedRun = await triggerWorkflow(ctx, timedFlow, {}, { agentId: workerId });
       const timedCard = await waitForApproval(ctx, timedRun.runId);
@@ -930,6 +934,8 @@ export const workflowApprovals: Scenario = {
             { id: "after", type: "script", config: { runtime: "bash", script: "echo after" } },
           ],
         },
+        {},
+        workerId,
       );
       const linkRun = await triggerWorkflow(ctx, linkFlow, {}, { agentId: workerId });
       const linkCard = await waitForApproval(ctx, linkRun.runId);
@@ -964,6 +970,8 @@ export const workflowApprovals: Scenario = {
             { id: "no", type: "script", config: { runtime: "bash", script: "echo no" } },
           ],
         },
+        {},
+        workerId,
       );
       const eventRun = await triggerWorkflow(ctx, eventFlow, {}, { agentId: workerId });
       const eventCard = await waitForApproval(ctx, eventRun.runId);
@@ -1048,6 +1056,8 @@ export const workflowApprovals: Scenario = {
             },
           ],
         },
+        {},
+        workerId,
       );
       const emptyRun = await triggerWorkflow(ctx, emptyFlow, {}, { agentId: workerId });
       const emptyDetail = await waitForRun(

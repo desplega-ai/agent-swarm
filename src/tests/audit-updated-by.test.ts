@@ -73,7 +73,7 @@ beforeAll(async () => {
     } catch {}
   }
   initDb(TEST_DB_PATH);
-  const agent = await createAgent({ name: "audit-test-agent", isLead: true, status: "idle" });
+  const agent = await createAgent({ name: "audit-test-agent", isLead: false, status: "idle" });
   agentId = agent.id;
 
   // Create a real user in the users table (requestedByUserId is a FK)

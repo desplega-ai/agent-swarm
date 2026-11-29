@@ -27,7 +27,7 @@ export const workflowEngineInstantNodes: Scenario = {
     const workerId = await registerWorker(ctx, "wf-chain");
     const scriptName = `e2e-wf-double-${ctx.nonce}`;
 
-    // The operator creates the workflow. Its trigger identifies the worker that owns the script.
+    // swarm-script resolves an agent-scoped script through the workflow creator.
     const upsert = await ctx.api("POST", "/api/scripts/upsert", {
       agentId: workerId,
       body: {
@@ -253,7 +253,7 @@ export const workflowEngineInstantNodes: Scenario = {
           },
         ],
       };
-      const workflowId = await createWorkflow(ctx, "wf-chain", definition);
+      const workflowId = await createWorkflow(ctx, "wf-chain", definition, {}, workerId);
       const { runId, skipped } = await triggerWorkflow(
         ctx,
         workflowId,

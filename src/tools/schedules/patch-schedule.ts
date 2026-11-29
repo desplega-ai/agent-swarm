@@ -3,6 +3,7 @@ import { CronExpressionParser } from "cron-parser";
 import * as z from "zod";
 import { authorizeAssetKeyWrite } from "@/be/asset-key-auth";
 import { resolveTaskAuditUserId } from "@/be/audit-user";
+import { canWriteSchedule } from "@/be/catalog-write-permission";
 import {
   extensionAgentAssignmentError,
   getAgentById,
@@ -23,7 +24,6 @@ import {
   mergeScheduleTiming,
   validateRecurringTiming,
 } from "@/be/schedules/validate";
-import { canWriteSchedule } from "@/be/schedules/write-permission";
 import { getScript } from "@/be/scripts/db";
 import { catalogWritePrincipal } from "@/http/request-principal";
 import { can } from "@/rbac";
@@ -163,7 +163,7 @@ export const registerPatchScheduleTool = (server: McpServer) => {
       title: "Patch Scheduled Task",
       annotations: { idempotentHint: true },
       description:
-        "Patch an existing scheduled task by shallow-merging provided fields over the current row. A lead agent, operator, or user can manage schedules. Workers can edit and delete their own deferrals.",
+        "Patch an existing scheduled task by shallow-merging provided fields over the current row. Workers can manage schedules by default. With WORKER_CATALOG_WRITES=deny, workers can only edit or delete their own deferrals.",
       inputSchema: patchScheduleInputSchema,
       outputSchema: swarmToolOutputSchema({
         yourAgentId: z.string().optional(),
@@ -219,6 +219,7 @@ export const registerPatchScheduleTool = (server: McpServer) => {
       if (!canWriteSchedule(principal, schedule, "mcp", { taskType, targetType })) {
         return toolErr(
           "Changing schedules requires a lead, operator, user, or the owner of a deferral.",
+          { data: { reason: "catalog_write_denied" } },
         );
       }
 
@@ -241,6 +242,7 @@ export const registerPatchScheduleTool = (server: McpServer) => {
       ) {
         return toolErr(
           `Schedule "${schedule.name}" runs as the agent that created it. Only that agent or a lead can change its targetType, taskTemplate, workflowId, scriptName or scriptArgs.`,
+          { data: { reason: "catalog_write_denied" } },
         );
       }
 

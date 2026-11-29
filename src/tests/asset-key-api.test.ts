@@ -132,7 +132,7 @@ describe("asset namespace REST contract", () => {
           nodes: [{ id: "task", type: "agent-task", config: { template: "workflow work" } }],
         },
       },
-      { operator: true },
+      { agentId },
     );
     expect(workflow.status).toBe(201);
     expect(workflow.body.key).toBe("shared/team/");
@@ -146,7 +146,7 @@ describe("asset namespace REST contract", () => {
         intervalMs: 60_000,
         taskTemplate: "scheduled work",
       },
-      { operator: true },
+      { agentId },
     );
     expect(schedule.status).toBe(201);
     expect(schedule.body.key).toBe("shared/team/");

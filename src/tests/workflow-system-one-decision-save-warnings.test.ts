@@ -8,14 +8,7 @@ import {
   type ServerResponse,
 } from "node:http";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import {
-  closeDb,
-  createAgent,
-  getDbClient,
-  getWorkflow,
-  initDb,
-  upsertSwarmConfig,
-} from "../be/db";
+import { closeDb, getDbClient, getWorkflow, initDb, upsertSwarmConfig } from "../be/db";
 import { getPathSegments, parseQueryParams } from "../http/utils";
 import { handleWorkflows } from "../http/workflows";
 import { registerCreateWorkflowTool } from "../tools/workflows/create-workflow";
@@ -23,11 +16,9 @@ import { registerPatchWorkflowTool } from "../tools/workflows/patch-workflow";
 import { registerPatchWorkflowNodeTool } from "../tools/workflows/patch-workflow-node";
 import { registerUpdateWorkflowTool } from "../tools/workflows/update-workflow";
 import type { Workflow, WorkflowDefinition } from "../types";
-import { setRequestAuth } from "../utils/request-auth-context";
 import { initWorkflows, stopRetryPoller } from "../workflows";
 import { listenOnFreePort } from "./test-net";
 
-const writerId = crypto.randomUUID();
 const TEST_DB_PATH = "./test-workflow-system-one-decision-save-warnings.sqlite";
 const KEY_VALUE = "tsk_example-save-warning-key.0123456789";
 
@@ -61,7 +52,7 @@ function buildTools() {
     expect(tool).toBeDefined();
     const extra = {
       sessionId: "session-test",
-      requestInfo: { headers: { "x-agent-id": writerId } },
+      requestInfo: { headers: { "x-agent-id": "agent-test" } },
     };
     return (await tool?.handler(args, extra)) as ToolResult;
   };
@@ -80,7 +71,6 @@ const headers = { "Content-Type": "application/json", "X-Agent-ID": crypto.rando
 
 function createTestServer(): Server {
   return createHttpServer(async (req: IncomingMessage, res: ServerResponse) => {
-    setRequestAuth(req, { kind: "operator", fingerprint: "workflow-test" });
     res.setHeader("Content-Type", "application/json");
     const handled = await handleWorkflows(
       req,
@@ -150,7 +140,6 @@ describe("saving a workflow whose system-one-decision node has no working key", 
   beforeAll(async () => {
     for (const suffix of ["", "-wal", "-shm"]) await unlink(TEST_DB_PATH + suffix).catch(() => {});
     initDb(TEST_DB_PATH);
-    await createAgent({ id: writerId, name: "Workflow author", isLead: true, status: "idle" });
     await initWorkflows();
     tools = buildTools();
     server = createTestServer();

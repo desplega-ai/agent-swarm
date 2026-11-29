@@ -35,11 +35,9 @@ import { registerPatchWorkflowNodeTool } from "../tools/workflows/patch-workflow
 import { registerTriggerWorkflowTool } from "../tools/workflows/trigger-workflow";
 import { registerUpdateWorkflowTool } from "../tools/workflows/update-workflow";
 import type { Workflow, WorkflowDefinition } from "../types";
-import { setRequestAuth } from "../utils/request-auth-context";
 import { initWorkflows, stopRetryPoller } from "../workflows";
 import { listenOnFreePort } from "./test-net";
 
-const writerId = crypto.randomUUID();
 const TEST_DB_PATH = "./test-workflow-mcp-trigger-schema.sqlite";
 let TEST_PORT = 0;
 
@@ -87,7 +85,7 @@ function buildServerWithTools() {
 
   const callTool =
     (name: string) =>
-    async (args: Record<string, unknown>, agentId = writerId, sourceTaskId?: string) => {
+    async (args: Record<string, unknown>, agentId = "agent-test", sourceTaskId?: string) => {
       const tool = registeredTools[name];
       expect(tool).toBeDefined();
       const extra = {
@@ -115,7 +113,6 @@ function buildServerWithTools() {
 
 function createTestServer(): Server {
   return createHttpServer(async (req: IncomingMessage, res: ServerResponse) => {
-    setRequestAuth(req, { kind: "operator", fingerprint: "workflow-test" });
     res.setHeader("Content-Type", "application/json");
     const pathSegments = getPathSegments(req.url || "");
     const queryParams = parseQueryParams(req.url || "");
@@ -181,7 +178,6 @@ describe("MCP create-workflow / update-workflow / patch-workflow accept triggerS
       // File doesn't exist
     }
     initDb(TEST_DB_PATH);
-    await createAgent({ id: writerId, name: "Workflow author", isLead: true, status: "idle" });
     await initWorkflows();
     tools = buildServerWithTools();
     server = createTestServer();

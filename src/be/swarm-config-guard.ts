@@ -203,6 +203,7 @@ export function internalConfigKeyError(key: string): Error {
 const HUMAN_ONLY_CONFIG_KEYS = new Set([
   UI_SPEC_SCRIPT_ACTIONS_KEY,
   "WORKFLOW_INPUT_ENV_ALLOWLIST",
+  "WORKER_CATALOG_WRITES",
 ]);
 
 export function isHumanOnlyConfigKey(key: string): boolean {
@@ -531,6 +532,7 @@ function validateWorkflowInputEnvAllowlist(value: unknown): string | null {
 const VALIDATED_KEYS: Record<string, ConfigValidator> = {
   SLACK_DEFAULT_TIMEZONE: (value) =>
     isValidTimezone(value) ? null : "SLACK_DEFAULT_TIMEZONE must be a valid IANA timezone",
+  ...enumValidator("WORKER_CATALOG_WRITES", ["allow", "deny"]),
   WORKFLOW_INPUT_ENV_ALLOWLIST: validateWorkflowInputEnvAllowlist,
   [UI_SPEC_SCRIPT_ACTIONS_KEY]: validateScriptActionAllowlist,
   ...booleanValidators(["RUNTIME_POOLS_ENABLED", "DOCKER_HARDENED"]),

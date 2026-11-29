@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { allowsWorkerCatalogWrites } from "../be/catalog-write-permission";
 import { getAgentById } from "../be/db";
 import { can, type PermissionVerb, type RbacPrincipal, type RbacResource } from "../rbac";
 import {
@@ -173,6 +174,7 @@ export async function refuseCatalogWrite(
   verb: "workflow.write.any" | "schedule.write.any",
 ): Promise<boolean> {
   const principal = await catalogWritePrincipal(getRequestAuth(req), agentId);
+  if (allowsWorkerCatalogWrites(principal)) return false;
   const decision = can({ principal, verb, resource: { kind: "none" }, source: "http" });
   if (decision.allow) return false;
   jsonError(res, `Forbidden: ${decision.reason}`, 403);

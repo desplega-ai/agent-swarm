@@ -27,7 +27,6 @@ import { getPathSegments, parseQueryParams } from "../http/utils";
 import { handleWorkflows } from "../http/workflows";
 import { registerUpdateWorkflowTool } from "../tools/workflows/update-workflow";
 import type { AgentCredStatus, WorkflowDefinition } from "../types";
-import { setRequestAuth } from "../utils/request-auth-context";
 import { startWorkflowExecution } from "../workflows/engine";
 import { workflowEventBus } from "../workflows/event-bus";
 import { AgentTaskExecutor } from "../workflows/executors/agent-task";
@@ -37,7 +36,6 @@ import { workflowModelErrors } from "../workflows/model-validation";
 import { interpolate } from "../workflows/template";
 import { listenOnFreePort } from "./test-net";
 
-const writerId = crypto.randomUUID();
 const TEST_DB_PATH = "./test-workflow-profile.sqlite";
 const oldEncryptionKey = process.env.SECRETS_ENCRYPTION_KEY;
 
@@ -74,7 +72,6 @@ beforeAll(async () => {
   process.env.SECRETS_ENCRYPTION_KEY ??= Buffer.alloc(32, 7).toString("base64");
   await removeDbFiles(TEST_DB_PATH);
   initDb(TEST_DB_PATH);
-  await createAgent({ id: writerId, name: "Workflow author", isLead: true, status: "idle" });
   await reloadModelsCatalog();
   registry = new ExecutorRegistry();
   registry.register(new AgentTaskExecutor(deps));
@@ -228,7 +225,6 @@ describe("workflow repo change", () => {
 
   beforeAll(async () => {
     server = createServer(async (req, res) => {
-      setRequestAuth(req, { kind: "operator", fingerprint: "workflow-test" });
       res.setHeader("Content-Type", "application/json");
       const handled = await handleWorkflows(
         req,
@@ -250,11 +246,10 @@ describe("workflow repo change", () => {
       string,
       { handler: (args: unknown, extra: unknown) => Promise<unknown> }
     >;
-
     updateTool = (args) =>
       tools["update-workflow"]!.handler(args, {
         sessionId: "session-test",
-        requestInfo: { headers: { "x-agent-id": writerId } },
+        requestInfo: { headers: { "x-agent-id": "agent-test" } },
       });
 
     await createModelProfile({

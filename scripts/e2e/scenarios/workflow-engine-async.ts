@@ -55,6 +55,7 @@ export const workflowEngineAsyncNodes: Scenario = {
           properties: { value: { type: "string" } },
         },
       },
+      workerId,
     );
 
     const approvalQuestions = [
@@ -216,7 +217,7 @@ export const workflowEngineAsyncNodes: Scenario = {
         { id: "n-hitl-no", type: "script", config: { runtime: "bash", script: "echo hitl-no" } },
       ],
     };
-    const workflowId = await createWorkflow(ctx, "wf-async", definition);
+    const workflowId = await createWorkflow(ctx, "wf-async", definition, {}, workerId);
 
     const items = [{ id: "x1" }, { id: "x2" }, { id: "x3" }];
     const { runId } = await triggerWorkflow(

@@ -133,7 +133,7 @@ describe("worker follow-up vs. deferred wake", () => {
     "event",
     "timer",
     "failed dispatch",
-  ])("the owner deleting an unfired %s deferral notifies the Lead once", async (kind) => {
+  ])("another worker deleting an unfired %s deferral notifies the Lead once", async (kind) => {
     const producer = await activeTask(workerId);
     const instructions = "Report that the scheduled continuation stopped.";
     const { waiter, scheduleId } = await deferOn(
@@ -153,7 +153,7 @@ describe("worker follow-up vs. deferred wake", () => {
     expect(await getChildTasks(waiter.id)).toHaveLength(0);
     const result = await deleteTool.handler(
       { scheduleId },
-      { sessionId: crypto.randomUUID(), requestInfo: { headers: { "x-agent-id": workerId } } },
+      { sessionId: crypto.randomUUID(), requestInfo: { headers: { "x-agent-id": otherWorkerId } } },
     );
     expect(result.structuredContent.success).toBe(true);
     expect(await getScheduledTaskById(scheduleId)).toBeNull();

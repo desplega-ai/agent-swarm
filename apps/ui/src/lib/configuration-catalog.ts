@@ -1766,6 +1766,16 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
     icon: Shield,
     entries: [
       {
+        key: "WORKER_CATALOG_WRITES",
+        label: "Worker workflow and schedule writes",
+        description:
+          "Allow workers to change workflows and schedules. Deny restricts these writes to leads and humans. Workers can still manage their own deferrals.",
+        kind: "enum",
+        options: ["allow", "deny"],
+        defaultValue: "allow",
+        docsUrl: `${DOCS}ui/configuration#worker-catalog-writes`,
+      },
+      {
         key: "RUNTIME_TOKEN_TTL_HOURS",
         label: "Runtime token lifetime",
         description:

@@ -61,7 +61,7 @@ beforeAll(async () => {
   claudeId = (
     await createAgent({
       name: "sp-claude",
-      isLead: true,
+      isLead: false,
       status: "idle",
       harnessProvider: "claude",
     })

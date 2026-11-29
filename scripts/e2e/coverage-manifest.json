@@ -896,7 +896,7 @@
       "scenarios": ["workflow-schedules"]
     },
     "schedule-target-owner": {
-      "description": "A lead or human can edit an ordinary schedule. Workers can edit and delete their own deferrals.",
+      "description": "Worker workflow and schedule writes follow the human-only catalog setting. Existing schedule ownership checks apply in allow mode.",
       "scenarios": ["schedule-target-owner", "worker-write-gates"]
     },
     "route-caller-identity": {

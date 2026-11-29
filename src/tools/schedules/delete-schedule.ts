@@ -1,8 +1,8 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
+import { canWriteSchedule } from "@/be/catalog-write-permission";
 import { deleteScheduledTask, getScheduledTaskById, getScheduledTaskByName } from "@/be/db";
 import { createEvent } from "@/be/events";
-import { canWriteSchedule } from "@/be/schedules/write-permission";
 import { catalogWritePrincipal } from "@/http/request-principal";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
 import { getCurrentRequestAuth } from "@/utils/request-auth-context";
@@ -14,7 +14,7 @@ export const registerDeleteScheduleTool = (server: McpServer) => {
       rbac: { permission: "schedule.write.any" },
       title: "Delete Scheduled Task",
       description:
-        "Delete a scheduled task permanently. A lead agent, operator, or user can manage schedules. Workers can edit and delete their own deferrals.",
+        "Delete a scheduled task permanently. Workers can manage schedules by default. With WORKER_CATALOG_WRITES=deny, workers can only edit or delete their own deferrals.",
       annotations: { destructiveHint: true },
 
       inputSchema: z.object({
@@ -55,6 +55,7 @@ export const registerDeleteScheduleTool = (server: McpServer) => {
       if (!canWriteSchedule(principal, schedule, "mcp")) {
         return toolErr(
           "Changing schedules requires a lead, operator, user, or the owner of a deferral.",
+          { data: { reason: "catalog_write_denied" } },
         );
       }
 

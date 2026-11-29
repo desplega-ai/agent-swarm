@@ -1,8 +1,9 @@
-import { asRecord, asString, expect, expectStatus } from "../http";
+import { asRecord, asString, expect, expectStatus, pollUntil } from "../http";
 import type { Scenario } from "../run";
 import {
   claimTask,
   createAssignedTask,
+  createUser,
   expectToolOk,
   registerLead,
   registerWorker,
@@ -36,7 +37,62 @@ export const workerWriteGates: Scenario = {
     };
     const wf = await make("/api/workflows", workflow);
     const sc = await make("/api/schedules", schedule);
+    const other = await registerWorker(ctx, "other-write-worker");
+    const admin = await createUser(ctx, "catalog-admin");
+    const token = await ctx.api("POST", `/api/users/${admin}/mcp-tokens`, {
+      body: { label: "catalog write settings" },
+    });
+    expectStatus(token, [200], "mint configuration admin token");
+    const apiKey = asString(asRecord(token.json).plaintext, "admin token");
+    const key = "WORKER_CATALOG_WRITES";
+    const setMode = async (value: "allow" | "deny") => {
+      const write = await ctx.api("PUT", "/api/config", {
+        apiKey,
+        body: { scope: "global", key, value },
+      });
+      expectStatus(write, [200], `set ${key} to ${value}`);
+      const ready = await pollUntil(
+        async () => {
+          const probe = await ctx.api("PUT", `/api/workflows/${wf}`, {
+            agentId: worker,
+            body: { description: "worker mode probe" },
+          });
+          return probe.status === (value === "allow" ? 200 : 403);
+        },
+        10000,
+        100,
+      );
+      expect(ready, `the debounced reload applied ${value}`);
+      return asString(asRecord(write.json).id, "setting id");
+    };
     try {
+      const settingId = await setMode("deny");
+      for (const agentId of [worker, lead]) {
+        const change = { scope: "global", key, value: "allow" };
+        expectStatus(
+          await ctx.api("PUT", "/api/config", { agentId, body: change }),
+          [403],
+          "agent sets mode",
+        );
+        expectStatus(
+          await ctx.api("DELETE", `/api/config/${settingId}`, { agentId }),
+          [403],
+          "agent deletes mode",
+        );
+        const config = await ctx.connectMcp(agentId);
+        try {
+          expect(
+            (await config.callTool("set-config", change)).isError === true,
+            "agent cannot set mode through MCP",
+          );
+          expect(
+            (await config.callTool("delete-config", { id: settingId })).isError === true,
+            "agent cannot delete mode through MCP",
+          );
+        } finally {
+          await config.close();
+        }
+      }
       for (const apiKey of [await mint(worker), undefined]) {
         const conn = await ctx.connectMcp(worker, { apiKey });
         try {
@@ -88,7 +144,8 @@ export const workerWriteGates: Scenario = {
             );
             const result = await conn.callTool(tool, args);
             expect(
-              result.isError === true && JSON.stringify(result.content).includes("requires"),
+              result.isError === true &&
+                asRecord(result.structuredContent).nudge?.toString().includes("exact tool call"),
               `worker denial for ${tool}: ${JSON.stringify(result.content)}`,
             );
           }
@@ -104,7 +161,17 @@ export const workerWriteGates: Scenario = {
           const args = { ...body, name: crypto.randomUUID() };
           const res = await ctx.api("POST", path, { agentId, body: args });
           expectStatus(res, [201], `HTTP ${tool}`);
-          await ctx.api("DELETE", `${path}/${asString(asRecord(res.json).id, "id")}`);
+          const httpId = asString(asRecord(res.json).id, "HTTP id");
+          expectStatus(
+            await ctx.api("PUT", `${path}/${httpId}`, { agentId, body: { description: "edited" } }),
+            [200],
+            "authorized HTTP update",
+          );
+          expectStatus(
+            await ctx.api("DELETE", `${path}/${httpId}`, { agentId }),
+            [field === "workflow" ? 204 : 200],
+            "authorized HTTP delete",
+          );
           // The SDK bridge invokes the MCP tool for system runs without a registered agent.
           const bridge = await ctx.api("POST", "/api/mcp-bridge", {
             agentId,
@@ -113,7 +180,22 @@ export const workerWriteGates: Scenario = {
           expectStatus(bridge, [200], tool);
           const data = asRecord(bridge.json);
           expect(data.success === true, `${tool}: ${bridge.text}`);
-          await ctx.api("DELETE", `${path}/${asString(asRecord(data[field]).id, "MCP id")}`);
+          const id = asString(asRecord(data[field]).id, "MCP id");
+          const target = field === "workflow" ? { id } : { scheduleId: id };
+          for (const action of ["update", "delete"]) {
+            const result = await ctx.api("POST", "/api/mcp-bridge", {
+              agentId,
+              body: {
+                tool: `${action}-${field}`,
+                args: action === "update" ? { ...target, description: "edited" } : target,
+              },
+            });
+            expectStatus(result, [200], `authorized MCP ${action}`);
+            expect(
+              asRecord(result.json).success === true,
+              `authorized ${action}-${field} succeeded: ${result.text}`,
+            );
+          }
         }
       }
       const taskId = await createAssignedTask(ctx, worker, "Check the next run");
@@ -145,12 +227,42 @@ export const workerWriteGates: Scenario = {
         );
         const conversion = await conn.callTool("update-schedule", { scheduleId, taskType: "work" });
         expect(conversion.isError === true, "owner cannot convert a deferral to an ordinary task");
+        const stranger = await ctx.connectMcp(other);
+        try {
+          for (const method of ["PATCH", "DELETE"]) {
+            const body = method === "PATCH" ? { description: "foreign edit" } : undefined;
+            expectStatus(
+              await ctx.api(method, `/api/schedules/${scheduleId}`, { agentId: other, body }),
+              [403],
+              "another worker cannot manage the deferral",
+            );
+            const result = await stranger.callTool(
+              method === "PATCH" ? "patch-schedule" : "delete-schedule",
+              { scheduleId, ...body },
+            );
+            expect(result.isError === true, "MCP refuses another worker's deferral write");
+          }
+        } finally {
+          await stranger.close();
+        }
         await expectToolOk(conn, "patch-schedule", { scheduleId, description: "updated" });
         await expectToolOk(conn, "delete-schedule", { scheduleId });
       } finally {
         await conn.close();
       }
     } finally {
+      await setMode("allow");
+      const allowed = await ctx.connectMcp(worker);
+      try {
+        await expectToolOk(allowed, "update-workflow", { id: wf, description: "worker edit" });
+        await expectToolOk(allowed, "update-schedule", {
+          scheduleId: sc,
+          description: "worker edit",
+        });
+      } finally {
+        await allowed.close();
+      }
+      await retireAgent(ctx, other);
       await ctx.api("DELETE", `/api/workflows/${wf}`);
       await ctx.api("DELETE", `/api/schedules/${sc}`);
       await retireAgent(ctx, lead);

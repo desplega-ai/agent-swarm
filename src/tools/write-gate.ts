@@ -1,14 +1,22 @@
+import { allowsWorkerCatalogWrites } from "@/be/catalog-write-permission";
 import { catalogWritePrincipal } from "@/http/request-principal";
-import { can, type PermissionVerb } from "@/rbac";
+import { can } from "@/rbac";
 import { getCurrentRequestAuth } from "@/utils/request-auth-context";
 import { type RequestInfo, toolErr } from "./utils";
 
-export async function denyUnless(requestInfo: RequestInfo, verb: PermissionVerb, message: string) {
+export async function denyUnless(
+  requestInfo: RequestInfo,
+  verb: "workflow.write.any" | "schedule.write.any",
+  message: string,
+) {
   const principal = await catalogWritePrincipal(
     getCurrentRequestAuth(),
     requestInfo.agentId,
     "anonymous-agent",
   );
+  if (allowsWorkerCatalogWrites(principal)) return null;
   if (can({ principal, verb, resource: { kind: "none" }, source: "mcp" }).allow) return null;
-  return toolErr(message, { data: { yourAgentId: requestInfo.agentId } });
+  return toolErr(message, {
+    data: { yourAgentId: requestInfo.agentId, reason: "catalog_write_denied" },
+  });
 }

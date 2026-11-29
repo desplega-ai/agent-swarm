@@ -49,6 +49,8 @@ export const workflowEngineCancel: Scenario = {
             bash("after", "echo revived"),
           ],
         },
+        {},
+        workerId,
       );
       const waitRun = await triggerWorkflow(ctx, waitId, {}, { agentId: workerId });
       await waitForStep(ctx, waitRun.runId, "w", "waiting");
@@ -111,6 +113,8 @@ export const workflowEngineCancel: Scenario = {
             bash("after", "echo never"),
           ],
         },
+        {},
+        workerId,
       );
       const taskRun = await triggerWorkflow(ctx, taskId, {}, { agentId: workerId });
       const taskStep = await waitForStep(ctx, taskRun.runId, "t", "waiting");
@@ -162,6 +166,8 @@ export const workflowEngineCancel: Scenario = {
             bash("after", "echo never"),
           ],
         },
+        {},
+        workerId,
       );
       const hitlRun = await triggerWorkflow(ctx, hitlId, {}, { agentId: workerId });
       const card = await waitForApproval(ctx, hitlRun.runId);
@@ -216,6 +222,8 @@ export const workflowEngineCancel: Scenario = {
             },
           ],
         },
+        {},
+        workerId,
       );
       const fanRun = await triggerWorkflow(
         ctx,
@@ -255,6 +263,8 @@ export const workflowEngineCancel: Scenario = {
         ctx,
         "cancel-child",
         { nodes: [{ id: "cw", type: "wait", config: { mode: "time", durationMs: 600000 } }] },
+        {},
+        workerId,
       );
       const parentId = await createWorkflow(
         ctx,
@@ -270,6 +280,8 @@ export const workflowEngineCancel: Scenario = {
             bash("after", "echo never"),
           ],
         },
+        {},
+        workerId,
       );
       const parentRun = await triggerWorkflow(ctx, parentId, {}, { agentId: workerId });
       await waitForStep(ctx, parentRun.runId, "sub", "waiting");
@@ -336,6 +348,8 @@ export const workflowEngineCancel: Scenario = {
         {
           nodes: [{ id: "park", type: "wait", config: { mode: "time", durationMs: 3_600_000 } }],
         },
+        {},
+        workerId,
       );
       const parkRun = await triggerWorkflow(ctx, parkId, {}, { agentId: workerId });
       await waitForStep(ctx, parkRun.runId, "park", "waiting");

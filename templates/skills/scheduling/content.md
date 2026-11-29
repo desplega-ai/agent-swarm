@@ -6,6 +6,8 @@ Use a schedule when work repeats on a clock, or when it must run once at a later
 
 `list-schedules`, `create-schedule`, `update-schedule`, `patch-schedule`, `delete-schedule`, `run-schedule-now`. They are deferred. Load them with your harness tool search before the first call.
 
+If the tool requires a lead, send the lead the exact tool call and arguments for the change.
+
 ## Pick the target type
 
 | The tick should | `targetType` | Required fields |
