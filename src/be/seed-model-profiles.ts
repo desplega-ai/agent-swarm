@@ -17,6 +17,8 @@
  * global `MODEL_TIER_<HARNESS>_<TIER>` row is the target when set, so it also
  * pins a tier on an existing deployment.
  */
+
+import type { ModelProfileRow } from "@desplega/storage";
 import {
   DEFAULT_MODEL_TIER_MAP,
   MODEL_TIERS,
@@ -30,9 +32,8 @@ import {
 } from "../types";
 import {
   createModelProfile,
-  getModelProfileByName,
-  hasUnreadableCredentialAllowlist,
   isModelNameTakenError,
+  storedModelProfileRow,
 } from "./db/model-profiles";
 import { tierConfigKey } from "./model-tier-keys";
 import { getStorage } from "./storage";
@@ -115,22 +116,27 @@ export function tierSeedDefaults(
  * model differs and that model is one the tier once shipped (the next boot
  * moves it), `edited` for anything else. The boot refresh moves exactly the
  * `refresh-pending` rows, so the dashboard badge and the refresh agree.
+ *
+ * Reads the stored columns, not the parsed profile: parsing turns a malformed
+ * effort or fallback list into none, and such a row is not an untouched seed.
  */
 export function profileSeedState(
-  profile: ModelProfile,
+  row: Pick<
+    ModelProfileRow,
+    "model" | "effort" | "fallbacks" | "credentialAllowlist" | "allowCustomModel" | "description"
+  >,
   defaults: ModelProfileSeedDefaults,
   retired: readonly string[],
 ): ModelProfileSeedState {
   const restIsSeed =
-    profile.effort === null &&
-    profile.fallbacks.length === 0 &&
-    profile.credentials === null &&
-    !hasUnreadableCredentialAllowlist(profile) &&
-    profile.allowCustomModel &&
-    profile.description === defaults.description;
+    row.effort === null &&
+    (row.fallbacks ?? "[]") === "[]" &&
+    row.credentialAllowlist === null &&
+    row.allowCustomModel === 1 &&
+    row.description === defaults.description;
   if (!restIsSeed) return "edited";
-  if (profile.model === defaults.model) return "default";
-  return retired.includes(profile.model) ? "refresh-pending" : "edited";
+  if (row.model === defaults.model) return "default";
+  return retired.includes(row.model) ? "refresh-pending" : "edited";
 }
 
 /** `profiles` with `seed` set: tier seeds get their state and defaults. */
@@ -142,9 +148,11 @@ export async function withProfileSeeds(profiles: ModelProfile[]): Promise<ModelP
       return { ...profile, seed: profileSeedSource(profile) };
     }
     const defaults = tierSeedDefaults(profile.harness, tier.data, tierModels);
-    const state = defaults
-      ? profileSeedState(profile, defaults, RETIRED_TIER_SEEDS[profile.harness]?.[tier.data] ?? [])
-      : "edited";
+    const row = storedModelProfileRow(profile);
+    const state =
+      defaults && row
+        ? profileSeedState(row, defaults, RETIRED_TIER_SEEDS[profile.harness]?.[tier.data] ?? [])
+        : "edited";
     return { ...profile, seed: { source: "tier", tier: tier.data, state, defaults } };
   });
 }
@@ -194,9 +202,10 @@ export async function reconcileSeededModelProfiles(): Promise<number> {
       const defaults = tierSeedDefaults(harness, tier, tierModels);
       if (!defaults) continue;
       const target = defaults.model;
-      const row = await getModelProfileByName(`${harness}-${tier}`);
+      const row = await getStorage().repos.models.findProfileByName(`${harness}-${tier}`);
       if (
-        row?.harness !== harness ||
+        row === null ||
+        row.harness !== harness ||
         row.seededFrom !== `tier:${tier}` ||
         profileSeedState(row, defaults, retired) !== "refresh-pending"
       ) {
