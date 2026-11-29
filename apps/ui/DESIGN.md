@@ -277,16 +277,17 @@ Utilitarian and crisp: small radii (6–10px), 36px control heights, restrained 
   - Never `ease-in` on UI. Never linear except shimmer-class liveness loops.
   - Tailwind's `--default-transition-timing-function` points at `--ease-snappy`, so a bare `transition-*` utility already eases out.
 - **Animate `transform` and `opacity` only.** No layout properties, no box-shadow tweens. Popovers and menus scale from their trigger via `origin-(--radix-*-transform-origin)` (already wired in the primitives).
+  Data bars and meters never animate `width`; their colour may transition.
 - **Frequency rule:** the more often an interaction happens, the less motion it gets. Keyboard-initiated actions, table polls, list updates, and route changes get NO animation.
   The command palette (Cmd+K) and Comb search (`/`) open and close through `<DialogContent instant>`, in one frame: the panel and its backdrop drop their motion classes.
 - **Motivated or absent:** every animation names its job:
-  state ("shimmer = an agent is working"), feedback (`active:scale-[0.98]` on buttons), hierarchy, or spatial continuity.
+  state ("shimmer = an agent is working"), feedback (`active:scale-[0.97]` on buttons), hierarchy, or spatial continuity.
   "It looks cool" fails review.
 - **Interruptible:** rapidly-triggered motion must retarget from its current state (CSS transitions, springs), never restarting keyframes on hot paths.
 - **Reduced motion is gentler, not zero:** `MotionConfig reducedMotion="user"` wraps the app (drops movement, keeps fades); handwritten CSS animations gate via `prefers-reduced-motion` blocks like the shimmer does.
   Radix overlays share one un-layered block in `globals.css` that zeroes the `tw-animate-css` scale and translate variables, so they fade without zooming or sliding. Sheets add `motion-reduce:fade-*`, so a panel that no longer slides still fades in and out. Programmatic scrolls take `behavior: scrollBehavior()` (`lib/scroll-behavior.ts`), never a literal `"smooth"`: CSS cannot override a scripted scroll. Infinite pings and hover scales carry `motion-reduce:` opt-outs.
 - **The linger rule (hover timing is asymmetric):** hover states ENTER instantly and RELEASE softly: a ~50ms delay, then a ~200ms snappy fade (the Linear hover). Implemented as the `.hover-linger` utility in `globals.css`: a pure timing modifier that composes with the element's existing `transition-property`. Applies to pointer-hover surfaces (sidebar items, nav rows, flyout entries). Never on keyboard-driven highlights (menus, command palette), never on anything transitioning `transform`, and never on anything transitioning layout properties (width/height/padding): the linger's rest delay makes contents trail their animating container (this was the sidebar collapse lag). Controls that need both get a per-property split: see `[data-slot="button"]` and `[data-sidebar="menu-button"]` in `globals.css`.
-- **Press feedback (buttons):** `active:scale-[0.98]` (0.97 on sm/icon sizes, where 2% of a 24–36px control is sub-pixel)
+- **Press feedback (buttons):** `active:scale-[0.97]`, one value for every size,
   with a per-property transition split: transform presses FAST (100ms) and eases back slightly slower (200ms) on release, while the button's colors ride the linger timing (instant in, 50ms + 200ms out).
   Implemented as the un-layered `[data-slot="button"]` block in `globals.css`: this split is what makes linger safe on a control that also transitions `transform`.
   `motion-reduce` pins the scale to 1.
@@ -295,6 +296,7 @@ Utilitarian and crisp: small radii (6–10px), 36px control heights, restrained 
   Dialog / AlertDialog 200ms in, 150ms out;
   ContextMenu opens instantly and fades out in 100ms;
   Popover / DropdownMenu / Select / Tooltip 150ms in, 100ms out.
+  Tooltips fade only (no zoom or slide): they open with no delay on every hover.
   Sheets and drawers
   stay on the swift 400/250 large-surface exception.
 - **Collapse pattern:** user-initiated toggles animate height/width + fade via the shared `AnimatedReveal` (`components/shared/animated-reveal.tsx`, also used by `CollapsibleSection` and the settings rail): 200ms open, 150ms close, snappy; under reduced motion the movement drops and only the fade remains.

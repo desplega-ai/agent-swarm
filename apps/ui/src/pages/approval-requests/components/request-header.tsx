@@ -1,6 +1,6 @@
 import { ArrowLeft, CircleCheck, CircleSlash, CircleX, Clock, Keyboard, Users } from "lucide-react";
 import { motion } from "motion/react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import type { ApprovalRequest } from "@/api/types";
 import { WRAP } from "@/components/shared/questions/answer-view";
@@ -52,6 +52,12 @@ export function RequestHeader({
   const lookupUser = useUserLookup();
   // A long title clamps to three lines on a phone, so the questions start higher; a tap opens it.
   const [titleOpen, setTitleOpen] = useState(false);
+  // The banner animates only when this request resolves while it is open,
+  // never on a visit to a request that was already resolved.
+  const firstSeen = useRef({ id: request.id, pending: request.status === "pending" });
+  if (firstSeen.current.id !== request.id) {
+    firstSeen.current = { id: request.id, pending: request.status === "pending" };
+  }
   const sourceTo = request.workflowRunId
     ? `/workflow-runs/${request.workflowRunId}`
     : request.sourceTaskId
@@ -136,6 +142,7 @@ export function RequestHeader({
       ) : (
         <ResolutionBanner
           request={request}
+          animate={firstSeen.current.pending}
           resolvedBy={
             request.resolvedBy ? (
               <ResponderChip
@@ -218,8 +225,11 @@ const RESOLUTION = {
 export function ResolutionBanner({
   request,
   resolvedBy,
+  animate = true,
 }: {
   request: ApprovalRequest;
+  /** Play the entrance. False when the request was already resolved at mount. */
+  animate?: boolean;
   /** Who answered, as a `ResponderChip`; null when the request records nobody. */
   resolvedBy: ReactNode;
 }) {
@@ -237,14 +247,14 @@ export function ResolutionBanner({
   }
   return (
     <motion.div
-      initial={{ opacity: 0, scale: 0.98 }}
+      initial={animate ? { opacity: 0, scale: 0.98 } : false}
       animate={{ opacity: 1, scale: 1 }}
       transition={{ duration: 0.24, ease: [0.2, 0, 0, 1] }}
       className={cn("mt-1 flex items-start gap-3 rounded-xl border px-4 py-3", config.tone)}
       role="status"
     >
       <motion.span
-        initial={{ scale: 0.4, rotate: -30 }}
+        initial={animate ? { scale: 0.4, rotate: -30 } : false}
         animate={{ scale: 1, rotate: 0 }}
         transition={{ type: "spring", stiffness: 520, damping: 26, delay: 0.05 }}
         className="mt-0.5 flex shrink-0"

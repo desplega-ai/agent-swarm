@@ -89,7 +89,7 @@ function showVersionUpdateToast(
             <button
               type="button"
               data-slot="button"
-              className="mt-2 inline-flex h-8 cursor-pointer items-center gap-1.5 self-start rounded-md bg-primary px-2.5 text-sm font-medium text-primary-foreground outline-none hover:bg-primary/90 focus-visible:ring-2 focus-visible:ring-ring/60 active:scale-[0.96]"
+              className="mt-2 inline-flex h-8 cursor-pointer items-center gap-1.5 self-start rounded-md bg-primary px-2.5 text-sm font-medium text-primary-foreground outline-none hover:bg-primary/90 focus-visible:ring-2 focus-visible:ring-ring/60 active:scale-[0.97]"
               onClick={() => {
                 active = false;
                 handlers.load();
