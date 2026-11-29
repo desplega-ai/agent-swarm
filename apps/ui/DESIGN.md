@@ -291,6 +291,7 @@ Utilitarian and crisp: small radii (6–10px), 36px control heights, restrained 
   with a per-property transition split: transform presses FAST (100ms) and eases back slightly slower (200ms) on release, while the button's colors ride the linger timing (instant in, 50ms + 200ms out).
   Implemented as the un-layered `[data-slot="button"]` block in `globals.css`: this split is what makes linger safe on a control that also transitions `transform`.
   `motion-reduce` pins the scale to 1.
+  `StatusButton` swaps its label on a 300ms spring with no bounce; the success check gets a small 0.15 bounce in the same 300ms.
   Sidebar nav rows deliberately do NOT press-scale: they navigate on click, and a full-width row wobbling on a high-frequency surface fails the frequency rule.
 - **Overlay timing:** overlays keep the shadcn CSS `animate-in/out` mechanism (no motion-library rebase), retimed onto `ease-snappy`:
   Dialog / AlertDialog 200ms in, 150ms out;

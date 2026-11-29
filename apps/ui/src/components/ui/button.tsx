@@ -132,16 +132,16 @@ const reducedMotionVariants: Variants = {
 // cubic-bezier would restart from zero.
 const swapTransition: Transition = { type: "spring", duration: 0.3, bounce: 0 };
 
-// Bounce only on the entrance, and only on movement: opacity and blur would
-// overshoot.
+// A small bounce on the entrance only, and only on movement: opacity and blur
+// would overshoot. 300ms keeps it inside the motion budget (DESIGN.md § Motion).
 const successVariants: Variants = {
   ...swapVariants,
   animate: {
     ...swapVariants.animate,
     transition: {
       type: "spring",
-      duration: 0.45,
-      bounce: 0.35,
+      duration: 0.3,
+      bounce: 0.15,
       opacity: swapTransition,
       filter: swapTransition,
     },

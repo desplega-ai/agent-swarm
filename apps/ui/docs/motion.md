@@ -22,6 +22,7 @@ global sidebar rail width/left
 `Button` transitions live in the un-layered `[data-slot="button"]` block in `globals.css`, NOT in Tailwind classes: colors follow linger timing while transform presses at 100ms and releases at 200ms.
 Don't re-add `transition-*` utilities to `button.tsx`; press scale is 0.97, one value for every size (the base class of `buttonVariants`); a hand-rolled `<button>` that copies the Button look takes `data-slot="button"` plus `active:scale-[0.97] motion-reduce:active:scale-100`.
 Sidebar nav rows don't press-scale (frequency rule).
+`StatusButton` swaps on a 300ms spring (bounce 0, success check bounce 0.15).
 
 Animated icons are vendored into `src/components/icons/`, sources in preference order: lucide-animated (`bunx shadcn@latest add "https://lucide-animated.com/r/<icon>.json"`, then move the file out of the literal `@/` directory the CLI creates), animateicons (`https://animateicons.in/r/lu-<icon>.json`) for gaps, hand-written on the same pattern (exact lucide path data) when neither ships one. Interactive-control and nav-row affordance only, never decorative, never in data rows (tables, logs, per-record lists). When the icon sits in a larger click target, drive it from the container via the `startAnimation`/`stopAnimation` handle ref (see `NavIconLink`). Icon variants must be transform-based: never animate `pathLength`/`opacity` from 0 (draw-ins blank the glyph on quick pass-overs; retune registry icons that ship one, see DESIGN.md § Motion "Animated icons").
 
