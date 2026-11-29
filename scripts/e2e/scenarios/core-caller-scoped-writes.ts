@@ -139,6 +139,21 @@ async function activeSessionWrites(ctx: ScenarioContext): Promise<void> {
     expectStatus(response, [201], `open the active session of ${taskId}`);
     return String(asRecord(asRecord(response.json).session).id);
   };
+  const offer = async (agentId: string) => {
+    const response = await ctx.api("POST", "/api/tasks", {
+      body: {
+        task: `active offer ${ctx.nonce}`,
+        offeredTo: agentId,
+        routingReason: "human_pinned",
+        source: "api",
+      },
+    });
+    expectStatus(response, [201], `offer a task to ${agentId}`);
+    return String(asRecord(response.json).id);
+  };
+  const offeredToA = await offer(workerA);
+  const offeredToB = await offer(workerB);
+  const poolId = crypto.randomUUID();
   try {
     const rowB = await open(workerB, taskB);
     const beatB = beatOf(taskB);
@@ -152,6 +167,7 @@ async function activeSessionWrites(ctx: ScenarioContext): Promise<void> {
       ["PUT", `/api/active-sessions/provider-session/${taskB}`, { providerSessionId: "x" }],
       ["POST", "/api/active-sessions", { agentId: workerB, triggerType: "task_assigned" }],
       ["POST", "/api/active-sessions", { agentId: workerA, taskId: taskB, triggerType: "x" }],
+      ["POST", "/api/active-sessions", { agentId: workerA, taskId: offeredToB, triggerType: "x" }],
     ];
     for (const [method, path, body] of refused) {
       const response = await ctx.api(method, path, { apiKey: tokenA, body });
@@ -165,6 +181,9 @@ async function activeSessionWrites(ctx: ScenarioContext): Promise<void> {
 
     // Allowed: the agent token on its own session.
     await open(workerA, taskA, tokenA);
+    // A task offered to the token's agent has no assignee yet; a pool trigger's synthetic id names no task.
+    await open(workerA, offeredToA, tokenA);
+    await open(workerA, poolId, tokenA);
     for (const [method, path, body] of [
       ["PUT", `/api/active-sessions/heartbeat/${taskA}`, undefined],
       ["PUT", `/api/active-sessions/provider-session/${taskA}`, { providerSessionId: "own" }],
@@ -194,7 +213,8 @@ async function activeSessionWrites(ctx: ScenarioContext): Promise<void> {
     expect(asRecord(response.json).deleted === true, "Shared-key delete removed nothing");
   } finally {
     await ctx.api("DELETE", `/api/agents/${workerA}/token`);
-    for (const taskId of [taskA, taskB]) {
+    await ctx.api("DELETE", `/api/active-sessions/by-task/${poolId}`);
+    for (const taskId of [taskA, taskB, offeredToA, offeredToB]) {
       await ctx.api("DELETE", `/api/active-sessions/by-task/${taskId}`);
       await cancelQuietly(ctx, taskId);
     }
