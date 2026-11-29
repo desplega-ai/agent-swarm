@@ -153,6 +153,22 @@ export function modelsContract(engine: ContractEngine): void {
       expect(await repo.updateProfile("missing", { model: "x" }, { actor: null, now: T1 })).toBe(
         null,
       );
+      // A guarded update applies only while the row is the version the caller read.
+      expect(
+        await repo.updateProfile(
+          "p",
+          { model: "stale" },
+          { actor: null, now: T0, ifLastUpdatedAt: T0 },
+        ),
+      ).toBeNull();
+      expect((await repo.findProfileByName("p"))?.model).toBe("sonnet");
+      expect(
+        await repo.updateProfile(
+          "p",
+          { model: "opus" },
+          { actor: null, now: T0, ifLastUpdatedAt: T1 },
+        ),
+      ).toMatchObject({ model: "opus", lastUpdatedAt: T0 });
     });
 
     test("profiles: references by fallback, group and holding task", async () => {

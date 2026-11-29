@@ -238,6 +238,7 @@
         "divergence-like-case",
         "divergence-seeded-schedule-sql",
         "upgrade-seeded-schedule-operator-fields",
+        "upgrade-seeded-model-profiles",
         "divergence-text-order",
         "divergence-concurrent-schedule-claim",
         "stress-poll-claim",
