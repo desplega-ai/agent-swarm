@@ -59,16 +59,18 @@ export const registerDeleteScheduleTool = (server: McpServer) => {
         return toolErr("Agent not found.");
       }
 
-      const principal = await writePrincipal(
-        getCurrentRequestAuth(),
-        requestInfo.agentId,
-        "anonymous-agent",
-      );
-      if (!canWriteSchedule(principal, schedule, "mcp")) {
-        return toolErr(
-          "Changing schedules requires a lead, operator, user, or the owner of a deferral.",
-          restricted ? { data: { reason: "worker_write_restricted" } } : undefined,
+      if (restricted) {
+        const principal = await writePrincipal(
+          getCurrentRequestAuth(),
+          requestInfo.agentId,
+          "anonymous-agent",
         );
+        if (!canWriteSchedule(principal, schedule, "mcp")) {
+          return toolErr(
+            "Changing schedules requires a lead, operator, user, or the owner of a deferral.",
+            { data: { reason: "worker_write_restricted" } },
+          );
+        }
       }
 
       try {

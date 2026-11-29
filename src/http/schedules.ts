@@ -1,11 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { CronExpressionParser } from "cron-parser";
 import { z } from "zod";
-import {
-  allowsUnrestrictedWrite,
-  canWriteSchedule,
-  workerWritesRestricted,
-} from "@/be/worker-write-restriction";
+import { canWriteSchedule, workerWritesRestricted } from "@/be/worker-write-restriction";
 import { AssetKeyAuthorizationError } from "../be/asset-key-auth";
 import { resolveHttpAuditUserId, resolveHttpRequesterUserId } from "../be/audit-user";
 import { parseScheduleInstant } from "../be/date-utils";
@@ -653,23 +649,42 @@ export async function handleSchedules(
       jsonError(res, "Schedule not found", 404);
       return true;
     }
-    const restricted = workerWritesRestricted();
-    const principal = restricted
-      ? await writePrincipal(getRequestAuth(req), myAgentId)
-      : await agentFirstPrincipal(req, myAgentId);
-    if (!canWriteSchedule(principal, existing, "http", parsed.body)) {
-      jsonError(
-        res,
-        !restricted && principal.kind === "agent" && existing.taskType === "deferred"
-          ? `Schedule "${existing.name}" defers another agent's task. Only that agent or a lead can change it.`
-          : "Forbidden: changing schedules requires a lead, operator, user, or the owner of a deferral.",
-        403,
-      );
-      return true;
+    if (workerWritesRestricted()) {
+      const writer = await writePrincipal(getRequestAuth(req), myAgentId);
+      if (!canWriteSchedule(writer, existing, "http", parsed.body)) {
+        jsonError(
+          res,
+          "Forbidden: changing schedules requires a lead, operator, user, or the owner of a deferral.",
+          403,
+        );
+        return true;
+      }
+    } else if (existing.taskType === "deferred") {
+      // A deferral continues its owner's task, in that task's chat thread when
+      // it has one (src/scheduler/schedule-task.ts). An agent may change it only
+      // as its owner or a lead, as in the patch-schedule and update-schedule tools.
+      const principal = await agentFirstPrincipal(req, myAgentId);
+      if (
+        principal.kind === "agent" &&
+        !can({
+          principal,
+          verb: "schedule.deferral.update.any",
+          resource: { kind: "owned", ownerAgentId: existing.createdByAgentId },
+          source: "http",
+        }).allow
+      ) {
+        jsonError(
+          res,
+          `Schedule "${existing.name}" defers another agent's task. Only that agent or a lead can change it.`,
+          403,
+        );
+        return true;
+      }
     }
     // A schedule fires as its creator. An agent may change what it runs only
     // as its creator or a lead, as in the patch-schedule and update-schedule tools.
     if (changesScheduleTarget(existing, parsed.body)) {
+      const principal = await agentFirstPrincipal(req, myAgentId);
       if (
         principal.kind === "agent" &&
         !can({
@@ -893,8 +908,8 @@ export async function handleSchedules(
   if (deleteSchedule.match(req.method, pathSegments)) {
     const parsed = await deleteSchedule.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
-    const principal = await writePrincipal(getRequestAuth(req), myAgentId);
-    if (!allowsUnrestrictedWrite(principal)) {
+    if (workerWritesRestricted()) {
+      const principal = await writePrincipal(getRequestAuth(req), myAgentId);
       const existing = await getScheduledTaskById(parsed.params.id);
       if (!existing) {
         jsonError(res, "Schedule not found", 404);

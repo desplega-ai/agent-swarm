@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { getAgentById } from "../be/db";
-import { allowsUnrestrictedWrite } from "../be/worker-write-restriction";
+import { workerWritesRestricted } from "../be/worker-write-restriction";
 import { can, type PermissionVerb, type RbacPrincipal, type RbacResource } from "../rbac";
 import {
   authUser,
@@ -173,8 +173,8 @@ export async function refuseRestrictedWrite(
   agentId: string | undefined,
   verb: "workflow.write.any" | "schedule.write.any",
 ): Promise<boolean> {
+  if (!workerWritesRestricted()) return false;
   const principal = await writePrincipal(getRequestAuth(req), agentId);
-  if (allowsUnrestrictedWrite(principal)) return false;
   const decision = can({ principal, verb, resource: { kind: "none" }, source: "http" });
   if (decision.allow) return false;
   jsonError(res, `Forbidden: ${decision.reason}`, 403);

@@ -7,15 +7,6 @@ export function workerWritesRestricted(): boolean {
   return isEnvFlagEnabled("RESTRICT_WORKER_WRITES", false);
 }
 
-export function allowsUnrestrictedWrite(principal: RbacPrincipal): boolean {
-  return (
-    !workerWritesRestricted() &&
-    (principal.kind === "operator" ||
-      principal.kind === "user" ||
-      (principal.kind === "agent" && principal.agentId !== ""))
-  );
-}
-
 /**
  * When restrictions are enabled, a worker must keep its deferral assigned to itself. An edit that
  * moves it to another agent, or clears the assignee, would schedule work for
@@ -32,6 +23,10 @@ function keepsOwnAssignee(
   return assignee === agentId;
 }
 
+/**
+ * The schedule write rule for RESTRICT_WORKER_WRITES. Call it only when the setting is on:
+ * with the setting off, each caller runs the checks it had before.
+ */
 export function canWriteSchedule(
   principal: RbacPrincipal,
   schedule: Pick<ScheduledTask, "taskType" | "createdByAgentId" | "targetAgentId">,
@@ -42,17 +37,13 @@ export function canWriteSchedule(
     targetAgentId?: string | null;
   },
 ): boolean {
-  const allowed = allowsUnrestrictedWrite(principal);
-  if (allowed && (principal.kind !== "agent" || !change || schedule.taskType !== "deferred"))
-    return true;
   // An owner can manage a deferral while it remains that agent's deferred task.
   if (
     schedule.taskType === "deferred" &&
     principal.kind === "agent" &&
-    (allowed ||
-      ((change?.taskType === undefined || change.taskType === "deferred") &&
-        (change?.targetType === undefined || change.targetType === "agent-task") &&
-        keepsOwnAssignee(principal.agentId, schedule, change)))
+    (change?.taskType === undefined || change.taskType === "deferred") &&
+    (change?.targetType === undefined || change.targetType === "agent-task") &&
+    keepsOwnAssignee(principal.agentId, schedule, change)
   ) {
     return can({
       principal,

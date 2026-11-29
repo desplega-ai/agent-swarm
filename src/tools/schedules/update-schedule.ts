@@ -26,7 +26,7 @@ import {
 import { getScript } from "@/be/scripts/db";
 import { canWriteSchedule, workerWritesRestricted } from "@/be/worker-write-restriction";
 import { writePrincipal } from "@/http/request-principal";
-import { can } from "@/rbac";
+import { can, type RbacPrincipal } from "@/rbac";
 import { calculateNextRun } from "@/scheduler";
 import {
   createToolRegistrar,
@@ -214,24 +214,40 @@ export const registerUpdateScheduleTool = (server: McpServer) => {
         return toolErr("Schedule not found.");
       }
 
-      if (!restricted && requestInfo.agentId && !(await getAgentById(requestInfo.agentId))) {
+      const caller = requestInfo.agentId ? await getAgentById(requestInfo.agentId) : null;
+      if (!restricted && !caller) {
         return toolErr("Agent not found.");
       }
 
-      const principal = await writePrincipal(
-        getCurrentRequestAuth(),
-        requestInfo.agentId,
-        "anonymous-agent",
-      );
-      if (!canWriteSchedule(principal, schedule, "mcp", { taskType, targetType, targetAgentId })) {
-        if (!restricted && schedule.taskType === "deferred" && principal.kind === "agent") {
+      // With the setting off, the caller is the registered agent, as before.
+      const principal: RbacPrincipal =
+        restricted || !caller
+          ? await writePrincipal(getCurrentRequestAuth(), requestInfo.agentId, "anonymous-agent")
+          : { kind: "agent", agentId: caller.id, isLead: caller.isLead };
+
+      if (restricted) {
+        if (
+          !canWriteSchedule(principal, schedule, "mcp", { taskType, targetType, targetAgentId })
+        ) {
           return toolErr(
-            `Schedule "${schedule.name}" defers another agent's task. Only that agent or a lead can change it.`,
+            "Changing schedules requires a lead, operator, user, or the owner of a deferral.",
+            { data: { reason: "worker_write_restricted" } },
           );
         }
+      } else if (
+        // A deferral continues its owner's task, in that task's chat thread when
+        // it has one (src/scheduler/schedule-task.ts). Only the owner or a lead
+        // may change it.
+        schedule.taskType === "deferred" &&
+        !can({
+          principal,
+          verb: "schedule.deferral.update.any",
+          resource: { kind: "owned", ownerAgentId: schedule.createdByAgentId },
+          source: "mcp",
+        }).allow
+      ) {
         return toolErr(
-          "Changing schedules requires a lead, operator, user, or the owner of a deferral.",
-          restricted ? { data: { reason: "worker_write_restricted" } } : undefined,
+          `Schedule "${schedule.name}" defers another agent's task. Only that agent or a lead can change it.`,
         );
       }
 
