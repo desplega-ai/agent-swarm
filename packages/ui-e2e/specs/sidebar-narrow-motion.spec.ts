@@ -6,20 +6,34 @@ import { expect, test } from "../fixtures";
 // (the trigger, the backdrop) keeps the slide (DESIGN.md § Motion). Each test
 // records the CSS animations that start on the panel and on its backdrop, so
 // it fails if the `[data-sheet-instant]` rule or either dismissal handler in
-// sidebar.tsx goes away.
+// sidebar.tsx goes away. The pointer paths also sample the panel's left edge
+// every frame, so they fail if the slide classes go away and the panel only
+// fades in place.
 test.use({ viewport: { width: 740, height: 900 } });
 
 const PANEL = '[data-slot="sidebar"][data-mobile="true"]';
 const BACKDROP = '[data-slot="sheet-overlay"]';
 
-/** Starts a fresh log of `<panel|backdrop>:<keyframes>` for every animation that starts. */
+/** Starts a fresh log of `<panel|backdrop>:<keyframes>` for every animation that
+ * starts, and of the panel's left edge on every frame it is mounted. */
 async function recordAnimations(page: Page) {
   await page.evaluate(
     ([panel, backdrop]) => {
-      const w = window as unknown as { __sheetAnims: string[]; __sheetRecorder?: boolean };
+      const w = window as unknown as {
+        __sheetAnims: string[];
+        __sheetLefts: number[];
+        __sheetRecorder?: boolean;
+      };
       w.__sheetAnims = [];
+      w.__sheetLefts = [];
       if (w.__sheetRecorder) return;
       w.__sheetRecorder = true;
+      const sample = () => {
+        const el = document.querySelector(panel);
+        if (el) w.__sheetLefts.push(el.getBoundingClientRect().left);
+        requestAnimationFrame(sample);
+      };
+      requestAnimationFrame(sample);
       document.addEventListener(
         "animationstart",
         (event) => {
@@ -42,6 +56,14 @@ async function recorded(page: Page): Promise<string[]> {
   // A started animation fires `animationstart` within a frame or two; wait past that.
   await page.waitForTimeout(400);
   return page.evaluate(() => (window as unknown as { __sheetAnims: string[] }).__sheetAnims);
+}
+
+/** The leftmost the panel's edge sat in any frame since `recordAnimations`. At
+ * rest it is 0; the slide starts or ends it a full panel width (288px) off-screen. */
+async function leftmostPanelEdge(page: Page): Promise<number> {
+  return page.evaluate(() =>
+    Math.min(...(window as unknown as { __sheetLefts: number[] }).__sheetLefts),
+  );
 }
 
 async function open(page: Page, how: "keyboard" | "pointer") {
@@ -75,6 +97,8 @@ test("Ctrl+B opens and closes the narrow sidebar with no panel or backdrop anima
 test("a tap opens with the slide, then Escape closes in one frame", async ({ page }) => {
   // Positive control: the recorder sees the pointer open's slide and fade.
   expect((await open(page, "pointer")).sort()).toEqual(["backdrop:enter", "panel:enter"]);
+  // The panel travels in from the left, not only fades in place.
+  expect(await leftmostPanelEdge(page)).toBeLessThan(-100);
   await recordAnimations(page);
   // The first Escape can land on a focus tooltip inside the sheet; the sheet closes on the next.
   for (let i = 0; i < 3 && (await page.locator(PANEL).count()) > 0; i++) {
@@ -90,4 +114,6 @@ test("Ctrl+B opens in one frame, then a tap on the backdrop slides it closed", a
   // Right of the 288px panel, on the backdrop.
   await page.mouse.click(600, 450);
   expect((await closed(page)).sort()).toEqual(["backdrop:exit", "panel:exit"]);
+  // The panel travels out to the left, not only fades in place.
+  expect(await leftmostPanelEdge(page)).toBeLessThan(-100);
 });
