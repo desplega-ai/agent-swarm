@@ -28,8 +28,9 @@ async function overviewTools(ctx: ScenarioContext, conn: McpConnection, workerId
   );
   expect(outcome.text.includes(workerId), "get-swarm text channel omits the worker id");
   let agents = asRecords(outcome.data, "agents");
-  const slim = agents.find((agent) => agent.id === workerId);
-  expect(slim !== undefined, "get-swarm omitted the calling agent");
+  // First, so a list cut at the wire limit (a large swarm) still carries the caller.
+  const slim = agents[0];
+  expect(slim?.id === workerId, "get-swarm does not list the calling agent first");
   expect(outcome.data.yourAgentId === workerId, "get-swarm yourAgentId is wrong");
   expect(!("soulMd" in slim) && !("claudeMd" in slim), "Slim get-swarm carries identity markdown");
 
@@ -73,6 +74,34 @@ async function overviewTools(ctx: ScenarioContext, conn: McpConnection, workerId
   await expectToolError(conn, "join-swarm", { name: `core-join-${ctx.nonce}` }, "already exists");
   agents = asRecords((await expectToolOk(conn, "get-swarm", { includeFull: true })).data, "agents");
   expect(agents.length > 0, "includeFull get-swarm returned no agents");
+}
+
+/**
+ * A caller whose own identity markdown exceeds the MCP wire limit. Slim mode still lists it
+ * first; full mode must still list the small agents that sort before it (the 00- lead).
+ */
+async function oversizedCaller(ctx: ScenarioContext, leadId: string) {
+  const bigId = await registerWorker(ctx, "zz-big");
+  try {
+    await withMcp(ctx, bigId, async (big) => {
+      await expectToolOk(big, "update-profile", {
+        soulMd: `big soul ${ctx.nonce}\n${"s".repeat(6_500)}`,
+        identityMd: `big identity ${ctx.nonce}\n${"i".repeat(6_500)}`,
+      });
+      const slim = asRecords((await expectToolOk(big, "get-swarm")).data, "agents");
+      expect(slim[0]?.id === bigId, "Slim get-swarm does not list an oversized caller first");
+      const full = asRecords(
+        (await expectToolOk(big, "get-swarm", { includeFull: true })).data,
+        "agents",
+      );
+      expect(
+        full.some((agent) => agent.id === leadId),
+        `includeFull get-swarm for an oversized caller lists ${full.length} agent(s), not the lead`,
+      );
+    });
+  } finally {
+    await retireAgent(ctx, bigId);
+  }
 }
 
 /** Profile editing and the version tools that read it back. */
@@ -354,6 +383,7 @@ export const coreAgentTools: Scenario = {
       await withMcp(ctx, workerId, async (worker) => {
         await withMcp(ctx, leadId, async (lead) => {
           await overviewTools(ctx, worker, workerId);
+          await oversizedCaller(ctx, leadId);
           await profileTools(ctx, worker, workerId, lead, leadId);
           await userTools(ctx, worker, lead);
           await learningTool(ctx, worker, workerId, lead);

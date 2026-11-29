@@ -36,11 +36,11 @@ export const scriptWorkflowSuggestScan: Scenario = {
       requestedByUserId: loneUserId,
     });
 
-    const scan = async (taskId: string, label: string) => {
+    const scan = async (taskId: string, label: string, extra: Record<string, unknown> = {}) => {
       const run = await runScript(
         ctx,
         leadId,
-        { name: "workflow-suggest-scan", scope: "global", args: { taskId } },
+        { name: "workflow-suggest-scan", scope: "global", args: { taskId, ...extra } },
         label,
       );
       expectRunOk(run, label);
@@ -62,7 +62,29 @@ export const scriptWorkflowSuggestScan: Scenario = {
       first.optedOut === false && first.alreadyOffered === false && first.pendingOffer === null,
       "an empty ledger has no opt-out and no offer",
     );
-    expect(first.mature === false, "a fresh install is not mature");
+    // Maturity counts every workflow run in the install, and earlier scenarios in the same
+    // DB add runs, so check the verdict against the counts, then pin each branch with a
+    // threshold the counts cannot miss.
+    const maturity = asRecord(first.maturity);
+    const workflows7d = Number(maturity.userWorkflows7d);
+    const runs7d = Number(maturity.userRuns7d);
+    expect(
+      Number.isInteger(workflows7d) && Number.isInteger(runs7d),
+      `the scan carries maturity counts, got ${JSON.stringify(first.maturity)}`,
+    );
+    expect(
+      first.mature === (workflows7d >= 2 && runs7d >= 133),
+      `mature follows the default thresholds, got ${String(first.mature)} for ${JSON.stringify(first.maturity)}`,
+    );
+    const unreachable = await scan(askId, "scan with an unreachable run threshold", {
+      maturityMinRunsPerWeek: 1_000_000_000,
+    });
+    expect(unreachable.mature === false, "fewer runs than the threshold is not mature");
+    const zero = await scan(askId, "scan with zero thresholds", {
+      maturityMinWorkflows: 0,
+      maturityMinRunsPerWeek: 0,
+    });
+    expect(zero.mature === true, "zero thresholds make any install mature");
     const integrations = asRecord(first.integrations);
     expect(
       ["slack", "github", "agentfs"].every((id) => typeof integrations[id] === "string"),
