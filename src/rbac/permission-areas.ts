@@ -116,8 +116,6 @@ export const PERMISSION_AREA_MAP = {
   // A signed-in page session keeps the user principal, and the handler edits as the page agent.
   "memory.edit.any": { area: "memory", level: "manage" },
 
-  "config.write.any": { area: "configuration", level: "manage" },
-  "config.delete.any": { area: "configuration", level: "manage" },
   "models.groups.write": { area: "configuration", level: "manage" },
   "heartbeat.trigger": { area: "configuration", level: "manage" },
   "prompt-template.write": { area: "configuration", level: "manage" },
@@ -135,6 +133,10 @@ export const PERMISSION_AREA_MAP = {
   "session.read.all": { excluded: "operator-granted" },
 
   "user.role.manage": { excluded: "grant-all only" },
+  // Swarm config holds security switches (RBAC_ENABLED, budget admission, SSRF guards) that the
+  // server applies, so a config writer can lift every limit. Admin only.
+  "config.write.any": { excluded: "grant-all only" },
+  "config.delete.any": { excluded: "grant-all only" },
 
   "config.read.secrets": { excluded: "secret read" },
   "mcp-server.read.secrets": { excluded: "secret read" },
@@ -239,7 +241,7 @@ export function expandLevels(levels: Partial<Record<AreaId, Level>>): {
 }
 
 export function deriveLevels(
-  verbs: Iterable<PermissionVerb>,
+  verbs: Iterable<string>,
   sections: Iterable<DashboardSectionId>,
 ): Record<AreaId, Level> {
   const held = new Set(verbs);

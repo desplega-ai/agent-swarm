@@ -1,6 +1,7 @@
-import type { RoleGrantRow, RoleRow, RoleSummaryRow } from "@desplega/storage";
+import type { RoleRow, RoleSummaryRow } from "@desplega/storage";
 import type { PermissionVerb } from "../rbac";
 import { PermissionVerbSchema } from "../rbac";
+import { type AreaId, deriveLevels, type Level } from "../rbac/permission-areas";
 import {
   DASHBOARD_SECTION_IDS,
   type DashboardSectionId,
@@ -121,8 +122,11 @@ export const BUILTIN_ROLES = [
  */
 export const OPERATOR_GRANTED_VERBS: readonly PermissionVerb[] = ["session.read.all"];
 
-/** A person holds exactly one of these; other roles are extras on top. */
-export const PRIMARY_ROLE_NAMES: readonly string[] = ["admin", "requester", "viewer"];
+const BUILTIN_PRIMARY_NAMES = ["admin", "requester", "viewer"];
+
+function isPrimaryRole(row: RoleRow): boolean {
+  return row.isBuiltin === 0 || BUILTIN_PRIMARY_NAMES.includes(row.name);
+}
 
 export type EffectiveGrant = {
   grantsAll: boolean;
@@ -343,18 +347,49 @@ export type RbacRoleCatalogEntry = UserRole & {
   primary: boolean;
   verbs: string[];
   sections: DashboardSectionId[];
+  areas?: Record<AreaId, Level>;
+  holders: number;
 };
 
-/** Every role with its verbs, for the role picker. */
-export async function listRbacRoles(): Promise<RbacRoleCatalogEntry[]> {
-  const roles = await rbacRepo().listRoles();
-  const perms = await rbacRepo().listRolePermissions();
-  return roles.map((row) => ({
-    ...roleRowToUserRole(row),
-    primary: PRIMARY_ROLE_NAMES.includes(row.name),
-    verbs: perms.filter((p) => p.roleId === row.id).map((p) => p.verb),
-    sections: parseRoleSections(row.sections),
-  }));
+export function describeRbacRole(
+  row: RoleRow,
+  verbs: string[],
+  holders: number,
+): RbacRoleCatalogEntry {
+  const role = roleRowToUserRole(row);
+  const sections = parseRoleSections(row.sections);
+  return {
+    ...role,
+    primary: isPrimaryRole(row),
+    verbs,
+    sections,
+    ...(role.isBuiltin ? {} : { areas: deriveLevels(verbs, sections) }),
+    holders,
+  };
+}
+
+/** The catalog, optionally limited to one user's roles. */
+export async function listRbacRoles(userId?: string): Promise<RbacRoleCatalogEntry[]> {
+  const repo = rbacRepo();
+  const roles = userId === undefined ? await repo.listRoles() : await repo.listUserRoles(userId);
+  const perms = await repo.listRolePermissions();
+  const holders = await repo.countAllRoleHolders();
+  return roles.map((row) =>
+    describeRbacRole(
+      row,
+      perms.filter((p) => p.roleId === row.id).map((p) => p.verb),
+      holders.get(row.id) ?? 0,
+    ),
+  );
+}
+
+/** Schedule invalidation while the role still has its assignments. */
+export async function invalidateRoleHoldersAfterCommit(roleId: string): Promise<void> {
+  const storage = getStorage();
+  const holders = await storage.repos.rbac.listRoleHolderIds(roleId);
+  storage.afterCommit(() => {
+    for (const userId of holders) invalidateTelemetryUserRole(userId);
+  });
 }
 
 export class InvalidRoleSetError extends Error {}
@@ -385,7 +420,7 @@ export async function assertNotLastAdmin(userId: string): Promise<void> {
 
 /**
  * Replace a user's RBAC roles. The set holds exactly one primary role
- * (admin, requester or viewer) plus any extra roles. Refuses to leave the
+ * (admin, requester, viewer or a custom role) plus any extra roles. Refuses to leave the
  * swarm without an active grant-all user. `actorUserId` is the acting user,
  * or null for the operator key: a user actor gets OperatorGrantedRoleError
  * when the set adds a role with an operator-granted verb.
@@ -396,24 +431,20 @@ export async function setUserRoles(
   actorUserId: string | null,
 ): Promise<{ before: string[]; after: string[] }> {
   const names = [...new Set(roleNames)];
-  if (names.filter((name) => PRIMARY_ROLE_NAMES.includes(name)).length !== 1) {
-    throw new InvalidRoleSetError(
-      `Pick exactly one primary role: ${PRIMARY_ROLE_NAMES.join(", ")}`,
-    );
-  }
   const storage = getStorage();
   return storage.transaction(async () => {
-    const wanted: RoleGrantRow[] = [];
+    const wanted: RoleRow[] = [];
     for (const name of names) {
       const row = await rbacRepo().findRoleByName(name);
       if (!row) throw new InvalidRoleSetError(`Unknown role: ${name}`);
       wanted.push(row);
     }
-    const current: RoleGrantRow[] = (await rbacRepo().listUserRoles(userId)).map((r) => ({
-      id: r.id,
-      name: r.name,
-      grantsAll: r.grantsAll,
-    }));
+    if (wanted.filter(isPrimaryRole).length !== 1) {
+      throw new InvalidRoleSetError(
+        "Pick exactly one primary role: admin, requester, viewer or a custom role",
+      );
+    }
+    const current = await rbacRepo().listUserRoles(userId);
     // A user actor may keep or drop a role with an operator-granted verb but
     // never add one. Checked against `current` inside this transaction, so a
     // concurrent revoke cannot slip between the check and the write.

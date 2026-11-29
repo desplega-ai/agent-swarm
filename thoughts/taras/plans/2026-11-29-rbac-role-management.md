@@ -198,7 +198,7 @@ Excluded from the grid, with the reason stored in the map:
 
 ### Phase 1 results (2026-11-29)
 
-The scenario `rbac-area-levels` proves every Manage verb below for a user principal. Each proof has a control: the viewer gets the admission 403, or (for the two thread-binding verbs) a user with only `task.create.own` gets the binding 403. `script.run` is proven on `/mcp-user` (`POST /api/scripts/run` needs an agent). `memory.edit.any` is proven through a signed-in page session. 116 verbs: 62 in areas, 54 excluded, each exactly once.
+The scenario `rbac-area-levels` proves every Manage verb below for a user principal. Each proof has a control: the viewer gets the admission 403, or (for the two thread-binding verbs) a user with only `task.create.own` gets the binding 403. `script.run` is proven on `/mcp-user` (`POST /api/scripts/run` needs an agent). `memory.edit.any` is proven through a signed-in page session. 116 verbs: 60 in areas, 56 excluded, each exactly once (after the Phase 3 change below).
 
 Final area table (rendered from `AREAS`):
 
@@ -215,14 +215,14 @@ Final area table (rendered from `AREAS`):
 | Skills (`skills`) | skills | none | `skill.create.swarm`, `skill.install.any`, `skill.install.global`, `skill.uninstall.any`, `skill.update.any`, `skill.delete.any` |
 | Scripts (`scripts`) | scripts | `script.search` | `script.run`, `script.run.durable`, `script.run.cancel`, `script.api.create`, `script.api.update`, `script.api.rotate`, `script.api.delete` |
 | Memory (`memory`) | memory | none | `memory.delete.any`, `memory.reembed`, `memory.write.consolidated`, `memory.edit.any` |
-| Configuration (`configuration`) | configuration, ai-providers, extensions, repos, templates, debug | none | `config.write.any`, `config.delete.any`, `models.groups.write`, `heartbeat.trigger`, `prompt-template.write`, `repo.merge-policy.write`, `repo.exec-config.write`, `repo.delete`, `extension.write`, `extension.activate` |
+| Configuration (`configuration`) | configuration, ai-providers, extensions, repos, templates, debug | none | `models.groups.write`, `heartbeat.trigger`, `prompt-template.write`, `repo.merge-policy.write`, `repo.exec-config.write`, `repo.delete`, `extension.write`, `extension.activate` |
 | Usage & budgets (`usage-budgets`) | usage | none | `budget.write` |
 
 Exclusions by reason:
 
 - baseline (2): `favorite.write.own`, `checklist.write.own`
 - operator-granted (1): `session.read.all`
-- grant-all only (1): `user.role.manage`
+- grant-all only (3): `user.role.manage`, `config.write.any`, `config.delete.any` (Phase 3 review, Taras 2026-11-29: swarm config holds security switches such as `RBAC_ENABLED`, budget admission and SSRF guards, and the server applies them, so a config writer can lift every limit)
 - secret read (3): `config.read.secrets`, `mcp-server.read.secrets`, `script.api.read.secrets`
 - impersonation (2): `agent.act.any`, `agent.token.manage`
 - KV/room write (1): `kv.write.any`
@@ -242,6 +242,8 @@ Exclusions by reason:
 | `script.global.delete` | `DELETE /api/scripts/{name}?scope=global` | 400, needs a lead agent |
 
 Changes against the proposed table: Configuration lost `extension.install.inline` (its check uses `can()`, and the legacy rule admits every user). Sessions & tasks gained `task.progress.write`. Memory gained `memory.write.consolidated` and `memory.edit.any`. Skills has six verbs, not seven (`skill.promote.swarm` changes nothing for a user). The `models.*` write verbs other than `models.groups.write` are refused by their handlers. Known gap: the scenario writes the role grants from its own probe table, so it cannot catch a verb moved to the wrong area. Phase 3 closes it: the scenario then creates roles from levels through the API.
+
+Phase 3 change (review finding, Taras decision 2026-11-29): Configuration also lost `config.write.any` and `config.delete.any`, now grant-all only. A scoped role can read the Configuration page but cannot change swarm config.
 
 ### Success Criteria:
 
@@ -340,16 +342,16 @@ Extend `RbacRoleSchema` and `GET /api/rbac/roles`: each role returns `verbs`, `s
 ### Success Criteria:
 
 #### Automated Verification:
-- [ ] The scenarios pass on SQLite: `bun run e2e --only rbac-role-management` and `bun run e2e --only platform-users-access`
-- [ ] The scenarios pass on Postgres: `bun run e2e --engine postgres --only rbac-role-management`
-- [ ] The strict contract passes: `bun run e2e --strict`
-- [ ] Route checks pass: `bun run check:rbac-coverage && bun run check:openapi-response-coverage`
-- [ ] The spec is fresh: `bun run docs:openapi && git diff --exit-code openapi.json docs-site/content/docs/api-reference`
-- [ ] Promise checks pass: `bun scripts/check-floating-promises.ts && bun scripts/check-promise-sinks.ts`
-- [ ] Type check and lint pass: `bun run tsc:check:tsc && bun run lint`
+- [x] The scenarios pass on SQLite: `bun run e2e --only rbac-role-management` and `bun run e2e --only platform-users-access`
+- [x] The scenarios pass on Postgres: `bun run e2e --engine postgres --only rbac-role-management`
+- [x] The strict contract passes: `bun run e2e --strict`
+- [x] Route checks pass: `bun run check:rbac-coverage && bun run check:openapi-response-coverage`
+- [x] The spec is fresh: `bun run docs:openapi && git diff --exit-code openapi.json docs-site/content/docs/api-reference`
+- [x] Promise checks pass: `bun scripts/check-floating-promises.ts && bun scripts/check-promise-sinks.ts`
+- [x] Type check and lint pass: `bun run tsc:check:tsc && bun run lint`
 
 #### Automated QA:
-- [ ] The agent runs the "Role API" block of the Manual E2E section against a local API and attaches the responses.
+- [x] The agent runs the "Role API" block of the Manual E2E section against a local API and attaches the responses.
 
 #### Manual Verification:
 - [ ] Taras reads the request and response shapes in the regenerated API reference.
@@ -674,8 +676,11 @@ curl -s -o /dev/null -w '%{http_code}\n' -X PATCH "$API/api/rbac/roles/rbac-role
   -H 'content-type: application/json' -d '{"description":"x"}'
 
 # a person with only the custom role
+# a second admin first: the last-admin guard refuses to demote the only admin
+curl -s -X POST "$API/api/users" -H "$OP" -H 'content-type: application/json' \
+  -d '{"name":"Second Admin","email":"second-admin@example.com"}' | jq -r .user.id
 USER_ID=$(curl -s -X POST "$API/api/users" -H "$OP" -H 'content-type: application/json' \
-  -d '{"name":"Role Test","email":"role-test@example.com"}' | jq -r .id)
+  -d '{"name":"Role Test","email":"role-test@example.com"}' | jq -r .user.id)
 curl -s -X PUT "$API/api/users/$USER_ID/roles" -H "$OP" -H 'content-type: application/json' \
   -d '{"roles":["sessions-only"]}' | jq .
 
@@ -696,7 +701,7 @@ ADMIN_TOKEN=<mint a user token for an admin user, as the platform-users-access s
 curl -s -X PUT "$API/api/config" -H "Authorization: Bearer $ADMIN_TOKEN" -H 'content-type: application/json' \
   -d '{"scope":"global","key":"RBAC_DEFAULT_ROLE","value":"viewer"}' | jq .
 NEW=$(curl -s -X POST "$API/api/users" -H "$OP" -H 'content-type: application/json' \
-  -d '{"name":"Default Test","email":"default-test@example.com"}' | jq -r .id)
+  -d '{"name":"Default Test","email":"default-test@example.com"}' | jq -r .user.id)
 curl -s "$API/api/users/$NEW/roles" -H "$OP" | jq '[.roles[].name]'   # expect ["viewer"]
 ```
 

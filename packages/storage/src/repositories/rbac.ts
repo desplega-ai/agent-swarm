@@ -18,8 +18,6 @@ export type RoleRow = {
   createdAt: string;
 };
 
-export type RoleGrantRow = { id: string; name: string; grantsAll: number };
-
 export type UserGrantRow = { roleId: string; grantsAll: number; verb: string | null };
 
 export type RoleSummaryRow = {
@@ -60,7 +58,8 @@ export type CustomRoleWrite = {
 };
 
 export interface RbacRepository {
-  findRoleByName(name: string): Promise<RoleGrantRow | null>;
+  findRoleByName(name: string): Promise<RoleRow | null>;
+  findRoleById(id: string): Promise<RoleRow | null>;
   /** True when one of the user's roles lists one of `verbs` in `role_permissions`. */
   userHoldsAnyVerb(userId: string, verbs: readonly string[]): Promise<boolean>;
   /**
@@ -71,6 +70,8 @@ export interface RbacRepository {
   listUserGrantRows(userId: string): Promise<UserGrantRow[]>;
   /** The user's roles, by name (unique). */
   listUserRoles(userId: string): Promise<RoleRow[]>;
+  /** The given users' role names, ordered by user id and role name. */
+  listUserRoleNames(userIds: string[]): Promise<{ userId: string; name: string }[]>;
   /** Every role, by name (unique). */
   listRoles(): Promise<RoleRow[]>;
   /** Every role permission, by verb then role id (the primary key). */
@@ -82,6 +83,9 @@ export interface RbacRepository {
   deleteCustomRole(roleId: string): Promise<number>;
   /** Counts existing users who hold the role and are not merge sources. */
   countRoleHolders(roleId: string): Promise<number>;
+  /** Counts live holders for every role, including roles with no holders. */
+  countAllRoleHolders(): Promise<Map<string, number>>;
+  listRoleHolderIds(roleId: string): Promise<string[]>;
   /** Attaches the role; a role the user already holds is left as it is. */
   attachUserRole(userId: string, roleId: string, createdBy: string | null): Promise<void>;
   detachUserRole(userId: string, roleId: string): Promise<void>;
@@ -127,9 +131,15 @@ export interface RbacRepository {
 export abstract class BaseRbacRepository implements RbacRepository {
   constructor(protected readonly db: SqlExecutor) {}
 
-  findRoleByName(name: string): Promise<RoleGrantRow | null> {
-    return this.db.get<RoleGrantRow>(
-      sql`SELECT id, name, "grantsAll" FROM roles WHERE name = ${name}`,
+  findRoleByName(name: string): Promise<RoleRow | null> {
+    return this.db.get<RoleRow>(
+      sql`SELECT id, name, description, "isBuiltin", "grantsAll", sections, "createdAt" FROM roles WHERE name = ${name}`,
+    );
+  }
+
+  findRoleById(id: string): Promise<RoleRow | null> {
+    return this.db.get<RoleRow>(
+      sql`SELECT id, name, description, "isBuiltin", "grantsAll", sections, "createdAt" FROM roles WHERE id = ${id}`,
     );
   }
 
@@ -162,6 +172,16 @@ export abstract class BaseRbacRepository implements RbacRepository {
       JOIN roles r ON r.id = pr."roleId"
       WHERE pr."principalType" = 'user' AND pr."principalId" = ${userId}
       ORDER BY r.name`);
+  }
+
+  async listUserRoleNames(userIds: string[]): Promise<{ userId: string; name: string }[]> {
+    if (userIds.length === 0) return [];
+    return this.db.query(sql`
+      SELECT pr."principalId" AS "userId", r.name
+      FROM principal_roles pr
+      JOIN roles r ON r.id = pr."roleId"
+      WHERE pr."principalType" = 'user' AND pr."principalId" IN (${sqlList(userIds)})
+      ORDER BY pr."principalId", r.name`);
   }
 
   listRoles(): Promise<RoleRow[]> {
@@ -229,6 +249,26 @@ export abstract class BaseRbacRepository implements RbacRepository {
       WHERE pr."roleId" = ${roleId} AND pr."principalType" = 'user'
         AND u."mergedIntoUserId" IS NULL`);
     return Number(row?.n ?? 0);
+  }
+
+  async countAllRoleHolders(): Promise<Map<string, number>> {
+    const rows = await this.db.query<{ roleId: string; n: number | string }>(sql`
+      SELECT r.id AS "roleId", COUNT(u.id) AS n
+      FROM roles r
+      LEFT JOIN principal_roles pr ON pr."roleId" = r.id AND pr."principalType" = 'user'
+      LEFT JOIN users u ON u.id = pr."principalId" AND u."mergedIntoUserId" IS NULL
+      GROUP BY r.id
+      ORDER BY r.id`);
+    return new Map(rows.map(({ roleId, n }) => [roleId, Number(n)]));
+  }
+
+  async listRoleHolderIds(roleId: string): Promise<string[]> {
+    const rows = await this.db.query<{ userId: string }>(sql`
+      SELECT "principalId" AS "userId"
+      FROM principal_roles
+      WHERE "roleId" = ${roleId} AND "principalType" = 'user'
+      ORDER BY "principalId"`);
+    return rows.map((row) => row.userId);
   }
 
   async attachUserRole(userId: string, roleId: string, createdBy: string | null): Promise<void> {

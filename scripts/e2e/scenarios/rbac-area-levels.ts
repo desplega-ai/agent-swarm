@@ -15,10 +15,20 @@ type Probe = [
 ];
 type AreaProbe = Probe | [verb: "script.run", method: "MCP"];
 
-const prerequisiteVerbs: Partial<Record<string, string[]>> = {
-  integrations: ["task.create.own"], // The thread binding checks run after task creation admission.
-  memory: ["page.launch"], // The memory editor needs a signed-in page session.
+const prerequisiteAreas: Record<string, Record<string, "view" | "manage">> = {
+  integrations: { "sessions-tasks": "manage" }, // Thread binding follows task creation admission.
+  memory: { pages: "view" }, // The memory editor needs a signed-in page session.
 };
+
+// Pin the view and baseline grants independently of the server's registry.
+const viewVerbs: Record<string, string[]> = {
+  "sessions-tasks": ["task.read.own", "session.presence"],
+  files: ["fs.join.own", "comb.presence", "objects.read"],
+  pages: ["page.launch"],
+  apps: ["app.use"],
+  scripts: ["script.search"],
+};
+const baselineVerbs = ["favorite.write.own", "checklist.write.own"];
 
 const bindingErrors: Partial<Record<string, string>> = {
   "integration.chat.post": "only a lead or an admin can bind a task to a chat thread",
@@ -211,8 +221,6 @@ function areaProbes(missing: string, agentId: string, nonce: string): Record<str
       ["design-system.write", "PUT", "/api/design-system", 200, {}],
     ],
     configuration: [
-      ["config.write.any", "PUT", "/api/config", 400, {}],
-      ["config.delete.any", "DELETE", `/api/config/${missing}`, 404],
       ["models.groups.write", "POST", "/api/model-groups", 400, {}],
       ["heartbeat.trigger", "POST", "/api/heartbeat/checklist", 200],
       ["prompt-template.write", "PUT", "/api/prompt-templates", 400, {}],
@@ -326,8 +334,7 @@ export const rbacAreaLevels: Scenario = {
       ([verb]) => verb === "repo.exec-config.write",
     );
     expect(repoExec, "expected a repo exec-config admission probe");
-    const areaRoles: [string, AreaProbe[], string[]?][] = [
-      ...Object.entries(probesByArea),
+    const specialRoles: [string, AreaProbe[], string[]?][] = [
       // Exercise alsoAdmits with a role that lacks the route's primary permission.
       ["repo-exec-config", [repoExec]],
       ["handler-denials", deniedProbes],
@@ -335,9 +342,9 @@ export const rbacAreaLevels: Scenario = {
     ];
     const { fixture: db, result: users } = editDbFixture(base, "rbac-area-levels", (db) => {
       const now = new Date().toISOString();
-      return areaRoles.map(([area, probes, extraVerbs = prerequisiteVerbs[area] ?? []]) => {
+      return specialRoles.map(([area, probes, extraVerbs = []]) => {
         const role = `e2e-${area}-${ctx.nonce}`;
-        const userId = crypto.randomUUID();
+        const userId: string = crypto.randomUUID();
         db.run("INSERT INTO roles (id, name) VALUES (?, ?)", [role, role]);
         for (const verb of [...probes.map(([verb]) => verb), ...extraVerbs]) {
           db.run('INSERT INTO role_permissions ("roleId", verb) VALUES (?, ?)', [role, verb]);
@@ -402,9 +409,85 @@ export const rbacAreaLevels: Scenario = {
       expectStatus(mcp, [201], "create an MCP server to test owner checks");
       const mcpId = String(asRecord(asRecord(mcp.json).server).id);
 
+      for (const [area, probes] of Object.entries(probesByArea)) {
+        const role = `e2e-${area}-${ctx.nonce}`;
+        const prerequisites = prerequisiteAreas[area] ?? {};
+        const created = await api("POST", "/api/rbac/roles", {
+          body: { name: role, areas: { [area]: "manage", ...prerequisites } },
+        });
+        expectStatus(created, [201], `create ${area} role from levels`);
+        const expected = new Set([
+          ...baselineVerbs,
+          ...(viewVerbs[area] ?? []),
+          ...probes.map(([verb]) => verb),
+        ]);
+        for (const [requiredArea, level] of Object.entries(prerequisites)) {
+          for (const verb of viewVerbs[requiredArea] ?? []) expected.add(verb);
+          if (level === "manage") {
+            for (const [verb] of probesByArea[requiredArea] ?? []) expected.add(verb);
+          }
+        }
+        const verbs = asRecord(created.json).verbs;
+        if (area === "configuration") {
+          expect(
+            Array.isArray(verbs) &&
+              !verbs.includes("config.write.any") &&
+              !verbs.includes("config.delete.any"),
+            "Configuration Manage excludes both swarm config write verbs",
+          );
+        }
+        expect(
+          Array.isArray(verbs) &&
+            JSON.stringify([...verbs].sort()) === JSON.stringify([...expected].sort()),
+          `${area} grants differ from the expected area and prerequisite verbs: ${JSON.stringify(verbs)}`,
+        );
+        const user = await api("POST", "/api/users", { body: { name: role } });
+        expectStatus(user, [200], `create ${area} role holder`);
+        const userId = String(asRecord(asRecord(user.json).user).id);
+        expectStatus(
+          await api("PUT", `/api/users/${userId}/roles`, { body: { roles: [role] } }),
+          [200],
+          `assign ${area} role`,
+        );
+        users.push({ area, role, userId, probes });
+      }
+
       for (const { area, role, userId, probes } of users) {
         if (probes.length === 0) continue;
         const apiKey = await userToken(api, userId, role);
+        if (area === "configuration") {
+          const body = { scope: "global", key: "RBAC_ENABLED", value: "true", exportToEnv: false };
+          const config = await api("PUT", "/api/config", { body });
+          expectStatus(config, [200], "operator stores the RBAC setting");
+          const configId = asString(asRecord(config.json).id, "RBAC config id");
+          const disabled = await api("PUT", "/api/config", {
+            apiKey,
+            body: { ...body, value: "false" },
+          });
+          expectStatus(disabled, [403], "Configuration Manage cannot disable RBAC");
+          expect(
+            asRecord(disabled.json).error ===
+              "Forbidden: admission: missing permission 'config.write.any'",
+            "the RBAC config write fails at admission",
+          );
+          const deleted = await api("DELETE", `/api/config/${configId}`, { apiKey });
+          expectStatus(deleted, [403], "Configuration Manage cannot delete the RBAC setting");
+          expect(
+            asRecord(deleted.json).error ===
+              "Forbidden: admission: missing permission 'config.delete.any'",
+            "the RBAC config delete fails at admission",
+          );
+          const scoped = await api("POST", "/api/tasks", {
+            apiKey,
+            body: { task: "RBAC control" },
+          });
+          expectStatus(scoped, [403], "RBAC still refuses a scoped request");
+          expect(
+            asRecord(scoped.json).error ===
+              "Forbidden: admission: missing permission 'task.create.own'",
+            "task creation still fails at RBAC admission",
+          );
+        }
         let taskId: string = missing;
         let memoryId: string = missing;
         for (const probe of probes) {

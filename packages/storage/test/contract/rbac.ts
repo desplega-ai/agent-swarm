@@ -56,9 +56,10 @@ export function rbacContract(engine: ContractEngine): void {
 
     test("roles: lookups, value shape and name order", async () => {
       await addRole("r-z", "zeta", ["b.verb", "a.verb"]);
-      expect(await repo.findRoleByName("admin")).toEqual({
+      expect(await repo.findRoleByName("admin")).toMatchObject({
         id: ADMIN,
         name: "admin",
+        isBuiltin: 1,
         grantsAll: 1,
       });
       expect(await repo.findRoleByName("missing")).toBeNull();
@@ -183,6 +184,10 @@ export function rbacContract(engine: ContractEngine): void {
       await addUser("invited", "invited");
       await repo.attachUserRole("invited", roleId, null);
       expect(await repo.countRoleHolders(roleId)).toBe(2);
+      const counts = await repo.countAllRoleHolders();
+      expect(counts.get(roleId)).toBe(2);
+      expect(counts.get(ADMIN)).toBe(3);
+      expect(counts.get("rbac-role-requester")).toBe(0);
     });
 
     test("attach is idempotent, detach removes, user roles by name", async () => {
