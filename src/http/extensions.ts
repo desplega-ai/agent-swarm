@@ -46,7 +46,7 @@ import {
 } from "../types";
 import { isEnvFlagEnabled } from "../utils/env-flag";
 import { scrubSecrets } from "../utils/secret-scrubber";
-import { agentFirstPrincipal } from "./request-principal";
+import { agentFirstPrincipal, refuseRestrictedWrite } from "./request-principal";
 import { route } from "./route-def";
 import { json, jsonError } from "./utils";
 
@@ -482,6 +482,8 @@ export async function handleExtensions(
       return true;
     }
     if (!parsed) return true;
+    // An install creates the extension's workflow, schedule and skill.
+    if (await refuseRestrictedWrite(req, res, agentId, "workflow.write.any")) return true;
     const { template: templateName, manifest: inlineManifest, files: inlineFiles } = parsed.body;
     let source: { manifest: ExtensionManifest; files: Record<string, string> };
     if (inlineManifest !== undefined && inlineFiles !== undefined) {

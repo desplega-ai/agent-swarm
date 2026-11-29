@@ -140,8 +140,76 @@ export const workerWriteGates: Scenario = {
         [400],
         "the setting accepts only boolean values",
       );
+      // `taskType` is free text. A recurring schedule that a worker labels "deferred" while
+      // unrestricted is not a deferral, and gets no exception once the restriction is on.
+      const labelled = await ctx.api("POST", "/api/schedules", {
+        agentId: worker,
+        body: {
+          ...schedule,
+          name: `labelled-${ctx.nonce}`,
+          taskType: "deferred",
+          targetAgentId: worker,
+        },
+      });
+      expectStatus(labelled, [201], "a worker creates a schedule while unrestricted");
+      const labelledId = asString(asRecord(labelled.json).id, "labelled schedule id");
       const settingId = await setRestriction(true);
       await checkLeadDeferrals(ctx, lead, worker);
+      expectStatus(
+        await ctx.api("PATCH", `/api/schedules/${labelledId}`, {
+          agentId: worker,
+          body: { description: "still mine" },
+        }),
+        [403],
+        "a recurring schedule labelled deferred is not a deferral",
+      );
+      expectStatus(await ctx.api("DELETE", `/api/schedules/${labelledId}`), [200, 204], "cleanup");
+      // An extension install creates a workflow, a schedule and a skill.
+      expectStatus(
+        await ctx.api("POST", "/api/extensions/install", {
+          agentId: worker,
+          body: { template: "task-digest" },
+        }),
+        [403],
+        "a worker cannot install an extension",
+      );
+      // A page is agent-authored code. Its writes count as its owner's, whoever views it.
+      const page = await ctx.api("POST", "/api/pages", {
+        agentId: worker,
+        body: {
+          slug: `gate-page-${ctx.nonce}`,
+          title: "Gate page",
+          body: "<p>hi</p>",
+          contentType: "text/html",
+          authMode: "authed",
+        },
+      });
+      expectStatus(page, [201], "a worker creates a page");
+      const pageId = asString(asRecord(page.json).id, "page id");
+      try {
+        const launch = await ctx.api("POST", `/api/pages/${pageId}/launch`, { agentId: worker });
+        expectStatus(launch, [204], "an operator viewer launches the page");
+        const cookie =
+          (launch.headers.getSetCookie?.()[0] ?? launch.headers.get("set-cookie") ?? "").split(
+            ";",
+          )[0] ?? "";
+        const pageSession = {
+          apiKey: null,
+          headers: { Cookie: cookie, "X-Swarm-Page-Id": pageId },
+        } as const;
+        for (const [path, body] of [
+          ["/@swarm/api/workflows", { ...workflow, name: `gate-page-${ctx.nonce}` }],
+          ["/@swarm/api/schedules", { ...schedule, name: `gate-page-${ctx.nonce}` }],
+        ] as const) {
+          expectStatus(
+            await ctx.api("POST", path, { ...pageSession, body }),
+            [403],
+            `a worker's page cannot write through its viewer: ${path}`,
+          );
+        }
+      } finally {
+        await ctx.api("DELETE", `/api/pages/${pageId}`, { agentId: worker });
+      }
       expectStatus(
         await ctx.api("POST", "/api/memory/index", {
           agentId: worker,

@@ -154,12 +154,23 @@ export async function agentFirstPrincipal(
   }))!;
 }
 
-/** Resolve write principals. In-process MCP calls without an identity use an anonymous agent. */
+/**
+ * The caller for a RESTRICT_WORKER_WRITES check. Call it only when the setting is on.
+ * In-process MCP calls without an identity use an anonymous agent.
+ * A page session is the agent that owns the page, whoever views it: the page's code is
+ * agent-authored, so a viewer's operator or user identity must not widen what it may write.
+ */
 export async function writePrincipal(
   auth: HttpRequestAuth | null | undefined,
   agentId: string | undefined,
   unauthenticatedFallback: "operator" | "anonymous-agent" = "operator",
 ): Promise<RbacPrincipal> {
+  // A guest viewer stays a guest, which every check refuses.
+  if (auth?.page && (auth.kind === "user" || auth.kind === "operator")) {
+    const pageAgentId = auth.page.executionAgentId;
+    const pageAgent = pageAgentId ? await getAgentById(pageAgentId) : null;
+    return { kind: "agent", agentId: pageAgentId ?? "", isLead: pageAgent?.isLead === true };
+  }
   return (await resolvePrincipalFromAuth(auth, agentId, {
     precedence: "agent-first",
     unauthenticatedFallback,

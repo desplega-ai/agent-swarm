@@ -285,6 +285,7 @@ during that wait, the follow-up is not created.
 `RESTRICT_WORKER_WRITES` defaults to `false`. When on, non-lead workers cannot create, change or delete workflows and schedules.
 They cannot index memory for another agent or change skills they do not own.
 When off, the checks that existed before stay as they were: an agent-bound worker token cannot index memory for another agent or change another agent's skill. The wider checks apply only when the setting is on. They cover a worker that sends the shared key with its agent id, and remote skill sync, which has no ownership check when the setting is off.
+They cannot install an extension, because an install creates a workflow, a schedule and a skill. A page that a worker made cannot write a workflow, a schedule or a skill through the person who views it: the page's writes count as the worker's.
 Workers can still trigger workflows, run schedules and manage their own deferrals. Leads, the operator and users keep their existing permissions.
 
 Only a user can change or reset this setting. With RBAC enabled, the user must be an admin.

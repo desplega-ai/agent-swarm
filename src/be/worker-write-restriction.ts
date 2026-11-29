@@ -29,7 +29,10 @@ function keepsOwnAssignee(
  */
 export function canWriteSchedule(
   principal: RbacPrincipal,
-  schedule: Pick<ScheduledTask, "taskType" | "createdByAgentId" | "targetAgentId">,
+  schedule: Pick<
+    ScheduledTask,
+    "taskType" | "createdByAgentId" | "targetAgentId" | "targetType" | "scheduleType"
+  >,
   source: "mcp" | "http",
   change?: {
     targetType?: ScheduledTask["targetType"];
@@ -38,8 +41,12 @@ export function canWriteSchedule(
   },
 ): boolean {
   // An owner can manage a deferral while it remains that agent's deferred task.
+  // `taskType` is free text on create, so the label alone is not trusted: a real
+  // deferral (as `defer-task` makes it) is a one-time agent task.
   if (
     schedule.taskType === "deferred" &&
+    schedule.targetType === "agent-task" &&
+    schedule.scheduleType === "one_time" &&
     principal.kind === "agent" &&
     (change?.taskType === undefined || change.taskType === "deferred") &&
     (change?.targetType === undefined || change.targetType === "agent-task") &&
