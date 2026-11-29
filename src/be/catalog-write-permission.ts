@@ -13,13 +13,30 @@ export function allowsWorkerCatalogWrites(principal: RbacPrincipal): boolean {
   );
 }
 
+/**
+ * In deny mode a deferral must keep waking the worker that deferred. An edit that
+ * moves it to another agent, or clears the assignee, would schedule work for
+ * someone else, which is the write the gate refuses. A delete changes no assignee.
+ */
+function keepsOwnAssignee(
+  agentId: string,
+  schedule: Pick<ScheduledTask, "targetAgentId">,
+  change: { targetAgentId?: string | null } | undefined,
+): boolean {
+  if (!change) return true;
+  const assignee =
+    change.targetAgentId !== undefined ? change.targetAgentId : schedule.targetAgentId;
+  return assignee === agentId;
+}
+
 export function canWriteSchedule(
   principal: RbacPrincipal,
-  schedule: Pick<ScheduledTask, "taskType" | "createdByAgentId">,
+  schedule: Pick<ScheduledTask, "taskType" | "createdByAgentId" | "targetAgentId">,
   source: "mcp" | "http",
   change?: {
     targetType?: ScheduledTask["targetType"];
     taskType?: string;
+    targetAgentId?: string | null;
   },
 ): boolean {
   const allowed = allowsWorkerCatalogWrites(principal);
@@ -30,7 +47,8 @@ export function canWriteSchedule(
     principal.kind === "agent" &&
     (allowed ||
       ((change?.taskType === undefined || change.taskType === "deferred") &&
-        (change?.targetType === undefined || change.targetType === "agent-task")))
+        (change?.targetType === undefined || change.targetType === "agent-task") &&
+        keepsOwnAssignee(principal.agentId, schedule, change)))
   ) {
     return can({
       principal,

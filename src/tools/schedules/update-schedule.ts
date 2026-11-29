@@ -216,7 +216,7 @@ export const registerUpdateScheduleTool = (server: McpServer) => {
         requestInfo.agentId,
         "anonymous-agent",
       );
-      if (!canWriteSchedule(principal, schedule, "mcp", { taskType, targetType })) {
+      if (!canWriteSchedule(principal, schedule, "mcp", { taskType, targetType, targetAgentId })) {
         return toolErr(
           "Changing schedules requires a lead, operator, user, or the owner of a deferral.",
           { data: { reason: "catalog_write_denied" } },

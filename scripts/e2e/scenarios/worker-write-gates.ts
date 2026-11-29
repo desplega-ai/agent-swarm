@@ -227,6 +227,30 @@ export const workerWriteGates: Scenario = {
         );
         const conversion = await conn.callTool("update-schedule", { scheduleId, taskType: "work" });
         expect(conversion.isError === true, "owner cannot convert a deferral to an ordinary task");
+        // A deferral must keep waking the worker that deferred: no reassignment, no clearing.
+        for (const targetAgentId of [other, null]) {
+          expectStatus(
+            await ctx.api("PATCH", `/api/schedules/${scheduleId}`, {
+              agentId: worker,
+              body: { targetAgentId },
+            }),
+            [403],
+            `owner cannot ${targetAgentId ? "reassign" : "clear"} the deferral's assignee over HTTP`,
+          );
+          const moved = await conn.callTool("patch-schedule", { scheduleId, targetAgentId });
+          expect(
+            moved.isError === true,
+            `owner cannot ${targetAgentId ? "reassign" : "clear"} the deferral's assignee over MCP`,
+          );
+        }
+        expectStatus(
+          await ctx.api("PATCH", `/api/schedules/${scheduleId}`, {
+            agentId: worker,
+            body: { targetAgentId: worker },
+          }),
+          [200],
+          "owner may restate itself as the deferral's assignee",
+        );
         const stranger = await ctx.connectMcp(other);
         try {
           for (const method of ["PATCH", "DELETE"]) {
