@@ -65,8 +65,9 @@ export function profileUpdateBody(
   if (allowCustomModel !== profile.allowCustomModel) body.allowCustomModel = allowCustomModel;
   const effort = form.effort || null;
   if (effort !== profile.effort) body.effort = effort;
+  // Compare normalized text: a stored "" or "  x " the form left alone is no change.
   const description = form.description.trim() || null;
-  if (description !== profile.description) body.description = description;
+  if (description !== ((profile.description ?? "").trim() || null)) body.description = description;
   const fallbacks = profile.fallbacks ?? [];
   if (form.fallbacks.join("\n") !== fallbacks.join("\n")) body.fallbacks = form.fallbacks;
   return body;

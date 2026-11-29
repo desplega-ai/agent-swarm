@@ -120,3 +120,122 @@ test("model profiles: a profile a schedule holds shows the 409 reason on delete"
     await api.delete(`/api/model-profiles/${name}`);
   }
 });
+
+const READ_ONLY_NOTICE = "Read only: writing model profiles needs the operator API key.";
+
+// Its own test: the mocked 403s are failed responses, which `clean` would flag.
+test("model profiles: a 403 closes the open write dialog and turns the page read only", async ({
+  page,
+  api,
+}) => {
+  const name = `claude-locked-${Date.now()}`;
+  const seed = await api.get<Profile>("/api/model-profiles/claude-regular");
+  await api.post("/api/model-profiles", { name, harness: "claude", model: seed.model });
+  // An edited seed, so its Reset action shows. Each test edits its own seed:
+  // the tests of this file run in parallel.
+  await api.patch("/api/model-profiles/claude-regular", { effort: "low" });
+  await page.route("**/api/model-profiles/*", (route) =>
+    ["PATCH", "DELETE"].includes(route.request().method())
+      ? route.fulfill({
+          status: 403,
+          contentType: "application/json",
+          body: JSON.stringify({ error: "Forbidden: operator key required" }),
+        })
+      : route.fallback(),
+  );
+  const expectLocked = async () => {
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(page.getByRole("alertdialog")).toHaveCount(0);
+    await expect(page.getByText(READ_ONLY_NOTICE, { exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "New profile", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: `Delete ${name}`, exact: true })).toHaveCount(0);
+  };
+  try {
+    // The edit dialog.
+    await page.goto("/settings/models");
+    await profileRow(page, name).getByText(name, { exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("combobox", { name: "Reasoning effort", exact: true }).click();
+    await page.getByRole("option", { name: "High", exact: true }).click();
+    await dialog.getByRole("button", { name: "Save", exact: true }).click();
+    await expectLocked();
+
+    // The delete confirmation.
+    await page.reload();
+    await page.getByRole("button", { name: `Delete ${name}`, exact: true }).click();
+    await page
+      .getByRole("alertdialog")
+      .getByRole("button", { name: "Delete", exact: true })
+      .click();
+    await expectLocked();
+
+    // The reset confirmation.
+    await page.reload();
+    await page
+      .getByRole("button", { name: "Reset claude-regular to default", exact: true })
+      .click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Reset", exact: true }).click();
+    await expectLocked();
+    await expect(
+      page.getByRole("button", { name: "Reset claude-regular to default", exact: true }),
+    ).toHaveCount(0);
+  } finally {
+    await page.unroute("**/api/model-profiles/*");
+    await api.delete(`/api/model-profiles/${name}`);
+    if (seed.seed?.defaults)
+      await api.patch("/api/model-profiles/claude-regular", seed.seed.defaults);
+  }
+});
+
+test.describe("phone", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+
+  test("model profiles: delete a custom profile and reset an edited seed at 390px", async ({
+    page,
+    api,
+    clean,
+  }) => {
+    const name = `claude-phone-${Date.now()}`;
+    const seed = await api.get<Profile>("/api/model-profiles/claude-ultra");
+    await api.post("/api/model-profiles", { name, harness: "claude", model: seed.model });
+    await api.patch("/api/model-profiles/claude-ultra", { effort: "low" });
+    let created = true;
+    try {
+      await page.goto("/settings/models");
+      // A tier seed is never deletable, on a phone row either.
+      await expect(
+        page.getByRole("button", { name: "Reset claude-ultra to default", exact: true }),
+      ).toBeVisible();
+      await expect(page.getByRole("button", { name: "Delete claude-ultra" })).toHaveCount(0);
+
+      await page.getByRole("button", { name: `Delete ${name}`, exact: true }).click();
+      await page
+        .getByRole("alertdialog")
+        .getByRole("button", { name: "Delete", exact: true })
+        .click();
+      await expect(page.getByRole("button", { name: `Delete ${name}`, exact: true })).toHaveCount(
+        0,
+      );
+      created = false;
+
+      await page
+        .getByRole("button", { name: "Reset claude-ultra to default", exact: true })
+        .click();
+      await page
+        .getByRole("alertdialog")
+        .getByRole("button", { name: "Reset", exact: true })
+        .click();
+      await expect(
+        page.getByRole("button", { name: "Reset claude-ultra to default", exact: true }),
+      ).toHaveCount(0);
+      await expect
+        .poll(async () => (await api.get<Profile>("/api/model-profiles/claude-ultra")).effort)
+        .toBeNull();
+      await clean.assertClean();
+    } finally {
+      if (created) await api.delete(`/api/model-profiles/${name}`);
+      if (seed.seed?.defaults)
+        await api.patch("/api/model-profiles/claude-ultra", seed.seed.defaults);
+    }
+  });
+});

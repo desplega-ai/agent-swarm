@@ -71,6 +71,7 @@ import {
   modelGroupsForHarness,
   pickDefaultModelForHarness,
 } from "@/lib/agent-runtime-models";
+import { useIsAdmin } from "@/lib/use-can";
 import { cn } from "@/lib/utils";
 
 /** Unset sentinel — no `REASONING_EFFORT_OVERRIDE` (harness-native default). */
@@ -201,6 +202,7 @@ export function AgentRuntimeSettings({ agent }: { agent: Agent }) {
   const setHarnessProvider = useSetAgentHarnessProvider();
   const gate = useFeatureGate(RUNTIME_EDIT_MIN_VERSION);
   const acpGate = useFeatureGate(ACP_RUNTIME_EDIT_MIN_VERSION);
+  const isAdmin = useIsAdmin();
 
   const configs = configsQuery.data ?? [];
   const [harness, setHarness] = useState<LocalHarnessProvider>(initialHarness);
@@ -649,12 +651,15 @@ export function AgentRuntimeSettings({ agent }: { agent: Agent }) {
                     ) : null}
                   </SelectContent>
                 </Select>
-                <Link
-                  to="/settings/models"
-                  className="text-xs text-muted-foreground hover:text-foreground hover:underline"
-                >
-                  Manage profiles
-                </Link>
+                {/* Settings > Models is an admin route: a non-admin would land on Appearance. */}
+                {isAdmin ? (
+                  <Link
+                    to="/settings/models"
+                    className="text-xs text-muted-foreground hover:text-foreground hover:underline"
+                  >
+                    Manage profiles
+                  </Link>
+                ) : null}
                 {modelProfileActive ? (
                   <ModelProfileCheckSummary
                     loading={modelProfileCheckable && modelProfileCheckQuery.isLoading}

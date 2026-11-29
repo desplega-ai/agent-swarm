@@ -119,10 +119,34 @@ function ProfilesTab({ readOnly, onForbidden }: { readOnly: boolean; onForbidden
   const harnesses = [...new Set(all.map((profile) => profile.harness))];
   const rows = harness === ALL_HARNESSES ? all : all.filter((p) => p.harness === harness);
 
-  function forbidden(err: Error) {
-    if (err instanceof ModelsApiError && err.status === 403) onForbidden();
+  function openReset(row: ModelProfile) {
+    setResetting(row);
+    setResetOpen(true);
   }
 
+  function openDelete(row: ModelProfile) {
+    setDeleting(row);
+    setDeleteError(null);
+    setDeleteOpen(true);
+  }
+
+  // A 403 closes every write dialog, so no enabled write button outlives the
+  // read-only switch and the read-only notice is what the operator sees.
+  function lockReadOnly() {
+    setEditing(undefined);
+    setResetOpen(false);
+    setDeleteOpen(false);
+    onForbidden();
+  }
+
+  /** True (and the tab locked) on a 403. */
+  function forbidden(err: Error): boolean {
+    if (!(err instanceof ModelsApiError) || err.status !== 403) return false;
+    lockReadOnly();
+    return true;
+  }
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the openers only call state setters.
   const columnDefs = useMemo<ColDef<ModelProfile>[]>(
     () => [
       {
@@ -194,8 +218,7 @@ function ProfilesTab({ readOnly, onForbidden }: { readOnly: boolean; onForbidden
                       aria-label={`Reset ${row.name} to default`}
                       onClick={(event) => {
                         event.stopPropagation();
-                        setResetting(row);
-                        setResetOpen(true);
+                        openReset(row);
                       }}
                     >
                       <RotateCcw className="h-4 w-4" />
@@ -215,9 +238,7 @@ function ProfilesTab({ readOnly, onForbidden }: { readOnly: boolean; onForbidden
                       aria-label={`Delete ${row.name}`}
                       onClick={(event) => {
                         event.stopPropagation();
-                        setDeleting(row);
-                        setDeleteError(null);
-                        setDeleteOpen(true);
+                        openDelete(row);
                       }}
                     >
                       <Trash2 className="h-4 w-4" />
@@ -233,6 +254,38 @@ function ProfilesTab({ readOnly, onForbidden }: { readOnly: boolean; onForbidden
     ],
     [readOnly],
   );
+
+  /** The grid's row actions, as 44px tap targets beside a phone row. */
+  function phoneControls(row: ModelProfile) {
+    return [
+      canResetProfileSeed(row) ? (
+        <Button
+          key="reset"
+          type="button"
+          size="icon"
+          variant="ghost"
+          className="h-9 w-9 text-muted-foreground"
+          aria-label={`Reset ${row.name} to default`}
+          onClick={() => openReset(row)}
+        >
+          <RotateCcw className="h-4 w-4" />
+        </Button>
+      ) : null,
+      isTierSeed(row) ? null : (
+        <Button
+          key="delete"
+          type="button"
+          size="icon"
+          variant="ghost"
+          className="h-9 w-9 text-muted-foreground"
+          aria-label={`Delete ${row.name}`}
+          onClick={() => openDelete(row)}
+        >
+          <Trash2 className="h-4 w-4" />
+        </Button>
+      ),
+    ];
+  }
 
   if (profiles.isLoading) return <PageSkeleton />;
 
@@ -296,6 +349,7 @@ function ProfilesTab({ readOnly, onForbidden }: { readOnly: boolean; onForbidden
                   profile.model,
                   effortText(profile),
                 ]}
+                controls={readOnly ? undefined : phoneControls(profile)}
               />
             );
           })}
@@ -326,7 +380,7 @@ function ProfilesTab({ readOnly, onForbidden }: { readOnly: boolean; onForbidden
           onOpenChange={(open) => {
             if (!open) setEditing(undefined);
           }}
-          onForbidden={onForbidden}
+          onForbidden={lockReadOnly}
         />
       ) : null}
 
@@ -401,8 +455,8 @@ function ProfilesTab({ readOnly, onForbidden }: { readOnly: boolean; onForbidden
                   },
                   // The 409 names what still holds the profile; keep the dialog open to show it.
                   onError: (err) => {
-                    forbidden(err);
-                    setDeleteError(err.message);
+                    if (forbidden(err)) toast.error(err.message);
+                    else setDeleteError(err.message);
                   },
                 });
               }}

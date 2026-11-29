@@ -51,6 +51,20 @@ describe("profileUpdateBody", () => {
     const form = { ...formFromProfile(edited), effort: "" as const, description: "  " };
     expect(profileUpdateBody(edited, form)).toEqual({ effort: null, description: null });
   });
+
+  test("a stored empty or padded description the form left alone is not sent", () => {
+    // A stray `description: null` would erase a concurrent description edit.
+    for (const description of ["", "   ", "  Smart tier on Claude  "]) {
+      const stored = { ...seed, description };
+      const form = { ...formFromProfile(stored), effort: "high" as const };
+      expect(profileUpdateBody(stored, form)).toEqual({ effort: "high" });
+    }
+  });
+
+  test("clearing a stored description sends null", () => {
+    const form = { ...formFromProfile(seed), description: "" };
+    expect(profileUpdateBody(seed, form)).toEqual({ description: null });
+  });
 });
 
 describe("profileCreateBody", () => {

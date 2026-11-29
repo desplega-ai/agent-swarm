@@ -123,7 +123,12 @@ export function ProfileDialog({
         onOpenChange(false);
       },
       onError: (err: Error) => {
-        if (err instanceof ModelsApiError && err.status === 403) onForbidden();
+        // A 403 closes this dialog (the page turns read-only), so the reason goes to a toast.
+        if (err instanceof ModelsApiError && err.status === 403) {
+          toast.error(err.message);
+          onForbidden();
+          return;
+        }
         setError(err.message);
       },
     };
