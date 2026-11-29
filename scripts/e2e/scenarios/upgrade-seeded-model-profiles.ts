@@ -8,7 +8,9 @@ import type { Scenario } from "../run";
 // this scenario edits two of them the way an operator would:
 //   - codex-ultra: effort set           -> kept, old model and all
 //   - cursor-smol: a fallback list set  -> kept
-// The untouched seeds move to today's map. The main API pins the fresh-DB values.
+// The untouched seeds move to today's map. The main API pins the fresh-DB values
+// and the `seed` status: a fresh seed reads `default`, an edit `edited`, and a
+// PATCH with `seed.defaults` resets it.
 const TODAY: Record<string, string> = {
   "codex-smart": "gpt-6.2-sol",
   "codex-ultra": "gpt-6.2-astra",
@@ -29,6 +31,50 @@ export const upgradeSeededModelProfiles: Scenario = {
     for (const [name, model] of Object.entries(TODAY)) {
       const fresh = await profile(ctx.api, name);
       expect(fresh.model === model, `fresh DB: ${name} is ${String(fresh.model)}, not ${model}`);
+    }
+
+    const seedState = async (api: ApiClient, name: string) =>
+      asRecord((await profile(api, name)).seed).state;
+    const seed = asRecord((await profile(ctx.api, "claude-smart")).seed);
+    expect(
+      seed.source === "tier" && seed.tier === "smart" && seed.state === "default",
+      `fresh DB: claude-smart seed is ${JSON.stringify(seed)}`,
+    );
+    const reset = { body: asRecord(seed.defaults) };
+    try {
+      expectStatus(
+        await ctx.api("PATCH", "/api/model-profiles/claude-smart", { body: { effort: "high" } }),
+        [200],
+        "edit claude-smart",
+      );
+      const state = await seedState(ctx.api, "claude-smart");
+      expect(state === "edited", `claude-smart after an edit reads ${String(state)}`);
+    } finally {
+      expectStatus(
+        await ctx.api("PATCH", "/api/model-profiles/claude-smart", reset),
+        [200],
+        "reset claude-smart to seed.defaults",
+      );
+    }
+    const resetState = await seedState(ctx.api, "claude-smart");
+    expect(resetState === "default", `claude-smart after a reset reads ${String(resetState)}`);
+
+    // A model the tier once shipped is `refresh-pending`: the next boot moves it.
+    const codexDefaults = { body: asRecord(asRecord((await profile(ctx.api, "codex-smart")).seed).defaults) };
+    try {
+      expectStatus(
+        await ctx.api("PATCH", "/api/model-profiles/codex-smart", { body: { model: "gpt-6.1-sol" } }),
+        [200],
+        "set codex-smart to a retired seed model",
+      );
+      const pending = await seedState(ctx.api, "codex-smart");
+      expect(pending === "refresh-pending", `codex-smart on a retired model reads ${String(pending)}`);
+    } finally {
+      expectStatus(
+        await ctx.api("PATCH", "/api/model-profiles/codex-smart", codexDefaults),
+        [200],
+        "reset codex-smart to seed.defaults",
+      );
     }
 
     const edited = editDbFixture(await loadDbFixture("base-db"), "seeded-model-profiles", (db) => {
@@ -60,7 +106,11 @@ export const upgradeSeededModelProfiles: Scenario = {
           row.model === TODAY[name] && row.effort === null,
           `${name}: an untouched seed stayed at ${String(row.model)} (effort ${String(row.effort)})`,
         );
+        const state = asRecord(row.seed).state;
+        expect(state === "default", `${name}: a moved seed reads ${String(state)}`);
       }
+      const editedState = await seedState(fixture.api, "codex-ultra");
+      expect(editedState === "edited", `codex-ultra: an edited seed reads ${String(editedState)}`);
       const ultra = await profile(fixture.api, "codex-ultra");
       expect(
         ultra.model === edited.result.codexUltra && ultra.effort === "high",

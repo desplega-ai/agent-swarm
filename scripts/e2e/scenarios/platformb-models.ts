@@ -256,6 +256,7 @@ export const platformbModels: Scenario = {
         JSON.stringify(await profileNamed(ctx, profileName)) === JSON.stringify(profile),
         "GET profile differs from the create response",
       );
+      expect(profile.seed === null, `A custom profile's seed is ${JSON.stringify(profile.seed)}`);
 
       response = await ctx.api("POST", "/api/model-profiles", {
         body: { name: profileName, harness: "claude", model: "opus" },
