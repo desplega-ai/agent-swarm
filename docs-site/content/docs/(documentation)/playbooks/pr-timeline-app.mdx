@@ -15,7 +15,7 @@ The PR timeline answers them on one screen. It is a [Swarm App](/docs/apps) with
 
 ## What it shows
 
-- **One row per PR**, grouped into sections by what the PR needs next: ready but not queued, checks running, in review, conflicts, in the merge queue, shipping, shipped, and quiet (no activity for 72 hours).
+- **One row per PR**, grouped into sections by what the PR needs next: shipping, merge queue, ready but not queued, checks running, failing, in review, conflicts, agent working with no CI yet, drafts, shipped, and quiet. Quiet holds PRs with no activity for 72 hours and open PRs that match no other section.
 - **A lane per row** on a shared time axis: check runs per workflow, merge queue entry and position, the build on the merge commit, and the deployment that put it live. Running checks get an ETA from past job durations.
 - **A task track under each lane**: the swarm tasks linked to the PR, coloured by kind (implement, review, fix, lead), each linking to its task and session.
 - **A detail panel** per PR: the CI job graph by stage, the related swarm tasks, and the swarm workflow runs the PR triggered, with their steps as a waterfall.
@@ -45,10 +45,11 @@ Search, a repo filter, zoom and pan, keyboard navigation, and light and dark the
 | Timeline page | One self-contained HTML page | Draws the board, calls the script through `window.appContext.action("api", { op, ... })` |
 | PR timeline App | An App definition with one page holding a `PageFrame`, and one `script` action named `api` | Hosts the page in the dashboard and allowlists the one action it may call |
 
-The App definition is small. `actions` on the `PageFrame` is the allowlist: the page can call `api` and nothing else, and it holds no credential.
+The App definition is small. It has no tables, but `models` is required, so it stays an empty object. `actions` on the `PageFrame` is the allowlist: the page can call `api` and nothing else, and it holds no credential.
 
 ```json
 {
+  "models": {},
   "actions": { "api": { "kind": "script", "scriptId": "<script id>" } },
   "pages": {
     "main": {
@@ -80,12 +81,14 @@ The App definition is small. `actions` on the `PageFrame` is the allowlist: the 
 
 ## Caching
 
-A full GitHub rebuild takes about 10 seconds. The page never waits for one.
+A full GitHub rebuild takes about 10 seconds. Once a snapshot exists in the browser or in KV, the page does not wait for one.
 
-1. **Browser first.** The page paints its last snapshot from `localStorage` at once.
-2. **Server snapshot.** `op: "timeline", mode: "cached"` returns the KV snapshot at any age, with `ageMs` and a 45 second `ttlMs`. It answers in under a second.
+1. **Browser first.** When this browser has a saved snapshot, the page paints it from `localStorage` at once.
+2. **Server snapshot.** `op: "timeline", mode: "cached"` returns the KV snapshot at any age, with `ageMs` and a 45 second `ttlMs`. When a KV snapshot exists, it answers in under a second. When none exists, the same call rebuilds from GitHub first.
 3. **Revalidate.** When the snapshot is older than the TTL, the page calls `timeline` without `mode`. The script rebuilds from GitHub, unless a `building` key in KV says another call is already rebuilding: then it returns the stale snapshot with `revalidating: true`. A Refresh button passes `force: true`.
-4. **Keep it warm.** Snapshots live 24 hours in KV so a cold page always paints. Freshness comes from the snapshot's timestamp, not the expiry. The page polls every 60 seconds while visible.
+4. **Keep it warm.** Snapshots live 24 hours in KV, so a new browser paints from KV while someone opened the page in the last day. Freshness comes from the snapshot's timestamp, not the expiry. The page polls every 60 seconds while visible.
+
+**Cold cache.** On a first visit with empty browser storage and no KV snapshot (the first ever load, or 24 hours after the last one), the page waits for the full GitHub rebuild, about 10 seconds, before it draws anything.
 5. **Prefetch details.** Hovering a row prefetches its `detail`, so the job graph opens from memory.
 
 The same KV namespace keeps the last 25 successful durations per CI job. The ETA of a running check is its start plus the median.
@@ -99,7 +102,7 @@ Swarm KV has no compare-and-set. Two callers can still rebuild in the same secon
 Build it in this order. Each step is usable on its own.
 
 1. **Store the token.** Save a GitHub token with read access to pull requests, checks, deployments and Actions as a secret, then add a credential binding with `allowedHosts: ["api.github.com"]` and the header `Authorization: Bearer [REDACTED:GITHUB_TOKEN]`. Run a one-line script that queries `viewer { login }` to prove it works.
-2. **Write the `timeline` op.** One script, one GraphQL query for the PR list with check rollups, one `db_query` for linked tasks. Return plain JSON: PRs with their segments (checks, queue, build, deploy) and tasks. Run it with `script-run` until the output looks right.
+2. **Write the `timeline` op.** One script in two GitHub phases: a light search that returns only repository names and PR numbers, then the heavy fields (check rollups, merge queue, deployments) in aliased queries of 5 PRs each. One search page with check rollups times out at GitHub. Add one `db_query` for linked tasks. Return plain JSON: PRs with their segments (checks, queue, build, deploy) and tasks. Run it with `script-run` until the output looks right.
 3. **Start from a custom page.** Create an HTML page that calls `window.appContext.action("api", { op: "timeline" })` and draws one row per PR with absolutely positioned bars on a time axis. Iterate locally: save one snapshot to a file and serve the page with a stub `appContext` that returns it.
 4. **Wrap it in an App.** Create the App with the definition above, open `/apps/<id>`, and check that the page loads live data.
 5. **Add the cache.** Write the snapshot to KV, add `mode: "cached"`, the `building` key and the page's `localStorage` paint.
@@ -107,7 +110,7 @@ Build it in this order. Each step is usable on its own.
 
 ## Message to your lead
 
-> Build me a Swarm App called PR timeline: every open PR and every PR merged in the last 48 hours across our GitHub organization `<org>`, on one horizontal timeline. Back it with one script action named `api` that reads GitHub GraphQL through a credential binding for api.github.com (never put the token in the script or the page) and the swarm database through read-only `db_query`. Per PR, show check runs grouped by workflow, the merge queue entry, the build on the merge commit and the deployment on the merge SHA. Under each PR, show the swarm tasks linked to it (`vcsRepo` and `vcsNumber`, or the PR URL in the task text) with links to the task and its session, and in a detail panel the CI job graph and the swarm workflow runs the PR triggered. Group rows by what the PR needs next: ready but not queued, checks running, in review, conflicts, merge queue, shipping, shipped, quiet. Draw it as a custom HTML page inside a PageFrame. Cache the snapshot in KV for 45 seconds with stale-while-revalidate and one rebuilder at a time. Send me the App link and a screenshot when it loads real data.
+> Build me a Swarm App called PR timeline: every open PR and every PR merged in the last 48 hours across our GitHub organization `<org>`, on one horizontal timeline. Back it with one script action named `api` that reads GitHub GraphQL through a credential binding for api.github.com (never put the token in the script or the page) and the swarm database through read-only `db_query`. Per PR, show check runs grouped by workflow, the merge queue entry, the build on the merge commit and the deployment on the merge SHA. Under each PR, show the swarm tasks linked to it (`vcsRepo` and `vcsNumber`, or the PR URL in the task text) with links to the task and its session, and in a detail panel the CI job graph and the swarm workflow runs the PR triggered. Group rows by what the PR needs next: shipping, merge queue, ready but not queued, checks running, failing, in review, conflicts, agent working with no CI yet, drafts, shipped, and quiet (no activity for 72 hours, or open with no other match). Fetch PRs in two phases: a search for repository names and numbers, then check rollups in aliased batches of 5 PRs. Draw it as a custom HTML page inside a PageFrame. Cache the snapshot in KV for 45 seconds with stale-while-revalidate and one rebuilder at a time. Send me the App link and a screenshot when it loads real data.
 
 ## Lessons
 
