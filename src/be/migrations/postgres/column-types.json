@@ -1548,6 +1548,13 @@
         "evidence": "packages/storage/src/repositories/rbac.ts:132, src/be/rbac-roles.ts:112,460 and trigger trg_users_default_role (109_rbac_roles.sql:53) all omit createdAt -> DEFAULT CURRENT_TIMESTAMP"
       }
     },
+    "profile_sync_receipts": {
+      "createdAt": {
+        "class": "timestamptz",
+        "format": "iso-ms-z",
+        "evidence": "packages/storage/src/repositories/agents.ts insertProfileSyncReceipts binds createdAt = new Date().toISOString() (src/be/profile-sync-receipts.ts)"
+      }
+    },
     "prompt_template_history": {
       "body": {
         "class": "text",

@@ -292,8 +292,8 @@
       "scenarios": ["knowledge-agentfs-edges"]
     },
     "agent-profile-and-tools": {
-      "description": "Agent profile versions and coaching, agent tools over MCP, preferences",
-      "scenarios": ["core-agent-profile", "core-agent-tools", "core-preferences"]
+      "description": "Agent profile versions and coaching, final profile sync receipts, agent tools over MCP, preferences",
+      "scenarios": ["core-agent-profile", "core-agent-tools", "core-preferences", "profile-sync-receipts"]
     },
     "agentfs-personal-keys": {
       "description": "User identity, personal key creation, pending membership and unsupported agent-fs servers",

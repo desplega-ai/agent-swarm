@@ -166,13 +166,13 @@ import { refreshIdentityIfChanged } from "./identity-refresh.ts";
 import {
   bootIdentityBaselines,
   fetchProfileSyncRejectionBanner,
+  finalProfileSync,
   HEARTBEAT_MD_PATH,
   IDENTITY_MD_PATH,
   prependProfileSyncRejectionBanner,
   resolveClaudeMdPath,
   SETUP_SCRIPT_PATH,
   SOUL_MD_PATH,
-  syncProfileFilesToServer,
   TOOLS_MD_PATH,
   WORKSPACE_CLAUDE_MD_PATH,
   writeIdentityBaselines,
@@ -6039,6 +6039,7 @@ export async function checkCompletedProcesses(
         assistantText,
         finalProgress,
         serverTerminalStatus,
+        hasLocalEnvironment,
       }) => {
         const deadline = finalUpdateDeadline();
         // Cost and finish share one budget, including sessions aborted after task completion.
@@ -6266,7 +6267,8 @@ export async function checkCompletedProcesses(
         } finally {
           try {
             await costSave;
-            if (apiConfig) await removeActiveSession(apiConfig, taskId);
+            // A local session keeps its active session until the final profile sync below ran.
+            if (apiConfig && !hasLocalEnvironment) await removeActiveSession(apiConfig, taskId);
           } finally {
             state.activeTasks.delete(taskId);
             if (triggerType === "task_assigned" || triggerType === "task_resumed") {
@@ -6297,7 +6299,9 @@ export async function checkCompletedProcesses(
   // per-adapter code. Idempotent: the profile route only writes a new context
   // version when the content hash changes, so pi's double-sync and claude's
   // redundant POST collapse to a no-op. NON-FATAL — never blocks completion;
-  // failures are logged (scrubbed) inside the helper.
+  // failures are logged (scrubbed) inside the helper and recorded as a receipt
+  // per task. The active sessions of these tasks are removed only after that,
+  // so "no active session" means the final sync was attempted and recorded.
   //
   // The local-env gate is per FINISHED session, snapshotted at spawn time —
   // NOT the mutable global `state.hasLocalEnvironment`. The runner lets
@@ -6309,15 +6313,21 @@ export async function checkCompletedProcesses(
   // CLAUDE.md source from those sessions' providers (review finding 2 + 1).
   const localCompleted = completedTasks.filter((t) => t.hasLocalEnvironment);
   if (apiConfig && localCompleted.length > 0) {
-    await syncProfileFilesToServer({
-      agentId: apiConfig.agentId,
-      apiUrl: apiConfig.apiUrl,
-      apiKey: apiConfig.apiKey,
-      changeSource: "session_sync",
-      claudeMdPath: resolveClaudeMdPath(localCompleted.map((t) => t.harnessProvider)),
-    }).catch((err) => {
+    try {
+      await finalProfileSync({
+        agentId: apiConfig.agentId,
+        apiUrl: apiConfig.apiUrl,
+        apiKey: apiConfig.apiKey,
+        changeSource: "session_sync",
+        claudeMdPath: resolveClaudeMdPath(localCompleted.map((t) => t.harnessProvider)),
+        taskIds: localCompleted.map((t) => t.taskId),
+        runtimeInstanceId: apiConfig.runtimeInstanceId,
+      });
+    } catch (err) {
       console.warn(`[${role}] ${scrubSecrets(`Profile sync failed: ${err}`)}`);
-    });
+    } finally {
+      await Promise.all(localCompleted.map((t) => removeActiveSession(apiConfig, t.taskId)));
+    }
   }
 }
 

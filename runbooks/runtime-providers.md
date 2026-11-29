@@ -124,6 +124,9 @@ Per-task runtimes retain their existing post-task reporting and exit grace.
 
 The API inserts the provisioning row and mints a scoped runtime token before the infrastructure request.
 Registration activates that row. Termination revokes its runtime and child tokens and reconciles agent liveness.
+A terminate call that throws is checked with `status`: `exited` or `failed` (Docker maps a missing container to `exited`) confirms the stop.
+Anything else fences the row (offline, tokens revoked) and records `runtime_instances.terminate_error`, exposed as `terminateError` on runtime instance reads.
+A runtime is stopped only when it is offline with no `terminateError`. Orphan reconciliation retries the terminate of a listed offline row and clears the error once the terminate succeeds or the provider listing no longer has the runtime.
 Registration timeouts and provision failures use persisted retry deadlines and a pool circuit breaker.
 Provider death triggers heartbeat recovery for sessions and sessionless tasks dispatched to that runtime.
 With runtime pools enabled, dispatch records each task's runtime in `agent_tasks.runtime_instance_id` within the claim transaction.
@@ -422,8 +425,9 @@ kind. The key is `swarm-ws-<agentId>-<slot>`, with no pool id or generation, so 
 survives a rebind or re-enable. The supervisor allocates `runtime_instances.workspace_slot`
 (lowest free per agent) inside the provision transaction; a partial unique index on
 `(agent_id, workspace_slot)` for non-offline rows fences concurrent allocation.
-Because `terminateRuntime` marks a row offline even when infrastructure terminate
-failed, each adapter also refuses a volume a live container still mounts.
+A row whose terminate failed keeps its slot while `terminate_error` is set, so a
+replacement gets another slot. Each adapter also refuses a volume a live container
+still mounts.
 
 Unlike the cache, the workspace fails closed and is never released. The adapter
 must echo `meta.workspaceKey` on the handle. A missing echo (an old remote

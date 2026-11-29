@@ -698,6 +698,66 @@
           }
         }
       },
+      "ProfileSyncReceipt": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "agentId": {
+            "type": "string"
+          },
+          "taskId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "runtimeInstanceId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "synced",
+              "failed"
+            ]
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fieldDigests": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "profileDigest": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "agentId",
+          "taskId",
+          "runtimeInstanceId",
+          "status",
+          "error",
+          "fieldDigests",
+          "profileDigest",
+          "createdAt"
+        ]
+      },
       "AgentHistoryEvent": {
         "type": "object",
         "properties": {
@@ -7709,6 +7769,12 @@
               "null"
             ]
           },
+          "terminateError": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "provisionRequestedAt": {
             "type": [
               "string",
@@ -8378,6 +8444,213 @@
           },
           "403": {
             "description": "Can only recover orphaned tasks for the calling agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/agents/{id}/profile-sync-receipts": {
+      "post": {
+        "summary": "Record the outcome of a worker's final profile sync",
+        "description": "Written by the runner after its final profile sync for the tasks whose sessions just ended, before it removes their active sessions. One receipt per task. The API stamps `profileDigest` (sha256 of the synced profile fields it holds now) and the runtime from `X-Runtime-Instance-ID`. Only the agent itself may record its receipts.",
+        "tags": [
+          "Agents"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Identifies the concrete runtime instance (worker process) making the call, as generated at its boot. Required to tie the receipt to a runtime when multi-runtime mode (MULTI_RUNTIME_ENABLED) is on; ignored otherwise."
+            },
+            "required": false,
+            "description": "Identifies the concrete runtime instance (worker process) making the call, as generated at its boot. Required to tie the receipt to a runtime when multi-runtime mode (MULTI_RUNTIME_ENABLED) is on; ignored otherwise.",
+            "name": "X-Runtime-Instance-ID",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "taskIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "minItems": 1,
+                    "maxItems": 100
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "synced",
+                      "failed"
+                    ]
+                  },
+                  "error": {
+                    "type": "string",
+                    "maxLength": 2000
+                  },
+                  "fieldDigests": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    }
+                  }
+                },
+                "required": [
+                  "taskIds",
+                  "status"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Receipts recorded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "receipts": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ProfileSyncReceipt"
+                      }
+                    }
+                  },
+                  "required": [
+                    "receipts"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller is not the agent the receipts belong to",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Agent not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "summary": "List an agent's final profile sync receipts",
+        "description": "Newest first. A task whose local session ended with no receipt never reported its final sync. A receipt whose `profileDigest` differs from `currentProfileDigest` means the profile was written after that sync.",
+        "tags": [
+          "Agents"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": false,
+            "name": "taskId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Receipts and the digest of the agent's current profile",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "receipts": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ProfileSyncReceipt"
+                      }
+                    },
+                    "currentProfileDigest": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "receipts",
+                    "currentProfileDigest"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Agent not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -14500,6 +14773,12 @@
                             "type": "integer"
                           },
                           "provisionError": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "terminateError": {
                             "type": [
                               "string",
                               "null"

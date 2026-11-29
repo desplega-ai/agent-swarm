@@ -1089,9 +1089,12 @@ function baselineFieldsOf(payload: ProfilePayload): Record<string, string> {
  * writes a new `context_versions` row when the content hash changes, so a
  * redundant sync (pi extension + runner, or an unchanged file) is a no-op.
  *
- * Always resolves (never throws) — failures are logged, not propagated.
+ * Always resolves (never throws) — failures are logged, not propagated, and
+ * returned in the result so the caller can record them.
  */
-export async function syncProfileFilesToServer(opts: ProfileSyncOptions): Promise<void> {
+export async function syncProfileFilesToServer(
+  opts: ProfileSyncOptions,
+): Promise<ProfileSyncResult> {
   const changeSource = opts.changeSource ?? "session_sync";
   const fields = opts.fields ?? ["identity", "claude", "setup"];
 
@@ -1111,9 +1114,19 @@ export async function syncProfileFilesToServer(opts: ProfileSyncOptions): Promis
     claudeMdPath,
     opts.agentId,
   );
+  const result: ProfileSyncResult = { fieldDigests: {}, errors: [] };
+  const recordOutcome = (payload: ProfilePayload, accepted: boolean) => {
+    if (!accepted) {
+      result.errors.push(`${payload.label} sync failed`);
+      return;
+    }
+    for (const [field, content] of Object.entries(baselineFieldsOf(payload)))
+      result.fieldDigests[field] = contentSha256(content);
+  };
   const synced: Record<string, string> = {};
   for (const payload of payloads) {
     const profile = await postProfileUpdate(opts, payload);
+    recordOutcome(payload, profile !== false);
     if (profile) Object.assign(synced, await adoptDroppedIdentityFields(payload, profile, io));
   }
   await advanceIdentityBaselines(synced, io);
@@ -1132,7 +1145,8 @@ export async function syncProfileFilesToServer(opts: ProfileSyncOptions): Promis
           claudeMdPath,
           opts.agentId,
         );
-        for (const payload of claude) await postProfileUpdate(bounded, payload);
+        for (const payload of claude)
+          recordOutcome(payload, (await postProfileUpdate(bounded, payload)) !== false);
       },
       { waitMs },
     );
@@ -1144,6 +1158,55 @@ export async function syncProfileFilesToServer(opts: ProfileSyncOptions): Promis
           `[profile-sync] no CLAUDE.md lock (${locked.reason})${detail} — backstop sync skipped`,
         ),
       );
+      result.errors.push(`claude sync skipped: no CLAUDE.md lock (${locked.reason})`);
     }
   }
+  return result;
+}
+
+/** What one `syncProfileFilesToServer` run did, from the response to each update it sent. */
+export interface ProfileSyncResult {
+  /** Field -> sha256 of the content of each update the API accepted. */
+  fieldDigests: Record<string, string>;
+  /** One line per update the API did not accept, or a group the sync had to skip. */
+  errors: string[];
+}
+
+/**
+ * The final sync of a batch of finished tasks: runs the sync and records its
+ * outcome as a receipt per task, so the API shows whether it landed. A receipt
+ * that cannot be written is logged; the missing receipt is the visible signal.
+ */
+export async function finalProfileSync(
+  opts: ProfileSyncOptions & { taskIds: readonly string[]; runtimeInstanceId?: string },
+): Promise<ProfileSyncResult> {
+  let result: ProfileSyncResult;
+  try {
+    result = await syncProfileFilesToServer(opts);
+  } catch (err) {
+    result = { fieldDigests: {}, errors: [err instanceof Error ? err.message : String(err)] };
+  }
+  const doFetch = opts.fetchImpl ?? fetch;
+  try {
+    const resp = await doFetch(`${opts.apiUrl}/api/agents/${opts.agentId}/profile-sync-receipts`, {
+      method: "POST",
+      headers: {
+        ...profileSyncHeaders(opts),
+        "Content-Type": "application/json",
+        ...(opts.runtimeInstanceId ? { "X-Runtime-Instance-ID": opts.runtimeInstanceId } : {}),
+      },
+      body: JSON.stringify({
+        taskIds: opts.taskIds,
+        status: result.errors.length ? "failed" : "synced",
+        ...(result.errors.length ? { error: result.errors.join("; ").slice(0, 2000) } : {}),
+        fieldDigests: result.fieldDigests,
+      }),
+      signal: AbortSignal.timeout(CLAUDE_MD_SYNC_TIMEOUT_MS),
+    });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.warn(scrubSecrets(`[profile-sync] could not record the final sync receipt: ${msg}`));
+  }
+  return result;
 }

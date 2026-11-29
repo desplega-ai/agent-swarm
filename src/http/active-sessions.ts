@@ -14,10 +14,22 @@ import {
   updateActiveSessionProviderSessionId,
 } from "../be/db";
 import { getActiveSessionById } from "../be/db/active-sessions";
-import { type ActiveSession, ActiveSessionSchema, AgentTaskSchema } from "../types";
+import { getAgentById } from "../be/db/agents";
+import {
+  listProfileSyncReceipts,
+  profileDigest,
+  recordProfileSyncReceipts,
+} from "../be/db/profile-sync-receipts";
+import {
+  type ActiveSession,
+  ActiveSessionSchema,
+  AgentTaskSchema,
+  ProfileSyncReceiptSchema,
+} from "../types";
 import { isMultiRuntimeEnabled } from "../utils/multi-runtime";
 import { getRequestAuth } from "../utils/request-auth-context";
-import { bodyTask, route } from "./route-def";
+import { scrubSecrets } from "../utils/secret-scrubber";
+import { bodyTask, route, runtimeInstanceHeader } from "./route-def";
 import { readableByFor, resolveSessionActor } from "./session-access";
 import { jsonError } from "./utils";
 
@@ -166,6 +178,64 @@ const recoverOrphanedTasks = route({
   rbac: { ungated: "worker runner bookkeeping for its own active session; no user flow writes it" },
 });
 
+const createProfileSyncReceipts = route({
+  method: "post",
+  path: "/api/agents/{id}/profile-sync-receipts",
+  pattern: ["api", "agents", null, "profile-sync-receipts"],
+  session: {
+    bodyTaskIds: (body) => ((body as { taskIds?: unknown } | null)?.taskIds as unknown[]) ?? [],
+  },
+  summary: "Record the outcome of a worker's final profile sync",
+  description:
+    "Written by the runner after its final profile sync for the tasks whose sessions just ended, before it removes their active sessions. One receipt per task. The API stamps `profileDigest` (sha256 of the synced profile fields it holds now) and the runtime from `X-Runtime-Instance-ID`. Only the agent itself may record its receipts.",
+  tags: ["Agents"],
+  params: z.object({ id: z.string() }),
+  headers: runtimeInstanceHeader("tie the receipt to a runtime"),
+  body: z.object({
+    taskIds: z.array(z.string().min(1)).min(1).max(100),
+    status: z.enum(["synced", "failed"]),
+    error: z.string().max(2000).optional(),
+    fieldDigests: z.record(z.string(), z.string().regex(/^[0-9a-f]{64}$/)).optional(),
+  }),
+  responses: {
+    201: {
+      description: "Receipts recorded",
+      schema: z.object({ receipts: z.array(ProfileSyncReceiptSchema) }),
+    },
+    400: { description: "Validation error" },
+    403: { description: "Caller is not the agent the receipts belong to" },
+    404: { description: "Agent not found" },
+  },
+  rbac: {
+    ungated: "self only: the handler refuses a caller whose X-Agent-ID is not the path agent",
+  },
+});
+
+const listProfileSyncReceiptsRoute = route({
+  method: "get",
+  path: "/api/agents/{id}/profile-sync-receipts",
+  pattern: ["api", "agents", null, "profile-sync-receipts"],
+  summary: "List an agent's final profile sync receipts",
+  description:
+    "Newest first. A task whose local session ended with no receipt never reported its final sync. A receipt whose `profileDigest` differs from `currentProfileDigest` means the profile was written after that sync.",
+  tags: ["Agents"],
+  params: z.object({ id: z.string() }),
+  query: z.object({
+    taskId: z.string().min(1).optional(),
+    limit: z.coerce.number().int().min(1).max(200).optional(),
+  }),
+  responses: {
+    200: {
+      description: "Receipts and the digest of the agent's current profile",
+      schema: z.object({
+        receipts: z.array(ProfileSyncReceiptSchema),
+        currentProfileDigest: z.string(),
+      }),
+    },
+    404: { description: "Agent not found" },
+  },
+});
+
 const FOREIGN_SESSION_DENIED = "Agent tokens can only change their own agent's active sessions";
 
 /** The agent an `aseph_` token is bound to; null for the shared key, which keeps full access. */
@@ -207,6 +277,50 @@ export async function handleActiveSessions(
       readableByFor(await resolveSessionActor(req, myAgentId)),
     );
     listActiveSessions.respond(res, 200, { sessions });
+    return true;
+  }
+
+  if (createProfileSyncReceipts.match(req.method, pathSegments)) {
+    const parsed = await createProfileSyncReceipts.parse(req, res, pathSegments, queryParams);
+    if (!parsed) return true;
+    if (myAgentId !== parsed.params.id) {
+      jsonError(res, "Only the agent itself can record its profile sync receipts", 403);
+      return true;
+    }
+    const agent = await getAgentById(parsed.params.id);
+    if (!agent) {
+      jsonError(res, "Agent not found", 404);
+      return true;
+    }
+    const header = req.headers["x-runtime-instance-id"];
+    const receipts = await recordProfileSyncReceipts({
+      agent,
+      taskIds: parsed.body.taskIds,
+      runtimeInstanceId: (Array.isArray(header) ? header[0] : header) || null,
+      status: parsed.body.status,
+      error: parsed.body.error ? scrubSecrets(parsed.body.error) : null,
+      fieldDigests: parsed.body.fieldDigests ?? {},
+    });
+    createProfileSyncReceipts.respond(res, 201, { receipts });
+    return true;
+  }
+
+  if (listProfileSyncReceiptsRoute.match(req.method, pathSegments)) {
+    const parsed = await listProfileSyncReceiptsRoute.parse(req, res, pathSegments, queryParams);
+    if (!parsed) return true;
+    const agent = await getAgentById(parsed.params.id);
+    if (!agent) {
+      jsonError(res, "Agent not found", 404);
+      return true;
+    }
+    listProfileSyncReceiptsRoute.respond(res, 200, {
+      receipts: await listProfileSyncReceipts(
+        agent.id,
+        parsed.query.taskId,
+        parsed.query.limit ?? 50,
+      ),
+      currentProfileDigest: profileDigest(agent),
+    });
     return true;
   }
 

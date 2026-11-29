@@ -322,6 +322,28 @@ export function agentsContract(engine: ContractEngine): void {
       expect(await repo.deleteActiveSessionsByAgent("a1")).toBe(1);
     });
 
+    test("profile sync receipts: newest first, filtered by task", async () => {
+      await repo.insertAgent(newAgent({ id: "a1" }));
+      const receipt = (id: string, taskId: string, createdAt: string) => ({
+        id,
+        agentId: "a1",
+        taskId,
+        runtimeInstanceId: "r1",
+        status: "synced" as const,
+        error: null,
+        fieldDigests: '{"toolsMd":"x"}',
+        profileDigest: "d",
+        createdAt,
+      });
+      await repo.insertProfileSyncReceipts([receipt("p1", "t1", T0), receipt("p2", "t2", T1)]);
+      expect((await repo.listProfileSyncReceipts("a1", undefined, 10)).map((r) => r.id)).toEqual([
+        "p2",
+        "p1",
+      ]);
+      expect(await repo.listProfileSyncReceipts("a1", "t1", 10)).toEqual([receipt("p1", "t1", T0)]);
+      expect(await repo.listProfileSyncReceipts("a1", undefined, 1)).toHaveLength(1);
+    });
+
     test("capacity counts in-progress tasks and reviewed offers; daily counts by UTC day", async () => {
       await repo.insertAgent(newAgent({ id: "a1" }));
       const task = (

@@ -402,6 +402,131 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/agents/{id}/profile-sync-receipts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List an agent's final profile sync receipts
+         * @description Newest first. A task whose local session ended with no receipt never reported its final sync. A receipt whose `profileDigest` differs from `currentProfileDigest` means the profile was written after that sync.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    taskId?: string;
+                    limit?: number;
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Receipts and the digest of the agent's current profile */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            receipts: components["schemas"]["ProfileSyncReceipt"][];
+                            currentProfileDigest: string;
+                        };
+                    };
+                };
+                /** @description Agent not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Record the outcome of a worker's final profile sync
+         * @description Written by the runner after its final profile sync for the tasks whose sessions just ended, before it removes their active sessions. One receipt per task. The API stamps `profileDigest` (sha256 of the synced profile fields it holds now) and the runtime from `X-Runtime-Instance-ID`. Only the agent itself may record its receipts.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /** @description Identifies the concrete runtime instance (worker process) making the call, as generated at its boot. Required to tie the receipt to a runtime when multi-runtime mode (MULTI_RUNTIME_ENABLED) is on; ignored otherwise. */
+                    "X-Runtime-Instance-ID"?: string;
+                };
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        taskIds: string[];
+                        /** @enum {string} */
+                        status: "synced" | "failed";
+                        error?: string;
+                        fieldDigests?: {
+                            [key: string]: string;
+                        };
+                    };
+                };
+            };
+            responses: {
+                /** @description Receipts recorded */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            receipts: components["schemas"]["ProfileSyncReceipt"][];
+                        };
+                    };
+                };
+                /** @description Validation error */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Caller is not the agent the receipts belong to */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Agent not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/agents/{id}/delete": {
         parameters: {
             query?: never;
@@ -3511,6 +3636,7 @@ export interface paths {
                                 } | null;
                                 provisionAttempts?: number;
                                 provisionError?: string | null;
+                                terminateError?: string | null;
                                 provisionRequestedAt?: string | null;
                                 draining?: boolean;
                                 idleSince?: string | null;
@@ -33564,6 +33690,21 @@ export interface components {
             capabilities: string[];
             leadOnly?: boolean;
         };
+        ProfileSyncReceipt: {
+            id: string;
+            agentId: string;
+            taskId: string | null;
+            runtimeInstanceId: string | null;
+            /** @enum {string} */
+            status: "synced" | "failed";
+            error: string | null;
+            fieldDigests: {
+                [key: string]: string;
+            };
+            profileDigest: string;
+            /** Format: date-time */
+            createdAt: string;
+        };
         AgentHistoryEvent: {
             id: string;
             agentId: string;
@@ -35404,6 +35545,7 @@ export interface components {
             } | null;
             provisionAttempts?: number;
             provisionError?: string | null;
+            terminateError?: string | null;
             provisionRequestedAt?: string | null;
             draining?: boolean;
             idleSince?: string | null;

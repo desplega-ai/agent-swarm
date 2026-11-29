@@ -767,6 +767,11 @@ export function runtimePoolsContract(engine: ContractEngine): void {
       expect(await repo.markRuntimeOffline("r2", "a2")).toBeNull();
       expect(await repo.markRuntimeOffline("r2", "a1")).toMatchObject({ status: "offline" });
       expect(await repo.listWorkspaceSlotsInUse("a1")).toEqual([0]);
+      // An offline row whose stop is unconfirmed keeps its workspace slot.
+      await repo.setRuntimeTerminateError("r2", "terminate failed");
+      expect(await repo.listWorkspaceSlotsInUse("a1")).toEqual([0, 1]);
+      await repo.setRuntimeTerminateError("r2", null);
+      expect(await repo.listWorkspaceSlotsInUse("a1")).toEqual([0]);
 
       await storage.executor.run(sql`
         UPDATE runtime_pools SET consecutive_failures = 3, circuit_open_until = ${T1} WHERE id = 'p1'`);
