@@ -2089,6 +2089,33 @@
       "exempt": "identifier"
     }
   },
+  "profile_sync_receipts": {
+    "id": {
+      "exempt": "identifier"
+    },
+    "agentId": {
+      "exempt": "identifier"
+    },
+    "taskId": {
+      "exempt": "identifier"
+    },
+    "runtimeInstanceId": {
+      "exempt": "identifier"
+    },
+    "status": {
+      "exempt": "enum or fixed-format value"
+    },
+    "error": "scrubbed",
+    "fieldDigests": {
+      "exempt": "hash or digest"
+    },
+    "profileDigest": {
+      "exempt": "hash or digest"
+    },
+    "createdAt": {
+      "exempt": "timestamp"
+    }
+  },
   "prompt_template_history": {
     "id": {
       "exempt": "identifier"
@@ -2265,7 +2292,8 @@
     "external_handle": {
       "exempt": "provider handle must round trip byte exact"
     },
-    "provision_error": "scrubbed"
+    "provision_error": "scrubbed",
+    "terminate_error": "scrubbed"
   },
   "scheduled_tasks": {
     "id": {
