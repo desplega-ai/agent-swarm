@@ -121,7 +121,7 @@ export function AgentAppearancePicker({ avatar, onChange, trigger }: AgentAppear
                   title={hex}
                   onClick={() => pickColor(hex)}
                   className={cn(
-                    "h-6 w-6 rounded-full shrink-0 transition-transform hover:scale-110",
+                    "h-6 w-6 rounded-full shrink-0 transition-transform hover:scale-110 motion-reduce:hover:scale-100",
                     avatar?.color === hex &&
                       "ring-2 ring-ring ring-offset-1 ring-offset-background",
                   )}

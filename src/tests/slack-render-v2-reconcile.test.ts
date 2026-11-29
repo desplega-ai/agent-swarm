@@ -48,9 +48,12 @@ const {
   processSlackRenderV2,
   startSlackRenderV2Events,
 } = await import("../slack/render-v2");
-const { DEFAULT_SLACK_TASK_WATCHER_INTERVAL_MS, slackTaskWatcherIntervalMs } = await import(
-  "../slack/watcher"
-);
+const {
+  DEFAULT_SLACK_TASK_WATCHER_INTERVAL_MS,
+  SLACK_RENDER_RECONCILE_EVERY_TICKS,
+  shouldReconcileSlackRender,
+  slackTaskWatcherIntervalMs,
+} = await import("../slack/watcher");
 
 type Captured = { sql: string; params: unknown[] };
 
@@ -280,5 +283,13 @@ describe("slack task watcher interval", () => {
       process.env.SLACK_TASK_WATCHER_INTERVAL_MS = bad;
       expect(slackTaskWatcherIntervalMs()).toBe(10_000);
     }
+  });
+});
+
+describe("slack render reconcile cadence", () => {
+  test("reconciles on the first tick, then once per N ticks", () => {
+    const ran = Array.from({ length: 7 }, (_, i) => shouldReconcileSlackRender(i));
+    expect(SLACK_RENDER_RECONCILE_EVERY_TICKS).toBe(3);
+    expect(ran).toEqual([true, false, false, true, false, false, true]);
   });
 });

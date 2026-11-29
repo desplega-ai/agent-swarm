@@ -22,11 +22,12 @@ const ICON_VARIANTS: Variants = {
     transition: { duration: 0.25, ease: "easeOut" },
   },
   animate: {
-    rotate: [0, 12, -14, 4, 0],
+    rotate: [0, 12, -14, 0],
+    // One 300ms ease-out pass, like the other nav icons (DESIGN.md § Motion).
     transition: {
-      duration: 1.05,
-      times: [0, 0.42, 0.68, 0.88, 1],
-      ease: ["easeInOut", "easeInOut", "easeOut", "easeOut"],
+      duration: 0.3,
+      times: [0, 0.35, 0.7, 1],
+      ease: [0.2, 0, 0, 1],
     },
   },
 };

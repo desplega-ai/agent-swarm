@@ -32,6 +32,7 @@ import { readStringParam, useUrlSearchState } from "@/hooks/use-url-search-state
 import { STATUS_LABELS } from "@/lib/status-labels";
 import { parseSyntheticStepId } from "@/lib/synthetic-step-id";
 import { cn, formatElapsed, formatSmartTime } from "@/lib/utils";
+import { scrollBehavior } from "../../../lib/scroll-behavior";
 
 /** A row in the Steps list: a plain step, or a `foreach` parent with its fanned-out children. */
 export type StepListEntry =
@@ -130,7 +131,7 @@ export function MobileRunView(props: MobileRunViewProps) {
     const frame = requestAnimationFrame(() => {
       const target =
         scrollTarget === "__tabs" ? tabsRef.current : stepRefs.current.get(scrollTarget);
-      target?.scrollIntoView({ behavior: "smooth", block: "start" });
+      target?.scrollIntoView({ behavior: scrollBehavior(), block: "start" });
       setScrollTarget(null);
     });
     return () => cancelAnimationFrame(frame);

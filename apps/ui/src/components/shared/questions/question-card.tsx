@@ -147,7 +147,8 @@ export const QuestionCard = forwardRef<
               aria-controls={`q-${question.id}-body`}
               aria-keyshortcuts="O"
               aria-label={open ? "Collapse" : "Expand"}
-              className="-m-2 ml-0 flex size-10 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-accent/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 sm:size-8 sm:-m-1"
+              data-slot="button"
+              className="-m-2 ml-0 flex size-10 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-accent/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 sm:size-8 sm:-m-1 active:scale-[0.97] motion-reduce:active:scale-100"
             >
               <ChevronDown
                 className={cn(

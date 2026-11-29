@@ -18,6 +18,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
+import { withNavInstant } from "../../lib/nav-instant";
 
 const SIDEBAR_COOKIE_NAME = "sidebar_state";
 const SIDEBAR_COOKIE_MAX_AGE = 60 * 60 * 24 * 7;
@@ -34,6 +35,9 @@ type SidebarContextProps = {
   setOpenMobile: (open: boolean) => void;
   isMobile: boolean;
   toggleSidebar: () => void;
+  /** The narrow layout's sheet opens and closes in one frame. */
+  mobileInstant: boolean;
+  setMobileInstant: (instant: boolean) => void;
 };
 
 const SidebarContext = React.createContext<SidebarContextProps | null>(null);
@@ -62,6 +66,10 @@ function SidebarProvider({
 }) {
   const isMobile = useIsMobile();
   const [openMobile, setOpenMobile] = React.useState(false);
+  // True while the last open or close of the narrow layout's sheet came from
+  // the keyboard (Ctrl+B, Escape): the sheet then lands in one frame. A tap on
+  // the trigger or the backdrop sets it back, so pointer toggles still slide.
+  const [mobileInstant, setMobileInstant] = React.useState(false);
 
   // This is the internal state of the sidebar.
   // We use openProp and setOpenProp for control from outside the component.
@@ -84,21 +92,29 @@ function SidebarProvider({
 
   // Helper to toggle the sidebar.
   const toggleSidebar = React.useCallback(() => {
+    setMobileInstant(false);
     return isMobile ? setOpenMobile((open) => !open) : setOpen((open) => !open);
   }, [isMobile, setOpen, setOpenMobile]);
 
-  // Adds a keyboard shortcut to toggle the sidebar.
+  // Adds a keyboard shortcut to toggle the sidebar. A keyboard toggle gets no
+  // animation (DESIGN.md § Motion): the rail snaps and the narrow layout's
+  // sheet lands in one frame; a click still glides or slides.
   React.useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === SIDEBAR_KEYBOARD_SHORTCUT && (event.metaKey || event.ctrlKey)) {
         event.preventDefault();
-        toggleSidebar();
+        if (isMobile) {
+          setMobileInstant(true);
+          setOpenMobile((open) => !open);
+        } else {
+          withNavInstant(toggleSidebar);
+        }
       }
     };
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [toggleSidebar]);
+  }, [isMobile, toggleSidebar]);
 
   // We add a state so that we can do data-state="expanded" or "collapsed".
   // This makes it easier to style the sidebar with Tailwind classes.
@@ -113,8 +129,10 @@ function SidebarProvider({
       openMobile,
       setOpenMobile,
       toggleSidebar,
+      mobileInstant,
+      setMobileInstant,
     }),
-    [state, open, setOpen, isMobile, openMobile, setOpenMobile, toggleSidebar],
+    [state, open, setOpen, isMobile, openMobile, setOpenMobile, toggleSidebar, mobileInstant],
   );
 
   return (
@@ -154,7 +172,8 @@ function Sidebar({
   variant?: "sidebar" | "floating" | "inset";
   collapsible?: "offcanvas" | "icon" | "none";
 }) {
-  const { isMobile, state, openMobile, setOpenMobile } = useSidebar();
+  const { isMobile, state, openMobile, setOpenMobile, mobileInstant, setMobileInstant } =
+    useSidebar();
 
   if (collapsible === "none") {
     return (
@@ -175,6 +194,9 @@ function Sidebar({
     return (
       <Sheet open={openMobile} onOpenChange={setOpenMobile} {...props}>
         <SheetContent
+          instant={mobileInstant}
+          onEscapeKeyDown={() => setMobileInstant(true)}
+          onPointerDownOutside={() => setMobileInstant(false)}
           data-sidebar="sidebar"
           data-slot="sidebar"
           data-mobile="true"

@@ -6,6 +6,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn, formatSmartTime } from "@/lib/utils";
+import { scrollBehavior } from "../../lib/scroll-behavior";
 import { JsonView } from "./json-view";
 import type { Selection, StepBlockMapping } from "./source-map";
 import { buildSteps, formatDurationMs, stepTypeMeta, type TimelineStep } from "./step-shared";
@@ -276,7 +277,10 @@ export function TimelinePanel({
     const container = scrollRef.current;
     if (!row || !container) return;
     const offset = row.getBoundingClientRect().top - container.getBoundingClientRect().top;
-    container.scrollTo({ top: Math.max(0, container.scrollTop + offset - 12), behavior: "smooth" });
+    container.scrollTo({
+      top: Math.max(0, container.scrollTop + offset - 12),
+      behavior: scrollBehavior(),
+    });
   }, [selectionKey]);
 
   const allKeys = useMemo(() => {

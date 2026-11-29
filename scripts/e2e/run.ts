@@ -50,6 +50,7 @@ import {
   SkipError,
   type StorageCounts,
   writeReports,
+  writeResultJson,
 } from "./report";
 import { rerunPlan, settleRerun } from "./rerun";
 import { loadScenarios } from "./scenarios/registry";
@@ -740,6 +741,27 @@ async function main(): Promise<number> {
   const api = ctx.api;
   const scenarioResults: ScenarioResult[] = [];
   const threadMarks: ThreadMark[] = [];
+  // No reruns, coverage or gates yet: a reader must not take this file for a finished run.
+  const writePartial = async (lastScenario: string) => {
+    const result: E2eResult = {
+      startedAt,
+      durationMs: Date.now() - started,
+      sut: { port: sut.port, dbPath: sut.dbPath, logPath: sut.logPath },
+      scenarios: scenarioResults,
+      harness: [],
+      coverage: emptyCoverage(),
+      gates: {
+        minRouteCoverage: options.minRouteCoverage,
+        minToolCoverage: options.minToolCoverage,
+        strict: options.strict,
+        failures: [`The run stopped after ${lastScenario}, before reruns and coverage.`],
+        passed: false,
+      },
+      ok: false,
+      partial: { completed: scenarioResults.length, lastScenario },
+    };
+    await writeResultJson(result, options.jsonPath);
+  };
   for (const scenario of scenarios) {
     if (options.only && !options.only.has(scenario.name)) continue;
     if (options.skip.has(scenario.name)) continue;
@@ -780,6 +802,9 @@ async function main(): Promise<number> {
     }
     scenarioResults.push(result);
     printScenario(result);
+    // A harness leg runs one scenario and writes its file at the end. Its partial file would
+    // carry no harness rows and read as the contract job's in the nightly report.
+    if (options.harness.length === 0) await writePartial(result.name);
   }
   if (scenarioResults.some((result) => result.status === "fail")) await printLogTails(sut);
 

@@ -1360,7 +1360,7 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
         key: "SLACK_TASK_WATCHER_INTERVAL_MS",
         label: "Task watcher interval",
         description:
-          "Time between Slack task watcher ticks. Under the v2 renderer each tick is the full reconcile; task events render their own thread in between. Inbound mentions do not wait on it.",
+          "Time between Slack task watcher ticks. Under the v2 renderer every third tick is the full reconcile; task events render their own thread in between. Inbound mentions do not wait on it.",
         kind: "number",
         unit: "ms",
         defaultValue: "10000",
