@@ -227,5 +227,28 @@ export function createScriptFs(
     }
   };
 
-  return { fs, sh };
+  // Each call may hold SCRIPT_FS_MAX_BYTES of host buffers, so the run takes
+  // its calls one at a time to keep that bound per run, not per call.
+  // shortcut: parallel /afs reads now queue, swap in a shared byte budget if a script needs them parallel.
+  let queue: Promise<unknown> = Promise.resolve();
+  const serial =
+    <A extends unknown[], T>(call: (...args: A) => Promise<T>) =>
+    (...args: A): Promise<T> => {
+      const run = queue.then(() => call(...args));
+      queue = run.catch(() => {});
+      return run;
+    };
+  const queued: ScriptFs = {
+    readFile: serial(fs.readFile),
+    writeFile: serial(fs.writeFile),
+    appendFile: serial(fs.appendFile),
+    readdir: serial(fs.readdir),
+    stat: serial(fs.stat),
+    exists: serial(fs.exists),
+    mkdir: serial(fs.mkdir),
+    rm: serial(fs.rm),
+    cp: serial(fs.cp),
+    mv: serial(fs.mv),
+  };
+  return { fs: queued, sh: serial(sh) };
 }

@@ -65,6 +65,7 @@ import { registerGetSwarmTool } from "./tools/get-swarm";
 import { registerGetTaskDetailsTool } from "./tools/get-task-details";
 import { registerGetTasksTool } from "./tools/get-tasks";
 import { registerInjectLearningTool } from "./tools/inject-learning";
+import { registerIntegrationStatusTool } from "./tools/integration-status";
 import { registerJoinSwarmTool } from "./tools/join-swarm";
 // KV capability
 import {
@@ -217,6 +218,7 @@ import { registerSwarmXTool } from "./tools/swarm-x";
 // Task pool capability
 import { registerSystemOneDecideTool } from "./tools/system-one-decide";
 import { registerTaskActionTool } from "./tools/task-action";
+import { CORE_TOOLS } from "./tools/tool-config";
 // Tracker capability
 import {
   registerTrackerLinkTaskTool,
@@ -413,6 +415,7 @@ export async function createServer(
   opts: {
     scriptsOnly?: boolean;
     fullSurface?: boolean;
+    preloadCoreTools?: boolean;
     preloadedTools?: readonly string[];
     /** Raw SWARM_ENABLED_TOOLS value for this session; defaults to the env. */
     enabledTools?: string;
@@ -495,7 +498,8 @@ export async function createServer(
     },
   );
 
-  if (opts.preloadedTools?.length) setPreloadedTools(server, opts.preloadedTools);
+  const taskTools = opts.preloadedTools ?? [];
+  setPreloadedTools(server, opts.preloadCoreTools ? [...CORE_TOOLS, ...taskTools] : taskTools);
 
   // Scripts-only surface (experimental code-mode): register just the script
   // catalog tools and stop. script-connections / script-apis stay out — they
@@ -548,6 +552,9 @@ export async function createServer(
 
     // SQL over the agent's own agent-fs drive files; refuses at call time without an agent-fs key.
     registerDataQueryTool(server);
+
+    // Read-only integration states (the GET /status truth) plus script connection slugs.
+    registerIntegrationStatusTool(server);
 
     // Steering acknowledgement must ship with core: steering delivery works on
     // directly-assigned tasks (no task-pool capability required), and without

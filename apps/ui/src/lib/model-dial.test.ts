@@ -53,10 +53,10 @@ describe("the dial reads the model tiers", () => {
   test("a tier change changes the dial model with no code change", () => {
     const before = context({ tiers: tierRows() });
     const after = context({ tiers: tierRows({ "codex:smart": "gpt-next" }) });
-    expect(dialSetting("codex", "optimal", before)?.model).toBe("gpt-6.1-sol");
+    expect(dialSetting("codex", "optimal", before)?.model).toBe("gpt-6.2-sol");
     expect(dialSetting("codex", "optimal", after)?.model).toBe("gpt-next");
     // The stored model of the old tier no longer sits on the dial (Custom); the new one does.
-    expect(dialMatches("codex", "gpt-6.1-sol", "high", after)).toEqual([]);
+    expect(dialMatches("codex", "gpt-6.2-sol", "high", after)).toEqual([]);
     expect(dialMatches("codex", "gpt-next", null, after)).toEqual(["optimal"]);
   });
 
@@ -96,7 +96,7 @@ describe("the dial reads the model tiers", () => {
     // A new list with the same rows is a new cache; a changed row changes the answer.
     const changed = tierRows({ "codex:smart": "gpt-next" });
     expect(dialSetting("codex", "optimal", context({ tiers: changed }))?.model).toBe("gpt-next");
-    expect(dialSetting("codex", "optimal", a)?.model).toBe("gpt-6.1-sol");
+    expect(dialSetting("codex", "optimal", a)?.model).toBe("gpt-6.2-sol");
     expect(dialSetting("codex", "optimal", context({ tiers: null }))).toBeNull();
   });
 });
@@ -158,7 +158,7 @@ describe("pi on the ChatGPT subscription", () => {
     expect(dialSetting("opencode", "optimal", ctx)).toEqual(
       dialSetting("opencode", "optimal", context()),
     );
-    expect(dialMatches("pi", "openai-codex/gpt-6.1-sol", "high", ctx)).toEqual(["optimal"]);
+    expect(dialMatches("pi", "openai-codex/gpt-6.2-sol", "high", ctx)).toEqual(["optimal"]);
   });
 });
 

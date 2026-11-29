@@ -203,7 +203,7 @@ describe("HarnessSwitch", () => {
       {
         id: "agent-1",
         harnessProvider: "codex",
-        model: "gpt-6.1-sol",
+        model: "gpt-6.2-sol",
         allowCustomModel: false,
         reasoningEffort: "high",
       },
@@ -214,7 +214,7 @@ describe("HarnessSwitch", () => {
 
   test("Max carries over with its own effort, and follows a retuned tier", async () => {
     storedConfigs = [
-      { key: "MODEL_OVERRIDE", value: "claude-fable-5-1", scope: "agent" },
+      { key: "MODEL_OVERRIDE", value: "claude-fable-5-2", scope: "agent" },
       { key: "REASONING_EFFORT_OVERRIDE", value: "high", scope: "agent" },
     ];
     const view = await mount(tierRows({ "codex:ultra": "gpt-5.6-terra" }));
@@ -260,7 +260,7 @@ describe("HarnessSwitch", () => {
       {
         id: "agent-1",
         harnessProvider: "pi",
-        model: "openai-codex/gpt-6.1-sol",
+        model: "openai-codex/gpt-6.2-sol",
         allowCustomModel: false,
         reasoningEffort: "high",
       },
@@ -276,7 +276,7 @@ describe("HarnessSwitch", () => {
     expect(switchButton(view.container)?.textContent).toContain("to Pi-Mono");
     await switchAgent(view.container);
     expect(runtimeCalls.map((c) => [c.harnessProvider, c.model])).toEqual([
-      ["pi", "openai-codex/gpt-6.1-sol"],
+      ["pi", "openai-codex/gpt-6.2-sol"],
     ]);
     expect(harnessCalls).toEqual([]);
     // And back: Pi-Mono -> Codex.

@@ -74,6 +74,15 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
+                /** @description Agent token names another agent or its task */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
             };
         };
         delete?: never;
@@ -113,6 +122,15 @@ export interface paths {
                         "application/json": {
                             deleted: boolean;
                         };
+                    };
+                };
+                /** @description Session belongs to another agent */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
             };
@@ -155,6 +173,15 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Session belongs to another agent */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
             };
         };
         options?: never;
@@ -191,6 +218,15 @@ export interface paths {
                         "application/json": {
                             updated: boolean;
                         };
+                    };
+                };
+                /** @description Session belongs to another agent */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
             };
@@ -239,6 +275,15 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Session belongs to another agent */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
             };
         };
         post?: never;
@@ -283,6 +328,15 @@ export interface paths {
                         "application/json": {
                             cleaned: number;
                         };
+                    };
+                };
+                /** @description Agent token cleans up beyond its own sessions */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
             };
@@ -1398,6 +1452,263 @@ export interface paths {
                 };
                 /** @description App or app version not found */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/apps/{id}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export an app as a bundle
+         * @description The definition, every row of every model (no list cap) and the scripts the definition references. POST the response body to /api/apps/import to copy the app.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description App bundle */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {string} */
+                            format: "swarm-app-bundle/v1";
+                            exportedAt?: string;
+                            app: {
+                                id: string;
+                                name: string;
+                                description?: string;
+                                definition: {
+                                    [key: string]: unknown;
+                                };
+                            };
+                            rows: {
+                                [key: string]: ({
+                                    id: string;
+                                    createdAt: string;
+                                    updatedAt: string;
+                                    createdBy?: string;
+                                    updatedBy?: string;
+                                } & {
+                                    [key: string]: unknown;
+                                })[];
+                            };
+                            scripts: {
+                                id: string;
+                                name: string;
+                                description: string;
+                                intent: string;
+                                source: string;
+                                argsSchema?: unknown;
+                                /** @enum {string} */
+                                fsMode?: "none" | "workspace-rw";
+                                /** @enum {string|null} */
+                                executor?: "native" | "quickjs" | null;
+                            }[];
+                            warnings?: string[];
+                        };
+                    };
+                };
+                /** @description Permission denied */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description App not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description App definition needs repair */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description App has more rows than one export carries */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/apps/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import an app bundle
+         * @description Creates a new app from a bundle that GET /api/apps/{id}/export produced: scripts first (reused by id or by name and source, created in the caller's scope otherwise), then the definition with script ids rewritten, then the rows with their ids. A warning names each script action or sync source that needs a connection, credential binding or config key this swarm lacks.
+         */
+        post: {
+            parameters: {
+                query?: {
+                    /** @description Keep the bundle's app id instead of minting a new one (409 when it exists) */
+                    keepId?: "0" | "1" | "true" | "false";
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        format: "swarm-app-bundle/v1";
+                        exportedAt?: string;
+                        app: {
+                            id: string;
+                            name: string;
+                            description?: string;
+                            definition: {
+                                [key: string]: unknown;
+                            };
+                        };
+                        rows: {
+                            [key: string]: {
+                                [key: string]: unknown;
+                            }[];
+                        };
+                        scripts: {
+                            id: string;
+                            name: string;
+                            description: string;
+                            intent: string;
+                            source: string;
+                            argsSchema?: unknown;
+                            /** @enum {string} */
+                            fsMode?: "none" | "workspace-rw";
+                            /** @enum {string|null} */
+                            executor?: "native" | "quickjs" | null;
+                        }[];
+                    };
+                };
+            };
+            responses: {
+                /** @description Imported app */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            app: {
+                                id: string;
+                                name: string;
+                                description?: string;
+                                definition: {
+                                    [key: string]: unknown;
+                                } | unknown[] | string | number | boolean | null;
+                                definitionError?: {
+                                    path: string;
+                                    message: string;
+                                }[];
+                                createdAt: string;
+                                updatedAt: string;
+                            };
+                            /** @description Bundle script id to the local script id */
+                            scriptIds: {
+                                [key: string]: string;
+                            };
+                            /** @description Rows written per model */
+                            rows: {
+                                [key: string]: number;
+                            };
+                            warnings: string[];
+                        };
+                    };
+                };
+                /** @description Invalid bundle, definition, scripts or rows */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Permission denied */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description App id or script name conflict */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Bundle too large */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description This caller already has an import in flight */
+                429: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -5960,6 +6271,15 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
+                /** @description Agent token without the budget.write permission */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
             };
         };
         post?: never;
@@ -5983,6 +6303,15 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content?: never;
+                };
+                /** @description Agent token without the budget.write permission */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
                 };
                 /** @description Budget not configured */
                 404: {
@@ -19876,6 +20205,8 @@ export interface paths {
                                         comms?: components["schemas"]["UserCommsPrefs"];
                                     };
                                 };
+                                /** @enum {boolean} */
+                                workflowSuggest?: true;
                             } | components["schemas"]["BudgetRefusedTrigger"] | {
                                 /** @enum {string} */
                                 type: "unread_mentions";
@@ -31596,6 +31927,7 @@ export interface paths {
                         requires?: ("slack" | "github" | "linear" | "jira" | "gsc" | "agentmail" | "agentfs")[];
                         dir?: string;
                         vcsRepo?: string;
+                        enabled?: boolean;
                     };
                 };
             };
@@ -35208,6 +35540,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description The ext:<name> agent name is held by an agent that is not an extension identity */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
         };
     };
     extensions_catalog: {
@@ -35551,6 +35892,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description The ext:<name> agent name is held by an agent that is not an extension identity */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
         };
     };
     extensions_disable: {
@@ -35643,6 +35993,15 @@ export interface operations {
             };
             /** @description Extension or version not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The ext:<name> agent name is held by an agent that is not an extension identity */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -37657,7 +38016,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description A scoped user may cancel only the runs it launched */
+            /** @description A scoped user may cancel only the runs it launched, and an agent only its own runs */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -37705,7 +38064,16 @@ export interface operations {
                     };
                 };
             };
-            /** @description Journal step not found */
+            /** @description Script run belongs to another agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Script run or journal step not found */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -37752,6 +38120,15 @@ export interface operations {
                     };
                 };
             };
+            /** @description Script run belongs to another agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description Script run not found */
             404: {
                 headers: {
@@ -37780,6 +38157,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Script run belongs to another agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
             };
             /** @description Script run not found */
             404: {
@@ -37824,6 +38210,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Script run belongs to another agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
             };
             /** @description Script run not found */
             404: {

@@ -47,9 +47,10 @@ import {
   slackThreadHasBotReplySince,
   slackThreadHasOutcomeWork,
 } from "../be/db/slack-trees";
-import { requestMemoEpoch } from "../be/request-memo";
+import { requestMemoEpoch, withRequestMemo } from "../be/request-memo";
 import { getTaskCitations } from "../be/task-citations";
 import { getTaskUiSpec } from "../be/task-ui-spec";
+import { runDetached, withSpan } from "../otel";
 import { slackContextKey } from "../tasks/context-key";
 import type { AgentTask } from "../types";
 import { taskUiSpecSlackBlocks } from "../ui-spec/slack";
@@ -108,7 +109,6 @@ import {
 } from "./session-status";
 import { getSlackOutputAttachments } from "./task-attachments";
 import { isAwaitingWake, isDeferredTask, slackTaskOutput } from "./task-output";
-
 import {
   assertSlackTreeCurrent,
   canPresentSlackTree,
@@ -223,6 +223,11 @@ const outcomeDeliveryNextAttemptAt = new Map<string, number>();
 // outcomeDeliveryNextAttemptAt; worst case that just reverts to today's
 // reconciliation behavior for the one row in flight.
 const outcomeReservedWithoutAttempt = new Set<string>();
+// Answered Lead wake-ups whose trigger reaction this process already settled.
+// They keep no outcome row, so nothing else stops a render pass repeating it.
+// Oldest first out: an evicted wake-up in a still-open thread settles once more.
+const ANSWERED_WAKES_SETTLED_MAX = 1_000;
+const answeredWakeReactionsSettled = new Set<string>();
 
 function outcomeDeliveryGate(taskId: string, card: SlackMessageRecord | null): boolean {
   if (card?.deliveryAbandonedAt) return false;
@@ -1001,19 +1006,21 @@ function scheduleSlackTreeUpdate(
   if (existing) clearTimeout(existing);
   pendingTreeUpdates.set(
     tree.id,
-    setTimeout(
-      () => {
-        pendingTreeUpdates.delete(tree.id);
-        if (generation !== slackTreeGeneration() || !isSlackTaskTreeEnabled()) return;
-        void updateThreadTree(tree).catch((error) => {
-          if (error instanceof SlackTreeSuppressed) return;
-          console.error(
-            `[Slack] Failed to run debounced v2 tree update ${tree.id}:`,
-            scrubSecrets(String(error)),
-          );
-        });
-      },
-      Math.max(0, delayMs),
+    runDetached(() =>
+      setTimeout(
+        () => {
+          pendingTreeUpdates.delete(tree.id);
+          if (generation !== slackTreeGeneration() || !isSlackTaskTreeEnabled()) return;
+          void updateThreadTree(tree).catch((error) => {
+            if (error instanceof SlackTreeSuppressed) return;
+            console.error(
+              `[Slack] Failed to run debounced v2 tree update ${tree.id}:`,
+              scrubSecrets(String(error)),
+            );
+          });
+        },
+        Math.max(0, delayMs),
+      ),
     ),
   );
 }
@@ -2862,7 +2869,14 @@ async function processSlackThread(
       // its trigger reaction still settles.
       if (!card && (await isSlackContinuation(task)) && (await isWakeAnsweredByReply(task))) {
         // The reply is the answer; settle the reaction the card would have settled.
-        await finalizeTerminalSlackReactions([task]);
+        if (!answeredWakeReactionsSettled.has(task.id)) {
+          if (answeredWakeReactionsSettled.size >= ANSWERED_WAKES_SETTLED_MAX) {
+            const [oldest] = answeredWakeReactionsSettled;
+            if (oldest !== undefined) answeredWakeReactionsSettled.delete(oldest);
+          }
+          answeredWakeReactionsSettled.add(task.id);
+          await finalizeTerminalSlackReactions([task]);
+        }
         continue;
       }
       // An in-flight card keeps its bounded retries; only a new card is refused.
@@ -3036,12 +3050,15 @@ function scheduleDirtyFlush(delayMs: number): void {
   if (dirtyFlushTimer && dirtyFlushAt <= at) return;
   if (dirtyFlushTimer) clearTimeout(dirtyFlushTimer);
   dirtyFlushAt = at;
-  dirtyFlushTimer = setTimeout(() => {
-    dirtyFlushTimer = null;
-    void flushSlackRenderV2DirtyThreads().catch((error) => {
-      console.error("[Slack] Event-driven v2 render failed:", error);
-    });
-  }, delayMs);
+  // Detached: task events fire inside request handlers.
+  dirtyFlushTimer = runDetached(() =>
+    setTimeout(() => {
+      dirtyFlushTimer = null;
+      void flushSlackRenderV2DirtyThreads().catch((error) => {
+        console.error("[Slack] Event-driven v2 render failed:", error);
+      });
+    }, delayMs),
+  );
 }
 
 /** Queue one thread for the event-driven render. */
@@ -3087,15 +3104,18 @@ export function stopSlackRenderV2Events(): void {
  * waits for the running pass and does not start its own, so two passes never
  * interleave their Slack writes.
  */
-function runExclusive(work: () => Promise<void>): Promise<void> {
+function runExclusive(kind: "dirty" | "reconcile", work: () => Promise<void>): Promise<void> {
   if (renderInFlight) return renderInFlight;
-  const run = (async () => {
-    try {
-      await work();
-    } finally {
-      renderInFlight = null;
-    }
-  })();
+  // Each pass is its own root trace, whoever triggered it.
+  const run = runDetached(() =>
+    // A pass is detached, so it has no request scope: give it one, or every card
+    // re-reads the same agent and task rows.
+    withRequestMemo(() =>
+      withSpan("slack.render.pass", () => work(), { "slack.render.kind": kind }),
+    ),
+  ).finally(() => {
+    renderInFlight = null;
+  });
   renderInFlight = run;
   return run;
 }
@@ -3133,7 +3153,7 @@ export async function flushSlackRenderV2DirtyThreads(): Promise<void> {
     await renderInFlight;
     if (dirtyTaskIds.size === 0 && dirtyThreads.size === 0) return;
   }
-  await runExclusive(renderDirtyThreads);
+  await runExclusive("dirty", renderDirtyThreads);
 }
 
 /**
@@ -3143,7 +3163,7 @@ export async function flushSlackRenderV2DirtyThreads(): Promise<void> {
  */
 export function processSlackRenderV2(): Promise<void> {
   if (!isSlackRenderV2Enabled()) return Promise.resolve();
-  return runExclusive(reconcileAllThreads);
+  return runExclusive("reconcile", reconcileAllThreads);
 }
 
 async function reconcileAllThreads(): Promise<void> {
@@ -3200,6 +3220,7 @@ export function _resetSlackRenderV2ForTests(): void {
   cachedTeamId = undefined;
   outcomeDeliveryNextAttemptAt.clear();
   outcomeReservedWithoutAttempt.clear();
+  answeredWakeReactionsSettled.clear();
   dirtyTaskIds.clear();
   dirtyThreads.clear();
   renderInFlight = null;

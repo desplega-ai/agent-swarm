@@ -20,6 +20,7 @@ import {
 import { getStorage } from "../be/storage";
 import { BudgetRefusalNotificationSchema, BudgetSchema, BudgetScopeSchema } from "../types";
 import { scrubSecrets } from "../utils/secret-scrubber";
+import { refuseAgentTokenWithout } from "./request-principal";
 import { route } from "./route-def";
 import { jsonError } from "./utils";
 
@@ -100,8 +101,9 @@ const upsertBudgetRoute = route({
   responses: {
     200: { description: "Budget upserted", schema: BudgetSchema },
     400: { description: "Validation error" },
+    403: { description: "Agent token without the budget.write permission" },
   },
-  rbac: { ungated: "spend controls: no verb covers them, so user roles need admin" },
+  rbac: { permission: "budget.write" },
 });
 
 const deleteBudgetRoute = route({
@@ -113,9 +115,10 @@ const deleteBudgetRoute = route({
   params: z.object({ scope: BudgetScopeSchema, scopeId: ScopeIdSchema }),
   responses: {
     204: { description: "Budget deleted" },
+    403: { description: "Agent token without the budget.write permission" },
     404: { description: "Budget not configured" },
   },
-  rbac: { ungated: "spend controls: no verb covers them, so user roles need admin" },
+  rbac: { permission: "budget.write" },
 });
 
 // ─── Handler ─────────────────────────────────────────────────────────────────
@@ -171,6 +174,7 @@ export async function handleBudgets(
   }
 
   if (upsertBudgetRoute.match(req.method, pathSegments)) {
+    if (await refuseAgentTokenWithout(req, res, "budget.write")) return true;
     const parsed = await upsertBudgetRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
     const scopeId = parsed.params.scopeId === "_global" ? "" : parsed.params.scopeId;
@@ -198,6 +202,7 @@ export async function handleBudgets(
   }
 
   if (deleteBudgetRoute.match(req.method, pathSegments)) {
+    if (await refuseAgentTokenWithout(req, res, "budget.write")) return true;
     const parsed = await deleteBudgetRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
     const scopeId = parsed.params.scopeId === "_global" ? "" : parsed.params.scopeId;

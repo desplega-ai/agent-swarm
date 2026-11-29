@@ -129,15 +129,15 @@ export const DEFAULT_MODEL_TIER_MAP: Record<ProviderName, Record<ModelTier, stri
     smol: "claude-haiku-5-5",
     regular: "claude-sonnet-5-5",
     smart: "claude-opus-5-5",
-    ultra: "claude-fable-5-1",
+    ultra: "claude-fable-5-2",
   },
   // The newest model of each GPT family (luna, terra, sol, astra) in the
   // catalog; apps/ui/src/lib/model-catalog-drift.test.ts fails when one ages.
   codex: {
     smol: "gpt-6-luna",
     regular: "gpt-6.1-terra",
-    smart: "gpt-6.1-sol",
-    ultra: "gpt-6-astra",
+    smart: "gpt-6.2-sol",
+    ultra: "gpt-6.2-astra",
   },
   pi: {
     smol: "openrouter/deepseek/deepseek-v4.1-flash-1017",
