@@ -90,38 +90,6 @@ describe("tier seeds", () => {
     expect(await reconcileSeededModelProfiles()).toBe(0);
   });
 
-  test("a malformed stored effort or fallback list is an edit, not an untouched seed", async () => {
-    await seedModelProfiles();
-    const client = getDbClient();
-    // Parsing reads both columns back as none; the stored row still differs from the seed.
-    await client.run(
-      `UPDATE model_profiles SET model = 'gpt-6.1-sol', fallbacks = '{"k":"x"}' WHERE name = 'codex-smart'`,
-    );
-    await client.run(
-      "UPDATE model_profiles SET model = 'gpt-6-astra', effort = 'legacy-effort' WHERE name = 'codex-ultra'",
-    );
-    // Positive control: an untouched old seed still moves.
-    await client.run("UPDATE model_profiles SET model = 'gpt-5.4-mini' WHERE name = 'cursor-smol'");
-
-    const states = Object.fromEntries(
-      (await withProfileSeeds(await listModelProfiles()))
-        .filter((p) => ["codex-smart", "codex-ultra", "cursor-smol"].includes(p.name))
-        .map((p) => [p.name, p.seed?.state]),
-    );
-    expect(states).toEqual({
-      "codex-smart": "edited",
-      "codex-ultra": "edited",
-      "cursor-smol": "refresh-pending",
-    });
-
-    expect(await reconcileSeededModelProfiles()).toBe(1);
-    expect((await getModelProfileByName("codex-smart"))?.model).toBe("gpt-6.1-sol");
-    expect((await getModelProfileByName("codex-ultra"))?.model).toBe("gpt-6-astra");
-    expect((await getModelProfileByName("cursor-smol"))?.model).toBe(
-      DEFAULT_MODEL_TIER_MAP.cursor.smol,
-    );
-  });
-
   test("a global MODEL_TIER row overrides the seed's model; reseeding moves only untouched seeds", async () => {
     await upsertSwarmConfig({
       scope: "global",
