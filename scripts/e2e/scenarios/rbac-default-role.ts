@@ -1,12 +1,7 @@
-import { Database } from "bun:sqlite";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Webhook } from "svix";
-import {
-  createBunSqliteClient,
-  createSqliteStorage,
-} from "../../../packages/storage-sqlite/src/index";
 import { type DbFixture, editDbFixture, loadDbFixture, sql } from "../db";
 import {
   type ApiClient,
@@ -240,29 +235,18 @@ async function checkProtectedDefault(ctx: ScenarioContext) {
         ('protected-a', 'Roleless A', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
         ('protected-b', 'Roleless B', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`);
       db.run(`DELETE FROM principal_roles WHERE "principalId" IN ('protected-a', 'protected-b')`);
+      // A custom role the API cannot create: it holds an operator-granted verb.
+      db.run('INSERT INTO roles (id, name, "isBuiltin", "grantsAll") VALUES (?, ?, 0, 0)', [
+        protectedRole,
+        protectedRole,
+      ]);
+      db.run('INSERT INTO role_permissions ("roleId", verb) VALUES (?, ?)', [
+        protectedRole,
+        "session.read.all",
+      ]);
     },
     { migrate: true },
   );
-  const db = Database.deserialize(fixture.file);
-  try {
-    const storage = createSqliteStorage(
-      createBunSqliteClient(() => db),
-      { vectorSearch: false },
-    );
-    await storage.transaction(async () => {
-      await storage.repos.rbac.insertCustomRole({
-        id: protectedRole,
-        name: protectedRole,
-        description: null,
-        sections: null,
-        verbs: ["session.read.all"],
-        actorUserId: null,
-      });
-    });
-    fixture.file = db.serialize();
-  } finally {
-    db.close();
-  }
   const sut = await ctx.startFixtureSut(fixture);
   const { api } = sut;
   try {

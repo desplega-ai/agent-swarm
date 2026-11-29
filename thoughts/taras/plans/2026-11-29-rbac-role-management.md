@@ -399,6 +399,8 @@ An operator sets which role a new user gets outside invites. The setting is a gl
 
 **Implementation Note**: Commit as `[phase 4] configurable default role`. Then open PR 1 (Risk high, RBAC). Stop for review before Phase 5.
 
+PR 1: https://github.com/desplega-ai/agent-swarm/pull/3818 (opened 2026-11-29, rebased on main with #3802).
+
 ---
 
 ## Phase 5: Roles page
