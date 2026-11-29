@@ -37,8 +37,9 @@ export function SetupPill() {
         <button
           type="button"
           aria-label={`Setup: ${done} of ${total} steps done`}
+          data-slot="button"
           className={cn(
-            "inline-flex h-8 shrink-0 items-center gap-2 rounded-full border border-primary/40 bg-card pr-3 pl-2 text-xs font-semibold whitespace-nowrap",
+            "inline-flex h-8 shrink-0 items-center gap-2 rounded-full border border-primary/40 bg-card pr-3 pl-2 text-xs font-semibold whitespace-nowrap active:scale-[0.97] motion-reduce:active:scale-100",
             "hover:bg-accent hover-linger transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
             "data-[state=open]:border-primary/60 data-[state=open]:bg-primary/10",
           )}

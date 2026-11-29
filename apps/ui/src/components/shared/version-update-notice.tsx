@@ -103,7 +103,8 @@ function showVersionUpdateToast(
         <button
           type="button"
           aria-label="Close"
-          className="-mt-1 -mr-1 flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+          data-slot="button"
+          className="-mt-1 -mr-1 flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground active:scale-[0.97] motion-reduce:active:scale-100"
           onClick={() => {
             handlers.dismiss();
             toast.dismiss(id);

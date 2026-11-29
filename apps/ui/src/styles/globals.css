@@ -138,6 +138,9 @@
      snappy: fast-start ease-out, for small user-initiated UI (menus, reveals). */
   --ease-swift: cubic-bezier(0.32, 0.72, 0, 1);
   --ease-snappy: cubic-bezier(0.2, 0, 0, 1);
+  /* Every bare `transition-*` utility eases out on the snappy curve.
+     Tailwind's own default is an ease-in-out (cubic-bezier(0.4, 0, 0.2, 1)). */
+  --default-transition-timing-function: var(--ease-snappy);
 
   /* Fonts */
   --font-sans: "Space Grotesk", sans-serif;

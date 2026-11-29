@@ -7,6 +7,7 @@ Moved from `apps/ui/CLAUDE.md`, which keeps the rule that causes damage when mis
 Doctrine lives in [DESIGN.md § Motion](../DESIGN.md), read it first. Hard points: <300ms budget, exits faster than enters, `ease-swift`/`ease-snappy` tokens (never `ease-in`), transform/opacity only, no animation on keyboard-driven or high-frequency interactions, `MotionConfig reducedMotion="user"` is already mounted in `app/providers.tsx`, but it does not reach CSS keyframes or scripted scrolls: overlays rely on the reduced-motion block in `globals.css` (`SheetContent` adds `motion-reduce:fade-*`, since its slide drops), and every programmatic scroll passes `behavior: scrollBehavior()` from `lib/scroll-behavior.ts`. Keyboard-opened dialogs (Cmd+K, Comb `/`) pass `instant` to `DialogContent`, which drops the motion classes from the panel and the backdrop.
 
 Standard timings (all `ease-snappy` unless noted): Dialog/AlertDialog 200ms in / 150ms out;
+ContextMenu no entrance, 100ms exit fade;
 Popover/DropdownMenu/Select/Tooltip
 150ms in / 100ms out;
 Sheet/Drawer

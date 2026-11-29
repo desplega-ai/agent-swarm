@@ -153,8 +153,9 @@ export function SourceView({
             aria-label={wrap ? "Disable line wrap" : "Enable line wrap"}
             aria-pressed={wrap}
             title={wrap ? "Disable line wrap" : "Wrap long lines"}
+            data-slot="button"
             className={cn(
-              "inline-flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted-foreground/15 hover:text-foreground md:size-6",
+              "inline-flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted-foreground/15 hover:text-foreground md:size-6 active:scale-[0.97] motion-reduce:active:scale-100",
               wrap && "bg-muted-foreground/15 text-foreground",
             )}
           >
@@ -164,8 +165,9 @@ export function SourceView({
             type="button"
             onClick={() => copy(source)}
             aria-label={copied ? "Copied" : "Copy source"}
+            data-slot="button"
             className={cn(
-              "inline-flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted-foreground/15 hover:text-foreground md:size-6",
+              "inline-flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted-foreground/15 hover:text-foreground md:size-6 active:scale-[0.97] motion-reduce:active:scale-100",
               copied && "text-status-success-strong",
             )}
           >

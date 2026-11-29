@@ -275,6 +275,7 @@ Utilitarian and crisp: small radii (6–10px), 36px control heights, restrained 
   - `--ease-swift: cubic-bezier(0.32, 0.72, 0, 1)`: sheets, drawers, large surfaces.
   - `--ease-snappy: cubic-bezier(0.2, 0, 0, 1)`: menus, popovers, small user-initiated reveals.
   - Never `ease-in` on UI. Never linear except shimmer-class liveness loops.
+  - Tailwind's `--default-transition-timing-function` points at `--ease-snappy`, so a bare `transition-*` utility already eases out.
 - **Animate `transform` and `opacity` only.** No layout properties, no box-shadow tweens. Popovers and menus scale from their trigger via `origin-(--radix-*-transform-origin)` (already wired in the primitives).
 - **Frequency rule:** the more often an interaction happens, the less motion it gets. Keyboard-initiated actions, table polls, list updates, and route changes get NO animation.
   The command palette (Cmd+K) and Comb search (`/`) open and close through `<DialogContent instant>`, in one frame: the panel and its backdrop drop their motion classes.
@@ -292,6 +293,7 @@ Utilitarian and crisp: small radii (6–10px), 36px control heights, restrained 
   Sidebar nav rows deliberately do NOT press-scale: they navigate on click, and a full-width row wobbling on a high-frequency surface fails the frequency rule.
 - **Overlay timing:** overlays keep the shadcn CSS `animate-in/out` mechanism (no motion-library rebase), retimed onto `ease-snappy`:
   Dialog / AlertDialog 200ms in, 150ms out;
+  ContextMenu opens instantly and fades out in 100ms;
   Popover / DropdownMenu / Select / Tooltip 150ms in, 100ms out.
   Sheets and drawers
   stay on the swift 400/250 large-surface exception.

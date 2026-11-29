@@ -83,7 +83,8 @@ export function RequestHeader({
             type="button"
             onClick={onOpenShortcuts}
             aria-keyshortcuts="Shift+?"
-            className="hidden h-8 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground outline-none transition-colors hover:bg-accent/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 [@media(hover:hover)_and_(pointer:fine)]:inline-flex"
+            data-slot="button"
+            className="hidden h-8 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground outline-none transition-colors hover:bg-accent/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 [@media(hover:hover)_and_(pointer:fine)]:inline-flex active:scale-[0.97] motion-reduce:active:scale-100"
           >
             <Keyboard className="size-3.5" />
             Shortcuts
