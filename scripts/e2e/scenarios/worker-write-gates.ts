@@ -67,6 +67,61 @@ export const workerWriteGates: Scenario = {
     };
     try {
       const settingId = await setMode("deny");
+      expectStatus(
+        await ctx.api("POST", "/api/memory/index", {
+          agentId: worker,
+          body: {
+            agentId: other,
+            content: "Ownership check",
+            scope: "agent",
+            source: "manual",
+            name: "ownership",
+          },
+        }),
+        [403],
+        "memory indexing checks the target owner",
+      );
+      const skillBody = (ownerAgentId: string) => ({
+        ownerAgentId,
+        content: `---\nname: gate-${ownerAgentId}\ndescription: Ownership check\n---\nCheck ownership.`,
+      });
+      expectStatus(
+        await ctx.api("POST", "/api/skills", { agentId: worker, body: skillBody(other) }),
+        [403],
+        "a worker cannot create a skill for another owner",
+      );
+      const skillIds: string[] = [];
+      try {
+        for (const agentId of [worker, other]) {
+          const created = await ctx.api("POST", "/api/skills", {
+            agentId,
+            body: skillBody(agentId),
+          });
+          expectStatus(created, [201], "the owner creates a skill");
+          const skillId = asString(asRecord(asRecord(created.json).skill).id, "skill id");
+          skillIds.push(skillId);
+          const body = agentId === worker ? { scope: "swarm" } : { description: "foreign edit" };
+          expectStatus(
+            await ctx.api("PUT", `/api/skills/${skillId}`, { agentId: worker, body }),
+            [403],
+            "skill owner and promotion rules apply",
+          );
+        }
+        const connection = await ctx.connectMcp(worker);
+        try {
+          for (const args of [{ skillId: skillIds[1] }, {}]) {
+            const result = await connection.callTool("skill-sync-remote", args);
+            expect(
+              result.isError === true && asRecord(result.structuredContent).success === false,
+              "foreign and bulk remote sync require a lead",
+            );
+          }
+        } finally {
+          await connection.close();
+        }
+      } finally {
+        for (const skillId of skillIds) await ctx.api("DELETE", `/api/skills/${skillId}`);
+      }
       for (const agentId of [worker, lead]) {
         const change = { scope: "global", key, value: "allow" };
         expectStatus(
