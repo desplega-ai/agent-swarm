@@ -170,10 +170,11 @@ describe("an explicit group key files the caller's session into the group", () =
     ).toBeUndefined();
     expect((await getTaskById(leaf.root.id))?.key).toBe(leaf.root.key);
 
-    // The worker does not own the root, so the source task header is not trusted.
+    // A second lead can create a schedule, but cannot claim the first lead's task context.
+    const otherLead = (await createAgent({ name: "other-lead", isLead: true, status: "idle" })).id;
     const foreign = await inboxSession();
     expect(
-      data(await createSchedule("shared/spoofed/", workerId, foreign.root.id).result)
+      data(await createSchedule("shared/spoofed/", otherLead, foreign.root.id).result)
         .movedSessionRootId,
     ).toBeUndefined();
     expect((await getTaskById(foreign.root.id))?.key).toBe(foreign.root.key);
@@ -192,7 +193,7 @@ describe("an explicit group key files the caller's session into the group", () =
     });
     const { result } = createSchedule("shared/worker-group/", workerId, child.id);
     const outcome = await result;
-    expect(outcome.isError).not.toBe(true);
+    expect(outcome.isError).toBe(true);
     expect(data(outcome).movedSessionRootId).toBeUndefined();
     expect((await getTaskById(root.id))?.key).toBe(root.key);
   });

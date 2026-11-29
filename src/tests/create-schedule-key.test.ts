@@ -35,7 +35,7 @@ describe("create-schedule key inheritance", () => {
       denied: true,
     },
   ])("$name", async (entry) => {
-    const caller = await createAgent({ name: entry.name, status: "idle" });
+    const caller = await createAgent({ name: entry.name, isLead: true, status: "idle" });
     const requester = await createUser({ name: "Schedule requester" });
     const other = await createUser({ name: "Other schedule user" });
     const resolveKey = (key: string) =>

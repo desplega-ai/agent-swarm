@@ -3,13 +3,14 @@ import crypto from "node:crypto";
 import { unlink } from "node:fs/promises";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { closeDb, deleteWorkflow, getWorkflow, initDb } from "../be/db";
+import { closeDb, createAgent, deleteWorkflow, getWorkflow, initDb } from "../be/db";
 import { registerCreateWorkflowTool } from "../tools/workflows/create-workflow";
 import { registerPatchWorkflowTool } from "../tools/workflows/patch-workflow";
 import { registerUpdateWorkflowTool } from "../tools/workflows/update-workflow";
 import type { WorkflowDefinition } from "../types";
 import { initWorkflows, stopRetryPoller } from "../workflows";
 
+const writerId = crypto.randomUUID();
 const TEST_DB_PATH = "./test-workflow-mcp-webhook-filter.sqlite";
 
 const definition: WorkflowDefinition = {
@@ -45,7 +46,7 @@ function registeredTools() {
 
 const extra = {
   sessionId: "session-test",
-  requestInfo: { headers: { "x-agent-id": "agent-test" } },
+  requestInfo: { headers: { "x-agent-id": writerId } },
 };
 
 function webhookProperties(schema: unknown): Record<string, unknown> | undefined {
@@ -82,6 +83,7 @@ describe("MCP workflow tools accept webhook filter and preset", () => {
   beforeAll(async () => {
     await unlink(TEST_DB_PATH).catch(() => {});
     initDb(TEST_DB_PATH);
+    await createAgent({ id: writerId, name: "Workflow author", isLead: true, status: "idle" });
     await initWorkflows();
   });
 

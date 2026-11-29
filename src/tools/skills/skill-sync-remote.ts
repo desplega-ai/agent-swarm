@@ -4,7 +4,10 @@ import { resolveTaskAuditUserId } from "@/be/audit-user";
 import { getSkillById, listSkills, updateSkill } from "@/be/db";
 import { parseSkillContent } from "@/be/skill-parser";
 import { fetchRemoteSkillFile } from "@/github/skill-file";
+import { catalogWritePrincipal } from "@/http/request-principal";
+import { can } from "@/rbac";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
+import { getCurrentRequestAuth } from "@/utils/request-auth-context";
 
 function contentHash(content: string): string {
   const hash = new Bun.CryptoHasher("sha256").update(content).digest("hex");
@@ -15,6 +18,7 @@ export const registerSkillSyncRemoteTool = (server: McpServer) => {
   createToolRegistrar(server)(
     "skill-sync-remote",
     {
+      rbac: { permission: "skill.update.any" },
       title: "Sync Remote Skills",
       annotations: { destructiveHint: false },
       description:
@@ -39,11 +43,29 @@ export const registerSkillSyncRemoteTool = (server: McpServer) => {
     },
     async (args, requestInfo, _meta) => {
       try {
+        const target = args.skillId ? await getSkillById(args.skillId) : null;
+        const principal = await catalogWritePrincipal(
+          getCurrentRequestAuth(),
+          requestInfo.agentId,
+          "anonymous-agent",
+        );
+        if (
+          principal.kind !== "user" &&
+          principal.kind !== "operator" &&
+          !can({
+            principal,
+            verb: "skill.update.any",
+            resource: { kind: "owned", ownerAgentId: target?.ownerAgentId ?? null },
+            source: "mcp",
+          }).allow
+        )
+          return toolErr(
+            "Forbidden: syncing a remote skill requires the lead agent or the skill owner.",
+          );
         const skills = args.skillId
-          ? await (async () => {
-              const skill = await getSkillById(args.skillId!);
-              return skill && skill.type === "remote" ? [skill] : [];
-            })()
+          ? target?.type === "remote"
+            ? [target]
+            : []
           : await listSkills({ type: "remote" });
 
         let updated = 0;

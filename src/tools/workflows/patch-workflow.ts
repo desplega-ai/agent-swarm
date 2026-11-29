@@ -10,6 +10,7 @@ import {
   toolErr,
   toolOk,
 } from "@/tools/utils";
+import { denyUnless } from "@/tools/write-gate";
 import type { WorkflowPatch } from "@/types";
 import { AssetKeySchema, WorkflowNodePatchSchema } from "@/types";
 import { getExecutorRegistry } from "@/workflows";
@@ -21,6 +22,7 @@ export const registerPatchWorkflowTool = (server: McpServer) => {
   createToolRegistrar(server)(
     "patch-workflow",
     {
+      rbac: { permission: "workflow.write.any" },
       title: "Patch Workflow Definition",
       annotations: { destructiveHint: false },
       description:
@@ -84,6 +86,12 @@ export const registerPatchWorkflowTool = (server: McpServer) => {
       }),
     },
     async ({ id, key, update, delete: del, create, onNodeFailure, triggerSchema }, requestInfo) => {
+      const denied = await denyUnless(
+        requestInfo,
+        "workflow.write.any",
+        "Changing workflows requires a lead agent, operator, or user.",
+      );
+      if (denied) return denied;
       try {
         const updatedBy =
           (await resolveTaskAuditUserId(requestInfo.auditSourceTaskId, requestInfo.agentId)) ??

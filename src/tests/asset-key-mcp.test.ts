@@ -39,7 +39,7 @@ beforeAll(async () => {
   agentId = (
     await createAgent({
       name: "asset-key-caller",
-      isLead: false,
+      isLead: true,
       status: "busy",
       maxTasks: 10,
     })

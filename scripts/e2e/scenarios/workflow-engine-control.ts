@@ -57,7 +57,7 @@ export const workflowEngineControl: Scenario = {
       },
     });
     const make = (name: string, definition: WorkflowDef, extra: Record<string, unknown> = {}) =>
-      createWorkflow(ctx, name, definition, extra, workerId);
+      createWorkflow(ctx, name, definition, extra);
     const connection = await ctx.connectMcp(workerId);
 
     try {

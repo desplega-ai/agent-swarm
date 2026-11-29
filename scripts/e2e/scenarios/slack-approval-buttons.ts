@@ -150,8 +150,6 @@ export const slackApprovalButtons: Scenario = {
       ctx,
       "inline-approve",
       workflow(approveTitle, ship, approveChannel),
-      {},
-      workerId,
     );
     const approveRun = await triggerWorkflow(ctx, approveId, {}, { agentId: workerId });
     const approval = await waitForApproval(ctx, approveRun.runId);
@@ -257,8 +255,6 @@ export const slackApprovalButtons: Scenario = {
       ctx,
       "inline-deny",
       workflow(denyTitle, ship),
-      {},
-      workerId,
     );
     const denyRun = await triggerWorkflow(ctx, denyId, {}, { agentId: workerId });
     const denial = await waitForApproval(ctx, denyRun.runId);
@@ -294,8 +290,6 @@ export const slackApprovalButtons: Scenario = {
       ctx,
       "inline-form",
       workflow(formTitle, [...ship, { id: "note", type: "text", label: "Note", required: false }]),
-      {},
-      workerId,
     );
     const formRun = await triggerWorkflow(ctx, formId, {}, { agentId: workerId });
     const form = await waitForApproval(ctx, formRun.runId);

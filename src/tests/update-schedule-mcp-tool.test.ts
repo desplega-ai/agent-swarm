@@ -96,7 +96,7 @@ beforeAll(async () => {
   initDb(TEST_DB_PATH);
   const creator = await createAgent({
     name: "update-schedule-mcp-creator",
-    isLead: false,
+    isLead: true,
     status: "idle",
   });
   const otherAgent = await createAgent({
@@ -165,7 +165,7 @@ describe("update-schedule MCP tool", () => {
     expect((await getScheduledTaskById(schedule.id))?.nextRunAt).toBeUndefined();
   });
 
-  test("non-lead, non-creator agent can update a schedule", async () => {
+  test("non-lead agent cannot update an ordinary schedule", async () => {
     const server = buildServer();
     const schedule = await createScheduledTask({
       name: `mcp-noncreator-update-${Date.now()}`,
@@ -182,18 +182,17 @@ describe("update-schedule MCP tool", () => {
     );
     const sc = structured(result);
 
-    expect(sc.success).toBe(true);
-    expect(sc.schedule?.intervalMs).toBe(120000);
-    expect((await getScheduledTaskById(schedule.id))?.intervalMs).toBe(120000);
+    expect(sc.success).toBe(false);
+    expect((await getScheduledTaskById(schedule.id))?.intervalMs).toBe(60000);
   });
 
-  test("non-lead, non-creator agent can delete a schedule and writes an audit event", async () => {
+  test("a lead can delete a schedule and writes an audit event", async () => {
     const server = buildServer();
     const schedule = await createScheduledTask({
       name: `mcp-noncreator-delete-${Date.now()}`,
       intervalMs: 60000,
       taskTemplate: "owned by creator",
-      createdByAgentId: creatorId,
+      createdByAgentId: otherAgentId,
       timezone: "UTC",
     });
 
@@ -201,7 +200,7 @@ describe("update-schedule MCP tool", () => {
       server,
       "delete-schedule",
       { scheduleId: schedule.id },
-      otherAgentId,
+      creatorId,
     );
     const sc = result.structuredContent as { success: boolean };
 
@@ -212,8 +211,8 @@ describe("update-schedule MCP tool", () => {
     );
     expect(JSON.parse(event!.data)).toMatchObject({
       scheduleId: schedule.id,
-      deletedByAgentId: otherAgentId,
-      createdByAgentId: creatorId,
+      deletedByAgentId: creatorId,
+      createdByAgentId: otherAgentId,
     });
   });
 

@@ -71,6 +71,7 @@ import {
   readIdempotencyKey,
   replayAcceptedOperation,
 } from "./idempotency-key";
+import { refuseCatalogWrite } from "./request-principal";
 import { route } from "./route-def";
 import { jsonError, parseBody, readWebhookBody, triggerSchemaErrorResponse } from "./utils";
 
@@ -197,14 +198,11 @@ const createWorkflowRoute = route({
   responses: {
     201: { description: "Workflow created", schema: WorkflowSaveResponseSchema },
     400: { description: "Invalid definition, or a malformed Idempotency-Key" },
-    403: { description: "Env var or secret input requires config.read.secrets" },
+    403: { description: "Caller lacks workflow write access or permission to use a secret input" },
     409: { description: "Idempotency-Key was already used for a different request" },
     410: { description: "The workflow created under this Idempotency-Key was deleted" },
   },
-  rbac: {
-    ungated:
-      "workflow definitions: open to agents like the workflow tools; no verb covers them, so user roles need admin",
-  },
+  rbac: { permission: "workflow.write.any" },
 });
 
 const getWorkflowRoute = route({
@@ -258,13 +256,10 @@ const updateWorkflowRoute = route({
       schema: WorkflowSaveResponseSchema,
     },
     400: { description: "Invalid definition" },
-    403: { description: "Env var or secret input requires config.read.secrets" },
+    403: { description: "Caller lacks workflow write access or permission to use a secret input" },
     404: { description: "Workflow not found" },
   },
-  rbac: {
-    ungated:
-      "workflow definitions: open to agents like the workflow tools; no verb covers them, so user roles need admin",
-  },
+  rbac: { permission: "workflow.write.any" },
 });
 
 const patchWorkflowRoute = route({
@@ -281,13 +276,12 @@ const patchWorkflowRoute = route({
       schema: WorkflowSaveResponseSchema,
     },
     400: { description: "Invalid patch or resulting definition" },
-    403: { description: "Stored env var or secret input requires config.read.secrets" },
+    403: {
+      description: "Caller lacks workflow write access or permission to use a stored secret input",
+    },
     404: { description: "Workflow not found" },
   },
-  rbac: {
-    ungated:
-      "workflow definitions: open to agents like the workflow tools; no verb covers them, so user roles need admin",
-  },
+  rbac: { permission: "workflow.write.any" },
 });
 
 const patchWorkflowNodeRoute = route({
@@ -304,13 +298,12 @@ const patchWorkflowNodeRoute = route({
       schema: WorkflowSaveResponseSchema,
     },
     400: { description: "Invalid patch or resulting definition" },
-    403: { description: "Stored env var or secret input requires config.read.secrets" },
+    403: {
+      description: "Caller lacks workflow write access or permission to use a stored secret input",
+    },
     404: { description: "Workflow or node not found" },
   },
-  rbac: {
-    ungated:
-      "workflow definitions: open to agents like the workflow tools; no verb covers them, so user roles need admin",
-  },
+  rbac: { permission: "workflow.write.any" },
 });
 
 const deleteWorkflowRoute = route({
@@ -322,12 +315,10 @@ const deleteWorkflowRoute = route({
   params: z.object({ id: z.string() }),
   responses: {
     204: { description: "Workflow deleted" },
+    403: { description: "Caller lacks workflow write access" },
     404: { description: "Workflow not found" },
   },
-  rbac: {
-    ungated:
-      "workflow definitions: open to agents like the workflow tools; no verb covers them, so user roles need admin",
-  },
+  rbac: { permission: "workflow.write.any" },
 });
 
 const triggerWorkflowRoute = route({
@@ -740,6 +731,7 @@ export async function handleWorkflows(
     if (idempotency === null) return true;
     const parsed = await createWorkflowRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
+    if (await refuseCatalogWrite(req, res, myAgentId, "workflow.write.any")) return true;
     const claim: WorkflowIdempotencyClaim | undefined = idempotency && {
       ...idempotency,
       operation: "workflow.create",
@@ -865,6 +857,7 @@ export async function handleWorkflows(
   if (patchWorkflowNodeRoute.match(req.method, pathSegments)) {
     const parsed = await patchWorkflowNodeRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
+    if (await refuseCatalogWrite(req, res, myAgentId, "workflow.write.any")) return true;
     const { id, nodeId } = parsed.params;
 
     const updatedBy0 = (await resolveHttpAuditUserId(req, myAgentId)) ?? undefined;
@@ -903,6 +896,7 @@ export async function handleWorkflows(
   if (patchWorkflowRoute.match(req.method, pathSegments)) {
     const parsed = await patchWorkflowRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
+    if (await refuseCatalogWrite(req, res, myAgentId, "workflow.write.any")) return true;
     const { id } = parsed.params;
 
     const updatedBy1 = await resolveHttpAuditUserId(req, myAgentId);
@@ -965,6 +959,7 @@ export async function handleWorkflows(
   if (updateWorkflowRoute.match(req.method, pathSegments)) {
     const parsed = await updateWorkflowRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
+    if (await refuseCatalogWrite(req, res, myAgentId, "workflow.write.any")) return true;
     const { id } = parsed.params;
     const body = parsed.body;
 
@@ -1064,6 +1059,7 @@ export async function handleWorkflows(
   if (deleteWorkflowRoute.match(req.method, pathSegments)) {
     const parsed = await deleteWorkflowRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
+    if (await refuseCatalogWrite(req, res, myAgentId, "workflow.write.any")) return true;
     try {
       const deleted = await deleteWorkflow(parsed.params.id, "api");
       res.writeHead(deleted ? 204 : 404);

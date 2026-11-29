@@ -32,6 +32,9 @@ export type ResolvePrincipalOptions = {
    * instead of `{ kind: "agent", agentId, isLead: false }`.
    */
   requireRegisteredAgent?: boolean;
+  /** For agent-first operator auth, an unknown agent ID retains operator access.
+   * This takes precedence over requireRegisteredAgent for operator auth only. */
+  unregisteredAgentIsOperator?: boolean;
 };
 
 async function resolveAgentPrincipal(
@@ -59,16 +62,26 @@ export async function resolveRequestPrincipal(
   myAgentId: string | undefined,
   options?: ResolvePrincipalOptions,
 ): Promise<RbacPrincipal | null> {
+  return resolvePrincipalFromAuth(getRequestAuth(req), myAgentId, options);
+}
+
+export async function resolvePrincipalFromAuth(
+  auth: HttpRequestAuth | null | undefined,
+  myAgentId: string | undefined,
+  options?: ResolvePrincipalOptions,
+): Promise<RbacPrincipal | null> {
   const precedence = options?.precedence ?? "operator-first";
   const fallback = options?.unauthenticatedFallback ?? null;
   const requireRegisteredAgent = options?.requireRegisteredAgent ?? false;
-  const auth = getRequestAuth(req);
   if (!auth) {
     return resolveAgentPrincipal(myAgentId, fallback, requireRegisteredAgent);
   }
   switch (auth.kind) {
     case "operator":
       if (precedence === "agent-first" && myAgentId) {
+        if (options?.unregisteredAgentIsOperator) {
+          return (await resolveAgentPrincipal(myAgentId, null, true)) ?? { kind: "operator" };
+        }
         return resolveAgentPrincipal(myAgentId, "operator", requireRegisteredAgent);
       }
       return { kind: "operator" };
@@ -138,6 +151,32 @@ export async function agentFirstPrincipal(
     precedence: "agent-first",
     unauthenticatedFallback: options?.unauthenticatedFallback ?? "operator",
   }))!;
+}
+
+/** Resolve catalog writers. In-process MCP calls without an identity use an anonymous agent. */
+export async function catalogWritePrincipal(
+  auth: HttpRequestAuth | null | undefined,
+  agentId: string | undefined,
+  unauthenticatedFallback: "operator" | "anonymous-agent" = "operator",
+): Promise<RbacPrincipal> {
+  return (await resolvePrincipalFromAuth(auth, agentId, {
+    precedence: "agent-first",
+    unauthenticatedFallback,
+    unregisteredAgentIsOperator: true,
+  }))!;
+}
+
+export async function refuseCatalogWrite(
+  req: IncomingMessage,
+  res: ServerResponse,
+  agentId: string | undefined,
+  verb: "workflow.write.any" | "schedule.write.any",
+): Promise<boolean> {
+  const principal = await catalogWritePrincipal(getRequestAuth(req), agentId);
+  const decision = can({ principal, verb, resource: { kind: "none" }, source: "http" });
+  if (decision.allow) return false;
+  jsonError(res, `Forbidden: ${decision.reason}`, 403);
+  return true;
 }
 
 /**

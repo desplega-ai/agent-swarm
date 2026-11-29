@@ -896,11 +896,11 @@
       "scenarios": ["workflow-schedules"]
     },
     "schedule-target-owner": {
-      "description": "Only a schedule's creator, a lead or a human changes what it runs, over MCP and HTTP; other agents keep the other edits",
-      "scenarios": ["schedule-target-owner"]
+      "description": "A lead or human can edit an ordinary schedule. Workers can edit and delete their own deferrals.",
+      "scenarios": ["schedule-target-owner", "worker-write-gates"]
     },
     "route-caller-identity": {
-      "description": "An agent-bound token acts only as its own agent for a script endpoint's run-as agent, a manual schedule run and indexed memory; the lead token and the shared key keep their access",
+      "description": "An agent-bound token acts only as its own agent for a script endpoint's run-as agent, a manual schedule run and indexed memory; a shared key with a registered agent ID enforces memory ownership",
       "scenarios": ["route-caller-identity"]
     },
     "llm-emulator-backend": {

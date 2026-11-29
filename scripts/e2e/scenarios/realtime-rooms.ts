@@ -243,7 +243,6 @@ export default async function main(
       expectStatus(script, [200], "upsert realtime room SDK script");
 
       const scriptWorkflow = await ctx.api("POST", "/api/workflows", {
-        agentId,
         body: {
           name: `e2e-realtime-script-${ctx.nonce}`,
           definition: {

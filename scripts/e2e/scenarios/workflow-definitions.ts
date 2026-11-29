@@ -4,11 +4,11 @@ import { sql } from "../db";
 // surface answers with. Run behaviour lives in workflow-engine-*.
 import { asRecord, asRecords, asString, expect, expectStatus } from "../http";
 import type { Scenario } from "../run";
+import { registerLead, retireAgent } from "./core-helpers";
 import {
   callToolErr,
   callToolOk,
   createWorkflow,
-  registerWorker,
   triggerWorkflow,
   type WorkflowDef,
   waitForRun,
@@ -49,7 +49,7 @@ export const workflowDefinitions: Scenario = {
   name: "workflow-definitions",
   order: 300,
   async run(ctx) {
-    const workerId = await registerWorker(ctx, "wf-defs");
+    const leadId = await registerLead(ctx, "wf-defs");
     const marker = `defs-${ctx.nonce}`;
     const created: string[] = [];
 
@@ -160,7 +160,7 @@ export const workflowDefinitions: Scenario = {
       nodes: [bash("first", "one", "second"), bash("second", "two")],
     };
     const createResponse = await ctx.api("POST", "/api/workflows", {
-      agentId: workerId,
+      agentId: leadId,
       body: {
         name: `wf-defs-${ctx.nonce}`,
         description: `description ${marker}`,
@@ -180,7 +180,7 @@ export const workflowDefinitions: Scenario = {
     expect(workflow.name === `wf-defs-${ctx.nonce}`, "workflow name");
     expect(workflow.description === `description ${marker}`, "workflow description");
     expect(workflow.enabled === true, "a new workflow is enabled");
-    expect(workflow.createdByAgentId === workerId, "created-by agent comes from X-Agent-ID");
+    expect(workflow.createdByAgentId === leadId, "created-by agent comes from X-Agent-ID");
     expect(
       String(workflow.key).startsWith("shared/"),
       `default asset key is under shared/, got ${String(workflow.key)}`,
@@ -273,7 +273,7 @@ export const workflowDefinitions: Scenario = {
       ],
     };
     const put = await ctx.api("PUT", `/api/workflows/${id}`, {
-      agentId: workerId,
+      agentId: leadId,
       body: {
         name: `wf-defs-renamed-${ctx.nonce}`,
         description: "second description",
@@ -307,7 +307,7 @@ export const workflowDefinitions: Scenario = {
     expect(versionRows.length === before + 1, `one version per update, got ${versionRows.length}`);
     const newest = asRecord(versionRows[0]);
     expect(
-      typeof newest.version === "number" && newest.changedByAgentId === workerId,
+      typeof newest.version === "number" && newest.changedByAgentId === leadId,
       "newest version first, with the changing agent",
     );
     const oldSnapshot = asRecord(newest.snapshot);
@@ -378,7 +378,7 @@ export const workflowDefinitions: Scenario = {
 
     // ── patch (bulk) and patch node ───────────────────────────────────────────
     const patched = await ctx.api("PATCH", `/api/workflows/${id}`, {
-      agentId: workerId,
+      agentId: leadId,
       body: {
         delete: ["second"],
         update: [{ nodeId: "first", node: { next: "third", label: "renamed first" } }],
@@ -439,7 +439,7 @@ export const workflowDefinitions: Scenario = {
     );
 
     const nodePatch = await ctx.api("PATCH", `/api/workflows/${id}/nodes/fourth`, {
-      agentId: workerId,
+      agentId: leadId,
       body: {
         config: { runtime: "bash", script: `echo patched-${marker}` },
         label: "patched fourth",
@@ -491,7 +491,7 @@ export const workflowDefinitions: Scenario = {
     expectStatus(refused, [400], "trigger a disabled workflow");
     expect(String(asRecord(refused.json).error).includes("disabled"), "disabled error message");
     const draftResponse = await ctx.api("POST", "/api/workflows", {
-      agentId: workerId,
+      agentId: leadId,
       body: { name: `wf-defs-draft-${ctx.nonce}`, definition: original, enabled: false },
     });
     expectStatus(draftResponse, [201], "create a disabled draft workflow");
@@ -518,9 +518,9 @@ export const workflowDefinitions: Scenario = {
       "wf-defs-doomed",
       { nodes: [bash("only", "x")] },
       {},
-      workerId,
+      leadId,
     );
-    const doomedRun = await triggerWorkflow(ctx, doomed, {}, { agentId: workerId });
+    const doomedRun = await triggerWorkflow(ctx, doomed, {}, { agentId: leadId });
     await waitForRun(ctx, doomedRun.runId, "completed");
     const runsBefore = ctx.db.get<{ n: number }>(
       sql`SELECT COUNT(*) AS n FROM workflow_runs WHERE "workflowId" = ${doomed}`,
@@ -545,7 +545,7 @@ export const workflowDefinitions: Scenario = {
     );
 
     // ── MCP: the same lifecycle through the tools ─────────────────────────────
-    const connection = await ctx.connectMcp(workerId);
+    const connection = await ctx.connectMcp(leadId);
     try {
       const mcpName = `wf-mcp-${ctx.nonce}`;
       const createBad = await callToolErr(
@@ -574,7 +574,7 @@ export const workflowDefinitions: Scenario = {
       created.push(mcpId);
       expect(
         mcpCreated.text.includes(`Created workflow "${mcpName}"`) &&
-          mcpWorkflow.createdByAgentId === workerId,
+          mcpWorkflow.createdByAgentId === leadId,
         "create-workflow reports the workflow",
       );
       expect(
@@ -717,6 +717,7 @@ export const workflowDefinitions: Scenario = {
       expectStatus(await ctx.api("GET", `/api/workflows/${mcpId}`), [404], "tool-deleted workflow");
     } finally {
       await connection.close();
+      await retireAgent(ctx, leadId);
     }
 
     for (const workflowId of created) {

@@ -259,7 +259,7 @@ export default async function (_args: z.infer<typeof argsSchema>, _ctx: any) {
         agentId: other.id,
         body: { content: skillMarkdown(`perm-other-${ctx.nonce}`), ownerAgentId: other.id },
       });
-      expectStatus(otherSkill, [201], "shared key creates a skill for another agent");
+      expectStatus(otherSkill, [201], "shared key creates a skill for the calling agent");
       const otherId = asString(asRecord(asRecord(otherSkill.json).skill).id, "other skill id");
       cleanups.push(() => ctx.api("DELETE", `/api/skills/${otherId}`));
 
@@ -314,8 +314,8 @@ export default async function (_args: z.infer<typeof argsSchema>, _ctx: any) {
           ...sharedKeyWorker,
           body: { isEnabled: true },
         }),
-        [200],
-        "shared key updates another agent's skill",
+        [403],
+        "shared key with the worker ID cannot update another agent's skill",
       );
       expectStatus(
         await ctx.api("DELETE", `/api/skills/${otherId}`, asLead),

@@ -13,6 +13,7 @@ import {
   createAssignedTask,
   createUser,
   expectToolOk,
+  registerLead,
   registerWorker,
   retireAgent,
 } from "./core-helpers";
@@ -121,8 +122,8 @@ export const auditAttributionWorkflows: Scenario = {
   name: "audit-attribution-workflows",
   order: 345,
   async run(ctx) {
-    const a = await actor(ctx, await registerWorker(ctx, "audit-wf-a"), "wf-a");
-    const b = await actor(ctx, await registerWorker(ctx, "audit-wf-b"), "wf-b");
+    const a = await actor(ctx, await registerLead(ctx, "audit-wf-a"), "wf-a");
+    const b = await actor(ctx, await registerLead(ctx, "audit-wf-b"), "wf-b");
     const workflowIds: string[] = [];
     try {
       // ── HTTP create by A, MCP update by B, HTTP update with no person ───────────────────
@@ -248,6 +249,8 @@ export const auditAttributionWorkflows: Scenario = {
       for (const id of workflowIds) await ctx.api("DELETE", `/api/workflows/${id}`);
       await cancelQuietly(ctx, a.taskId);
       await cancelQuietly(ctx, b.taskId);
+      await retireAgent(ctx, a.agentId);
+      await retireAgent(ctx, b.agentId);
     }
   },
 };
@@ -256,8 +259,8 @@ export const auditAttributionSchedules: Scenario = {
   name: "audit-attribution-schedules",
   order: 356,
   async run(ctx) {
-    const a = await actor(ctx, await registerWorker(ctx, "audit-sched-a"), "sched-a");
-    const b = await actor(ctx, await registerWorker(ctx, "audit-sched-b"), "sched-b");
+    const a = await actor(ctx, await registerLead(ctx, "audit-sched-a"), "sched-a");
+    const b = await actor(ctx, await registerLead(ctx, "audit-sched-b"), "sched-b");
     const scheduleIds: string[] = [];
     try {
       // ── HTTP create by A, MCP update by B, HTTP PATCH with no person ───────────────────
@@ -358,6 +361,8 @@ export const auditAttributionSchedules: Scenario = {
       for (const id of scheduleIds) await ctx.api("DELETE", `/api/schedules/${id}`);
       await cancelQuietly(ctx, a.taskId);
       await cancelQuietly(ctx, b.taskId);
+      await retireAgent(ctx, a.agentId);
+      await retireAgent(ctx, b.agentId);
     }
   },
 };
@@ -479,7 +484,7 @@ export const auditAttributionSkills: Scenario = {
   order: 585,
   async run(ctx) {
     const a = await actor(ctx, await registerWorker(ctx, "audit-skill-a"), "skill-a");
-    const b = await actor(ctx, await registerWorker(ctx, "audit-skill-b"), "skill-b");
+    const b = await actor(ctx, await registerLead(ctx, "audit-skill-b"), "skill-b");
     const skillIds: string[] = [];
     try {
       // ── MCP create by A, HTTP update by B, MCP update with no person ───────────────────
@@ -579,6 +584,7 @@ export const auditAttributionSkills: Scenario = {
       for (const id of skillIds) await ctx.api("DELETE", `/api/skills/${id}`);
       await cancelQuietly(ctx, a.taskId);
       await cancelQuietly(ctx, b.taskId);
+      await retireAgent(ctx, b.agentId);
     }
   },
 };

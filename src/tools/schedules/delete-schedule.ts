@@ -1,21 +1,20 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
-import {
-  deleteScheduledTask,
-  getAgentById,
-  getScheduledTaskById,
-  getScheduledTaskByName,
-} from "@/be/db";
+import { deleteScheduledTask, getScheduledTaskById, getScheduledTaskByName } from "@/be/db";
 import { createEvent } from "@/be/events";
+import { canWriteSchedule } from "@/be/schedules/write-permission";
+import { catalogWritePrincipal } from "@/http/request-principal";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
+import { getCurrentRequestAuth } from "@/utils/request-auth-context";
 
 export const registerDeleteScheduleTool = (server: McpServer) => {
   createToolRegistrar(server)(
     "delete-schedule",
     {
+      rbac: { permission: "schedule.write.any" },
       title: "Delete Scheduled Task",
       description:
-        "Delete a scheduled task permanently. Any registered agent can delete schedules.",
+        "Delete a scheduled task permanently. A lead agent, operator, or user can manage schedules. Workers can edit and delete their own deferrals.",
       annotations: { destructiveHint: true },
 
       inputSchema: z.object({
@@ -33,10 +32,6 @@ export const registerDeleteScheduleTool = (server: McpServer) => {
       }),
     },
     async ({ scheduleId, name }, requestInfo, _meta) => {
-      if (!requestInfo.agentId) {
-        return toolErr('Agent ID not found. Set the "X-Agent-ID" header.');
-      }
-
       if (!scheduleId && !name) {
         return toolErr("Either scheduleId or name must be provided.");
       }
@@ -52,9 +47,15 @@ export const registerDeleteScheduleTool = (server: McpServer) => {
         return toolErr("Schedule not found.");
       }
 
-      const caller = await getAgentById(requestInfo.agentId);
-      if (!caller) {
-        return toolErr("Agent not found.");
+      const principal = await catalogWritePrincipal(
+        getCurrentRequestAuth(),
+        requestInfo.agentId,
+        "anonymous-agent",
+      );
+      if (!canWriteSchedule(principal, schedule, "mcp")) {
+        return toolErr(
+          "Changing schedules requires a lead, operator, user, or the owner of a deferral.",
+        );
       }
 
       try {

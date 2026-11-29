@@ -1,24 +1,20 @@
 import { sql } from "../db";
-// A schedule fires as the agent that created it, so only that agent or a lead may change
-// what it runs (targetType, taskTemplate, workflowId, scriptName, scriptArgs, params), over
-// MCP and HTTP. Other agents keep every other edit; the operator keeps every edit.
 import { asRecord, asString, expect, expectStatus } from "../http";
 import type { Scenario } from "../run";
 import { registerLead, retireAgent } from "./core-helpers";
-import { callToolErr, callToolOk, createWorkflow, registerWorker } from "./workflow-helpers";
+import { callToolErr, createWorkflow, registerWorker } from "./workflow-helpers";
 
-// 03:00 on 1 January: never due while the suite runs.
 const YEARLY = "0 3 1 1 *";
-const DENIED = "runs as the agent that created it";
+const DENIED = "requires";
 
 export const scheduleTargetOwner: Scenario = {
   name: "schedule-target-owner",
   order: 352,
   async run(ctx) {
-    const ownerId = await registerWorker(ctx, "sched-owner");
+    const ownerId = crypto.randomUUID();
     const otherId = await registerWorker(ctx, "sched-other");
     const leadId = await registerLead(ctx, "sched-target");
-    const owner = await ctx.connectMcp(ownerId);
+
     const other = await ctx.connectMcp(otherId);
     let scheduleId: string | undefined;
 
@@ -28,7 +24,7 @@ export const scheduleTargetOwner: Scenario = {
         "sched-owner-target",
         { nodes: [{ id: "tick", type: "script", config: { runtime: "bash", script: "echo" } }] },
         {},
-        otherId,
+        leadId,
       );
       const created = await ctx.api("POST", "/api/schedules", {
         agentId: ownerId,
@@ -42,6 +38,14 @@ export const scheduleTargetOwner: Scenario = {
       scheduleId = asString(asRecord(created.json).id, "schedule id");
       expect(asRecord(created.json).createdByAgentId === ownerId, "the schedule runs as its owner");
 
+      expectStatus(
+        await ctx.api("POST", "/api/agents", {
+          agentId: ownerId,
+          body: { name: `schedule-owner-${ctx.nonce}` },
+        }),
+        [201],
+        "register historical owner",
+      );
       const row = () =>
         ctx.db.get<{ targetType: string; taskTemplate: string; cronExpression: string }>(
           sql`SELECT "targetType", "taskTemplate", "cronExpression" FROM scheduled_tasks WHERE id = ${scheduleId as string}`,
@@ -77,17 +81,20 @@ export const scheduleTargetOwner: Scenario = {
         `refused edits left the target alone: ${JSON.stringify(row())}`,
       );
 
-      // It keeps every other edit, and restating the current target is not a change.
-      await callToolOk(other, "update-schedule", {
-        scheduleId,
-        cronExpression: "0 4 1 1 *",
-        taskTemplate: "owner work",
-      });
-      expect(row()?.cronExpression === "0 4 1 1 *", "another agent changed the timing");
-
-      // The owner, a lead and the operator may change the target.
-      await callToolOk(owner, "update-schedule", { scheduleId, taskTemplate: "owner v2" });
-      expect(row()?.taskTemplate === "owner v2", "the owner changed the template");
+      await callToolErr(
+        other,
+        "update-schedule",
+        { scheduleId, cronExpression: "0 4 1 1 *" },
+        DENIED,
+      );
+      expectStatus(
+        await ctx.api("PUT", `/api/schedules/${scheduleId}`, {
+          agentId: ownerId,
+          body: { taskTemplate: "owner v2" },
+        }),
+        [403],
+        "a worker cannot edit its ordinary schedule",
+      );
       expectStatus(
         await ctx.api("PATCH", `/api/schedules/${scheduleId}`, {
           agentId: leadId,
@@ -107,7 +114,7 @@ export const scheduleTargetOwner: Scenario = {
       expect(row()?.taskTemplate === "operator work", "the operator's retarget persisted");
     } finally {
       if (scheduleId) await ctx.api("DELETE", `/api/schedules/${scheduleId}`);
-      await owner.close();
+      await retireAgent(ctx, ownerId);
       await other.close();
       await retireAgent(ctx, leadId);
     }

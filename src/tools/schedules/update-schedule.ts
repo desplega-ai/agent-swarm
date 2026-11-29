@@ -23,7 +23,9 @@ import {
   mergeScheduleTiming,
   validateRecurringTiming,
 } from "@/be/schedules/validate";
+import { canWriteSchedule } from "@/be/schedules/write-permission";
 import { getScript } from "@/be/scripts/db";
+import { catalogWritePrincipal } from "@/http/request-principal";
 import { can } from "@/rbac";
 import { calculateNextRun } from "@/scheduler";
 import {
@@ -34,6 +36,7 @@ import {
   toolErr,
   toolOk,
 } from "@/tools/utils";
+import { getCurrentRequestAuth } from "@/utils/request-auth-context";
 import {
   AssetKeySchema,
   ModelTierSchema,
@@ -156,10 +159,11 @@ export const registerUpdateScheduleTool = (server: McpServer) => {
   createToolRegistrar(server)(
     "update-schedule",
     {
+      rbac: { permission: "schedule.write.any" },
       title: "Update Scheduled Task",
       annotations: { idempotentHint: true },
       description:
-        "Update an existing scheduled task. Any registered agent can update schedules; only the creator or a lead can change what one runs (targetType, taskTemplate, workflowId, scriptName, scriptArgs).",
+        "Update an existing scheduled task. A lead agent, operator, or user can manage schedules. Workers can edit and delete their own deferrals.",
       inputSchema: updateScheduleInputSchema,
       outputSchema: swarmToolOutputSchema({
         yourAgentId: z.string().optional(),
@@ -196,10 +200,6 @@ export const registerUpdateScheduleTool = (server: McpServer) => {
       requestInfo,
       _meta,
     ) => {
-      if (!requestInfo.agentId) {
-        return toolErr('Agent ID not found. Set the "X-Agent-ID" header.');
-      }
-
       // Find the schedule
       const schedule = scheduleId
         ? await getScheduledTaskById(scheduleId)
@@ -211,30 +211,20 @@ export const registerUpdateScheduleTool = (server: McpServer) => {
         return toolErr("Schedule not found.");
       }
 
-      const caller = await getAgentById(requestInfo.agentId);
-      if (!caller) {
-        return toolErr("Agent not found.");
-      }
-
-      // A deferral continues its owner's task, in that task's chat thread when
-      // it has one (src/scheduler/schedule-task.ts). Only the owner or a lead
-      // may change it.
-      if (
-        schedule.taskType === "deferred" &&
-        !can({
-          principal: { kind: "agent", agentId: caller.id, isLead: caller.isLead },
-          verb: "schedule.deferral.update.any",
-          resource: { kind: "owned", ownerAgentId: schedule.createdByAgentId },
-          source: "mcp",
-        }).allow
-      ) {
+      const principal = await catalogWritePrincipal(
+        getCurrentRequestAuth(),
+        requestInfo.agentId,
+        "anonymous-agent",
+      );
+      if (!canWriteSchedule(principal, schedule, "mcp", { taskType, targetType })) {
         return toolErr(
-          `Schedule "${schedule.name}" defers another agent's task. Only that agent or a lead can change it.`,
+          "Changing schedules requires a lead, operator, user, or the owner of a deferral.",
         );
       }
 
       // A schedule fires as its creator. Only the creator or a lead picks what it runs.
       if (
+        principal.kind === "agent" &&
         changesScheduleTarget(schedule, {
           targetType,
           taskTemplate,
@@ -243,7 +233,7 @@ export const registerUpdateScheduleTool = (server: McpServer) => {
           scriptArgs,
         }) &&
         !can({
-          principal: { kind: "agent", agentId: caller.id, isLead: caller.isLead },
+          principal,
           verb: "schedule.target.update.any",
           resource: { kind: "owned", ownerAgentId: schedule.createdByAgentId },
           source: "mcp",
@@ -435,7 +425,7 @@ export const registerUpdateScheduleTool = (server: McpServer) => {
         const updated = await updateScheduledTask(schedule.id, {
           ...updateData,
           updatedBy: updatedBy ?? null,
-          updatedByAgentId: requestInfo.agentId ?? null,
+          updatedByAgentId: requestInfo.agentId || null,
         });
 
         if (!updated) {

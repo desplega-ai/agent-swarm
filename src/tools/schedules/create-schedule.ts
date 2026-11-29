@@ -24,6 +24,7 @@ import {
   toolErr,
   toolOk,
 } from "@/tools/utils";
+import { denyUnless } from "@/tools/write-gate";
 import {
   AssetKeySchema,
   ModelTierSchema,
@@ -179,6 +180,7 @@ export const registerCreateScheduleTool = (server: McpServer) => {
   createToolRegistrar(server)(
     "create-schedule",
     {
+      rbac: { permission: "schedule.write.any" },
       title: "Create Scheduled Task",
       annotations: { destructiveHint: false },
       description:
@@ -221,9 +223,12 @@ export const registerCreateScheduleTool = (server: McpServer) => {
       requestInfo,
       _meta,
     ) => {
-      if (!requestInfo.agentId) {
-        return toolErr('Agent ID not found. Set the "X-Agent-ID" header.');
-      }
+      const denied = await denyUnless(
+        requestInfo,
+        "schedule.write.any",
+        "Changing schedules requires a lead agent, operator, or user.",
+      );
+      if (denied) return denied;
 
       const isOneTime = scheduleType === "one_time";
 
@@ -365,7 +370,7 @@ export const registerCreateScheduleTool = (server: McpServer) => {
           timezone,
           enabled,
           nextRunAt,
-          createdByAgentId: requestInfo.agentId,
+          createdByAgentId: requestInfo.agentId || undefined,
           model: normalizedModel.model,
           modelTier: normalizedModel.modelTier,
           profile,

@@ -8,6 +8,7 @@ import { sql } from "../db";
 // The test-only origin override preserves the account path and Cloudflare response envelope.
 import { asRecord, asRecords, asString, expect, expectStatus } from "../http";
 import type { Scenario } from "../run";
+import { registerLead, retireAgent } from "./core-helpers";
 import {
   callToolErr,
   callToolOk,
@@ -69,11 +70,12 @@ export const workflowEngineSystemOne: Scenario = {
   async run(ctx) {
     const marker = `s1-${ctx.nonce}`;
     const workerId = await registerWorker(ctx, "wf-s1");
-    const connection = await ctx.connectMcp(workerId);
+    const leadId = await registerLead(ctx, "s1");
+    const connection = await ctx.connectMcp(leadId);
     const cleanups: Array<() => Promise<void>> = [];
     const workflows: string[] = [];
     const track = async (name: string, definition: WorkflowDef) => {
-      const id = await createWorkflow(ctx, name, definition, {}, workerId);
+      const id = await createWorkflow(ctx, name, definition, {}, leadId);
       workflows.push(id);
       return id;
     };
@@ -82,7 +84,7 @@ export const workflowEngineSystemOne: Scenario = {
       // ── not configured: warn at save, refuse at run start ───────────────────
       const decisionOnly: WorkflowDef = { nodes: [decisionNode()] };
       const unconfigured = await ctx.api("POST", "/api/workflows", {
-        agentId: workerId,
+        agentId: leadId,
         body: { name: `wf-s1-unconfigured-${ctx.nonce}`, definition: decisionOnly },
       });
       expectStatus(unconfigured, [201], "save a decision workflow without a laya setup");
@@ -149,7 +151,7 @@ export const workflowEngineSystemOne: Scenario = {
       // ── extraction: warn, gate, authoring rules ─────────────────────────────
       const extractionOnly: WorkflowDef = { nodes: [extractionNode("an order mail")] };
       const extractionSaved = await ctx.api("POST", "/api/workflows", {
-        agentId: workerId,
+        agentId: leadId,
         body: { name: `wf-s1-extract-${ctx.nonce}`, definition: extractionOnly },
       });
       expectStatus(extractionSaved, [201], "save an extraction workflow without Cloudflare");
@@ -162,7 +164,7 @@ export const workflowEngineSystemOne: Scenario = {
         `save warns that Cloudflare is not configured: ${JSON.stringify(extractionWarnings)}`,
       );
       const unsupportedExtraction = await ctx.api("POST", "/api/workflows", {
-        agentId: workerId,
+        agentId: leadId,
         body: {
           name: `wf-s1-unsupported-extraction-${ctx.nonce}`,
           definition: { nodes: [extractionNode("an order mail", { provider: "laya" })] },
@@ -442,7 +444,7 @@ export const workflowEngineSystemOne: Scenario = {
             ],
           },
           {},
-          workerId,
+          leadId,
         );
         const clairicBefore = ctx.llm.requestsTo("/clairic").length;
         const decideCallsBeforeExtract = ctx.llm.requestsTo("/systemone").length;
@@ -582,7 +584,7 @@ export const workflowEngineSystemOne: Scenario = {
             ],
           },
           {},
-          workerId,
+          leadId,
         );
         const spanRun = await triggerWorkflow(ctx, spanFlow, {}, { agentId: workerId });
         const spanDetail = await waitForRun(
@@ -619,7 +621,7 @@ export const workflowEngineSystemOne: Scenario = {
         "wf-s1-extract-run",
         { nodes: [extractionNode("{{ghost.value}}")] },
         {},
-        workerId,
+        leadId,
       );
       const decisionCallsBefore = ctx.llm.requestsTo("/systemone").length;
       const extractRun = await triggerWorkflow(ctx, extractFlow, {}, { agentId: workerId });
@@ -648,6 +650,7 @@ export const workflowEngineSystemOne: Scenario = {
       for (const cleanup of cleanups.reverse()) await cleanup();
       for (const id of workflows) await ctx.api("DELETE", `/api/workflows/${id}`);
       await connection.close();
+      await retireAgent(ctx, leadId);
     }
   },
 };

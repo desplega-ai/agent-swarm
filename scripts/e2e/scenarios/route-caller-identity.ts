@@ -2,7 +2,7 @@ import { sql } from "../db";
 // An agent-bound token (aseph_) acts only as its own agent on three routes that take an
 // agent identity from the request: a script endpoint's run-as agent, a manual schedule run,
 // and the owner of indexed memory. The lead's token keeps cross-agent access. The shared
-// key, with or without an X-Agent-ID, behaves as before.
+// key with a registered worker ID also enforces memory ownership.
 import { asRecord, asString, expect, expectStatus } from "../http";
 import type { Scenario, ScenarioContext } from "../run";
 import { retireAgent } from "./core-helpers";
@@ -19,10 +19,12 @@ async function registerWithToken(
   ctx: ScenarioContext,
   label: string,
   isLead = false,
+  agentId?: string,
 ): Promise<Agent> {
   // "zz-" keeps the lead out of first place in the by-name lead lookup.
   const name = `zz-ident-${label}-${ctx.nonce}`;
   const created = await ctx.api("POST", "/api/agents", {
+    agentId,
     body: isLead ? { name, isLead: true } : { name, role: "worker", status: "online" },
   });
   expectStatus(created, [201], `register ${label}`);
@@ -39,11 +41,23 @@ export const routeCallerIdentity: Scenario = {
   // database, so nothing may run for long after that restart.
   order: 667,
   async run(ctx) {
-    const owner = await registerWithToken(ctx, "owner");
+    // The API records the header as creator. Reserve the worker ID before registration,
+    // while the shared key still authenticates as operator.
+    const ownerId = crypto.randomUUID();
+    const created = await ctx.api("POST", "/api/schedules", {
+      agentId: ownerId,
+      body: {
+        name: `e2e-ident-sched-${ctx.nonce}`,
+        cronExpression: YEARLY,
+        taskTemplate: "identity check",
+      },
+    });
+    expectStatus(created, [201], "the operator creates a schedule for the future owner");
+    const scheduleId = asString(asRecord(created.json).id, "schedule id");
+    const owner = await registerWithToken(ctx, "owner", false, ownerId);
     const other = await registerWithToken(ctx, "other");
     const lead = await registerWithToken(ctx, "lead", true);
     const missingAgentId = crypto.randomUUID();
-    let scheduleId: string | undefined;
     const endpointPaths: string[] = [];
     const otherMcp = await ctx.connectMcp(other.id, { apiKey: other.token });
     const ownerMcp = await ctx.connectMcp(owner.id, { apiKey: owner.token });
@@ -89,17 +103,6 @@ export default async function (_args: z.infer<typeof argsSchema>, _ctx: any) {
       );
 
       // ── manual schedule run ──────────────────────────────────────────────────
-      const created = await ctx.api("POST", "/api/schedules", {
-        agentId: owner.id,
-        body: {
-          name: `e2e-ident-sched-${ctx.nonce}`,
-          cronExpression: YEARLY,
-          taskTemplate: "identity check",
-          targetAgentId: owner.id,
-        },
-      });
-      expectStatus(created, [201], "the owner creates a schedule");
-      scheduleId = asString(asRecord(created.json).id, "schedule id");
       const runPath = `/api/schedules/${scheduleId}/run`;
 
       const refused = await ctx.api("POST", runPath, { apiKey: other.token });
@@ -165,10 +168,10 @@ export default async function (_args: z.infer<typeof argsSchema>, _ctx: any) {
           agentId: other.id,
           body: indexBody(owner.id, "shared"),
         }),
-        [202],
-        "the shared key with an X-Agent-ID indexes memory for another agent",
+        [403],
+        "the shared key with a registered worker ID cannot index another agent's memory",
       );
-      expect(memoryRows(owner.id) === 2, "the lead and shared-key indexes wrote the owner's rows");
+      expect(memoryRows(owner.id) === 1, "only the lead indexed the owner's memory");
     } finally {
       for (const path of endpointPaths) await ctx.api("DELETE", path);
       if (scheduleId) await ctx.api("DELETE", `/api/schedules/${scheduleId}`);

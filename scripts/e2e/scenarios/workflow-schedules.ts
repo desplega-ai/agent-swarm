@@ -4,6 +4,7 @@ import { sql } from "../db";
 // each surface enforces. Far-future timings keep the real scheduler from firing them.
 import { asRecord, asRecords, asString, expect, expectStatus } from "../http";
 import type { Scenario } from "../run";
+import { registerLead, retireAgent } from "./core-helpers";
 import {
   callToolErr,
   callToolOk,
@@ -22,10 +23,10 @@ export const workflowSchedules: Scenario = {
   order: 350,
   async run(ctx) {
     const marker = `sched-${ctx.nonce}`;
-    const workerId = await registerWorker(ctx, "wf-sched");
+    const leadId = await registerLead(ctx, "wf-sched");
     // Registered, never polling: tasks the schedules create for it stay pending.
     const idleId = await registerWorker(ctx, "wf-sched-idle");
-    const connection = await ctx.connectMcp(workerId);
+    const connection = await ctx.connectMcp(leadId);
     const schedules: string[] = [];
     const name = (suffix: string) => `e2e-${suffix}-${ctx.nonce}`;
 
@@ -37,7 +38,7 @@ export const workflowSchedules: Scenario = {
           nodes: [{ id: "tick", type: "script", config: { runtime: "bash", script: "echo tick" } }],
         },
         {},
-        workerId,
+        leadId,
       );
 
       // ── create: validation ──────────────────────────────────────────────────
@@ -709,7 +710,7 @@ export const workflowSchedules: Scenario = {
       const toolFlowId = asString(madeSchedule.id, "tool schedule id");
       schedules.push(toolFlowId);
       expect(
-        madeSchedule.createdByAgentId === workerId &&
+        madeSchedule.createdByAgentId === leadId &&
           madeSchedule.workflowId === targetWorkflow &&
           madeFlow.text.includes(`Created schedule "${tool.flow}"`),
         "create-schedule records the creating agent",
@@ -878,6 +879,7 @@ export const workflowSchedules: Scenario = {
       for (const id of schedules)
         await ctx.api("PATCH", `/api/schedules/${id}`, { body: { enabled: false } });
       await connection.close();
+      await retireAgent(ctx, leadId);
     }
   },
 };

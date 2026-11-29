@@ -133,8 +133,6 @@ export const workflowExecutableConfigSources: Scenario = {
           onTrue("hit"),
         ],
       },
-      {},
-      workerId,
     );
     const control = await triggerWorkflow(ctx, controlId, trigger, { agentId: workerId });
     const controlDetail = await waitForRun(ctx, control.runId, "completed", 30_000, "control run");
@@ -159,8 +157,6 @@ export const workflowExecutableConfigSources: Scenario = {
           onTrue("hit"),
         ],
       },
-      {},
-      workerId,
     );
     const allowed = await triggerWorkflow(ctx, allowedId, trigger, { agentId: workerId });
     const allowedDetail = await waitForRun(ctx, allowed.runId, "completed", 30_000, "allowed run");
@@ -174,8 +170,6 @@ export const workflowExecutableConfigSources: Scenario = {
         ctx,
         `wf-exec-src-${name}`,
         spec.definition,
-        {},
-        workerId,
       );
       const { runId } = await triggerWorkflow(ctx, workflowId, trigger, { agentId: workerId });
       const detail = await waitForRun(ctx, runId, TERMINAL_RUN_STATUSES, 30_000, `${name} run`);

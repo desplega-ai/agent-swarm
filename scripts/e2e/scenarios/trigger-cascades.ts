@@ -28,7 +28,6 @@ export const triggerCascades: Scenario = {
     let workflowId: string | undefined;
     try {
       let response = await ctx.api("POST", "/api/workflows", {
-        agentId: workerId,
         body: {
           name: `trg-cascade-hitl-${ctx.nonce}`,
           definition: {
