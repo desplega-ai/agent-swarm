@@ -18,7 +18,7 @@ const MaintenanceStatusSchema = z.object({
       "True while paused with no active session, every runtime confirmed stopped, and no agent whose latest final profile sync failed or was followed by a worker write.",
     ),
   activeSessions: z.array(ActiveSessionSchema),
-  runtimesNotStopped: z.array(RuntimeInstanceSchema),
+  runtimesNotStopped: z.array(RuntimeInstanceSchema.omit({ metadata: true, externalHandle: true })),
   syncBlockers: z.array(
     z.object({
       agentId: z.string(),
@@ -29,7 +29,7 @@ const MaintenanceStatusSchema = z.object({
   ),
 });
 
-const PAUSE_FORBIDDEN = "Pausing or resuming the swarm requires the lead agent";
+const PAUSE_FORBIDDEN = "The maintenance pause requires the lead agent";
 
 const getMaintenance = route({
   method: "get",
@@ -41,7 +41,10 @@ const getMaintenance = route({
   tags: ["Maintenance"],
   responses: {
     200: { description: "Pause state and readiness", schema: MaintenanceStatusSchema },
+    403: { description: "Caller may not read swarm-wide sessions and runtimes" },
   },
+  // Lists every agent's sessions and runtimes, so it takes the pause permission, not plain read access.
+  rbac: { permission: "config.write.any" },
 });
 
 const pauseRoute = route({
@@ -85,6 +88,7 @@ export async function handleMaintenance(
   if (getMaintenance.match(req.method, pathSegments)) {
     const parsed = await getMaintenance.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
+    if (!(await ensureHttpPermission(req, res, "config.write.any", PAUSE_FORBIDDEN))) return true;
     getMaintenance.respond(res, 200, await getMaintenanceStatus());
     return true;
   }

@@ -63,6 +63,11 @@ export const maintenancePause: Scenario = {
           [403],
           `a worker token calls ${action}`,
         );
+      expectStatus(
+        await ctx.api("GET", "/api/maintenance", { agentId: worker, apiKey: workerToken }),
+        [403],
+        "a worker token reads swarm-wide sessions",
+      );
       expect((await status(ctx)).pause === null, "A refused pause paused the swarm");
       response = await ctx.api("POST", "/api/maintenance/pause", {
         body: { reason: "profile batch" },

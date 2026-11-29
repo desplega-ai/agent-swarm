@@ -71,16 +71,21 @@ export async function getMaintenanceStatus(): Promise<{
   pause: MaintenancePause | null;
   ready: boolean;
   activeSessions: ActiveSession[];
-  runtimesNotStopped: RuntimeInstance[];
+  runtimesNotStopped: Omit<RuntimeInstance, "metadata" | "externalHandle">[];
   syncBlockers: AgentSyncBlocker[];
 }> {
   const pause = await getMaintenancePause();
   const activeSessions = await getActiveSessions();
-  const runtimesNotStopped: RuntimeInstance[] = [];
+  const runtimesNotStopped: Omit<RuntimeInstance, "metadata" | "externalHandle">[] = [];
   const syncBlockers: AgentSyncBlocker[] = [];
   // shortcut: three reads per agent; fine for tens of agents, batch the queries if a swarm grows to hundreds.
   for (const agent of await getAllAgents({ slim: true })) {
-    for (const { isLive: _isLive, ...runtime } of await listRuntimeInstancesForAgent(agent.id))
+    for (const {
+      isLive: _isLive,
+      metadata: _metadata,
+      externalHandle: _handle,
+      ...runtime
+    } of await listRuntimeInstancesForAgent(agent.id))
       if (runtime.status !== "offline" || runtime.terminateError) runtimesNotStopped.push(runtime);
     const [receipt] = await listProfileSyncReceipts(agent.id, undefined, 1);
     if (!receipt) continue;

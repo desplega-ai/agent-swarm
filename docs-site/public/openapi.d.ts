@@ -8922,7 +8922,31 @@ export interface paths {
                             /** @description True while paused with no active session, every runtime confirmed stopped, and no agent whose latest final profile sync failed or was followed by a worker write. */
                             ready: boolean;
                             activeSessions: components["schemas"]["ActiveSession"][];
-                            runtimesNotStopped: components["schemas"]["RuntimeInstance"][];
+                            runtimesNotStopped: {
+                                id: string;
+                                agentId: string;
+                                /** @enum {string} */
+                                status: "active" | "offline" | "provisioning";
+                                poolId?: string | null;
+                                controllerId?: string | null;
+                                provisionAttempts?: number;
+                                provisionError?: string | null;
+                                terminateError?: string | null;
+                                provisionRequestedAt?: string | null;
+                                draining?: boolean;
+                                idleSince?: string | null;
+                                leaseExpiresAt?: string | null;
+                                taskId?: string | null;
+                                workspaceSlot?: number | null;
+                                reportedSlots: number;
+                                credentialReady?: boolean | null;
+                                /** Format: date-time */
+                                lastSeenAt: string;
+                                /** Format: date-time */
+                                createdAt: string;
+                                /** Format: date-time */
+                                updatedAt: string;
+                            }[];
                             syncBlockers: {
                                 agentId: string;
                                 agentName: string;
@@ -8931,6 +8955,15 @@ export interface paths {
                                 receiptCreatedAt: string;
                             }[];
                         };
+                    };
+                };
+                /** @description Caller may not read swarm-wide sessions and runtimes */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
             };
@@ -8985,7 +9018,31 @@ export interface paths {
                             /** @description True while paused with no active session, every runtime confirmed stopped, and no agent whose latest final profile sync failed or was followed by a worker write. */
                             ready: boolean;
                             activeSessions: components["schemas"]["ActiveSession"][];
-                            runtimesNotStopped: components["schemas"]["RuntimeInstance"][];
+                            runtimesNotStopped: {
+                                id: string;
+                                agentId: string;
+                                /** @enum {string} */
+                                status: "active" | "offline" | "provisioning";
+                                poolId?: string | null;
+                                controllerId?: string | null;
+                                provisionAttempts?: number;
+                                provisionError?: string | null;
+                                terminateError?: string | null;
+                                provisionRequestedAt?: string | null;
+                                draining?: boolean;
+                                idleSince?: string | null;
+                                leaseExpiresAt?: string | null;
+                                taskId?: string | null;
+                                workspaceSlot?: number | null;
+                                reportedSlots: number;
+                                credentialReady?: boolean | null;
+                                /** Format: date-time */
+                                lastSeenAt: string;
+                                /** Format: date-time */
+                                createdAt: string;
+                                /** Format: date-time */
+                                updatedAt: string;
+                            }[];
                             syncBlockers: {
                                 agentId: string;
                                 agentName: string;
@@ -34213,37 +34270,6 @@ export interface components {
                 [key: string]: string;
             };
         };
-        RuntimeInstance: {
-            id: string;
-            agentId: string;
-            /** @enum {string} */
-            status: "active" | "offline" | "provisioning";
-            poolId?: string | null;
-            controllerId?: string | null;
-            externalHandle?: {
-                [key: string]: unknown;
-            } | null;
-            provisionAttempts?: number;
-            provisionError?: string | null;
-            terminateError?: string | null;
-            provisionRequestedAt?: string | null;
-            draining?: boolean;
-            idleSince?: string | null;
-            leaseExpiresAt?: string | null;
-            taskId?: string | null;
-            workspaceSlot?: number | null;
-            reportedSlots: number;
-            credentialReady?: boolean | null;
-            metadata: {
-                [key: string]: unknown;
-            } | null;
-            /** Format: date-time */
-            lastSeenAt: string;
-            /** Format: date-time */
-            createdAt: string;
-            /** Format: date-time */
-            updatedAt: string;
-        };
         SwarmEvent: {
             /** Format: uuid */
             id: string;
@@ -35734,6 +35760,37 @@ export interface components {
             createdBy: string | null;
             updatedBy: string | null;
             createdAt: string;
+            updatedAt: string;
+        };
+        RuntimeInstance: {
+            id: string;
+            agentId: string;
+            /** @enum {string} */
+            status: "active" | "offline" | "provisioning";
+            poolId?: string | null;
+            controllerId?: string | null;
+            externalHandle?: {
+                [key: string]: unknown;
+            } | null;
+            provisionAttempts?: number;
+            provisionError?: string | null;
+            terminateError?: string | null;
+            provisionRequestedAt?: string | null;
+            draining?: boolean;
+            idleSince?: string | null;
+            leaseExpiresAt?: string | null;
+            taskId?: string | null;
+            workspaceSlot?: number | null;
+            reportedSlots: number;
+            credentialReady?: boolean | null;
+            metadata: {
+                [key: string]: unknown;
+            } | null;
+            /** Format: date-time */
+            lastSeenAt: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
             updatedAt: string;
         };
         RuntimeController: {
