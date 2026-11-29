@@ -1,6 +1,7 @@
 import * as z from "zod";
 import { deleteKv, getAllTasks, getKv, type TaskFilters, upsertKv } from "../be/db";
 import { isScriptConnectionReachable } from "../be/script-connections";
+import { buildScriptCredentialBindingsWithFailures } from "../be/script-credential-broker";
 import { getScriptById } from "../be/scripts/db";
 import { runSavedScriptAsAgent } from "../be/scripts/run-saved";
 import { getStorage } from "../be/storage";
@@ -265,6 +266,7 @@ async function pullFromScript(args: {
   model: string;
   sourceName: string;
   source: Extract<SourceDef, { connector: "script" }>;
+  buildCredentials?: typeof buildScriptCredentialBindingsWithFailures;
 }): Promise<PullResult> {
   const warnings: string[] = [];
   const { source } = args;
@@ -287,17 +289,20 @@ async function pullFromScript(args: {
   // runSavedScriptAsAgent is the entire credential story: egress secrets,
   // ctx.api.<slug> and ctx.mcp.<slug> for this identity. The engine never
   // reads, resolves, or forwards secret material.
-  const output = await runSavedScriptAsAgent({
-    script,
-    agentId,
-    input: {
-      ...source.args,
-      app: { id: args.appId },
-      model: args.model,
-      source: args.sourceName,
-      ...(source.connection ? { connection: source.connection } : {}),
+  const output = await runSavedScriptAsAgent(
+    {
+      script,
+      agentId,
+      input: {
+        ...source.args,
+        app: { id: args.appId },
+        model: args.model,
+        source: args.sourceName,
+        ...(source.connection ? { connection: source.connection } : {}),
+      },
     },
-  });
+    args.buildCredentials ? { buildCredentials: args.buildCredentials } : {},
+  );
   const failure = scriptFailure(output);
   if (failure) throw new SyncPassError(failure);
   return parsePullPayload(output.result, warnings);
@@ -890,6 +895,7 @@ async function executePass(args: {
   sourceName: string;
   source: SourceDef;
   invokedBy?: string;
+  buildCredentials?: typeof buildScriptCredentialBindingsWithFailures;
 }): Promise<SyncPassResult> {
   const startedMs = Date.now();
   const lastStartedAt = new Date(startedMs).toISOString();
@@ -963,6 +969,7 @@ async function executePass(args: {
               model: args.model,
               sourceName: args.sourceName,
               source,
+              ...(args.buildCredentials ? { buildCredentials: args.buildCredentials } : {}),
             })
           : pullFromSwarmTasks(source, args.invokedBy),
       { connector: source.connector },
@@ -1005,6 +1012,7 @@ async function runPass(args: {
   sourceName: string;
   source: SourceDef;
   invokedBy?: string;
+  buildCredentials?: typeof buildScriptCredentialBindingsWithFailures;
 }): Promise<SyncPassResult> {
   const key = `${args.appId}:${args.model}:${args.sourceName}`;
   if (inFlight.has(key)) {
@@ -1044,6 +1052,29 @@ function noPairIssue(input: { model?: string; source?: string }): AppValidationI
     return { path: "model", message: `model "${input.model}" declares no sources` };
   }
   return { path: "appId", message: "no model declares a source to sync" };
+}
+
+/**
+ * One credential build per run-as agent for the passes of one sync call. Every
+ * pass of an app resolves the same bindings, and the build costs about ten
+ * statements (config, bindings, OAuth authorizations), so a 9-pass call paid
+ * ninety for what one build returns. Concurrent passes share the in-flight
+ * promise; a failed build is dropped so the next pass retries.
+ * shortcut: the memo lives for one runAppSync call, so a binding changed
+ * mid-call reaches the next call, not the passes already started.
+ */
+function sharedCredentialBuilder(): typeof buildScriptCredentialBindingsWithFailures {
+  const builds = new Map<string, ReturnType<typeof buildScriptCredentialBindingsWithFailures>>();
+  return (input) => {
+    const key = `${input.agentId ?? ""}|${input.repoId ?? ""}`;
+    let build = builds.get(key);
+    if (!build) {
+      build = buildScriptCredentialBindingsWithFailures(input);
+      build.catch(() => builds.delete(key));
+      builds.set(key, build);
+    }
+    return build;
+  };
 }
 
 /**
@@ -1095,6 +1126,7 @@ export async function runAppSync(input: {
   // shortcut: fixed limit of 3 script subprocesses per sync call, make it
   // configurable if one app's passes need more or fewer.
   const passes: SyncPassResult[] = new Array(pairs.length);
+  const buildCredentials = sharedCredentialBuilder();
   let next = 0;
   const worker = async () => {
     while (next < pairs.length) {
@@ -1103,6 +1135,7 @@ export async function runAppSync(input: {
         appId: app.id,
         ...(pairs[i] as (typeof pairs)[number]),
         invokedBy: input.invokedBy,
+        buildCredentials,
       });
     }
   };
