@@ -15,6 +15,7 @@ import {
   startTask,
   updateAgentStatus,
 } from "@/be/db";
+import { isMaintenancePaused } from "@/be/maintenance-pause";
 import { touchRuntimeInstance } from "@/be/multi-runtime";
 import { getStorage } from "@/be/storage";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
@@ -134,7 +135,7 @@ export const registerPollTaskTool = (server: McpServer) => {
         // Fetch and update in a single transaction to avoid race conditions
         const outcome = await getStorage().transaction(
           async (): Promise<
-            AgentTask | "at-capacity" | "runtime-unavailable" | "draining" | null
+            AgentTask | "at-capacity" | "runtime-unavailable" | "draining" | "paused" | null
           > => {
             // The entry gate only proves liveness when the long poll began;
             // the runtime must be live at the exact moment work is acquired,
@@ -152,6 +153,7 @@ export const registerPollTaskTool = (server: McpServer) => {
 
             // A draining API dispatches nothing; see src/be/api-drain.ts.
             if (isApiDraining()) return "draining";
+            if (await isMaintenancePaused()) return "paused";
 
             const agentNow = (await getAgentById(agentId))!;
 
@@ -194,10 +196,13 @@ export const registerPollTaskTool = (server: McpServer) => {
           });
         }
 
-        if (outcome === "draining") {
+        if (outcome === "draining" || outcome === "paused") {
           // Like a runtime refusal, this is not an empty poll: skip the exit counter.
           return toolOk("No task available.", {
-            details: "The API is draining for a restart and dispatches no new work. Retry shortly.",
+            details:
+              outcome === "paused"
+                ? "The swarm is paused for maintenance and dispatches no new work. Retry later."
+                : "The API is draining for a restart and dispatches no new work. Retry shortly.",
             data: {
               yourAgentId: requestInfo.agentId,
               offeredTasks: [],

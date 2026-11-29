@@ -124,6 +124,7 @@ import { handleInboxState } from "./inbox-state";
 import { handleIntegrations } from "./integrations";
 import { handleKv } from "./kv";
 import { handleLinkPreview } from "./link-preview";
+import { handleMaintenance } from "./maintenance";
 import {
   closeIdleMcpTransports,
   DEFAULT_MCP_TRANSPORT_IDLE_TIMEOUT_MS,
@@ -431,6 +432,7 @@ const httpServer = createHttpServer(async (req, res) => {
         () => handleApps(req, res, pathSegments, queryParams, myAgentId),
         () => handlePoolKeys(req, res, pathSegments, queryParams),
         () => handleConfig(req, res, pathSegments, queryParams),
+        () => handleMaintenance(req, res, pathSegments, queryParams),
         () => handleFs(req, res, pathSegments, queryParams, myAgentId),
         () => handleGitHubToken(req, res, pathSegments, myAgentId),
         () => handleAgentFsProxy(req, res),
