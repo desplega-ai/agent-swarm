@@ -141,7 +141,7 @@ describe("in-repo Rocket.Chat adapter", () => {
   });
 
   test("reaction readback requires authoritative bot identity and explicit reaction metadata", async () => {
-    let reactions: Record<string, { usernames: string[] }> | undefined = {
+    let reactions: unknown = {
       ":eyes:": { usernames: ["swarm", "someone-else"] },
     };
     let userId = "rc-bot-user-id";
@@ -178,6 +178,29 @@ describe("in-repo Rocket.Chat adapter", () => {
       userId = "rc-bot-user-id";
       reactions = undefined;
       expect((await access.readEyes("rocketchat:room:root", "root")).state).toBe("unknown");
+      for (const key of [":eyes:", "eyes"]) {
+        for (const bucket of [
+          null,
+          false,
+          0,
+          "",
+          [],
+          {},
+          { usernames: null },
+          { usernames: [1] },
+        ]) {
+          reactions = { [key]: bucket };
+          expect((await access.readEyes("rocketchat:room:root", "root")).state).toBe("unknown");
+        }
+      }
+      reactions = { ":eyes:": null, eyes: { usernames: ["actual-bot"] } };
+      expect((await access.readEyes("rocketchat:room:root", "root")).state).toBe("unknown");
+      reactions = {};
+      expect((await access.readEyes("rocketchat:room:root", "root")).state).toBe("absent");
+      reactions = { eyes: { usernames: [] } };
+      expect((await access.readEyes("rocketchat:room:root", "root")).state).toBe("absent");
+      reactions = { eyes: { usernames: ["actual-bot"] } };
+      expect((await access.readEyes("rocketchat:room:root", "root")).state).toBe("present");
     } finally {
       mock.stop(true);
     }

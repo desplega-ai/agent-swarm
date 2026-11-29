@@ -92,11 +92,16 @@ export const platformChatSdkRocketchat: Scenario = {
             message: fixture(id, {
               ...(id === "wrong-room" ? { rid: "foreign" } : {}),
               ...(id === "wrong-thread" ? { tmid: "foreign" } : {}),
-              reactions: {
-                ":eyes:": {
-                  usernames: botReacted ? ["another-user", "actual-bot"] : ["another-user"],
-                },
-              },
+              reactions:
+                reactionMode === "null-canonical-bucket"
+                  ? { ":eyes:": null }
+                  : reactionMode === "null-alias-bucket"
+                    ? { eyes: null }
+                    : {
+                        ":eyes:": {
+                          usernames: botReacted ? ["another-user", "actual-bot"] : ["another-user"],
+                        },
+                      },
             }),
           });
         }
@@ -518,6 +523,30 @@ export const platformChatSdkRocketchat: Scenario = {
         ).data.status === "unverified",
         "Unavailable verification explicit",
       );
+      for (const mode of ["null-canonical-bucket", "null-alias-bucket"]) {
+        reactionMode = mode;
+        const read = expectToolOk(
+          await callTool(bound, "chat-read-message", { target: "trigger" }),
+          "read malformed reaction metadata",
+        );
+        expect(
+          asRecord(read.data.reaction).state === "unknown",
+          "Null reaction buckets never prove absence",
+        );
+        for (const state of ["present", "absent"]) {
+          const result = await callTool(bound, "chat-set-reaction", {
+            messageId: "trigger",
+            emoji: "eyes",
+            state,
+          });
+          expect(
+            result.isError &&
+              result.data.status === "unverified" &&
+              result.data.observedState === "unknown",
+            "Null bucket cannot confirm either desired state",
+          );
+        }
+      }
       reactionMode = "disconnect";
       const count = reactions.length;
       const uncertain = await callTool(bound, "chat-set-reaction", {

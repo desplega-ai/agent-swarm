@@ -136,10 +136,15 @@ export class RocketChatAdapter implements Adapter<RocketChatThreadId, RocketChat
       const reactions = message.raw.message.reactions;
       if (!reactions || typeof reactions !== "object" || Array.isArray(reactions))
         return { state: "unknown" };
-      const eyes = reactions[":eyes:"] ?? reactions.eyes;
+      // A present malformed bucket is unknown, not a missing reaction. Do not
+      // let nullish fallback hide it or confirm absence after a setter.
+      const eyes = ":eyes:" in reactions ? reactions[":eyes:"] : reactions.eyes;
       if (
-        eyes !== undefined &&
-        (!Array.isArray(eyes.usernames) ||
+        (":eyes:" in reactions || "eyes" in reactions) &&
+        (!eyes ||
+          typeof eyes !== "object" ||
+          Array.isArray(eyes) ||
+          !Array.isArray(eyes.usernames) ||
           !eyes.usernames.every((name) => typeof name === "string"))
       )
         return { state: "unknown" };
