@@ -22,7 +22,6 @@ export const registerPatchWorkflowTool = (server: McpServer) => {
   createToolRegistrar(server)(
     "patch-workflow",
     {
-      rbac: { permission: "workflow.write.any" },
       title: "Patch Workflow Definition",
       annotations: { destructiveHint: false },
       description:

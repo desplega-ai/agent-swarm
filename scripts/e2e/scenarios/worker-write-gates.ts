@@ -182,6 +182,23 @@ export const workerWriteGates: Scenario = {
             "skill owner and promotion rules apply",
           );
         }
+        expectStatus(
+          await ctx.api("PUT", `/api/skills/${skillIds[0]}`, {
+            agentId: worker,
+            body: { systemDefault: 0 },
+          }),
+          [400],
+          "restricted skill updates validate systemDefault as a boolean",
+        );
+        const foreign = `/api/skills/${skillIds[1]}`;
+        for (const [method, path, body] of [
+          ["DELETE", foreign, undefined],
+          ["PUT", `${foreign}/files/readme.md`, { content: "checked" }],
+          ["POST", "/api/skills/sync-remote", { skillId: skillIds[1] }],
+          ["POST", "/api/skills/sync-remote", {}],
+        ] as const) {
+          expectStatus(await ctx.api(method, path, { agentId: worker, body }), [403], path);
+        }
         const connection = await ctx.connectMcp(worker);
         try {
           for (const args of [{ skillId: skillIds[1] }, {}]) {

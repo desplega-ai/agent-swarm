@@ -1,7 +1,11 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { CronExpressionParser } from "cron-parser";
 import { z } from "zod";
-import { canWriteSchedule, workerWritesRestricted } from "@/be/worker-write-restriction";
+import {
+  allowsUnrestrictedWrite,
+  canWriteSchedule,
+  workerWritesRestricted,
+} from "@/be/worker-write-restriction";
 import { AssetKeyAuthorizationError } from "../be/asset-key-auth";
 import { resolveHttpAuditUserId, resolveHttpRequesterUserId } from "../be/audit-user";
 import { parseScheduleInstant } from "../be/date-utils";
@@ -150,11 +154,12 @@ const createSchedule = route({
   }),
   responses: {
     201: { description: "Schedule created", schema: ScheduledTaskSchema },
-    403: { description: "Caller lacks schedule write access" },
     400: { description: "Validation error" },
     409: { description: "Duplicate name" },
   },
-  rbac: { permission: "schedule.write.any" },
+  rbac: {
+    ungated: "matches PATCH /api/schedules/{id}: bearer-authenticated agents may manage schedules",
+  },
 });
 
 const runScheduleNow = route({
@@ -246,11 +251,13 @@ const updateSchedule = route({
   responses: {
     200: { description: "Schedule updated", schema: ScheduledTaskSchema.nullable() },
     400: { description: "Validation error" },
-    403: { description: "Caller lacks permission to edit this schedule" },
+    403: { description: "Deferral or target owned by another agent" },
     404: { description: "Schedule not found" },
     409: { description: "Duplicate name" },
   },
-  rbac: { permission: "schedule.write.any" },
+  rbac: {
+    ungated: "matches PATCH /api/schedules/{id}: bearer-authenticated agents may manage schedules",
+  },
 });
 
 const patchSchedule = route({
@@ -266,11 +273,14 @@ const patchSchedule = route({
   responses: {
     200: { description: "Schedule patched", schema: ScheduledTaskSchema.nullable() },
     400: { description: "Validation error" },
-    403: { description: "Caller lacks permission to edit this schedule" },
+    403: { description: "Deferral or target owned by another agent" },
     404: { description: "Schedule not found" },
     409: { description: "Duplicate name" },
   },
-  rbac: { permission: "schedule.write.any" },
+  rbac: {
+    ungated:
+      "matches existing schedule update/delete posture: bearer-authenticated agents may manage schedules",
+  },
 });
 
 const deleteSchedule = route({
@@ -282,10 +292,11 @@ const deleteSchedule = route({
   params: z.object({ id: z.string() }),
   responses: {
     200: { description: "Schedule deleted", schema: z.object({ success: z.literal(true) }) },
-    403: { description: "Caller lacks permission to delete this schedule" },
     404: { description: "Schedule not found" },
   },
-  rbac: { permission: "schedule.write.any" },
+  rbac: {
+    ungated: "matches PATCH /api/schedules/{id}: bearer-authenticated agents may manage schedules",
+  },
 });
 
 // ─── Handler ─────────────────────────────────────────────────────────────────
@@ -642,11 +653,14 @@ export async function handleSchedules(
       jsonError(res, "Schedule not found", 404);
       return true;
     }
-    const principal = await writePrincipal(getRequestAuth(req), myAgentId);
+    const restricted = workerWritesRestricted();
+    const principal = restricted
+      ? await writePrincipal(getRequestAuth(req), myAgentId)
+      : await agentFirstPrincipal(req, myAgentId);
     if (!canWriteSchedule(principal, existing, "http", parsed.body)) {
       jsonError(
         res,
-        !workerWritesRestricted() && principal.kind === "agent" && existing.taskType === "deferred"
+        !restricted && principal.kind === "agent" && existing.taskType === "deferred"
           ? `Schedule "${existing.name}" defers another agent's task. Only that agent or a lead can change it.`
           : "Forbidden: changing schedules requires a lead, operator, user, or the owner of a deferral.",
         403,
@@ -879,19 +893,21 @@ export async function handleSchedules(
   if (deleteSchedule.match(req.method, pathSegments)) {
     const parsed = await deleteSchedule.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
-    const existing = await getScheduledTaskById(parsed.params.id);
-    if (!existing) {
-      jsonError(res, "Schedule not found", 404);
-      return true;
-    }
     const principal = await writePrincipal(getRequestAuth(req), myAgentId);
-    if (!canWriteSchedule(principal, existing, "http")) {
-      jsonError(
-        res,
-        "Forbidden: changing schedules requires a lead, operator, user, or the owner of a deferral.",
-        403,
-      );
-      return true;
+    if (!allowsUnrestrictedWrite(principal)) {
+      const existing = await getScheduledTaskById(parsed.params.id);
+      if (!existing) {
+        jsonError(res, "Schedule not found", 404);
+        return true;
+      }
+      if (!canWriteSchedule(principal, existing, "http")) {
+        jsonError(
+          res,
+          "Forbidden: changing schedules requires a lead, operator, user, or the owner of a deferral.",
+          403,
+        );
+        return true;
+      }
     }
     const deleted = await deleteScheduledTask(parsed.params.id);
 

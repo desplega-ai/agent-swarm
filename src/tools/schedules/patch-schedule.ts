@@ -159,11 +159,10 @@ export const registerPatchScheduleTool = (server: McpServer) => {
   createToolRegistrar(server)(
     "patch-schedule",
     {
-      rbac: { permission: "schedule.write.any" },
       title: "Patch Scheduled Task",
       annotations: { idempotentHint: true },
       description:
-        "Patch an existing scheduled task by shallow-merging provided fields over the current row. Workers can manage schedules by default. With RESTRICT_WORKER_WRITES=true, workers can only edit or delete their own deferrals.",
+        "Patch an existing scheduled task by shallow-merging provided fields over the current row. Any registered agent can patch schedules.",
       inputSchema: patchScheduleInputSchema,
       outputSchema: swarmToolOutputSchema({
         yourAgentId: z.string().optional(),

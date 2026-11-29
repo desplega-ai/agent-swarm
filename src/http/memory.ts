@@ -82,10 +82,11 @@ const indexMemory = route({
   session: bodyTask("sourceTaskId"),
   summary: "Ingest content into memory system (async embedding)",
   tags: ["Memory"],
-  // Keep existing role grants working at admission; the key guard still checks the caller.
-  rbac: { permission: "memory.index", alsoAdmits: ["memory.write.consolidated"] },
+  // The gate only bites when the key that lands on the rows (here, `sourcePath`) sits under a
+  // lead-only /longterm root; every other ingest passes straight through.
+  rbac: { permission: "memory.write.consolidated" },
   body: z.object({
-    agentId: z.string().optional().describe("Defaults to the calling agent for agent requests"),
+    agentId: z.string().optional(),
     content: z.string().min(1),
     name: z.string().min(1),
     scope: AgentMemoryScopeSchema,
@@ -103,8 +104,7 @@ const indexMemory = route({
         "Validation error, or a sourcePath under /longterm that is not an allowed memory key",
     },
     403: {
-      description:
-        "sourcePath is under a lead-only /longterm root and the caller is not the lead, or a plain agent named another agent in `agentId`",
+      description: "sourcePath is under a lead-only /longterm root and the caller is not the lead",
     },
   },
 });

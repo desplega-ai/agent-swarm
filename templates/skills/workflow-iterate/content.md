@@ -2,8 +2,6 @@
 
 Use this skill when you need to change an existing workflow without breaking live runs. The goal is to make small, verified revisions: inspect the current workflow, diagnose the failing step, patch only the required node or edge, trigger a realistic run, and keep iterating until the run reaches the intended terminal state.
 
-If the tool requires a lead, send the lead the exact tool call and arguments for the change.
-
 ## Core Loop
 
 1. Read the workflow before changing it. Capture the current version, node IDs, inputs, config, and downstream dependencies.

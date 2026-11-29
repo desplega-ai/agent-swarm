@@ -181,7 +181,6 @@ export const registerCreateScheduleTool = (server: McpServer) => {
   createToolRegistrar(server)(
     "create-schedule",
     {
-      rbac: { permission: "schedule.write.any" },
       title: "Create Scheduled Task",
       annotations: { destructiveHint: false },
       description:

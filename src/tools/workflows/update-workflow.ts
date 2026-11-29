@@ -33,7 +33,6 @@ export const registerUpdateWorkflowTool = (server: McpServer) => {
   createToolRegistrar(server)(
     "update-workflow",
     {
-      rbac: { permission: "workflow.write.any" },
       title: "Update Workflow",
       annotations: { destructiveHint: false },
       description:

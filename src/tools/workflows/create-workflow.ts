@@ -34,11 +34,10 @@ export const registerCreateWorkflowTool = (server: McpServer) => {
   createToolRegistrar(server)(
     "create-workflow",
     {
-      rbac: { permission: "workflow.write.any" },
       title: "Create Workflow",
       annotations: { destructiveHint: false },
       description:
-        "Create a new automation workflow. Workers can write workflows by default. With RESTRICT_WORKER_WRITES=true, changes require a lead, operator, or user. Key concepts:\n" +
+        "Create a new automation workflow. Key concepts:\n" +
         "- Nodes are linked via 'next' (string or port-based record).\n" +
         "- CROSS-NODE DATA: To use output from an upstream node, you MUST declare an 'inputs' mapping on the downstream node. " +
         'Example: inputs: { "cityData": "generate-city" } → then use {{cityData.taskOutput.field}} in config templates. ' +

@@ -30642,8 +30642,7 @@
                 "type": "object",
                 "properties": {
                   "agentId": {
-                    "type": "string",
-                    "description": "Defaults to the calling agent for agent requests"
+                    "type": "string"
                   },
                   "content": {
                     "type": "string",
@@ -30742,7 +30741,7 @@
             }
           },
           "403": {
-            "description": "sourcePath is under a lead-only /longterm root and the caller is not the lead, or a plain agent named another agent in `agentId`",
+            "description": "sourcePath is under a lead-only /longterm root and the caller is not the lead",
             "content": {
               "application/json": {
                 "schema": {
@@ -49726,16 +49725,6 @@
               }
             }
           },
-          "403": {
-            "description": "Caller lacks schedule write access",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
           "409": {
             "description": "Duplicate name",
             "content": {
@@ -51209,7 +51198,7 @@
             }
           },
           "403": {
-            "description": "Caller lacks permission to edit this schedule",
+            "description": "Deferral or target owned by another agent",
             "content": {
               "application/json": {
                 "schema": {
@@ -51634,7 +51623,7 @@
             }
           },
           "403": {
-            "description": "Caller lacks permission to edit this schedule",
+            "description": "Deferral or target owned by another agent",
             "content": {
               "application/json": {
                 "schema": {
@@ -51703,16 +51692,6 @@
                   "required": [
                     "success"
                   ]
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Caller lacks permission to delete this schedule",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -64465,11 +64444,6 @@
             "application/json": {
               "schema": {
                 "type": "object",
-                "properties": {
-                  "systemDefault": {
-                    "type": "boolean"
-                  }
-                },
                 "additionalProperties": {}
               }
             }
@@ -77368,7 +77342,7 @@
             }
           },
           "403": {
-            "description": "Caller lacks workflow write access or permission to use a secret input",
+            "description": "Env var or secret input requires config.read.secrets",
             "content": {
               "application/json": {
                 "schema": {
@@ -77971,7 +77945,7 @@
             }
           },
           "403": {
-            "description": "Caller lacks workflow write access or permission to use a secret input",
+            "description": "Env var or secret input requires config.read.secrets",
             "content": {
               "application/json": {
                 "schema": {
@@ -78073,7 +78047,7 @@
             }
           },
           "403": {
-            "description": "Caller lacks workflow write access or permission to use a stored secret input",
+            "description": "Stored env var or secret input requires config.read.secrets",
             "content": {
               "application/json": {
                 "schema": {
@@ -78117,16 +78091,6 @@
         "responses": {
           "204": {
             "description": "Workflow deleted"
-          },
-          "403": {
-            "description": "Caller lacks workflow write access",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
           },
           "404": {
             "description": "Workflow not found",
@@ -78274,7 +78238,7 @@
             }
           },
           "403": {
-            "description": "Caller lacks workflow write access or permission to use a stored secret input",
+            "description": "Stored env var or secret input requires config.read.secrets",
             "content": {
               "application/json": {
                 "schema": {

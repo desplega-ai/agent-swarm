@@ -11716,7 +11716,6 @@ export interface paths {
             requestBody?: {
                 content: {
                     "application/json": {
-                        /** @description Defaults to the calling agent for agent requests */
                         agentId?: string;
                         content: string;
                         name: string;
@@ -11757,7 +11756,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description sourcePath is under a lead-only /longterm root and the caller is not the lead, or a plain agent named another agent in `agentId` */
+                /** @description sourcePath is under a lead-only /longterm root and the caller is not the lead */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -21783,15 +21782,6 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description Caller lacks schedule write access */
-                403: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
                 /** @description Duplicate name */
                 409: {
                     headers: {
@@ -22180,7 +22170,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description Caller lacks permission to edit this schedule */
+                /** @description Deferral or target owned by another agent */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -22232,15 +22222,6 @@ export interface paths {
                             /** @enum {boolean} */
                             success: true;
                         };
-                    };
-                };
-                /** @description Caller lacks permission to delete this schedule */
-                403: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
                 /** @description Schedule not found */
@@ -22395,7 +22376,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description Caller lacks permission to edit this schedule */
+                /** @description Deferral or target owned by another agent */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -25477,8 +25458,6 @@ export interface paths {
             requestBody?: {
                 content: {
                     "application/json": {
-                        systemDefault?: boolean;
-                    } & {
                         [key: string]: unknown;
                     };
                 };
@@ -31971,7 +31950,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description Caller lacks workflow write access or permission to use a secret input */
+                /** @description Env var or secret input requires config.read.secrets */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -32214,7 +32193,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description Caller lacks workflow write access or permission to use a secret input */
+                /** @description Env var or secret input requires config.read.secrets */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -32253,15 +32232,6 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content?: never;
-                };
-                /** @description Caller lacks workflow write access */
-                403: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
                 };
                 /** @description Workflow not found */
                 404: {
@@ -32315,7 +32285,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description Caller lacks workflow write access or permission to use a stored secret input */
+                /** @description Stored env var or secret input requires config.read.secrets */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -32414,7 +32384,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description Caller lacks workflow write access or permission to use a stored secret input */
+                /** @description Stored env var or secret input requires config.read.secrets */
                 403: {
                     headers: {
                         [name: string]: unknown;

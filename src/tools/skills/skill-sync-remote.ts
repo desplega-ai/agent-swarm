@@ -18,7 +18,6 @@ export const registerSkillSyncRemoteTool = (server: McpServer) => {
   createToolRegistrar(server)(
     "skill-sync-remote",
     {
-      rbac: { permission: "skill.update.any" },
       title: "Sync Remote Skills",
       annotations: { destructiveHint: false },
       description:

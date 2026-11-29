@@ -16,10 +16,9 @@ export const registerDeleteScheduleTool = (server: McpServer) => {
   createToolRegistrar(server)(
     "delete-schedule",
     {
-      rbac: { permission: "schedule.write.any" },
       title: "Delete Scheduled Task",
       description:
-        "Delete a scheduled task permanently. Workers can manage schedules by default. With RESTRICT_WORKER_WRITES=true, workers can only edit or delete their own deferrals.",
+        "Delete a scheduled task permanently. Any registered agent can delete schedules.",
       annotations: { destructiveHint: true },
 
       inputSchema: z.object({

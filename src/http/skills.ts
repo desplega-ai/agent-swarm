@@ -436,7 +436,7 @@ const updateSkillRoute = route({
   auth: { apiKey: true },
   rbac: { permission: "skill.update.any" },
   params: z.object({ id: z.string() }),
-  body: z.looseObject({ systemDefault: z.boolean().optional() }),
+  body: z.record(z.string(), z.unknown()),
   responses: {
     200: { description: "Skill updated", schema: skillWrapperResponseSchema },
     403: { description: "System-managed skills cannot be edited" },
@@ -1123,6 +1123,14 @@ export async function handleSkills(
     const parsed = await updateSkillRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
 
+    if (workerWritesRestricted()) {
+      const field = z.boolean().optional().safeParse(parsed.body.systemDefault);
+      if (!field.success) {
+        jsonError(res, `Validation error: systemDefault: ${field.error.issues[0]!.message}`, 400);
+        return true;
+      }
+    }
+
     const existing = await getSkillById(parsed.params.id);
     if (!existing) {
       jsonError(res, "Skill not found", 404);
@@ -1134,7 +1142,7 @@ export async function handleSkills(
     const { scope, systemDefault, ownerAgentId } = parsed.body;
     if (
       ((scope !== undefined && scope !== existing.scope && scope !== "agent") ||
-        systemDefault === true ||
+        (systemDefault != null && systemDefault !== false && systemDefault !== 0) ||
         (Object.hasOwn(parsed.body, "ownerAgentId") && ownerAgentId !== existing.ownerAgentId)) &&
       (await refuseSkillWrite(req, res, myAgentId, "skill.promote.swarm", owned))
     ) {

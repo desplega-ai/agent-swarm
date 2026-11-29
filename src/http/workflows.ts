@@ -198,11 +198,14 @@ const createWorkflowRoute = route({
   responses: {
     201: { description: "Workflow created", schema: WorkflowSaveResponseSchema },
     400: { description: "Invalid definition, or a malformed Idempotency-Key" },
-    403: { description: "Caller lacks workflow write access or permission to use a secret input" },
+    403: { description: "Env var or secret input requires config.read.secrets" },
     409: { description: "Idempotency-Key was already used for a different request" },
     410: { description: "The workflow created under this Idempotency-Key was deleted" },
   },
-  rbac: { permission: "workflow.write.any" },
+  rbac: {
+    ungated:
+      "workflow definitions: open to agents like the workflow tools; no verb covers them, so user roles need admin",
+  },
 });
 
 const getWorkflowRoute = route({
@@ -256,10 +259,13 @@ const updateWorkflowRoute = route({
       schema: WorkflowSaveResponseSchema,
     },
     400: { description: "Invalid definition" },
-    403: { description: "Caller lacks workflow write access or permission to use a secret input" },
+    403: { description: "Env var or secret input requires config.read.secrets" },
     404: { description: "Workflow not found" },
   },
-  rbac: { permission: "workflow.write.any" },
+  rbac: {
+    ungated:
+      "workflow definitions: open to agents like the workflow tools; no verb covers them, so user roles need admin",
+  },
 });
 
 const patchWorkflowRoute = route({
@@ -276,12 +282,13 @@ const patchWorkflowRoute = route({
       schema: WorkflowSaveResponseSchema,
     },
     400: { description: "Invalid patch or resulting definition" },
-    403: {
-      description: "Caller lacks workflow write access or permission to use a stored secret input",
-    },
+    403: { description: "Stored env var or secret input requires config.read.secrets" },
     404: { description: "Workflow not found" },
   },
-  rbac: { permission: "workflow.write.any" },
+  rbac: {
+    ungated:
+      "workflow definitions: open to agents like the workflow tools; no verb covers them, so user roles need admin",
+  },
 });
 
 const patchWorkflowNodeRoute = route({
@@ -298,12 +305,13 @@ const patchWorkflowNodeRoute = route({
       schema: WorkflowSaveResponseSchema,
     },
     400: { description: "Invalid patch or resulting definition" },
-    403: {
-      description: "Caller lacks workflow write access or permission to use a stored secret input",
-    },
+    403: { description: "Stored env var or secret input requires config.read.secrets" },
     404: { description: "Workflow or node not found" },
   },
-  rbac: { permission: "workflow.write.any" },
+  rbac: {
+    ungated:
+      "workflow definitions: open to agents like the workflow tools; no verb covers them, so user roles need admin",
+  },
 });
 
 const deleteWorkflowRoute = route({
@@ -315,10 +323,12 @@ const deleteWorkflowRoute = route({
   params: z.object({ id: z.string() }),
   responses: {
     204: { description: "Workflow deleted" },
-    403: { description: "Caller lacks workflow write access" },
     404: { description: "Workflow not found" },
   },
-  rbac: { permission: "workflow.write.any" },
+  rbac: {
+    ungated:
+      "workflow definitions: open to agents like the workflow tools; no verb covers them, so user roles need admin",
+  },
 });
 
 const triggerWorkflowRoute = route({

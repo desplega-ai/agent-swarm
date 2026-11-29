@@ -159,11 +159,10 @@ export const registerUpdateScheduleTool = (server: McpServer) => {
   createToolRegistrar(server)(
     "update-schedule",
     {
-      rbac: { permission: "schedule.write.any" },
       title: "Update Scheduled Task",
       annotations: { idempotentHint: true },
       description:
-        "Update an existing scheduled task. Workers can manage schedules by default. With RESTRICT_WORKER_WRITES=true, workers can only edit or delete their own deferrals.",
+        "Update an existing scheduled task. Any registered agent can update schedules; only the creator or a lead can change what one runs (targetType, taskTemplate, workflowId, scriptName, scriptArgs).",
       inputSchema: updateScheduleInputSchema,
       outputSchema: swarmToolOutputSchema({
         yourAgentId: z.string().optional(),

@@ -8,7 +8,6 @@ export const registerDeleteWorkflowTool = (server: McpServer) => {
   createToolRegistrar(server)(
     "delete-workflow",
     {
-      rbac: { permission: "workflow.write.any" },
       title: "Delete Workflow",
       annotations: { destructiveHint: true },
       description: "Delete a workflow by ID. This also removes all associated runs and steps.",
