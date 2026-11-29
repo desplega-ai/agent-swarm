@@ -199,7 +199,9 @@ const createSessionCostRoute = route({
       .optional(),
     credentialKeySuffix: z.string().min(1).max(10).nullable().optional(),
     harness: ProviderNameSchema.nullable().optional(),
-    totalCostUsd: z.number(),
+    // Non-negative: the harness-trusted and unpriced paths store this figure as
+    // the row total, and budget admission sums it into the daily spend.
+    totalCostUsd: z.number().nonnegative(),
     // The adapter's totalCostUsd is the provider's bill (e.g. OpenRouter's
     // `usage.cost`), so it wins over the pricing table.
     harnessCostBilled: z.boolean().optional(),

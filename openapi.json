@@ -58524,7 +58524,8 @@
                     ]
                   },
                   "totalCostUsd": {
-                    "type": "number"
+                    "type": "number",
+                    "minimum": 0
                   },
                   "harnessCostBilled": {
                     "type": "boolean"
