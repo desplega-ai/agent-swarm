@@ -1,0 +1,520 @@
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { editDbFixture, loadDbFixture } from "../db";
+import { type ApiClient, asRecord, asString, expect, expectStatus } from "../http";
+import type { Scenario } from "../run";
+import { toolText } from "./script-helpers";
+
+type Probe = [
+  verb: string,
+  method: string,
+  path: string,
+  status: number,
+  body?: unknown,
+  error?: string,
+];
+type AreaProbe = Probe | [verb: "script.run", method: "MCP"];
+
+const prerequisiteVerbs: Partial<Record<string, string[]>> = {
+  integrations: ["task.create.own"], // The thread binding checks run after task creation admission.
+  memory: ["page.launch"], // The memory editor needs a signed-in page session.
+};
+
+const bindingErrors: Partial<Record<string, string>> = {
+  "integration.chat.post": "only a lead or an admin can bind a task to a chat thread",
+  "task.slack.thread.bind": "binding a task to a Slack thread needs task.slack.thread.bind",
+};
+
+async function userToken(api: ApiClient, userId: string, role: string): Promise<string> {
+  const minted = await api("POST", `/api/users/${userId}/mcp-tokens`, { body: {} });
+  expectStatus(minted, [200], "mint user token");
+  const token = asRecord(minted.json).plaintext;
+  expect(typeof token === "string" && token.startsWith("aswt_"), "expected a user token");
+  const whoami = await api("GET", "/api/whoami", { apiKey: token });
+  expectStatus(whoami, [200], "resolve user token");
+  const principal = asRecord(whoami.json);
+  const grants = asRecord(principal.grants);
+  expect(
+    principal.kind === "user" && asRecord(principal.user).id === userId,
+    "expected fixture user",
+  );
+  expect(
+    grants.grantsAll === false && JSON.stringify(grants.roles) === JSON.stringify([role]),
+    `expected only the ${role} role`,
+  );
+  return token;
+}
+
+async function launchPage(api: ApiClient, pageId: string, apiKey: string) {
+  const launch = await api("POST", `/api/pages/${pageId}/launch`, { apiKey });
+  expectStatus(launch, [204], "launch a signed-in page session");
+  const cookie = asString(launch.headers.getSetCookie()[0]?.split(";")[0], "page session cookie");
+  return { apiKey: null, headers: { Cookie: cookie, "X-Swarm-Page-Id": pageId } };
+}
+
+async function runMissingScript(baseUrl: string, apiKey: string, name: string) {
+  const client = new Client({ name: "agent-swarm-e2e-rbac-areas", version: "1.0.0" });
+  try {
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL("/mcp-user", baseUrl), {
+        requestInit: { headers: { Authorization: `Bearer ${apiKey}` } },
+      }),
+    );
+    return await client.callTool({ name: "script-run", arguments: { name } });
+  } finally {
+    await client.close();
+  }
+}
+
+// The runner cannot import server code. These cases pin the Manage grants and public routes.
+function areaProbes(missing: string, agentId: string, nonce: string): Record<string, AreaProbe[]> {
+  return {
+    "sessions-tasks": [
+      ["task.create.own", "POST", "/api/tasks", 201, { task: "RBAC area admission probe" }],
+      ["task.steer.own", "POST", "/api/tasks/:task/steer", 400, {}],
+      ["task.action.own", "PATCH", "/api/tasks/:task/title", 200, { title: "RBAC area test" }],
+      ["task.fs.mutate", "POST", "/api/session-moves", 400, {}],
+      ["session.share", "PUT", "/api/sessions/:task/shares", 200, { everyone: "none", users: [] }],
+      [
+        "task.progress.write",
+        "POST",
+        "/api/tasks/:task/progress",
+        200,
+        { progress: "RBAC area test" },
+      ],
+      ["task.cancel.own", "POST", "/api/tasks/:task/cancel", 200],
+    ],
+    files: [["objects.write", "POST", `/api/objects/${missing}/sheet-ops`, 400, {}]],
+    apps: [["app.manage", "DELETE", `/api/apps/${missing}`, 404]],
+    automations: [
+      ["workflow.trigger", "POST", `/api/workflows/${missing}/trigger`, 404, {}],
+      ["workflow.run.event", "POST", `/api/workflow-runs/${missing}/events`, 400, {}],
+      ["schedule.run.any", "POST", `/api/schedules/${missing}/run`, 404],
+    ],
+    approvals: [
+      ["approval.respond", "POST", `/api/approval-requests/${missing}/respond`, 400, {}],
+      ["approval.cancel.any", "POST", `/api/approval-requests/${missing}/cancel`, 404, {}],
+      ["improvement.submit", "POST", "/api/improvements", 400, {}],
+      [
+        "improvement.approve",
+        "POST",
+        `/api/improvements/${missing}/approve`,
+        404,
+        { email: "approver@example.com" },
+      ],
+    ],
+    integrations: [
+      [
+        "integration.chat.manage",
+        "POST",
+        "/api/integrations/chat/telegram/register-webhook",
+        400,
+        {},
+      ],
+      [
+        "integration.chat.post",
+        "POST",
+        "/api/tasks",
+        201,
+        { task: "RBAC chat binding", contextKey: `task:chat-sdk:telegram:rbac-${nonce}` },
+      ],
+      [
+        "task.slack.thread.bind",
+        "POST",
+        "/api/tasks",
+        201,
+        {
+          task: "RBAC Slack binding",
+          slackChannelId: `C0E2E${nonce}`,
+          slackThreadTs: "1700000000.000100",
+        },
+      ],
+      ["mcp-server.delete.any", "DELETE", `/api/mcp-servers/${missing}`, 404],
+      ["mcp-server.install.any", "POST", `/api/mcp-servers/${missing}/install`, 404, { agentId }],
+      ["mcp-server.uninstall.any", "DELETE", `/api/mcp-servers/${missing}/install/${agentId}`, 200],
+      ["mcp-oauth.authorize.any", "GET", `/api/mcp-oauth/${missing}/authorize-url`, 404],
+      ["mcp-oauth.manage", "POST", `/api/mcp-oauth/${missing}/refresh`, 404, {}],
+      ["script-connection.manage", "DELETE", `/api/script-connections/${missing}`, 404],
+      ["oauth-app.manage", "POST", "/api/oauth-apps", 400, {}],
+      ["oauth-authorization.manage", "DELETE", `/api/oauth-authorizations/${missing}`, 404],
+    ],
+    "agents-runtime": [
+      [
+        "agent.profile.update.any",
+        "PUT",
+        `/api/agents/${missing}/name`,
+        404,
+        { name: "RBAC area test" },
+      ],
+      [
+        "agent.lifecycle.manage",
+        "POST",
+        `/api/agents/${missing}/delete`,
+        404,
+        { reason: "RBAC area test" },
+      ],
+      ["runtime_pool.write", "DELETE", `/api/runtime-pools/${missing}`, 404],
+      [
+        "runtime_pool.bind",
+        "POST",
+        `/api/runtime-pools/${missing}/agents`,
+        404,
+        { name: "RBAC area test" },
+      ],
+      ["runtime_controller.write", "DELETE", `/api/runtime-controllers/${missing}`, 404],
+    ],
+    skills: [
+      ["skill.create.swarm", "POST", "/api/skills", 400, {}],
+      ["skill.install.any", "POST", `/api/skills/${missing}/install`, 404, { agentId }],
+      ["skill.install.global", "POST", "/api/skills/install-remote", 400, {}],
+      ["skill.uninstall.any", "DELETE", `/api/skills/${missing}/install/${agentId}`, 200],
+      ["skill.update.any", "PUT", `/api/skills/${missing}`, 404, {}],
+      ["skill.delete.any", "DELETE", `/api/skills/${missing}`, 404],
+    ],
+    scripts: [
+      ["script.run", "MCP"],
+      ["script.run.durable", "POST", "/api/script-runs", 400, {}],
+      ["script.run.cancel", "DELETE", `/api/script-runs/${missing}`, 404],
+      ["script.api.create", "POST", `/api/scripts/${missing}/apis`, 404, {}],
+      ["script.api.update", "PATCH", `/api/scripts/${missing}/apis/${missing}`, 404, {}],
+      ["script.api.rotate", "POST", `/api/scripts/${missing}/apis/${missing}/rotate`, 404],
+      ["script.api.delete", "DELETE", `/api/scripts/${missing}/apis/${missing}`, 404],
+    ],
+    memory: [
+      ["memory.delete.any", "DELETE", `/api/memory/${missing}`, 404],
+      ["memory.reembed", "POST", "/api/memory/re-embed", 202, { agentId: missing }],
+      [
+        "memory.write.consolidated",
+        "POST",
+        "/api/memory/index",
+        202,
+        {
+          agentId,
+          content: "RBAC area test",
+          name: "RBAC area test",
+          scope: "agent",
+          source: "manual",
+          sourcePath: `/workspace/rbac-${nonce}/notes.md`,
+        },
+      ],
+      [
+        "memory.edit.any",
+        "POST",
+        "/@swarm/api/memory/edit",
+        200,
+        { content: "Updated RBAC area test", intent: "test user admission" },
+      ],
+    ],
+    // Run after the memory role uses the page session.
+    pages: [
+      ["page.delete.any", "DELETE", "/api/pages/:page", 204],
+      ["design-system.write", "PUT", "/api/design-system", 200, {}],
+    ],
+    configuration: [
+      ["config.write.any", "PUT", "/api/config", 400, {}],
+      ["config.delete.any", "DELETE", `/api/config/${missing}`, 404],
+      ["models.groups.write", "POST", "/api/model-groups", 400, {}],
+      ["heartbeat.trigger", "POST", "/api/heartbeat/checklist", 200],
+      ["prompt-template.write", "PUT", "/api/prompt-templates", 400, {}],
+      ["repo.merge-policy.write", "POST", "/api/repos", 400, {}],
+      ["repo.exec-config.write", "PUT", `/api/repos/${missing}`, 404, { clonePath: "/repo" }],
+      ["repo.delete", "DELETE", `/api/repos/${missing}`, 404],
+      [
+        "extension.write",
+        "POST",
+        "/api/extensions/install",
+        404,
+        { template: "rbac-area-missing-template" },
+      ],
+      ["extension.activate", "POST", `/api/extensions/${missing}/disable`, 404],
+    ],
+    "usage-budgets": [["budget.write", "DELETE", `/api/budgets/user/${missing}`, 404]],
+  };
+}
+
+export const rbacAreaLevels: Scenario = {
+  name: "rbac-area-levels",
+  order: 606,
+  async run(ctx) {
+    const base = await loadDbFixture("base-db");
+    const agentId = String(base.meta.agentId);
+    const missing = crypto.randomUUID();
+    const probesByArea = areaProbes(missing, agentId, ctx.nonce);
+    const deniedProbes: Probe[] = [
+      [
+        "models.catalog.write",
+        "POST",
+        "/api/models-catalog/refresh",
+        403,
+        {},
+        "requires the lead agent or an operator",
+      ],
+      [
+        "models.harness-support.write",
+        "PUT",
+        "/api/models-catalog/harness-support",
+        403,
+        { harness: "codex", cliVersion: "0.0.1", modelId: "rbac-area-test", status: "ok" },
+        "requires a registered agent or an operator",
+      ],
+      [
+        "models.profiles.write",
+        "POST",
+        "/api/model-profiles",
+        403,
+        { name: "rbac-area-test", harness: "codex", model: "rbac-area-test" },
+        "requires the operator",
+      ],
+      [
+        "mcp-server.create.swarm",
+        "POST",
+        "/api/mcp-servers",
+        403,
+        {
+          name: `rbac-denied-${ctx.nonce}`,
+          transport: "stdio",
+          command: "true",
+        },
+        "requires lead agent",
+      ],
+      [
+        "mcp-server.update.any",
+        "PUT",
+        "/api/mcp-servers/:mcp",
+        403,
+        { description: "probe" },
+        "requires lead agent or resource owner",
+      ],
+      [
+        "mcp-server.stdio.write",
+        "PUT",
+        "/api/mcp-servers/:mcp",
+        403,
+        { command: "true" },
+        "requires lead agent or resource owner",
+      ],
+      [
+        "script-connection.invoke",
+        "POST",
+        `/api/script-connections/${missing}/sql-query`,
+        400,
+        { sql: "SELECT 1" },
+        "X-Agent-ID required for script connection MCP proxy",
+      ],
+      [
+        "script.global.write",
+        "POST",
+        "/api/scripts/upsert",
+        400,
+        {
+          name: "rbac-area-test",
+          source: "export default () => null",
+          scope: "global",
+        },
+        "X-Agent-ID required for scripts API",
+      ],
+      [
+        "script.global.delete",
+        "DELETE",
+        `/api/scripts/${missing}?scope=global`,
+        400,
+        undefined,
+        "X-Agent-ID required for scripts API",
+      ],
+    ];
+    const repoExec = probesByArea.configuration?.find(
+      ([verb]) => verb === "repo.exec-config.write",
+    );
+    expect(repoExec, "expected a repo exec-config admission probe");
+    const areaRoles: [string, AreaProbe[], string[]?][] = [
+      ...Object.entries(probesByArea),
+      // Exercise alsoAdmits with a role that lacks the route's primary permission.
+      ["repo-exec-config", [repoExec]],
+      ["handler-denials", deniedProbes],
+      ["task-creator", [], ["task.create.own"]],
+    ];
+    const { fixture: db, result: users } = editDbFixture(base, "rbac-area-levels", (db) => {
+      const now = new Date().toISOString();
+      return areaRoles.map(([area, probes, extraVerbs = prerequisiteVerbs[area] ?? []]) => {
+        const role = `e2e-${area}-${ctx.nonce}`;
+        const userId = crypto.randomUUID();
+        db.run("INSERT INTO roles (id, name) VALUES (?, ?)", [role, role]);
+        for (const verb of [...probes.map(([verb]) => verb), ...extraVerbs]) {
+          db.run('INSERT INTO role_permissions ("roleId", verb) VALUES (?, ?)', [role, verb]);
+        }
+        db.run('INSERT INTO users (id, name, "createdAt", "lastUpdatedAt") VALUES (?, ?, ?, ?)', [
+          userId,
+          role,
+          now,
+          now,
+        ]);
+        db.run('DELETE FROM principal_roles WHERE "principalType" = ? AND "principalId" = ?', [
+          "user",
+          userId,
+        ]);
+        db.run(
+          'INSERT INTO principal_roles ("principalType", "principalId", "roleId") VALUES (?, ?, ?)',
+          ["user", userId, role],
+        );
+        return { area, role, userId, probes };
+      });
+    });
+    const fixture = await ctx.startFixtureSut(db, {
+      ...ctx.llm.env,
+      RBAC_ENABLED: "true",
+      RUNTIME_POOLS_ENABLED: "true",
+    });
+    const { api, baseUrl } = fixture;
+    try {
+      expectStatus(
+        await api("POST", "/api/users", { body: { name: `Admin ${ctx.nonce}` } }),
+        [200],
+        "keep an admin in the fixture",
+      );
+      const viewer = await api("POST", "/api/users", { body: { name: `Viewer ${ctx.nonce}` } });
+      expectStatus(viewer, [200], "create viewer user");
+      const viewerId = String(asRecord(asRecord(viewer.json).user).id);
+      expectStatus(
+        await api("PUT", `/api/users/${viewerId}/roles`, { body: { roles: ["viewer"] } }),
+        [200],
+        "assign viewer role",
+      );
+      const viewerToken = await userToken(api, viewerId, "viewer");
+      const taskCreator = users.find(({ area }) => area === "task-creator");
+      expect(taskCreator, "expected the thread binding control user");
+      const taskCreatorToken = await userToken(api, taskCreator.userId, taskCreator.role);
+
+      const page = await api("POST", "/api/pages", {
+        agentId,
+        body: {
+          title: "RBAC area test",
+          contentType: "text/html",
+          body: "<p>RBAC area test</p>",
+          authMode: "authed",
+        },
+      });
+      expectStatus(page, [201], "create an agent-owned page");
+      const pageId = String(asRecord(page.json).id);
+
+      const mcp = await api("POST", "/api/mcp-servers", {
+        body: { name: `rbac-stdio-${ctx.nonce}`, transport: "stdio", command: "true" },
+      });
+      expectStatus(mcp, [201], "create an MCP server to test owner checks");
+      const mcpId = String(asRecord(asRecord(mcp.json).server).id);
+
+      for (const { area, role, userId, probes } of users) {
+        if (probes.length === 0) continue;
+        const apiKey = await userToken(api, userId, role);
+        let taskId: string = missing;
+        let memoryId: string = missing;
+        for (const probe of probes) {
+          if (probe.length === 2) {
+            const name = `rbac-missing-${ctx.nonce}`;
+            const missingPermission = "missing permission 'script.run'";
+            const result = await runMissingScript(baseUrl, apiKey, name);
+            const resultText = toolText(result);
+            expect(
+              result.isError &&
+                resultText.includes("Script not found") &&
+                !resultText.includes(missingPermission),
+              `script manager must reach the missing script lookup: ${resultText}`,
+            );
+            const denied = await runMissingScript(baseUrl, viewerToken, name);
+            const deniedText = toolText(denied);
+            expect(
+              denied.isError && deniedText.includes(missingPermission),
+              `viewer script-run must fail at admission: ${deniedText}`,
+            );
+            continue;
+          }
+          const [verb, method, pattern, status, probeBody, error] = probe;
+          const path = pattern
+            .replace(":task", taskId)
+            .replace(":page", pageId)
+            .replace(":mcp", mcpId);
+          const label = `${area} (${verb}) ${method} ${path}`;
+          const pageEdit = verb === "memory.edit.any";
+          const body = pageEdit ? { ...asRecord(probeBody), memoryId } : probeBody;
+          const caller = pageEdit ? await launchPage(api, pageId, apiKey) : { apiKey };
+          const response = await api(method, path, { ...caller, body });
+          expectStatus(response, [status], label);
+          if (verb === "task.create.own") taskId = String(asRecord(response.json).id);
+          if (verb === "task.progress.write") {
+            expect(asRecord(response.json).success === true, "task progress update succeeded");
+          }
+          if (verb === "memory.write.consolidated") {
+            const indexed = asRecord(response.json);
+            const ids = indexed.memoryIds;
+            expect(
+              indexed.queued === true && Array.isArray(ids) && ids.length === 1,
+              "indexed one memory",
+            );
+            memoryId = asString(ids[0], "indexed memory id");
+            const consolidated = await api(method, path, {
+              apiKey,
+              body: { ...asRecord(body), sourcePath: `/longterm/company-story/rbac-${ctx.nonce}` },
+            });
+            expectStatus(consolidated, [403], "memory manager cannot write a consolidated key");
+            expect(
+              consolidated.text.includes("under a lead-only path"),
+              "expected the key guard's refusal",
+            );
+          }
+          if (pageEdit) {
+            const edit = asRecord(response.json);
+            const memory = asRecord(edit.memory);
+            expect(
+              edit.changed === true &&
+                memory.id === memoryId &&
+                memory.agentId === agentId &&
+                memory.content === asRecord(body).content,
+              "the signed-in memory manager edited the page agent's memory",
+            );
+          }
+
+          if (error) {
+            const message = asRecord(response.json).error;
+            expect(
+              typeof message === "string" && message.includes(error),
+              `${label} must refuse the user with "${error}"`,
+            );
+            continue;
+          }
+
+          const bindingError = bindingErrors[verb];
+          if (bindingError) {
+            const task = asRecord(response.json);
+            for (const [field, value] of Object.entries(asRecord(body))) {
+              expect(task[field] === value, `${label} must store ${field}`);
+            }
+            const denied = await api(method, path, { apiKey: taskCreatorToken, body });
+            expectStatus(denied, [403], `task creator control for ${label}`);
+            expect(
+              denied.text.includes(bindingError),
+              `${label} must fail the binding check: ${denied.text}`,
+            );
+            continue;
+          }
+
+          const viewerCaller = pageEdit
+            ? await launchPage(api, pageId, viewerToken)
+            : { apiKey: viewerToken };
+          const denied = await api(method, path, { ...viewerCaller, body });
+          expectStatus(denied, [403], `viewer control for ${label}`);
+          const admissionVerb =
+            verb === "repo.exec-config.write" ? "repo.merge-policy.write" : verb;
+          expect(
+            asRecord(denied.json).error ===
+              `Forbidden: admission: missing permission '${admissionVerb}'`,
+            `viewer control for ${label} must fail at admission`,
+          );
+          if (verb === "page.delete.any") {
+            expectStatus(await api("GET", path), [404], "the manager deleted the agent-owned page");
+          }
+        }
+      }
+    } finally {
+      await fixture.stop();
+    }
+  },
+};

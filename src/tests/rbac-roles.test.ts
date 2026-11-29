@@ -209,6 +209,7 @@ describe("ensureRbacSeedsSynced", () => {
       "objects.read",
       "page.launch",
       "session.presence",
+      "task.read.own",
     ]);
     for (const verb of viewerVerbs) expect(REQUESTER_VERBS).toContain(verb);
   });

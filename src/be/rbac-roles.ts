@@ -65,6 +65,7 @@ export const BUILTIN_ROLES = [
       "fs.join.own",
       "objects.read",
       "page.launch",
+      "task.read.own",
     ],
   },
   {
