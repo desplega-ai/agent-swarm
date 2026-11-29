@@ -190,6 +190,24 @@ export async function ensureConfigAdmin(
 }
 
 /**
+ * Gate an explicit config reload. A reload stops and restarts every shared
+ * integration, so it takes the same permission as a config write: the
+ * operator, users and the lead pass, other agents get a 403. Shared by
+ * `POST /api/config/reload` and `POST /internal/reload-config`.
+ */
+export async function ensureConfigReloadAllowed(
+  req: IncomingMessage,
+  res: ServerResponse,
+): Promise<boolean> {
+  return ensureHttpPermission(
+    req,
+    res,
+    "config.write.any",
+    "Reloading swarm config requires the lead agent",
+  );
+}
+
+/**
  * A human-only key (see `isHumanOnlyConfigKey`) needs a user token or dashboard
  * user session, with admin access when RBAC is enabled. The operator key resolves to the operator,
  * and every worker holds it, so it is refused like an agent or a guest. A
@@ -513,6 +531,7 @@ export async function handleConfig(
   }
 
   if (reloadConfigRoute.match(req.method, pathSegments)) {
+    if (!(await ensureConfigReloadAllowed(req, res))) return true;
     try {
       const result = await reloadGlobalConfigsAndIntegrations();
       console.log(

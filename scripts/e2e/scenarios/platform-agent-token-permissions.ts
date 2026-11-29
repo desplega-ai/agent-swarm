@@ -28,7 +28,7 @@ function skillMarkdown(name: string): string {
 
 /**
  * Flow `agent-access-tokens`: an agent-bound token must hold the route's permission on
- * swarm-wide admin routes (heartbeat, MCP OAuth, MCP servers, repos, script endpoints,
+ * swarm-wide admin routes (heartbeat, config reload, MCP OAuth, MCP servers, repos, script endpoints,
  * skills, prompt templates, trackers, budget writes). The shared key with an X-Agent-ID,
  * and the lead's own token, still pass.
  */
@@ -61,6 +61,25 @@ export const platformAgentTokenPermissions: Scenario = {
         [200],
         "sweep with the lead token",
       );
+
+      // ── config reload ──────────────────────────────────────────────────────
+      for (const path of ["/api/config/reload", "/internal/reload-config"]) {
+        expectStatus(
+          await ctx.api("POST", path, { ...asWorker, body: {} }),
+          [403],
+          `${path} with a worker token`,
+        );
+        expectStatus(
+          await ctx.api("POST", path, { ...sharedKeyWorker, body: {} }),
+          [200],
+          `${path} with the shared key and a worker X-Agent-ID`,
+        );
+        expectStatus(
+          await ctx.api("POST", path, { ...asLead, body: {} }),
+          [200],
+          `${path} with the lead token`,
+        );
+      }
 
       // ── MCP OAuth management ───────────────────────────────────────────────
       const missing = `perm-missing-${ctx.nonce}`;
