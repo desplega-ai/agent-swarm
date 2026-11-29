@@ -152,7 +152,7 @@ describe("agents list model display", () => {
 
   test("presents latest Anthropic direct model ids as readable labels", () => {
     expect(getAgentModelPresentation("claude-fable-5-1")).toMatchObject({
-      label: "Claude Fable 5.2",
+      label: "Claude Fable 5.1",
       provider: "Anthropic",
       providerId: "anthropic",
     });
