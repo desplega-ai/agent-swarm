@@ -290,6 +290,19 @@ Workers can still trigger workflows, run schedules and manage their own deferral
 Only a user can change or reset this setting. With RBAC enabled, the user must be an admin.
 A saved global value overrides the deployment environment after the automatic reload. Resetting the setting restores the deployment value.
 
+### Turn it on
+
+Use this when workers must not change shared automation: for example, when a release pipeline registers the workflows and workers only run assigned tasks.
+
+1. Give each worker its own token. Run `agent-swarm worker-token create --name <worker-name>` with the operator key, then set the printed token as that worker's `API_KEY`, with `AGENT_ID` set to the bound agent. See [worker-token](/docs/reference/cli#worker-token).
+2. Remove the shared swarm key from the workers. Keep it for trusted server-side code only.
+3. Turn on **Restrict worker writes** in **Settings → Configuration → Security**, as a user with admin access. Or set `RESTRICT_WORKER_WRITES=true` in the API server environment.
+4. Check it: ask a worker to create a schedule. The tool answers that the change needs a lead, and tells the worker to send the lead the exact call.
+
+The restriction applies to a worker that authenticates with its own token. A worker that holds the shared swarm key and sends no agent id is the operator, and passes every check. Step 2 is what makes the restriction hold.
+
+Existing swarms need no change. With the setting off, workers keep every write they have today.
+
 ## Workflow env allowlist
 
 The **Workflows & scheduler** group includes `WORKFLOW_INPUT_ENV_ALLOWLIST`, a comma-separated list
