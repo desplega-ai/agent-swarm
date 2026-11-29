@@ -393,9 +393,9 @@ export function runtimePoolsContract(engine: ContractEngine): void {
       expect(await repo.listNonOfflinePoolRuntimeIds("p1", "c1")).toEqual(["z", "m"]);
       expect(await repo.listNonOfflineControllerRuntimeIds("c1")).toEqual(["z", "q"]);
       expect(await repo.listControllerRuntimes("c1")).toEqual([
-        { id: "z", status: "active", external_handle: null },
-        { id: "o", status: "offline", external_handle: null },
-        { id: "q", status: "provisioning", external_handle: null },
+        { id: "z", status: "active", external_handle: null, terminate_error: null },
+        { id: "o", status: "offline", external_handle: null, terminate_error: null },
+        { id: "q", status: "provisioning", external_handle: null, terminate_error: null },
       ]);
       expect(await repo.listUnadoptedProvisioningIds("c1")).toEqual(["q"]);
       expect(await repo.hasNonOfflinePoolRuntime("p1")).toBe(true);

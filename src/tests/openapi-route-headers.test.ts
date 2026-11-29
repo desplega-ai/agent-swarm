@@ -73,6 +73,7 @@ describe("runtime identity header in OpenAPI", () => {
     }
     expect(withHeaders.sort()).toEqual([
       "GET /api/poll",
+      "POST /api/agents/{id}/profile-sync-receipts",
       "POST /api/mcp-bridge",
       "POST /api/scripts/run",
       "POST /api/tasks",

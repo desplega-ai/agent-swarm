@@ -744,6 +744,8 @@ describe("script connections", () => {
       markMigrationApplied(database, "385_script_runs_parent_started_index.sql");
       // 388 indexes workflow_runs, which this fixture does not create.
       markMigrationApplied(database, "388_workflow_runs_retention_order.sql");
+      // 398 alters runtime_instances, which this fixture does not create.
+      markMigrationApplied(database, "398_profile_sync_receipts.sql");
 
       const id = crypto.randomUUID();
       const now = new Date().toISOString();
