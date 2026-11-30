@@ -5745,8 +5745,14 @@
           "email": {
             "type": "string"
           },
+          "title": {
+            "type": "string",
+            "description": "Free-form profile title."
+          },
           "role": {
-            "type": "string"
+            "type": "string",
+            "deprecated": true,
+            "description": "Deprecated alias for title."
           },
           "notes": {
             "type": "string"
@@ -17066,7 +17072,8 @@
                               "type": "array",
                               "items": {
                                 "type": "string"
-                              }
+                              },
+                              "description": "RBAC role names. Users also need approval.respond."
                             },
                             "policy": {
                               "anyOf": [
@@ -17190,6 +17197,10 @@
                             "required"
                           ],
                           "description": "Quorum progress while the request is pending; null once it is resolved."
+                        },
+                        "viewerCanRespond": {
+                          "type": "boolean",
+                          "description": "Whether the caller is eligible to answer a pending request."
                         },
                         "resolvedBy": {
                           "type": [
@@ -17586,7 +17597,8 @@
                                     "type": "array",
                                     "items": {
                                       "type": "string"
-                                    }
+                                    },
+                                    "description": "RBAC role names. Users also need approval.respond."
                                   },
                                   "policy": {
                                     "anyOf": [
@@ -17710,6 +17722,10 @@
                                   "required"
                                 ],
                                 "description": "Quorum progress while the request is pending; null once it is resolved."
+                              },
+                              "viewerCanRespond": {
+                                "type": "boolean",
+                                "description": "Whether the caller is eligible to answer a pending request."
                               },
                               "resolvedBy": {
                                 "type": [
@@ -18177,7 +18193,8 @@
                               "type": "array",
                               "items": {
                                 "type": "string"
-                              }
+                              },
+                              "description": "RBAC role names. Users also need approval.respond."
                             },
                             "policy": {
                               "anyOf": [
@@ -18301,6 +18318,10 @@
                             "required"
                           ],
                           "description": "Quorum progress while the request is pending; null once it is resolved."
+                        },
+                        "viewerCanRespond": {
+                          "type": "boolean",
+                          "description": "Whether the caller is eligible to answer a pending request."
                         },
                         "resolvedBy": {
                           "type": [
@@ -18447,7 +18468,7 @@
     "/api/approval-requests/{id}/respond": {
       "post": {
         "summary": "Submit a response to an approval request",
-        "description": "Only a person may answer: a user token, a page session signed for a user, or the shared key with no agent identity (recorded as `operator`). The responder is taken from the credential. When the request lists `approvers.users` or `approvers.roles`, a user must match one of them. A rejection resolves the request at once; approvals resolve it when the `any`, `all` or `{ min: N }` policy is met, and until then it stays pending with the answer recorded in `approvals`. A `config` question takes `{ action: \"set\", value }`, `{ action: \"keep\" }` (key must exist) or `{ action: \"skip\" }` (optional questions only); `set` also needs the config write permission. The value is written only when the request is approved, and the stored answer is the result, never a secret value.",
+        "description": "Only a person may answer: a user token, a page session signed for a user, or the shared key with no agent identity (recorded as `operator`). The responder is taken from the credential. When the request lists `approvers.users` or `approvers.roles`, a user must match a listed user or RBAC role and hold the approval.respond permission. A rejection resolves the request at once; approvals resolve it when the `any`, `all` or `{ min: N }` policy is met, and until then it stays pending with the answer recorded in `approvals`. A `config` question takes `{ action: \"set\", value }`, `{ action: \"keep\" }` (key must exist) or `{ action: \"skip\" }` (optional questions only); `set` also needs the config write permission. The value is written only when the request is approved, and the stored answer is the result, never a secret value.",
         "tags": [
           "ApprovalRequests"
         ],
@@ -18677,7 +18698,8 @@
                               "type": "array",
                               "items": {
                                 "type": "string"
-                              }
+                              },
+                              "description": "RBAC role names. Users also need approval.respond."
                             },
                             "policy": {
                               "anyOf": [
@@ -18801,6 +18823,10 @@
                             "required"
                           ],
                           "description": "Quorum progress while the request is pending; null once it is resolved."
+                        },
+                        "viewerCanRespond": {
+                          "type": "boolean",
+                          "description": "Whether the caller is eligible to answer a pending request."
                         },
                         "resolvedBy": {
                           "type": [
@@ -19199,7 +19225,8 @@
                               "type": "array",
                               "items": {
                                 "type": "string"
-                              }
+                              },
+                              "description": "RBAC role names. Users also need approval.respond."
                             },
                             "policy": {
                               "anyOf": [
@@ -19323,6 +19350,10 @@
                             "required"
                           ],
                           "description": "Quorum progress while the request is pending; null once it is resolved."
+                        },
+                        "viewerCanRespond": {
+                          "type": "boolean",
+                          "description": "Whether the caller is eligible to answer a pending request."
                         },
                         "resolvedBy": {
                           "type": [
@@ -44302,8 +44333,14 @@
                                   "email": {
                                     "type": "string"
                                   },
+                                  "title": {
+                                    "type": "string",
+                                    "description": "Free-form profile title."
+                                  },
                                   "role": {
-                                    "type": "string"
+                                    "type": "string",
+                                    "deprecated": true,
+                                    "description": "Deprecated alias for title."
                                   },
                                   "notes": {
                                     "type": "string"
@@ -44376,8 +44413,14 @@
                                       "email": {
                                         "type": "string"
                                       },
+                                      "title": {
+                                        "type": "string",
+                                        "description": "Free-form profile title."
+                                      },
                                       "role": {
-                                        "type": "string"
+                                        "type": "string",
+                                        "deprecated": true,
+                                        "description": "Deprecated alias for title."
                                       },
                                       "notes": {
                                         "type": "string"
@@ -47512,8 +47555,14 @@
                                 "email": {
                                   "type": "string"
                                 },
+                                "title": {
+                                  "type": "string",
+                                  "description": "Free-form profile title."
+                                },
                                 "role": {
-                                  "type": "string"
+                                  "type": "string",
+                                  "deprecated": true,
+                                  "description": "Deprecated alias for title."
                                 },
                                 "notes": {
                                   "type": "string"
@@ -47586,8 +47635,14 @@
                                     "email": {
                                       "type": "string"
                                     },
+                                    "title": {
+                                      "type": "string",
+                                      "description": "Free-form profile title."
+                                    },
                                     "role": {
-                                      "type": "string"
+                                      "type": "string",
+                                      "deprecated": true,
+                                      "description": "Deprecated alias for title."
                                     },
                                     "notes": {
                                       "type": "string"
@@ -47695,8 +47750,14 @@
                                 "email": {
                                   "type": "string"
                                 },
+                                "title": {
+                                  "type": "string",
+                                  "description": "Free-form profile title."
+                                },
                                 "role": {
-                                  "type": "string"
+                                  "type": "string",
+                                  "deprecated": true,
+                                  "description": "Deprecated alias for title."
                                 },
                                 "notes": {
                                   "type": "string"
@@ -47791,8 +47852,14 @@
                                     "email": {
                                       "type": "string"
                                     },
+                                    "title": {
+                                      "type": "string",
+                                      "description": "Free-form profile title."
+                                    },
                                     "role": {
-                                      "type": "string"
+                                      "type": "string",
+                                      "deprecated": true,
+                                      "description": "Deprecated alias for title."
                                     },
                                     "notes": {
                                       "type": "string"
@@ -74183,8 +74250,14 @@
                     "type": "string",
                     "format": "email"
                   },
+                  "title": {
+                    "type": "string",
+                    "description": "Free-form profile title."
+                  },
                   "role": {
-                    "type": "string"
+                    "type": "string",
+                    "deprecated": true,
+                    "description": "Deprecated alias for title."
                   },
                   "notes": {
                     "type": "string"
@@ -75274,8 +75347,14 @@
                     ],
                     "format": "email"
                   },
+                  "title": {
+                    "type": "string",
+                    "description": "Free-form profile title."
+                  },
                   "role": {
-                    "type": "string"
+                    "type": "string",
+                    "deprecated": true,
+                    "description": "Deprecated alias for title."
                   },
                   "notes": {
                     "type": "string"

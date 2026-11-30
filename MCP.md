@@ -444,7 +444,7 @@ Draft a short product improvement for the agent-swarm team at desplega. It is st
 
 **Resolve user identity**
 
-Provider-agnostic reverse lookup: (kind, externalId) → user, e.g. {kind: 'slack', externalId: 'U016H7XKZGS'} or {kind: 'github', externalId: 'octocat'} — the same shape for every provider, no per-provider keys. Also accepts email (primary or alias), userId (reverse lookup of all linked identities), or name (exact/prefix search). A miss returns a structured {status: 'unknown', ...} payload, never prose; an ambiguous name search returns {status: 'ambiguous', candidates: [...]}.
+Resolved users expose title and its deprecated role alias. Provider-agnostic reverse lookup: (kind, externalId) → user, e.g. {kind: 'slack', externalId: 'U016H7XKZGS'} or {kind: 'github', externalId: 'octocat'}. Every provider uses the same fields. Also accepts email (primary or alias), userId (reverse lookup of all linked identities), or name (exact/prefix search). A miss returns a structured {status: 'unknown', ...} payload, never prose; an ambiguous name search returns {status: 'ambiguous', candidates: [...]}.
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
@@ -458,7 +458,7 @@ Provider-agnostic reverse lookup: (kind, externalId) → user, e.g. {kind: 'slac
 
 **Manage user profiles**
 
-Create, update, delete, or list user profiles in the user registry. Identities are managed via an `identities: [{kind, externalId}]` array (declarative — update computes diff). comms is the merge-safe way to set communication preferences; metadata replaces the whole blob. Lead-only.
+Create, update, delete, or list user profiles in the user registry. Identities are managed via an `identities: [{kind, externalId}]` array. Updates compute the difference. comms is the merge-safe way to set communication preferences; metadata replaces the whole blob. Lead-only. Use title for the free-form profile text. When title and the deprecated role alias are both supplied, they must match.
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
@@ -466,7 +466,8 @@ Create, update, delete, or list user profiles in the user registry. Identities a
 | `userId` | `string` | No | - | User ID (required for update/delete/get) |
 | `name` | `string` | No | - | Display name (required for create) |
 | `email` | `string` | No | - | Primary email address |
-| `role` | `string` | No | - | Role (e.g., "founder", "engineer") |
+| `title` | `string` | No | - | Free-form profile title. |
+| `role` | `string` | No | - | Deprecated alias for title. |
 | `notes` | `string` | No | - | Free-form notes |
 | `identities` | `array` | No | - | List of platform identities to link. On create: every entry is linked. On update: the list is treated as the desired set — entries not currently linked are added (identity_added), entries currently linked but missing are removed (identity_removed). |
 | `emailAliases` | `array` | No | - | Additional email addresses |

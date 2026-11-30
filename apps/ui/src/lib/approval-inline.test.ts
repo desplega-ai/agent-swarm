@@ -63,11 +63,12 @@ describe("canAnswerInline", () => {
     expect(canAnswerInline(other, user(), true, NOW)).toBe(false);
   });
 
-  test("listed roles match the user's role", () => {
+  test("listed roles use server eligibility", () => {
     const admins = request({ approvers: { roles: ["admin"], policy: "any" } });
+    expect(canAnswerInline({ ...admins, viewerCanRespond: true }, user(), true, NOW)).toBe(true);
+    expect(canAnswerInline({ ...admins, viewerCanRespond: false }, user(), true, NOW)).toBe(false);
     expect(canAnswerInline(admins, user(), true, NOW)).toBe(true);
-    expect(canAnswerInline(admins, user({ role: "requester" }), true, NOW)).toBe(false);
-    expect(canAnswerInline(admins, user({ role: undefined }), true, NOW)).toBe(false);
+    expect(canAnswerInline(admins, user({ role: "editor" }), true, NOW)).toBe(false);
   });
 
   test("the operator key never answers inline for listed approvers", () => {
@@ -77,10 +78,10 @@ describe("canAnswerInline", () => {
 
   test("policy all with listed users: only a listed user, whose vote counts", () => {
     const all = request({ approvers: { users: ["u-eze"], roles: ["admin"], policy: "all" } });
+    const eze = user({ id: "u-eze", email: "e@example.com" });
     expect(canAnswerInline(all, user(), true, NOW)).toBe(false);
-    expect(canAnswerInline(all, user({ id: "u-eze", email: "e@example.com" }), true, NOW)).toBe(
-      true,
-    );
+    expect(canAnswerInline({ ...all, viewerCanRespond: true }, eze, true, NOW)).toBe(true);
+    expect(canAnswerInline({ ...all, viewerCanRespond: false }, eze, true, NOW)).toBe(false);
   });
 
   test("a viewer who already voted on a quorum request gets the link only", () => {

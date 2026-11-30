@@ -4778,6 +4778,7 @@ export interface paths {
                                 sourceTaskId: string | null;
                                 approvers: {
                                     users?: string[];
+                                    /** @description RBAC role names. Users also need approval.respond. */
                                     roles?: string[];
                                     policy: "any" | "all" | {
                                         min: number;
@@ -4812,6 +4813,8 @@ export interface paths {
                                     /** @description Approvals the policy needs before the request resolves. */
                                     required: number;
                                 } | null;
+                                /** @description Whether the caller is eligible to answer a pending request. */
+                                viewerCanRespond?: boolean;
                                 /** @description Who resolved the request, from the credential: a user id, `operator` for the shared key, or an agent id for a cancellation. */
                                 resolvedBy: string | null;
                                 resolvedAt: string | null;
@@ -5014,6 +5017,7 @@ export interface paths {
                                 sourceTaskId: string | null;
                                 approvers: {
                                     users?: string[];
+                                    /** @description RBAC role names. Users also need approval.respond. */
                                     roles?: string[];
                                     policy: "any" | "all" | {
                                         min: number;
@@ -5048,6 +5052,8 @@ export interface paths {
                                     /** @description Approvals the policy needs before the request resolves. */
                                     required: number;
                                 } | null;
+                                /** @description Whether the caller is eligible to answer a pending request. */
+                                viewerCanRespond?: boolean;
                                 /** @description Who resolved the request, from the credential: a user id, `operator` for the shared key, or an agent id for a cancellation. */
                                 resolvedBy: string | null;
                                 resolvedAt: string | null;
@@ -5185,6 +5191,7 @@ export interface paths {
                                 sourceTaskId: string | null;
                                 approvers: {
                                     users?: string[];
+                                    /** @description RBAC role names. Users also need approval.respond. */
                                     roles?: string[];
                                     policy: "any" | "all" | {
                                         min: number;
@@ -5219,6 +5226,8 @@ export interface paths {
                                     /** @description Approvals the policy needs before the request resolves. */
                                     required: number;
                                 } | null;
+                                /** @description Whether the caller is eligible to answer a pending request. */
+                                viewerCanRespond?: boolean;
                                 /** @description Who resolved the request, from the credential: a user id, `operator` for the shared key, or an agent id for a cancellation. */
                                 resolvedBy: string | null;
                                 resolvedAt: string | null;
@@ -5278,7 +5287,7 @@ export interface paths {
         put?: never;
         /**
          * Submit a response to an approval request
-         * @description Only a person may answer: a user token, a page session signed for a user, or the shared key with no agent identity (recorded as `operator`). The responder is taken from the credential. When the request lists `approvers.users` or `approvers.roles`, a user must match one of them. A rejection resolves the request at once; approvals resolve it when the `any`, `all` or `{ min: N }` policy is met, and until then it stays pending with the answer recorded in `approvals`. A `config` question takes `{ action: "set", value }`, `{ action: "keep" }` (key must exist) or `{ action: "skip" }` (optional questions only); `set` also needs the config write permission. The value is written only when the request is approved, and the stored answer is the result, never a secret value.
+         * @description Only a person may answer: a user token, a page session signed for a user, or the shared key with no agent identity (recorded as `operator`). The responder is taken from the credential. When the request lists `approvers.users` or `approvers.roles`, a user must match a listed user or RBAC role and hold the approval.respond permission. A rejection resolves the request at once; approvals resolve it when the `any`, `all` or `{ min: N }` policy is met, and until then it stays pending with the answer recorded in `approvals`. A `config` question takes `{ action: "set", value }`, `{ action: "keep" }` (key must exist) or `{ action: "skip" }` (optional questions only); `set` also needs the config write permission. The value is written only when the request is approved, and the stored answer is the result, never a secret value.
          */
         post: {
             parameters: {
@@ -5361,6 +5370,7 @@ export interface paths {
                                 sourceTaskId: string | null;
                                 approvers: {
                                     users?: string[];
+                                    /** @description RBAC role names. Users also need approval.respond. */
                                     roles?: string[];
                                     policy: "any" | "all" | {
                                         min: number;
@@ -5395,6 +5405,8 @@ export interface paths {
                                     /** @description Approvals the policy needs before the request resolves. */
                                     required: number;
                                 } | null;
+                                /** @description Whether the caller is eligible to answer a pending request. */
+                                viewerCanRespond?: boolean;
                                 /** @description Who resolved the request, from the credential: a user id, `operator` for the shared key, or an agent id for a cancellation. */
                                 resolvedBy: string | null;
                                 resolvedAt: string | null;
@@ -5555,6 +5567,7 @@ export interface paths {
                                 sourceTaskId: string | null;
                                 approvers: {
                                     users?: string[];
+                                    /** @description RBAC role names. Users also need approval.respond. */
                                     roles?: string[];
                                     policy: "any" | "all" | {
                                         min: number;
@@ -5589,6 +5602,8 @@ export interface paths {
                                     /** @description Approvals the policy needs before the request resolves. */
                                     required: number;
                                 } | null;
+                                /** @description Whether the caller is eligible to answer a pending request. */
+                                viewerCanRespond?: boolean;
                                 /** @description Who resolved the request, from the credential: a user id, `operator` for the shared key, or an agent id for a cancellation. */
                                 resolvedBy: string | null;
                                 resolvedAt: string | null;
@@ -18312,6 +18327,12 @@ export interface paths {
                                     id?: string;
                                     name: string;
                                     email?: string;
+                                    /** @description Free-form profile title. */
+                                    title?: string;
+                                    /**
+                                     * @deprecated
+                                     * @description Deprecated alias for title.
+                                     */
                                     role?: string;
                                     notes?: string;
                                     comms?: components["schemas"]["UserCommsPrefs"];
@@ -18333,6 +18354,12 @@ export interface paths {
                                         id?: string;
                                         name: string;
                                         email?: string;
+                                        /** @description Free-form profile title. */
+                                        title?: string;
+                                        /**
+                                         * @deprecated
+                                         * @description Deprecated alias for title.
+                                         */
                                         role?: string;
                                         notes?: string;
                                         comms?: components["schemas"]["UserCommsPrefs"];
@@ -20311,6 +20338,12 @@ export interface paths {
                                     id?: string;
                                     name: string;
                                     email?: string;
+                                    /** @description Free-form profile title. */
+                                    title?: string;
+                                    /**
+                                     * @deprecated
+                                     * @description Deprecated alias for title.
+                                     */
                                     role?: string;
                                     notes?: string;
                                     comms?: components["schemas"]["UserCommsPrefs"];
@@ -20332,6 +20365,12 @@ export interface paths {
                                         id?: string;
                                         name: string;
                                         email?: string;
+                                        /** @description Free-form profile title. */
+                                        title?: string;
+                                        /**
+                                         * @deprecated
+                                         * @description Deprecated alias for title.
+                                         */
                                         role?: string;
                                         notes?: string;
                                         comms?: components["schemas"]["UserCommsPrefs"];
@@ -20358,6 +20397,12 @@ export interface paths {
                                     id?: string;
                                     name: string;
                                     email?: string;
+                                    /** @description Free-form profile title. */
+                                    title?: string;
+                                    /**
+                                     * @deprecated
+                                     * @description Deprecated alias for title.
+                                     */
                                     role?: string;
                                     notes?: string;
                                     comms?: components["schemas"]["UserCommsPrefs"];
@@ -20385,6 +20430,12 @@ export interface paths {
                                         id?: string;
                                         name: string;
                                         email?: string;
+                                        /** @description Free-form profile title. */
+                                        title?: string;
+                                        /**
+                                         * @deprecated
+                                         * @description Deprecated alias for title.
+                                         */
                                         role?: string;
                                         notes?: string;
                                         comms?: components["schemas"]["UserCommsPrefs"];
@@ -29621,6 +29672,12 @@ export interface paths {
                         name: string;
                         /** Format: email */
                         email?: string;
+                        /** @description Free-form profile title. */
+                        title?: string;
+                        /**
+                         * @deprecated
+                         * @description Deprecated alias for title.
+                         */
                         role?: string;
                         notes?: string;
                         emailAliases?: string[];
@@ -30124,6 +30181,12 @@ export interface paths {
                         name?: string;
                         /** Format: email */
                         email?: string | null;
+                        /** @description Free-form profile title. */
+                        title?: string;
+                        /**
+                         * @deprecated
+                         * @description Deprecated alias for title.
+                         */
                         role?: string;
                         notes?: string;
                         emailAliases?: string[];
@@ -35024,6 +35087,12 @@ export interface components {
             id: string;
             name: string;
             email?: string;
+            /** @description Free-form profile title. */
+            title?: string;
+            /**
+             * @deprecated
+             * @description Deprecated alias for title.
+             */
             role?: string;
             notes?: string;
             /** @default [] */

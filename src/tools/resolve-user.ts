@@ -28,7 +28,8 @@ const resolveUserOutputShape = z.looseObject({
   id: z.string().optional(),
   name: z.string().optional(),
   email: z.string().optional(),
-  role: z.string().optional(),
+  title: z.string().optional(),
+  role: z.string().optional().describe("Deprecated alias for title."),
   notes: z.string().optional(),
   emailAliases: z.array(z.string()).optional(),
   preferredChannel: z.string().optional(),
@@ -137,7 +138,7 @@ export const registerResolveUserTool = (server: McpServer) => {
     {
       title: "Resolve user identity",
       description:
-        "Provider-agnostic reverse lookup: (kind, externalId) → user, e.g. {kind: 'slack', externalId: 'U016H7XKZGS'} or {kind: 'github', externalId: 'octocat'} — the same shape for every provider, no per-provider keys. Also accepts email (primary or alias), userId (reverse lookup of all linked identities), or name (exact/prefix search). A miss returns a structured {status: 'unknown', ...} payload, never prose; an ambiguous name search returns {status: 'ambiguous', candidates: [...]}.",
+        "Resolved users expose title and its deprecated role alias. Provider-agnostic reverse lookup: (kind, externalId) → user, e.g. {kind: 'slack', externalId: 'U016H7XKZGS'} or {kind: 'github', externalId: 'octocat'}. Every provider uses the same fields. Also accepts email (primary or alias), userId (reverse lookup of all linked identities), or name (exact/prefix search). A miss returns a structured {status: 'unknown', ...} payload, never prose; an ambiguous name search returns {status: 'ambiguous', candidates: [...]}.",
       annotations: { readOnlyHint: true },
       inputSchema: resolveUserInputSchema,
       outputSchema: swarmToolOutputSchema(resolveUserOutputShape.shape),

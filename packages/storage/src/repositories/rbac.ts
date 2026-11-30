@@ -74,6 +74,8 @@ export interface RbacRepository {
   listUserRoleNames(userIds: string[]): Promise<{ userId: string; name: string }[]>;
   /** Every role, by name (unique). */
   listRoles(): Promise<RoleRow[]>;
+  /** Fields used by the Title report, including on databases before role sections. */
+  listRoleHeads(): Promise<Pick<RoleRow, "id" | "name" | "isBuiltin" | "grantsAll">[]>;
   /** Every role permission, by verb then role id (the primary key). */
   listRolePermissions(): Promise<{ roleId: string; verb: string }[]>;
   insertCustomRole(role: CustomRoleWrite): Promise<void>;
@@ -96,8 +98,8 @@ export interface RbacRepository {
   listRoleNamesWithVerbs(roleIds: string[], verbs: readonly string[]): Promise<string[]>;
   /** True when the user is active, not a merge source, and holds a grant-all role. */
   isActiveGrantAllUser(userId: string): Promise<boolean>;
-  /** Active, non-merge-source users other than `userId` that hold a grant-all role. */
-  countOtherActiveGrantAllUsers(userId: string): Promise<number>;
+  /** Active, non-merge-source users with grant-all, excluding `userId` when supplied. */
+  countOtherActiveGrantAllUsers(userId?: string): Promise<number>;
   /** Per-role verb and attached-user counts. Built-in roles first, then by name. */
   listRoleSummaries(): Promise<RoleSummaryRow[]>;
 
@@ -192,6 +194,10 @@ export abstract class BaseRbacRepository implements RbacRepository {
 
   listRolePermissions(): Promise<{ roleId: string; verb: string }[]> {
     return this.db.query(sql`SELECT "roleId", verb FROM role_permissions ORDER BY verb, "roleId"`);
+  }
+
+  listRoleHeads(): Promise<Pick<RoleRow, "id" | "name" | "isBuiltin" | "grantsAll">[]> {
+    return this.db.query(sql`SELECT id, name, "isBuiltin", "grantsAll" FROM roles ORDER BY name`);
   }
 
   async insertCustomRole(role: CustomRoleWrite): Promise<void> {
@@ -306,13 +312,14 @@ export abstract class BaseRbacRepository implements RbacRepository {
     return row != null;
   }
 
-  async countOtherActiveGrantAllUsers(userId: string): Promise<number> {
+  async countOtherActiveGrantAllUsers(userId?: string): Promise<number> {
     const row = await this.db.get<{ n: number | string }>(sql`
       SELECT COUNT(DISTINCT u.id) AS n
       FROM users u
       JOIN principal_roles pr ON pr."principalType" = 'user' AND pr."principalId" = u.id
       JOIN roles r ON r.id = pr."roleId" AND r."grantsAll" = ${true}
-      WHERE u.status = 'active' AND u."mergedIntoUserId" IS NULL AND u.id <> ${userId}`);
+      WHERE u.status = 'active' AND u."mergedIntoUserId" IS NULL
+        ${userId === undefined ? sql`` : sql`AND u.id <> ${userId}`}`);
     return Number(row?.n ?? 0);
   }
 

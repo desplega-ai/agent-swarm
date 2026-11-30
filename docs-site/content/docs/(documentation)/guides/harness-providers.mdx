@@ -887,7 +887,7 @@ Per-task context is appended to the **task prompt** (the first user turn), after
 | Template `system.agent.scripts_only_mode.slack` | `## Slack (scripts-only)` | Worker, scripts-only, Slack-originated task |
 | Template `system.agent.repository` (per-task pieces interpolated) | `## Repository` | Task has a repo. Clone sentence + `get-repos` pointer, repo `CLAUDE.md` inlined for opencode only (12k cap), auto-stashes, guidelines, `code-quality` skill pointer |
 | `task.use_case` | `## Use case` | Lead only. The task `key` is a use-case group key (not a namespace root, a `task:`/resource leaf, or a source key such as `shared/slack/...`), the same rule `create-schedule` and `create-page` use to inherit it |
-| `task.requester.profile` | `## Requester Profile` | Requester has role, notes, or comms |
+| `task.requester.profile` | `## Requester Profile` | Requester has a title, notes, or comms |
 | `task.checklist.nudge` | `## Setup suggestion` | Lead only. The poll trigger carries `checklistNudge`: a human-sourced task (`ui`, `slack`, `chat`, `comb`) with a known requester who has an open, never-nudged checklist item. Sent once per item |
 | cwd warning | `Note: The task requested working directory ...` | Task `dir` does not exist |
 
