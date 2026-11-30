@@ -202,9 +202,9 @@ export const rbacIntegrationRole: Scenario = {
         "a follow-up under",
         () =>
           ctx.api("POST", "/api/tasks", {
-          ...asUser,
-          body: { task: `obs-int-ownerless-child ${ctx.nonce}`, parentTaskId: ownerlessId },
-        }),
+            ...asUser,
+            body: { task: `obs-int-ownerless-child ${ctx.nonce}`, parentTaskId: ownerlessId },
+          }),
       ],
     ];
     for (const [label, call] of refusedWrites) {
