@@ -28,7 +28,7 @@ sequenceDiagram
   App->>API: GET /api/whoami
 ```
 
-1. **Check the swarm.** The app reads `GET /api/connector/discovery` (no authentication). `appConnectUrls.<app>` must equal the callback URL of the app. A swarm that has no `appConnectUrls` field is too old: `GET /health` reports its version.
+1. **Check the swarm.** The app reads `GET /api/connector/discovery` (no authentication). `appConnectUrls.<app>` must equal the callback URL of the app. A swarm that has no `appConnectUrls` field is too old: `GET /health` reports its version. An app that does not know the swarm yet does this check in step 4, on the `swarm` that the dashboard returns, before it sends the code.
 2. **Send the person to a dashboard.** Open `<dashboard>/connect` with these query parameters:
 
    | Parameter | Value |
@@ -38,9 +38,9 @@ sequenceDiagram
    | `state` | 43 random URL-safe characters. The app keeps a copy for step 4 |
    | `swarm` | Optional. The public API origin of the swarm. A dashboard with several connections then offers only this swarm |
 
-   The dashboard is the `appUrl` from discovery. When a swarm reports none, use `https://app.agent-swarm.dev`: it can connect to any swarm.
+   The dashboard is the `appUrl` from discovery. When a swarm reports none, or when the app does not know the swarm yet, use `https://app.agent-swarm.dev`: it can connect to any swarm, and the person picks the swarm there. This is also how the ChatGPT connector starts.
 3. **The person approves.** The dashboard creates a single-use code and returns to the callback with `swarm`, `code`, `client`, and `state`.
-4. **Exchange the code.** The app checks that `state` is its own and that `swarm` is the API origin it started with. It then calls `POST /api/connector/exchange` with the code, on that API origin. The response has the token and the user ID.
+4. **Exchange the code.** The app checks that `state` is its own. If it started with a swarm, `swarm` must be that API origin. If not, the app runs the checks of step 1 on `swarm` now. An app that calls a returned origin from a server must refuse private addresses. It then calls `POST /api/connector/exchange` with the code, on that API origin. The response has the token and the user ID.
 
 ## Implement the consent step in a custom dashboard
 
