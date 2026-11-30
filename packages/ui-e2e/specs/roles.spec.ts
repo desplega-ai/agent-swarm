@@ -14,6 +14,11 @@ interface RolesResponse {
   areas: { id: string; label: string; pages: string[] }[];
 }
 
+interface ConfigsResponse {
+  configs: { id: string; value: string }[];
+}
+
+const DEFAULT_ROLE_CONFIG = "/api/config?scope=global&key=RBAC_DEFAULT_ROLE";
 const PREFIX = "e2e-role-";
 /** The role list polls every 5 s. */
 const POLL_TIMEOUT = 15_000;
@@ -91,7 +96,13 @@ async function createFromPreset(page: Page, name: string, preset: string) {
 }
 
 test.describe("roles @local", () => {
-  test.afterEach(async ({ api }) => {
+  test.afterEach(async ({ api, asUser, seed }) => {
+    // Only a user token deletes the default role, and a default role cannot be deleted.
+    const { configs } = await api.get<ConfigsResponse>(DEFAULT_ROLE_CONFIG);
+    if (configs.length > 0 && seed) {
+      const admin = await asUser(seed.user.id);
+      for (const config of configs) await admin.api.delete(`/api/config/${config.id}`);
+    }
     const { roles } = await api.get<RolesResponse>("/api/rbac/roles");
     for (const role of roles) {
       if (role.name.startsWith(PREFIX)) await api.delete(`/api/rbac/roles/${role.id}`);
@@ -246,6 +257,65 @@ test.describe("roles @local", () => {
       // `afterEach` deletes the role, which a holder would block.
       await setRoles(["viewer"]);
     }
+  });
+
+  test("sets the default role from a user token, not from the operator key", async ({
+    page,
+    api,
+    asUser,
+    seed,
+    clean,
+  }) => {
+    test.skip(!seed, "remote run without seed");
+    const name = `${PREFIX}default`;
+    await api.post("/api/rbac/roles", {
+      name,
+      areas: { "sessions-tasks": "view" },
+      sections: ["sessions"],
+    });
+    const stored = async () => (await api.get<ConfigsResponse>(DEFAULT_ROLE_CONFIG)).configs;
+    const control = (tab: Page) => tab.getByRole("combobox", { name: "Default for new people" });
+
+    // The operator key: the tab has a picked user, the credential has none.
+    await page.goto("/settings/roles");
+    await expect(control(page)).toHaveText("admin");
+    await expect(control(page)).toBeDisabled();
+    await expect(page.getByText("The operator key cannot change this.")).toBeVisible();
+
+    const tab = await (await asUser(seed!.user.id)).open();
+    await tab.goto("/settings/roles");
+    await expect(control(tab)).toHaveText("admin");
+    await expect(tab.getByText("The operator key cannot change this.")).toHaveCount(0);
+    await control(tab).click();
+    await expect(tab.getByRole("option")).toHaveText(["admin", "requester", "viewer", name]);
+    await tab.getByRole("option", { name, exact: true }).click();
+    await expect(tab.getByText("Saved the default role")).toBeVisible();
+    await expect(control(tab)).toHaveText(name);
+    expect(await stored()).toMatchObject([{ value: name }]);
+    // The operator tab shows it, on its next config poll.
+    await expect(control(page)).toHaveText(name, { timeout: POLL_TIMEOUT });
+    const reset = { name: "Remove the saved default role" };
+    await expect(page.getByRole("button", reset)).toBeDisabled();
+
+    await tab.getByRole("button", reset).press("Enter");
+    await expect(control(tab)).toHaveText("admin");
+    await expect(control(tab)).toBeFocused();
+    await expect(tab.getByRole("button", reset)).toHaveCount(0);
+    expect(await stored()).toEqual([]);
+
+    const defaultRole = { configured: "viewer", effective: "viewer", source: "env" };
+    await tab.route("**/api/rbac/roles", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...(await response.json()), defaultRole } });
+    });
+    await tab.reload();
+    await expect(control(tab)).toHaveText("viewer");
+    await expect(control(tab)).toBeEnabled();
+    await expect(tab.getByText("Set by the deployment environment.")).toBeVisible();
+    Object.assign(defaultRole, { configured: "gone", effective: "admin" });
+    await expect(control(tab)).toHaveText("admin", { timeout: POLL_TIMEOUT });
+    await expect(tab.getByText('"gone" cannot be the default')).toBeVisible();
+    await clean.assertClean();
   });
 
   test("an older API hides Roles and asks for an upgrade on a direct link", async ({ page }) => {

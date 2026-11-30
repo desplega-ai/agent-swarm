@@ -1,0 +1,254 @@
+import type { Page } from "@playwright/test";
+import { expect, test } from "../fixtures";
+
+interface UserSummary {
+  id: string;
+  name: string;
+  roles: string[];
+}
+
+const ROLE = "e2e-people-support";
+const EXTRA = "obs-lite-integration";
+/** The people list and the person's roles poll every 5 s. */
+const POLL_TIMEOUT = 15_000;
+const PERSON = "Roles person";
+
+const mainRole = (page: Page) => page.getByRole("combobox", { name: "Main role" });
+const extraRole = (page: Page, name: string) => page.getByRole("switch", { name, exact: true });
+
+test.describe("people roles @local", () => {
+  let person: UserSummary;
+  /** Admins that a test demoted, with the roles to give back. */
+  let demoted: UserSummary[] = [];
+
+  test.beforeEach(async ({ api }) => {
+    await api.post("/api/rbac/roles", {
+      name: ROLE,
+      description: "Support people",
+      areas: { "sessions-tasks": "manage" },
+      sections: ["sessions"],
+    });
+    const created = await api.post<{ user: UserSummary }>("/api/users", {
+      name: PERSON,
+      email: `e2e-roles-${Date.now()}@example.com`,
+    });
+    person = created.user;
+    await api.put(`/api/users/${person.id}/roles`, { roles: ["requester"] });
+  });
+
+  test.afterEach(async ({ api }) => {
+    for (const user of demoted) {
+      await api.put(`/api/users/${user.id}/roles`, { roles: user.roles });
+    }
+    demoted = [];
+    // A holder blocks the role delete.
+    await api.put(`/api/users/${person.id}/roles`, { roles: ["viewer"] });
+    const { roles } = await api.get<{ roles: { id: string; name: string }[] }>("/api/rbac/roles");
+    for (const role of roles) {
+      if (role.name === ROLE) await api.delete(`/api/rbac/roles/${role.id}`);
+    }
+  });
+
+  test("assigns a custom role and an extra, and the list shows them", async ({
+    page,
+    api,
+    clean,
+  }) => {
+    const storedRoles = async () =>
+      (await api.get<{ roles: { name: string }[] }>(`/api/users/${person.id}/roles`)).roles.map(
+        (role) => role.name,
+      );
+
+    await page.goto(`/people/${person.id}`);
+    await expect(mainRole(page)).toHaveText("requester");
+    await mainRole(page).click();
+    // Extra roles are not main roles.
+    await expect(page.getByRole("option", { name: "viewer", exact: true })).toBeVisible();
+    await expect(page.getByRole("option", { name: EXTRA })).toHaveCount(0);
+    await page.getByRole("option", { name: ROLE, exact: true }).click();
+    await expect(page.getByText("Roles saved")).toBeVisible();
+    await expect(mainRole(page)).toHaveText(ROLE);
+    expect(await storedRoles()).toEqual([ROLE]);
+
+    await extraRole(page, EXTRA).press("Space");
+    await expect(extraRole(page, EXTRA)).toBeChecked();
+    await expect(extraRole(page, EXTRA)).toBeEnabled();
+    await expect(extraRole(page, EXTRA)).toBeFocused();
+    expect(await storedRoles()).toEqual([ROLE, EXTRA]);
+
+    await page.goto("/people");
+    await page.getByPlaceholder("Search people").fill(`${PERSON} ${ROLE}`);
+    const row = page.getByRole("row").filter({ hasText: PERSON });
+    await expect(row.getByText(ROLE, { exact: true })).toBeVisible();
+    await expect(row.getByText(EXTRA, { exact: true })).toBeVisible();
+
+    // The list and the card follow a change that another admin makes.
+    await api.put(`/api/users/${person.id}/roles`, { roles: ["viewer"] });
+    await page.goto(`/people/${person.id}`);
+    await expect(mainRole(page)).toHaveText("viewer");
+    await api.put(`/api/users/${person.id}/roles`, { roles: ["requester", EXTRA] });
+    await expect(mainRole(page)).toHaveText("requester", { timeout: POLL_TIMEOUT });
+    await expect(extraRole(page, EXTRA)).toBeChecked();
+    await clean.assertClean();
+  });
+
+  test("keeps a held role that the catalog does not list, and refuses a stale save", async ({
+    page,
+    api,
+  }) => {
+    await page.route("**/api/rbac/roles", async (route) => {
+      const response = await route.fetch();
+      const body = await response.json();
+      const roles = body.roles.filter((role: { name: string }) => role.name !== EXTRA);
+      await route.fulfill({ response, json: { ...body, roles } });
+    });
+    await api.put(`/api/users/${person.id}/roles`, { roles: ["requester", EXTRA] });
+    await page.goto(`/people/${person.id}`);
+    await expect(extraRole(page, EXTRA)).toBeChecked();
+    const pick = async (name: string) => {
+      await mainRole(page).click();
+      await page.getByRole("option", { name, exact: true }).click();
+    };
+    const written = page.waitForRequest(
+      (request) => request.url().endsWith(`/${person.id}/roles`) && request.method() === "PUT",
+    );
+    await pick(ROLE);
+    expect((await written).postDataJSON()).toEqual({
+      roles: [ROLE, EXTRA],
+      expected: ["requester", EXTRA].sort(),
+    });
+    await expect(mainRole(page)).toHaveText(ROLE);
+    await expect(extraRole(page, EXTRA)).toBeChecked();
+
+    // Another admin removes the extra after the card's last read.
+    await page.route(`**/api/users/${person.id}/roles`, async (route) => {
+      if (route.request().method() === "PUT") {
+        await api.put(`/api/users/${person.id}/roles`, { roles: [ROLE] });
+      }
+      await route.continue();
+    });
+    await pick("viewer");
+    await expect(page.getByRole("alert")).toHaveText(
+      "Someone else changed these roles. Check them and try again.",
+    );
+    await expect(mainRole(page)).toHaveText(ROLE);
+    await expect(extraRole(page, EXTRA)).toHaveCount(0);
+    const { roles } = await api.get<{ roles: { name: string }[] }>(`/api/users/${person.id}/roles`);
+    expect(roles.map((role) => role.name)).toEqual([ROLE]);
+  });
+
+  test("asks before it adds auditor, which revokes the person's tokens", async ({
+    page,
+    api,
+    asUser,
+  }) => {
+    const session = await asUser(person.id);
+    await page.goto(`/people/${person.id}`);
+    const auditor = extraRole(page, "auditor");
+    await auditor.click();
+    const dialog = page.getByRole("alertdialog", { name: "Add auditor?" });
+    await expect(dialog).toContainText(`This revokes every access token of ${PERSON}`);
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(auditor).not.toBeChecked();
+    await expect(auditor).toBeFocused();
+    await session.api.get("/api/whoami");
+
+    await auditor.press("Space");
+    await dialog.getByRole("button", { name: "Add role" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(auditor).toBeChecked();
+    const users = await api.get<{ users: UserSummary[] }>("/api/users");
+    expect(users.users.find((user) => user.id === person.id)?.roles).toEqual([
+      "auditor",
+      "requester",
+    ]);
+    await expect(session.api.get("/api/whoami")).rejects.toThrow("401");
+  });
+
+  test("explains the last-admin refusal and shows the stored role again", async ({ page, api }) => {
+    await api.put(`/api/users/${person.id}/roles`, { roles: ["admin"] });
+    const { users } = await api.get<{ users: UserSummary[] }>("/api/users");
+    demoted = users.filter((user) => user.id !== person.id && user.roles.includes("admin"));
+    for (const user of demoted) {
+      await api.put(`/api/users/${user.id}/roles`, {
+        roles: user.roles.map((role) => (role === "admin" ? "viewer" : role)),
+      });
+    }
+    await page.goto(`/people/${person.id}`);
+    await mainRole(page).click();
+    await page.getByRole("option", { name: "viewer", exact: true }).click();
+    await expect(page.getByRole("alert")).toHaveText(
+      "This is the last active admin. Make someone else an admin first.",
+    );
+    await expect(mainRole(page)).toHaveText("admin");
+    await expect(mainRole(page)).toBeEnabled();
+  });
+
+  test("a user token cannot add auditor, and a self-demotion locks the card", async ({
+    api,
+    asUser,
+  }) => {
+    await api.put(`/api/users/${person.id}/roles`, { roles: ["admin"] });
+    const tab = await (await asUser(person.id)).open();
+    await tab.goto(`/people/${person.id}`);
+    await expect(tab.getByText("Only the operator key can add this role.")).toBeVisible();
+    await expect(extraRole(tab, "auditor")).toBeDisabled();
+    await expect(extraRole(tab, EXTRA)).toBeEnabled();
+
+    const demote = async () => {
+      await mainRole(tab).click();
+      await tab.getByRole("option", { name: "viewer", exact: true }).click();
+    };
+    await demote();
+    const dialog = tab.getByRole("alertdialog", { name: "Give up your admin access?" });
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(mainRole(tab)).toHaveText("admin");
+    await expect(mainRole(tab)).toBeFocused();
+    await demote();
+    await dialog.getByRole("button", { name: "Change my role" }).click();
+    await expect(mainRole(tab)).toHaveText("viewer");
+    // whoami answered with the new grants.
+    await expect(tab.getByText("Only an admin can change roles.")).toBeVisible();
+    await expect(mainRole(tab)).toBeDisabled();
+    const rail = tab.getByRole("navigation", { name: "Settings" }).last();
+    await expect(rail.getByRole("link", { name: "Servers", exact: true })).toBeVisible();
+    await expect(rail.getByRole("link", { name: "People", exact: true })).toHaveCount(0);
+  });
+
+  test("an older API keeps the person page, the list and the invite dialog as they were", async ({
+    page,
+    api,
+  }) => {
+    // The suite's API runs in dev mode, which bypasses the version gate.
+    await page.route("**/api/stats", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...(await response.json()), devMode: false } });
+    });
+    await page.route("**/health", (route) =>
+      route.fulfill({ json: { status: "ok", version: "2.16.3" } }),
+    );
+    await page.route(/\/api\/users(\?|$)/, async (route) => {
+      const response = await route.fetch();
+      const { users } = await response.json();
+      await route.fulfill({
+        response,
+        json: { users: users.map((user: UserSummary) => ({ ...user, roles: undefined })) },
+      });
+    });
+    await api.put(`/api/users/${person.id}/roles`, { roles: [ROLE] });
+
+    await page.goto(`/people/${person.id}`);
+    await expect(page.getByRole("heading", { name: "Profile" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Access" })).toHaveCount(0);
+
+    await page.goto("/people");
+    await expect(page.getByRole("columnheader", { name: "Role", exact: true })).toBeVisible();
+    await expect(page.getByRole("columnheader", { name: "Access" })).toHaveCount(0);
+    await page.getByRole("button", { name: "Invite", exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByRole("radio", { name: "Admin" })).toBeChecked();
+    await expect(dialog.getByRole("radio")).toHaveCount(3);
+  });
+});

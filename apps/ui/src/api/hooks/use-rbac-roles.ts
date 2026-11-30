@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { RbacRole, RbacRoleCreateInput, RbacRoleInput, RbacRolesResponse } from "@/api/types";
+import { applyRoleChange, type RoleChange } from "@/lib/rbac-roles";
 import { api } from "../client";
 
 const ROLES_KEY = ["rbac-roles"];
@@ -11,17 +12,18 @@ export function useRbacRoles(opts?: { enabled?: boolean }) {
     queryFn: () => api.fetchRbacRoles(),
     enabled: opts?.enabled ?? true,
     refetchInterval: 5000,
-    // The Roles pages wait for a fetch after mount: a restored cache entry can
+    // The callers wait for a fetch after mount: a restored cache entry can
     // come from an API that sent no areas, sections or holders.
     refetchOnMount: "always",
   });
 }
 
-export function useUserRoles(userId: string | undefined) {
+export function useUserRoles(userId: string) {
   return useQuery({
     queryKey: ["user-roles", userId],
-    queryFn: () => api.fetchUserRoles(userId as string),
-    enabled: !!userId,
+    queryFn: () => api.fetchUserRoles(userId),
+    refetchInterval: 5000,
+    refetchOnMount: "always",
   });
 }
 
@@ -74,9 +76,26 @@ export function useDeleteRbacRole(id: string) {
 }
 
 export function useSetUserRoles(userId: string) {
+  const queryClient = useQueryClient();
   const invalidate = useRoleInvalidator();
   return useMutation({
-    mutationFn: (roles: string[]) => api.setUserRoles(userId, roles),
-    onSuccess: () => invalidate(),
+    // The server refuses the write when the person no longer holds `held`.
+    mutationFn: ({ held, change }: { held: RbacRole[]; change: RoleChange }) =>
+      api.setUserRoles(
+        userId,
+        applyRoleChange(held, change),
+        held.map((role) => role.name),
+      ),
+    onError: () => {
+      void queryClient.invalidateQueries({ queryKey: ["user-roles", userId] });
+    },
+    onSuccess: (saved) => {
+      queryClient.setQueryData(["user-roles", userId], saved);
+      invalidate();
+      // The write records an event and can revoke the person's tokens.
+      for (const key of ["user", "user-events"]) {
+        void queryClient.invalidateQueries({ queryKey: [key, userId] });
+      }
+    },
   });
 }

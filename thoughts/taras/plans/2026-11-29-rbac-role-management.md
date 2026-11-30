@@ -500,19 +500,29 @@ The person page has an "Access" control that sets the real RBAC role. The People
 **File**: `packages/ui-e2e/specs/people-roles.spec.ts` (new), the existing invite spec under `packages/ui-e2e/specs/`
 **Changes**: Assign a custom role on People and check `GET /api/users/{id}/roles` and the list chip. Invite with a custom role and check the invited user's roles.
 
+### Phase 6 results (2026-11-30)
+
+- The plan said that the invite dialog preselects `requester` "as today". Main preselects Admin. Taras: the default role, else Requester.
+- API additions (Taras: yes to the first): `defaultRole: { configured, effective, source }` on `GET /api/rbac/roles`, and an optional `expected` list on `PUT /api/users/{id}/roles` (409 `roles_changed` inside the write transaction). The Access card sends `expected`, so a save never restores a role that another admin removed.
+- Changing your own role away from full access asks first (Taras).
+- A failed role read preselects nothing in the invite dialog.
+- Older API: Access card, Access column, default control and custom invite roles are hidden, the invite dialog is as on main.
+- Not covered: role edits on a person whose merge is running, a custom role deleted while the invite dialog is open, the default control with RBAC off (the server refuses the write).
+- Phase 7 must change the docs sentence "the dashboard does not hide pages yet" in `team-collaboration.mdx`.
+
 ### Success Criteria:
 
 #### Automated Verification:
-- [ ] Dashboard checks pass: `cd apps/ui && bun run lint && bunx tsc -b`
-- [ ] The specs pass: `bun run e2e:ui -- specs/people-roles.spec.ts` and the invites spec
-- [ ] A spec sets the default role from a user-token tab and checks the disabled state on an operator-key tab: `bun run e2e:ui -- --no-build specs/roles.spec.ts`
-- [ ] The full UI suite passes: `bun run e2e:ui -- --no-build`
+- [x] Dashboard checks pass: `cd apps/ui && bun run lint && bunx tsc -b`
+- [x] The specs pass: `bun run e2e:ui -- specs/people-roles.spec.ts` and the invites spec
+- [x] A spec sets the default role from a user-token tab and checks the disabled state on an operator-key tab: `bun run e2e:ui -- --no-build specs/roles.spec.ts`
+- [x] The full UI suite passes: `bun run e2e:ui -- --no-build`
 
 #### Automated QA:
-- [ ] The agent assigns a custom role to a seeded user with `agent-browser`, invites a new person with the same role, and saves screenshots of the Access card and the invite dialog.
+- [x] The agent assigns a custom role to a seeded user with `agent-browser`, invites a new person with the same role, and saves screenshots of the Access card and the invite dialog.
 
 #### Manual Verification:
-- [ ] None.
+- [x] None.
 
 **Implementation Note**: Commit as `[phase 6] role select on people and invites`. Open PR 2 with screenshots and one recording in `## Before / after`. Stop for review.
 

@@ -3632,10 +3632,14 @@ class ApiClient {
     return this.rbacRequest("GET", path, "Failed to fetch the person's roles");
   }
 
-  /** Replaces the person's roles: exactly one main role plus any extras, by name. */
-  async setUserRoles(userId: string, roles: string[]): Promise<UserRbacRoles> {
+  /**
+   * Replaces the person's roles: exactly one main role plus any extras, by name.
+   * Fails with `roles_changed` when the person no longer holds `expected`.
+   */
+  async setUserRoles(userId: string, roles: string[], expected: string[]): Promise<UserRbacRoles> {
     const path = `/api/users/${encodeURIComponent(userId)}/roles`;
-    return this.rbacRequest("PUT", path, "Failed to save the person's roles", { roles });
+    const body = { roles, expected };
+    return this.rbacRequest("PUT", path, "Failed to save the person's roles", body);
   }
 
   /** The thrown message is the server's own when it sends one. */

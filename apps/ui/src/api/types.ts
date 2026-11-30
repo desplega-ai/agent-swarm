@@ -702,6 +702,8 @@ export interface User {
   metadata?: Record<string, unknown>;
   /** Custom avatar, same shapes as an agent's. Null/missing = initials. */
   avatar?: MediaIcon | null;
+  /** RBAC role names. Only on `GET /api/users`, from API 2.16.4. */
+  roles?: string[];
   createdAt: string;
   lastUpdatedAt: string;
 }
@@ -751,14 +753,12 @@ export interface ConnectorCodeResponse {
   connectUrl: string;
 }
 
-/** The roles `POST /api/invites` accepts. */
-export type InviteRole = "requester" | "viewer" | "admin";
-
 /** `POST /api/invites` body. */
 export interface CreateInviteInput {
   email: string;
   name?: string;
-  role: InviteRole;
+  /** A main role by name. APIs before 2.16.4 accept admin, requester and viewer only. */
+  role: string;
 }
 
 /** `POST /api/invites` 201. `inviteUrl` carries the one-time code: never log it. */
@@ -815,6 +815,8 @@ export interface RbacArea {
 export interface RbacRolesResponse {
   roles: RbacRole[];
   areas: RbacArea[];
+  /** The role of people created outside invites. `effective` is what they get. */
+  defaultRole: { configured: string; effective: string; source: "config" | "env" | "builtin" };
 }
 
 /** Body of `POST /api/rbac/roles`. The name cannot change later. */

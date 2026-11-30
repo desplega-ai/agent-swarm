@@ -7,6 +7,9 @@ export const RBAC_ROLES_MIN_VERSION = "2.16.4";
 
 export const ROLES_PATH = "/settings/roles";
 
+/** The config key of the main role for people created outside invites. Unset means admin. */
+export const DEFAULT_ROLE_KEY = "RBAC_DEFAULT_ROLE";
+
 /** A cached or development API response without the area catalog. */
 export const MISSING_CATALOG = "The API sent no permission areas.";
 
@@ -158,4 +161,32 @@ export function pagesText(role: RbacRole): string {
 
 export function peopleText(count: number): string {
   return count === 1 ? "1 person" : `${count} people`;
+}
+
+const BUILTIN_MAIN_ROLES = ["admin", "requester", "viewer"];
+
+/** The main roles to pick from: built-in ones from the most access to the least, then custom ones. */
+export function mainRoles(roles: RbacRole[]): RbacRole[] {
+  const rank = (role: RbacRole) =>
+    role.isBuiltin ? BUILTIN_MAIN_ROLES.indexOf(role.name) : BUILTIN_MAIN_ROLES.length;
+  return roles
+    .filter((role) => role.primary)
+    .sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+}
+
+/** Only the operator key may add this role (`OPERATOR_GRANTED_VERBS` on the API). */
+export function isOperatorGranted(role: RbacRole): boolean {
+  return role.verbs.includes("session.read.all");
+}
+
+/** One change to a person's roles: another main role, or one extra role on or off. */
+export type RoleChange = { main: string } | { extra: string; on: boolean };
+
+/** The role names after the change. Every other role the person holds stays. */
+export function applyRoleChange(held: RbacRole[], change: RoleChange): string[] {
+  const replaced = (role: RbacRole) =>
+    "main" in change ? role.primary : role.name === change.extra;
+  const names = held.filter((role) => !replaced(role)).map((role) => role.name);
+  if ("main" in change) return [change.main, ...names];
+  return change.on ? [...names, change.extra] : names;
 }

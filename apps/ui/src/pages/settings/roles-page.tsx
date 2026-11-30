@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/page-header";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { MISSING_CATALOG, pagesText, peopleText, ROLES_PATH } from "@/lib/rbac-roles";
+import { DefaultRole } from "./default-role";
 import { RolesGuard } from "./roles-guard";
 
 function BuiltinTag() {
@@ -96,31 +97,38 @@ function RolesList() {
         <Alert variant="destructive">
           <AlertDescription>Failed to load roles: {problem}</AlertDescription>
         </Alert>
-      ) : isMobile ? (
-        <MobileList label="Roles" emptyMessage="No roles" className="flex-none">
-          {rows.map((role) => (
-            <MobileListRow
-              key={role.id}
-              to={`${ROLES_PATH}/${role.id}`}
-              title={role.name}
-              status={role.isBuiltin ? <BuiltinTag /> : null}
-              meta={[pagesText(role), peopleText(role.holders)]}
-            />
-          ))}
-        </MobileList>
       ) : (
-        <DataGrid
-          rowData={rows}
-          columnDefs={COLUMNS}
-          domLayout="autoHeight"
-          pagination={false}
-          rowHeight={56}
-          emptyMessage="No roles."
-          getRowId={(p) => p.data.id}
-          onRowClicked={(event) => {
-            if (event.data) void navigate(`${ROLES_PATH}/${event.data.id}`);
-          }}
-        />
+        <>
+          {roles.data?.defaultRole ? (
+            <DefaultRole roles={rows} defaultRole={roles.data.defaultRole} />
+          ) : null}
+          {isMobile ? (
+            <MobileList label="Roles" emptyMessage="No roles" className="flex-none">
+              {rows.map((role) => (
+                <MobileListRow
+                  key={role.id}
+                  to={`${ROLES_PATH}/${role.id}`}
+                  title={role.name}
+                  status={role.isBuiltin ? <BuiltinTag /> : null}
+                  meta={[pagesText(role), peopleText(role.holders)]}
+                />
+              ))}
+            </MobileList>
+          ) : (
+            <DataGrid
+              rowData={rows}
+              columnDefs={COLUMNS}
+              domLayout="autoHeight"
+              pagination={false}
+              rowHeight={56}
+              emptyMessage="No roles."
+              getRowId={(p) => p.data.id}
+              onRowClicked={(event) => {
+                if (event.data) void navigate(`${ROLES_PATH}/${event.data.id}`);
+              }}
+            />
+          )}
+        </>
       )}
     </div>
   );

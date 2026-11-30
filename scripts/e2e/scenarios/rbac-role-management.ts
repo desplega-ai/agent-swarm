@@ -295,7 +295,14 @@ export const rbacRoleManagement: Scenario = {
         "require exactly one main role",
       );
     }
-    const assigned = await api("PUT", assignment, { body: { roles: [name] } });
+    const stale = await api("PUT", assignment, { body: { roles: [name], expected: ["viewer"] } });
+    expectStatus(stale, [409], "refuse a write on roles that changed since the read");
+    expect(asRecord(stale.json).error === "roles_changed", "stale write names the conflict");
+    const read = await api("GET", assignment);
+    expectStatus(read, [200], "read the roles after the refused write");
+    const expected = asRecords(read.json, "roles").map((role) => asString(role.name, "role name"));
+    expect(!expected.includes(name), "the refused write left the roles as they were");
+    const assigned = await api("PUT", assignment, { body: { roles: [name], expected } });
     expectStatus(assigned, [200], "assign custom role alone");
     expect(asRecords(assigned.json, "roles")[0]?.holders === 1, "user role lists its holder count");
     const grants = await whoamiGrants(api, holderKey);

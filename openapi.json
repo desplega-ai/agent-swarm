@@ -73016,11 +73016,37 @@
                           "levels"
                         ]
                       }
+                    },
+                    "defaultRole": {
+                      "type": "object",
+                      "properties": {
+                        "configured": {
+                          "type": "string"
+                        },
+                        "effective": {
+                          "type": "string"
+                        },
+                        "source": {
+                          "type": "string",
+                          "enum": [
+                            "config",
+                            "env",
+                            "builtin"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "configured",
+                        "effective",
+                        "source"
+                      ],
+                      "description": "The role of people created outside invites. `effective` is admin when the configured role does not exist or cannot be a default. A person still gets admin while no other active admin exists."
                     }
                   },
                   "required": [
                     "roles",
-                    "areas"
+                    "areas",
+                    "defaultRole"
                   ]
                 }
               }
@@ -73676,6 +73702,13 @@
                       "minLength": 1
                     },
                     "minItems": 1
+                  },
+                  "expected": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "The role names the caller read. Other current roles fail with 409."
                   }
                 },
                 "required": [
@@ -73728,7 +73761,7 @@
             }
           },
           "409": {
-            "description": "Would leave no active admin",
+            "description": "`last_admin`: would leave no active admin. `roles_changed`: the roles are not `expected`",
             "content": {
               "application/json": {
                 "schema": {

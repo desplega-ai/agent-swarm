@@ -12,6 +12,7 @@ import { z } from "zod";
 import { getUserById } from "../be/db";
 import {
   BUILTIN_ROLES,
+  describeDefaultRole,
   describeRbacRole,
   getDefaultRoleName,
   getUserGrant,
@@ -20,6 +21,7 @@ import {
   LastAdminError,
   listRbacRoles,
   OperatorGrantedRoleError,
+  RolesChangedError,
   setUserRoles,
 } from "../be/rbac-roles";
 import { getStorage } from "../be/storage";
@@ -82,6 +84,15 @@ const listRolesRoute = route({
             viewLabel: z.string().optional(),
           }),
         ),
+        defaultRole: z
+          .object({
+            configured: z.string(),
+            effective: z.string(),
+            source: z.enum(["config", "env", "builtin"]),
+          })
+          .describe(
+            "The role of people created outside invites. `effective` is admin when the configured role does not exist or cannot be a default. A person still gets admin while no other active admin exists.",
+          ),
       }),
     },
   },
@@ -172,7 +183,15 @@ const setUserRolesRoute = route({
     "Replaces the user's roles. The set holds exactly one main role (admin, requester, viewer or a custom role) plus any built-in extra roles. A user can answer an approval request when the request lists them as an approver and they hold approval.respond through admin or a custom role with Approvals Manage. Fails with 409 when it would leave no active admin. Adding a role that grants session.read.all (the built-in auditor role) requires the operator key. Adding such a role revokes the user's MCP tokens and spends its unused connector and invite codes.",
   tags: ["Users"],
   params: z.object({ id: z.string().min(1) }),
-  body: z.object({ roles: z.array(z.string().min(1)).min(1) }).strict(),
+  body: z
+    .object({
+      roles: z.array(z.string().min(1)).min(1),
+      expected: z
+        .array(z.string())
+        .optional()
+        .describe("The role names the caller read. Other current roles fail with 409."),
+    })
+    .strict(),
   responses: {
     200: { description: "The user's roles after the change", schema: UserRbacRolesSchema },
     400: { description: "Invalid role set" },
@@ -180,7 +199,10 @@ const setUserRolesRoute = route({
       description: "Not allowed to change roles, or adding an operator-only role with a user token",
     },
     404: { description: "User not found" },
-    409: { description: "Would leave no active admin" },
+    409: {
+      description:
+        "`last_admin`: would leave no active admin. `roles_changed`: the roles are not `expected`",
+    },
   },
   rbac: { permission: "user.role.manage" },
 });
@@ -248,7 +270,11 @@ export async function handleUserRoles(
 ): Promise<boolean> {
   if (listRolesRoute.match(req.method, pathSegments)) {
     if (rejectGuest(req, res)) return true;
-    listRolesRoute.respond(res, 200, { roles: await listRbacRoles(), areas: areaCatalog });
+    listRolesRoute.respond(res, 200, {
+      roles: await listRbacRoles(),
+      areas: areaCatalog,
+      defaultRole: await describeDefaultRole(),
+    });
     return true;
   }
 
@@ -391,6 +417,7 @@ export async function handleUserRoles(
         userId,
         parsed.body.roles,
         actor.kind === "user" ? actor.id : null,
+        parsed.body.expected,
       );
       await recordIdentityEvent(
         userId,
@@ -402,6 +429,10 @@ export async function handleUserRoles(
     } catch (err) {
       if (err instanceof LastAdminError) {
         jsonError(res, "last_admin", 409);
+        return true;
+      }
+      if (err instanceof RolesChangedError) {
+        jsonError(res, "roles_changed", 409);
         return true;
       }
       if (err instanceof InvalidRoleSetError) {

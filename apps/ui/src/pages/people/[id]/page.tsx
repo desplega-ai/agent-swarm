@@ -34,15 +34,18 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { useRolesGate } from "@/hooks/use-roles-gate";
 import { formatRelative } from "@/lib/relative-time";
 import { cn, formatSmartTime } from "@/lib/utils";
 import { IdentitiesTable } from "../identities-table";
 import { getIntegrationLabel, IntegrationIcon } from "../integration-icons";
 import { BudgetBadge, UserStatusPill } from "../user-status";
+import { AccessCard } from "./access-card";
 import { EventsTable } from "./events-table";
 import { TokensTable } from "./tokens-table";
 
@@ -650,6 +653,7 @@ export default function PersonDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { data: user, isLoading, error } = useUser(id);
+  const roles = useRolesGate();
 
   // Tabs are URL-driven (`?tab=profile|identities|events`) so deep-linking,
   // refresh, and shared screenshots all land on the right tab. Mirrors the
@@ -737,6 +741,12 @@ export default function PersonDetailPage() {
           <DetailPageBody
             main={
               <div className="space-y-4">
+                {roles.supported ? (
+                  <AccessCard key={user.id} user={user} />
+                ) : roles.pending ? (
+                  // Reserve the card's place, so it does not push the profile down.
+                  <Skeleton className="h-96 rounded-xl" />
+                ) : null}
                 <ProfileCard user={user} />
                 <AvatarCard user={user} />
               </div>

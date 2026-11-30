@@ -39531,6 +39531,13 @@ export interface operations {
                             levels: ("none" | "view" | "manage")[];
                             viewLabel?: string;
                         }[];
+                        /** @description The role of people created outside invites. `effective` is admin when the configured role does not exist or cannot be a default. A person still gets admin while no other active admin exists. */
+                        defaultRole: {
+                            configured: string;
+                            effective: string;
+                            /** @enum {string} */
+                            source: "config" | "env" | "builtin";
+                        };
                     };
                 };
             };
@@ -39826,6 +39833,8 @@ export interface operations {
             content: {
                 "application/json": {
                     roles: string[];
+                    /** @description The role names the caller read. Other current roles fail with 409. */
+                    expected?: string[];
                 };
             };
         };
@@ -39866,7 +39875,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Would leave no active admin */
+            /** @description `last_admin`: would leave no active admin. `roles_changed`: the roles are not `expected` */
             409: {
                 headers: {
                     [name: string]: unknown;
