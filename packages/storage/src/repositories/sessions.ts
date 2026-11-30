@@ -325,6 +325,8 @@ export type SessionTreeRules = {
   machineSources: readonly string[];
   /** `system` task types a person starts. */
   humanSystemTaskTypes: readonly string[];
+  /** The `mcp` root task type a Lead starts for the dashboard. */
+  leadSessionTaskType: string;
 };
 
 /** One group's roots: the group key itself and its direct resource leaves. */
@@ -426,6 +428,7 @@ export type SessionTreeRow = {
   root_id: string;
   key: string;
   source: string;
+  taskType: string | null;
   slackChannelId: string | null;
   lastActivityAt: string;
   latestStatus: string;
