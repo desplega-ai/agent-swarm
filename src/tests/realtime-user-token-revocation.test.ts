@@ -99,7 +99,13 @@ async function accepted(target: string): Promise<boolean> {
 }
 
 function joinMessage(id: number) {
-  return { id, op: "join", name: "default", namespace: `task:test:${randomUUID()}`, schemaVersion: 1 };
+  return {
+    id,
+    op: "join",
+    name: "default",
+    namespace: `task:test:${randomUUID()}`,
+    schemaVersion: 1,
+  };
 }
 
 beforeAll(async () => {
