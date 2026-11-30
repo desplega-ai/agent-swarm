@@ -862,7 +862,7 @@ if (isPostgresEngine() && isPgMetricsEnabled()) startPostgresStatsMetrics(readEn
 if (isSwarmMetricsEnabled()) startSwarmStateMetrics(() => readSwarmStateStats());
 
 httpServer
-  .listen(port, async () => {
+  .listen(port, process.env.SWARM_BIND_HOST, async () => {
     const boundAddress = httpServer.address();
     if (boundAddress && typeof boundAddress === "object") {
       setExtensionLoopbackBaseUrl(`http://127.0.0.1:${boundAddress.port}`);
