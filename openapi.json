@@ -21686,6 +21686,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "An agent token reported a key of a pool it does not hold",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -21938,6 +21948,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "An agent token reported a key of a pool it does not hold",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -22040,6 +22060,16 @@
           },
           "401": {
             "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "An agent token reported a key of a pool it does not hold",
             "content": {
               "application/json": {
                 "schema": {
@@ -22476,6 +22506,16 @@
               }
             }
           },
+          "403": {
+            "description": "An agent token reported a key of a pool it does not hold",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "413": {
             "description": "Telemetry report exceeds 256 KiB",
             "content": {
@@ -22582,6 +22622,16 @@
           },
           "401": {
             "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "An agent token reported a key of a pool it does not hold",
             "content": {
               "application/json": {
                 "schema": {
@@ -24251,6 +24301,16 @@
           },
           "401": {
             "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "An agent token reported a key of a pool it does not hold",
             "content": {
               "application/json": {
                 "schema": {

@@ -270,6 +270,72 @@ export const platformKeys: Scenario = {
           ).spendCappedIndices.join() === "",
           "the other agent's key stays usable",
         );
+        // Every route whose write admission reads holds the same line.
+        const key = (suffix: string) => ({ keyType: poolType, keySuffix: suffix, keyIndex: 0 });
+        const opusBlock = {
+          seven_day_opus: {
+            status: "rejected",
+            resetsAt: Math.floor(Date.now() / 1000) + 3_600,
+            lastSeenAt: new Date().toISOString(),
+          },
+        };
+        expectStatus(
+          await ctx.api("POST", "/api/keys/report-auth-failure", {
+            ...asReporter,
+            body: key("aaaaa"),
+          }),
+          [200],
+          "an agent token reports an auth failure on its own pool",
+        );
+        for (const attempt of [1, 2]) {
+          expectStatus(
+            await ctx.api("POST", "/api/keys/report-auth-failure", {
+              ...asReporter,
+              body: { ...key("bbbbb"), scope: "agent", scopeId: owner },
+            }),
+            [403],
+            `auth failure ${attempt} on another agent's pool is refused`,
+          );
+        }
+        expectStatus(
+          await ctx.api("POST", "/api/keys/report-rate-limit-windows", {
+            ...asReporter,
+            body: { ...key("aaaaa"), windows: {} },
+          }),
+          [200],
+          "an agent token reports windows of its own pool",
+        );
+        const refused: Array<[string, string, Record<string, unknown>]> = [
+          ["POST", "report-rate-limit-windows", { ...key("bbbbb"), windows: opusBlock }],
+          [
+            "POST",
+            "report-validation",
+            {
+              keyType: poolType,
+              keys: [{ keyIndex: 0, keySuffix: "bbbbb", ok: false, httpStatus: 401 }],
+            },
+          ],
+          ["POST", "report-seat-mismatch", { ...key("bbbbb"), model: "opus" }],
+          ["POST", "report-usage", key("bbbbb")],
+          ["PATCH", "plan", { keyType: poolType, keySuffix: "bbbbb", plan: null }],
+        ];
+        for (const [method, path, body] of refused) {
+          expectStatus(
+            await ctx.api(method, `/api/keys/${path}`, { ...asReporter, body }),
+            [403],
+            `${path} on another agent's pool is refused`,
+          );
+        }
+        const foreignKey = await available(
+          ctx,
+          `keyType=${poolType}&totalKeys=1&keySuffixes=bbbbb&model=opus`,
+        );
+        expect(
+          foreignKey.availableIndices.join() === "0" &&
+            foreignKey.rejectedIndices.length === 0 &&
+            foreignKey.modelBlockedIndices?.length === 0,
+          "the other agent's key is not benched, rejected or model-blocked",
+        );
         expectStatus(
           await ctx.api("POST", "/api/keys/report-rate-limit", {
             agentId: reporter,

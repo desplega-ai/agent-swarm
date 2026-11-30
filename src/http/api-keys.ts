@@ -90,6 +90,7 @@ const reportUsage = route({
     200: { description: "Usage recorded", schema: successMessageSchema },
     400: { description: "Validation error" },
     401: { description: "Unauthorized" },
+    403: { description: "An agent token reported a key of a pool it does not hold" },
   },
   auth: { apiKey: true },
   rbac: { ungated: "worker credential-pool bookkeeping; no user flow calls it" },
@@ -154,6 +155,7 @@ const reportValidation = route({
     200: { description: "Validation recorded", schema: successMessageSchema },
     400: { description: "Validation error" },
     401: { description: "Unauthorized" },
+    403: { description: "An agent token reported a key of a pool it does not hold" },
   },
   auth: { apiKey: true },
   rbac: {
@@ -188,6 +190,7 @@ const reportAuthFailure = route({
     },
     400: { description: "Validation error" },
     401: { description: "Unauthorized" },
+    403: { description: "An agent token reported a key of a pool it does not hold" },
   },
   auth: { apiKey: true },
   rbac: {
@@ -347,6 +350,7 @@ const reportRateLimitWindows = route({
     },
     400: { description: "Validation error" },
     401: { description: "Unauthorized" },
+    403: { description: "An agent token reported a key of a pool it does not hold" },
     413: { description: "Telemetry report exceeds 256 KiB" },
   },
   auth: { apiKey: true },
@@ -374,6 +378,7 @@ const reportSeatMismatch = route({
     200: { description: "Seat mismatch recorded", schema: successMessageSchema },
     400: { description: "Validation error" },
     401: { description: "Unauthorized" },
+    403: { description: "An agent token reported a key of a pool it does not hold" },
   },
   auth: { apiKey: true },
   rbac: {
@@ -751,6 +756,7 @@ const setKeyPlan = route({
     },
     400: { description: "Unknown plan, or a plan for another credential type" },
     401: { description: "Unauthorized" },
+    403: { description: "An agent token reported a key of a pool it does not hold" },
     404: { description: "Key not found" },
   },
   auth: { apiKey: true },
@@ -758,29 +764,46 @@ const setKeyPlan = route({
 });
 
 /**
- * Whether an agent-bound token reports a key that sits only in stored pools its own
+ * The first reported suffix that sits only in stored pools an agent-bound token's own
  * `/api/config/resolved` never hands it (another agent's scope, a repo's secret rows).
- * Key status is matched by suffix in every scope, so such a report would bench a
- * pool the caller does not use. The shared key and secret-reading principals pass.
+ * Admission matches key status by suffix in every scope, so a report on such a key
+ * would bench, reject or seat-block a pool the caller does not use. The shared key and
+ * secret-reading principals pass.
  */
-async function isUnheldPoolKey(
+async function unheldPoolKey(
   req: IncomingMessage,
   keyType: string,
-  suffix: string,
-): Promise<boolean> {
+  suffixes: string[],
+): Promise<string | undefined> {
   const auth = getRequestAuth(req);
-  if (auth?.kind !== "agent") return false;
+  if (auth?.kind !== "agent") return undefined;
   const readScope = await requestSecretReadScope(req, { agentId: auth.agentId });
-  if (readScope === "all") return false;
-  const rows = (await getSwarmConfigs({ key: keyType })).filter((row) =>
-    splitCredentialPool(row.value).some((member) => credentialSuffix(member) === suffix),
-  );
+  if (readScope === "all") return undefined;
+  const rows = await getSwarmConfigs({ key: keyType });
   const held = (row: (typeof rows)[number]) =>
     !row.isSecret ||
     (readScope === "self" &&
       (row.scope === "global" || (row.scope === "agent" && row.scopeId === auth.agentId)));
-  // A key in no stored pool comes from the worker's own env, which the API cannot see.
-  return rows.length > 0 && !rows.some(held);
+  return suffixes.find((suffix) => {
+    const pools = rows.filter((row) =>
+      splitCredentialPool(row.value).some((member) => credentialSuffix(member) === suffix),
+    );
+    // A key in no stored pool comes from the worker's own env, which the API cannot see.
+    return pools.length > 0 && !pools.some(held);
+  });
+}
+
+/** Sends 403 and returns true when an agent token reports a key of a pool it does not hold. */
+async function refuseUnheldPoolKey(
+  req: IncomingMessage,
+  res: ServerResponse,
+  keyType: string,
+  suffixes: string[],
+): Promise<boolean> {
+  const suffix = await unheldPoolKey(req, keyType, suffixes);
+  if (suffix === undefined) return false;
+  jsonError(res, `Key ...${suffix} is not in a credential pool this agent holds`, 403);
+  return true;
 }
 
 // ─── Handler ─────────────────────────────────────────────────────────────────
@@ -797,6 +820,7 @@ export async function handleApiKeys(
     if (!parsed) return true;
 
     const { keyType, keySuffix, keyIndex, taskId, scope, scopeId, plan, planRaw } = parsed.body;
+    if (await refuseUnheldPoolKey(req, res, keyType, [keySuffix])) return true;
     try {
       const { planChanged } = await recordKeyUsage(
         keyType,
@@ -822,10 +846,7 @@ export async function handleApiKeys(
     if (!parsed) return true;
 
     const { keyType, keySuffix, keyIndex, scope, scopeId, spendCap } = parsed.body;
-    if (await isUnheldPoolKey(req, keyType, keySuffix)) {
-      jsonError(res, `Key ...${keySuffix} is not in a credential pool this agent holds`, 403);
-      return true;
-    }
+    if (await refuseUnheldPoolKey(req, res, keyType, [keySuffix])) return true;
     // A spend cap fails admission for the whole pool, so the reporter never sets an unbounded hold.
     const holdUntilMs = Date.now() + (spendCap ? MAX_SPEND_CAP_HOLD_MS : MAX_RATE_LIMIT_RESET_MS);
     const rateLimitedUntil = new Date(
@@ -857,6 +878,8 @@ export async function handleApiKeys(
     if (!parsed) return true;
 
     const { keyType, keys, scope, scopeId } = parsed.body;
+    const suffixes = keys.map((key) => key.keySuffix);
+    if (await refuseUnheldPoolKey(req, res, keyType, suffixes)) return true;
     try {
       await recordKeyValidation(keyType, keys, scope, scopeId ?? null);
       reportValidation.respond(res, 200, { success: true, message: "Key validation recorded" });
@@ -872,6 +895,7 @@ export async function handleApiKeys(
     if (!parsed) return true;
 
     const { keyType, keySuffix, keyIndex, scope, scopeId } = parsed.body;
+    if (await refuseUnheldPoolKey(req, res, keyType, [keySuffix])) return true;
     try {
       const result = await recordKeyAuthFailure(
         keyType,
@@ -894,6 +918,7 @@ export async function handleApiKeys(
     if (!parsed) return true;
 
     const { keyType, keySuffix, keyIndex, scope, scopeId } = parsed.body;
+    if (await refuseUnheldPoolKey(req, res, keyType, [keySuffix])) return true;
     const { windows, account, replace } = sanitizeReportedQuotaObservations(parsed.body);
     try {
       // Spend strings retain provider units. Validate their reset independently of routing.
@@ -934,6 +959,7 @@ export async function handleApiKeys(
     if (!parsed) return true;
 
     const { keyType, keySuffix, keyIndex, model, scope, scopeId } = parsed.body;
+    if (await refuseUnheldPoolKey(req, res, keyType, [keySuffix])) return true;
     try {
       const { planChanged } = await recordKeySeatMismatch(
         keyType,
@@ -1106,6 +1132,7 @@ export async function handleApiKeys(
     if (!parsed) return true;
 
     const { keyType, keySuffix, plan } = parsed.body;
+    if (await refuseUnheldPoolKey(req, res, keyType, [keySuffix])) return true;
     if (plan !== null && !SUBSCRIPTION_PLANS.some((p) => p.id === plan && p.keyType === keyType)) {
       jsonError(res, `Plan '${plan}' does not apply to ${keyType}`, 400);
       return true;
