@@ -19,6 +19,7 @@ import {
 } from "../be/db";
 import { isScriptRunToken } from "../be/users";
 import { recordSessionCost } from "../otel";
+import { can } from "../rbac";
 import { incrementServerSessionsProcessed } from "../server-runtime-counters";
 import type { SessionCost } from "../types";
 import {
@@ -350,14 +351,18 @@ export async function handleSessionData(
     // A lead keeps its reach; the shared key and a synthetic (non-task) id are not checked.
     const auth = getRequestAuth(req);
     const caller = auth?.kind === "agent" ? auth.agentId : undefined;
-    if (
-      caller &&
-      parsed.body.taskId &&
-      !(await holdsTask(caller, parsed.body.taskId)) &&
-      (await getAgentById(caller))?.isLead !== true
-    ) {
-      jsonError(res, "Agent tokens can only write logs for a task their agent holds", 403);
-      return true;
+    if (caller && parsed.body.taskId && !(await holdsTask(caller, parsed.body.taskId))) {
+      const agent = await getAgentById(caller);
+      const decision = can({
+        principal: { kind: "agent", agentId: caller, isLead: agent?.isLead ?? false },
+        verb: "session.logs.write.any",
+        resource: { kind: "task", taskId: parsed.body.taskId },
+        source: "http",
+      });
+      if (!decision.allow) {
+        jsonError(res, "Agent tokens can only write logs for a task their agent holds", 403);
+        return true;
+      }
     }
 
     try {

@@ -291,6 +291,7 @@ export const LEGACY_POLICY = {
   "session.share": operatorOrUser,
   "session.presence": operatorOrUser,
   "session.read.all": operatorOrUser,
+  "session.logs.write.any": leadOnly,
   "task.progress.write": taskProgressWrite,
   "favorite.write.own": anyAuthenticated,
   "checklist.write.own": anyAuthenticated,
