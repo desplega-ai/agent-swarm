@@ -9,7 +9,7 @@ description: Let a first-party app, such as Hexy Studio, sign a person in with t
 
 - A user token (`aswt_...`) for the person who approved the sign-in. It has that person's permissions and it expires. The lifetime comes from the app entry (8 hours for Hexy Studio).
 - The identity of the person from `GET /api/whoami`: ID, name, avatar, and grants.
-- No way to extend the session. A token that expires cannot call a route that issues credentials (user tokens, connect codes, invites, agent tokens). This rule also applies when RBAC is off.
+- No route to a longer credential. A token that expires cannot call a route that issues credentials (user tokens, connect codes, invites, agent tokens, agent-fs keys). This rule also applies when RBAC is off. It is a list of routes, not a scope: until the token expires, the app can do everything else that the person can do.
 
 ## The flow
 

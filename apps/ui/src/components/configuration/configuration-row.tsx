@@ -39,7 +39,18 @@ interface SourceChip {
  * (`components/integrations/field-renderer.tsx`) so both surfaces read the
  * same way.
  */
-function deriveSourceChip(inDb: boolean, inEnv: boolean): SourceChip | null {
+function deriveSourceChip(
+  inDb: boolean,
+  inEnv: boolean,
+  appliesOnSave?: boolean,
+): SourceChip | null {
+  if (inDb && appliesOnSave) {
+    return {
+      label: "db",
+      className: "bg-status-success/10 text-status-success-strong border-status-success/30",
+      title: "The saved value is active on the server.",
+    };
+  }
   if (inDb) {
     return inEnv
       ? {
@@ -58,8 +69,9 @@ function deriveSourceChip(inDb: boolean, inEnv: boolean): SourceChip | null {
     ? {
         label: "env",
         className: "bg-status-info/10 text-status-info-strong border-status-info/30",
-        title:
-          "Set via deployment env (.env / docker) only. No saved value — saving here creates one that takes over on reload.",
+        title: appliesOnSave
+          ? "Set via the deployment environment. Saving here overrides it immediately."
+          : "Set via deployment env (.env / docker) only. A saved override takes effect on reload.",
       }
     : null;
 }
@@ -79,7 +91,7 @@ export function ConfigurationRow({ entry, inEnv, normalize, onSave }: Configurat
   const inputId = `config-${entry.key}`;
   const isPending = isSaving || isLoading;
   const iconDisabled = !!entry.emptyDisablesIcon && savedValue?.trim() === "";
-  const sourceChip = deriveSourceChip(config !== undefined, inEnv);
+  const sourceChip = deriveSourceChip(config !== undefined, inEnv, entry.appliesOnSave);
 
   // Text/number rows are draft-edited and committed with an explicit Save.
   // Re-sync whenever the server value changes underneath us (save, reset,
@@ -339,8 +351,9 @@ export function ConfigurationRow({ entry, inEnv, normalize, onSave }: Configurat
                 </span>
               </TooltipTrigger>
               <TooltipContent className="max-w-xs">
-                This key is set in the API server's environment. The dashboard can see that it is
-                set, but not its value. Override to save a value here — it takes over on reload.
+                {entry.appliesOnSave
+                  ? "The deployment environment supplies this value. Save an override to apply it immediately."
+                  : "This key is set in the API server's environment. The dashboard can see that it is set, but not its value. Override to save a value here. It takes over on reload."}
               </TooltipContent>
             </Tooltip>
             <Button type="button" size="sm" variant="outline" onClick={beginOverride}>

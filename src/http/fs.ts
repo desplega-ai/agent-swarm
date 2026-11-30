@@ -90,6 +90,7 @@ const userAgentFsMeRoute = route({
 const mintUserAgentFsKeyRoute = route({
   method: "post",
   path: "/api/fs/keys",
+  issuesCredential: true,
   pattern: ["api", "fs", "keys"],
   summary: "Mint a named agent-fs key for the current user",
   description: "The key is scoped to the shared org. The API returns it once and never stores it.",
@@ -122,6 +123,7 @@ const mintUserAgentFsKeyRoute = route({
 const continueToAgentFsRoute = route({
   method: "post",
   path: "/api/fs/continue",
+  issuesCredential: true,
   pattern: ["api", "fs", "continue"],
   summary: "Mint a named agent-fs key for the live agent-fs app and return the redirect URL",
   description:

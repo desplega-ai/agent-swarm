@@ -138,7 +138,9 @@ export function connectionsForApp<T>(
   return entries
     .filter(
       ({ apiUrl, callback }) =>
-        appCallback(rawReturnTo, callback) && (!wanted || parseUrl(apiUrl)?.origin === wanted),
+        appCallback(rawReturnTo, callback) &&
+        // A hint that is present but not a URL matches no swarm: it must not turn the filter off.
+        (swarmHint === null || (wanted !== undefined && parseUrl(apiUrl)?.origin === wanted)),
     )
     .map(({ connection }) => connection);
 }

@@ -225,6 +225,8 @@ async function checkIssuanceBlocked(ctx: ScenarioContext) {
     ["/api/invites", { email: `studio-${ctx.nonce}@example.com` }],
     [`/api/agents/${crypto.randomUUID()}/token`, {}],
     ["/api/sessions/tokens", {}],
+    ["/api/fs/keys", {}],
+    ["/api/fs/continue", {}],
   ];
   const expectBlocked = async (when: string) => {
     for (const [path, body] of issuing) {

@@ -149,6 +149,12 @@ async function checkRegister(req: IncomingMessage, res: ServerResponse): Promise
     jsonError(res, "Creating an agent-fs account here needs a swarm API key or user token", 401);
     return null;
   }
+  // This route has no central auth gate, so the rule for a session that expires is applied here:
+  // the agent-fs key that a registration returns does not expire.
+  if (auth.kind === "user" && auth.tokenExpiresAt) {
+    jsonError(res, "Forbidden: a session that expires cannot issue credentials", 403);
+    return null;
+  }
   let body: unknown;
   try {
     body = await parseBody(req, REGISTER_BODY_MAX_BYTES);

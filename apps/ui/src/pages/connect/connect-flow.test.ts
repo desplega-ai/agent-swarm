@@ -239,3 +239,14 @@ test("an app sign-in offers only the swarm the app asked for", () => {
     connectionsForApp("https://evil.example/studio/callback", "https://api.a.example", entries),
   ).toEqual([]);
 });
+
+test("a swarm hint that is not a URL offers no swarm", () => {
+  const callback = "https://hexy.example/studio/callback";
+  const entries = [
+    { connection: "a", apiUrl: "https://api.a.example", callback },
+    { connection: "bare", apiUrl: undefined, callback },
+  ];
+  expect(connectionsForApp(callback, "not-a-url", entries)).toEqual([]);
+  expect(connectionsForApp(callback, "", entries)).toEqual([]);
+  expect(connectionsForApp(callback, null, entries)).toEqual(["a", "bare"]);
+});
