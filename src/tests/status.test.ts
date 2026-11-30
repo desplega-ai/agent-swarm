@@ -82,6 +82,7 @@ async function removeDbFiles(path: string): Promise<void> {
 const ENV_KEYS_TO_RESET = [
   "SWARM_CLOUD",
   "SWARM_ORG_NAME",
+  "SWARM_ORG_WEBSITE",
   "SWARM_ORG_ID",
   "SWARM_ORG_LOGO_URL",
   "SWARM_BRAND_COLOR",
@@ -202,6 +203,7 @@ describe("buildStatusPayload — identity", () => {
   test("reflects SWARM_* envs when all set", async () => {
     process.env.SWARM_CLOUD = "true";
     process.env.SWARM_ORG_NAME = "Acme";
+    process.env.SWARM_ORG_WEBSITE = "https://www.acme.example/hello";
     process.env.SWARM_ORG_ID = "org_acme_123";
     process.env.SWARM_ORG_LOGO_URL = "https://acme.example/logo.png";
     process.env.SWARM_BRAND_COLOR = "#ff5500";
@@ -211,6 +213,7 @@ describe("buildStatusPayload — identity", () => {
     const payload = await buildStatusPayload();
     expect(payload.identity).toEqual({
       name: "Acme",
+      website: "acme.example",
       logo_url: "https://acme.example/logo.png",
       brand_color: "#ff5500",
       is_cloud: true,

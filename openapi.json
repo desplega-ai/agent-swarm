@@ -37874,6 +37874,9 @@
                         "name": {
                           "type": "string"
                         },
+                        "website": {
+                          "type": "string"
+                        },
                         "logo_url": {
                           "type": [
                             "string",

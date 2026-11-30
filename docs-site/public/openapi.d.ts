@@ -15499,6 +15499,7 @@ export interface paths {
                             };
                             identity: {
                                 name: string;
+                                website?: string;
                                 logo_url: string | null;
                                 brand_color: string | null;
                                 is_cloud: boolean;
