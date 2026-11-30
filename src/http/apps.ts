@@ -299,7 +299,7 @@ const getUserConfigRoute = route({
     404: { description: "App not found" },
     409: { description: "App definition needs repair" },
   },
-  rbac: { permission: "app.use" },
+  rbac: { permission: "app.use", alsoAdmits: ["app.read"] },
 });
 
 const putUserConfigRoute = route({
@@ -528,7 +528,7 @@ const getAppRoute = route({
     403: { description: "Permission denied" },
     404: { description: "App not found" },
   },
-  rbac: { permission: "app.use" },
+  rbac: { permission: "app.use", alsoAdmits: ["app.read"] },
 });
 
 const updateAppRoute = route({
@@ -649,7 +649,7 @@ const listRowsRoute = route({
     403: { description: "Permission denied" },
     404: { description: "App or model not found" },
   },
-  rbac: { permission: "app.use" },
+  rbac: { permission: "app.use", alsoAdmits: ["app.read"] },
 });
 
 const getRowRoute = route({
@@ -664,7 +664,7 @@ const getRowRoute = route({
     403: { description: "Permission denied" },
     404: { description: "App, model, or row not found" },
   },
-  rbac: { permission: "app.use" },
+  rbac: { permission: "app.use", alsoAdmits: ["app.read"] },
 });
 
 const patchRowRoute = route({
@@ -713,7 +713,7 @@ const runNamedQueryRoute = route({
     409: { description: "App definition needs repair" },
     404: { description: "App or query not found" },
   },
-  rbac: { permission: "app.use" },
+  rbac: { permission: "app.use", alsoAdmits: ["app.read"] },
 });
 
 /**

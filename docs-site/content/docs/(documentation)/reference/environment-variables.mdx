@@ -727,7 +727,7 @@ chmod 600 ./encryption_key
 **Back up and preserve the encryption key alongside your SQLite database.** Losing the key means losing all encrypted secrets (API tokens, OAuth creds, etc.) with no recovery path. Do not switch between key sources unless the underlying base64 value is identical.
 </Callout>
 
-**Reserved keys:** `API_KEY` and `SECRETS_ENCRYPTION_KEY` are rejected by the `swarm_config` API (case-insensitive) and must remain environment-only.
+**Reserved keys:** `API_KEY`, `AGENT_SWARM_API_KEY` and `SECRETS_ENCRYPTION_KEY` are rejected by the `swarm_config` API (case-insensitive) and must remain environment-only.
 
 **Upgrading from plaintext:** Legacy secrets are auto-migrated on first boot. If `SECRETS_ENCRYPTION_KEY` was not set beforehand, a one-time plaintext backup is created at `<db-path>.backup.secrets-YYYY-MM-DD.env`. Delete this file after verifying your key is backed up.
 

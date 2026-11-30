@@ -653,9 +653,17 @@ async function shutdown() {
   }
 
   // Drain accepted requests before flushing rooms and closing their database.
-  await new Promise<void>((resolve, reject) => {
-    httpServer.close((error) => (error ? reject(error) : resolve()));
-  });
+  // Bun's `close()` drops only the connections idle at that moment: a keep-alive
+  // socket mid-request stays open and keeps serving a polling worker, so the
+  // close never resolves. Drop each such socket once its request ends.
+  const closeIdle = setInterval(() => httpServer.closeIdleConnections(), 100);
+  try {
+    await new Promise<void>((resolve, reject) => {
+      httpServer.close((error) => (error ? reject(error) : resolve()));
+    });
+  } finally {
+    clearInterval(closeIdle);
+  }
   await closeRooms();
   await closeDatabase();
   console.log("MCP HTTP server closed, and database connection closed");

@@ -16,9 +16,9 @@ const realtimeTicketRoute = route({
   summary: "Issue a one-shot dashboard realtime ticket",
   tags: ["Rooms"],
   description:
-    "The ticket authorizes one dashboard socket for presence rooms: Comb drives (`comb.presence`), sessions (`session.presence`) and app pages plus app event channels (`app.use`). An operator-key tab's picked user (`X-Swarm-User-Id`) rides on the ticket so session presence can check that user's access.",
+    "The ticket authorizes one dashboard socket for presence rooms: Comb drives (`comb.presence`), sessions (`session.presence`) and app pages plus app event channels (`app.read` or `app.use`). An operator-key tab's picked user (`X-Swarm-User-Id`) rides on the ticket so session presence can check that user's access.",
   // Comb presence came first; a role granting only `comb.presence` keeps its ticket.
-  rbac: { permission: "session.presence", alsoAdmits: ["comb.presence", "app.use"] },
+  rbac: { permission: "session.presence", alsoAdmits: ["comb.presence", "app.use", "app.read"] },
   responses: {
     200: {
       description: "One-shot realtime ticket",
