@@ -112,15 +112,30 @@ function MentionGroup({
             onSelect={() => onPick({ href: result.href, label: result.title })}
           >
             <Icon />
-            <span className="min-w-0 flex-1 truncate font-medium">{result.title}</span>
-            {detail ? (
-              <span
-                dir={isFile ? "rtl" : undefined}
-                className="min-w-0 max-w-[40%] shrink-0 truncate text-xs text-muted-foreground"
-              >
-                <span dir="ltr">{detail}</span>
+            {isFile ? (
+              <>
+                <span className="min-w-0 flex-1 truncate font-medium">{result.title}</span>
+                {detail ? (
+                  <span
+                    dir="rtl"
+                    className="min-w-0 max-w-[40%] shrink-0 truncate text-xs text-muted-foreground"
+                  >
+                    <span dir="ltr">{detail}</span>
+                  </span>
+                ) : null}
+              </>
+            ) : (
+              // Below md the detail gets its own line: at 40% of a phone-wide row a
+              // task's time is cut, and touch has no hover tooltip to read it.
+              <span className="flex min-w-0 flex-1 flex-col md:flex-row md:items-center md:gap-2">
+                <span className="truncate font-medium md:min-w-0 md:flex-1">{result.title}</span>
+                {detail ? (
+                  <span className="truncate text-xs text-muted-foreground md:min-w-0 md:max-w-[40%] md:shrink-0">
+                    {detail}
+                  </span>
+                ) : null}
               </span>
-            ) : null}
+            )}
           </CommandItem>
         );
       })}
