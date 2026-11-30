@@ -219,6 +219,13 @@ async function checkStudio(ctx: ScenarioContext, userId: string, token: string) 
     "own avatar persisted",
   );
 
+  const byDefault = await ctx.api("GET", "/api/connector/discovery", { apiKey: null });
+  expect(
+    (byDefault.json as { appConnectUrls?: { hexy?: string } }).appConnectUrls?.hexy ===
+      "https://hexy.agent-swarm.dev/studio/callback",
+    "the hosted studio is the default",
+  );
+
   const config = await ctx.api("PUT", "/api/config", {
     body: { scope: "global", key: "HEXY_STUDIO_URL", value: origin, isSecret: false },
   });
@@ -228,7 +235,7 @@ async function checkStudio(ctx: ScenarioContext, userId: string, token: string) 
     const discovery = await ctx.api("GET", "/api/connector/discovery", { apiKey: null });
     const callback = origin + "/studio/callback";
     expect(
-      (discovery.json as { hexyConnectUrl?: string }).hexyConnectUrl === callback,
+      (discovery.json as { appConnectUrls?: { hexy?: string } }).appConnectUrls?.hexy === callback,
       "studio callback advertised",
     );
     expectStatus(

@@ -30517,7 +30517,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Authorize Hexy Studio as the authenticated user */
+        /**
+         * Authorize a first-party app as the authenticated user
+         * @description Returns a 10-minute single-use code and the callback URL of the app. The app trades the code at POST /api/connector/exchange for a user token that expires. Apps: hexy (Hexy Studio).
+         */
         post: {
             parameters: {
                 query?: never;
@@ -30930,7 +30933,9 @@ export interface paths {
                             apiUrl: string;
                             appUrl?: string;
                             connectUrl: string | null;
-                            hexyConnectUrl?: string;
+                            appConnectUrls: {
+                                [key: string]: string;
+                            };
                         };
                     };
                 };

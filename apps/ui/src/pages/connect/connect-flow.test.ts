@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import {
+  appCallback,
   buildConnectorRedirect,
   connectionsForCustomReturnTo,
   defaultConnectorLabel,
-  hexyCallback,
   parseClient,
   pickPreferredUser,
   resolveUserStep,
@@ -205,8 +205,8 @@ test("Hexy Studio binds state and callback to the consenting swarm", () => {
   const redirect = new URL(buildConnectorRedirect(callback, issued, "hexy", state));
   expect(redirect.searchParams.get("state")).toBe(state);
   expect(redirect.searchParams.get("client")).toBe("hexy");
-  expect(hexyCallback(callback.href, null)).toBeNull();
-  expect(hexyCallback(`${callback.href}?next=elsewhere`, issued)).toBeNull();
+  expect(appCallback(callback.href, null)).toBeNull();
+  expect(appCallback(`${callback.href}?next=elsewhere`, issued)).toBeNull();
   expect(() => buildConnectorRedirect(callback, issued, "hexy", "short")).toThrow();
   expect(() =>
     buildConnectorRedirect(new URL("https://other.example/studio/callback"), issued, "hexy", state),

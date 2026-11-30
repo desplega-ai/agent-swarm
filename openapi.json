@@ -75494,7 +75494,8 @@
     },
     "/api/me/connector-codes": {
       "post": {
-        "summary": "Authorize Hexy Studio as the authenticated user",
+        "summary": "Authorize a first-party app as the authenticated user",
+        "description": "Returns a 10-minute single-use code and the callback URL of the app. The app trades the code at POST /api/connector/exchange for a user token that expires. Apps: hexy (Hexy Studio).",
         "tags": [
           "Users"
         ],
@@ -76062,13 +76063,17 @@
                         "null"
                       ]
                     },
-                    "hexyConnectUrl": {
-                      "type": "string"
+                    "appConnectUrls": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string"
+                      }
                     }
                   },
                   "required": [
                     "apiUrl",
-                    "connectUrl"
+                    "connectUrl",
+                    "appConnectUrls"
                   ]
                 }
               }

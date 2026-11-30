@@ -30,19 +30,20 @@ import {
   fetchWhoami,
 } from "./connect-api";
 import {
+  appCallback,
   buildConnectorRedirect,
   CONNECT_CLIENT_NAMES,
   type ConnectClient,
   connectionsForCustomReturnTo,
   defaultConnectorLabel,
-  hexyCallback,
+  isAppClient,
   lastUserStorageKey,
   parseClient,
   pickPreferredUser,
   resolveUserStep,
   selectConnectionStep,
+  validAppState,
   validateReturnTo,
-  validHexyState,
 } from "./connect-flow";
 
 const ALLOW_LOCALHOST = import.meta.env.DEV;
@@ -125,8 +126,8 @@ export default function ConnectPage() {
   const rawReturnTo = params.get("return_to");
   const connections = useMemo(() => getConnections(), []);
 
-  const hexy = client === "hexy";
-  const staticReturnTo = hexy
+  const app = isAppClient(client);
+  const staticReturnTo = app
     ? null
     : validateReturnTo(rawReturnTo, { allowLocalhost: ALLOW_LOCALHOST });
   // Not a built-in connector origin: it may still be a swarm's own
@@ -142,8 +143,10 @@ export default function ConnectPage() {
       staleTime: 60_000,
     })),
   });
-  const boundConnections = hexy
-    ? connections.filter((_, i) => hexyCallback(rawReturnTo, discoveries[i]?.data?.hexyConnectUrl))
+  const boundConnections = app
+    ? connections.filter((_, i) =>
+        appCallback(rawReturnTo, discoveries[i]?.data?.appConnectUrls?.[client]),
+      )
     : needsDiscovery
       ? connectionsForCustomReturnTo(
           rawReturnTo,
@@ -156,10 +159,12 @@ export default function ConnectPage() {
   const returnTo =
     staticReturnTo ?? (boundConnections.length > 0 ? new URL(rawReturnTo as string) : null);
 
-  if (hexy && !validHexyState(params.get("state"))) {
-    return <ConnectShell client={client} title="Start sign-in from Hexy Studio" />;
+  if (app && !validAppState(params.get("state"))) {
+    return (
+      <ConnectShell client={client} title={`Start sign-in from ${CONNECT_CLIENT_NAMES[client]}`} />
+    );
   }
-  if (hexy && connections.length === 0) {
+  if (app && connections.length === 0) {
     return (
       <ConnectShell client={client} title="Connect your swarm first">
         <Button asChild>
@@ -178,8 +183,8 @@ export default function ConnectPage() {
       <ConnectShell
         client={client}
         title={
-          hexy
-            ? "This swarm has not enabled this Hexy Studio"
+          app
+            ? `This swarm has not enabled this ${CONNECT_CLIENT_NAMES[client]}`
             : "This connect link is not from agent-swarm.dev"
         }
         description="Start again from the connector page. This tab will not send you anywhere."
@@ -494,17 +499,16 @@ function ConfirmStep({
         connection,
         user.id,
         label.trim() || initialLabel,
-        client === "hexy" ? { self } : undefined,
+        isAppClient(client) ? { client, self } : undefined,
       );
       // Re-check at the last moment. Only this swarm's own connect URL may
       // extend the allowlist, so the code goes nowhere another swarm chose.
-      const target =
-        client === "hexy"
-          ? hexyCallback(returnTo.href, connectUrl)
-          : validateReturnTo(returnTo.toString(), {
-              extraOrigins: [connectUrl],
-              allowLocalhost: ALLOW_LOCALHOST,
-            });
+      const target = isAppClient(client)
+        ? appCallback(returnTo.href, connectUrl)
+        : validateReturnTo(returnTo.toString(), {
+            extraOrigins: [connectUrl],
+            allowLocalhost: ALLOW_LOCALHOST,
+          });
       if (!target) throw new Error("This connect link is not from agent-swarm.dev.");
       return buildConnectorRedirect(target, connectUrl, client, params.get("state"));
     },

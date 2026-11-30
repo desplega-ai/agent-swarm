@@ -1,5 +1,6 @@
 import type { ConnectorCodeResponse, User, UsersResponse, WhoamiResponse } from "@/api/types";
 import type { Connection } from "@/lib/config";
+import type { AppClient } from "./connect-flow";
 
 /**
  * `/connect` talks to the connection the user picks, which need not be the
@@ -53,7 +54,8 @@ export interface ConnectorDiscovery {
   apiUrl: string;
   appUrl?: string;
   connectUrl: string | null;
-  hexyConnectUrl?: string;
+  /** Callback URL of each first-party app this swarm has enabled, by app id. */
+  appConnectUrls?: Record<string, string>;
 }
 
 /** Null on servers that predate `/api/connector/discovery`. */
@@ -86,13 +88,13 @@ export function createConnectorCode(
   connection: Connection,
   userId: string,
   label: string,
-  hexy?: { self: boolean },
+  app?: { client: AppClient; self: boolean },
 ): Promise<ConnectorCodeResponse> {
   return request<ConnectorCodeResponse>(
     connection,
-    hexy?.self
+    app?.self
       ? "/api/me/connector-codes"
       : `/api/users/${encodeURIComponent(userId)}/connector-codes`,
-    { method: "POST", body: JSON.stringify({ label, ...(hexy && { client: "hexy" }) }) },
+    { method: "POST", body: JSON.stringify({ label, ...(app && { client: app.client }) }) },
   );
 }

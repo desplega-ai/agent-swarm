@@ -10,6 +10,17 @@
 export const CONNECT_CLIENTS = ["chatgpt", "claude", "codex", "cursor", "hexy"] as const;
 export type ConnectClient = (typeof CONNECT_CLIENTS)[number];
 
+/**
+ * First-party apps that a user authorizes for their own account. They return to the
+ * callback URL that the swarm reports in discovery, with a state value from the app.
+ * Mirrors APP_CLIENTS on the server.
+ */
+export const APP_CLIENTS = ["hexy"] as const satisfies readonly ConnectClient[];
+export type AppClient = (typeof APP_CLIENTS)[number];
+export function isAppClient(client: ConnectClient): client is AppClient {
+  return APP_CLIENTS.some((app) => app === client);
+}
+
 export const CONNECT_CLIENT_NAMES: Record<ConnectClient, string> = {
   chatgpt: "ChatGPT",
   claude: "Claude",
@@ -93,7 +104,7 @@ export function connectionsForCustomReturnTo<C>(
     .map(({ connection }) => connection);
 }
 
-export function hexyCallback(raw: string | null, configured?: string | null): URL | null {
+export function appCallback(raw: string | null, configured?: string | null): URL | null {
   const url = parseUrl(raw);
   const trusted = parseUrl(configured);
   if (!url || !trusted || url.username || url.password || trusted.username || trusted.password)
@@ -103,8 +114,8 @@ export function hexyCallback(raw: string | null, configured?: string | null): UR
     !(url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname))
   )
     return null;
-  return url.pathname === "/studio/callback" &&
-    !url.search &&
+  // The swarm reports the exact callback of the app. Anything else is not that app.
+  return !url.search &&
     !url.hash &&
     trusted.origin === url.origin &&
     trusted.pathname === url.pathname
@@ -112,7 +123,7 @@ export function hexyCallback(raw: string | null, configured?: string | null): UR
     : null;
 }
 
-export function validHexyState(state: string | null): state is string {
+export function validAppState(state: string | null): state is string {
   return state !== null && /^[A-Za-z0-9_-]{43}$/.test(state);
 }
 
@@ -138,9 +149,9 @@ export function buildConnectorRedirect(
   target.searchParams.set("swarm", swarm);
   target.searchParams.set("code", code);
   target.searchParams.set("client", client);
-  if (client === "hexy") {
-    if (!validHexyState(state) || !hexyCallback(returnTo.href, connectUrl))
-      throw new Error("Invalid Hexy sign-in link.");
+  if (isAppClient(client)) {
+    if (!validAppState(state) || !appCallback(returnTo.href, connectUrl))
+      throw new Error("Invalid app sign-in link.");
     target.searchParams.set("state", state);
   }
   return target.toString();

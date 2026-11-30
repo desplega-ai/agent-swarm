@@ -36,13 +36,16 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
 import { ensureUserAgentFsAccount } from "../be/agent-fs-user-keys";
 import {
+  APP_CLIENT_IDS,
+  APP_CLIENTS,
+  type AppClient,
+  appClientOfCode,
   createConnectorCode,
   DEFAULT_CONNECTOR_CODE_LABEL,
   DEFAULT_INVITE_CODE_LABEL,
   deleteUnusedInviteCodes,
   exchangeConnectorCode,
   INVITE_CODE_TTL_MS,
-  STUDIO_CODE_PREFIX,
 } from "../be/connector-codes";
 import {
   createUser,
@@ -592,7 +595,7 @@ const createConnectorCodeRoute = route({
   params: z.object({ id: z.string() }),
   body: z.object({
     label: z.string().min(1).optional(),
-    client: z.literal("hexy").optional(),
+    client: z.enum(APP_CLIENT_IDS).optional(),
   }),
   responses: connectorCodeResponses,
   auth: { apiKey: true },
@@ -603,13 +606,18 @@ const selfConnectorCodeRoute = route({
   method: "post",
   path: "/api/me/connector-codes",
   pattern: ["api", "me", "connector-codes"],
-  summary: "Authorize Hexy Studio as the authenticated user",
+  summary: "Authorize a first-party app as the authenticated user",
+  description:
+    "Returns a 10-minute single-use code and the callback URL of the app. The app trades the code at POST /api/connector/exchange for a user token that expires. Apps: hexy (Hexy Studio).",
   tags: ["Users"],
-  body: z.strictObject({ client: z.literal("hexy"), label: z.string().min(1).max(150).optional() }),
+  body: z.strictObject({
+    client: z.enum(APP_CLIENT_IDS),
+    label: z.string().min(1).max(150).optional(),
+  }),
   responses: connectorCodeResponses,
   auth: { apiKey: true },
   rbac: {
-    ungated: "Only a user token can authorize its own account for the configured studio",
+    ungated: "Only a user token can authorize its own account for a configured first-party app",
     userTokenSelf: true,
   },
 });
@@ -734,7 +742,7 @@ const connectorDiscoveryRoute = route({
         apiUrl: z.string(),
         appUrl: z.string().optional(),
         connectUrl: z.string().nullable(),
-        hexyConnectUrl: z.string().optional(),
+        appConnectUrls: z.record(z.string(), z.string()),
       }),
     },
   },
@@ -1043,9 +1051,13 @@ function getConnectorConnectUrl(): URL | null {
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
+// The hosted studio. A swarm that sets `HEXY_STUDIO_URL=off`, or any value that is not an
+// allowed origin, has no Hexy sign-in.
+const DEFAULT_HEXY_STUDIO_URL = "https://hexy.agent-swarm.dev";
+
 function hexyConnectUrl(): URL | null {
   try {
-    const origin = new URL(process.env.HEXY_STUDIO_URL ?? "");
+    const origin = new URL(process.env.HEXY_STUDIO_URL?.trim() || DEFAULT_HEXY_STUDIO_URL);
     if (
       !isConnectableSwarmOrigin(origin.origin) ||
       origin.username ||
@@ -1060,6 +1072,9 @@ function hexyConnectUrl(): URL | null {
     return null;
   }
 }
+
+/** The callback URL of each first-party app, or null when this swarm has not enabled the app. */
+const APP_CONNECT_URLS: Record<AppClient, () => URL | null> = { hexy: hexyConnectUrl };
 
 /**
  * The connector only links https swarms in production. A loopback http
@@ -1423,21 +1438,23 @@ export async function handleUsers(
       );
       return true;
     }
-    const hexy = parsed.body.client === "hexy";
+    const client = parsed.body.client;
+    const app = client ? APP_CLIENTS[client] : null;
+    // An app token expires and cannot authorize another app session.
     if (
-      hexy &&
+      app &&
       auth?.kind === "user" &&
       (!auth.tokenId || auth.tokenExpiresAt !== null || auth.page)
     ) {
-      jsonError(res, "Use your dashboard user token to authorize Hexy Studio", 403);
+      jsonError(res, `Use your dashboard user token to authorize ${app.label}`, 403);
       return true;
     }
-    const connect = hexy ? hexyConnectUrl() : getConnectorConnectUrl();
+    const connect = client ? APP_CONNECT_URLS[client]() : getConnectorConnectUrl();
     if (!connect) {
       jsonError(
         res,
-        hexy
-          ? "Configure HEXY_STUDIO_URL for this swarm"
+        app
+          ? `${app.label} is not enabled for this swarm`
           : "CONNECTOR_CONNECT_URL must be an https:// URL.",
         400,
       );
@@ -1447,10 +1464,10 @@ export async function handleUsers(
     try {
       const { code, expiresAt } = await createConnectorCode(
         userId,
-        parsed.body.label ?? (hexy ? "Hexy Studio" : DEFAULT_CONNECTOR_CODE_LABEL),
+        parsed.body.label ?? app?.label ?? DEFAULT_CONNECTOR_CODE_LABEL,
         actor,
         new Date(),
-        { studio: hexy },
+        { client },
       );
       connect.searchParams.set("swarm", swarmOrigin);
       connect.searchParams.set("code", code);
@@ -1479,7 +1496,12 @@ export async function handleUsers(
       apiUrl: await resolveMcpBaseUrl(),
       ...(appUrl ? { appUrl } : {}),
       connectUrl: getConnectorConnectUrl()?.toString() ?? null,
-      hexyConnectUrl: hexyConnectUrl()?.href,
+      appConnectUrls: Object.fromEntries(
+        APP_CLIENT_IDS.flatMap((id) => {
+          const url = APP_CONNECT_URLS[id]();
+          return url ? [[id, url.href]] : [];
+        }),
+      ),
     });
     return true;
   }
@@ -1496,11 +1518,8 @@ export async function handleUsers(
 
     // Reject anything that is not a generated code shape before hashing it.
     const code = parsed.body.code;
-    if (
-      !CONNECTOR_CODE_PATTERN.test(
-        code.startsWith(STUDIO_CODE_PREFIX) ? code.slice(STUDIO_CODE_PREFIX.length) : code,
-      )
-    ) {
+    const codeApp = appClientOfCode(code);
+    if (!CONNECTOR_CODE_PATTERN.test(codeApp ? code.slice(codeApp.length + 1) : code)) {
       jsonError(res, "code_invalid", 404);
       return true;
     }

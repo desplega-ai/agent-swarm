@@ -344,9 +344,12 @@ describe("ChatGPT connector codes", () => {
       delete process.env.DASHBOARD_URL;
       const bare = await fetch(url("/api/connector/discovery"));
       expect(bare.status).toBe(200);
+      // The hosted Hexy Studio is enabled by default.
+      const appConnectUrls = { hexy: "https://hexy.agent-swarm.dev/studio/callback" };
       expect(await bare.json()).toEqual({
         apiUrl: "https://swarm.example.com",
         connectUrl: "https://mcp.agent-swarm.dev/connections",
+        appConnectUrls,
       });
 
       process.env.APP_URL = "https://env-app.example.com";
@@ -361,16 +364,23 @@ describe("ChatGPT connector codes", () => {
         apiUrl: "https://swarm.example.com",
         appUrl: "https://app.example.com",
         connectUrl: null,
+        appConnectUrls,
       });
 
       // The connector ignores an http dashboard, so discovery does not report it.
       await upsertSwarmConfig({ scope: "global", key: "APP_URL", value: "http://app.example.com" });
       const insecureApp = await fetch(url("/api/connector/discovery"));
+      // "off" is not an origin, so it disables the app.
+      process.env.HEXY_STUDIO_URL = "off";
       expect(await insecureApp.json()).toEqual({
         apiUrl: "https://swarm.example.com",
         connectUrl: null,
+        appConnectUrls,
       });
+      const disabled = await fetch(url("/api/connector/discovery"));
+      expect((await disabled.json()).appConnectUrls).toEqual({});
     } finally {
+      delete process.env.HEXY_STUDIO_URL;
       if (originalAppUrl === undefined) delete process.env.APP_URL;
       else process.env.APP_URL = originalAppUrl;
       if (originalDashboardUrl === undefined) delete process.env.DASHBOARD_URL;
