@@ -162,6 +162,7 @@ async function handoff(ctx: ScenarioContext, userId: string, publicOrigin: strin
     body: { label: "Dashboard sign-in" },
   });
   await checkStudio(ctx, viewerId, (personal.json as { plaintext: string }).plaintext);
+  await checkIssuanceBlocked(ctx);
 
   const client = new Client({ name: "agent-swarm-e2e-connector", version: "1.0.0" });
   await client.connect(
@@ -188,6 +189,73 @@ async function handoff(ctx: ScenarioContext, userId: string, publicOrigin: strin
     limited = response.status === 429;
   }
   expect(limited, "exchange is rate limited per IP");
+}
+
+// A Studio session lasts 8 hours. It cannot give itself a longer credential, with full
+// grants and with RBAC off.
+async function checkIssuanceBlocked(ctx: ScenarioContext) {
+  const created = await ctx.api("POST", "/api/users", { body: { name: "Studio admin" } });
+  const adminId = (created.json as { user: { id: string } }).user.id;
+  expectStatus(
+    await ctx.api("PUT", `/api/users/${adminId}/roles`, { body: { roles: ["admin"] } }),
+    [200],
+    "full-grant pilot user",
+  );
+  const personal = await ctx.api("POST", `/api/users/${adminId}/mcp-tokens`, {
+    body: { label: "Dashboard sign-in" },
+  });
+  const personalToken = (personal.json as { plaintext: string }).plaintext;
+  const code = await ctx.api("POST", "/api/me/connector-codes", {
+    apiKey: personalToken,
+    body: { client: "hexy" },
+  });
+  expectStatus(code, [201], "admin authorizes the studio");
+  const exchange = await ctx.api("POST", "/api/connector/exchange", {
+    apiKey: null,
+    body: {
+      code: new URL((code.json as { connectUrl: string }).connectUrl).searchParams.get("code"),
+    },
+  });
+  expectStatus(exchange, [200], "exchange the admin studio code");
+  const studioToken = (exchange.json as { token: string }).token;
+
+  const issuing: [string, object][] = [
+    [`/api/users/${adminId}/mcp-tokens`, { label: "Longer than the session" }],
+    [`/api/users/${adminId}/connector-codes`, {}],
+    ["/api/invites", { email: `studio-${ctx.nonce}@example.com` }],
+    [`/api/agents/${crypto.randomUUID()}/token`, {}],
+    ["/api/sessions/tokens", {}],
+  ];
+  const expectBlocked = async (when: string) => {
+    for (const [path, body] of issuing) {
+      expectStatus(
+        await ctx.api("POST", path, { apiKey: studioToken, body }),
+        [403],
+        `${when}: a studio session cannot call ${path}`,
+      );
+    }
+  };
+  await expectBlocked("full grants");
+  expectStatus(
+    await ctx.api("POST", `/api/users/${adminId}/mcp-tokens`, {
+      apiKey: personalToken,
+      body: { label: "Control" },
+    }),
+    [200],
+    "the admin's own token can still mint",
+  );
+
+  const rbacOff = await ctx.api("PUT", "/api/config", {
+    body: { scope: "global", key: "RBAC_ENABLED", value: "false", isSecret: false },
+  });
+  expectStatus(rbacOff, [200, 201], "turn RBAC off");
+  try {
+    await reloadConfig(ctx);
+    await expectBlocked("RBAC off");
+  } finally {
+    await ctx.api("DELETE", "/api/config/" + (rbacOff.json as { id: string }).id);
+    await reloadConfig(ctx);
+  }
 }
 
 async function checkStudio(ctx: ScenarioContext, userId: string, token: string) {

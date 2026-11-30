@@ -517,6 +517,7 @@ const mintUserMcpTokenRoute = route({
   method: "post",
   path: "/api/users/{id}/mcp-tokens",
   pattern: ["api", "users", null, "mcp-tokens"],
+  issuesCredential: true,
   summary: "Mint a one-time plaintext MCP token for a user",
   description:
     "Returns the plaintext token exactly once. Subsequent reads only expose token summaries.",
@@ -589,6 +590,7 @@ const createConnectorCodeRoute = route({
   method: "post",
   path: "/api/users/{id}/connector-codes",
   pattern: ["api", "users", null, "connector-codes"],
+  issuesCredential: true,
   summary: "Create a single-use connect code for the agent-swarm.dev ChatGPT connector",
   description:
     "Returns a 10-minute single-use code and the connector URL that carries it. The connector trades the code for an MCP token at POST /api/connector/exchange.",
@@ -607,6 +609,7 @@ const selfConnectorCodeRoute = route({
   method: "post",
   path: "/api/me/connector-codes",
   pattern: ["api", "me", "connector-codes"],
+  issuesCredential: true,
   summary: "Authorize a first-party app as the authenticated user",
   description:
     "Returns a 10-minute single-use code and the callback URL of the app. The app trades the code at POST /api/connector/exchange for a user token that expires. Apps: hexy (Hexy Studio).",
@@ -660,6 +663,7 @@ const createInviteRoute = route({
   method: "post",
   path: "/api/invites",
   pattern: ["api", "invites"],
+  issuesCredential: true,
   summary: "Invite a teammate with a one-time API link",
   description:
     "Creates an invited user with the given role (requester by default) and returns a 7-day single-use API link. The API redirects to the current APP_URL dashboard with the code in the URL fragment. The browser exchanges the code at POST /api/invites/exchange for a personal MCP token. Re-inviting an invited user replaces the role and link. Active or suspended users return 409 user_exists. No email is sent.",
