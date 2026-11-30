@@ -27,6 +27,8 @@ async function assertStoredRoles(ctx: ScenarioContext, name: string) {
   const base = await loadDbFixture("base-db");
   const protectedRole = "fixture-protected";
   const protectedVerb = "session.read.all";
+  // Scripts Manage, stored by a release that had fewer Manage verbs.
+  const olderRole = "fixture-older";
   const { fixture } = editDbFixture(
     base,
     "rbac-role-section-overlap",
@@ -35,6 +37,15 @@ async function assertStoredRoles(ctx: ScenarioContext, name: string) {
         "fixture-extra",
         "fixture-extra",
         '["sessions","files"]',
+      ]);
+      db.run("INSERT INTO roles (id, name, sections) VALUES (?, ?, ?)", [
+        olderRole,
+        olderRole,
+        '["scripts"]',
+      ]);
+      db.run('INSERT INTO role_permissions ("roleId", verb) VALUES (?, ?)', [
+        olderRole,
+        "script.run",
       ]);
       db.run("INSERT INTO roles (id, name) VALUES (?, ?)", [protectedRole, protectedRole]);
       db.run('INSERT INTO role_permissions ("roleId", verb) VALUES (?, ?)', [
@@ -68,6 +79,18 @@ async function assertStoredRoles(ctx: ScenarioContext, name: string) {
         { sections: null, updated_by: adminId },
       ),
       "description-only PATCH keeps the stored sections and records the editor",
+    );
+    const older = await api("PATCH", `${rolesPath}/${olderRole}`, {
+      body: { sections: ["scripts"] },
+    });
+    expectStatus(older, [200], "edit the pages of a role that misses a newer Manage verb");
+    const { areas, verbs } = asRecord(older.json);
+    expect(
+      asRecord(areas).scripts === "manage" &&
+        Array.isArray(verbs) &&
+        verbs.includes("script.run") &&
+        verbs.includes("script.api.create"),
+      "a page edit keeps Manage and adds its newer verbs",
     );
     const email = `${protectedRole}@example.com`;
     const denied = await api("POST", "/api/invites", {

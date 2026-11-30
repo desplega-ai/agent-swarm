@@ -12,7 +12,8 @@ import {
 import { type FormEvent, useState } from "react";
 import { InviteApiError } from "@/api/client";
 import { useUpsertConfig } from "@/api/hooks/use-config-api";
-import { useCreateInvite, useRbacRoles } from "@/api/hooks/use-users";
+import { useRbacRoles } from "@/api/hooks/use-rbac-roles";
+import { useCreateInvite } from "@/api/hooks/use-users";
 import type { CreateInviteResponse, InviteRole } from "@/api/types";
 import { AlertCallout } from "@/components/ui/alert-callout";
 import { Button } from "@/components/ui/button";

@@ -448,18 +448,26 @@ The gate constant for the Roles page, its mutations and the Phase 6 controls is 
 **File**: `packages/ui-e2e/specs/roles.spec.ts` (new), `packages/ui-e2e/specs/routes.ts`, `apps/ui/src/pages/settings/settings-layout.test.tsx`
 **Changes**: Spec 1 creates a role from the "Sessions only" preset, checks the POST body, reloads and checks persistence, and checks that a built-in role is read-only. Spec 2 edits an area, deletes the role, and checks the 409 message while a user holds it. Add `/settings/roles` to the route smoke.
 
+### Phase 5 results (2026-11-30)
+
+- Presets: the API refuses a page whose area is None. Requester, Viewer and Builder set Apps (Use), Approvals (View) and Agents & runtime (View, Agents page only). Taras: a viewer and a requester must see apps, so both presets keep Apps at Use (`app.use`).
+- Layout: no stats rail (Taras). People, pages and permissions sit in the header.
+- Server change: `deriveLevels` reads an area as Manage when the role holds any of its Manage verbs (Taras). With "every", a release that adds a verb showed View for every stored Manage, and the next access save dropped the verbs. Moving a verb from View to Manage needs a migration. Proof: `rbac-role-management`, control run.
+- A save sends only what changed. An edit on a role that another admin changed in the same field is blocked ("Discard my changes"). Not covered: a write between the last 5 s poll and the PATCH.
+- Review: two `gpt-6.2-astra` passes. Fixed: both access-restore bugs, the catalog-shape crash, the draft lost on a failed poll, keyboard access to the list, edits during a running write, the delete dialog (pending and focus), breadcrumb polling, weak spec waits. Not changed: writes stay enabled while a health poll fails (the server still decides), the invite dialog polls at the repo default of 5 s.
+
 ### Success Criteria:
 
 #### Automated Verification:
-- [ ] Dashboard checks pass: `cd apps/ui && bun install --frozen-lockfile && bun run lint && bunx tsc -b`
-- [ ] Token check passes: `cd apps/ui && bun run check:tokens`
-- [ ] Dashboard unit tests pass: `bun run test:root -- apps/ui/src/pages/settings apps/ui/src/app`
-- [ ] The new spec passes: `bun run e2e:ui -- specs/roles.spec.ts`
-- [ ] The route smoke passes: `bun run e2e:ui -- --no-build --grep @smoke`
+- [x] Dashboard checks pass: `cd apps/ui && bun install --frozen-lockfile && bun run lint && bunx tsc -b`
+- [x] Token check passes: `cd apps/ui && bun run check:tokens`
+- [x] Dashboard unit tests pass: `bun run test:root -- apps/ui/src/pages/settings apps/ui/src/app`
+- [x] The new spec passes: `bun run e2e:ui -- specs/roles.spec.ts`
+- [x] The route smoke passes: `bun run e2e:ui -- --no-build --grep @smoke`
 
 #### Automated QA:
-- [ ] The agent drives the page with `agent-browser` against `DESPLEGA_TELEMETRY_ENV=test bun run start:http` and `cd apps/ui && bun run dev`: creates a role from each preset, edits one, deletes one. It saves screenshots of the list and the editor at 1280x800 and 390x844, in light and dark.
-- [ ] The agent records the create flow with `agent-browser record start /tmp/rbac-roles-create.mp4 --cursor`.
+- [x] The agent drives the page with `agent-browser` against `DESPLEGA_TELEMETRY_ENV=test bun run start:http` and `cd apps/ui && bun run dev`: creates a role from each preset, edits one, deletes one. It saves screenshots of the list and the editor at 1280x800 and 390x844, in light and dark.
+- [x] The agent records the create flow with `agent-browser record start /tmp/rbac-roles-create.mp4 --cursor`.
 
 #### Manual Verification:
 - [ ] Taras checks the editor layout and the preset list in his browser.

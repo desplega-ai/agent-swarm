@@ -778,7 +778,12 @@ export interface InviteExchangeResponse {
   userId: string;
 }
 
-/** One role of `GET /api/rbac/roles`. */
+export type RbacLevel = "none" | "view" | "manage";
+
+/**
+ * One role of `GET /api/rbac/roles`. An API older than `RBAC_ROLES_MIN_VERSION`
+ * omits `sections`, `areas` and `holders`.
+ */
 export interface RbacRole {
   id: string;
   name: string;
@@ -786,10 +791,49 @@ export interface RbacRole {
   isBuiltin: boolean;
   grantsAll: boolean;
   primary: boolean;
+  createdAt: string;
   verbs: string[];
+  /** Dashboard page ids the role shows. */
+  sections: string[];
+  /** Level per area id. Custom roles only. */
+  areas?: Record<string, RbacLevel>;
+  /** How many people hold the role. */
+  holders: number;
+}
+
+/** One product area a custom role can grant a level on. */
+export interface RbacArea {
+  id: string;
+  label: string;
+  /** Dashboard page ids. */
+  pages: string[];
+  levels: RbacLevel[];
+  /** The label of the view level, when it is not "View". */
+  viewLabel?: string;
 }
 
 export interface RbacRolesResponse {
+  roles: RbacRole[];
+  areas: RbacArea[];
+}
+
+/** Body of `POST /api/rbac/roles`. The name cannot change later. */
+export interface RbacRoleCreateInput {
+  name: string;
+  description: string | null;
+  areas: Record<string, RbacLevel>;
+  sections: string[];
+}
+
+/**
+ * Body of `PATCH /api/rbac/roles/{id}`. `areas` replaces every level. Without
+ * `areas` and `sections` the stored access stays as it is.
+ */
+export type RbacRoleInput = Partial<Omit<RbacRoleCreateInput, "name">>;
+
+/** `GET` and `PUT /api/users/{id}/roles`. */
+export interface UserRbacRoles {
+  userId: string;
   roles: RbacRole[];
 }
 

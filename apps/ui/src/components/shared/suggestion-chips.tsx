@@ -19,7 +19,9 @@ export function ChipButton({
       aria-pressed={pressed}
       className={cn(
         "h-auto rounded-full px-3 py-1 font-normal shadow-none hover:border-primary/40 hover:bg-muted/60 hover:text-foreground",
-        pressed && "border-primary/50 bg-primary/10 text-foreground hover:bg-primary/15",
+        // The dark variants beat the outline button's own dark fill and border.
+        pressed &&
+          "border-primary/50 bg-primary/10 text-foreground hover:bg-primary/15 dark:border-primary/50 dark:bg-primary/10 dark:hover:bg-primary/15",
         className,
       )}
       {...props}

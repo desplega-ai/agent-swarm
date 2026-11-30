@@ -7,6 +7,7 @@ import { useApp } from "@/api/hooks/use-apps";
 import { useMcpServer } from "@/api/hooks/use-mcp-servers";
 import { useMetricDefinition } from "@/api/hooks/use-metric-definitions";
 import { usePage } from "@/api/hooks/use-pages";
+import { useRbacRoles } from "@/api/hooks/use-rbac-roles";
 import { useRepo } from "@/api/hooks/use-repos";
 import { useScheduledTask } from "@/api/hooks/use-schedules";
 import { useOAuthApps, useScriptConnection } from "@/api/hooks/use-script-connections";
@@ -230,6 +231,11 @@ export function Breadcrumbs() {
     parent === "usage" && segments[1] === "metrics" && segments[2] ? segments[2] : undefined;
   const { data: metricMeta } = useMetricDefinition(metricId);
 
+  // `/settings/roles/:id`: reads the list that the page itself fetched.
+  const roleId = parent === "settings" && segments[1] === "roles" ? segments[2] : undefined;
+  const { data: rbacRoles } = useRbacRoles({ enabled: false });
+  const roleName = rbacRoles?.roles.find((role) => role.id === roleId)?.name;
+
   // A task's ancestors go between "Tasks" and its id (`useTaskPath`, the
   // fetch the task page shares for its Session link). The desktop trail
   // folds the middle into "…" past a few crumbs or when it overflows; the
@@ -319,6 +325,7 @@ export function Breadcrumbs() {
       if (index === 2 && metricId && segment === metricId && metricMeta?.title) {
         label = metricMeta.title.trim();
       }
+      if (index === 2 && roleName) label = roleName;
       const isLast = index === segments.length - 1;
       // The task crumb's lineage row: its hover card, and where its
       // ancestors go.
