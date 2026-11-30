@@ -5,6 +5,7 @@ import {
   getAvailableKeyIndices,
   getKeyCostSummary,
   getKeyStatuses,
+  getSwarmConfigs,
   markKeyRateLimited,
   recordKeyAuthFailure,
   recordKeyRateLimitWindows,
@@ -20,6 +21,7 @@ import {
   KeyWindowUsageLimitError,
   keyWindowUsageSchema,
 } from "../be/key-window-usage";
+import { keySuffix as credentialSuffix, splitCredentialPool } from "../utils/credentials";
 import {
   MAX_RATE_LIMIT_RESET_MS,
   MAX_SPEND_CAP_HOLD_MS,
@@ -39,11 +41,13 @@ import {
   rateLimitReplacementSchema,
   windowFieldObservedAtSchema,
 } from "../utils/provider-account-telemetry";
+import { getRequestAuth } from "../utils/request-auth-context";
 import {
   isSubscriptionPlanId,
   SUBSCRIPTION_PLANS,
   SUBSCRIPTION_PLANS_CHECKED_AT,
 } from "../utils/subscription-plans";
+import { requestSecretReadScope } from "./config";
 import { createIpRateLimiter } from "./ip-rate-limit";
 import { bodyTask, route } from "./route-def";
 import { cachedUsageReport, clearUsageCache } from "./usage-cache";
@@ -118,6 +122,7 @@ const reportRateLimit = route({
     200: { description: "Key marked as rate-limited", schema: successMessageSchema },
     400: { description: "Validation error" },
     401: { description: "Unauthorized" },
+    403: { description: "An agent token reported a key of a pool it does not hold" },
   },
   auth: { apiKey: true },
   rbac: { ungated: "worker credential-pool bookkeeping; no user flow calls it" },
@@ -752,6 +757,32 @@ const setKeyPlan = route({
   rbac: { ungated: "credential display metadata, same posture as PATCH /api/keys/name" },
 });
 
+/**
+ * Whether an agent-bound token reports a key that sits only in stored pools its own
+ * `/api/config/resolved` never hands it (another agent's scope, a repo's secret rows).
+ * Key status is matched by suffix in every scope, so such a report would bench a
+ * pool the caller does not use. The shared key and secret-reading principals pass.
+ */
+async function isUnheldPoolKey(
+  req: IncomingMessage,
+  keyType: string,
+  suffix: string,
+): Promise<boolean> {
+  const auth = getRequestAuth(req);
+  if (auth?.kind !== "agent") return false;
+  const readScope = await requestSecretReadScope(req, { agentId: auth.agentId });
+  if (readScope === "all") return false;
+  const rows = (await getSwarmConfigs({ key: keyType })).filter((row) =>
+    splitCredentialPool(row.value).some((member) => credentialSuffix(member) === suffix),
+  );
+  const held = (row: (typeof rows)[number]) =>
+    !row.isSecret ||
+    (readScope === "self" &&
+      (row.scope === "global" || (row.scope === "agent" && row.scopeId === auth.agentId)));
+  // A key in no stored pool comes from the worker's own env, which the API cannot see.
+  return rows.length > 0 && !rows.some(held);
+}
+
 // ─── Handler ─────────────────────────────────────────────────────────────────
 
 export async function handleApiKeys(
@@ -791,6 +822,10 @@ export async function handleApiKeys(
     if (!parsed) return true;
 
     const { keyType, keySuffix, keyIndex, scope, scopeId, spendCap } = parsed.body;
+    if (await isUnheldPoolKey(req, keyType, keySuffix)) {
+      jsonError(res, `Key ...${keySuffix} is not in a credential pool this agent holds`, 403);
+      return true;
+    }
     // A spend cap fails admission for the whole pool, so the reporter never sets an unbounded hold.
     const holdUntilMs = Date.now() + (spendCap ? MAX_SPEND_CAP_HOLD_MS : MAX_RATE_LIMIT_RESET_MS);
     const rateLimitedUntil = new Date(

@@ -1,5 +1,5 @@
 import { sql } from "../db";
-import { asRecord, asRecords, expect, expectStatus } from "../http";
+import { asRecord, asRecords, asString, expect, expectStatus } from "../http";
 import type { Scenario, ScenarioContext } from "../run";
 import {
   cancelQuietly,
@@ -217,6 +217,80 @@ export const platformKeys: Scenario = {
     );
     await cancelQuietly(ctx, running);
     await retireAgent(ctx, worker);
+
+    // ── an agent token reports only keys of pools it holds ───────────────────
+    {
+      const poolType = `${keyType}_SCOPED`;
+      const reporter = await registerWorker(ctx, "key-reporter");
+      const owner = await registerWorker(ctx, "key-owner");
+      const minted = await ctx.api("POST", `/api/agents/${reporter}/token`, { body: {} });
+      expectStatus(minted, [200], "mint the reporter token");
+      const asReporter = { apiKey: asString(asRecord(minted.json).plaintext, "reporter token") };
+      const own = await putConfig(ctx, {
+        scope: "agent",
+        scopeId: reporter,
+        key: poolType,
+        value: `e2e-${ctx.nonce}-aaaaa`,
+        isSecret: true,
+      });
+      const foreign = await putConfig(ctx, {
+        scope: "agent",
+        scopeId: owner,
+        key: poolType,
+        value: `e2e-${ctx.nonce}-bbbbb`,
+        isSecret: true,
+      });
+      try {
+        const rateLimit = (suffix: string) => ({
+          keyType: poolType,
+          keySuffix: suffix,
+          keyIndex: 0,
+          rateLimitedUntil: future,
+          spendCap: { limitUsd: 1, spendUsd: 1, resetsAt: null },
+        });
+        expectStatus(
+          await ctx.api("POST", "/api/keys/report-rate-limit", {
+            ...asReporter,
+            body: rateLimit("aaaaa"),
+          }),
+          [200],
+          "an agent token reports a key of its own pool",
+        );
+        expectStatus(
+          await ctx.api("POST", "/api/keys/report-rate-limit", {
+            ...asReporter,
+            body: { ...rateLimit("bbbbb"), scope: "agent", scopeId: owner },
+          }),
+          [403],
+          "an agent token cannot report a key of another agent's pool",
+        );
+        expect(
+          (
+            await available(ctx, `keyType=${poolType}&totalKeys=1&keySuffixes=bbbbb`)
+          ).spendCappedIndices.join() === "",
+          "the other agent's key stays usable",
+        );
+        expectStatus(
+          await ctx.api("POST", "/api/keys/report-rate-limit", {
+            agentId: reporter,
+            body: rateLimit("bbbbb"),
+          }),
+          [200],
+          "the shared key still reports any key",
+        );
+      } finally {
+        for (const suffix of ["aaaaa", "bbbbb"]) {
+          await ctx.api("POST", "/api/keys/clear-rate-limit", {
+            body: { keyType: poolType, keySuffix: suffix },
+          });
+        }
+        await deleteConfig(ctx, asString(own.id, "own pool id"));
+        await deleteConfig(ctx, asString(foreign.id, "foreign pool id"));
+        await ctx.api("DELETE", `/api/agents/${reporter}/token`);
+        await retireAgent(ctx, reporter);
+        await retireAgent(ctx, owner);
+      }
+    }
 
     // ── rate limit, clear, expiry ────────────────────────────────────────────
     await report(ctx, "report-rate-limit", {

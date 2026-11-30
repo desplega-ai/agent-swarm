@@ -21814,6 +21814,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "An agent token reported a key of a pool it does not hold",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
