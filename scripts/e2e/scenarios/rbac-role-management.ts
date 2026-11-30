@@ -273,6 +273,30 @@ export const rbacRoleManagement: Scenario = {
       Bun.deepEquals(asRecord(tuned.json).sections, initialSections),
       "patch retains requested tuning",
     );
+    const stored = { areas: asRecord(role.areas), sections: initialSections };
+    const staleEdit = await api("PATCH", path, {
+      body: { areas: { pages: "view" }, expected: { ...stored, sections: ["sessions"] } },
+    });
+    expectStatus(staleEdit, [409], "refuse an edit on access that changed since the read");
+    expect(asRecord(staleEdit.json).error === "role_changed", "stale edit names the conflict");
+    expectStatus(
+      await api("PATCH", path, {
+        body: {
+          areas: { pages: "view" },
+          expected: { ...stored, areas: { ...stored.areas, pages: "manage" } },
+        },
+      }),
+      [409],
+      "refuse an edit on another level",
+    );
+    const current = await api("PATCH", path, {
+      body: { sections: initialSections, expected: stored },
+    });
+    expectStatus(current, [200], "accept an edit on the access that the caller read");
+    expect(
+      Bun.deepEquals(asRecord(current.json).areas, role.areas),
+      "refused edits left the role as it was",
+    );
     const described = await api("PATCH", path, { body: { description: "Tuned again" } });
     expectStatus(described, [200], "patch only the description");
     expect(

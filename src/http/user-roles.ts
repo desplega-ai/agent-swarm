@@ -21,6 +21,7 @@ import {
   LastAdminError,
   listRbacRoles,
   OperatorGrantedRoleError,
+  type RbacRoleCatalogEntry,
   RolesChangedError,
   setUserRoles,
 } from "../be/rbac-roles";
@@ -130,13 +131,22 @@ const updateRoleRoute = route({
     "An areas object replaces every level. When only sections is set, the server derives the current levels and expands their verbs again. When both are omitted, the stored verbs and sections stay unchanged. When only areas is set, the role uses all pages from the enabled areas. The role name is immutable.",
   tags: ["Users"],
   params: roleIdParams,
-  body: roleFields,
+  body: roleFields.extend({
+    expected: z
+      .strictObject({
+        areas: z.record(z.string(), roleLevelSchema),
+        sections: z.array(z.string()),
+      })
+      .optional()
+      .describe("The access the caller read. Other stored access fails with 409."),
+  }),
   responses: {
     200: { description: "The updated role", schema: RbacRoleSchema },
     400: { description: "Invalid area level or dashboard sections" },
     401: { description: "Unauthorized" },
     403: { description: "Built-in role or insufficient permissions" },
     404: { description: "Role not found" },
+    409: { description: "`role_changed`: the stored access is not `expected`" },
   },
   rbac: { permission: "user.role.manage" },
 });
@@ -227,6 +237,18 @@ function resolveRoleGrants(
     }
   }
   return { verbs: grants.verbs, sections: [...selected] };
+}
+
+function sameAccess(
+  expected: { areas: Record<string, Level>; sections: string[] },
+  stored: RbacRoleCatalogEntry,
+): boolean {
+  const pages = new Set<string>(expected.sections);
+  return (
+    AREAS.every(({ id }) => (expected.areas[id] ?? "none") === (stored.areas?.[id] ?? "none")) &&
+    pages.size === stored.sections.length &&
+    stored.sections.every((page) => pages.has(page))
+  );
 }
 
 /** Operator or user only; agents never change human roles, even with the shared key. */
@@ -328,7 +350,7 @@ export async function handleUserRoles(
     const parsed = await updateRoleRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
     const { id } = parsed.params;
-    const { description, areas, sections } = parsed.body;
+    const { description, areas, sections, expected } = parsed.body;
     const actorUserId = authUserId(getRequestAuth(req)) ?? null;
     const storage = getStorage();
     const repo = storage.repos.rbac;
@@ -338,10 +360,12 @@ export async function handleUserRoles(
       if (row.isBuiltin) return { status: 403, error: "Built-in roles are read-only" };
       const holders = await repo.countRoleHolders(id);
       const existingVerbs = await repo.listRoleVerbs(id);
+      const stored = describeRbacRole(row, existingVerbs, holders);
+      if (expected && !sameAccess(expected, stored)) return { status: 409, error: "role_changed" };
       let verbs = existingVerbs;
       let storedSections = row.sections;
       if (areas !== undefined || sections !== undefined) {
-        const levels = areas ?? describeRbacRole(row, existingVerbs, holders).areas ?? {};
+        const levels = areas ?? stored.areas ?? {};
         const grants = resolveRoleGrants(levels, sections);
         if ("error" in grants) return { status: 400, error: grants.error };
         verbs = grants.verbs;

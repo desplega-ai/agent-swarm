@@ -200,6 +200,10 @@ test.describe("roles @local", () => {
       expect((await saveBody()) as Record<string, unknown>).toEqual({
         areas: expect.objectContaining({ "sessions-tasks": "manage", automations: "manage" }),
         sections: ["sessions", "workflows"],
+        expected: {
+          areas: expect.objectContaining({ "sessions-tasks": "manage", automations: "view" }),
+          sections: ["sessions", "schedules", "workflows"],
+        },
       });
       expect(enabled((await storedRole())?.areas)).toEqual({
         "sessions-tasks": "manage",
@@ -222,10 +226,28 @@ test.describe("roles @local", () => {
       await expect(level(page, "Files", "View")).toBeChecked();
       await expect(level(page, "Automations", "None")).toBeChecked();
 
+      // The same write right before Save, with no poll in between: the server refuses.
+      await level(page, "Files", "Manage").click();
+      await page.route(`**${rolePath}`, async (route) => {
+        await request.patch(`${swarm.apiUrl}${rolePath}`, {
+          headers: { Authorization: `Bearer ${swarm.apiKey}` },
+          data: { areas: { pages: "view" } },
+        });
+        await route.continue();
+      });
+      const refusedSave = page.waitForResponse((candidate) => candidate.url().endsWith(rolePath));
+      await save.click();
+      expect((await refusedSave).status()).toBe(409);
+      await page.unroute(`**${rolePath}`);
+      await expect(page.getByText("Someone else changed this role")).toBeVisible();
+      expect(enabled((await storedRole())?.areas)).toEqual({ pages: "view" });
+      await page.getByRole("button", { name: "Discard my changes" }).click();
+      await expect(level(page, "Pages", "View")).toBeChecked();
+
       // A description save sends no access.
       await page.getByRole("textbox", { name: "Description" }).fill("Support people");
       expect(await saveBody()).toEqual({ description: "Support people" });
-      expect(enabled((await storedRole())?.areas)).toEqual({ files: "view" });
+      expect(enabled((await storedRole())?.areas)).toEqual({ pages: "view" });
 
       await setRoles([name]);
       await page.getByRole("button", { name: "Delete role", exact: true }).click();

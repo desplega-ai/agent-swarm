@@ -23,6 +23,8 @@ export function useRolesGate() {
   return {
     supported: gate.supported || confirmed === apiUrl,
     pending,
+    /** The version check failed, so the API can be older or newer. */
+    isError: gate.isError,
     requiredVersion: gate.requiredVersion,
     currentVersion: gate.currentVersion,
   };

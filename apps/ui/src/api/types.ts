@@ -782,7 +782,8 @@ export type RbacLevel = "none" | "view" | "manage";
 
 /**
  * One role of `GET /api/rbac/roles`. An API older than `RBAC_ROLES_MIN_VERSION`
- * omits `sections`, `areas` and `holders`.
+ * omits `sections`, `areas` and `holders`: read them only behind `useRolesGate`,
+ * on a response that carries the area catalog.
  */
 export interface RbacRole {
   id: string;
@@ -831,7 +832,10 @@ export interface RbacRoleCreateInput {
  * Body of `PATCH /api/rbac/roles/{id}`. `areas` replaces every level. Without
  * `areas` and `sections` the stored access stays as it is.
  */
-export type RbacRoleInput = Partial<Omit<RbacRoleCreateInput, "name">>;
+export type RbacRoleInput = Partial<Omit<RbacRoleCreateInput, "name">> & {
+  /** The access the editor started from. Other stored access fails with `role_changed`. */
+  expected?: Pick<RbacRoleCreateInput, "areas" | "sections">;
+};
 
 /** `GET` and `PUT /api/users/{id}/roles`. */
 export interface UserRbacRoles {

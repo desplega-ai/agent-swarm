@@ -191,7 +191,21 @@ test.describe("people roles @local", () => {
   }) => {
     await api.put(`/api/users/${person.id}/roles`, { roles: ["admin"] });
     const tab = await (await asUser(person.id)).open();
+    // Until whoami answers, the tab does not know whose role this is.
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await tab.route("**/api/whoami", async (route) => {
+      await held;
+      await route.continue();
+    });
     await tab.goto(`/people/${person.id}`);
+    await expect(mainRole(tab)).toHaveText("admin");
+    await expect(mainRole(tab)).toBeDisabled();
+    await expect(tab.getByText("Checking your account…")).toBeVisible();
+    release();
+    await expect(mainRole(tab)).toBeEnabled();
     await expect(tab.getByText("Only the operator key can add this role.")).toBeVisible();
     await expect(extraRole(tab, "auditor")).toBeDisabled();
     await expect(extraRole(tab, EXTRA)).toBeEnabled();

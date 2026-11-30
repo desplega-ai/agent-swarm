@@ -93,8 +93,11 @@ export function AccessCard({ user }: { user: User }) {
   const stored = useUserRoles(user.id);
   const save = useSetUserRoles(user.id);
   const { operatorTab } = useGrantsState();
-  const isAdmin = useIsAdmin();
   const { userId: ownId } = useCurrentUser();
+  // On a user token, wait for whoami: a change to your own role asks first.
+  const identified = operatorTab || ownId !== null;
+  const isAdmin = useIsAdmin();
+  const canEdit = isAdmin && identified;
   // The role to confirm stays while the dialog closes, so its text does not blank.
   const [toConfirm, setToConfirm] = useState<{ role: RbacRole; change: RoleChange } | null>(null);
   const [confirming, setConfirming] = useState(false);
@@ -157,7 +160,11 @@ export function AccessCard({ user }: { user: User }) {
         <div className="space-y-1">
           <h2 className="text-sm font-semibold tracking-tight">Access</h2>
           <p className="text-xs text-muted-foreground">
-            {isAdmin ? "Changes save right away." : "Only an admin can change roles."}
+            {!identified
+              ? "Checking your account…"
+              : isAdmin
+                ? "Changes save right away."
+                : "Only an admin can change roles."}
           </p>
         </div>
         {!stored.isFetchedAfterMount || !catalog.isFetchedAfterMount ? (
@@ -180,7 +187,7 @@ export function AccessCard({ user }: { user: User }) {
                 value={main?.name}
                 roles={mainRoles(roles)}
                 placeholder="Pick a role"
-                disabled={!isAdmin}
+                disabled={!canEdit}
                 busy={save.isPending}
                 onValueChange={(name) => request(name, { main: name })}
                 className="sm:max-w-80"
@@ -202,7 +209,7 @@ export function AccessCard({ user }: { user: User }) {
                         key={role.id}
                         role={role}
                         checked={names.includes(role.name)}
-                        disabled={!isAdmin || operatorOnly || !main}
+                        disabled={!canEdit || operatorOnly || !main}
                         busy={save.isPending}
                         note={operatorOnly ? "Only the operator key can add this role." : undefined}
                         onCheckedChange={(on) => request(role.name, { extra: role.name, on })}

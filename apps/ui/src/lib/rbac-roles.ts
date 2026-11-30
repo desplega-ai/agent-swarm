@@ -1,6 +1,6 @@
 // Relative imports only: root-run tests load this file through `app/routes.tsx`
 // and cannot resolve the `@/` alias.
-import type { RbacArea, RbacLevel, RbacRole } from "../api/types";
+import type { RbacArea, RbacLevel, RbacRole, RbacRolesResponse } from "../api/types";
 
 /** First API release with role writes, the area catalog, and page lists on roles. */
 export const RBAC_ROLES_MIN_VERSION = "2.16.4";
@@ -189,4 +189,36 @@ export function applyRoleChange(held: RbacRole[], change: RoleChange): string[] 
   const names = held.filter((role) => !replaced(role)).map((role) => role.name);
   if ("main" in change) return [change.main, ...names];
   return change.on ? [...names, change.extra] : names;
+}
+
+interface InviteRoleSources {
+  /** The version check: `useRolesGate`. */
+  gate: { supported: boolean; pending: boolean; isError: boolean };
+  /** The role list query, read when the form opens. */
+  roles: { isFetchedAfterMount: boolean; isError: boolean; data: RbacRolesResponse | undefined };
+}
+
+/**
+ * The role the invite form opens with. `null` while that is unknown: the form
+ * waits, or with `pick` the admin chooses, because nothing confirms a default.
+ * `listed` is empty when only the built-in roles are certain.
+ */
+export function inviteRoleChoice({ gate, roles }: InviteRoleSources): {
+  preselected: string | null;
+  pick: boolean;
+  listed: RbacRole[];
+} {
+  const older = !gate.supported && !gate.isError && !gate.pending;
+  // An API before 2.16.4 takes the built-in roles, and its dialog opened with Admin.
+  if (older) return { preselected: "admin", pick: false, listed: [] };
+  const data = roles.isFetchedAfterMount && !roles.isError ? roles.data : undefined;
+  // While the version check fails, a role list that names the default tells the same.
+  const supported = gate.supported || (gate.isError && !!data?.defaultRole);
+  if (!supported || !data) {
+    return { preselected: null, pick: roles.isFetchedAfterMount && !gate.pending, listed: [] };
+  }
+  const listed = mainRoles(data.roles);
+  const name = data.defaultRole?.effective;
+  const usable = name !== "admin" && listed.some((role) => role.name === name);
+  return { preselected: usable && name ? name : "requester", pick: false, listed };
 }

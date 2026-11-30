@@ -61,9 +61,12 @@ export function useCreateRbacRole() {
 
 export function useUpdateRbacRole(id: string) {
   const store = useStoreRole();
+  const invalidate = useRoleInvalidator();
   return useMutation({
     mutationFn: (input: RbacRoleInput) => api.updateRbacRole(id, input),
     onSuccess: store,
+    // The refusal can mean that another admin changed the role: show it.
+    onError: () => invalidate(),
   });
 }
 

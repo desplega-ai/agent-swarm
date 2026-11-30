@@ -206,7 +206,11 @@ function RoleEditor({ role, areas }: { role: RbacRole | null; areas: RbacArea[] 
   // The draft holds unsaved edits, and the role as it was at the first edit.
   // Without one the form shows the polled role, so a background refetch never
   // overwrites an edit.
-  const [draft, setDraft] = useState<{ form: RoleForm; base: RoleForm } | null>(null);
+  const [draft, setDraft] = useState<{
+    form: RoleForm;
+    base: RoleForm;
+    baseRole: RbacRole | null;
+  } | null>(null);
   const [showErrors, setShowErrors] = useState(false);
 
   const stored: RoleForm = {
@@ -216,7 +220,9 @@ function RoleEditor({ role, areas }: { role: RbacRole | null; areas: RbacArea[] 
   };
   const form = draft?.form ?? stored;
   const base = draft?.base ?? stored;
-  const edit = (change: Partial<RoleForm>) => setDraft({ base, form: { ...form, ...change } });
+  const baseRole = draft ? draft.baseRole : role;
+  const edit = (change: Partial<RoleForm>) =>
+    setDraft({ base, baseRole, form: { ...form, ...change } });
   const descriptionChanged = form.description !== base.description;
   const accessChanged = !same(form.access, base.access);
   const dirty = descriptionChanged || accessChanged;
@@ -236,10 +242,14 @@ function RoleEditor({ role, areas }: { role: RbacRole | null; areas: RbacArea[] 
         : "Enter a name.";
   const shownNameError = showErrors ? nameError : undefined;
   const emptyAreas = areas.filter((area) => hasNoPage(form.access, area));
+  const refusal = (create.error ?? update.error)?.message;
   const saveError =
     showErrors && emptyAreas.length > 0
       ? `Pick at least one page, or set None: ${emptyAreas.map((area) => area.label).join(", ")}.`
-      : (create.error ?? update.error)?.message;
+      : refusal === "role_changed"
+        ? // The conflict notice says it once the fresh role is there.
+          undefined
+        : refusal;
 
   function save() {
     setShowErrors(true);
@@ -260,7 +270,13 @@ function RoleEditor({ role, areas }: { role: RbacRole | null; areas: RbacArea[] 
     }
     // Only what changed: an unsent field keeps its stored value.
     update.mutate(
-      { ...(descriptionChanged && { description }), ...(accessChanged && access) },
+      {
+        ...(descriptionChanged && { description }),
+        ...(accessChanged && {
+          ...access,
+          expected: { areas: baseRole?.areas ?? {}, sections: baseRole?.sections ?? [] },
+        }),
+      },
       {
         onSuccess: (saved) => {
           toast.success(`Saved ${saved.name}`);

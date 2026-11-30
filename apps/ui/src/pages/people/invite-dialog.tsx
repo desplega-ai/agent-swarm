@@ -33,7 +33,7 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard";
 import { useRolesGate } from "@/hooks/use-roles-gate";
-import { mainRoles } from "@/lib/rbac-roles";
+import { inviteRoleChoice } from "@/lib/rbac-roles";
 import { inviteDestination } from "./invite-destination";
 
 /** The built-in main roles, from the most access to the least. */
@@ -98,23 +98,13 @@ function InviteRoleField({
 }) {
   const gate = useRolesGate();
   const roles = useRbacRoles();
-  const failed = roles.isFetchedAfterMount && roles.isError;
-
-  const catalog = failed ? [] : (roles.data?.roles ?? []);
-  const listed = gate.supported ? mainRoles(catalog) : [];
-  // An API before 2.16.4 accepts the built-in roles only.
+  const { preselected, pick, listed } = inviteRoleChoice({ gate, roles });
+  const catalog = roles.data?.roles ?? [];
   const names = listed.length > 0 ? listed.map((role) => role.name) : Object.keys(BUILTIN_ROLES);
-  const ready = gate.supported ? roles.isFetchedAfterMount && !roles.isError : !gate.pending;
-  const defaultRole = roles.data?.defaultRole?.effective;
-  const preselected = !gate.supported
-    ? "admin"
-    : defaultRole && defaultRole !== "admin" && names.includes(defaultRole)
-      ? defaultRole
-      : "requester";
 
   useEffect(() => {
-    if (ready && value === null) onChange(preselected);
-  }, [ready, value, preselected, onChange]);
+    if (value === null && preselected !== null) onChange(preselected);
+  }, [value, preselected, onChange]);
   // Closing the form forgets the role, so the next one preselects again.
   useEffect(() => () => onChange(null), [onChange]);
 
@@ -127,7 +117,7 @@ function InviteRoleField({
       <Label id="invite-role-label" htmlFor={asSelect ? "invite-role" : undefined}>
         Role
       </Label>
-      {value === null && !failed ? (
+      {value === null && !pick ? (
         <Skeleton className="h-9" />
       ) : asSelect ? (
         <RoleSelect
@@ -164,7 +154,7 @@ function InviteRoleField({
       )}
       <p className="text-xs text-muted-foreground">
         {value === null
-          ? failed
+          ? pick
             ? "The roles could not be loaded. Pick one."
             : "Loading roles…"
           : `${roleLabel(value)}: ${BUILTIN_ROLES[value]?.help ?? describe(value) ?? "custom role."}`}
