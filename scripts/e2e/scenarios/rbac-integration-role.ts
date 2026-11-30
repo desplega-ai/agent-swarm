@@ -29,7 +29,8 @@ async function inviteRequester(ctx: ScenarioContext): Promise<{ token: string; u
  * workflow trigger, workflow event and durable script-run routes, and admitted once the extra
  * `obs-lite-integration` role is attached. The same holds for binding a new task to a Slack thread
  * (`task.slack.thread.bind`), by the two thread fields or by a slack contextKey; only one of the two
- * thread fields is a 400. A user may launch only the global scripts listed in
+ * thread fields is a 400. A requester changes files on, and follows up, only its own tasks,
+ * not a task with no owner. A user may launch only the global scripts listed in
  * `SCRIPT_RUN_USER_ALLOWLIST`, and each runs as the script's owning agent; its idempotency keys do not collide with an agent's; it cancels only
  * its own runs. The operator key and agents keep the routes as before.
  */
@@ -172,6 +173,50 @@ export const rbacIntegrationRole: Scenario = {
         `the 403 for ${label} names task.slack.thread.bind: ${refused.text}`,
       );
     }
+
+    // A requester changes files on, and follows up, only tasks it owns: a session with no
+    // owner (operator, Slack) reads as everyone's at the session wall, but is not theirs.
+    const upload = (taskId: string, apiKey?: string) =>
+      ctx.api("POST", `/api/fs/tasks/${taskId}/files?name=obs-int-${ctx.nonce}.txt`, {
+        ...(apiKey ? { apiKey } : {}),
+        rawBody: new Blob(["note"], { type: "text/plain" }),
+      });
+    const removeFile = (taskId: string, attachmentId: string) =>
+      ctx.api("DELETE", `/api/fs/tasks/${taskId}/files/${attachmentId}`, asUser);
+    const ownUpload = await upload(parentTaskId, user.token);
+    expectStatus(ownUpload, [201], "a requester uploads to its own task");
+    const ownFileId = asString(asRecord(ownUpload.json).id, "own attachment id");
+    expectStatus(await removeFile(parentTaskId, ownFileId), [204], "and deletes that file");
+    const ownerless = await ctx.api("POST", "/api/tasks", {
+      body: { task: `obs-int-ownerless ${ctx.nonce}` },
+    });
+    expectStatus(ownerless, [201], "the operator creates a task with no owner");
+    const ownerlessId = asString(asRecord(ownerless.json).id, "ownerless task id");
+    const operatorUpload = await upload(ownerlessId);
+    expectStatus(operatorUpload, [201], "the operator uploads to the ownerless task");
+    const operatorFileId = asString(asRecord(operatorUpload.json).id, "operator attachment id");
+    const refusedWrites: [string, () => ReturnType<typeof upload>][] = [
+      ["an upload to", () => upload(ownerlessId, user.token)],
+      ["a file delete on", () => removeFile(ownerlessId, operatorFileId)],
+      [
+        "a follow-up under",
+        () =>
+          ctx.api("POST", "/api/tasks", {
+          ...asUser,
+          body: { task: `obs-int-ownerless-child ${ctx.nonce}`, parentTaskId: ownerlessId },
+        }),
+      ],
+    ];
+    for (const [label, call] of refusedWrites) {
+      expectStatus(await call(), [403], `a requester-only user: ${label} an ownerless task`);
+    }
+    const files = await ctx.api("GET", `/api/fs/tasks/${ownerlessId}/files`);
+    expectStatus(files, [200], "list the ownerless task's files");
+    expect(
+      files.text.includes(operatorFileId) && !files.text.includes(ownFileId),
+      `the operator's file stays: ${files.text.slice(0, 400)}`,
+    );
+    await cancelTask(ctx, ownerlessId);
     await cancelTask(ctx, parentTaskId);
 
     // Requester + obs-lite-integration.
