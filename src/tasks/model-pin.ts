@@ -17,7 +17,9 @@ export type TaskModelPinFields = {
  * column. So the pin is read from the claim-time record instead:
  *   - `modelSource = "model"`: the task's own `model` won at claim. A `latest:`
  *     alias survives only in `modelAlias` (the session report replaced `model`
- *     with the concrete id), so the alias is the pin.
+ *     with the execution id), so the alias is the pin. Without an alias,
+ *     `resolvedModel` keeps the claim-time pin even if the session reported
+ *     another route-qualified id; only older rows fall back to `model`.
  *   - `modelSource = "fallback:cli-unsupported:model"`: the task's own
  *     `latest:` alias won, then the claiming CLI rejected what it resolved to.
  *     The alias in `modelAlias` is the pin, with or without a `modelTier`.
@@ -32,7 +34,9 @@ export type TaskModelPinFields = {
  * current config, instead of replaying the model of the previous run.
  */
 export function taskModelPin(task: TaskModelPinFields): string | undefined {
-  if (task.modelSource === "model") return task.modelAlias ?? task.model ?? undefined;
+  if (task.modelSource === "model") {
+    return task.modelAlias ?? task.resolvedModel ?? task.model ?? undefined;
+  }
   if (task.modelSource === "fallback:cli-unsupported:model" && task.modelAlias) {
     return task.modelAlias;
   }

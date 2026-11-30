@@ -9,7 +9,7 @@ const failed = {
   taskType: "chore",
   tags: ["docker", "harness"],
   priority: 70,
-  model: "opus",
+  model: "claude-opus-5-5",
   modelTier: "smart" as const,
   effort: "high" as const,
   resolvedModel: "claude-opus-5-5",
@@ -26,7 +26,7 @@ describe("buildRetryInput", () => {
       taskType: "chore",
       tags: ["docker", "harness"],
       priority: 70,
-      model: "opus",
+      model: "claude-opus-5-5",
       modelTier: "smart",
       effort: "high",
       requestedByUserId: "user-1",
@@ -34,10 +34,10 @@ describe("buildRetryInput", () => {
     });
   });
 
-  test("asks for the requested model, not the one the server resolved", () => {
+  test("preserves an explicit model alongside its requested tier", () => {
     const input = buildRetryInput(failed, "user-1");
-    expect(input.model).toBe("opus");
-    expect(JSON.stringify(input)).not.toContain("claude-opus-5-5");
+    expect(input.model).toBe("claude-opus-5-5");
+    expect(input.modelTier).toBe("smart");
   });
 
   test("a pool task stays in the pool: no agent and no routing reason", () => {
@@ -102,10 +102,20 @@ describe("serialized Retry model selection", () => {
       expected: { model: "example/catalog-model" },
     },
     {
+      name: "a claimed pin is not replaced by the session's subscription route",
+      selection: {
+        model: "openai-codex/gpt-5.6-luna",
+        resolvedModel: "gpt-5.6-luna",
+        modelSource: "model",
+        claudeSessionId: "example-session",
+      },
+      expected: { model: "gpt-5.6-luna" },
+    },
+    {
       name: "an explicit latest alias survives a concrete session report",
       selection: {
         model: reportedModel,
-        resolvedModel: reportedModel,
+        resolvedModel: "example/claim-model",
         modelSource: "model",
         modelAlias: alias,
       },
@@ -178,6 +188,11 @@ describe("serialized Retry model selection", () => {
       name: "a group excludes stale tier and model fields on create",
       selection: { modelGroup: "example-group", modelTier: "smart", model: reportedModel },
       expected: { modelGroup: "example-group" },
+    },
+    {
+      name: "an older claimed pin without a resolved model keeps its model",
+      selection: { model: "example/catalog-model", modelSource: "model" },
+      expected: { model: "example/catalog-model" },
     },
     {
       name: "an unclaimed model with no execution metadata is the original pin",

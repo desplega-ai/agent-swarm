@@ -54,3 +54,46 @@ test("Retry does not submit an agent-default execution model as a pin", async ({
   expect(stored.model).toBeUndefined();
   await clean.assertClean();
 });
+
+test("Home Retry loads full task provenance before copying a worker-default model", async ({
+  page,
+  seed,
+  api,
+  clean,
+}) => {
+  test.skip(!seed, "remote run without seed");
+  const parentId = seed!.tasks.failed;
+  await api.put(`/api/tasks/${parentId}/session`, {
+    claudeSessionId: "e2e-worker-default-session",
+    provider: "opencode",
+    model: "openrouter/private-example-model",
+  });
+  const list = await api.get<{ tasks: { id: string; claudeSessionId?: string }[] }>(
+    "/api/tasks?status=failed",
+  );
+  const summary = list.tasks.find((task) => task.id === parentId);
+  expect(summary).toBeDefined();
+  expect(summary).not.toHaveProperty("claudeSessionId");
+  const parent = await api.get<{ task: string; claudeSessionId: string }>(`/api/tasks/${parentId}`);
+  expect(parent.claudeSessionId).toBe("e2e-worker-default-session");
+
+  await page.goto("/");
+  const created = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === "/api/tasks" && response.request().method() === "POST",
+  );
+  await page
+    .getByRole("region", { name: "Needs you" })
+    .getByRole("button", { name: `Retry ${parent.task}`, exact: true })
+    .click();
+  const response = await created;
+  const body = response.request().postDataJSON();
+  expect(body.parentTaskId).toBe(parentId);
+  expect(body.task).toBe(parent.task);
+  expect(body).not.toHaveProperty("model");
+  expect(body).not.toHaveProperty("profile");
+  expect(body).not.toHaveProperty("allowCustomModel");
+  expect(response.status()).toBe(201);
+  await expect(page.getByText("Retry started", { exact: true })).toBeVisible();
+  await clean.assertClean();
+});
