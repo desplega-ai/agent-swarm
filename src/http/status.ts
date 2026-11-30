@@ -44,12 +44,12 @@ import { getSlackConnectionState } from "../slack/connection-state";
 import { isTelemetryEnabled } from "../telemetry";
 import { type AgentCredStatus, AutomationIntegrationIdSchema, ProviderNameSchema } from "../types";
 import { resolveGitHubHost } from "../utils/github-host";
-import { normalizeOrgWebsite } from "../utils/org-website";
 import {
   INTERNAL_LLM_PROVIDER_ENV,
   internalProviderOrder,
   MEMORY_RATER_MODEL_ENV,
 } from "../utils/internal-ai/models";
+import { normalizeOrgWebsite } from "../utils/org-website";
 import { isRuntimePoolsEnabled } from "../utils/runtime-pools-flag";
 import { resolveAppUrl } from "./config-values";
 import { route } from "./route-def";
