@@ -17,14 +17,24 @@
  * global `MODEL_TIER_<HARNESS>_<TIER>` row is the target when set, so it also
  * pins a tier on an existing deployment.
  */
+
+import type { ModelProfileRow } from "@desplega/storage";
 import {
   DEFAULT_MODEL_TIER_MAP,
   MODEL_TIERS,
+  type ModelProfile,
+  type ModelProfileSeedDefaults,
+  type ModelProfileSeedState,
   type ModelTier,
+  ModelTierSchema,
   type ProviderName,
   ProviderNameSchema,
 } from "../types";
-import { createModelProfile, isModelNameTakenError } from "./db/model-profiles";
+import {
+  createModelProfile,
+  isModelNameTakenError,
+  storedModelProfileRow,
+} from "./db/model-profiles";
 import { tierConfigKey } from "./model-tier-keys";
 import { getStorage } from "./storage";
 
@@ -66,34 +76,104 @@ function seedDescription(harness: ProviderName, tier: ModelTier): string {
   return `The ${tier} tier on ${harness}, seeded from the tier map.`;
 }
 
-/** The model a `<harness>-<tier>` seed writes: the global tier row, else the map. */
-async function seedModel(harness: ProviderName, tier: ModelTier): Promise<string | undefined> {
+/** Global `MODEL_TIER_*` values by key, read once per call site. */
+async function globalTierModels(): Promise<Map<string, string>> {
+  const rows = await getStorage().repos.config.listConfigs({ scope: "global" });
+  const models = new Map<string, string>();
+  for (const row of rows) {
+    if (row.scopeId === null && !row.isSecret && !models.has(row.key)) {
+      models.set(row.key, row.value.trim());
+    }
+  }
+  return models;
+}
+
+/**
+ * The columns a `<harness>-<tier>` seed writes: the global tier row's model,
+ * else the map's, and nothing else set. Undefined when the harness has no
+ * model for the tier.
+ */
+export function tierSeedDefaults(
+  harness: ProviderName,
+  tier: ModelTier,
+  tierModels: Map<string, string>,
+): ModelProfileSeedDefaults | undefined {
   const fallback = DEFAULT_MODEL_TIER_MAP[harness]?.[tier];
   if (!fallback) return undefined;
-  const rows = await getStorage().repos.config.listConfigs({
-    scope: "global",
-    key: tierConfigKey(harness, tier),
+  return {
+    model: tierModels.get(tierConfigKey(harness, tier)) || fallback,
+    effort: null,
+    // Tier values are free-form today (a `latest:` alias, a gateway id); keep that.
+    allowCustomModel: true,
+    description: seedDescription(harness, tier),
+    fallbacks: [],
+    credentials: null,
+  };
+}
+
+/**
+ * Whether a tier seed still holds `defaults`: `refresh-pending` when only its
+ * model differs and that model is one the tier once shipped (the next boot
+ * moves it), `edited` for anything else. The boot refresh moves exactly the
+ * `refresh-pending` rows, so the dashboard badge and the refresh agree.
+ *
+ * Reads the stored columns, not the parsed profile: parsing turns a malformed
+ * effort or fallback list into none, and such a row is not an untouched seed.
+ */
+export function profileSeedState(
+  row: Pick<
+    ModelProfileRow,
+    "model" | "effort" | "fallbacks" | "credentialAllowlist" | "allowCustomModel" | "description"
+  >,
+  defaults: ModelProfileSeedDefaults,
+  retired: readonly string[],
+): ModelProfileSeedState {
+  const restIsSeed =
+    row.effort === null &&
+    (row.fallbacks ?? "[]") === "[]" &&
+    row.credentialAllowlist === null &&
+    row.allowCustomModel === 1 &&
+    row.description === defaults.description;
+  if (!restIsSeed) return "edited";
+  if (row.model === defaults.model) return "default";
+  return retired.includes(row.model) ? "refresh-pending" : "edited";
+}
+
+/** `profiles` with `seed` set: tier seeds get their state and defaults. */
+export async function withProfileSeeds(profiles: ModelProfile[]): Promise<ModelProfile[]> {
+  const tierModels = await globalTierModels();
+  return profiles.map((profile) => {
+    const tier = ModelTierSchema.safeParse(profile.seededFrom?.replace(/^tier:/, ""));
+    if (!profile.seededFrom?.startsWith("tier:") || !tier.success) {
+      return { ...profile, seed: profileSeedSource(profile) };
+    }
+    const defaults = tierSeedDefaults(profile.harness, tier.data, tierModels);
+    const row = storedModelProfileRow(profile);
+    const state =
+      defaults && row
+        ? profileSeedState(row, defaults, RETIRED_TIER_SEEDS[profile.harness]?.[tier.data] ?? [])
+        : "edited";
+    return { ...profile, seed: { source: "tier", tier: tier.data, state, defaults } };
   });
-  const configured = rows.find((row) => row.scopeId === null && !row.isSecret);
-  return configured?.value.trim() || fallback;
+}
+
+function profileSeedSource(profile: ModelProfile): ModelProfile["seed"] {
+  return profile.seededFrom === "agent-config" ? { source: "agent-config" } : null;
 }
 
 export async function seedModelProfiles(): Promise<number> {
   let inserted = 0;
+  const tierModels = await globalTierModels();
   for (const harness of ProviderNameSchema.options) {
     for (const tier of MODEL_TIERS) {
-      const model = await seedModel(harness, tier);
-      if (!model) continue;
+      const defaults = tierSeedDefaults(harness, tier, tierModels);
+      if (!defaults) continue;
       const name = `${harness}-${tier}`;
       try {
         const created = await createModelProfile({
           name,
           harness,
-          model,
-          effort: null,
-          // Tier values are free-form today (a `latest:` alias, a gateway id); keep that.
-          allowCustomModel: true,
-          description: seedDescription(harness, tier),
+          ...defaults,
           seededFrom: `tier:${tier}`,
         });
         if (created) inserted++;
@@ -114,25 +194,23 @@ export async function seedModelProfiles(): Promise<number> {
  */
 export async function reconcileSeededModelProfiles(): Promise<number> {
   let moved = 0;
+  const tierModels = await globalTierModels();
   for (const harness of ProviderNameSchema.options) {
     for (const tier of MODEL_TIERS) {
       const retired = RETIRED_TIER_SEEDS[harness]?.[tier];
       if (!retired?.length) continue;
-      const target = await seedModel(harness, tier);
-      if (!target) continue;
+      const defaults = tierSeedDefaults(harness, tier, tierModels);
+      if (!defaults) continue;
+      const target = defaults.model;
       const row = await getStorage().repos.models.findProfileByName(`${harness}-${tier}`);
-      const untouched =
-        row !== null &&
-        row.harness === harness &&
-        row.seededFrom === `tier:${tier}` &&
-        row.model !== target &&
-        retired.includes(row.model) &&
-        row.effort === null &&
-        (row.fallbacks ?? "[]") === "[]" &&
-        row.credentialAllowlist === null &&
-        row.allowCustomModel === 1 &&
-        row.description === seedDescription(harness, tier);
-      if (!untouched) continue;
+      if (
+        row === null ||
+        row.harness !== harness ||
+        row.seededFrom !== `tier:${tier}` ||
+        profileSeedState(row, defaults, retired) !== "refresh-pending"
+      ) {
+        continue;
+      }
       const updated = await getStorage().repos.models.updateProfile(
         row.name,
         { model: target },
