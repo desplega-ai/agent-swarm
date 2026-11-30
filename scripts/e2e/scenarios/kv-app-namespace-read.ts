@@ -69,24 +69,44 @@ export const kvAppNamespaceRead: Scenario = {
       const token = asString(asRecord(response.json).plaintext, "token");
       const rowsPath = `/api/apps/${appId}/models/note/rows`;
 
+      const readPaths = [
+        `/api/apps/${appId}`,
+        `/api/apps/${appId}/user-config`,
+        rowsPath,
+        `${rowsPath}/${rowId}`,
+        `/api/apps/${appId}/queries/notes`,
+      ];
+      const values = { title: "role row" };
+      const writes: [method: string, path: string, body?: unknown][] = [
+        ["POST", rowsPath, { values }],
+        ["POST", `${rowsPath}/bulk`, { rows: [] }],
+        ["PATCH", `${rowsPath}/${rowId}`, { values }],
+        ["DELETE", `${rowsPath}/${rowId}`],
+        ["PUT", `/api/apps/${appId}/user-config`, { values: {} }],
+        ["POST", `/api/apps/${appId}/sync`, {}],
+        ["POST", `/api/apps/${appId}/actions/missing`, { input: {} }],
+      ];
       for (const role of ["viewer", "requester"]) {
         await setRole(role);
-        for (const path of [`/api/apps/${appId}`, rowsPath, `/api/apps/${appId}/queries/notes`]) {
+        for (const path of readPaths) {
           expectStatus(await ctx.api("GET", path, { apiKey: token }), [200], `${role} GET ${path}`);
         }
         response = await ctx.api("GET", listPath, { apiKey: token });
         expectStatus(response, [200], `${role} lists the app namespace`);
         expect(response.text.includes(`kv row ${ctx.nonce}`), `${role} sees the row`);
-        response = await ctx.api("POST", rowsPath, {
-          apiKey: token,
-          body: { values: { title: `${role} row` } },
-        });
-        expectStatus(response, [201], `${role} adds a row`);
         expectStatus(
           await ctx.api("DELETE", `/api/apps/${appId}`, { apiKey: token }),
           [403],
           `${role} cannot manage the app`,
         );
+        for (const [method, path, body] of writes) {
+          response = await ctx.api(method, path, { apiKey: token, body });
+          const refused = response.text.includes("missing permission 'app.use'");
+          expect(
+            role === "viewer" ? response.status === 403 && refused : response.status !== 403,
+            `${role} ${method} ${path}: ${response.status} ${response.text}`,
+          );
+        }
       }
 
       await setRole(roleName);

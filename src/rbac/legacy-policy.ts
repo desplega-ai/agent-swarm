@@ -366,6 +366,7 @@ export const LEGACY_POLICY = {
   "objects.read": operatorOrUser,
   "objects.write": operatorOrUser,
   "app.manage": anyAuthenticated,
+  "app.read": anyAuthenticated,
   "app.use": anyAuthenticated,
   "script.global.write": leadOnly,
   "script.global.delete": leadOnly,

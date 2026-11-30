@@ -30,7 +30,7 @@ The direct endpoint has no OAuth flow. A client must send the token in an `Autho
 | `steer-task` | Send a message to one of your running tasks. Present when `STEERING_ENABLED` is on (the default). See [Task steering](/docs/guides/task-steering). | `task.steer.own` |
 | `script-search`, `script-get-types`, `script-run` | Search and run the swarm's global scripts as you. See [Running scripts from the user MCP](/docs/guides/scripts-runtime#running-scripts-from-the-user-mcp). | `script.search`, `script.run` |
 
-The built-in `requester` role can send, read, cancel and steer its own tasks. `viewer` is read-only, except in apps. Both hold `app.use`, so they open apps, change rows and run actions. Only `admin` holds the script permissions.
+The built-in `requester` role can send, read, cancel and steer its own tasks. `viewer` is read-only. Only `admin` holds the script permissions.
 
 Example prompts:
 

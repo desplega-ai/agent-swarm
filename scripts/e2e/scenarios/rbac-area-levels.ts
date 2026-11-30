@@ -25,7 +25,7 @@ const viewVerbs: Record<string, string[]> = {
   "sessions-tasks": ["task.read.own", "session.presence"],
   files: ["fs.join.own", "comb.presence", "objects.read"],
   pages: ["page.launch"],
-  apps: ["app.use"],
+  apps: ["app.read", "app.use"],
   scripts: ["script.search"],
 };
 const baselineVerbs = ["favorite.write.own", "checklist.write.own"];

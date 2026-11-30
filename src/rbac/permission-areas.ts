@@ -62,6 +62,7 @@ export const PERMISSION_AREA_MAP = {
   "page.delete.any": { area: "pages", level: "manage" },
   "design-system.write": { area: "pages", level: "manage" },
 
+  "app.read": { area: "apps", level: "view" },
   "app.use": { area: "apps", level: "view" },
   "app.manage": { area: "apps", level: "manage" },
 
