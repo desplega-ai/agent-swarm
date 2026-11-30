@@ -696,6 +696,11 @@ export const platformUsersAccess: Scenario = {
       "operator key is kind operator",
     );
     expect(asRecord(operatorBody.grants).grantsAll === true, "operator grants everything");
+    const operatorSections = asRecord(operatorBody.grants).sections;
+    expect(
+      Array.isArray(operatorSections) && operatorSections.includes("roles"),
+      "operator sees the Roles page",
+    );
     expectStatus(await ctx.api("GET", "/api/whoami", { apiKey: null }), [401], "whoami unauth");
     expectStatus(
       await ctx.api("GET", "/api/whoami", { apiKey: "aswt_not-a-real-token" }),
@@ -747,7 +752,11 @@ export const platformUsersAccess: Scenario = {
     );
     expect(
       asRecord(principal.grants).grantsAll === true,
-      "RBAC is off, so a user token grants everything",
+      "the default admin role grants everything",
+    );
+    expect(
+      Bun.deepEquals(asRecord(principal.grants).sections, operatorSections),
+      "a grant-all user sees the same pages as the operator",
     );
     expect(
       (await getUser(ctx, user.id)).tokens.find((t) => t.id === String(summary.id))?.lastUsedAt,
@@ -882,6 +891,13 @@ export const platformUsersAccess: Scenario = {
        WHERE pr."principalType" = 'user' AND pr."principalId" = ${other.id}`,
     );
     expect(roleRows.map((r) => r.name).join() === "viewer", "the role change is persisted");
+    const directory = await ctx.api("GET", "/api/users");
+    expectStatus(directory, [200], "list users with RBAC role names");
+    const directoryUser = asRecords(directory.json, "users").find((row) => row.id === other.id);
+    expect(
+      Bun.deepEquals(directoryUser?.roles, ["viewer"]),
+      "directory row lists the user's RBAC roles",
+    );
     expect(
       (await getUser(ctx, other.id)).recentEvents.some(
         (e) =>

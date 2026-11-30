@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { scrollBehavior } from "../lib/scroll-behavior";
 
 interface UseAutoScrollResult {
   /** Whether auto-scroll is currently following new content */
@@ -43,7 +44,7 @@ export function useAutoScroll(
     if (element) {
       element.scrollTo({
         top: element.scrollHeight,
-        behavior: "smooth",
+        behavior: scrollBehavior(),
       });
       setIsFollowing(true);
     }
@@ -81,7 +82,7 @@ export function useAutoScroll(
       setTimeout(() => {
         element.scrollTo({
           top: element.scrollHeight,
-          behavior: hasInitializedRef.current ? "smooth" : "instant",
+          behavior: hasInitializedRef.current ? scrollBehavior() : "instant",
         });
       }, 50);
     };

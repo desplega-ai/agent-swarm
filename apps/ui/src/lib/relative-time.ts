@@ -36,3 +36,19 @@ export function formatRelative(dateInput: string | Date): string {
     timeZone: "UTC",
   });
 }
+
+/**
+ * `formatRelative` under a day, then the date with its time ("Oct 29, 10:30 AM"):
+ * rows a few minutes apart on an older day still read differently.
+ */
+export function formatRecentOrStamp(dateInput: string | Date): string {
+  const d = typeof dateInput === "string" ? parseUTCDate(dateInput) : dateInput;
+  if (Date.now() - d.getTime() < 24 * 3_600_000) return formatRelative(d);
+  return d.toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    year: d.getFullYear() === new Date().getFullYear() ? undefined : "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}

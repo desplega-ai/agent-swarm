@@ -49,6 +49,9 @@ export interface PaletteResult {
   title: string;
   /** Muted text at the right of the row (a status, a role). */
   detail?: string;
+  /** Assignee and last change (ISO): the composer list shows both so near-identical tasks differ. */
+  agentId?: string;
+  updatedAt?: string;
   /** More text the client-side match reads (a description). */
   keywords?: string[];
   href: string;

@@ -89,7 +89,8 @@ export function OverviewTab({
           <button
             type="button"
             onClick={onOpenList}
-            className="ml-1 shrink-0 rounded-full border border-status-active/40 bg-status-active/15 px-2 py-0.5 text-xs font-medium text-status-active-strong hover:bg-status-active/25"
+            data-slot="button"
+            className="ml-1 shrink-0 rounded-full border border-status-active/40 bg-status-active/15 px-2 py-0.5 text-xs font-medium text-status-active-strong hover:bg-status-active/25 active:scale-[0.97] motion-reduce:active:scale-100"
           >
             {counts.needsYou} needs you ›
           </button>

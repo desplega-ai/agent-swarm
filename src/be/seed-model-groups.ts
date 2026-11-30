@@ -12,7 +12,9 @@
 import {
   DEFAULT_MODEL_TIER_MAP,
   MODEL_TIERS,
+  type ModelGroup,
   type ModelTier,
+  ModelTierSchema,
   type ProviderName,
   ProviderNameSchema,
 } from "../types";
@@ -48,21 +50,58 @@ function seedHarnessOrder(): ProviderName[] {
   ];
 }
 
+/** Every `<harness>-<tier>` name a tier group could list, in seed order. */
+function tierGroupCandidates(tier: ModelTier): string[] {
+  return seedHarnessOrder()
+    .filter((harness) => DEFAULT_MODEL_TIER_MAP[harness]?.[tier])
+    .map((harness) => `${harness}-${tier}`);
+}
+
+/** What the boot seed writes for `tier` today, given the profile names that exist. */
+export function tierGroupDefaults(
+  tier: ModelTier,
+  existingProfileNames: ReadonlySet<string>,
+): { description: string; members: string[] } {
+  return {
+    description: TIER_DESCRIPTIONS[tier],
+    members: tierGroupCandidates(tier).filter((name) => existingProfileNames.has(name)),
+  };
+}
+
+/** `groups` with `seed` set: tier seeds get their state and defaults. */
+export async function withGroupSeeds(groups: ModelGroup[]): Promise<ModelGroup[]> {
+  const existing = new Set(
+    await getStorage().repos.models.listExistingProfileNames(
+      MODEL_TIERS.flatMap(tierGroupCandidates),
+    ),
+  );
+  return groups.map((group) => {
+    const tier = ModelTierSchema.safeParse(group.seededFrom?.replace(/^tier:/, ""));
+    if (!group.seededFrom?.startsWith("tier:") || !tier.success) return { ...group, seed: null };
+    const defaults = tierGroupDefaults(tier.data, existing);
+    const same =
+      group.description === defaults.description &&
+      group.members.join("\n") === defaults.members.join("\n");
+    return {
+      ...group,
+      seed: { source: "tier", tier: tier.data, state: same ? "default" : "edited", defaults },
+    };
+  });
+}
+
 export async function seedModelGroups(): Promise<number> {
   let inserted = 0;
   for (const tier of MODEL_TIERS) {
     const existing = await getStorage().repos.models.findGroupByName(tier);
     if (existing) continue;
-    const wanted = seedHarnessOrder()
-      .filter((harness) => DEFAULT_MODEL_TIER_MAP[harness]?.[tier])
-      .map((harness) => `${harness}-${tier}`);
+    const wanted = tierGroupCandidates(tier);
     if (wanted.length === 0) continue;
     const present = new Set(await getStorage().repos.models.listExistingProfileNames(wanted));
-    const members = wanted.filter((name) => present.has(name));
+    const { description, members } = tierGroupDefaults(tier, present);
     if (members.length === 0) continue;
     const result = await createModelGroup({
       name: tier,
-      description: TIER_DESCRIPTIONS[tier],
+      description,
       seededFrom: `tier:${tier}`,
       members,
     });

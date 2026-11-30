@@ -85,6 +85,7 @@ import { parsePromptDisplay } from "@/lib/prompt-display";
 import { statusLabel } from "@/lib/status-labels";
 import { taskListTitle } from "@/lib/task-title";
 import { cn, formatDuration, formatRelativeTime, parseUTCDate } from "@/lib/utils";
+import { scrollBehavior } from "../../../lib/scroll-behavior";
 import { MessageText } from "./message-text";
 import { ToolDetails } from "./tool-details";
 import {
@@ -992,7 +993,9 @@ function ScrollToEndButton({ scroller }: { scroller: HTMLElement }) {
         size="sm"
         variant="outline"
         className="pointer-events-auto rounded-full bg-background/90 shadow-sm backdrop-blur"
-        onClick={() => scroller.scrollTo({ top: scroller.scrollHeight, behavior: "smooth" })}
+        onClick={() =>
+          scroller.scrollTo({ top: scroller.scrollHeight, behavior: scrollBehavior() })
+        }
       >
         <ArrowDown />
         Jump to latest

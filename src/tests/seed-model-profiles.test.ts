@@ -20,6 +20,7 @@ import {
   RETIRED_TIER_SEEDS,
   reconcileSeededModelProfiles,
   seedModelProfiles,
+  withProfileSeeds,
 } from "../be/seed-model-profiles";
 import {
   DEFAULT_MODEL_TIER_MAP,
@@ -125,7 +126,32 @@ describe("tier seeds", () => {
       value: "claude-fable-5-1",
     });
 
+    // The `seed` badge agrees with the refresh: it marks pending exactly the
+    // rows the refresh moves, and the tier row's model is the default.
+    const seedStates = async () =>
+      Object.fromEntries(
+        (await withProfileSeeds(await listModelProfiles()))
+          .filter((p) =>
+            /^(claude-(smart|regular)|claude-managed-ultra|codex-(smart|ultra)|cursor-smol)$/.test(
+              p.name,
+            ),
+          )
+          .map((p) => [p.name, p.seed?.state]),
+      );
+    expect(await seedStates()).toEqual({
+      "claude-smart": "default",
+      "claude-regular": "edited",
+      "claude-managed-ultra": "refresh-pending",
+      "codex-smart": "refresh-pending",
+      "codex-ultra": "edited",
+      "cursor-smol": "edited",
+    });
+
     expect(await reconcileSeededModelProfiles()).toBe(2);
+    expect(await seedStates()).toMatchObject({
+      "claude-managed-ultra": "default",
+      "codex-smart": "default",
+    });
     expect((await getModelProfileByName("codex-smart"))?.model).toBe("gpt-6.2-sol");
     expect(await getModelProfileByName("codex-ultra")).toMatchObject({
       model: "gpt-6-astra",
@@ -197,6 +223,9 @@ describe("migration 220: profiles from agent overrides", () => {
       ["codex-gpt-6.1-sol-xhigh", "codex", "gpt-6.1-sol", "xhigh"],
     ]);
     expect(profiles.every((p) => p.seededFrom === "agent-config" && p.allowCustomModel)).toBe(true);
+    expect((await withProfileSeeds(profiles)).map((p) => p.seed)).toEqual(
+      profiles.map(() => ({ source: "agent-config" })),
+    );
 
     const defaults = await getSwarmConfigs({ scope: "agent", key: "MODEL_PROFILE" });
     expect(Object.fromEntries(defaults.map((row) => [row.scopeId, row.value]))).toEqual({

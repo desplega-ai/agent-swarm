@@ -320,10 +320,18 @@ export function getDb(path?: string): Database {
   return db;
 }
 
+let dbGeneration = 0;
+
+/** Moves each time the SQLite handle is closed, so a cache built over the old one can be dropped. */
+export function getDbGeneration(): number {
+  return dbGeneration;
+}
+
 export function closeDb(): void {
   if (db) {
     db.close();
     db = null;
+    dbGeneration += 1;
   }
   sqliteVecAvailable = false;
   dbCreatedThisBoot = false;

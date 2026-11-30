@@ -3,6 +3,7 @@ import { z } from "zod";
 import { authorizeAssetKeyWrite } from "@/be/asset-key-auth";
 import { resolveTaskAuditUserId } from "@/be/audit-user";
 import { createWorkflow } from "@/be/db";
+import { workerWritesRestricted } from "@/be/worker-write-restriction";
 import {
   createToolRegistrar,
   findLongScriptTimeoutHint,
@@ -10,6 +11,7 @@ import {
   toolErr,
   toolOk,
 } from "@/tools/utils";
+import { denyUnless } from "@/tools/write-gate";
 import {
   AssetKeySchema,
   AutomationIntegrationIdSchema,
@@ -152,9 +154,15 @@ export const registerCreateWorkflowTool = (server: McpServer) => {
       },
       requestInfo,
     ) => {
-      if (!requestInfo.agentId) {
+      if (!workerWritesRestricted() && !requestInfo.agentId) {
         return toolErr("Agent ID required.");
       }
+      const denied = await denyUnless(
+        requestInfo,
+        "workflow.write.any",
+        "Changing workflows requires a lead agent, operator, or user.",
+      );
+      if (denied) return denied;
       try {
         // Validate definition structure
         const validation = validateDefinition(definition, getExecutorRegistry());
@@ -167,7 +175,10 @@ export const registerCreateWorkflowTool = (server: McpServer) => {
         }
 
         const refKeys = serverRefInputKeys(input);
-        if (refKeys.length > 0 && !(await agentMaySetServerRefInput(requestInfo.agentId))) {
+        if (
+          refKeys.length > 0 &&
+          !(requestInfo.agentId && (await agentMaySetServerRefInput(requestInfo.agentId)))
+        ) {
           return toolErr(serverRefInputDeniedMessage(refKeys));
         }
 
@@ -195,7 +206,7 @@ export const registerCreateWorkflowTool = (server: McpServer) => {
             triggerSchema,
             requires,
             enabled,
-            createdByAgentId: requestInfo.agentId,
+            createdByAgentId: requestInfo.agentId || undefined,
             createdBy,
           },
           "mcp",

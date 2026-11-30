@@ -881,6 +881,10 @@ httpServer
     initGitLab();
     initAzureDevOps();
     initBitbucket();
+    // Started here, awaited below: the authorize route waits for this run, so a request that
+    // lands before the awaited reads finish does not read an empty oauth_apps table.
+    const linearInit = initLinear();
+    linearInit.catch(() => {});
 
     ensure({
       id: "listen",
@@ -974,7 +978,7 @@ httpServer
     initAgentMail();
 
     // Initialize Linear tracker integration (if configured)
-    await initLinear();
+    await linearInit;
 
     // Initialize Jira tracker integration (if configured)
     await initJira();

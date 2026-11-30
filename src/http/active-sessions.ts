@@ -242,10 +242,13 @@ const listProfileSyncReceiptsRoute = route({
 
 const FOREIGN_SESSION_DENIED = "Agent tokens can only change their own agent's active sessions";
 
-/** The agent an `aseph_` token is bound to; null for the shared key, which keeps full access. */
-function tokenAgentId(req: IncomingMessage): string | null {
+/**
+ * The agent an `aseph_` token is bound to; undefined for the shared key, which keeps full access.
+ * Handlers pass it into the write's SQL too, so a pre-read check and the write cannot diverge.
+ */
+function tokenAgentId(req: IncomingMessage): string | undefined {
   const auth = getRequestAuth(req);
-  return auth?.kind === "agent" ? auth.agentId : null;
+  return auth?.kind === "agent" ? auth.agentId : undefined;
 }
 
 function isForeignRow(row: ActiveSession | null, agentId: string): boolean {
@@ -371,7 +374,7 @@ export async function handleActiveSessions(
       jsonError(res, FOREIGN_SESSION_DENIED, 403);
       return true;
     }
-    const deleted = await deleteActiveSession(parsed.params.taskId);
+    const deleted = await deleteActiveSession(parsed.params.taskId, caller);
     deleteSessionByTask.respond(res, 200, { deleted });
     return true;
   }
@@ -384,7 +387,7 @@ export async function handleActiveSessions(
       jsonError(res, FOREIGN_SESSION_DENIED, 403);
       return true;
     }
-    const deleted = await deleteActiveSessionById(parsed.params.id);
+    const deleted = await deleteActiveSessionById(parsed.params.id, caller);
     deleteSessionById.respond(res, 200, { deleted });
     return true;
   }
@@ -397,7 +400,7 @@ export async function handleActiveSessions(
       jsonError(res, FOREIGN_SESSION_DENIED, 403);
       return true;
     }
-    const updated = await heartbeatActiveSession(parsed.params.taskId);
+    const updated = await heartbeatActiveSession(parsed.params.taskId, caller);
     heartbeatSession.respond(res, 200, { updated });
     return true;
   }
@@ -413,6 +416,7 @@ export async function handleActiveSessions(
     const updated = await updateActiveSessionProviderSessionId(
       parsed.params.taskId,
       parsed.body.providerSessionId,
+      caller,
     );
     updateProviderSession.respond(res, 200, { updated });
     return true;

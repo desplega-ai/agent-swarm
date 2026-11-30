@@ -7,6 +7,7 @@
 // Postgres brief), which both engines accept.
 import { constants, Database, type SQLQueryBindings } from "bun:sqlite";
 import { resolve } from "node:path";
+import { runSqliteMigrations } from "../../packages/storage-sqlite/src/boot/migrations";
 import { SkipError } from "./report";
 
 export type Engine = "sqlite" | "postgres";
@@ -396,14 +397,21 @@ export type FixtureEditor = {
 /**
  * Edit a private copy of a fixture before the SUT boots on it. `edit` gets a
  * read-write handle; the result is the edited fixture under `name` plus what `edit` returned.
+ * Use `migrate` when the setup needs columns newer than the archived fixture.
  */
 export function editDbFixture<T>(
   fixture: DbFixture,
   name: string,
   edit: (db: FixtureEditor) => T,
+  options?: { migrate?: boolean },
 ): { fixture: DbFixture; result: T } {
   const db = Database.deserialize(fixture.file);
   try {
+    if (options?.migrate) {
+      runSqliteMigrations(db, {
+        migrationsDir: resolve(import.meta.dir, "../../src/be/migrations"),
+      });
+    }
     const result = edit({
       get: <R>(text: string, params: SQLQueryBindings[] = []) =>
         db.query(text).get(...params) as R | null,
