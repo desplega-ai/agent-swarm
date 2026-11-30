@@ -378,7 +378,7 @@ export async function handleSessionData(
       // provider. Best-effort: a liveness write must never fail log storage.
       if (parsed.body.taskId) {
         try {
-          await refreshActiveSessionOnActivity(parsed.body.taskId);
+          await refreshActiveSessionOnActivity(parsed.body.taskId, undefined, caller);
         } catch (error) {
           console.warn("[HTTP] Failed to refresh session liveness from session logs:", error);
         }
