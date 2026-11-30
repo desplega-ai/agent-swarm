@@ -7,7 +7,7 @@ status: in-progress
 autonomy: critical
 commit_per_phase: true
 base: origin/main at 4237c90927 (2026-11-29)
-worktree: ~/.t3/worktrees/agent-swarm/t3-4f0f887b-c18b4131b3ff8174 (branch feat/rbac-role-management)
+worktree: ~/.t3/worktrees/agent-swarm/t3-4f0f887b-c18b4131b3ff8174 (PR 1: feat/rbac-role-management, merged; PR 2: feat/rbac-roles-ui)
 research: thoughts/taras/research/2026-11-29-rbac-role-management-research.json
 ---
 
@@ -124,6 +124,8 @@ Verify with the Manual E2E section at the end.
 | 2 | 5 to 6 | Dashboard: Roles page, People and invite role select |
 | 3 | 7 | Dashboard: page visibility |
 | 4 | 8 to 9 | Title rename and approvals on RBAC roles |
+
+Order change (Taras, 2026-11-30): PR 1 is merged (#3818, `954a6d1b81`). Phase 8 runs in parallel with Phase 5 in its own worktree and ships as its own PR. Phase 9 follows Phase 8.
 
 ## Quick Verification Reference
 
@@ -387,7 +389,7 @@ An operator sets which role a new user gets outside invites. The setting is a gl
 #### Automated Verification:
 - [x] The scenarios pass on both engines: `bun run e2e --only rbac-default-role` and `bun run e2e --engine postgres --only rbac-default-role`
 - [x] The trigger scenario still passes: `bun run e2e --only trigger-rbac-default-role`
-- [ ] The strict contract passes: `bun run e2e --strict`
+- [x] The strict contract passes: `bun run e2e --strict`
 - [x] Dashboard build passes with the new catalog entry: `cd apps/ui && bun install --frozen-lockfile && bun run lint && bunx tsc -b`
 - [x] Docs index is fresh if frontmatter changed: `bun run build:docs-index`
 
@@ -429,7 +431,7 @@ Editor layout:
 - The Roles entry, its routes and the role mutations are behind `useFeatureGate` with the API version that ships PR 1. On an older API the page does not show.
 - Delete shows the holder count and the server message on 409.
 
-Presets on "New role". They only prefill the grid. **Taras: align on this list.**
+Presets on "New role". They only prefill the grid. All six stay (Taras, 2026-11-30).
 
 | Preset | Levels | Pages |
 |---|---|---|
@@ -440,7 +442,7 @@ Presets on "New role". They only prefill the grid. **Taras: align on this list.*
 | Operator | Builder + Integrations, Agents & runtime, Configuration, Usage: Manage | every page except people, roles, secrets |
 | Blank | all None | none |
 
-Reviewer note: the Requester and Viewer presets copy built-in roles. They stay in the list as starting points for a variant. Drop them if you prefer a shorter list.
+The gate constant for the Roles page, its mutations and the Phase 6 controls is `RBAC_ROLES_MIN_VERSION = "2.16.4"` (main was at 2.16.3 when PR 1 merged).
 
 #### 3. Tests
 **File**: `packages/ui-e2e/specs/roles.spec.ts` (new), `packages/ui-e2e/specs/routes.ts`, `apps/ui/src/pages/settings/settings-layout.test.tsx`
