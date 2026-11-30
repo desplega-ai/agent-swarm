@@ -123,6 +123,26 @@ export function appCallback(raw: string | null, configured?: string | null): URL
     : null;
 }
 
+/**
+ * The connections that can serve an app sign-in: the swarm reports this exact
+ * callback, and it is the swarm the app asked for when the link names one
+ * (`swarm`, the public API origin). Without the hint, a dashboard with several
+ * swarms would offer all of them, and the app would refuse a wrong pick.
+ */
+export function connectionsForApp<T>(
+  rawReturnTo: string | null,
+  swarmHint: string | null,
+  entries: { connection: T; apiUrl?: string | null; callback?: string | null }[],
+): T[] {
+  const wanted = parseUrl(swarmHint)?.origin;
+  return entries
+    .filter(
+      ({ apiUrl, callback }) =>
+        appCallback(rawReturnTo, callback) && (!wanted || parseUrl(apiUrl)?.origin === wanted),
+    )
+    .map(({ connection }) => connection);
+}
+
 export function validAppState(state: string | null): state is string {
   return state !== null && /^[A-Za-z0-9_-]{43}$/.test(state);
 }

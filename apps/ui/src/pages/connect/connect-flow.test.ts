@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   appCallback,
   buildConnectorRedirect,
+  connectionsForApp,
   connectionsForCustomReturnTo,
   defaultConnectorLabel,
   parseClient,
@@ -214,4 +215,27 @@ test("Hexy Studio binds state and callback to the consenting swarm", () => {
   expect(
     new URL(buildConnectorRedirect(callback, issued, "chatgpt", state)).searchParams.has("state"),
   ).toBe(false);
+});
+
+test("an app sign-in offers only the swarm the app asked for", () => {
+  const callback = "https://hexy.example/studio/callback";
+  const entries = [
+    { connection: "a", apiUrl: "https://api.a.example", callback },
+    { connection: "b", apiUrl: "https://api.b.example/", callback },
+    { connection: "old", apiUrl: "https://api.old.example", callback: undefined },
+    {
+      connection: "other",
+      apiUrl: "https://api.c.example",
+      callback: "https://other.example/studio/callback",
+    },
+  ];
+  // No hint: every swarm that reports this callback.
+  expect(connectionsForApp(callback, null, entries)).toEqual(["a", "b"]);
+  expect(connectionsForApp(callback, "https://api.b.example", entries)).toEqual(["b"]);
+  // The asked swarm is connected but does not report the callback, or is not connected.
+  expect(connectionsForApp(callback, "https://api.old.example", entries)).toEqual([]);
+  expect(connectionsForApp(callback, "https://api.unknown.example", entries)).toEqual([]);
+  expect(
+    connectionsForApp("https://evil.example/studio/callback", "https://api.a.example", entries),
+  ).toEqual([]);
 });

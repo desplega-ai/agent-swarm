@@ -16,6 +16,7 @@
     "e2b-provider-smoke-tests",
     "evals-harness",
     "personalization",
+    "login-with-swarm",
     "secrets-encryption",
     "harness-configuration",
     "provider-capability-matrix",

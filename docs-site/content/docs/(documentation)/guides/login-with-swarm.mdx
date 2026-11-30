@@ -1,0 +1,66 @@
+---
+title: Log in with Swarm
+description: Let a first-party app, such as Hexy Studio, sign a person in with their swarm account. The flow, the routes, and what a custom dashboard must implement.
+---
+
+**Log in with Swarm** lets an app act as one swarm user for a limited time. The person approves each sign-in in a swarm dashboard. Hexy Studio is the first app that uses it.
+
+## What the app gets
+
+- A user token (`aswt_...`) for the person who approved the sign-in. It has that person's permissions and it expires. The lifetime comes from the app entry (8 hours for Hexy Studio).
+- The identity of the person from `GET /api/whoami`: ID, name, avatar, and grants.
+- No way to extend the session. A token that expires cannot call a route that issues credentials (user tokens, connect codes, invites, agent tokens). This rule also applies when RBAC is off.
+
+## The flow
+
+```mermaid
+sequenceDiagram
+  participant App
+  participant Dashboard
+  participant API as Swarm API
+  App->>API: GET /health, GET /api/connector/discovery
+  App->>Dashboard: /connect?client=hexy&return_to=...&state=...&swarm=...
+  Dashboard->>API: POST /api/me/connector-codes {client}
+  API-->>Dashboard: {code, connectUrl}
+  Dashboard->>App: connectUrl + state  (swarm, code, client, state)
+  App->>API: POST /api/connector/exchange {code}
+  API-->>App: {token, userId}
+  App->>API: GET /api/whoami
+```
+
+1. **Check the swarm.** The app reads `GET /api/connector/discovery` (no authentication). `appConnectUrls.<app>` must equal the callback URL of the app. A swarm that has no `appConnectUrls` field is too old: `GET /health` reports its version.
+2. **Send the person to a dashboard.** Open `<dashboard>/connect` with these query parameters:
+
+   | Parameter | Value |
+   | --- | --- |
+   | `client` | The app ID, for example `hexy` |
+   | `return_to` | The callback URL of the app. It must equal `appConnectUrls.<app>` |
+   | `state` | 43 random URL-safe characters. The app keeps a copy for step 4 |
+   | `swarm` | Optional. The public API origin of the swarm. A dashboard with several connections then offers only this swarm |
+
+   The dashboard is the `appUrl` from discovery. When a swarm reports none, use `https://app.agent-swarm.dev`: it can connect to any swarm.
+3. **The person approves.** The dashboard creates a single-use code and returns to the callback with `swarm`, `code`, `client`, and `state`.
+4. **Exchange the code.** The app checks that `state` is its own and that `swarm` is the API origin it started with. It then calls `POST /api/connector/exchange` with the code, on that API origin. The response has the token and the user ID.
+
+## Implement the consent step in a custom dashboard
+
+A dashboard that is not the standard one needs one page. With the user token of the signed-in person:
+
+1. Read `GET /api/connector/discovery`. Stop unless `return_to` equals `appConnectUrls[client]` exactly.
+2. Show who signs in, and which app gets access.
+3. On approval, call `POST /api/me/connector-codes` with `{ "client": "<app>" }`.
+4. Add `client` and `state` to the returned `connectUrl` and navigate to it.
+
+Never send the person to a `return_to` that discovery does not report. That check is what binds a code to the app.
+
+## Configuration
+
+| Key | Default | Use |
+| --- | --- | --- |
+| `HEXY_STUDIO_URL` | `https://hexy.agent-swarm.dev` | Origin of Hexy Studio. Set `off` to disable Hexy sign-in |
+| `PUBLIC_MCP_BASE_URL` | falls back to `MCP_BASE_URL` | The public API origin. It must be HTTPS. The app reaches the swarm on this origin |
+| `APP_URL` | unset | The dashboard that serves `/connect` |
+
+## Add an app
+
+The apps are a closed list in the server (`APP_CLIENTS` in `src/be/connector-codes.ts`). A new app is one entry with its label, token lifetime and audit source, plus its callback URL in `APP_CONNECT_URLS` (`src/http/users.ts`). The dashboard needs the app ID in `APP_CLIENTS` (`apps/ui/src/pages/connect/connect-flow.ts`).

@@ -34,6 +34,7 @@ import {
   buildConnectorRedirect,
   CONNECT_CLIENT_NAMES,
   type ConnectClient,
+  connectionsForApp,
   connectionsForCustomReturnTo,
   defaultConnectorLabel,
   isAppClient,
@@ -143,9 +144,16 @@ export default function ConnectPage() {
       staleTime: 60_000,
     })),
   });
+  const swarmHint = app ? params.get("swarm") : null;
   const boundConnections = app
-    ? connections.filter((_, i) =>
-        appCallback(rawReturnTo, discoveries[i]?.data?.appConnectUrls?.[client]),
+    ? connectionsForApp(
+        rawReturnTo,
+        swarmHint,
+        connections.map((connection, i) => ({
+          connection,
+          apiUrl: discoveries[i]?.data?.apiUrl,
+          callback: discoveries[i]?.data?.appConnectUrls?.[client],
+        })),
       )
     : needsDiscovery
       ? connectionsForCustomReturnTo(
@@ -164,9 +172,28 @@ export default function ConnectPage() {
       <ConnectShell client={client} title={`Start sign-in from ${CONNECT_CLIENT_NAMES[client]}`} />
     );
   }
-  if (app && connections.length === 0) {
+  // The app named a swarm that this dashboard has no usable connection for.
+  const wantedSwarmMissing =
+    app &&
+    !!swarmHint &&
+    URL.canParse(swarmHint) &&
+    boundConnections.length === 0 &&
+    !discoveries.some((query) => query.isPending);
+  if (app && (connections.length === 0 || wantedSwarmMissing)) {
     return (
-      <ConnectShell client={client} title="Connect your swarm first">
+      <ConnectShell
+        client={client}
+        title={
+          wantedSwarmMissing
+            ? `Connect ${new URL(swarmHint).host} first`
+            : "Connect your swarm first"
+        }
+        description={
+          wantedSwarmMissing
+            ? `${CONNECT_CLIENT_NAMES[client]} asked for this swarm. Add it as a connection, or upgrade it if it is already here, then start sign-in again.`
+            : undefined
+        }
+      >
         <Button asChild>
           <Link to="/setup" state={{ from: `/connect?${params}` }}>
             Add a connection
