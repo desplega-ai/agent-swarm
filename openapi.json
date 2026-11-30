@@ -41781,7 +41781,9 @@
               "type": [
                 "integer",
                 "null"
-              ]
+              ],
+              "minimum": 0,
+              "maximum": 1200
             },
             "required": false,
             "name": "limit",
@@ -41792,7 +41794,8 @@
               "type": [
                 "integer",
                 "null"
-              ]
+              ],
+              "minimum": 0
             },
             "required": false,
             "name": "offset",
