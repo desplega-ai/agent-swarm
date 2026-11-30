@@ -251,6 +251,7 @@ const whoamiRoute = route({
         // servers.
         sessionReadAll: z.boolean().optional(),
         selfAvatar: z.boolean().optional(),
+        tokenExpiresAt: z.string().optional(),
       }),
     },
     401: { description: "Unauthorized" },
@@ -1157,6 +1158,10 @@ export async function handleUsers(
         kind: "user",
         user,
         selfAvatar: auth?.kind === "user" && !!auth.tokenId && !auth.page,
+        // Only for a token that expires, such as an app session.
+        ...(auth?.kind === "user" && auth.tokenExpiresAt
+          ? { tokenExpiresAt: auth.tokenExpiresAt }
+          : {}),
         grants: {
           grantsAll,
           verbs: grantsAll ? [] : [...grant.verbs].sort(),

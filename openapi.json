@@ -73177,6 +73177,9 @@
                     },
                     "selfAvatar": {
                       "type": "boolean"
+                    },
+                    "tokenExpiresAt": {
+                      "type": "string"
                     }
                   },
                   "required": [

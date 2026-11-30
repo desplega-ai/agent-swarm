@@ -226,6 +226,20 @@ async function checkStudio(ctx: ScenarioContext, userId: string, token: string) 
     "the hosted studio is the default",
   );
 
+  for (const [key, value] of [
+    ["HEXY_STUDIO_URL", "https://hexy.example/path"],
+    ["HEXY_STUDIO_URL", "http://hexy.example"],
+    ["SWARM_BIND_HOST", "not an address"],
+  ]) {
+    expectStatus(
+      await ctx.api("PUT", "/api/config", {
+        body: { scope: "global", key, value, isSecret: false },
+      }),
+      [400],
+      `config rejects ${key}=${value}`,
+    );
+  }
+
   const config = await ctx.api("PUT", "/api/config", {
     body: { scope: "global", key: "HEXY_STUDIO_URL", value: origin, isSecret: false },
   });
@@ -253,12 +267,32 @@ async function checkStudio(ctx: ScenarioContext, userId: string, token: string) 
     expectStatus(code, [201], "authorize studio as self");
     const issued = new URL((code.json as { connectUrl: string }).connectUrl);
     expect(issued.origin + issued.pathname === callback, "bound callback");
+    const beforeExchange = Date.now();
     const exchange = await ctx.api("POST", "/api/connector/exchange", {
       apiKey: null,
       body: { code: issued.searchParams.get("code") },
     });
+    const afterExchange = Date.now();
     expectStatus(exchange, [200], "exchange studio code");
     const studioToken = (exchange.json as { token: string }).token;
+
+    // The session lasts 8 hours from the exchange, and the audit trail names the app.
+    const session = await ctx.api("GET", "/api/whoami", { apiKey: studioToken });
+    const expiry = Date.parse((session.json as { tokenExpiresAt?: string }).tokenExpiresAt ?? "");
+    const eightHours = 8 * 60 * 60_000;
+    expect(
+      expiry >= beforeExchange + eightHours && expiry <= afterExchange + eightHours,
+      `studio token expires 8 hours after the exchange, got ${new Date(expiry).toISOString()}`,
+    );
+    const events = await ctx.api("GET", `/api/users/${userId}/events?limit=20`);
+    expectStatus(events, [200], "read identity events");
+    const minted = (
+      events.json as { events: { eventType: string; after: { source?: string } | null }[] }
+    ).events.filter((event) => event.eventType === "token_minted");
+    expect(
+      minted[0]?.after?.source === "hexy_studio",
+      `the newest token_minted event names hexy_studio, got ${minted[0]?.after?.source}`,
+    );
     expectStatus(
       await ctx.api("PATCH", "/api/me/avatar", { apiKey: studioToken, body: { avatar } }),
       [200],

@@ -29432,6 +29432,7 @@ export interface paths {
                             };
                             sessionReadAll?: boolean;
                             selfAvatar?: boolean;
+                            tokenExpiresAt?: string;
                         };
                     };
                 };

@@ -124,6 +124,7 @@ import { handleInboxState } from "./inbox-state";
 import { handleIntegrations } from "./integrations";
 import { handleKv } from "./kv";
 import { handleLinkPreview } from "./link-preview";
+import { loopbackBaseUrl } from "./loopback-url";
 import {
   closeIdleMcpTransports,
   DEFAULT_MCP_TRANSPORT_IDLE_TIMEOUT_MS,
@@ -865,8 +866,9 @@ httpServer
   .listen(port, process.env.SWARM_BIND_HOST, async () => {
     const boundAddress = httpServer.address();
     if (boundAddress && typeof boundAddress === "object") {
-      setExtensionLoopbackBaseUrl(`http://127.0.0.1:${boundAddress.port}`);
-      setApiLoopbackBaseUrl(`http://127.0.0.1:${boundAddress.port}`);
+      // Scripts and extensions call the API on the address it listens on (SWARM_BIND_HOST).
+      setExtensionLoopbackBaseUrl(loopbackBaseUrl(boundAddress));
+      setApiLoopbackBaseUrl(loopbackBaseUrl(boundAddress));
     }
     console.log(`MCP HTTP server running on http://localhost:${port}/mcp`);
 

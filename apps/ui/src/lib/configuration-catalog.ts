@@ -1873,6 +1873,16 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
         docsUrl: `${DOCS}guides/extensions`,
       },
       {
+        key: "SWARM_BIND_HOST",
+        label: "Listen address",
+        description:
+          "IP address the API listens on, such as 127.0.0.1 or ::1. Empty listens on every interface. Scripts and extensions call the API on this address.",
+        kind: "string",
+        placeholder: "127.0.0.1",
+        restartRequired: true,
+        docsUrl: `${DOCS}reference/environment-variables`,
+      },
+      {
         key: "CORS_ALLOWED_ORIGINS",
         label: "Credentialed CORS allowlist",
         description:
@@ -2253,6 +2263,16 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
         kind: "string",
         placeholder: "example.com",
         docsUrl: `${DOCS}reference/telemetry`,
+      },
+      {
+        key: "HEXY_STUDIO_URL",
+        label: "Hexy Studio",
+        description:
+          "Origin of Hexy Studio, where a signed-in person makes a Hexy portrait and sets it as their picture. The person approves each sign-in here, and the Studio session ends after 8 hours. Set it to off to disable Hexy sign-in.",
+        kind: "string",
+        defaultValue: "https://hexy.agent-swarm.dev",
+        placeholder: "https://hexy.agent-swarm.dev",
+        docsUrl: `${DOCS}reference/environment-variables`,
       },
       {
         key: "SWARM_ORG_TEAM_SIZE",

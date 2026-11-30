@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import { validateChatSdkAdaptersValue } from "../integrations/chat-sdk/schema";
 import { parseTelemetryRanking, TELEMETRY_RANKING_KEY } from "../ranking/telemetry-ranking";
 import { validateQuickJSPoolSize } from "../scripts-runtime/executors/quickjs-pool-config";
@@ -714,6 +715,26 @@ const VALIDATED_KEYS: Record<string, ConfigValidator> = {
     return str === "" || normalizeOrgWebsite(str) === str
       ? null
       : "Invalid SWARM_ORG_WEBSITE (must be a public hostname such as example.com, without scheme, www, path or port)";
+  },
+  // The origin of Hexy Studio: a bare https origin (http for loopback), "off" to disable
+  // Hexy sign-in, or empty for the hosted default.
+  HEXY_STUDIO_URL: (value) => {
+    const str = String(value).trim();
+    if (str === "" || str === "off") return null;
+    const url = URL.canParse(str) ? new URL(str) : null;
+    const loopback = !!url && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+    return url &&
+      str === url.origin &&
+      (url.protocol === "https:" || (url.protocol === "http:" && loopback))
+      ? null
+      : "Invalid HEXY_STUDIO_URL (must be an https:// origin without a path, such as https://hexy.agent-swarm.dev, or off)";
+  },
+  // The address the API listens on: an IP literal, or empty for all interfaces.
+  SWARM_BIND_HOST: (value) => {
+    const str = String(value).trim();
+    return str === "" || isIP(str) !== 0
+      ? null
+      : "Invalid SWARM_BIND_HOST (must be an IP address such as 127.0.0.1 or ::1)";
   },
   ...enumValidator("SWARM_ORG_TEAM_SIZE", ["", ...COMPANY_TEAM_SIZES]),
   ...enumValidator("SWARM_ORG_USE_CASE", ["", ...COMPANY_USE_CASES]),
