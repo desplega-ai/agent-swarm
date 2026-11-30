@@ -61,12 +61,14 @@ export const BUILTIN_ROLES = [
       "objects.read",
       "objects.write",
       "page.launch",
+      "app.read",
+      "app.use",
     ],
   },
   {
     id: "rbac-role-viewer",
     name: "viewer",
-    description: "Read-only: no task, approval or script writes.",
+    description: "Read-only: no task, approval, app or script writes.",
     isBuiltin: true,
     grantsAll: false,
     sections: LEGACY_OPEN_SECTIONS,
@@ -79,6 +81,7 @@ export const BUILTIN_ROLES = [
       "objects.read",
       "page.launch",
       "task.read.own",
+      "app.read",
     ],
   },
   {
