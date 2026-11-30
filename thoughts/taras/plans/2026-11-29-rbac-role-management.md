@@ -596,7 +596,7 @@ The wrapper redirects only when the whoami query reports `isFetchedAfterMount`. 
 
 #### 3. Remaining authorization readers
 **File**: the `sql-admin-only` extension template under `templates/extensions/`, `src/slack/enrich.ts:167`
-**Changes**: The template gates on the task creator's RBAC roles (a join on `principal_roles`), not on the profile text. Fix its README. Regenerate with `bun run build:extension-catalog && bun run build:extension-schema`. Slack enrichment stops writing `member`.
+**Changes**: The template gates on the task creator's RBAC roles (a join on `principal_roles`), not on the profile text. Fix its README. Regenerate with `bun run build:extension-catalog && bun run build:extension-schema`. Slack enrichment keeps writing `member` until Phase 9 (moved on 2026-11-30): six dashboard controls still read an empty Title as admin-like, and Phase 9 removes that check.
 
 #### 4. Report and optional mapping command
 **File**: `src/be/rbac-roles.ts` (`runRbacCliCommand`), `src/cli.tsx`
@@ -638,7 +638,7 @@ The People page shows a plain "Title" text field with a note that it grants noth
 **File**: `apps/ui/src/pages/people/[id]/page.tsx` (`ROLE_PRESETS` `:50-54`, RoleSelect `:198`, `:379`), `apps/ui/src/pages/people/page.tsx`, `apps/ui/src/api/types.ts`
 **Changes**: Replace the RoleSelect with a text input labelled "Title". Helper text: "Shown to agents in task prompts. It grants nothing." Remove the presets. The list column and the search haystack use the title. Other readers of the field to move to `title`: `apps/ui/src/pages/connect/page.tsx:412,490`, `apps/ui/src/pages/tasks/page.tsx:375`, `apps/ui/src/pages/people/[id]/page.tsx:719`. The dashboard reads `title ?? role` and keeps writing `role` until `useFeatureGate` reports an API that accepts `title`: an older API drops the unknown field and answers 400.
 
-#### 2. isAdminLike call sites
+#### 2. isAdminLike call sites, then the Slack default
 **File**: `apps/ui/src/lib/user-role.ts` (delete), and its six callers
 **Changes**:
 
@@ -650,6 +650,8 @@ The People page shows a plain "Title" text field with a note that it grants noth
 | `components/dashboard/fleet-benchmark-card.tsx:71` | `useCan('config.write.any')` |
 | `components/dashboard/dashboard-nudges.tsx:62` | `useCan('config.write.any')` |
 | `lib/feedback-popup.ts:114` | take a boolean from the caller |
+
+In the same PR, `src/slack/enrich.ts` stops writing `member` and its onboarding assertion changes.
 
 On an operator-key tab these controls now show for every picked user. That matches every other grant check in the dashboard.
 
