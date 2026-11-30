@@ -560,6 +560,7 @@ export async function revokeToken(tokenId: string, actor: IdentityActor): Promis
       { tokenId, label: row.label, preview: row.tokenPreview },
       null,
     );
+    getStorage().afterCommit(() => closeSessionTokenConnections([tokenId]));
   });
 }
 
@@ -586,6 +587,7 @@ export async function revokeAllUserCredentials(
       );
     }
     await usersRepo().spendUnusedConnectorCodes(userId, now);
+    getStorage().afterCommit(() => closeSessionTokenConnections(live.map((token) => token.id)));
   });
 }
 
