@@ -7,7 +7,7 @@ status: in-progress
 autonomy: critical
 commit_per_phase: true
 base: origin/main at 4237c90927 (2026-11-29)
-worktree: ~/.t3/worktrees/agent-swarm/t3-4f0f887b-c18b4131b3ff8174 (branch feat/rbac-role-management)
+worktree: ~/.t3/worktrees/agent-swarm/t3-4f0f887b-c18b4131b3ff8174 (PR 1: feat/rbac-role-management, merged; PR 2: feat/rbac-roles-ui)
 research: thoughts/taras/research/2026-11-29-rbac-role-management-research.json
 ---
 
@@ -124,6 +124,8 @@ Verify with the Manual E2E section at the end.
 | 2 | 5 to 6 | Dashboard: Roles page, People and invite role select |
 | 3 | 7 | Dashboard: page visibility |
 | 4 | 8 to 9 | Title rename and approvals on RBAC roles |
+
+Order change (Taras, 2026-11-30): PR 1 is merged (#3818, `954a6d1b81`). Phase 8 runs in parallel with Phase 5 in its own worktree and ships as its own PR. Phase 9 follows Phase 8.
 
 ## Quick Verification Reference
 
@@ -387,7 +389,7 @@ An operator sets which role a new user gets outside invites. The setting is a gl
 #### Automated Verification:
 - [x] The scenarios pass on both engines: `bun run e2e --only rbac-default-role` and `bun run e2e --engine postgres --only rbac-default-role`
 - [x] The trigger scenario still passes: `bun run e2e --only trigger-rbac-default-role`
-- [ ] The strict contract passes: `bun run e2e --strict`
+- [x] The strict contract passes: `bun run e2e --strict`
 - [x] Dashboard build passes with the new catalog entry: `cd apps/ui && bun install --frozen-lockfile && bun run lint && bunx tsc -b`
 - [x] Docs index is fresh if frontmatter changed: `bun run build:docs-index`
 
@@ -429,7 +431,7 @@ Editor layout:
 - The Roles entry, its routes and the role mutations are behind `useFeatureGate` with the API version that ships PR 1. On an older API the page does not show.
 - Delete shows the holder count and the server message on 409.
 
-Presets on "New role". They only prefill the grid. **Taras: align on this list.**
+Presets on "New role". They only prefill the grid. All six stay (Taras, 2026-11-30).
 
 | Preset | Levels | Pages |
 |---|---|---|
@@ -440,24 +442,32 @@ Presets on "New role". They only prefill the grid. **Taras: align on this list.*
 | Operator | Builder + Integrations, Agents & runtime, Configuration, Usage: Manage | every page except people, roles, secrets |
 | Blank | all None | none |
 
-Reviewer note: the Requester and Viewer presets copy built-in roles. They stay in the list as starting points for a variant. Drop them if you prefer a shorter list.
+The gate constant for the Roles page, its mutations and the Phase 6 controls is `RBAC_ROLES_MIN_VERSION = "2.16.4"` (main was at 2.16.3 when PR 1 merged).
 
 #### 3. Tests
 **File**: `packages/ui-e2e/specs/roles.spec.ts` (new), `packages/ui-e2e/specs/routes.ts`, `apps/ui/src/pages/settings/settings-layout.test.tsx`
 **Changes**: Spec 1 creates a role from the "Sessions only" preset, checks the POST body, reloads and checks persistence, and checks that a built-in role is read-only. Spec 2 edits an area, deletes the role, and checks the 409 message while a user holds it. Add `/settings/roles` to the route smoke.
 
+### Phase 5 results (2026-11-30)
+
+- Presets: the API refuses a page whose area is None. Requester, Viewer and Builder set Apps (Use), Approvals (View) and Agents & runtime (View, Agents page only). Taras: a viewer and a requester must see apps, so both presets keep Apps at Use (`app.use`).
+- Layout: no stats rail (Taras). People, pages and permissions sit in the header.
+- Server change: `deriveLevels` reads an area as Manage when the role holds any of its Manage verbs (Taras). With "every", a release that adds a verb showed View for every stored Manage, and the next access save dropped the verbs. Moving a verb from View to Manage needs a migration. Proof: `rbac-role-management`, control run.
+- A save sends only what changed. An edit on a role that another admin changed in the same field is blocked ("Discard my changes"). Not covered: a write between the last 5 s poll and the PATCH.
+- Review: two `gpt-6.2-astra` passes. Fixed: both access-restore bugs, the catalog-shape crash, the draft lost on a failed poll, keyboard access to the list, edits during a running write, the delete dialog (pending and focus), breadcrumb polling, weak spec waits. Not changed: writes stay enabled while a health poll fails (the server still decides), the invite dialog polls at the repo default of 5 s.
+
 ### Success Criteria:
 
 #### Automated Verification:
-- [ ] Dashboard checks pass: `cd apps/ui && bun install --frozen-lockfile && bun run lint && bunx tsc -b`
-- [ ] Token check passes: `cd apps/ui && bun run check:tokens`
-- [ ] Dashboard unit tests pass: `bun run test:root -- apps/ui/src/pages/settings apps/ui/src/app`
-- [ ] The new spec passes: `bun run e2e:ui -- specs/roles.spec.ts`
-- [ ] The route smoke passes: `bun run e2e:ui -- --no-build --grep @smoke`
+- [x] Dashboard checks pass: `cd apps/ui && bun install --frozen-lockfile && bun run lint && bunx tsc -b`
+- [x] Token check passes: `cd apps/ui && bun run check:tokens`
+- [x] Dashboard unit tests pass: `bun run test:root -- apps/ui/src/pages/settings apps/ui/src/app`
+- [x] The new spec passes: `bun run e2e:ui -- specs/roles.spec.ts`
+- [x] The route smoke passes: `bun run e2e:ui -- --no-build --grep @smoke`
 
 #### Automated QA:
-- [ ] The agent drives the page with `agent-browser` against `DESPLEGA_TELEMETRY_ENV=test bun run start:http` and `cd apps/ui && bun run dev`: creates a role from each preset, edits one, deletes one. It saves screenshots of the list and the editor at 1280x800 and 390x844, in light and dark.
-- [ ] The agent records the create flow with `agent-browser record start /tmp/rbac-roles-create.mp4 --cursor`.
+- [x] The agent drives the page with `agent-browser` against `DESPLEGA_TELEMETRY_ENV=test bun run start:http` and `cd apps/ui && bun run dev`: creates a role from each preset, edits one, deletes one. It saves screenshots of the list and the editor at 1280x800 and 390x844, in light and dark.
+- [x] The agent records the create flow with `agent-browser record start /tmp/rbac-roles-create.mp4 --cursor`.
 
 #### Manual Verification:
 - [ ] Taras checks the editor layout and the preset list in his browser.
@@ -490,19 +500,29 @@ The person page has an "Access" control that sets the real RBAC role. The People
 **File**: `packages/ui-e2e/specs/people-roles.spec.ts` (new), the existing invite spec under `packages/ui-e2e/specs/`
 **Changes**: Assign a custom role on People and check `GET /api/users/{id}/roles` and the list chip. Invite with a custom role and check the invited user's roles.
 
+### Phase 6 results (2026-11-30)
+
+- The plan said that the invite dialog preselects `requester` "as today". Main preselects Admin. Taras: the default role, else Requester.
+- API additions (Taras: yes to the first): `defaultRole: { configured, effective, source }` on `GET /api/rbac/roles`, and an optional `expected` list on `PUT /api/users/{id}/roles` (409 `roles_changed` inside the write transaction). The Access card sends `expected`, so a save never restores a role that another admin removed.
+- Changing your own role away from full access asks first (Taras).
+- A failed role read preselects nothing in the invite dialog.
+- Older API: Access card, Access column, default control and custom invite roles are hidden, the invite dialog is as on main.
+- Not covered: role edits on a person whose merge is running, a custom role deleted while the invite dialog is open, the default control with RBAC off (the server refuses the write).
+- Phase 7 must change the docs sentence "the dashboard does not hide pages yet" in `team-collaboration.mdx`.
+
 ### Success Criteria:
 
 #### Automated Verification:
-- [ ] Dashboard checks pass: `cd apps/ui && bun run lint && bunx tsc -b`
-- [ ] The specs pass: `bun run e2e:ui -- specs/people-roles.spec.ts` and the invites spec
-- [ ] A spec sets the default role from a user-token tab and checks the disabled state on an operator-key tab: `bun run e2e:ui -- --no-build specs/roles.spec.ts`
-- [ ] The full UI suite passes: `bun run e2e:ui -- --no-build`
+- [x] Dashboard checks pass: `cd apps/ui && bun run lint && bunx tsc -b`
+- [x] The specs pass: `bun run e2e:ui -- specs/people-roles.spec.ts` and the invites spec
+- [x] A spec sets the default role from a user-token tab and checks the disabled state on an operator-key tab: `bun run e2e:ui -- --no-build specs/roles.spec.ts`
+- [x] The full UI suite passes: `bun run e2e:ui -- --no-build`
 
 #### Automated QA:
-- [ ] The agent assigns a custom role to a seeded user with `agent-browser`, invites a new person with the same role, and saves screenshots of the Access card and the invite dialog.
+- [x] The agent assigns a custom role to a seeded user with `agent-browser`, invites a new person with the same role, and saves screenshots of the Access card and the invite dialog.
 
 #### Manual Verification:
-- [ ] None.
+- [x] None.
 
 **Implementation Note**: Commit as `[phase 6] role select on people and invites`. Open PR 2 with screenshots and one recording in `## Before / after`. Stop for review.
 

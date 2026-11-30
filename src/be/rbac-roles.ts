@@ -132,6 +132,8 @@ function isPrimaryRole(row: RoleRow): boolean {
   return row.isBuiltin === 0 || BUILTIN_PRIMARY_NAMES.includes(row.name);
 }
 
+type DefaultRoleSource = "config" | "env" | "builtin";
+
 export async function findEligibleDefaultRole(name: string): Promise<RoleRow | null> {
   const repo = rbacRepo();
   const role = await repo.findRoleByName(name);
@@ -141,12 +143,28 @@ export async function findEligibleDefaultRole(name: string): Promise<RoleRow | n
 }
 
 /** The stored global row, then the deployment env value, then admin. */
-export async function getDefaultRoleName(): Promise<string> {
+async function readDefaultRole(): Promise<{ name: string; source: DefaultRoleSource }> {
   const configs = await getSwarmConfigs({ scope: "global", key: RBAC_DEFAULT_ROLE_KEY });
   const stored = configs.find((config) => config.scopeId === null);
-  if (stored) return stored.value;
+  if (stored) return { name: stored.value, source: "config" };
   const { getDeploymentEnvValue } = await import("../http/core");
-  return getDeploymentEnvValue(RBAC_DEFAULT_ROLE_KEY) ?? "admin";
+  const env = getDeploymentEnvValue(RBAC_DEFAULT_ROLE_KEY);
+  return env === undefined ? { name: "admin", source: "builtin" } : { name: env, source: "env" };
+}
+
+export async function getDefaultRoleName(): Promise<string> {
+  return (await readDefaultRole()).name;
+}
+
+/** `effective` is admin when the configured role does not exist or cannot be a default. */
+export async function describeDefaultRole(): Promise<{
+  configured: string;
+  effective: string;
+  source: DefaultRoleSource;
+}> {
+  const { name, source } = await readDefaultRole();
+  const eligible = (await findEligibleDefaultRole(name)) !== null;
+  return { configured: name, effective: eligible ? name : "admin", source };
 }
 
 /** Apply inside the transaction that attaches the user's initial admin role. */
@@ -428,6 +446,9 @@ export async function invalidateRoleHoldersAfterCommit(roleId: string): Promise<
 
 export class InvalidRoleSetError extends Error {}
 
+/** The user's roles are not the ones the caller read. */
+export class RolesChangedError extends Error {}
+
 /** A user actor tried to add a role that lists an operator-granted verb. */
 export class OperatorGrantedRoleError extends Error {
   constructor(readonly roles: string[]) {
@@ -457,12 +478,14 @@ export async function assertNotLastAdmin(userId: string): Promise<void> {
  * (admin, requester, viewer or a custom role) plus any extra roles. Refuses to leave the
  * swarm without an active grant-all user. `actorUserId` is the acting user,
  * or null for the operator key: a user actor gets OperatorGrantedRoleError
- * when the set adds a role with an operator-granted verb.
+ * when the set adds a role with an operator-granted verb. With `expected`, a
+ * user whose roles changed since the caller read them is left as is.
  */
 export async function setUserRoles(
   userId: string,
   roleNames: string[],
   actorUserId: string | null,
+  expected?: string[],
 ): Promise<{ before: string[]; after: string[] }> {
   const names = [...new Set(roleNames)];
   const storage = getStorage();
@@ -479,6 +502,12 @@ export async function setUserRoles(
       );
     }
     const current = await rbacRepo().listUserRoles(userId);
+    if (expected) {
+      const read = new Set(expected);
+      if (read.size !== current.length || current.some((row) => !read.has(row.name))) {
+        throw new RolesChangedError();
+      }
+    }
     // A user actor may keep or drop a role with an operator-granted verb but
     // never add one. Checked against `current` inside this transaction, so a
     // concurrent revoke cannot slip between the check and the write.

@@ -73086,11 +73086,37 @@
                           "levels"
                         ]
                       }
+                    },
+                    "defaultRole": {
+                      "type": "object",
+                      "properties": {
+                        "configured": {
+                          "type": "string"
+                        },
+                        "effective": {
+                          "type": "string"
+                        },
+                        "source": {
+                          "type": "string",
+                          "enum": [
+                            "config",
+                            "env",
+                            "builtin"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "configured",
+                        "effective",
+                        "source"
+                      ],
+                      "description": "The role of people created outside invites. `effective` is admin when the configured role does not exist or cannot be a default. A person still gets admin while no other active admin exists."
                     }
                   },
                   "required": [
                     "roles",
-                    "areas"
+                    "areas",
+                    "defaultRole"
                   ]
                 }
               }
@@ -73517,6 +73543,34 @@
                         "fetch-credentials"
                       ]
                     }
+                  },
+                  "expected": {
+                    "type": "object",
+                    "properties": {
+                      "areas": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "string",
+                          "enum": [
+                            "none",
+                            "view",
+                            "manage"
+                          ]
+                        }
+                      },
+                      "sections": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "areas",
+                      "sections"
+                    ],
+                    "additionalProperties": false,
+                    "description": "The access the caller read. Other stored access fails with 409."
                   }
                 },
                 "additionalProperties": false
@@ -73567,6 +73621,16 @@
           },
           "404": {
             "description": "Role not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`role_changed`: the stored access is not `expected`",
             "content": {
               "application/json": {
                 "schema": {
@@ -73746,6 +73810,13 @@
                       "minLength": 1
                     },
                     "minItems": 1
+                  },
+                  "expected": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "The role names the caller read. Other current roles fail with 409."
                   }
                 },
                 "required": [
@@ -73798,7 +73869,7 @@
             }
           },
           "409": {
-            "description": "Would leave no active admin",
+            "description": "`last_admin`: would leave no active admin. `roles_changed`: the roles are not `expected`",
             "content": {
               "application/json": {
                 "schema": {

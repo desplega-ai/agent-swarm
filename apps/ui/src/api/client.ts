@@ -117,6 +117,9 @@ import type {
   PricingTokenClass,
   PromptTemplate,
   PromptTemplateHistory,
+  RbacRole,
+  RbacRoleCreateInput,
+  RbacRoleInput,
   RbacRolesResponse,
   ReasoningEffortLevel,
   ResolveUnmappedInput,
@@ -206,6 +209,7 @@ import type {
   UserIdentity,
   UserMergeJob,
   UserMergeJobResponse,
+  UserRbacRoles,
   UserResponse,
   UsersResponse,
   WhoamiResponse,
@@ -3606,10 +3610,55 @@ class ApiClient {
   }
 
   async fetchRbacRoles(): Promise<RbacRolesResponse> {
-    const url = `${this.getBaseUrl()}/api/rbac/roles`;
-    const res = await fetch(url, { headers: this.getHeaders() });
-    if (!res.ok) throw new Error(`Failed to fetch roles: ${res.status}`);
-    return (await res.json()) as RbacRolesResponse;
+    return this.rbacRequest("GET", "/api/rbac/roles", "Failed to fetch roles");
+  }
+
+  async createRbacRole(input: RbacRoleCreateInput): Promise<RbacRole> {
+    return this.rbacRequest("POST", "/api/rbac/roles", "Failed to create role", input);
+  }
+
+  async updateRbacRole(id: string, input: RbacRoleInput): Promise<RbacRole> {
+    const path = `/api/rbac/roles/${encodeURIComponent(id)}`;
+    return this.rbacRequest("PATCH", path, "Failed to save role", input);
+  }
+
+  async deleteRbacRole(id: string): Promise<void> {
+    const path = `/api/rbac/roles/${encodeURIComponent(id)}`;
+    await this.rbacRequest("DELETE", path, "Failed to delete role");
+  }
+
+  async fetchUserRoles(userId: string): Promise<UserRbacRoles> {
+    const path = `/api/users/${encodeURIComponent(userId)}/roles`;
+    return this.rbacRequest("GET", path, "Failed to fetch the person's roles");
+  }
+
+  /**
+   * Replaces the person's roles: exactly one main role plus any extras, by name.
+   * Fails with `roles_changed` when the person no longer holds `expected`.
+   */
+  async setUserRoles(userId: string, roles: string[], expected: string[]): Promise<UserRbacRoles> {
+    const path = `/api/users/${encodeURIComponent(userId)}/roles`;
+    const body = { roles, expected };
+    return this.rbacRequest("PUT", path, "Failed to save the person's roles", body);
+  }
+
+  /** The thrown message is the server's own when it sends one. */
+  private async rbacRequest<T>(
+    method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE",
+    path: string,
+    failure: string,
+    body?: unknown,
+  ): Promise<T> {
+    const res = await fetch(`${this.getBaseUrl()}${path}`, {
+      method,
+      headers: this.getHeaders(),
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    if (!res.ok) {
+      const error = (await res.json().catch(() => null)) as { error?: string } | null;
+      throw new Error(error?.error ?? `${failure}: ${res.status}`);
+    }
+    return (await res.json()) as T;
   }
 
   async revokeUserToken(id: string, tokenId: string): Promise<User> {

@@ -39594,6 +39594,13 @@ export interface operations {
                             levels: ("none" | "view" | "manage")[];
                             viewLabel?: string;
                         }[];
+                        /** @description The role of people created outside invites. `effective` is admin when the configured role does not exist or cannot be a default. A person still gets admin while no other active admin exists. */
+                        defaultRole: {
+                            configured: string;
+                            effective: string;
+                            /** @enum {string} */
+                            source: "config" | "env" | "builtin";
+                        };
                     };
                 };
             };
@@ -39794,6 +39801,13 @@ export interface operations {
                         "usage-budgets"?: "none" | "view" | "manage";
                     };
                     sections?: ("home" | "sessions" | "files" | "pages" | "apps" | "schedules" | "workflows" | "approvals" | "channels" | "tools" | "ai-providers" | "agents" | "tasks" | "skills" | "memory" | "scripts" | "usage" | "people" | "roles" | "configuration" | "extensions" | "runtime-pools" | "repos" | "debug" | "secrets" | "templates" | "playground" | "fetch-credentials")[];
+                    /** @description The access the caller read. Other stored access fails with 409. */
+                    expected?: {
+                        areas: {
+                            [key: string]: "none" | "view" | "manage";
+                        };
+                        sections: string[];
+                    };
                 };
             };
         };
@@ -39836,6 +39850,15 @@ export interface operations {
             };
             /** @description Role not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `role_changed`: the stored access is not `expected` */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -39889,6 +39912,8 @@ export interface operations {
             content: {
                 "application/json": {
                     roles: string[];
+                    /** @description The role names the caller read. Other current roles fail with 409. */
+                    expected?: string[];
                 };
             };
         };
@@ -39929,7 +39954,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Would leave no active admin */
+            /** @description `last_admin`: would leave no active admin. `roles_changed`: the roles are not `expected` */
             409: {
                 headers: {
                     [name: string]: unknown;
