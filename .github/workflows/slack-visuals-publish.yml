@@ -194,7 +194,7 @@ jobs:
       # dependency's install script must not see the agent-fs key.
       - name: Install agent-fs CLI
         run: |
-          npm i -g @desplega.ai/agent-fs@0.18.41
+          npm i -g @desplega.ai/agent-fs@0.18.42
 
       # The images go to agent-fs as a public, non-expiring share site, not to a git branch, so
       # they never grow the repository. Same agent-fs secrets as the UI E2E report.

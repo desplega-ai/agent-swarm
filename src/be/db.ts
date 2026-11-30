@@ -649,6 +649,10 @@ export async function getSlackRenderV2ActivatedAt(): Promise<string | null> {
 }
 
 export async function ensureSlackRenderV2Activation(): Promise<string> {
+  // The row is written once and never changes. Every render pass calls this, so read first (the
+  // repository caches the read) and insert only when it is missing: an insert drops that cache.
+  const existing = await getSlackRenderV2ActivatedAt();
+  if (existing) return existing;
   const activatedAt = new Date().toISOString();
   await getStorage().repos.slack.ensureRenderV2Activation(activatedAt);
   const persisted = await getSlackRenderV2ActivatedAt();
@@ -662,6 +666,9 @@ export async function getSlackDelegationActivatedAt(): Promise<string | null> {
 }
 
 export async function ensureSlackDelegationActivation(): Promise<string> {
+  // Same as ensureSlackRenderV2Activation: set once, so a present value needs no write.
+  const existing = await getSlackDelegationActivatedAt();
+  if (existing) return existing;
   const activatedAt = new Date().toISOString();
   await getStorage().repos.slack.ensureDelegationActivation(activatedAt);
   const persisted = await getSlackDelegationActivatedAt();
@@ -5635,12 +5642,14 @@ export async function insertActiveSession(session: {
   return row;
 }
 
-export async function deleteActiveSession(taskId: string): Promise<boolean> {
-  return (await getStorage().repos.agents.deleteActiveSessionByTask(taskId)) > 0;
+/** With `agentId`, deletes only that agent's rows. */
+export async function deleteActiveSession(taskId: string, agentId?: string): Promise<boolean> {
+  return (await getStorage().repos.agents.deleteActiveSessionByTask(taskId, agentId)) > 0;
 }
 
-export async function deleteActiveSessionById(id: string): Promise<boolean> {
-  return (await getStorage().repos.agents.deleteActiveSessionById(id)) > 0;
+/** With `agentId`, deletes only that agent's row. */
+export async function deleteActiveSessionById(id: string, agentId?: string): Promise<boolean> {
+  return (await getStorage().repos.agents.deleteActiveSessionById(id, agentId)) > 0;
 }
 
 export async function getActiveSessions(
@@ -5653,9 +5662,12 @@ export async function getActiveSessions(
   )) as ActiveSession[];
 }
 
-export async function heartbeatActiveSession(taskId: string): Promise<boolean> {
+/** With `agentId`, touches only that agent's rows. */
+export async function heartbeatActiveSession(taskId: string, agentId?: string): Promise<boolean> {
   const now = new Date().toISOString();
-  return (await getStorage().repos.agents.heartbeatActiveSession(taskId, now)) > 0;
+  return (
+    (await getStorage().repos.agents.heartbeatActiveSession(taskId, now, undefined, agentId)) > 0
+  );
 }
 
 export async function cleanupStaleSessions(maxAgeMinutes = 30): Promise<number> {
@@ -5667,14 +5679,18 @@ export async function cleanupAgentSessions(agentId: string): Promise<number> {
   return await getStorage().repos.agents.deleteActiveSessionsByAgent(agentId);
 }
 
-/** Update providerSessionId on an active session identified by taskId */
+/** Update providerSessionId on an active session identified by taskId; with `agentId`, only that agent's rows. */
 export async function updateActiveSessionProviderSessionId(
   taskId: string,
   providerSessionId: string,
+  agentId?: string,
 ): Promise<boolean> {
   return (
-    (await getStorage().repos.agents.setActiveSessionProviderSessionId(taskId, providerSessionId)) >
-    0
+    (await getStorage().repos.agents.setActiveSessionProviderSessionId(
+      taskId,
+      providerSessionId,
+      agentId,
+    )) > 0
   );
 }
 

@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Agent Swarm API",
-    "version": "2.16.2",
+    "version": "2.16.3",
     "description": "Multi-agent orchestration API for Claude Code, Codex, and Gemini CLI. Enables task distribution, agent communication, and service discovery.\n\nMCP tools are documented separately in [MCP.md](./MCP.md)."
   },
   "servers": [
@@ -33995,6 +33995,60 @@
                           },
                           "lastUpdatedAt": {
                             "type": "string"
+                          },
+                          "seed": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "properties": {
+                              "source": {
+                                "type": "string",
+                                "enum": [
+                                  "tier"
+                                ]
+                              },
+                              "tier": {
+                                "type": "string",
+                                "enum": [
+                                  "smol",
+                                  "regular",
+                                  "smart",
+                                  "ultra"
+                                ]
+                              },
+                              "state": {
+                                "type": "string",
+                                "enum": [
+                                  "default",
+                                  "edited"
+                                ]
+                              },
+                              "defaults": {
+                                "type": "object",
+                                "properties": {
+                                  "description": {
+                                    "type": "string"
+                                  },
+                                  "members": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  }
+                                },
+                                "required": [
+                                  "description",
+                                  "members"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "source",
+                              "tier",
+                              "state",
+                              "defaults"
+                            ]
                           }
                         },
                         "required": [
@@ -34102,6 +34156,60 @@
                     },
                     "lastUpdatedAt": {
                       "type": "string"
+                    },
+                    "seed": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "source": {
+                          "type": "string",
+                          "enum": [
+                            "tier"
+                          ]
+                        },
+                        "tier": {
+                          "type": "string",
+                          "enum": [
+                            "smol",
+                            "regular",
+                            "smart",
+                            "ultra"
+                          ]
+                        },
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "default",
+                            "edited"
+                          ]
+                        },
+                        "defaults": {
+                          "type": "object",
+                          "properties": {
+                            "description": {
+                              "type": "string"
+                            },
+                            "members": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": [
+                            "description",
+                            "members"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "source",
+                        "tier",
+                        "state",
+                        "defaults"
+                      ]
                     }
                   },
                   "required": [
@@ -34208,6 +34316,60 @@
                     },
                     "lastUpdatedAt": {
                       "type": "string"
+                    },
+                    "seed": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "source": {
+                          "type": "string",
+                          "enum": [
+                            "tier"
+                          ]
+                        },
+                        "tier": {
+                          "type": "string",
+                          "enum": [
+                            "smol",
+                            "regular",
+                            "smart",
+                            "ultra"
+                          ]
+                        },
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "default",
+                            "edited"
+                          ]
+                        },
+                        "defaults": {
+                          "type": "object",
+                          "properties": {
+                            "description": {
+                              "type": "string"
+                            },
+                            "members": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": [
+                            "description",
+                            "members"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "source",
+                        "tier",
+                        "state",
+                        "defaults"
+                      ]
                     }
                   },
                   "required": [
@@ -34314,6 +34476,60 @@
                     },
                     "lastUpdatedAt": {
                       "type": "string"
+                    },
+                    "seed": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "source": {
+                          "type": "string",
+                          "enum": [
+                            "tier"
+                          ]
+                        },
+                        "tier": {
+                          "type": "string",
+                          "enum": [
+                            "smol",
+                            "regular",
+                            "smart",
+                            "ultra"
+                          ]
+                        },
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "default",
+                            "edited"
+                          ]
+                        },
+                        "defaults": {
+                          "type": "object",
+                          "properties": {
+                            "description": {
+                              "type": "string"
+                            },
+                            "members": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": [
+                            "description",
+                            "members"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "source",
+                        "tier",
+                        "state",
+                        "defaults"
+                      ]
                     }
                   },
                   "required": [
@@ -34520,6 +34736,60 @@
                     },
                     "lastUpdatedAt": {
                       "type": "string"
+                    },
+                    "seed": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "source": {
+                          "type": "string",
+                          "enum": [
+                            "tier"
+                          ]
+                        },
+                        "tier": {
+                          "type": "string",
+                          "enum": [
+                            "smol",
+                            "regular",
+                            "smart",
+                            "ultra"
+                          ]
+                        },
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "default",
+                            "edited"
+                          ]
+                        },
+                        "defaults": {
+                          "type": "object",
+                          "properties": {
+                            "description": {
+                              "type": "string"
+                            },
+                            "members": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": [
+                            "description",
+                            "members"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "source",
+                        "tier",
+                        "state",
+                        "defaults"
+                      ]
                     }
                   },
                   "required": [
@@ -34699,6 +34969,75 @@
                           },
                           "lastUpdatedAt": {
                             "type": "string"
+                          },
+                          "seed": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "properties": {
+                              "source": {
+                                "type": "string",
+                                "enum": [
+                                  "tier",
+                                  "agent-config"
+                                ]
+                              },
+                              "tier": {
+                                "type": "string",
+                                "enum": [
+                                  "smol",
+                                  "regular",
+                                  "smart",
+                                  "ultra"
+                                ]
+                              },
+                              "state": {
+                                "type": "string",
+                                "enum": [
+                                  "default",
+                                  "refresh-pending",
+                                  "edited"
+                                ]
+                              },
+                              "defaults": {
+                                "type": "object",
+                                "properties": {
+                                  "model": {
+                                    "type": "string"
+                                  },
+                                  "effort": {
+                                    "type": "null"
+                                  },
+                                  "allowCustomModel": {
+                                    "type": "boolean"
+                                  },
+                                  "description": {
+                                    "type": "string"
+                                  },
+                                  "fallbacks": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "credentials": {
+                                    "type": "null"
+                                  }
+                                },
+                                "required": [
+                                  "model",
+                                  "effort",
+                                  "allowCustomModel",
+                                  "description",
+                                  "fallbacks",
+                                  "credentials"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "source"
+                            ]
                           }
                         },
                         "required": [
@@ -34918,6 +35257,75 @@
                     },
                     "lastUpdatedAt": {
                       "type": "string"
+                    },
+                    "seed": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "source": {
+                          "type": "string",
+                          "enum": [
+                            "tier",
+                            "agent-config"
+                          ]
+                        },
+                        "tier": {
+                          "type": "string",
+                          "enum": [
+                            "smol",
+                            "regular",
+                            "smart",
+                            "ultra"
+                          ]
+                        },
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "default",
+                            "refresh-pending",
+                            "edited"
+                          ]
+                        },
+                        "defaults": {
+                          "type": "object",
+                          "properties": {
+                            "model": {
+                              "type": "string"
+                            },
+                            "effort": {
+                              "type": "null"
+                            },
+                            "allowCustomModel": {
+                              "type": "boolean"
+                            },
+                            "description": {
+                              "type": "string"
+                            },
+                            "fallbacks": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "credentials": {
+                              "type": "null"
+                            }
+                          },
+                          "required": [
+                            "model",
+                            "effort",
+                            "allowCustomModel",
+                            "description",
+                            "fallbacks",
+                            "credentials"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "source"
+                      ]
                     }
                   },
                   "required": [
@@ -35082,6 +35490,75 @@
                     },
                     "lastUpdatedAt": {
                       "type": "string"
+                    },
+                    "seed": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "source": {
+                          "type": "string",
+                          "enum": [
+                            "tier",
+                            "agent-config"
+                          ]
+                        },
+                        "tier": {
+                          "type": "string",
+                          "enum": [
+                            "smol",
+                            "regular",
+                            "smart",
+                            "ultra"
+                          ]
+                        },
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "default",
+                            "refresh-pending",
+                            "edited"
+                          ]
+                        },
+                        "defaults": {
+                          "type": "object",
+                          "properties": {
+                            "model": {
+                              "type": "string"
+                            },
+                            "effort": {
+                              "type": "null"
+                            },
+                            "allowCustomModel": {
+                              "type": "boolean"
+                            },
+                            "description": {
+                              "type": "string"
+                            },
+                            "fallbacks": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "credentials": {
+                              "type": "null"
+                            }
+                          },
+                          "required": [
+                            "model",
+                            "effort",
+                            "allowCustomModel",
+                            "description",
+                            "fallbacks",
+                            "credentials"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "source"
+                      ]
                     }
                   },
                   "required": [
@@ -35288,6 +35765,75 @@
                     },
                     "lastUpdatedAt": {
                       "type": "string"
+                    },
+                    "seed": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "source": {
+                          "type": "string",
+                          "enum": [
+                            "tier",
+                            "agent-config"
+                          ]
+                        },
+                        "tier": {
+                          "type": "string",
+                          "enum": [
+                            "smol",
+                            "regular",
+                            "smart",
+                            "ultra"
+                          ]
+                        },
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "default",
+                            "refresh-pending",
+                            "edited"
+                          ]
+                        },
+                        "defaults": {
+                          "type": "object",
+                          "properties": {
+                            "model": {
+                              "type": "string"
+                            },
+                            "effort": {
+                              "type": "null"
+                            },
+                            "allowCustomModel": {
+                              "type": "boolean"
+                            },
+                            "description": {
+                              "type": "string"
+                            },
+                            "fallbacks": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "credentials": {
+                              "type": "null"
+                            }
+                          },
+                          "required": [
+                            "model",
+                            "effort",
+                            "allowCustomModel",
+                            "description",
+                            "fallbacks",
+                            "credentials"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "source"
+                      ]
                     }
                   },
                   "required": [
@@ -41524,7 +42070,9 @@
               "type": [
                 "integer",
                 "null"
-              ]
+              ],
+              "minimum": 0,
+              "maximum": 1200
             },
             "required": false,
             "name": "limit",
@@ -41535,7 +42083,8 @@
               "type": [
                 "integer",
                 "null"
-              ]
+              ],
+              "minimum": 0
             },
             "required": false,
             "name": "offset",
@@ -58750,6 +59299,16 @@
           },
           "400": {
             "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The task's active session belongs to another agent",
             "content": {
               "application/json": {
                 "schema": {

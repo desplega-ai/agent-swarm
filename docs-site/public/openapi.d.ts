@@ -13413,6 +13413,18 @@ export interface paths {
                                 members: string[];
                                 createdAt: string;
                                 lastUpdatedAt: string;
+                                seed?: {
+                                    /** @enum {string} */
+                                    source: "tier";
+                                    /** @enum {string} */
+                                    tier: "smol" | "regular" | "smart" | "ultra";
+                                    /** @enum {string} */
+                                    state: "default" | "edited";
+                                    defaults: {
+                                        description: string;
+                                        members: string[];
+                                    };
+                                } | null;
                             }[];
                         };
                     };
@@ -13456,6 +13468,18 @@ export interface paths {
                             members: string[];
                             createdAt: string;
                             lastUpdatedAt: string;
+                            seed?: {
+                                /** @enum {string} */
+                                source: "tier";
+                                /** @enum {string} */
+                                tier: "smol" | "regular" | "smart" | "ultra";
+                                /** @enum {string} */
+                                state: "default" | "edited";
+                                defaults: {
+                                    description: string;
+                                    members: string[];
+                                };
+                            } | null;
                         };
                     };
                 };
@@ -13527,6 +13551,18 @@ export interface paths {
                             members: string[];
                             createdAt: string;
                             lastUpdatedAt: string;
+                            seed?: {
+                                /** @enum {string} */
+                                source: "tier";
+                                /** @enum {string} */
+                                tier: "smol" | "regular" | "smart" | "ultra";
+                                /** @enum {string} */
+                                state: "default" | "edited";
+                                defaults: {
+                                    description: string;
+                                    members: string[];
+                                };
+                            } | null;
                         };
                     };
                 };
@@ -13636,6 +13672,18 @@ export interface paths {
                             members: string[];
                             createdAt: string;
                             lastUpdatedAt: string;
+                            seed?: {
+                                /** @enum {string} */
+                                source: "tier";
+                                /** @enum {string} */
+                                tier: "smol" | "regular" | "smart" | "ultra";
+                                /** @enum {string} */
+                                state: "default" | "edited";
+                                defaults: {
+                                    description: string;
+                                    members: string[];
+                                };
+                            } | null;
                         };
                     };
                 };
@@ -13714,6 +13762,18 @@ export interface paths {
                             members: string[];
                             createdAt: string;
                             lastUpdatedAt: string;
+                            seed?: {
+                                /** @enum {string} */
+                                source: "tier";
+                                /** @enum {string} */
+                                tier: "smol" | "regular" | "smart" | "ultra";
+                                /** @enum {string} */
+                                state: "default" | "edited";
+                                defaults: {
+                                    description: string;
+                                    members: string[];
+                                };
+                            } | null;
                         };
                     };
                 };
@@ -13799,6 +13859,22 @@ export interface paths {
                                 fallbacks: string[];
                                 createdAt: string;
                                 lastUpdatedAt: string;
+                                seed?: {
+                                    /** @enum {string} */
+                                    source: "tier" | "agent-config";
+                                    /** @enum {string} */
+                                    tier?: "smol" | "regular" | "smart" | "ultra";
+                                    /** @enum {string} */
+                                    state?: "default" | "refresh-pending" | "edited";
+                                    defaults?: {
+                                        model: string;
+                                        effort: null;
+                                        allowCustomModel: boolean;
+                                        description: string;
+                                        fallbacks: string[];
+                                        credentials: null;
+                                    };
+                                } | null;
                             }[];
                         };
                     };
@@ -13860,6 +13936,22 @@ export interface paths {
                             fallbacks: string[];
                             createdAt: string;
                             lastUpdatedAt: string;
+                            seed?: {
+                                /** @enum {string} */
+                                source: "tier" | "agent-config";
+                                /** @enum {string} */
+                                tier?: "smol" | "regular" | "smart" | "ultra";
+                                /** @enum {string} */
+                                state?: "default" | "refresh-pending" | "edited";
+                                defaults?: {
+                                    model: string;
+                                    effort: null;
+                                    allowCustomModel: boolean;
+                                    description: string;
+                                    fallbacks: string[];
+                                    credentials: null;
+                                };
+                            } | null;
                         };
                     };
                 };
@@ -13940,6 +14032,22 @@ export interface paths {
                             fallbacks: string[];
                             createdAt: string;
                             lastUpdatedAt: string;
+                            seed?: {
+                                /** @enum {string} */
+                                source: "tier" | "agent-config";
+                                /** @enum {string} */
+                                tier?: "smol" | "regular" | "smart" | "ultra";
+                                /** @enum {string} */
+                                state?: "default" | "refresh-pending" | "edited";
+                                defaults?: {
+                                    model: string;
+                                    effort: null;
+                                    allowCustomModel: boolean;
+                                    description: string;
+                                    fallbacks: string[];
+                                    credentials: null;
+                                };
+                            } | null;
                         };
                     };
                 };
@@ -14066,6 +14174,22 @@ export interface paths {
                             fallbacks: string[];
                             createdAt: string;
                             lastUpdatedAt: string;
+                            seed?: {
+                                /** @enum {string} */
+                                source: "tier" | "agent-config";
+                                /** @enum {string} */
+                                tier?: "smol" | "regular" | "smart" | "ultra";
+                                /** @enum {string} */
+                                state?: "default" | "refresh-pending" | "edited";
+                                defaults?: {
+                                    model: string;
+                                    effort: null;
+                                    allowCustomModel: boolean;
+                                    description: string;
+                                    fallbacks: string[];
+                                    credentials: null;
+                                };
+                            } | null;
                         };
                     };
                 };
@@ -23211,6 +23335,15 @@ export interface paths {
                 };
                 /** @description Validation error */
                 400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description The task's active session belongs to another agent */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };

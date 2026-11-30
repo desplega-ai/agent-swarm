@@ -30,6 +30,7 @@ import { readStringParam, useUrlSearchState } from "@/hooks/use-url-search-state
 import { useRuntimePoolsGate } from "@/lib/runtime-pools";
 import { useIsAdmin } from "@/lib/use-can";
 import { cn } from "@/lib/utils";
+import { scrollBehavior } from "../../lib/scroll-behavior";
 
 interface SettingsNavItem {
   title: string;
@@ -270,7 +271,10 @@ function OverflowCue({ children, className }: { children: ReactNode; className?:
 
   const scrollBy = (direction: 1 | -1) => {
     const scroller = rootRef.current?.querySelector<HTMLElement>("nav > div");
-    scroller?.scrollBy({ left: direction * scroller.clientWidth * 0.7, behavior: "smooth" });
+    scroller?.scrollBy({
+      left: direction * scroller.clientWidth * 0.7,
+      behavior: scrollBehavior(),
+    });
   };
 
   return (

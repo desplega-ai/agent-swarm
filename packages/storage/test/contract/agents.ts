@@ -344,6 +344,46 @@ export function agentsContract(engine: ContractEngine): void {
       expect(await repo.listProfileSyncReceipts("a1", undefined, 1)).toHaveLength(1);
     });
 
+    test("an agent-scoped active-session write touches only that agent's rows", async () => {
+      await repo.insertAgent(newAgent({ id: "a1" }));
+      await repo.insertAgent(newAgent({ id: "a2" }));
+      for (const [id, agentId, taskId] of [
+        ["s1", "a1", "t1"],
+        ["s2", "a2", "t2"],
+      ]) {
+        await repo.insertActiveSession({
+          id,
+          agentId,
+          taskId,
+          triggerType: "task_assigned",
+          inboxMessageId: null,
+          taskDescription: null,
+          runnerSessionId: null,
+          runtimeInstanceId: null,
+          now: T0,
+        });
+      }
+      // a1 writing a2's row changes nothing.
+      expect(await repo.heartbeatActiveSession("t2", T1, undefined, "a1")).toBe(0);
+      expect(await repo.heartbeatActiveSession("t2", T1, T1, "a1")).toBe(0);
+      expect(await repo.setActiveSessionProviderSessionId("t2", "p1", "a1")).toBe(0);
+      expect(await repo.deleteActiveSessionByTask("t2", "a1")).toBe(0);
+      expect(await repo.deleteActiveSessionById("s2", "a1")).toBe(0);
+      expect(await repo.findActiveSessionById("s2")).toMatchObject({
+        lastHeartbeatAt: T0,
+        providerSessionId: null,
+      });
+      // The owner still writes its own row.
+      expect(await repo.heartbeatActiveSession("t1", T1, T1, "a1")).toBe(1);
+      expect(await repo.setActiveSessionProviderSessionId("t1", "p1", "a1")).toBe(1);
+      expect(await repo.findActiveSessionById("s1")).toMatchObject({
+        lastHeartbeatAt: T1,
+        providerSessionId: "p1",
+      });
+      expect(await repo.deleteActiveSessionByTask("t1", "a1")).toBe(1);
+      expect(await repo.deleteActiveSessionById("s2", "a2")).toBe(1);
+    });
+
     test("capacity counts in-progress tasks and reviewed offers; daily counts by UTC day", async () => {
       await repo.insertAgent(newAgent({ id: "a1" }));
       const task = (
