@@ -137,7 +137,8 @@ export async function findEligibleDefaultRole(name: string): Promise<RoleRow | n
   return restricted.length === 0 ? role : null;
 }
 
-async function getDefaultRoleName(): Promise<string> {
+/** The stored global row, then the deployment env value, then admin. */
+export async function getDefaultRoleName(): Promise<string> {
   const configs = await getSwarmConfigs({ scope: "global", key: RBAC_DEFAULT_ROLE_KEY });
   const stored = configs.find((config) => config.scopeId === null);
   if (stored) return stored.value;

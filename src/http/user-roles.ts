@@ -9,10 +9,11 @@
 
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
-import { getSwarmConfigs, getUserById } from "../be/db";
+import { getUserById } from "../be/db";
 import {
   BUILTIN_ROLES,
   describeRbacRole,
+  getDefaultRoleName,
   getUserGrant,
   InvalidRoleSetError,
   invalidateRoleHoldersAfterCommit,
@@ -22,7 +23,6 @@ import {
   setUserRoles,
 } from "../be/rbac-roles";
 import { getStorage } from "../be/storage";
-import { RBAC_DEFAULT_ROLE_KEY } from "../be/swarm-config-guard";
 import { recordIdentityEvent } from "../be/users";
 import { can, isRbacEnabled } from "../rbac";
 import { AREAS, expandLevels, type Level } from "../rbac/permission-areas";
@@ -349,8 +349,7 @@ export async function handleUserRoles(
       if ((await repo.countRoleHolders(id)) > 0) {
         return { status: 409, error: "Role still has holders" };
       }
-      const configs = await getSwarmConfigs({ scope: "global", key: RBAC_DEFAULT_ROLE_KEY });
-      if (configs.some((config) => config.scopeId === null && config.value === row.name)) {
+      if ((await getDefaultRoleName()) === row.name) {
         return { status: 409, error: "Role is configured as the default" };
       }
       await invalidateRoleHoldersAfterCommit(id);

@@ -176,6 +176,30 @@ async function checkEnvAndLockout(ctx: ScenarioContext) {
   }
 }
 
+// DELETE reads the effective default: stored row first, then the deployment env.
+async function checkEnvDefaultDelete(ctx: ScenarioContext) {
+  const name = `env-default-${ctx.nonce}`.toLowerCase();
+  const sut = await ctx.startFixtureSut("base-db", { RBAC_DEFAULT_ROLE: name });
+  const { api } = sut;
+  try {
+    const admin = await createUser(api, "Env default admin", "admin");
+    const created = await api("POST", "/api/rbac/roles", { body: { name } });
+    expectStatus(created, [201], "create the role the deployment env names");
+    const path = `/api/rbac/roles/${asString(asRecord(created.json).id, "env default role id")}`;
+    expectStatus(await api("DELETE", path), [409], "cannot delete the env default role");
+
+    const apiKey = await mintToken(api, admin);
+    const stored = await api("PUT", "/api/config", {
+      apiKey,
+      body: { ...globalDefault, value: "viewer" },
+    });
+    expectStatus(stored, [200], "store another default");
+    expectStatus(await api("DELETE", path), [200], "a stored default overrides the env value");
+  } finally {
+    await sut.stop();
+  }
+}
+
 async function checkBootHeal(ctx: ScenarioContext) {
   let fixture = await storedDefaultFixture("viewer");
   // Postgres fixture staging boots SQLite first. Seed roleless users after the copy
@@ -435,6 +459,7 @@ export const rbacDefaultRole: Scenario = {
     await checkStoredDefault(ctx, "requester");
     await checkStoredDefault(ctx, "auditor");
     await checkEnvAndLockout(ctx);
+    await checkEnvDefaultDelete(ctx);
     await checkProtectedDefault(ctx);
     await checkBootHeal(ctx);
   },
