@@ -17,6 +17,13 @@ export const invites: Scenario = {
       [401],
       "inviting needs credentials",
     );
+    for (const role of ["no-such-role", "obs-lite-integration", "auditor"]) {
+      expectStatus(
+        await ctx.api("POST", "/api/invites", { body: { email, role } }),
+        [400],
+        `invite refuses ${role} as a main role`,
+      );
+    }
 
     const created = await ctx.api("POST", "/api/invites", { body: { email } });
     expectStatus(created, [201], "create invite");
@@ -59,12 +66,20 @@ export const invites: Scenario = {
 
     const whoami = await ctx.api("GET", "/api/whoami", { apiKey: result.token });
     expectStatus(whoami, [200], "whoami with the invite token");
-    const principal = whoami.json as { kind: string; user: { id: string; status: string } | null };
+    const principal = whoami.json as {
+      kind: string;
+      user: { id: string; status: string } | null;
+      grants: { roles: string[] };
+    };
     expect(
       principal.kind === "user" && principal.user?.id === invite.user.id,
       "token resolves to the invited user",
     );
     expect(principal.user?.status === "active", "the exchange activated the user");
+    expect(
+      Bun.deepEquals(principal.grants.roles, ["requester"]),
+      "omitted role defaults to requester",
+    );
 
     const replay = await ctx.api("POST", "/api/invites/exchange", {
       apiKey: null,

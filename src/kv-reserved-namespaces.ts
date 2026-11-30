@@ -51,6 +51,11 @@ const RESERVED_FAMILIES = new Map([
     "integrations:kapso",
     "namespace is reserved for Kapso routing; use register-kapso-number or unregister-kapso-number",
   ],
+  // Chat SDK channel routing (src/integrations/chat-sdk/router.ts). `channel-settings` stays writable.
+  [
+    "integrations:chat:channels",
+    "namespace is reserved for chat channel routing; use register-chat-channel or unregister-chat-channel",
+  ],
 ]);
 
 /**
@@ -79,9 +84,10 @@ const LEAD_READABLE_FAMILIES = new Map([
 /**
  * Families only the Lead may write. `usecase:<key>` holds the Slack or chat
  * thread a use case reports to; the Lead posts run summaries there, so a
- * worker must not be able to point it at another thread.
+ * worker must not be able to point it at another thread. `workflow-suggest`
+ * is the Lead's suggestion ledger; a worker write could fake a decline.
  */
-const LEAD_ONLY_FAMILIES = new Set(["usecase"]);
+const LEAD_ONLY_FAMILIES = new Set(["usecase", "workflow-suggest"]);
 
 /** True when writes to `namespace` need a Lead agent (`kv.write.any`). */
 export function requiresLeadToWrite(namespace: string): boolean {

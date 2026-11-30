@@ -998,11 +998,11 @@
       }
     },
     "platform-otel-db-statements": {
-      "commits": 12,
-      "writeStatements": 13,
+      "commits": 16,
+      "writeStatements": 72,
       "measured": {
-        "commits": 2,
-        "writeStatements": 3
+        "commits": 6,
+        "writeStatements": 60
       }
     },
     "platform-otel-log-export": {

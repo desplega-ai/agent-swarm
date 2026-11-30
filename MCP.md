@@ -40,6 +40,7 @@ SDK allowlist instead), and HTTP REST routes are generally not gated.
   - [db-query](#db-query)
   - [get-oauth-access-token](#get-oauth-access-token)
   - [data-query](#data-query)
+  - [integration-status](#integration-status)
   - [accept-steer](#accept-steer)
   - [steer-task](#steer-task)
 - [Task Pool Tools](#task-pool-tools)
@@ -361,7 +362,7 @@ Sends a task to a specific agent, creates an unassigned task for the pool, or of
 
 **List Model Profiles**
 
-List model profiles: named harness + model + effort combinations. Pass a profile's name as `profile` on send-task to run that task on it, or set it as an agent's default through PATCH /api/agents/{id}/runtime. A profile runs only on its own harness. `fallbacks` are the same-harness profiles a task hops to, in order, when a provider error (rate limit, seat, overload, auth, empty key pool) ends it. Filter by `harness` to see what an agent on that harness can run.
+List model profiles: named harness + model + effort combinations. Pass a profile's name as `profile` on send-task to run that task on it, or set it as an agent's default through PATCH /api/agents/{id}/runtime. A profile runs only on its own harness. `fallbacks` are the same-harness profiles a task hops to, in order, when a provider error (rate limit, seat, overload, auth, empty key pool) ends it. Filter by `harness` to see what an agent on that harness can run. `seed` is the same seed status GET /api/model-profiles returns: null for a custom profile, else its source and, for a tier seed, its tier, state (default, refresh-pending, edited) and defaults.
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
@@ -514,6 +515,14 @@ Read-only DuckDB SQL over tabular files on your agent-fs drive (csv, tsv, parque
 | `card` | `boolean` | No | - | Also return `card`, a uiSpec spec with the result as a Table. |
 | `sheet` | `object` | No | - | New `.sheet.json` path; create-only. |
 | `origin` | `string` | No | - | Label for the usage event, e.g. `workflow`, `e2e` or `qa`. Default: the call path. |
+
+### integration-status
+
+**Integration Status**
+
+Read which integrations this swarm has connected: slack, github, linear, jira, gsc, agentmail and agentfs as unverified, configured or verified (the same states the dashboard status page shows), plus the slugs of the enabled script connections this agent can call. Read-only.
+
+*No parameters*
 
 ### accept-steer
 
@@ -766,7 +775,7 @@ Manage external HTTP API endpoints for swarm scripts (POST /api/x/script/<id>). 
 | `scope` | `unknown` | No | - | Optional scope for named script resolution. |
 | `fsMode` | `unknown` | No | "none" | Filesystem mode. v1 supports none only. |
 | `executor` | `unknown` | No | - | Optional executor override ("native" or "quickjs"). When omitted, named scripts use their saved executor or SCRIPT_EXECUTOR. |
-| `idempotencyKey` | `string` | No | - | When set, output is auto-persisted to kv under script:executions/{key}. Re-running with the same key overwrites. Queryable via kv-get. |
+| `idempotencyKey` | `string` | No | - | Run key. A successful run saves its output to kv script:executions/{key} (a re-run overwrites it). Every ctx.swarm call in the run also derives its own key from it, so a re-run under the same key (same agent, within 7 days) replays the first run's tool-bridge writes (task_send, slack_post, ...) and workflow_trigger calls instead of repeating them, and a nested script_run inherits a derived key. Reads and REST-routed writes (kv_*, schedule_*) run again. |
 
 ### script-upsert
 
@@ -1489,6 +1498,8 @@ Create a new automation workflow. Key concepts: - Nodes are linked via 'next' (s
 | `dir` | `string` | No | - | Default working directory for all agent-task nodes (absolute path, e.g. /tmp/workspace) |
 | `vcsRepo` | `string` | No | - | Default VCS repo for all agent-task nodes (e.g. org/repo) |
 | `triggerSchema` | `object` | No | - | Optional JSON-Schema object that validates incoming trigger payloads. Supported keywords: type, required, properties, enum, const, items. Other JSON-Schema keywords are silently ignored. |
+| `requires` | `array` | No | - | Integrations the workflow needs (slack, github, linear, jira, gsc, agentmail, agentfs). Preflight marks it needs_setup when one is not connected. |
+| `enabled` | `boolean` | No | - | Default true. false saves a draft that refuses every trigger until someone enables it. |
 
 ### list-workflows
 
@@ -1652,7 +1663,7 @@ Send a state and typed questions (noul, choice, score) to a SystemOne decision h
 
 **Request human input**
 
-Create an approval request and return at once with the request id and URL. The answer arrives later as a hitl-follow-up task. Supports multiple question types: approval (yes/no), text, single-select, multi-select, boolean, and config. Returns the request ID and URL for the human to respond. config asks a person to set one swarm config key on the dashboard; secrets are stored encrypted and you receive only {key, scope, isSecret, status, updatedAt}, never the value. The dashboard renders each label and description as markdown: put long content in description, fence code with a language, and put an image URL alone on its own line to show it. No Slack message is sent; share the URL yourself.
+Create an approval request and return at once with the request id and URL. The answer arrives later as a hitl-follow-up task. Supports multiple question types: approval (yes/no), text, single-select, multi-select, boolean, and config. Returns the request ID and URL for the human to respond. config asks a person to set one swarm config key on the dashboard; secrets are stored encrypted and you receive only {key, scope, isSecret, status, updatedAt}, never the value. The dashboard renders each label and description as markdown: put long content in description, fence code with a language, and link an image or video to show it inline (the URL path ends in .png, .jpg, .gif, .webp, .mp4, .webm or .mov; for a URL without one, such as an agent-fs share /raw link, make the label the file name: ![demo.mp4](url)). No Slack message is sent; share the URL yourself.
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
@@ -1785,7 +1796,7 @@ Remove a skill from an agent.
 
 **Install Remote Skill**
 
-Fetch and install a remote skill from a GitHub repository. Fetches SKILL.md via GitHub raw content API.
+Fetch and install a remote skill from a GitHub repository. Fetches SKILL.md with the server's GitHub token when one is configured (private repos), else unauthenticated.
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|

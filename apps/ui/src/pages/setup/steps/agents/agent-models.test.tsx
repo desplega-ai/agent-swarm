@@ -298,7 +298,7 @@ describe("AgentModels reads the model tiers", () => {
       {
         id: "1",
         harnessProvider: "codex",
-        model: "gpt-6.1-sol",
+        model: "gpt-6.2-sol",
         allowCustomModel: false,
         reasoningEffort: "high",
       },
@@ -326,7 +326,7 @@ describe("AgentModels reads the model tiers", () => {
 
   test("an agent already on a level shows it selected", async () => {
     storedConfigs = [
-      { key: "MODEL_OVERRIDE", value: "gpt-6-astra" },
+      { key: "MODEL_OVERRIDE", value: "gpt-6.2-astra" },
       { key: "REASONING_EFFORT_OVERRIDE", value: "xhigh" },
     ];
     const view = await mount([agent("1", "codex")]);
@@ -353,7 +353,7 @@ describe("AgentModels reads the model tiers", () => {
       await new Promise((resolve) => setTimeout(resolve, 600));
     });
     expect(writes.map((w) => [w.harnessProvider, w.model, w.reasoningEffort])).toEqual([
-      ["pi", "openai-codex/gpt-6.1-sol", "high"],
+      ["pi", "openai-codex/gpt-6.2-sol", "high"],
     ]);
     await view.unmount();
   });
@@ -379,8 +379,8 @@ describe("AgentModels reads the model tiers", () => {
       await new Promise((resolve) => setTimeout(resolve, 600));
     });
     expect(writes.map((w) => [w.id, w.model, w.reasoningEffort])).toEqual([
-      ["1", "gpt-6-astra", "xhigh"],
-      ["2", "gpt-6-astra", "xhigh"],
+      ["1", "gpt-6.2-astra", "xhigh"],
+      ["2", "gpt-6.2-astra", "xhigh"],
     ]);
     expect(view.container.querySelector('[role="radiogroup"]')).toBeNull();
     expect(customize(view.container).text).toContain("Saved. Applies to the next task.");

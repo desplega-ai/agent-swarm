@@ -197,7 +197,7 @@ The schema has no motion category; use the source timings below without treating
 | Hover entrance / exit / exit delay | `0s` / `200ms` / `50ms` |
 | Button press / release | `100ms` / `200ms` |
 | Dialog entrance / exit | `200ms` / `150ms` |
-| Sheet entrance / exit | `400ms` / `250ms` |
+| Sheet entrance / exit | `280ms` / `200ms` |
 
 Motion curves and hover/button timing come from `apps/ui/src/styles/globals.css`. Use swift for large sheets and snappy for small interactive surfaces. Keep button press transforms independent of the delayed color release. Dialog and Sheet timings belong to `apps/ui/src/components/ui/dialog.tsx` and `sheet.tsx`; preserve their separate entrance and exit timing.
 

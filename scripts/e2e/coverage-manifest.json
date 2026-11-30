@@ -238,6 +238,7 @@
         "divergence-like-case",
         "divergence-seeded-schedule-sql",
         "upgrade-seeded-schedule-operator-fields",
+        "upgrade-seeded-model-profiles",
         "divergence-text-order",
         "divergence-concurrent-schedule-claim",
         "stress-poll-claim",
@@ -311,8 +312,9 @@
       "scenarios": ["health", "auth"]
     },
     "app-engine": {
-      "description": "app definition write, rows, queries, actions, swarm-tasks sync, versions, lossy migration, rollback, delete",
+      "description": "app definition write, rows, queries, actions, swarm-tasks sync, versions, lossy migration, rollback, delete, bundle export and import",
       "scenarios": [
+        "apps-export-import",
         "knowledge-apps",
         "knowledge-apps-action-runs",
         "knowledge-apps-app-context",
@@ -324,6 +326,8 @@
         "knowledge-apps-patch-node",
         "knowledge-apps-primitives",
         "knowledge-apps-session-thread-files",
+        "knowledge-apps-sync-batched-writes",
+        "knowledge-apps-sync-schedule-in-process",
         "knowledge-apps-template-refs"
       ]
     },
@@ -426,6 +430,10 @@
       "description": "Against @emulators/github: a maintainer's mention in an issue comment and a PR body become tasks through signed App webhooks, an outsider's mention and a mention-free issue do not, the minted installation token writes as the App bot, and a real merge wakes a vcs.pr.merged waiter",
       "scenarios": ["github-emulate-flows"]
     },
+    "github-private-skill-install": {
+      "description": "A remote skill install from a private repo reads SKILL.md with the server's GitHub token (200), a missing file is a 404 error distinct from a revoked token's auth error, sync reports the auth failure, no token reads unauthenticated (404 with a token hint), and the token never reaches an error or the stored skill",
+      "scenarios": ["skill-install-remote-private"]
+    },
     "github-app-worker-tokens": {
       "description": "POST /api/github/installation-token with a repo: only an owner listed in the deployment-only GITHUB_APP_REPO_OWNERS gets its repo's own installation, and only for a repo registered on the configured GitHub host; a worker-registered repo of an unlisted owner gets the fixed installation, a spoofed host or unregistered repo is 403, an installation of an unlisted account is 502, and the owner list cannot be stored in swarm_config",
       "scenarios": ["github-installation-token-repos"]
@@ -495,7 +503,7 @@
       "scenarios": ["platform-oauth-apps"]
     },
     "oauth-refresh-locks": {
-      "description": "Refresh lock acquire, contention, wrong-owner release, expiry takeover",
+      "description": "Refresh lock acquire, codex_oauth_<slot>-only keys, contention, wrong-owner release, expiry takeover",
       "scenarios": ["platform-oauth-locks"]
     },
     "codex-oauth-slot-store": {
@@ -521,6 +529,10 @@
     "otel-db-statements": {
       "description": "The storage StatementObserver exports agentswarm.db.statement.duration with engine, operation and table labels, a statement span under its request span with no parameter values (OTEL_TRACE_DB_STATEMENTS), and the Postgres transaction outcome counter",
       "scenarios": ["platform-otel-db-statements"]
+    },
+    "otel-detached-timers": {
+      "description": "Timers and background work armed while serving a request run outside that request's trace, so the request span ends on time and background spans start their own root trace",
+      "scenarios": ["platform-otel-detached-timers"]
     },
     "primitive-boards": {
       "description": "board-create/get/list/add/update/remove round trip, refusals (unknown id, invalid elements, agent-fs 409s, stock save without swarm.id) and ctx.boards in both executors over an agent-fs stub",
@@ -624,6 +636,14 @@
       "description": "A scoped user token (requester) is refused on workflow trigger, workflow events, durable script runs and Slack-thread-bound task creation, and admitted with the obs-lite-integration role: a named global script runs as its owning agent, idempotency keys are scoped by caller, and a scoped user cancels only its own runs. The operator key and agents are unchanged.",
       "scenarios": ["rbac-integration-role"]
     },
+    "rbac-area-levels": {
+      "description": "Every dashboard Manage verb has a scoped user proof over HTTP, a signed-in page session, or /mcp-user. A viewer fails admission, a task creator without thread binding grants fails the binding checks, and the memory manager still fails the lead-only key guard. Each handler-denied verb has a probe for its specific refusal.",
+      "scenarios": ["rbac-area-levels"]
+    },
+    "rbac-role-management": {
+      "description": "Create, edit and delete custom roles. Validate level and page tuning, assign and invite a holder, and verify changes on the holder's next HTTP and MCP requests.",
+      "scenarios": ["rbac-role-management", "rbac-default-role"]
+    },
     "script-sandbox-identity": {
       "description": "Durable script runs and argsSchema extraction at upsert run user code under the native executor's sandbox identity, and both still complete.",
       "scenarios": ["script-sandbox-identity"]
@@ -631,6 +651,10 @@
     "script-saved-lifecycle": {
       "description": "Script upsert with typecheck, versioning, run by name, types, search, delete, agent vs global scope.",
       "scenarios": ["script-saved-lifecycle"]
+    },
+    "script-typecheck-host-fs": {
+      "description": "The script upsert typecheck reads only the script source and the bundled SDK, lib and zod declarations: a reference path, import type query or relative import of a host file returns no content, and an existing host path gives the same diagnostics as a missing one.",
+      "scenarios": ["script-typecheck-host-fs"]
     },
     "script-sdk-calls": {
       "description": "A script drives ctx.swarm (kv, agent, tasks, memory rating aliases, read-only SQL), ctx.fs/ctx.sh scratch filesystem and ctx.stdlib on both executors, with effects visible through the API. Failed calls throw a typed SwarmToolError, and an unknown ctx.swarm method names the closest exposed ones.",
@@ -700,6 +724,7 @@
         "slack-failed-task",
         "slack-assistant-file-share",
         "slack-reaction-override",
+        "slack-reaction-rate-limit",
         "slack-relay-restart",
         "slack-task-output-citations",
         "slack-task-tree-toggle",
@@ -884,11 +909,11 @@
       "scenarios": ["workflow-schedules"]
     },
     "schedule-target-owner": {
-      "description": "Only a schedule's creator, a lead or a human changes what it runs, over MCP and HTTP; other agents keep the other edits",
-      "scenarios": ["schedule-target-owner"]
+      "description": "Worker workflow and schedule writes follow the human-only worker write setting. Existing schedule ownership checks apply when the restriction is off.",
+      "scenarios": ["schedule-target-owner", "worker-write-gates"]
     },
     "route-caller-identity": {
-      "description": "An agent-bound token acts only as its own agent for a script endpoint's run-as agent, a manual schedule run and indexed memory; the lead token and the shared key keep their access",
+      "description": "An agent-bound token acts only as its own agent for a script endpoint's run-as agent, a manual schedule run and indexed memory; a shared key with a registered agent ID enforces memory ownership",
       "scenarios": ["route-caller-identity"]
     },
     "llm-emulator-backend": {
@@ -919,8 +944,12 @@
       ]
     },
     "ui-dev-tooling": {
-      "description": "`bun run ui:dev` and `agent-swarm ui-dev` against a running swarm as a black box: ready line, same-origin proxy, injected connection, slug lookup, usage errors and teardown",
-      "scenarios": ["ui-dev-remote"]
+      "description": "`bun run ui:dev` and `agent-swarm ui-dev` as a black box, against a running swarm or a throwaway local API (`--api local`): ready line, same-origin proxy, injected connection, slug lookup, usage errors and teardown",
+      "scenarios": ["ui-dev-remote", "ui-dev-local"]
+    },
+    "workflow-suggestion": {
+      "description": "The seeded workflow-suggest-scan script on a person's ask: earlier asks as the signal, no signal without history, the Lead's workflow-suggest ledger (offered, pending in this thread, opt-out), maturity, integration states and the measured threshold defaults",
+      "scenarios": ["script-workflow-suggest-scan"]
     }
   }
 }

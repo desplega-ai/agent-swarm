@@ -91,7 +91,8 @@ export function HomeWidget({
             aria-expanded={!collapsed}
             aria-controls={bodyId}
             aria-labelledby={titleId}
-            className="grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
+            data-slot="button"
+            className="grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 active:scale-[0.97] motion-reduce:active:scale-100"
           >
             <ChevronRight
               aria-hidden

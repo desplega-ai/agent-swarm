@@ -116,7 +116,7 @@ function SpendBar({ spend, budget }: { spend: number; budget: number | null }) {
       </div>
       <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
         <div
-          className={cn("h-full transition-[width,background-color]", spendBarColor(ratio))}
+          className={cn("h-full transition-colors", spendBarColor(ratio))}
           // inline-style: dynamic computed width %
           style={{ width: `${pct}%` }}
         />

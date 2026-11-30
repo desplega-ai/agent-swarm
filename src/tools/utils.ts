@@ -453,6 +453,11 @@ const appActionRunningNudge = (r: SwarmToolResult): string | undefined =>
     ? "The run is still going: call `app-action-status` with `waitSeconds: 25` until `run.settled` is true, instead of sleeping or polling app rows."
     : undefined;
 
+const restrictedWriteNudge = (r: SwarmToolResult): string | undefined =>
+  !r.ok && r.data?.reason === "worker_write_restricted"
+    ? "If the tool requires a lead, send the lead the exact tool call and arguments for the change."
+    : undefined;
+
 export const NUDGES: Record<string, (result: SwarmToolResult) => string | undefined> = {
   "app-action-run": appActionRunningNudge,
   "app-action-status": appActionRunningNudge,
@@ -463,16 +468,18 @@ export const NUDGES: Record<string, (result: SwarmToolResult) => string | undefi
   "script-upsert": scriptAuthoringNudge,
   "launch-script-run": scriptAuthoringNudge,
   "get-script-run": scriptAuthoringNudge,
-  "create-workflow": workflowLongScriptTimeoutNudge,
-  "update-workflow": workflowLongScriptTimeoutNudge,
-  "patch-workflow": workflowLongScriptTimeoutNudge,
-  "patch-workflow-node": workflowLongScriptTimeoutNudge,
+  "create-workflow": (r) => restrictedWriteNudge(r) ?? workflowLongScriptTimeoutNudge(r),
+  "update-workflow": (r) => restrictedWriteNudge(r) ?? workflowLongScriptTimeoutNudge(r),
+  "patch-workflow": (r) => restrictedWriteNudge(r) ?? workflowLongScriptTimeoutNudge(r),
+  "patch-workflow-node": (r) => restrictedWriteNudge(r) ?? workflowLongScriptTimeoutNudge(r),
   "slack-download-file": slackDownloadFileNudge,
   "send-task": modelTierDeprecatedNudge,
   "task-action": modelTierDeprecatedNudge,
-  "create-schedule": modelTierDeprecatedNudge,
-  "update-schedule": modelTierDeprecatedNudge,
-  "patch-schedule": modelTierDeprecatedNudge,
+  "create-schedule": (r) => restrictedWriteNudge(r) ?? modelTierDeprecatedNudge(r),
+  "update-schedule": (r) => restrictedWriteNudge(r) ?? modelTierDeprecatedNudge(r),
+  "patch-schedule": (r) => restrictedWriteNudge(r) ?? modelTierDeprecatedNudge(r),
+  "delete-workflow": restrictedWriteNudge,
+  "delete-schedule": restrictedWriteNudge,
   "slack-read": slackReadNudge,
   "data-query": (r) => {
     if (!r.ok) return undefined;

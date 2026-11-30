@@ -5,8 +5,9 @@ import { cn } from "@/lib/utils";
  * The collapse pattern (DESIGN.md § Motion) as a reusable wrapper: height +
  * fade through AnimatePresence, exits faster than enters, snappy curve, and a
  * fade-only path under reduced motion. `speed="fast"` is the tier for
- * frequently-toggled surfaces (log-row expanders) — the more often an
- * interaction happens, the less motion it gets.
+ * frequently-toggled surfaces (log-row expanders): it fades only, with no
+ * height or width tween — the more often an interaction happens, the less
+ * motion it gets, and layout properties never animate on a hot path.
  */
 
 const SNAPPY = [0.2, 0, 0, 1] as const;
@@ -22,7 +23,7 @@ export type RevealAxis = "y" | "x";
 export function useRevealMotion(speed: RevealSpeed = "default", axis: RevealAxis = "y") {
   const reduceMotion = useReducedMotion();
   const { enter, exit } = TIMINGS[speed];
-  if (reduceMotion) {
+  if (reduceMotion || speed === "fast") {
     return {
       initial: { opacity: 0 },
       animate: { opacity: 1 },

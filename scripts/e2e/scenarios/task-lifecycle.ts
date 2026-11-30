@@ -1,6 +1,7 @@
 import { sql } from "../db";
 import { asRecord, expect, expectStatus } from "../http";
 import type { Scenario } from "../run";
+import { cancelQuietly } from "./core-helpers";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -121,6 +122,14 @@ export const taskLifecycle: Scenario = {
     response = await ctx.api("GET", `/api/tasks?tags=${encodeURIComponent(`unused-${ctx.nonce}`)}`);
     expectStatus(response, [200], "filter tasks by an unused tag");
     expect(records(response.json, "tasks").length === 0, "An unused tag matched a task");
+
+    // Page bounds: SQLite reads a negative LIMIT as "no limit", so it must not reach the query.
+    expectStatus(await ctx.api("GET", "/api/tasks?limit=1200"), [200], "list at the page cap");
+    expectStatus(await ctx.api("GET", "/api/tasks?limit=-1"), [400], "negative limit");
+    expectStatus(await ctx.api("GET", "/api/tasks?limit=1201"), [400], "limit above the cap");
+    expectStatus(await ctx.api("GET", "/api/tasks?offset=-5"), [400], "negative offset");
+
+    await cancelQuietly(ctx, String(alertTaskId));
 
     expectStatus(await ctx.api("GET", `/api/agents/${agentId}`), [200], "read agent");
     response = await ctx.api("GET", "/api/agents");
