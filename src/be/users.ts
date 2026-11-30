@@ -27,6 +27,7 @@ import type { ScriptRunProvenance } from "../utils/request-auth-context";
 import { registerVolatileSecret, unregisterVolatileSecret } from "../utils/secret-scrubber";
 import { closeSessionTokenConnections } from "../utils/session-token-connections";
 import { randomChars } from "../utils/short-id";
+import { applyDefaultRole } from "./rbac-roles";
 import { getStorage } from "./storage";
 import { validateRuntimeTokenTtlHours } from "./swarm-config-guard";
 
@@ -273,11 +274,11 @@ export type UserListDetails = {
   identities: Array<{ kind: string; externalId: string }>;
   tokens: UserTokenSummary[];
   recentEvents: IdentityEvent[];
+  roles: string[];
 };
 
 /**
- * Each user with `getUserIdentities` + `listUserTokens` + `listUserEvents({ limit })`
- * attached, read in three statements for the whole list instead of three per user.
+ * Attach identity details and role names using one statement per collection.
  */
 export async function withUserListDetails<T extends { id: string }>(
   users: T[],
@@ -287,22 +288,24 @@ export async function withUserListDetails<T extends { id: string }>(
   const limit = Math.max(0, Math.min(recentEventLimit, 200));
   // shortcut: one IN list of every id, bounded by the engine's bind-parameter cap
   // (32766 on SQLite); chunk the ids if a swarm ever has that many users.
-  const [identities, tokens, events] = await Promise.all([
+  const [identities, tokens, events, roles] = await Promise.all([
     usersRepo().listExternalIdsForUsers(userIds),
     usersRepo().listUserTokensForUsers(userIds),
     usersRepo().listRecentIdentityEventsForUsers(userIds, limit),
+    getStorage().repos.rbac.listUserRoleNames(userIds),
   ]);
   const details = new Map<string, UserListDetails>(
-    userIds.map((id) => [id, { identities: [], tokens: [], recentEvents: [] }]),
+    userIds.map((id) => [id, { identities: [], tokens: [], recentEvents: [], roles: [] }]),
   );
   for (const { userId, kind, externalId } of identities) {
     details.get(userId)?.identities.push({ kind, externalId });
   }
   for (const token of tokens) details.get(token.userId)?.tokens.push(token);
   for (const event of events) details.get(event.userId)?.recentEvents.push(rowToEvent(event));
+  for (const { userId, name } of roles) details.get(userId)?.roles.push(name);
   return users.map((u) => ({
     ...u,
-    ...(details.get(u.id) ?? { identities: [], tokens: [], recentEvents: [] }),
+    ...(details.get(u.id) ?? { identities: [], tokens: [], recentEvents: [], roles: [] }),
   }));
 }
 
@@ -394,6 +397,7 @@ export async function findOrCreateUserByEmail(
       now,
     });
     if (!row) throw new Error("Failed to create user");
+    await applyDefaultRole(id);
     await recordIdentityEvent(id, "identity_added", actor, null, { email, name });
     return rowToUser(row);
   });

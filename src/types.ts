@@ -1464,7 +1464,11 @@ export const RbacRoleSchema = z
     isBuiltin: z.boolean(),
     grantsAll: z.boolean(),
     primary: z.boolean(),
+    createdAt: z.string(),
     verbs: z.array(z.string()),
+    sections: z.array(z.string()),
+    areas: z.record(z.string(), z.enum(["none", "view", "manage"])).optional(),
+    holders: z.number(),
   })
   .openapi("RbacRole");
 
