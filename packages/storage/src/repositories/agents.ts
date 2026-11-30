@@ -347,13 +347,23 @@ export interface AgentsRepository {
   insertActiveSession(row: NewActiveSession): Promise<ActiveSessionRow | null>;
   findActiveSessionById(id: string): Promise<ActiveSessionRow | null>;
   findActiveSessionByTask(taskId: string): Promise<ActiveSessionRow | null>;
-  deleteActiveSessionByTask(taskId: string): Promise<number>;
-  deleteActiveSessionById(id: string): Promise<number>;
+  /** With `agentId`, every active-session write below touches only that agent's rows. */
+  deleteActiveSessionByTask(taskId: string, agentId?: string): Promise<number>;
+  deleteActiveSessionById(id: string, agentId?: string): Promise<number>;
   deleteActiveSessionsByAgent(agentId: string): Promise<number>;
   deleteActiveSessionsBefore(cutoff: string): Promise<number>;
   /** Sets `lastHeartbeatAt`; with `onlyBefore`, only when the stored value is older. */
-  heartbeatActiveSession(taskId: string, now: string, onlyBefore?: string): Promise<number>;
-  setActiveSessionProviderSessionId(taskId: string, providerSessionId: string): Promise<number>;
+  heartbeatActiveSession(
+    taskId: string,
+    now: string,
+    onlyBefore?: string,
+    agentId?: string,
+  ): Promise<number>;
+  setActiveSessionProviderSessionId(
+    taskId: string,
+    providerSessionId: string,
+    agentId?: string,
+  ): Promise<number>;
 
   // ---- capacity and activity (reads of agent_tasks keyed by agent) ----
   /** Tasks in one of the agent's slots: its in-progress tasks and the offers it is reviewing. */
@@ -431,6 +441,11 @@ export interface AgentsRepository {
   ): Promise<{ leads_alive: number | null; workers_alive: number | null } | null>;
   /** Idle or busy leads and workers, extensions left out. */
   countReadyAgents(): Promise<{ leads: number | null; workers: number | null } | null>;
+}
+
+/** Narrows an active-session write to one agent's rows; no agent leaves it unscoped. */
+function ownedBy(agentId: string | undefined): SqlQuery {
+  return agentId === undefined ? sql`` : sql` AND "agentId" = ${agentId}`;
 }
 
 export abstract class BaseAgentsRepository implements AgentsRepository {
@@ -878,12 +893,17 @@ export abstract class BaseAgentsRepository implements AgentsRepository {
     );
   }
 
-  async deleteActiveSessionByTask(taskId: string): Promise<number> {
-    return (await this.db.run(sql`DELETE FROM active_sessions WHERE "taskId" = ${taskId}`)).changes;
+  async deleteActiveSessionByTask(taskId: string, agentId?: string): Promise<number> {
+    return (
+      await this.db.run(
+        sql`DELETE FROM active_sessions WHERE "taskId" = ${taskId}${ownedBy(agentId)}`,
+      )
+    ).changes;
   }
 
-  async deleteActiveSessionById(id: string): Promise<number> {
-    return (await this.db.run(sql`DELETE FROM active_sessions WHERE id = ${id}`)).changes;
+  async deleteActiveSessionById(id: string, agentId?: string): Promise<number> {
+    return (await this.db.run(sql`DELETE FROM active_sessions WHERE id = ${id}${ownedBy(agentId)}`))
+      .changes;
   }
 
   async deleteActiveSessionsByAgent(agentId: string): Promise<number> {
@@ -896,11 +916,16 @@ export abstract class BaseAgentsRepository implements AgentsRepository {
       .changes;
   }
 
-  async heartbeatActiveSession(taskId: string, now: string, onlyBefore?: string): Promise<number> {
+  async heartbeatActiveSession(
+    taskId: string,
+    now: string,
+    onlyBefore?: string,
+    agentId?: string,
+  ): Promise<number> {
     const guard = onlyBefore === undefined ? sql`` : sql` AND "lastHeartbeatAt" < ${onlyBefore}`;
     return (
       await this.db.run(
-        sql`UPDATE active_sessions SET "lastHeartbeatAt" = ${now} WHERE "taskId" = ${taskId}${guard}`,
+        sql`UPDATE active_sessions SET "lastHeartbeatAt" = ${now} WHERE "taskId" = ${taskId}${guard}${ownedBy(agentId)}`,
       )
     ).changes;
   }
@@ -908,10 +933,11 @@ export abstract class BaseAgentsRepository implements AgentsRepository {
   async setActiveSessionProviderSessionId(
     taskId: string,
     providerSessionId: string,
+    agentId?: string,
   ): Promise<number> {
     return (
       await this.db.run(
-        sql`UPDATE active_sessions SET "providerSessionId" = ${providerSessionId} WHERE "taskId" = ${taskId}`,
+        sql`UPDATE active_sessions SET "providerSessionId" = ${providerSessionId} WHERE "taskId" = ${taskId}${ownedBy(agentId)}`,
       )
     ).changes;
   }

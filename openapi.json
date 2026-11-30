@@ -59014,6 +59014,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "The task's active session belongs to another agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
