@@ -13,7 +13,7 @@ Not every workflow should run unattended. Anything irreversible, which here mean
 
 - This page promises no headcount savings. What a shared layer changes is how much work one person can carry and how little routing sits between a request and its answer. You measure that yourself.
 - There is no built-in login, no native OIDC and no SAML. The documented path puts oauth2-proxy in front of the dashboard and API. In gate mode every authenticated user shares the operator key, so the API cannot tell two people apart. Trusted-header mode forwards user headers that nothing reads yet.
-- There is no role-assignment UI. Every new user starts as `admin` until someone sets roles with `PUT /api/users/{id}/roles`, so a role decision is a deliberate step in onboarding rather than a default. Only a person holding `admin` can answer an approval request: the built-in `requester` role has no `approval.respond` verb, and no endpoint adds one.
+- There is no role-assignment UI. Outside invites, new users receive the configured default role, with `admin` as the fallback when no other active user has full access. Only a person holding `admin` can answer an approval request: the built-in `requester` role has no `approval.respond` verb, and no endpoint adds one.
 - One deployment is one swarm. There are no multi-tenant workspaces inside it, which means one company per deployment.
 - `personal/` asset keys record write ownership. They are not a privacy boundary, so sensitive material needs a different control.
 - Microsoft Graph is outbound only through scripts, Composio is a prototype, and Apps are beta.

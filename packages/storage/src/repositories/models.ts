@@ -167,11 +167,15 @@ export interface ModelsRepository {
   findProfileByName(name: string): Promise<ModelProfileRow | null>;
   /** Inserts the profile; null when the name is taken. */
   insertProfile(profile: NewModelProfile): Promise<ModelProfileRow | null>;
-  /** Sets the given columns plus the audit columns; null when no profile has the name. */
+  /**
+   * Sets the given columns plus the audit columns; null when no profile has the
+   * name, or when `ifLastUpdatedAt` is given and the row's `lastUpdatedAt` differs
+   * (an edit landed since the caller read it).
+   */
   updateProfile(
     name: string,
     update: ModelProfileColumnUpdate,
-    audit: { actor: string | null; now: string },
+    audit: { actor: string | null; now: string; ifLastUpdatedAt?: string },
   ): Promise<ModelProfileRow | null>;
   /** The names in `names` that are profiles, ordered by name. */
   listExistingProfileNames(names: readonly string[]): Promise<string[]>;
@@ -328,7 +332,7 @@ export abstract class BaseModelsRepository implements ModelsRepository {
   updateProfile(
     name: string,
     u: ModelProfileColumnUpdate,
-    audit: { actor: string | null; now: string },
+    audit: { actor: string | null; now: string; ifLastUpdatedAt?: string },
   ): Promise<ModelProfileRow | null> {
     const sets: SqlQuery[] = [];
     if (u.model !== undefined) sets.push(sql`model = ${u.model}`);
@@ -341,7 +345,10 @@ export abstract class BaseModelsRepository implements ModelsRepository {
     if (u.fallbacks !== undefined) sets.push(sql`fallbacks = ${jsonText(u.fallbacks)}`);
     sets.push(sql`"lastUpdatedAt" = ${audit.now}`, sql`updated_by = ${audit.actor}`);
     return this.db.get<ModelProfileRow>(
-      sql`UPDATE model_profiles SET ${sqlJoin(sets, sql`, `)} WHERE name = ${name} RETURNING *`,
+      audit.ifLastUpdatedAt === undefined
+        ? sql`UPDATE model_profiles SET ${sqlJoin(sets, sql`, `)} WHERE name = ${name} RETURNING *`
+        : sql`UPDATE model_profiles SET ${sqlJoin(sets, sql`, `)}
+              WHERE name = ${name} AND "lastUpdatedAt" = ${audit.ifLastUpdatedAt} RETURNING *`,
     );
   }
 

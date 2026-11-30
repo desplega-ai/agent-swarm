@@ -9,11 +9,14 @@ import {
   initDb,
 } from "../be/db";
 import { startTask } from "../be/db/tasks/write";
+import { requestMemoStats } from "../be/request-memo";
 import { workflowEventBus } from "../workflows/event-bus";
 
 let messageCounter = 0;
+const apiCallScopes: boolean[] = [];
 const mockApiCall = async (method: string, payload: Record<string, unknown> = {}) => {
   messageCounter++;
+  apiCallScopes.push(requestMemoStats() !== undefined);
   return {
     ok: true,
     ts: `${messageCounter}.000100`,
@@ -45,9 +48,12 @@ const {
   processSlackRenderV2,
   startSlackRenderV2Events,
 } = await import("../slack/render-v2");
-const { DEFAULT_SLACK_TASK_WATCHER_INTERVAL_MS, slackTaskWatcherIntervalMs } = await import(
-  "../slack/watcher"
-);
+const {
+  DEFAULT_SLACK_TASK_WATCHER_INTERVAL_MS,
+  SLACK_RENDER_RECONCILE_EVERY_TICKS,
+  shouldReconcileSlackRender,
+  slackTaskWatcherIntervalMs,
+} = await import("../slack/watcher");
 
 type Captured = { sql: string; params: unknown[] };
 
@@ -105,6 +111,15 @@ describe("slack render-v2 reconcile scheduling", () => {
       restore();
     }
     expect(seen.filter(isTreeSweep)).toHaveLength(1);
+  });
+
+  test("a reconcile pass runs inside a request memo scope", async () => {
+    await runningThread("MEMO_SCOPE");
+    apiCallScopes.length = 0;
+    await processSlackRenderV2();
+    // Outside a scope every card re-reads the same agent and task rows.
+    expect(apiCallScopes.length).toBeGreaterThan(0);
+    expect(apiCallScopes.every(Boolean)).toBe(true);
   });
 
   test("a full tick visits bounded pages of old work and preserves queued events outside its page", async () => {
@@ -268,5 +283,13 @@ describe("slack task watcher interval", () => {
       process.env.SLACK_TASK_WATCHER_INTERVAL_MS = bad;
       expect(slackTaskWatcherIntervalMs()).toBe(10_000);
     }
+  });
+});
+
+describe("slack render reconcile cadence", () => {
+  test("reconciles on the first tick, then once per N ticks", () => {
+    const ran = Array.from({ length: 7 }, (_, i) => shouldReconcileSlackRender(i));
+    expect(SLACK_RENDER_RECONCILE_EVERY_TICKS).toBe(3);
+    expect(ran).toEqual([true, false, false, true, false, false, true]);
   });
 });

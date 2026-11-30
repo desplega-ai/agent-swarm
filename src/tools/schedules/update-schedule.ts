@@ -24,7 +24,9 @@ import {
   validateRecurringTiming,
 } from "@/be/schedules/validate";
 import { getScript } from "@/be/scripts/db";
-import { can } from "@/rbac";
+import { canWriteSchedule, workerWritesRestricted } from "@/be/worker-write-restriction";
+import { writePrincipal } from "@/http/request-principal";
+import { can, type RbacPrincipal } from "@/rbac";
 import { calculateNextRun } from "@/scheduler";
 import {
   createToolRegistrar,
@@ -34,6 +36,7 @@ import {
   toolErr,
   toolOk,
 } from "@/tools/utils";
+import { getCurrentRequestAuth } from "@/utils/request-auth-context";
 import {
   AssetKeySchema,
   ModelTierSchema,
@@ -196,10 +199,10 @@ export const registerUpdateScheduleTool = (server: McpServer) => {
       requestInfo,
       _meta,
     ) => {
-      if (!requestInfo.agentId) {
+      const restricted = workerWritesRestricted();
+      if (!restricted && !requestInfo.agentId) {
         return toolErr('Agent ID not found. Set the "X-Agent-ID" header.');
       }
-
       // Find the schedule
       const schedule = scheduleId
         ? await getScheduledTaskById(scheduleId)
@@ -211,18 +214,33 @@ export const registerUpdateScheduleTool = (server: McpServer) => {
         return toolErr("Schedule not found.");
       }
 
-      const caller = await getAgentById(requestInfo.agentId);
-      if (!caller) {
+      const caller = requestInfo.agentId ? await getAgentById(requestInfo.agentId) : null;
+      if (!restricted && !caller) {
         return toolErr("Agent not found.");
       }
 
-      // A deferral continues its owner's task, in that task's chat thread when
-      // it has one (src/scheduler/schedule-task.ts). Only the owner or a lead
-      // may change it.
-      if (
+      // With the setting off, the caller is the registered agent, as before.
+      const principal: RbacPrincipal =
+        restricted || !caller
+          ? await writePrincipal(getCurrentRequestAuth(), requestInfo.agentId, "anonymous-agent")
+          : { kind: "agent", agentId: caller.id, isLead: caller.isLead };
+
+      if (restricted) {
+        if (
+          !canWriteSchedule(principal, schedule, "mcp", { taskType, targetType, targetAgentId })
+        ) {
+          return toolErr(
+            "Changing schedules requires a lead, operator, user, or the owner of a deferral.",
+            { data: { reason: "worker_write_restricted" } },
+          );
+        }
+      } else if (
+        // A deferral continues its owner's task, in that task's chat thread when
+        // it has one (src/scheduler/schedule-task.ts). Only the owner or a lead
+        // may change it.
         schedule.taskType === "deferred" &&
         !can({
-          principal: { kind: "agent", agentId: caller.id, isLead: caller.isLead },
+          principal,
           verb: "schedule.deferral.update.any",
           resource: { kind: "owned", ownerAgentId: schedule.createdByAgentId },
           source: "mcp",
@@ -235,6 +253,7 @@ export const registerUpdateScheduleTool = (server: McpServer) => {
 
       // A schedule fires as its creator. Only the creator or a lead picks what it runs.
       if (
+        principal.kind === "agent" &&
         changesScheduleTarget(schedule, {
           targetType,
           taskTemplate,
@@ -243,7 +262,7 @@ export const registerUpdateScheduleTool = (server: McpServer) => {
           scriptArgs,
         }) &&
         !can({
-          principal: { kind: "agent", agentId: caller.id, isLead: caller.isLead },
+          principal,
           verb: "schedule.target.update.any",
           resource: { kind: "owned", ownerAgentId: schedule.createdByAgentId },
           source: "mcp",
@@ -251,6 +270,7 @@ export const registerUpdateScheduleTool = (server: McpServer) => {
       ) {
         return toolErr(
           `Schedule "${schedule.name}" runs as the agent that created it. Only that agent or a lead can change its targetType, taskTemplate, workflowId, scriptName or scriptArgs.`,
+          restricted ? { data: { reason: "worker_write_restricted" } } : undefined,
         );
       }
 
@@ -435,7 +455,7 @@ export const registerUpdateScheduleTool = (server: McpServer) => {
         const updated = await updateScheduledTask(schedule.id, {
           ...updateData,
           updatedBy: updatedBy ?? null,
-          updatedByAgentId: requestInfo.agentId ?? null,
+          updatedByAgentId: requestInfo.agentId || null,
         });
 
         if (!updated) {

@@ -664,8 +664,8 @@ access except the host calls below. These are the differences from `native`:
   outside the shim's supported surface. Cloning runs entirely inside the sandbox.
 - **`fetch` bodies:** a request body can be a string, a `Uint8Array` or other
   typed array, an `ArrayBuffer`, or `URLSearchParams`. A binary body is
-  capped at 16 MiB, and the binary bodies one run has in flight or queued at
-  64 MiB; a larger request fails before it is sent. A response exposes
+  capped at 16 MiB, and the binary bodies one run has in flight at 64 MiB; a
+  larger request fails before it is sent. A response exposes
   `status`, `ok`, `headers`, `text()`, and `json()`. Streams, `Blob`,
   `FormData`, `arrayBuffer()`, and `AbortSignal` are not supported.
 - **Not available:** `ctx.stdlib.glob`, `ctx.stdlib.grep`, `process`, `Bun`,
@@ -688,7 +688,9 @@ access except the host calls below. These are the differences from `native`:
   rest wait. `ctx.fs` and `ctx.sh` run on the host side, in the API process,
   so the limits in [Files and shell](#files-and-shell) apply instead of
   `memoryMb`. A run
-  can have at most 1024 host calls and timers in flight or waiting. When the
+  can have at most 1024 host calls and timers in flight or waiting, and their
+  arguments can total at most 128 MiB as JSON; a call past either limit fails
+  with an error. When the
   run ends, the executor aborts every host call that is still open, including
   a `fetch` that the script did not await.
 

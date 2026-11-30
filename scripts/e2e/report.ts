@@ -1,3 +1,4 @@
+import { rename } from "node:fs/promises";
 import { resolve } from "node:path";
 import { type Coverage, strictFailures } from "./coverage";
 import type { QuarantineEntry } from "./quarantine";
@@ -122,6 +123,11 @@ export type E2eResult = {
     passed: boolean;
   };
   ok: boolean;
+  /**
+   * Set on the file the runner rewrites after each scenario, absent on the final one. A run
+   * killed before it ends (a CI job timeout) leaves this behind instead of no file.
+   */
+  partial?: { completed: number; lastScenario: string };
 };
 
 export type Options = {
@@ -617,11 +623,21 @@ export function markdownSummary(result: E2eResult): string {
   return lines.join("\n");
 }
 
+/**
+ * Written beside the target and renamed over it: a write that fails or is killed (a file-size
+ * limit, a job timeout) leaves the previous whole file, never a truncated one.
+ */
+export async function writeResultJson(result: E2eResult, jsonPath: string): Promise<void> {
+  const temp = `${jsonPath}.${process.pid}.tmp`;
+  await Bun.write(temp, `${JSON.stringify(result, null, 2)}\n`);
+  await rename(temp, jsonPath);
+}
+
 export async function writeReports(
   result: E2eResult,
   jsonPath: string,
   summaryPath?: string,
 ): Promise<void> {
-  await Bun.write(jsonPath, `${JSON.stringify(result, null, 2)}\n`);
+  await writeResultJson(result, jsonPath);
   if (summaryPath) await Bun.write(summaryPath, markdownSummary(result));
 }

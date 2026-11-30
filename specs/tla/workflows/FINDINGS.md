@@ -1305,3 +1305,15 @@ workflow helpers) and every `storage/workflows.ts` line (+7); the cited code is 
 Every config keeps its verdict and distinct-state count from the #3485 / #3494 / #3562 table above
 (tla2tools 2026.11.19, BFS, `-workers 4 -deadlock`, `-workers 8` for
 `Probe-join-retry-sweep.cfg`). The same ten test files: 168 pass / 0 fail / 0 `test.failing`.
+
+## Sync with #3809 (`main` @ `e9745fcaf`)
+
+#3809 makes the two Slack activation helpers in `src/be/db.ts` read before they insert, and keys
+the process storage on a SQLite handle generation so repository read caches drop when the database
+reopens. Neither touches a workflow guard, ordering or write path, so the `.tla` and `.cfg` files
+are unchanged. ACTIONS.md re-pins every `db.ts` line: +7 from #3809, plus +2 the last re-pin
+missed on the workflow helpers; `getStepExecutionBlock` now points at its guard (`:2374-2376`).
+
+Every config keeps its verdict and distinct-state count from the #3485 / #3494 / #3562 table above
+(tla2tools 2026.11.19, BFS, `-workers 4 -deadlock`, `-workers 8` for
+`Probe-join-retry-sweep.cfg`). The same ten test files: 168 pass / 0 fail / 0 `test.failing`.

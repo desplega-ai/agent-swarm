@@ -156,6 +156,10 @@ export const PERMISSIONS = {
       "Write or move a memory key under a lead-maintained /longterm root (company-story, entities, timeline).",
     namespace: "memory",
   },
+  "memory.index": {
+    description: "Index memory for oneself, or for any agent as lead, operator, or user.",
+    namespace: "memory",
+  },
   "memory.read.any": {
     description:
       "List every agent's memories, beyond the caller's own and swarm-scoped entries (lead, operator, or user).",
@@ -192,6 +196,11 @@ export const PERMISSIONS = {
   "heartbeat.trigger": {
     description: "Run the heartbeat sweep or the heartbeat checklist check on demand.",
     namespace: "heartbeat",
+  },
+  "budget.write": {
+    description:
+      "Create, change, or delete a global, agent, or user daily budget that claim admission enforces.",
+    namespace: "budget",
   },
   "integration.kapso.manage": {
     description: "Register or unregister a Kapso inbound number.",
@@ -440,6 +449,10 @@ export const PERMISSIONS = {
     description: "Cancel a durable script run (a user caller: only runs it launched).",
     namespace: "script",
   },
+  "workflow.write.any": {
+    description: "Create, change, or delete workflow definitions.",
+    namespace: "workflow",
+  },
   "workflow.trigger": {
     description: "Trigger a workflow run over HTTP.",
     namespace: "workflow",
@@ -475,6 +488,10 @@ export const PERMISSIONS = {
   "schedule.target.update.any": {
     description:
       "Change what a schedule the caller did not create runs (its target, task template, workflow, script, script args or params).",
+    namespace: "schedule",
+  },
+  "schedule.write.any": {
+    description: "Create, change, or delete schedules.",
     namespace: "schedule",
   },
   "schedule.run.any": {

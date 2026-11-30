@@ -6,6 +6,65 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.16.3] - 2026-11-30
+
+### Added
+- Authz: optional `RESTRICT_WORKER_WRITES` setting (default off) stops non-lead workers from writing workflows, schedules, other agents' memory and skills they do not own; workers keep their own deferrals (#3802).
+
+### Changed
+- agent-fs pins bumped 0.18.41 -> 0.18.42 (#3798).
+- Worker image: amp and kiro bumped (#3791, #3804).
+- Performance: unedited `app-sync-run` schedules run in-process instead of a sandbox subprocess (#3806); app-sync builds script credentials once per call (#3788); Slack renders drop three repeated statements per pass (#3809) and the watcher reconciles every third tick (#3811).
+- Models: untouched tier seeds move with the tier map, and the codex and claude-managed tiers are bumped (#3784).
+- Docs: PR timeline app playbook (#3810); heartbeat spec synced (#3792); benchmark 1.0 published from the weekly eval run (#3793); unused HTTP route handler types removed (#3787).
+
+### Fixed
+- Security: config reloads require config write permission (#3796); agent-token budget writes require `budget.write` (#3794); agent-token active-session writes stay on the caller's own rows (#3790).
+- Session costs: `POST /api/session-costs` rejects a negative `totalCostUsd` (#3785).
+- Pretty print: snake_case `is_error` results are labelled as errors (#3807).
+- UI: dashboard motion follows the motion rules (#3805).
+- Tests and e2e: the nightly contract job always leaves a result (#3799); shard-5 Postgres races in skill-install and Linear authorize are gone (#3808); the board canvas gets 15 s on a cold load (#3813); the 740px sidebar motion is pinned in a browser test (#3812); the orphan test's child writes its own PID (#3795).
+
+## [2.16.2] - 2026-11-29
+
+### Added
+- Lead: when a person repeats the same kind of ask, Lead offers a workflow in its reply; new `integration-status` MCP tool, and `create-workflow` accepts `requires` and `enabled: false` drafts (#3765).
+
+### Changed
+- agent-fs pins bumped 0.18.40 -> 0.18.41.
+- Worker image: pi, amp, kiro, qwen and dsh bumped (#3775, #3777).
+- Performance: each background Slack render pass gets its own request memo scope (#3779).
+- CI: Slack Visuals images publish to agent-fs share links (#3762); heartbeat spec synced with main (#3774).
+
+### Fixed
+- MCP: Claude Code agent sessions preload the core swarm tools when `TASK_TOOL_PRELOAD_ENABLED` is on (#3776).
+- Skills: remote SKILL.md reads use the server's GitHub token, so private-repo installs and syncs work (#3771).
+- Runner: registry templates are validated, and `TEMPLATE_SHA256` pins the exact template body (#3769).
+- Script runs: durable runs use their own agent token (#3770) and per-run harness routes bind to the run's agent (#3773).
+- Scripts: `ctx.fs` and `ctx.sh` calls run one at a time (#3780); quickjs caps the argument bytes held by pending host calls (#3781) and parses a host call's arguments only after a slot admits it (#3782); the upsert typecheck stays off host files (#3763).
+- Slack: an answered wake-up no longer re-removes reactions (#3767).
+- UI dev: copied app scripts run in the quickjs sandbox in local mode (#3761).
+- Tests and e2e: the gitleaks and retention-defaults tests no longer share a port (#3778); the PostgreSQL agent-registration budget is refreshed (#3783); leftover task fixtures retire before harness polling (#3786).
+
+## [2.16.1] - 2026-11-28
+
+### Added
+- Apps: export an app as a bundle (`GET /api/apps/{id}/export`) and import it on another swarm (`POST /api/apps/import`) (#3748); an app chat with no agent-fs key shows the connect steps (#3746).
+- CLI: `bun run ui:dev --api local` runs a throwaway loopback API with the app or page copied in, so dev clicks never write to prod (#3759).
+
+### Changed
+- Postgres: Postgres 18 is the default in Compose, CI, the worker image and the guides (#3743); CI also tests Postgres 16 (#3757).
+- Performance: app sync reconcile batches row patches into one upsert per chunk (#3737); Postgres task readability checks run per page row (#3760); an unchanged agent ping skips the re-read and the `agent_log` row (#3739).
+- Worker image: amp, copilot 1.0.117 and qwen 0.28.7 (#3756, #3766).
+- Specs and skills: TLA+ heartbeat and workflow specs synced with main (#3754); heartbeat-runbook skill seed patch (#3752).
+
+### Fixed
+- Profile sync: an agent editing a stale identity file keeps the DB edits (#3731); test workers keep their profile mirrors under `SWARM_WORKSPACE_DIR` (#3751).
+- Tasks: agent-fs attachments verify only with the agent's own agent-scoped `AGENT_FS_API_KEY` (#3745).
+- Security: Codex refresh-lock routes accept only pool slot keys (#3758); the `ext:<name>` identity binds only to extension-role agents (#3744); the chat channel routing KV namespace is reserved (#3755).
+- OTel: request-armed timers run outside the request's trace (#3742).
+- Tests: the drain test restarts its API when another test takes its port (#3768); the `/pages/:id` UI smoke no longer waits on networkidle (#3764).
+
 ## [2.16.0] - 2026-11-27
 
 ### Added

@@ -1,0 +1,466 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Webhook } from "svix";
+import { type DbFixture, editDbFixture, loadDbFixture, sql } from "../db";
+import {
+  type ApiClient,
+  asRecord,
+  asRecords,
+  asString,
+  expect,
+  expectStatus,
+  pollUntil,
+} from "../http";
+import type { Scenario, ScenarioContext } from "../run";
+import { registerLead, retireAgent } from "./core-helpers";
+
+const key = "RBAC_DEFAULT_ROLE";
+const globalDefault = { scope: "global", key };
+const protectedRole = "fixture-operator-granted";
+
+function userId(json: unknown): string {
+  return asString(asRecord(asRecord(json).user).id, "user id");
+}
+
+async function expectRole(api: ApiClient, id: string, role: string): Promise<void> {
+  const response = await api("GET", `/api/users/${id}/roles`);
+  expectStatus(response, [200], "read assigned roles");
+  const names = asRecords(response.json, "roles").map(({ name }) => name);
+  expect(Bun.deepEquals(names, [role]), `expected exactly ${role}, got ${response.text}`);
+}
+
+async function createUser(
+  api: ApiClient,
+  name: string,
+  role: string,
+  status: "active" | "invited" | "suspended" = "active",
+): Promise<string> {
+  const response = await api("POST", "/api/users", { body: { name, status } });
+  expectStatus(response, [200], `create ${name}`);
+  const id = userId(response.json);
+  await expectRole(api, id, role);
+  return id;
+}
+
+async function mintToken(api: ApiClient, id: string): Promise<string> {
+  const response = await api("POST", `/api/users/${id}/mcp-tokens`, { body: {} });
+  expectStatus(response, [200], "mint user token");
+  return asString(asRecord(response.json).plaintext, "user token");
+}
+
+async function storedDefaultFixture(role: string): Promise<DbFixture> {
+  const { fixture } = editDbFixture(await loadDbFixture("base-db"), `default-${role}`, (db) => {
+    const now = new Date().toISOString();
+    db.run(
+      `INSERT INTO swarm_config (id, scope, key, value, "createdAt", "lastUpdatedAt")
+       VALUES (?, 'global', ?, ?, ?, ?)`,
+      [crypto.randomUUID(), key, role, now, now],
+    );
+  });
+  return fixture;
+}
+
+async function checkStoredDefault(ctx: ScenarioContext, role: "requester" | "auditor") {
+  const fixture = await storedDefaultFixture(role);
+  const secret = `whsec_${Buffer.from(crypto.randomUUID()).toString("base64")}`;
+  const sut = await ctx.startFixtureSut(fixture, {
+    RBAC_DEFAULT_ROLE: "viewer",
+    AGENTMAIL_DISABLE: "false",
+    AGENTMAIL_WEBHOOK_SECRET: secret,
+  });
+  const { api } = sut;
+  try {
+    expect(sut.db.get("SELECT id FROM users LIMIT 1") === null, "the fixture has no users");
+    if (role === "requester") {
+      await createUser(api, "Invited admin", "admin", "invited");
+      await createUser(api, "Suspended admin", "admin", "suspended");
+    }
+    const admin = await createUser(api, "First active user", "admin");
+    await createUser(api, "Second active user", role === "requester" ? "requester" : "admin");
+    if (role === "auditor") return;
+
+    const email = `sender-${ctx.nonce}@example.test`;
+    const id = `msg_${ctx.nonce}`;
+    const event = JSON.stringify({
+      event_type: "message.received",
+      event_id: id,
+      message: {
+        inbox_id: "inb_e2e",
+        thread_id: "thr_e2e",
+        message_id: id,
+        from_: [email],
+        to: ["inb_e2e@agentmail.to"],
+        text: "E2E default role",
+      },
+    });
+    const now = new Date();
+    const delivered = await api("POST", "/api/agentmail/webhook", {
+      apiKey: null,
+      rawBody: event,
+      headers: {
+        "svix-id": id,
+        "svix-timestamp": String(Math.floor(now.getTime() / 1000)),
+        "svix-signature": new Webhook(secret).sign(id, now, event),
+      },
+    });
+    expectStatus(delivered, [200], "deliver an authenticated AgentMail event");
+    expect(asRecord(delivered.json).received === true, "AgentMail acknowledged the event");
+    // AgentMail acknowledges the event before it creates the user.
+    const findSender = () =>
+      sut.db.get<{ id: string }>(sql`SELECT id FROM users WHERE email = ${email}`);
+    expect(
+      await pollUntil(() => findSender() !== null, 10_000),
+      "AgentMail created a user by email",
+    );
+    const sender = findSender();
+    expect(sender, "AgentMail created a user by email");
+    await expectRole(api, sender.id, "requester");
+
+    const config = sut.db.get<{ id: string }>(sql`SELECT id FROM swarm_config WHERE key = ${key}`);
+    expect(config, "the fixture has the stored requester default");
+    const apiKey = await mintToken(api, admin);
+    expectStatus(
+      await api("DELETE", `/api/config/${config.id}`, { apiKey }),
+      [200],
+      "clear the stored default",
+    );
+    await createUser(api, "User after reset with a deployment default", "viewer");
+  } finally {
+    await sut.stop();
+  }
+}
+
+async function checkEnvAndLockout(ctx: ScenarioContext) {
+  const sut = await ctx.startFixtureSut("base-db", {
+    RBAC_DEFAULT_ROLE: "viewer",
+    RBAC_ENABLED: "false",
+  });
+  const { api } = sut;
+  try {
+    expectStatus(
+      await api("GET", `/api/config/env-presence?keys=${key}`),
+      [200],
+      "read env presence",
+    );
+    expect(
+      sut.db.get(sql`SELECT id FROM swarm_config WHERE key = ${key}`) === null,
+      "the deployment default has no stored override",
+    );
+    const admin = await createUser(api, "First user", "admin");
+    const viewer = await createUser(api, "Second user gets deployment default", "viewer");
+    await Promise.all(
+      Array.from({ length: 5 }, (_, index) =>
+        createUser(api, `Concurrent user ${index}`, "viewer"),
+      ),
+    );
+    await expectRole(api, admin, "admin");
+    const activeGrantAll = sut.db.get(sql`
+      SELECT u.id FROM users u
+      JOIN principal_roles pr ON pr."principalType" = 'user' AND pr."principalId" = u.id
+      JOIN roles r ON r.id = pr."roleId" AND r."grantsAll" = ${true}
+      WHERE u.status = 'active'`);
+    expect(Bun.deepEquals(activeGrantAll, { id: admin }), "an active grant-all user remains");
+    const apiKey = await mintToken(api, viewer);
+    const denied = await api("PUT", "/api/config", {
+      apiKey,
+      body: { ...globalDefault, value: "requester" },
+    });
+    expectStatus(denied, [403], "a viewer token cannot set the default even with RBAC disabled");
+    expect(
+      denied.text.includes("requires a user token or dashboard session with full access"),
+      denied.text,
+    );
+  } finally {
+    await sut.stop();
+  }
+}
+
+// DELETE reads the effective default: stored row first, then the deployment env.
+async function checkEnvDefaultDelete(ctx: ScenarioContext) {
+  const name = `env-default-${ctx.nonce}`.toLowerCase();
+  const sut = await ctx.startFixtureSut("base-db", { RBAC_DEFAULT_ROLE: name });
+  const { api } = sut;
+  try {
+    const admin = await createUser(api, "Env default admin", "admin");
+    const created = await api("POST", "/api/rbac/roles", { body: { name } });
+    expectStatus(created, [201], "create the role the deployment env names");
+    const path = `/api/rbac/roles/${asString(asRecord(created.json).id, "env default role id")}`;
+    expectStatus(await api("DELETE", path), [409], "cannot delete the env default role");
+
+    const apiKey = await mintToken(api, admin);
+    const stored = await api("PUT", "/api/config", {
+      apiKey,
+      body: { ...globalDefault, value: "viewer" },
+    });
+    expectStatus(stored, [200], "store another default");
+    expectStatus(await api("DELETE", path), [200], "a stored default overrides the env value");
+  } finally {
+    await sut.stop();
+  }
+}
+
+async function checkBootHeal(ctx: ScenarioContext) {
+  let fixture = await storedDefaultFixture("viewer");
+  // Postgres fixture staging boots SQLite first. Seed roleless users after the copy
+  // so the Postgres API starts with the same state as the SQLite API.
+  const seed = `
+    INSERT INTO users (id, name, "createdAt", "lastUpdatedAt") VALUES
+      ('roleless-a', 'Roleless A', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+      ('roleless-b', 'Roleless B', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+    DELETE FROM principal_roles WHERE "principalType" = 'user'
+      AND "principalId" IN ('roleless-a', 'roleless-b');
+  `;
+  const dir =
+    ctx.db.engine === "postgres" ? await mkdtemp(join(tmpdir(), "rbac-default-role-")) : null;
+  try {
+    const env: Record<string, string> = {};
+    if (dir) {
+      env.E2E_POSTGRES_SEED_SQL = join(dir, "roleless.sql");
+      await Bun.write(env.E2E_POSTGRES_SEED_SQL, seed);
+    } else {
+      ({ fixture } = editDbFixture(fixture, "default-roleless", (db) => {
+        for (const statement of seed
+          .split(";")
+          .map((part) => part.trim())
+          .filter(Boolean)) {
+          db.run(statement);
+        }
+      }));
+    }
+    const sut = await ctx.startFixtureSut(fixture, env);
+    try {
+      const roles = sut.db.query<{ id: string; role: string; status: string }>(sql`
+        SELECT u.id, r.name AS role, u.status
+        FROM users u JOIN principal_roles pr ON pr."principalType" = 'user' AND pr."principalId" = u.id
+        JOIN roles r ON r.id = pr."roleId"
+        ORDER BY u.id`);
+      expect(
+        roles.length === 2 &&
+          new Set(roles.map(({ id }) => id)).size === 2 &&
+          roles.every(({ status }) => status === "active") &&
+          Bun.deepEquals(roles.map(({ role }) => role).sort(), ["admin", "viewer"]),
+        `boot heal on ${sut.db.engine} leaves one active admin and gives the other user viewer: ${JSON.stringify(roles)}`,
+      );
+    } finally {
+      await sut.stop();
+    }
+  } finally {
+    if (dir) await rm(dir, { recursive: true, force: true });
+  }
+}
+
+async function checkProtectedDefault(ctx: ScenarioContext) {
+  const { fixture } = editDbFixture(
+    await storedDefaultFixture(protectedRole),
+    "default-operator-granted",
+    (db) => {
+      db.run(`INSERT INTO users (id, name, "createdAt", "lastUpdatedAt") VALUES
+        ('protected-a', 'Roleless A', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+        ('protected-b', 'Roleless B', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`);
+      db.run(`DELETE FROM principal_roles WHERE "principalId" IN ('protected-a', 'protected-b')`);
+      // A custom role the API cannot create: it holds an operator-granted verb.
+      db.run('INSERT INTO roles (id, name, "isBuiltin", "grantsAll") VALUES (?, ?, 0, 0)', [
+        protectedRole,
+        protectedRole,
+      ]);
+      db.run('INSERT INTO role_permissions ("roleId", verb) VALUES (?, ?)', [
+        protectedRole,
+        "session.read.all",
+      ]);
+    },
+    { migrate: true },
+  );
+  const sut = await ctx.startFixtureSut(fixture);
+  const { api } = sut;
+  try {
+    await expectRole(api, "protected-a", "admin");
+    await expectRole(api, "protected-b", "admin");
+    const admin = await createUser(api, "Invalid stored default keeps admin", "admin");
+    const apiKey = await mintToken(api, admin);
+    const denied = await api("PUT", "/api/config", {
+      apiKey,
+      body: { ...globalDefault, value: protectedRole },
+    });
+    expectStatus(denied, [400], "an operator-granted role is rejected as a default");
+  } finally {
+    await sut.stop();
+  }
+}
+
+async function checkApprovalDefault(ctx: ScenarioContext, apiKey: string) {
+  const { api } = ctx;
+  const created = await api("POST", "/api/approval-requests", {
+    body: {
+      title: "Choose a default role",
+      approvers: { policy: "any" },
+      questions: [
+        {
+          id: "role",
+          type: "config",
+          config: { key: key.toLowerCase(), scope: "global", isSecret: false },
+        },
+      ],
+    },
+  });
+  expectStatus(created, [201], "create a config approval with a lowercase key");
+  const id = asString(asRecord(asRecord(created.json).approvalRequest).id, "approval id");
+  const respond = (value: string) =>
+    api("POST", `/api/approval-requests/${id}/respond`, {
+      apiKey,
+      body: { responses: { role: { action: "set", value } } },
+    });
+  for (const value of ["auditor", "unknown-role"]) {
+    expectStatus(await respond(value), [400], `reject approval answer ${value}`);
+  }
+  const approved = await respond("requester");
+  expectStatus(approved, [200], "a valid answer can still resolve the pending approval");
+  const rows = ctx.db.query(sql`SELECT key, value FROM swarm_config WHERE UPPER(key) = ${key}`);
+  expect(
+    Bun.deepEquals(rows, [{ key, value: "requester" }]),
+    "approval updates only the uppercase row",
+  );
+  await createUser(api, "Approval default takes effect immediately", "requester");
+}
+
+async function checkPageDenial(ctx: ScenarioContext, agentId: string, apiKey: string) {
+  const { api } = ctx;
+  const created = await api("POST", "/api/pages", {
+    agentId,
+    body: {
+      slug: `default-role-${ctx.nonce}`,
+      title: "Default role page",
+      contentType: "text/html",
+      authMode: "authed",
+      body: "<p>Default role</p>",
+    },
+  });
+  expectStatus(created, [201], "create an authenticated page");
+  const id = asString(asRecord(created.json).id, "page id");
+  try {
+    const launched = await api("POST", `/api/pages/${id}/launch`, { apiKey });
+    expectStatus(launched, [204], "launch the page as an admin");
+    const cookie = launched.headers
+      .getSetCookie()
+      .map((value) => value.split(";")[0])
+      .join("; ");
+    const denied = await api("PUT", "/@swarm/api/config", {
+      apiKey: null,
+      headers: { Cookie: cookie, "X-Swarm-Page-Id": id },
+      body: { ...globalDefault, value: "viewer" },
+    });
+    expectStatus(denied, [403], "an admin-bound page session cannot write the default");
+    expect(denied.text.includes("page session"), denied.text);
+  } finally {
+    expectStatus(
+      await api("DELETE", `/api/pages/${id}`, { agentId }),
+      [200, 204],
+      "delete the page",
+    );
+  }
+}
+
+export const rbacDefaultRole: Scenario = {
+  name: "rbac-default-role",
+  order: 608,
+  async run(ctx) {
+    const { api } = ctx;
+    const admin = await createUser(api, `Unset default ${ctx.nonce}`, "admin");
+    const apiKey = await mintToken(api, admin);
+    const body = { ...globalDefault, value: "viewer" };
+    const lead = await registerLead(ctx, "rbac-default-role");
+    try {
+      expectStatus(await api("PUT", "/api/config", { body }), [403], "operator cannot set default");
+      expectStatus(
+        await api("PUT", "/api/config", { body, agentId: lead }),
+        [403],
+        "lead cannot set default",
+      );
+      await checkPageDenial(ctx, lead, apiKey);
+    } finally {
+      await retireAgent(ctx, lead);
+    }
+
+    for (const value of ["unknown-role", "auditor", "obs-lite-integration", "Viewer"]) {
+      expectStatus(
+        await api("PUT", "/api/config", { apiKey, body: { ...body, value } }),
+        [400],
+        `refuse default ${value}`,
+      );
+    }
+    const saved = await api("PUT", "/api/config", { apiKey, body });
+    expectStatus(saved, [200], "grant-all user sets viewer default");
+    const configId = asString(asRecord(saved.json).id, "stored default id");
+    const name = `default-${ctx.nonce}`;
+    let customId: string | undefined;
+    let holderId: string | undefined;
+    try {
+      const viewer = await createUser(api, `Viewer default ${ctx.nonce}`, "viewer");
+      expectStatus(
+        await api("PUT", "/api/config", { apiKey: await mintToken(api, viewer), body }),
+        [403],
+        "viewer cannot set default",
+      );
+      await checkApprovalDefault(ctx, apiKey);
+      const invite = await api("POST", "/api/invites", {
+        body: { email: `default-invite-${ctx.nonce}@example.test`, role: "requester" },
+      });
+      expectStatus(invite, [201], "invite with explicit requester role");
+      const invitee = userId(invite.json);
+      await expectRole(api, invitee, "requester");
+      const events = await api("GET", `/api/users/${invitee}/events`);
+      expectStatus(events, [200], "read invitee identity events");
+      expect(
+        asRecords(events.json, "events").some(
+          ({ eventType, before, after }) =>
+            eventType === "profile_changed" &&
+            Bun.deepEquals(before, { rbacRoles: ["admin"] }) &&
+            Bun.deepEquals(after, { rbacRoles: ["requester"] }),
+        ),
+        "the invite assigns its explicit role directly from the trigger role",
+      );
+
+      const role = await api("POST", "/api/rbac/roles", { body: { name } });
+      expectStatus(role, [201], "create a custom role");
+      customId = asString(asRecord(role.json).id, "custom role id");
+      expectStatus(
+        await api("PUT", "/api/config", { apiKey, body: { ...body, value: name } }),
+        [200],
+        "set a custom role as the default",
+      );
+      expectStatus(
+        await api("DELETE", `/api/rbac/roles/${customId}`),
+        [409],
+        "cannot delete the configured default even before anyone holds it",
+      );
+      holderId = await createUser(api, `Custom default ${ctx.nonce}`, name);
+    } finally {
+      expectStatus(
+        await api("DELETE", `/api/config/${configId}`, { apiKey }),
+        [200],
+        "reset default",
+      );
+      if (holderId) {
+        expectStatus(
+          await api("PUT", `/api/users/${holderId}/roles`, { body: { roles: ["viewer"] } }),
+          [200],
+          "release the custom role from its holder",
+        );
+      }
+      if (customId) {
+        expectStatus(
+          await api("DELETE", `/api/rbac/roles/${customId}`),
+          [200],
+          "delete custom role",
+        );
+      }
+    }
+
+    await checkStoredDefault(ctx, "requester");
+    await checkStoredDefault(ctx, "auditor");
+    await checkEnvAndLockout(ctx);
+    await checkEnvDefaultDelete(ctx);
+    await checkProtectedDefault(ctx);
+    await checkBootHeal(ctx);
+  },
+};

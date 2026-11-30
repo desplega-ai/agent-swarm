@@ -3,7 +3,12 @@ import * as z from "zod";
 import { resolveTaskAuditUserId } from "@/be/audit-user";
 import { getSkillById, listSkills, updateSkill } from "@/be/db";
 import { parseSkillContent } from "@/be/skill-parser";
+import { workerWritesRestricted } from "@/be/worker-write-restriction";
+import { fetchRemoteSkillFile } from "@/github/skill-file";
+import { writePrincipal } from "@/http/request-principal";
+import { can } from "@/rbac";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
+import { getCurrentRequestAuth } from "@/utils/request-auth-context";
 
 function contentHash(content: string): string {
   const hash = new Bun.CryptoHasher("sha256").update(content).digest("hex");
@@ -38,6 +43,29 @@ export const registerSkillSyncRemoteTool = (server: McpServer) => {
     },
     async (args, requestInfo, _meta) => {
       try {
+        // With RESTRICT_WORKER_WRITES on, a worker syncs only a skill it owns. A bulk sync needs the lead.
+        if (workerWritesRestricted()) {
+          const target = args.skillId ? await getSkillById(args.skillId) : null;
+          const principal = await writePrincipal(
+            getCurrentRequestAuth(),
+            requestInfo.agentId,
+            "anonymous-agent",
+          );
+          if (
+            principal.kind !== "user" &&
+            principal.kind !== "operator" &&
+            !can({
+              principal,
+              verb: "skill.update.any",
+              resource: { kind: "owned", ownerAgentId: target?.ownerAgentId ?? null },
+              source: "mcp",
+            }).allow
+          ) {
+            return toolErr(
+              "Forbidden: syncing a remote skill requires the lead agent or the skill owner.",
+            );
+          }
+        }
         const skills = args.skillId
           ? await (async () => {
               const skill = await getSkillById(args.skillId!);
@@ -59,16 +87,17 @@ export const registerSkillSyncRemoteTool = (server: McpServer) => {
           if (!skill.sourceRepo) continue;
 
           try {
-            const filePath = skill.sourcePath ? `${skill.sourcePath}/SKILL.md` : "SKILL.md";
-            const rawUrl = `https://raw.githubusercontent.com/${skill.sourceRepo}/${skill.sourceBranch}/${filePath}`;
-
-            const response = await fetch(rawUrl);
-            if (!response.ok) {
-              errors.push(`${skill.name}: HTTP ${response.status}`);
+            const fetched = await fetchRemoteSkillFile(
+              skill.sourceRepo,
+              skill.sourceBranch,
+              skill.sourcePath,
+            );
+            if (!fetched.ok) {
+              errors.push(`${skill.name}: ${fetched.error}`);
               continue;
             }
 
-            const newContent = await response.text();
+            const newContent = fetched.content;
             const newHash = contentHash(newContent);
             const now = new Date().toISOString();
 

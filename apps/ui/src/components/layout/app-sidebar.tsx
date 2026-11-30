@@ -634,7 +634,8 @@ function SidebarBrandRow({
             onClick={toggle}
             aria-label="Expand sidebar"
             aria-keyshortcuts={TOGGLE_ARIA_KEYS}
-            className="group/expand relative hidden size-8 shrink-0 items-center justify-center rounded-md text-sidebar-foreground outline-hidden ring-sidebar-ring transition-colors hover-linger hover:bg-sidebar-accent focus-visible:ring-2 group-data-[collapsible=icon]:flex"
+            data-slot="button"
+            className="group/expand relative hidden size-8 shrink-0 items-center justify-center rounded-md text-sidebar-foreground outline-hidden ring-sidebar-ring transition-colors hover-linger hover:bg-sidebar-accent focus-visible:ring-2 group-data-[collapsible=icon]:flex active:scale-[0.97] motion-reduce:active:scale-100"
           >
             <SidebarLogo
               src={logo}

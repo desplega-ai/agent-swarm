@@ -47,7 +47,7 @@ import {
   slackThreadHasBotReplySince,
   slackThreadHasOutcomeWork,
 } from "../be/db/slack-trees";
-import { requestMemoEpoch } from "../be/request-memo";
+import { requestMemoEpoch, withRequestMemo } from "../be/request-memo";
 import { getTaskCitations } from "../be/task-citations";
 import { getTaskUiSpec } from "../be/task-ui-spec";
 import { runDetached, withSpan } from "../otel";
@@ -223,6 +223,11 @@ const outcomeDeliveryNextAttemptAt = new Map<string, number>();
 // outcomeDeliveryNextAttemptAt; worst case that just reverts to today's
 // reconciliation behavior for the one row in flight.
 const outcomeReservedWithoutAttempt = new Set<string>();
+// Answered Lead wake-ups whose trigger reaction this process already settled.
+// They keep no outcome row, so nothing else stops a render pass repeating it.
+// Oldest first out: an evicted wake-up in a still-open thread settles once more.
+const ANSWERED_WAKES_SETTLED_MAX = 1_000;
+const answeredWakeReactionsSettled = new Set<string>();
 
 function outcomeDeliveryGate(taskId: string, card: SlackMessageRecord | null): boolean {
   if (card?.deliveryAbandonedAt) return false;
@@ -1063,7 +1068,7 @@ async function updateThreadTree(
     const cutoff = await passTreeCutoff(reads);
     const app = getSlackApp();
     if (!app) return "unchanged" as const;
-    const current = await getSlackTreeMessageByThread(tree.channelId, tree.threadTs);
+    const current = await passThreadTree(tree.channelId, tree.threadTs, reads);
     if (!current || current.id !== tree.id) return "unchanged" as const;
     if (isPendingSlackMessage(current)) return "pending" as const;
 
@@ -2643,6 +2648,9 @@ type ThreadPassReads = SlackThreadAddress &
     tasks: AgentTask[];
     /** requestMemoEpoch("task") taken before `tasks` was read. */
     tasksEpoch: number;
+    /** The thread's tree row as the pass read it, and requestMemoEpoch("slack") from before that read. */
+    tree: SlackMessageRecord | null;
+    treeEpoch: number;
   };
 
 /**
@@ -2659,6 +2667,23 @@ function passTreeCutoff(reads: ThreadPassReads | undefined): Promise<string | nu
     return Promise.resolve(reads.treeCutoff);
   }
   return syncSlackTreeVisibility();
+}
+
+/** The pass's tree row for the thread while no slack_messages write landed since, else a fresh read. */
+async function passThreadTree(
+  channelId: string,
+  threadTs: string,
+  reads: ThreadPassReads | undefined,
+): Promise<SlackMessageRecord | null> {
+  if (
+    reads &&
+    reads.channelId === channelId &&
+    reads.threadTs === threadTs &&
+    reads.treeEpoch === requestMemoEpoch("slack")
+  ) {
+    return reads.tree;
+  }
+  return getSlackTreeMessageByThread(channelId, threadTs);
 }
 
 /** The pass's thread listing while no task write landed since, else a fresh one. */
@@ -2747,6 +2772,7 @@ async function processSlackThread(
   const tasksEpoch = requestMemoEpoch("task");
   const tasks = await getSlackTasksInThread(thread.channelId, thread.threadTs);
   const outcomeOf = threadOutcomeReader(tasks.map((task) => task.id));
+  const treeEpoch = requestMemoEpoch("slack");
   const existingTree = await getSlackTreeMessageByThread(thread.channelId, thread.threadTs);
   if (
     !existingTree &&
@@ -2864,7 +2890,14 @@ async function processSlackThread(
       // its trigger reaction still settles.
       if (!card && (await isSlackContinuation(task)) && (await isWakeAnsweredByReply(task))) {
         // The reply is the answer; settle the reaction the card would have settled.
-        await finalizeTerminalSlackReactions([task]);
+        if (!answeredWakeReactionsSettled.has(task.id)) {
+          if (answeredWakeReactionsSettled.size >= ANSWERED_WAKES_SETTLED_MAX) {
+            const [oldest] = answeredWakeReactionsSettled;
+            if (oldest !== undefined) answeredWakeReactionsSettled.delete(oldest);
+          }
+          answeredWakeReactionsSettled.add(task.id);
+          await finalizeTerminalSlackReactions([task]);
+        }
         continue;
       }
       // An in-flight card keeps its bounded retries; only a new card is refused.
@@ -2976,6 +3009,8 @@ async function processSlackThread(
     treeGeneration,
     tasks,
     tasksEpoch,
+    tree: existingTree,
+    treeEpoch,
   };
   try {
     const tree = await ensureSlackThreadPresentation(
@@ -3096,7 +3131,11 @@ function runExclusive(kind: "dirty" | "reconcile", work: () => Promise<void>): P
   if (renderInFlight) return renderInFlight;
   // Each pass is its own root trace, whoever triggered it.
   const run = runDetached(() =>
-    withSpan("slack.render.pass", () => work(), { "slack.render.kind": kind }),
+    // A pass is detached, so it has no request scope: give it one, or every card
+    // re-reads the same agent and task rows.
+    withRequestMemo(() =>
+      withSpan("slack.render.pass", () => work(), { "slack.render.kind": kind }),
+    ),
   ).finally(() => {
     renderInFlight = null;
   });
@@ -3204,6 +3243,7 @@ export function _resetSlackRenderV2ForTests(): void {
   cachedTeamId = undefined;
   outcomeDeliveryNextAttemptAt.clear();
   outcomeReservedWithoutAttempt.clear();
+  answeredWakeReactionsSettled.clear();
   dirtyTaskIds.clear();
   dirtyThreads.clear();
   renderInFlight = null;
