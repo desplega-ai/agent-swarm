@@ -9,7 +9,8 @@ The **Configuration** page (Settings → Configuration, at `/settings/configurat
 
 ## How values resolve
 
-Every setting on this page corresponds to an environment variable the API server reads. Saving a value from the dashboard stores it as a **global swarm config** entry (the same `swarm_config` store used by the `get-config` / `set-config` MCP tools), and the server applies it via an automatic config reload shortly after the save.
+Saving from the dashboard creates a **global swarm config** entry in the `swarm_config` store.
+Most settings correspond to environment variables that the API server applies after an automatic config reload.
 
 Precedence rules:
 
@@ -20,6 +21,16 @@ Precedence rules:
 Each row shows a source chip when the underlying environment variable is set on the server, so you can tell whether the effective value comes from the environment, the stored config, or both.
 
 ## Groups
+
+### Default role for new users
+
+Set `RBAC_DEFAULT_ROLE` in **Security & access** to assign a main role to new users.
+Use `admin`, `requester`, `viewer`, or an existing custom role without operator-granted permissions.
+Saving or resetting the setting requires a user session with full access.
+
+The server uses the stored global value first, then the deployment environment value, then `admin`.
+The server assigns `admin` if the configured role is ineligible or no other active user has full access.
+Invites use their explicit role. Existing role assignments stay in place, and changes apply without a restart.
 
 ### Runtime tokens
 

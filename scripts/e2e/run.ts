@@ -165,6 +165,7 @@ export type DataCopyPair = {
 export type SlackJournal = { file: string; path: string };
 export type FixtureSut = {
   api: ApiClient;
+  baseUrl: string;
   db: ReadOnlyDb;
   /** The fixture's companion JSON (ids and values it holds). */
   meta: Record<string, unknown>;
@@ -396,6 +397,7 @@ async function bootStack(options: Options, manifest: CoverageManifest, journalPa
         fixtureStack.db = fixtureDb;
         return {
           api: createApiClient(fixtureSut.baseUrl, fixtureSut.apiKey),
+          baseUrl: fixtureSut.baseUrl,
           db: fixtureDb,
           meta: fixture.meta,
           stop: () => stopStack(fixtureStack, options.keep),

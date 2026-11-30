@@ -632,6 +632,14 @@
       "description": "A scoped user token (requester) is refused on workflow trigger, workflow events, durable script runs and Slack-thread-bound task creation, and admitted with the obs-lite-integration role: a named global script runs as its owning agent, idempotency keys are scoped by caller, and a scoped user cancels only its own runs. The operator key and agents are unchanged.",
       "scenarios": ["rbac-integration-role"]
     },
+    "rbac-area-levels": {
+      "description": "Every dashboard Manage verb has a scoped user proof over HTTP, a signed-in page session, or /mcp-user. A viewer fails admission, a task creator without thread binding grants fails the binding checks, and the memory manager still fails the lead-only key guard. Each handler-denied verb has a probe for its specific refusal.",
+      "scenarios": ["rbac-area-levels"]
+    },
+    "rbac-role-management": {
+      "description": "Create, edit and delete custom roles. Validate level and page tuning, assign and invite a holder, and verify changes on the holder's next HTTP and MCP requests.",
+      "scenarios": ["rbac-role-management", "rbac-default-role"]
+    },
     "script-sandbox-identity": {
       "description": "Durable script runs and argsSchema extraction at upsert run user code under the native executor's sandbox identity, and both still complete.",
       "scenarios": ["script-sandbox-identity"]
