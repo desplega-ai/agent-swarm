@@ -838,6 +838,8 @@ class ApiClient {
       contextKey?: string;
       model?: string;
       modelTier?: string;
+      profile?: string;
+      modelGroup?: string;
       effort?: string;
       /** A registered repo (`owner/repo` or its URL); the server stores the repo path. */
       vcsRepo?: string;

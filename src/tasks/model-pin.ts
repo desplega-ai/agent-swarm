@@ -1,5 +1,3 @@
-import type { AgentTask } from "../types";
-
 /** Missing fields read as unset, so a bare `{ model }` is its own pin. */
 export type TaskModelPinFields = {
   [K in
@@ -8,7 +6,7 @@ export type TaskModelPinFields = {
     | "modelAlias"
     | "modelTier"
     | "resolvedModel"
-    | "claudeSessionId"]?: AgentTask[K] | null;
+    | "claudeSessionId"]?: string | null;
 };
 
 /**

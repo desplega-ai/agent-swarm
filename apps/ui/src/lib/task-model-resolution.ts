@@ -17,6 +17,7 @@ export const MODEL_SOURCE_LABELS: Record<ModelSource, string> = {
   "fallback:cli-unsupported:model": "Fallback (CLI rejected the task's own model)",
   "profile:task": "Task profile",
   "profile:agent-default": "Agent default profile",
+  "profile:group": "Model group",
   "profile:tier-alias": "Tier (via profile)",
 };
 
