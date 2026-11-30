@@ -58468,6 +58468,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "The task is held by another agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
