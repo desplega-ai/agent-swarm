@@ -23207,7 +23207,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description The task is held by another agent */
+                /** @description The task is held by another agent, or its active session belongs to one */
                 403: {
                     headers: {
                         [name: string]: unknown;

@@ -197,10 +197,20 @@ async function sessionLogHolder(ctx: ScenarioContext) {
       expectStatus(await write(sessionId, apiKey), [201], `${label} writes the task's logs`);
       expect(stored(sessionId) === 1, `The log batch from ${label} was not stored`);
     }
+
+    // The holder still cannot write once another agent owns the task's active session.
+    const session = await ctx.api("POST", "/api/active-sessions", {
+      body: { agentId: workerB, taskId: taskA, triggerType: "task_assigned" },
+    });
+    expectStatus(session, [201], "open agent B's active session on A's task");
+    const mismatched = `core-sl-mismatch-${ctx.nonce}`;
+    expectStatus(await write(mismatched, tokens[workerA]), [403], "holder writes into B's session");
+    expect(stored(mismatched) === 0, "The log batch for another agent's session was stored");
   } finally {
     for (const agentId of Object.keys(tokens)) {
       await ctx.api("DELETE", `/api/agents/${agentId}/token`);
     }
+    await ctx.api("DELETE", `/api/active-sessions/by-task/${taskA}`);
     await cancelQuietly(ctx, taskA);
     await retireAgent(ctx, leadId);
   }

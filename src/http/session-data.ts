@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   createSessionLogs,
   getActivePricingRow,
+  getActiveSessionForTask,
   getAgentById,
   getAllSessionCosts,
   getAttributionByPerson,
@@ -156,7 +157,7 @@ const createSessionLogsRoute = route({
       schema: z.object({ success: z.literal(true), count: z.number().int().nonnegative() }),
     },
     400: { description: "Validation error" },
-    403: { description: "The task is held by another agent" },
+    403: { description: "The task is held by another agent, or its active session belongs to one" },
   },
   rbac: { ungated: "worker telemetry ingest; no user flow writes it" },
 });
@@ -347,10 +348,18 @@ export async function handleSessionData(
   if (createSessionLogsRoute.match(req.method, pathSegments)) {
     const parsed = await createSessionLogsRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
-    // An agent token streams logs only into a task its agent holds, active session or not.
-    // A lead keeps its reach; the shared key and a synthetic (non-task) id are not checked.
+    // An agent token streams logs only into a task whose active session it owns, and only
+    // into a task its agent holds, active session or not. A lead skips the holder check;
+    // the shared key and a synthetic (non-task) id are not checked.
     const auth = getRequestAuth(req);
     const caller = auth?.kind === "agent" ? auth.agentId : undefined;
+    if (caller && parsed.body.taskId) {
+      const session = await getActiveSessionForTask(parsed.body.taskId);
+      if (session && session.agentId !== caller) {
+        jsonError(res, "Agent tokens can only write logs for their own agent's session", 403);
+        return true;
+      }
+    }
     if (caller && parsed.body.taskId && !(await holdsTask(caller, parsed.body.taskId))) {
       const agent = await getAgentById(caller);
       const decision = can({
