@@ -1,7 +1,7 @@
 // A node output Postgres `jsonb` refuses (a lone surrogate from text cut inside an
 // emoji) must settle the run once. It used to roll back the checkpoint and leave the
 // step `running`, so every recovery sweep ran the node again in a new step.
-import { expect, expectStatus } from "../http";
+import { asRecord, expect, expectStatus } from "../http";
 import type { Scenario, ScenarioContext } from "../run";
 import { createWorkflow, registerWorker, triggerWorkflow, waitForRun } from "./workflow-helpers";
 
@@ -47,6 +47,12 @@ export const workflowJsonbUnsafeOutput: Scenario = {
     expect(
       value.run.status === "completed" && value.step.status === "completed",
       `lone surrogate value: run ${String(value.run.status)}, step ${String(value.step.status)} ${String(value.step.error ?? "")}`,
+    );
+    // The display copy of the run context keeps the text and marks the cut with U+FFFD.
+    const emitted = asRecord(asRecord(asRecord(value.run.context).emit).result);
+    expect(
+      emitted.text === "eyes \uFFFD",
+      `lone surrogate value: run context emit.result.text is ${JSON.stringify(emitted.text)}, want "eyes \\uFFFD"`,
     );
 
     // A key is stored as given. Postgres refuses it: the step and the run fail with
