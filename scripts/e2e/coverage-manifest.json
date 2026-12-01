@@ -470,6 +470,10 @@
       "description": "store, search (fts/vec), get with links, edit with versions, rate with the explicit-self guard, delete by ACL",
       "scenarios": ["knowledge-memory"]
     },
+    "memory-project-visibility": {
+      "description": "project grants, shared and legacy memory, HTTP and MCP recall, related records, and task-scoped learning",
+      "scenarios": ["memory-project-visibility"]
+    },
     "memory-search-demotion": {
       "description": "search and list with a query keep returning memories when one has a net-negative rating (beta > alpha), on every engine",
       "scenarios": ["memory-demotion-search"]
