@@ -18202,7 +18202,7 @@ export interface paths {
         put?: never;
         /**
          * Mark task as completed, failed, or skipped (runner endpoint)
-         * @description `skipped` ends a task that is not the caller's to handle. It needs a one-line reason in `failureReason` (or `output`), keeps `output` empty, posts nothing, and creates no follow-up.
+         * @description `skipped` ends a task that is not the caller's to handle. It needs a one-line reason in `failureReason` (or `output`), keeps `output` empty, posts nothing, and creates no follow-up. `failed` on an offer the caller holds in review hands it back to the pool as `unassigned`.
          */
         post: {
             parameters: {
