@@ -816,7 +816,7 @@ RUN case "$TARGETARCH" in \
 # than the CLI, with that licence included. npm keeps LICENSE.md in the
 # package dir; the copy under /usr/share/doc makes it easy to find. The adapter
 # sets COPILOT_AUTO_UPDATE=false, so the pinned binary is the one that runs.
-ARG COPILOT_CLI_VERSION=1.0.117
+ARG COPILOT_CLI_VERSION=1.0.118
 RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
       --prefix /opt/copilot-cli --no-audit --no-fund "@github/copilot@${COPILOT_CLI_VERSION}" \
     && ln -sf /opt/copilot-cli/node_modules/.bin/copilot /usr/local/bin/copilot \
@@ -842,9 +842,9 @@ RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
 # "disabled". Bump AMP_VERSION, both SHA-512 pins and AMP_PACKAGE in
 # src/providers/amp-adapter.ts together. The vendor licence is proprietary
 # (https://ampcode.com/terms): confirm it before publishing this image.
-ARG AMP_VERSION=0.0.1796097671-gc976f7
-ARG AMP_SHA512_AMD64=46c720f0f07c5bfffde00efb9b83b53d1c7a11fbab10cbcce4c1bc56638f8ee87a5e5a4630c52845cc9bf36e6b9dc784791e8a3375f7c768f90f0b7776c8551e
-ARG AMP_SHA512_ARM64=4a81e74b680dee8c2cfa439b31a6c637643356928ff6daca95925a906cbb4d47e6f72d15e40b3f44318239bd8d77e388e7d8dd6a9de7b7e235fb8cb2d1bf4afd
+ARG AMP_VERSION=0.0.1796126448-gd31b65
+ARG AMP_SHA512_AMD64=2092cf3bda37cb50f2bc65ce62922d1ab802a58fab9ff6651e9324583b054c5d0b991c4c382ac0b93d493ff6794e5265b908e832a90b12d6f3176a98666e1fb3
+ARG AMP_SHA512_ARM64=8985ab57db8c863f185353567e9da1926522be91444ace2a4bda1b61b68fd12b99a753c2d08018c37822731ccfa2761a421db0d543ce4d2bcac0a62e2e1301fb
 RUN case "$TARGETARCH" in \
       amd64) amp_platform=linux-x64; amp_sha512="$AMP_SHA512_AMD64" ;; \
       arm64) amp_platform=linux-arm64; amp_sha512="$AMP_SHA512_ARM64" ;; \
