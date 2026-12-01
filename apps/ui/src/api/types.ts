@@ -809,6 +809,8 @@ export interface WhoamiGrants {
   verbs: string[];
   /** Role names, e.g. `["requester"]`. */
   roles: string[];
+  /** Dashboard pages the role lists (`src/rbac/sections.ts`). Absent on older APIs. */
+  sections?: string[];
 }
 
 export interface MintTokenResponse {

@@ -322,7 +322,7 @@ import {
 import { rowToWorkflow, type WorkflowRow } from "./db/workflows/read";
 import { applyDefaultRole, findEligibleDefaultRole } from "./rbac-roles";
 import { invalidateScriptConnectionCatalog } from "./script-connection-catalog";
-import { scrubJsonValue } from "./scrub-json";
+import { jsonbStorable, scrubJsonValue } from "./scrub-json";
 import { openSealedJson, sealedJsonForDisplay, sealJson } from "./sealed-json";
 import { configSecretName, registerStoredSecret } from "./secret-registry";
 import { promotePendingSteeringForTask } from "./steering";
@@ -6229,8 +6229,9 @@ export async function updateWorkflowRun(
   if (data.context !== undefined) {
     // Resume/retry/recovery rebuild the live ctx (resolved `secret.*` inputs
     // included, which are never re-resolved) from the sealed exact copy; the
-    // scrubbed column serves display and SQL filters.
-    columns.context = scrubJsonValue(data.context);
+    // scrubbed column serves display and SQL filters. Postgres stores it as
+    // jsonb, which refuses a NUL or a lone surrogate in a node's output.
+    columns.context = scrubJsonValue(jsonbStorable(data.context));
     columns.context_replay = sealJson(data.context);
   }
   if (data.error !== undefined) {
@@ -9343,6 +9344,7 @@ function rowToUser(row: UserRow): User {
     id: row.id,
     name: row.name,
     email: row.email ?? undefined,
+    title: row.role ?? undefined,
     role: row.role ?? undefined,
     notes: row.notes ?? undefined,
     emailAliases: row.emailAliases ? JSON.parse(row.emailAliases) : [],

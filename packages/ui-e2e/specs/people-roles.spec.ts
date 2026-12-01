@@ -222,13 +222,11 @@ test.describe("people roles @local", () => {
     await expect(mainRole(tab)).toBeFocused();
     await demote();
     await dialog.getByRole("button", { name: "Change my role" }).click();
-    await expect(mainRole(tab)).toHaveText("viewer");
-    // whoami answered with the new grants.
-    await expect(tab.getByText("Only an admin can change roles.")).toBeVisible();
-    await expect(mainRole(tab)).toBeDisabled();
-    const rail = tab.getByRole("navigation", { name: "Settings" }).last();
-    await expect(rail.getByRole("link", { name: "Servers", exact: true })).toBeVisible();
-    await expect(rail.getByRole("link", { name: "People", exact: true })).toHaveCount(0);
+    // whoami answers with the new grants: a viewer does not see People, so the
+    // tab leaves the person page for Home.
+    await expect(tab).toHaveURL(/\/$/, { timeout: 15_000 });
+    const { roles } = await api.get<{ roles: { name: string }[] }>(`/api/users/${person.id}/roles`);
+    expect(roles.map((role) => role.name)).toEqual(["viewer"]);
   });
 
   test("an older API keeps the person page, the list and the invite dialog as they were", async ({

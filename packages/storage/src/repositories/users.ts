@@ -159,6 +159,7 @@ export type UserReferenceColumn = UserReferenceRow & {
 export interface UsersRepository {
   // ---- users ----
   findUserById(id: string): Promise<UserRow | null>;
+  listUserEmailsByIds(ids: string[]): Promise<{ id: string; email: string | null }[]>;
   /** True when a `users` row has this id. */
   userExists(id: string): Promise<boolean>;
   /** Every user, by name, ties in insertion order. */
@@ -394,6 +395,11 @@ export abstract class BaseUsersRepository implements UsersRepository {
 
   findUserById(id: string): Promise<UserRow | null> {
     return this.db.get<UserRow>(sql`SELECT * FROM users WHERE id = ${id}`);
+  }
+
+  listUserEmailsByIds(ids: string[]): Promise<{ id: string; email: string | null }[]> {
+    if (ids.length === 0) return Promise.resolve([]);
+    return this.db.query(sql`SELECT id, email FROM users WHERE id IN (${sqlList(ids)})`);
   }
 
   async userExists(id: string): Promise<boolean> {

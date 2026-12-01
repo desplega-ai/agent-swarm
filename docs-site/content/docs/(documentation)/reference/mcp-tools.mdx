@@ -190,7 +190,7 @@ Slack metadata and `requestedByUserId` are auto-inherited from the creator's cur
 
 ### list-model-profiles
 
-List model profiles: named harness + model + effort combinations. Pass a profile's name as `profile` on `send-task` (or `task-action` `create`) to run that task on it, or set it as an agent's default through `PATCH /api/agents/{id}/runtime`. A profile runs only on its own harness. `fallbacks` are the same-harness profiles a task hops to, in order, when a provider error (rate limit, seat, overload, auth, empty key pool) ends it; with no fallback left the task fails as before. Profile writes are operator-only.
+List model profiles: named harness + model + effort combinations. Pass a profile's name as `profile` on `send-task` (or `task-action` `create`) to run that task on it, or set it as an agent's default through `PATCH /api/agents/{id}/runtime`. A profile runs only on its own harness. `fallbacks` are the same-harness profiles a task hops to, in order, when a provider error (rate limit, seat, overload, auth, empty key pool) ends it; with no fallback left the task fails as before. Profile writes are operator-only. Each profile carries `seed`, the same seed status `GET /api/model-profiles` returns: `null` for a custom profile, else its source and, for a tier seed, its tier, state (`default`, `refresh-pending`, `edited`) and defaults.
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
@@ -1586,7 +1586,8 @@ Create, update, delete, or list user profiles in the user registry. Lead-only. I
 | `userId` | string | No | User ID (required for update/delete/get) |
 | `name` | string | No | Display name (required for create) |
 | `email` | string | No | Primary email address |
-| `role` | string | No | Role (e.g., "founder", "engineer") |
+| `title` | string | No | Profile title (for example, "founder" or "engineer"). |
+| `role` | string | No | Deprecated alias for `title`. If both fields differ, the request fails. |
 | `notes` | string | No | Free-form notes |
 | `identities` | array\<\{kind, externalId}\> | No | Declarative list of platform identities. On `create` every entry is linked; on `update` the diff is applied. |
 | `emailAliases` | array\<string\> | No | Additional email addresses. Diff vs current emits `email_added` / `email_removed` events on update. |

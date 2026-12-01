@@ -5,7 +5,8 @@
  * session over the week, tokens and the cache share, what the swarm's
  * workflows and scripts saved in 30 days, and what runs now. No vanity counts
  * (agents online, totals of everything). Plan use lives on Connect › AI
- * providers.
+ * providers. A tile whose page the caller's role hides keeps its number and
+ * loses its link.
  */
 
 import type { ReactNode } from "react";
@@ -18,6 +19,7 @@ import { useHomeSavings } from "@/api/hooks/use-savings";
 import { useTasks } from "@/api/hooks/use-tasks";
 import { formatHours } from "@/components/savings/workflow-savings";
 import { useMinuteClock } from "@/hooks/use-minute-clock";
+import { useCanSeeHref } from "@/lib/command-palette/routes-context";
 import { formatCost } from "@/lib/cost-format";
 import { formatTokens } from "@/lib/format-tokens";
 import { cacheShare, costPerSessionSeries, spendStats, usageDay } from "@/lib/home-metrics";
@@ -170,11 +172,11 @@ function Metric({
   detail: ReactNode | null;
   aside?: ReactNode;
 }) {
-  return (
-    <Link
-      to={to}
-      className="flex min-w-0 flex-col gap-1 border-border-subtle px-4 py-3 outline-none transition-colors hover:bg-accent focus-visible:bg-accent [&:not(:first-child)]:border-l @max-3xl/home:[&:nth-child(odd)]:border-l-0 @max-3xl/home:[&:nth-child(n+3)]:border-t @3xl/home:@max-5xl/home:[&:nth-child(3n+1)]:border-l-0 @3xl/home:@max-5xl/home:[&:nth-child(n+4)]:border-t"
-    >
+  const linked = useCanSeeHref()(to);
+  const className =
+    "flex min-w-0 flex-col gap-1 border-border-subtle px-4 py-3 [&:not(:first-child)]:border-l @max-3xl/home:[&:nth-child(odd)]:border-l-0 @max-3xl/home:[&:nth-child(n+3)]:border-t @3xl/home:@max-5xl/home:[&:nth-child(3n+1)]:border-l-0 @3xl/home:@max-5xl/home:[&:nth-child(n+4)]:border-t";
+  const body = (
+    <>
       <span className="line-clamp-2 font-mono text-[11px] uppercase tracking-[0.12em] text-muted-foreground">
         {label}
       </span>
@@ -185,6 +187,18 @@ function Metric({
         {aside}
       </span>
       <span className="line-clamp-2 text-xs text-muted-foreground">{detail ?? " "}</span>
+    </>
+  );
+  if (!linked) return <div className={className}>{body}</div>;
+  return (
+    <Link
+      to={to}
+      className={cn(
+        className,
+        "outline-none transition-colors hover:bg-accent focus-visible:bg-accent",
+      )}
+    >
+      {body}
     </Link>
   );
 }

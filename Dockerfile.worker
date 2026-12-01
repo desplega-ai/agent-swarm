@@ -154,7 +154,7 @@ RUN if ! gh extension install github/gh-stack; then \
     fi
 
 # Install Claude CLI (pinned version — bump ARG to update)
-ARG CLAUDE_CODE_VERSION=2.1.332
+ARG CLAUDE_CODE_VERSION=2.1.333
 USER root
 RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache \
     npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} \
@@ -247,7 +247,7 @@ ARG SKILLS_CLI_VERSION
 # agent-fs version pins BOTH the skill source tag (here) and the CLI in
 # /opt/global-deps (below). Bump with `bun run bump:agent-fs` so the chart,
 # Compose, and docs pins move in lockstep with this ARG.
-ARG AGENT_FS_VERSION=0.18.42
+ARG AGENT_FS_VERSION=0.18.43
 RUN npx -y skills@${SKILLS_CLI_VERSION} add desplega-ai/agent-fs@v${AGENT_FS_VERSION} --skill agent-fs -g -a claude-code -y \
     && test -e /home/worker/.claude/skills/agent-fs/SKILL.md \
     && rm -rf /home/worker/.npm
@@ -500,10 +500,20 @@ RUN apt-get update && apt-get install -y \
     redis-server redis-tools \
     && rm -rf /var/lib/apt/lists/*
 
-# Install GitLab CLI (glab) for GitLab integration
+# Install GitLab CLI (glab) for GitLab integration. The .deb is verified
+# against the pinned SHA-256 (from the release's checksums.txt) before dpkg
+# runs it. Bump GLAB_VERSION and both pins together.
 ARG GLAB_VERSION=1.89.0
+ARG GLAB_SHA256_AMD64=628d90535f0975c2b3ecb20950b9a423d46b2940eeedd1d58acfba237bb78281
+ARG GLAB_SHA256_ARM64=08cb1cb206210809e110c1626c2f606971c45d757bc1aef84fe09abafc95c1b8
 ARG TARGETARCH
-RUN curl -fsSL "https://gitlab.com/api/v4/projects/gitlab-org%2Fcli/packages/generic/glab/${GLAB_VERSION}/glab_${GLAB_VERSION}_linux_${TARGETARCH}.deb" -o /tmp/glab.deb \
+RUN case "$TARGETARCH" in \
+      amd64) glab_sha256="$GLAB_SHA256_AMD64" ;; \
+      arm64) glab_sha256="$GLAB_SHA256_ARM64" ;; \
+      *) echo "Unsupported glab architecture: $TARGETARCH" >&2; exit 1 ;; \
+    esac \
+    && curl -fsSL "https://gitlab.com/api/v4/projects/gitlab-org%2Fcli/packages/generic/glab/${GLAB_VERSION}/glab_${GLAB_VERSION}_linux_${TARGETARCH}.deb" -o /tmp/glab.deb \
+    && echo "${glab_sha256}  /tmp/glab.deb" | sha256sum -c - \
     && dpkg -i /tmp/glab.deb \
     && rm /tmp/glab.deb
 
@@ -703,9 +713,9 @@ RUN case "$TARGETARCH" in \
 # pinned SHA-512 and unpack it with node's zlib instead. The adapter disables
 # the auto-updater per session (GROK_DISABLE_AUTOUPDATER). Bump GROK_VERSION
 # and both pins together.
-ARG GROK_VERSION=1.0.92
-ARG GROK_SHA512_AMD64=ab096cd6c6726b9c99a2b97b41c4af20231f00d00d4544a708730b268cc0199ae6c305deb8149c2441e28cd179b23ac36f7a3e8af3b4bbae6fb5035e2cf7ac08
-ARG GROK_SHA512_ARM64=e3a408531744ece3fdf1c573c4470c399f3e68552e75068e8bf5adedbb44f37c63a671edd8d6ce1823512ed7809f9700bc8389fb1176841a58770f2457307e52
+ARG GROK_VERSION=1.0.97
+ARG GROK_SHA512_AMD64=4f60beddb0bb62af7a8a1fc3f0788b9384a5743c41dd4f3cd4d621d04464234080b5edc1a7e2b204188ddd431603a62490a3ec46bf6226ac85d58fe0ba0d77af
+ARG GROK_SHA512_ARM64=701db48b59e621fa1728b2b636058edb0a584b2f3a9f38ef3d6a35a20a340c667b4ee9c19476161fe03a8c395de97703300529ba5ec855c36df1d824cd41fdda
 RUN case "$TARGETARCH" in \
       amd64) grok_platform=linux-x64; grok_sha512="$GROK_SHA512_AMD64" ;; \
       arm64) grok_platform=linux-arm64; grok_sha512="$GROK_SHA512_ARM64" ;; \
@@ -733,7 +743,7 @@ RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
 # carries its JS. Its native helpers (ripgrep, tree-sitter) ship in a platform
 # package the binary cannot embed, so install it here and point the SDK at it.
 # Bump CURSOR_SDK_VERSION with package.json and src/providers/cursor-adapter.ts.
-ARG CURSOR_SDK_VERSION=1.5.2
+ARG CURSOR_SDK_VERSION=1.5.3
 RUN case "$TARGETARCH" in \
       amd64) cursor_platform="linux-x64" ;; \
       arm64) cursor_platform="linux-arm64" ;; \
@@ -786,9 +796,9 @@ RUN case "$TARGETARCH" in \
 # (`kiro-cli-chat` is gone), and only that binary is extracted. Bump
 # KIRO_CLI_VERSION and both pins together. Proprietary (AWS): confirm its
 # licence before publishing.
-ARG KIRO_CLI_VERSION=3.7.1
-ARG KIRO_CLI_SHA256_AMD64=bc0de1f17cfca1c623cfa76967e6b13e4248dc204074bc6b04baba7d05032bd4
-ARG KIRO_CLI_SHA256_ARM64=ac03b6419260aad544503e0b46c63e15ad6c6d9e5bcee816b9ac5f048f8d966c
+ARG KIRO_CLI_VERSION=3.8.0
+ARG KIRO_CLI_SHA256_AMD64=cc29d30feb327c05b87f92abdc71396125936e97a00c36f734e26252a3a5178c
+ARG KIRO_CLI_SHA256_ARM64=550f7c1558a2c07746e77d2a979434431c3e63cf1240e69efd6a22251503301b
 RUN case "$TARGETARCH" in \
       amd64) kiro_arch=x86_64; kiro_sha256="$KIRO_CLI_SHA256_AMD64" ;; \
       arm64) kiro_arch=aarch64; kiro_sha256="$KIRO_CLI_SHA256_ARM64" ;; \
@@ -832,9 +842,9 @@ RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
 # "disabled". Bump AMP_VERSION, both SHA-512 pins and AMP_PACKAGE in
 # src/providers/amp-adapter.ts together. The vendor licence is proprietary
 # (https://ampcode.com/terms): confirm it before publishing this image.
-ARG AMP_VERSION=0.0.1796048490-gc2c91b
-ARG AMP_SHA512_AMD64=e720a8d74f15b4721e3e65c085f3ad0bfef6940278c42a27fdc77c6ff450c0c234660d73be808e920d6ea1571d1281e29490eaf236afe6bf28cf4a188fcefe67
-ARG AMP_SHA512_ARM64=91f18d616f9391d2decb9798972df7fd5bcb2782b360356a6cb9bf2644cf25d8bc9669e57b32ae8569b5262b8d7729e64e56233fb8ff77d492bdd20f801e574d
+ARG AMP_VERSION=0.0.1796097671-gc976f7
+ARG AMP_SHA512_AMD64=46c720f0f07c5bfffde00efb9b83b53d1c7a11fbab10cbcce4c1bc56638f8ee87a5e5a4630c52845cc9bf36e6b9dc784791e8a3375f7c768f90f0b7776c8551e
+ARG AMP_SHA512_ARM64=4a81e74b680dee8c2cfa439b31a6c637643356928ff6daca95925a906cbb4d47e6f72d15e40b3f44318239bd8d77e388e7d8dd6a9de7b7e235fb8cb2d1bf4afd
 RUN case "$TARGETARCH" in \
       amd64) amp_platform=linux-x64; amp_sha512="$AMP_SHA512_AMD64" ;; \
       arm64) amp_platform=linux-arm64; amp_sha512="$AMP_SHA512_ARM64" ;; \

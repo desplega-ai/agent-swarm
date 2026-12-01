@@ -334,7 +334,7 @@ export const workflowApprovals: Scenario = {
       expect(rejected.status === "rejected", "one rejection resolves a min-3 request");
 
       // ── people: user tokens, listed approvers, quorum ───────────────────────
-      const inviteUser = async (role: "requester" | "admin") => {
+      const inviteUser = async (role: string) => {
         const email = `appr-${role}-${ctx.nonce}@example.com`;
         const invite = await ctx.api("POST", "/api/invites", { body: { email, role } });
         expectStatus(invite, [201], `invite a ${role}`);
@@ -398,14 +398,68 @@ export const workflowApprovals: Scenario = {
       );
       await respondApproval(ctx, String(listedOther.id), { go: { approved: true } });
 
-      // Invited users carry no `role`, so a roles list can only refuse them. The
-      // operator is not bound by it.
-      const roleNo = await createRequest(
-        ctx,
-        request({ approvers: { roles: [`no-such-role-${ctx.nonce}`], policy: "any" } }),
+      const reviewerRole = `approval-review-${ctx.nonce}`;
+      expectStatus(
+        await ctx.api("POST", "/api/rbac/roles", {
+          body: { name: reviewerRole, areas: { approvals: "manage" }, sections: ["approvals"] },
+        }),
+        [201],
+        "create an Approvals Manage role",
       );
-      await asUser(String(roleNo.id), { go: { approved: true } }, 403);
-      await respondApproval(ctx, String(roleNo.id), { go: { approved: false } });
+      const reviewer = await inviteUser(reviewerRole);
+      expectStatus(
+        await ctx.api("PATCH", `/api/users/${userId}`, { body: { title: reviewerRole } }),
+        [200],
+        "give the admin a matching title only",
+      );
+      const roleOnly = await createRequest(
+        ctx,
+        request({ approvers: { roles: [reviewerRole], policy: "any" } }),
+      );
+      for (const [apiKey, eligible] of [
+        [token, false],
+        [reviewer.token, true],
+      ] as const) {
+        const detail = await ctx.api("GET", `/api/approval-requests/${roleOnly.id}`, { apiKey });
+        expectStatus(detail, [200], "read role-scoped approval detail");
+        expect(
+          asRecord(asRecord(detail.json).approvalRequest).viewerCanRespond === eligible,
+          `approval detail eligibility must use RBAC. Expected ${eligible}`,
+        );
+        const slim = await ctx.api("GET", "/api/approval-requests?fields=slim&status=pending", {
+          apiKey,
+        });
+        expectStatus(slim, [200], "read role-scoped approval list");
+        const row = asRecords(slim.json, "approvalRequests").find(({ id }) => id === roleOnly.id);
+        expect(
+          row?.viewerCanRespond === eligible,
+          `slim eligibility must use RBAC. Expected ${eligible}`,
+        );
+      }
+      await asUser(String(roleOnly.id), { go: { approved: true } }, 403);
+      const roleAnswer = await ctx.api("POST", `/api/approval-requests/${roleOnly.id}/respond`, {
+        apiKey: reviewer.token,
+        body: { responses: { go: { approved: true } } },
+      });
+      expectStatus(roleAnswer, [200], "custom role may answer");
+      expect(
+        asRecord(asRecord(roleAnswer.json).approvalRequest).resolvedBy === reviewer.userId,
+        "stores the RBAC approver",
+      );
+
+      const noVerb = await createRequest(
+        ctx,
+        request({ approvers: { roles: ["requester"], policy: "any" } }),
+      );
+      expectStatus(
+        await ctx.api("POST", `/api/approval-requests/${noVerb.id}/respond`, {
+          apiKey: requester.token,
+          body: { responses: { go: { approved: true } } },
+        }),
+        [403],
+        "a matching RBAC role still needs approval.respond",
+      );
+      await respondApproval(ctx, String(noVerb.id), { go: { approved: false } });
 
       // { min: 2 }: two distinct responders. The same responder answers once.
       const quorum = await createRequest(ctx, request({ approvers: { policy: { min: 2 } } }));

@@ -3514,6 +3514,7 @@ interface Trigger {
     id?: string;
     name: string;
     email?: string;
+    title?: string;
     role?: string;
     notes?: string;
     /** Structured communication preferences from `users.metadata.comms`. */
@@ -3628,10 +3629,11 @@ function profileSections(
     comms?.language ? `language: ${comms.language}` : undefined,
     comms?.verbosity ? `verbosity: ${comms.verbosity}` : undefined,
   ].filter((part): part is string => Boolean(part));
-  if (!profile?.role && !profile?.notes && commsParts.length === 0) return undefined;
+  const title = profile?.title ?? profile?.role;
+  if (!title && !profile?.notes && commsParts.length === 0) return undefined;
   const notes = profile?.notes?.trim();
   return {
-    role: profile?.role ? ` (${profile.role})` : "",
+    role: title ? ` (${title})` : "",
     comms:
       commsParts.length > 0 ? `\nTheir communication preferences: ${commsParts.join(", ")}.` : "",
     notes: notes ? `\nTheir stated notes for how you should respond and act:\n${notes}` : "",

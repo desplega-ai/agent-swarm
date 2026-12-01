@@ -1,0 +1,8 @@
+{
+  "$schema": "../manifest.schema.json",
+  "name": "slack-agent-router",
+  "description": "Routes Slack asks to a chosen agent by keyword or channel instead of the lead",
+  "version": "1.0.0",
+  "runtime": "api",
+  "assets": { "hooks": "hooks.ts" }
+}

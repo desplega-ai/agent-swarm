@@ -13,7 +13,10 @@ let calls: unknown[] = [];
 
 const Box = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
 
-mock.module("@/lib/use-can", () => ({ useIsAdmin: () => isAdmin }));
+mock.module("@/lib/use-can", () => ({
+  ...require("../../lib/use-can"),
+  useIsAdmin: () => isAdmin,
+}));
 mock.module("@/api/hooks/use-config-api", () => ({ useConfigs: () => ({ data: [] }) }));
 mock.module("@/api/hooks/use-company-profile", () => ({
   useCompanyProfile: () => ({

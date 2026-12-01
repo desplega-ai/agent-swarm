@@ -8,7 +8,12 @@
  * which cannot resolve the alias.
  */
 import type { LucideIcon } from "lucide-react";
-import type { RouteObject } from "react-router-dom";
+import { isValidElement } from "react";
+import type { Params, RouteObject } from "react-router-dom";
+// A namespace import: unit tests mock `react-router-dom` with a few exports,
+// and a named import of `matchRoutes` would fail to link there.
+import * as ReactRouter from "react-router-dom";
+import type { DashboardSectionId } from "../../../../../src/rbac/sections";
 
 /**
  * Every searchable entity type, in the order the palette shows their groups.
@@ -40,8 +45,8 @@ export interface PaletteNav {
   parent?: string;
   /** More words the search matches. */
   keywords?: string[];
-  /** Hidden unless `useIsAdmin()`. Mirrors the sidebar's `adminOnly`. */
-  adminOnly?: boolean;
+  /** The page id: hidden when the caller's role does not list it. Mirrors the sidebar. */
+  section?: DashboardSectionId;
   /** Hidden while the API is older than this. */
   minVersion?: string;
   requires?: PaletteRequirement;
@@ -130,6 +135,38 @@ export function navEntries(routes: readonly RouteObject[]): NavEntry[] {
     out.push({ ...palette, path: route.staticPath });
   }
   return out;
+}
+
+/** The sections of one page: one listed section is enough. */
+export type PageSections = DashboardSectionId | readonly DashboardSectionId[];
+
+/** A page guard's `section` (`SectionRoute`): sections, or a resolver from the route params. */
+export type RouteSection = PageSections | ((params: Params) => PageSections | undefined);
+
+/** The sections of a page guard for these params. Undefined: the guard adds none. */
+export function resolveSections(
+  section: RouteSection,
+  params: Params,
+): readonly DashboardSectionId[] | undefined {
+  const resolved = typeof section === "function" ? section(params) : section;
+  return typeof resolved === "string" ? [resolved] : resolved;
+}
+
+/**
+ * The sections that guard the page an in-app link opens, read from the
+ * `section` prop of the matched route's `SectionRoute`. Undefined for a link
+ * to a page without a guard, or outside the app.
+ */
+export function sectionsOfHref(
+  routes: readonly RouteObject[],
+  href: string,
+): readonly DashboardSectionId[] | undefined {
+  if (routes.length === 0 || !href.startsWith("/")) return undefined;
+  const leaf = ReactRouter.matchRoutes([...routes], href.split(/[?#]/)[0] || "/")?.at(-1);
+  const element = leaf?.route.element;
+  if (!leaf || !isValidElement<{ section?: RouteSection }>(element)) return undefined;
+  const { section } = element.props;
+  return section ? resolveSections(section, leaf.params) : undefined;
 }
 
 /** Static routes with neither palette metadata nor an opt-out reason. */
