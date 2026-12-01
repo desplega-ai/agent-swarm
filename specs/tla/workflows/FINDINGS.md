@@ -1317,3 +1317,17 @@ missed on the workflow helpers; `getStepExecutionBlock` now points at its guard 
 Every config keeps its verdict and distinct-state count from the #3485 / #3494 / #3562 table above
 (tla2tools 2026.11.19, BFS, `-workers 4 -deadlock`, `-workers 8` for
 `Probe-join-retry-sweep.cfg`). The same ten test files: 168 pass / 0 fail / 0 `test.failing`.
+
+## Sync with #3818, #3820 and #3844 (`main` @ `56e08f16d`)
+
+The three PRs edit `src/be/db.ts` outside the workflow functions the model encodes: custom RBAC
+roles and a configurable default role in the swarm-config upsert and the user reads (#3818),
+agent-token active-session writes scoped to the caller in SQL (#3820), and `AGENT_SWARM_API_KEY`
+reserved like `API_KEY` in the config reads (#3844). None touches a workflow guard, ordering or
+write path, so the `.tla` and `.cfg` files are unchanged. ACTIONS.md re-pins every `db.ts` line:
++5 for `getStepExecutionBlock` (imports), +25 for the workflow helpers; the cited code is
+byte-identical.
+
+Every config keeps its verdict and distinct-state count from the #3485 / #3494 / #3562 table above
+(tla2tools 2026.11.19, BFS, `-workers 4 -deadlock`, `-workers 8` for
+`Probe-join-retry-sweep.cfg`). The same ten test files: 168 pass / 0 fail / 0 `test.failing`.
