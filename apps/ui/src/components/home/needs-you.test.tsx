@@ -14,6 +14,9 @@ import type { SectionQuery } from "./section-state";
 // the view's graph maps to its real ui file. The container's hooks are never
 // called by the view, so they are stubs.
 mock.module("@/lib/utils", () => require("../../lib/utils"));
+mock.module("@/lib/command-palette/routes-context", () =>
+  require("../../lib/command-palette/routes-context"),
+);
 mock.module("@/lib/approval-format", () => require("../../lib/approval-format"));
 mock.module("@/lib/needs-you", () => require("../../lib/needs-you"));
 mock.module("@/lib/recent-failures", () => require("../../lib/recent-failures"));

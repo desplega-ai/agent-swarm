@@ -558,18 +558,29 @@ The wrapper redirects only when the whoami query reports `isFetchedAfterMount`. 
 **File**: `packages/ui-e2e/specs/role-sections.spec.ts` (new), `packages/ui-e2e/fixtures/index.ts`, the 15 `mock.module` calls on `@/lib/use-can` (each must export the new hook, because Bun mocks leak across the process)
 **Changes**: Add an `asUser(token)` fixture. The spec creates a "Sessions only" role and a user through the API, opens a context with that user's token, and asserts that only the Sessions link is in the sidebar, that `/workflows` redirects to `/sessions`, and that `/` redirects to `/sessions`. It then adds a page to the role through the API, reloads on that new page, and asserts that the user stays there and the new link shows. A second test creates one role per preset and asserts that every visible page loads with no `/api` response of status 403. A unit test covers the old-API case: grants without `sections` fall back to the legacy pages.
 
+### Phase 7 results (2026-12-01)
+
+- Executor Opus 5.5, reviews `gpt-6.2-astra` (Standards, Spec), one fix round.
+- `section` replaces `adminOnly` on every navigation entry. `SectionRoute` replaces `AdminRoute` and also guards detail pages by their list's section. `/tasks/:id` opens with Tasks or Sessions (Sessions links to it). `/integrations/:id` follows its catalog category.
+- A redirect needs a successful whoami from this page load (counted after the cache restore, per connection). A failed refetch never redirects. Until then the page renders.
+- Requests the server can refuse (ranking, `db-query`, Codex accounts, pool keys) start only with fresh grants that allow them, and their cached data is not shown otherwise.
+- Redirect target and brand link: the first sidebar entry that passes every gate (section, version, Comb, runtime pools), else `/settings/appearance`.
+- Home keeps every tile and row for existing roles and drops only links to hidden pages. Claude's call from "no behavior change for existing users"; the plan text said to hide tiles.
+- Debug stays in the Configuration area and shows a note without full access. A role without Agents loses `@agent` mentions. Codex accounts need `config.read.secrets`.
+- Not run locally: the dashboard Docker image (low disk, CI builds it).
+
 ### Success Criteria:
 
 #### Automated Verification:
-- [ ] Dashboard checks pass: `cd apps/ui && bun run lint && bunx tsc -b`
-- [ ] Dashboard unit tests pass: `bun run test:root -- apps/ui/src/lib apps/ui/src/app apps/ui/src/components/shared apps/ui/src/pages/settings`
-- [ ] The new spec passes three times in a row: `bun run e2e:ui -- --no-build --repeat-each=3 specs/role-sections.spec.ts`
-- [ ] The full UI suite passes: `bun run e2e:ui`
+- [x] Dashboard checks pass: `cd apps/ui && bun run lint && bunx tsc -b`
+- [x] Dashboard unit tests pass: `bun run test:root -- apps/ui/src/lib apps/ui/src/app apps/ui/src/components/shared apps/ui/src/pages/settings`
+- [x] The new spec passes three times in a row: `bun run e2e:ui -- --no-build --repeat-each=3 specs/role-sections.spec.ts`
+- [ ] The full UI suite passes: `bun run e2e:ui` (last local run: 327 passed, 2 failed: a test changed for the new guard, then 3x green alone, and the known sessions-v2 flake; CI decides)
 - [ ] The dashboard image builds: `bun run docker:build:ui && bash scripts/smoke-ui-image.sh agent-swarm-ui:latest`
 
 #### Automated QA:
-- [ ] The agent opens the dashboard as an invited "Sessions only" user with `agent-browser` (user token in the connection), records the reduced sidebar and one redirect, and saves before and after screenshots of the sidebar for an admin, a requester and the custom role.
-- [ ] The agent opens the dashboard on an operator-key tab and confirms that every page is still visible.
+- [x] The agent opens the dashboard as an invited "Sessions only" user with `agent-browser` (user token in the connection), records the reduced sidebar and one redirect, and saves before and after screenshots of the sidebar for an admin, a requester and the custom role.
+- [x] The agent opens the dashboard on an operator-key tab and confirms that every page is still visible.
 
 #### Manual Verification:
 - [ ] Taras invites a test user with a "Sessions only" role and checks what that user sees on a phone and on a desktop.
