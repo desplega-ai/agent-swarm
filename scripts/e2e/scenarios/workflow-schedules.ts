@@ -770,6 +770,26 @@ export const workflowSchedules: Scenario = {
           `${edit} preserves the one-time deadline`,
         );
       }
+      for (const edit of ["patch-schedule", "update-schedule"]) {
+        // Older releases cleared the deadline when the schedule was paused.
+        const paused = await ctx.api("PATCH", `/api/schedules/${toolOnceId}`, {
+          body: { enabled: false, nextRunAt: null },
+        });
+        expectStatus(paused, [200], "prepare a paused schedule with no deadline");
+        await callToolErr(connection, edit, { scheduleId: toolOnceId, enabled: true }, "deadline");
+        await callToolOk(connection, edit, {
+          scheduleId: toolOnceId,
+          enabled: true,
+          nextRunAt: future.toISOString(),
+        });
+        const stored = await ctx.api("GET", `/api/schedules/${toolOnceId}`);
+        expectStatus(stored, [200], "read the repaired one-time schedule");
+        const repaired = asRecord(stored.json);
+        expect(
+          repaired.enabled === true && repaired.nextRunAt === future.toISOString(),
+          `${edit} enables the schedule and persists its replacement deadline together`,
+        );
+      }
 
       const listed = await callToolOk(connection, "list-schedules", { name: ctx.nonce });
       const listedRows = asRecords(listed.structured, "schedules");
@@ -828,6 +848,12 @@ export const workflowSchedules: Scenario = {
         "patch-schedule by name merges fields",
       );
       for (const toolName of ["update-schedule", "patch-schedule"] as const) {
+        await callToolErr(
+          connection,
+          toolName,
+          { scheduleId: toolFlowId, nextRunAt: future.toISOString() },
+          "only for one-time schedules",
+        );
         await callToolErr(
           connection,
           toolName,

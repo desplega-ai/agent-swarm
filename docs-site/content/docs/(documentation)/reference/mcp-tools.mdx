@@ -680,6 +680,8 @@ Schedules accept a logical asset `key`; tasks they create inherit that namespace
 
 **One-time schedules** (v1.36.0): Set `scheduleType: "one_time"` with either `delayMs` (relative delay) or `runAt` (absolute ISO datetime). One-time schedules auto-disable after execution. `list-schedules` hides completed one-time schedules by default (`hideCompleted: true`).
 
+To resume an unfired one-time schedule whose deadline is missing, pass `enabled: true` and an ISO 8601 `nextRunAt` timestamp together to `update-schedule` or `patch-schedule`.
+
 `patch-schedule` is the shallow-update variant: provide only the fields you want
 to overwrite and leave the rest of the stored row untouched.
 
