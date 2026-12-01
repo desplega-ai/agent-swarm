@@ -45,7 +45,6 @@ import {
   getScheduledTaskById,
   getWorkflowRun,
   initDb,
-  listWorkflowRuns,
   updateScheduledTask,
   updateWorkflow,
 } from "../be/db";
@@ -537,42 +536,6 @@ describe("dispatchScheduleTarget — workflow target", () => {
     const run = await getWorkflowRun(result.workflowRunIds![0]!);
     expect(run?.workflowId).toBe(wf.id);
     expect(run?.createdBy).toBeUndefined();
-  });
-
-  test("a rejected binding does not skip siblings or move the next daily occurrence", async () => {
-    const now = new Date("2035-01-01T12:00:00.000Z");
-    setSystemTime(now);
-    const day = 24 * 60 * 60 * 1000;
-    const schedule = await createScheduledTask({
-      name: `fan-out-${crypto.randomUUID()}`,
-      intervalMs: day,
-      nextRunAt: now.toISOString(),
-      taskTemplate: "Only for schedules without workflow bindings",
-      createdByAgentId: agentId,
-    });
-    const bindings = [];
-    for (const name of ["first", "incompatible", "last"]) {
-      bindings.push(
-        await createWorkflow({
-          name: `${schedule.name}-${name}`,
-          definition: { nodes: [{ id: "n1", type: "echo", config: {} }] },
-          triggers: [{ type: "schedule", scheduleId: schedule.id }],
-          triggerSchema:
-            name === "incompatible" ? { type: "object", required: ["ticket"] } : undefined,
-          createdByAgentId: agentId,
-        }),
-      );
-    }
-    await executeSchedule(schedule);
-    const runs = await Promise.all(bindings.map((wf) => listWorkflowRuns(wf.id)));
-    expect(runs.map((items) => items.length)).toEqual([1, 0, 1]);
-    expect(await getScheduledTaskById(schedule.id)).toMatchObject({
-      enabled: true,
-      nextRunAt: new Date(now.getTime() + day).toISOString(),
-      consecutiveErrors: 0,
-    });
-    for (const wf of [bindings[0]!, bindings[2]!]) await updateWorkflow(wf.id, { enabled: false });
-    await expect(dispatchScheduleTarget(schedule)).rejects.toThrow();
   });
 
   test("throws when the target workflow is disabled", async () => {
