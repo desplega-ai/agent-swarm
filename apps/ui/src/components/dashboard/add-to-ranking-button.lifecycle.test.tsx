@@ -40,7 +40,7 @@ mock.module("@/components/ui/button", () => ({
 mock.module("@/components/ui/input", () => require("../ui/input"));
 mock.module("@/components/ui/label", () => require("../ui/label"));
 mock.module("@/components/ui/alert-callout", () => require("../ui/alert-callout"));
-mock.module("@/lib/use-can", () => ({ useIsAdmin: () => true }));
+mock.module("@/lib/use-can", () => ({ ...require("../../lib/use-can"), useIsAdmin: () => true }));
 mock.module("@/api/hooks/use-ui-telemetry", () => ({ useUiTelemetry: () => () => {} }));
 mock.module("sonner", () => ({ toast: { success: () => {}, error: () => {} } }));
 mock.module("@/components/ui/dialog", () => ({

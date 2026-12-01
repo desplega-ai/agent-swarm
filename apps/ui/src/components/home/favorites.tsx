@@ -30,6 +30,7 @@ import { useWorkflow } from "@/api/hooks/use-workflows";
 import type { UserFavorite } from "@/api/types";
 import { TaskStatusIcon } from "@/components/shared/task-status-icon";
 import { useCurrentUser } from "@/contexts/current-user-context";
+import { useCanSeeHref } from "@/lib/command-palette/routes-context";
 import { favoriteHref, favoriteKind, mergeFavorites } from "@/lib/home-favorites";
 import { groupLabel } from "@/lib/session-groups";
 import { cn, formatRelativeTime, formatSmartTime } from "@/lib/utils";
@@ -118,6 +119,8 @@ export function FavoritesView({
     : favorites;
   const shown = open ? matching : favorites.slice(0, initialLimit);
   const hidden = favorites.length - initialLimit;
+  // No action that only opens a page the caller's role hides.
+  const canSeeHref = useCanSeeHref();
   return (
     <HomeWidget
       className={className}
@@ -126,13 +129,15 @@ export function FavoritesView({
       meta={favorites.length > 0 ? <HomeWidgetCount>{favorites.length}</HomeWidgetCount> : null}
       collapse={{ id: "favorites" }}
       action={
-        <Link
-          to={NEW_USE_CASE_HREF}
-          className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[13px] text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
-        >
-          <Plus className="size-3.5" aria-hidden />
-          New use case
-        </Link>
+        canSeeHref(NEW_USE_CASE_HREF) ? (
+          <Link
+            to={NEW_USE_CASE_HREF}
+            className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[13px] text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
+          >
+            <Plus className="size-3.5" aria-hidden />
+            New use case
+          </Link>
+        ) : null
       }
       footer={
         hidden > 0 ? (
@@ -363,7 +368,9 @@ function Row({
     </>
   );
   const className = "flex h-12 items-center gap-3 px-4";
-  if (!to) return <div className={className}>{body}</div>;
+  // A favorite on a page that the caller's role hides keeps its row, with no link.
+  const canSeeHref = useCanSeeHref();
+  if (!to || !canSeeHref(to)) return <div className={className}>{body}</div>;
   return (
     <Link
       to={to}

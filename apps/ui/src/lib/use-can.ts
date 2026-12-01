@@ -16,6 +16,7 @@
  */
 
 import { createContext, useContext } from "react";
+import { type DashboardSectionId, LEGACY_OPEN_SECTIONS } from "../../../../src/rbac/sections";
 import type { WhoamiGrants } from "../api/types";
 
 export interface GrantsState {
@@ -25,9 +26,19 @@ export interface GrantsState {
   pending: boolean;
   /** Absent on an older API, or when whoami failed. */
   grants: WhoamiGrants | undefined;
+  /**
+   * whoami answered since this page load. The persisted cache restores old
+   * grants at once, so a redirect waits for this.
+   */
+  fresh: boolean;
 }
 
-const UNKNOWN_GRANTS: GrantsState = { operatorTab: true, pending: false, grants: undefined };
+const UNKNOWN_GRANTS: GrantsState = {
+  operatorTab: true,
+  pending: false,
+  grants: undefined,
+  fresh: true,
+};
 
 export const GrantsContext = createContext<GrantsState>(UNKNOWN_GRANTS);
 
@@ -50,6 +61,31 @@ export function isAdminWithGrants(
   return grants.grantsAll;
 }
 
+/**
+ * Whether the caller sees the dashboard page `section`. `true` while the
+ * grants are unknown, for a grants-all role, and for an entry with no
+ * section. An older API sends grants without `sections`: the pages that
+ * every role saw before roles listed pages apply.
+ */
+export function canSeeWithGrants(
+  grants: WhoamiGrants | undefined,
+  section: DashboardSectionId | undefined,
+  opts: { operatorTab: boolean; pending: boolean },
+): boolean {
+  if (!section || opts.operatorTab || opts.pending || !grants || grants.grantsAll) return true;
+  const sections: readonly string[] = grants.sections ?? LEGACY_OPEN_SECTIONS;
+  return sections.includes(section);
+}
+
+/** `canSeeWithGrants` for a page guarded by several sections: one is enough. Undefined: no guard. */
+export function canSeeSomeWithGrants(
+  grants: WhoamiGrants | undefined,
+  sections: readonly DashboardSectionId[] | undefined,
+  opts: { operatorTab: boolean; pending: boolean },
+): boolean {
+  return !sections || sections.some((section) => canSeeWithGrants(grants, section, opts));
+}
+
 export function useGrantsState(): GrantsState {
   return useContext(GrantsContext);
 }
@@ -58,6 +94,30 @@ export function useGrantsState(): GrantsState {
 export function useCan(verb: string): boolean {
   const state = useGrantsState();
   return canWithGrants(state.grants, verb, state);
+}
+
+/** Whether the caller sees the page `section`. `true` while the grants are unknown. */
+export function useCanSee(section: DashboardSectionId | undefined): boolean {
+  const state = useGrantsState();
+  return canSeeWithGrants(state.grants, section, state);
+}
+
+/**
+ * Whether to start (and show the cached answer of) a request that the server
+ * can refuse. Stricter than `useCan`: a user-token tab needs fresh grants from
+ * this page load that allow `verb`. Without `verb`, the request needs a role
+ * with full access.
+ */
+export function canRequestWithGrants(state: GrantsState, verb?: string): boolean {
+  if (state.operatorTab) return true;
+  if (state.pending || !state.fresh) return false;
+  return verb === undefined
+    ? isAdminWithGrants(state.grants, state)
+    : canWithGrants(state.grants, verb, state);
+}
+
+export function useCanRequest(verb?: string): boolean {
+  return canRequestWithGrants(useGrantsState(), verb);
 }
 
 /** Whether the caller holds a grants-all role. `true` while the grants are unknown. */

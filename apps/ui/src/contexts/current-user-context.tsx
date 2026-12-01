@@ -36,7 +36,7 @@
  * value in localStorage.
  */
 
-import { useQueryClient } from "@tanstack/react-query";
+import { useIsRestoring, useQueryClient } from "@tanstack/react-query";
 import {
   createContext,
   type ReactNode,
@@ -50,7 +50,7 @@ import {
 import { invalidateFavoriteQueries } from "@/api/hooks/use-favorites";
 import { useFeatureGate } from "@/api/hooks/use-feature-gate";
 import { useUsers } from "@/api/hooks/use-users";
-import { useWhoami } from "@/api/hooks/use-whoami";
+import { useWhoami, whoamiQueryKey } from "@/api/hooks/use-whoami";
 import type { User, WhoamiGrants } from "@/api/types";
 import { useConfig } from "@/hooks/use-config";
 import { deriveStorageKey } from "@/hooks/use-dismissible-card-key";
@@ -112,7 +112,7 @@ export function CurrentUserProvider({ children }: { children: ReactNode }) {
   // `kind: "operator"` answer — an operator key that merely looks like a
   // token (`aswt_`-prefixed) is not user-bound and keeps the picker flow.
   const tokenBound = isUserTokenApiKey(config.apiKey);
-  const whoamiQuery = useWhoami(tokenBound);
+  const whoamiQuery = useWhoami(tokenBound, { refreshOnLoad: true });
   const tokenLocked = tokenBound && whoamiQuery.data?.kind !== "operator";
   const deploymentUserId = uiDeploymentConfig.userId;
   const locked = Boolean(deploymentUserId) || tokenLocked;
@@ -252,9 +252,28 @@ export function CurrentUserProvider({ children }: { children: ReactNode }) {
 
   const grants = tokenLocked ? whoamiQuery.data?.grants : undefined;
   const grantsPending = tokenLocked && whoamiQuery.isPending;
+  // A redirect needs a successful whoami answer from this page load. The
+  // persister restores the last answer after this mounts, so count the
+  // successful answers after the restore, per connection. A failed refetch
+  // adds none, and no timestamp is compared, so a clock change cannot help.
+  const isRestoring = useIsRestoring();
+  const whoamiKey = whoamiQueryKey(config.apiUrl, config.apiKey);
+  // Read `dataUpdatedAt` through the result: react-query re-renders only for
+  // the result fields read here, and a success with unchanged data keeps the
+  // same `data`. No answer yet means no success.
+  const successes = whoamiQuery.dataUpdatedAt
+    ? (queryClient.getQueryState(whoamiKey)?.dataUpdateCount ?? 0)
+    : 0;
+  const [restored, setRestored] = useState<{ key: string; successes: number } | null>(null);
+  const restoredKey = whoamiKey.join("|");
+  if (!isRestoring && restored?.key !== restoredKey) {
+    setRestored({ key: restoredKey, successes });
+  }
+  const grantsFresh =
+    !tokenLocked || (restored?.key === restoredKey && successes > restored.successes);
   const grantsState = useMemo<GrantsState>(
-    () => ({ operatorTab: !tokenLocked, pending: grantsPending, grants }),
-    [tokenLocked, grantsPending, grants],
+    () => ({ operatorTab: !tokenLocked, pending: grantsPending, grants, fresh: grantsFresh }),
+    [tokenLocked, grantsPending, grants, grantsFresh],
   );
 
   const value: CurrentUserContextValue = {

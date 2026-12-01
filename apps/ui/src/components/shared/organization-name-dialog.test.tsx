@@ -155,7 +155,7 @@ const { OrganizationNameDialog } = await import("./organization-name-dialog");
 const { GrantsContext } = await import("../../lib/use-can");
 type GrantsState = import("../../lib/use-can").GrantsState;
 // The default is an operator tab: every check passes.
-let grants: GrantsState = { operatorTab: true, pending: false, grants: undefined };
+let grants: GrantsState = { operatorTab: true, pending: false, grants: undefined, fresh: true };
 const { promptShownThisLoad } = await import("../../hooks/use-other-dialog-open");
 let cleanup: (() => Promise<void>) | undefined;
 async function mount() {
@@ -191,7 +191,7 @@ afterEach(async () => {
   perkGate = null;
   inviteFails = false;
   role = "";
-  grants = { operatorTab: true, pending: false, grants: undefined };
+  grants = { operatorTab: true, pending: false, grants: undefined, fresh: true };
   userEmail = "ada@acme.com";
   orgDomain = "acme.com";
   apiUrl = "https://swarm.example";
@@ -248,16 +248,18 @@ test("a role that cannot write config never sees the prompt, also with no legacy
   grants = {
     operatorTab: false,
     pending: false,
+    fresh: true,
     grants: { grantsAll: false, roles: [], verbs: ["fs.join.own", "favorite.write.own"] },
   };
   expect((await mount()).querySelector('[role="dialog"]')).toBeNull();
   await cleanup?.();
-  grants = { operatorTab: false, pending: true, grants: undefined };
+  grants = { operatorTab: false, pending: true, grants: undefined, fresh: true };
   expect((await mount()).querySelector('[role="dialog"]')).toBeNull();
   await cleanup?.();
   grants = {
     operatorTab: false,
     pending: false,
+    fresh: true,
     grants: { grantsAll: false, roles: [], verbs: ["config.write.any"] },
   };
   expect((await mount()).querySelector('[role="dialog"]')).not.toBeNull();

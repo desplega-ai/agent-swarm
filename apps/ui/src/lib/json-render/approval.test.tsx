@@ -186,9 +186,10 @@ async function mount(props: Props, opts: { canRespond?: boolean } = {}) {
       ? {
           operatorTab: false,
           pending: false,
+          fresh: true,
           grants: { grantsAll: false, verbs: [], roles: ["viewer"] },
         }
-      : { operatorTab: true, pending: false, grants: undefined };
+      : { operatorTab: true, pending: false, grants: undefined, fresh: true };
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);

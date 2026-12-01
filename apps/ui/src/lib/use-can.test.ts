@@ -1,6 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import type { WhoamiGrants } from "../api/types";
-import { canWithGrants, isAdminWithGrants } from "./use-can";
+import {
+  canRequestWithGrants,
+  canSeeWithGrants,
+  canWithGrants,
+  isAdminWithGrants,
+} from "./use-can";
 
 const REQUESTER: WhoamiGrants = {
   grantsAll: false,
@@ -61,5 +66,69 @@ describe("isAdminWithGrants", () => {
     expect(isAdminWithGrants(ADMIN, KNOWN)).toBe(true);
     expect(isAdminWithGrants(REQUESTER, KNOWN)).toBe(false);
     expect(isAdminWithGrants(VIEWER, KNOWN)).toBe(false);
+  });
+});
+
+describe("canSeeWithGrants", () => {
+  const SESSIONS_ONLY: WhoamiGrants = { ...REQUESTER, roles: ["support"], sections: ["sessions"] };
+
+  test("unknown grants see every page", () => {
+    expect(canSeeWithGrants(undefined, "debug", KNOWN)).toBe(true);
+    expect(canSeeWithGrants(SESSIONS_ONLY, "debug", { operatorTab: true, pending: false })).toBe(
+      true,
+    );
+    expect(canSeeWithGrants(SESSIONS_ONLY, "debug", { operatorTab: false, pending: true })).toBe(
+      true,
+    );
+  });
+
+  test("grantsAll sees every page", () => {
+    expect(canSeeWithGrants({ ...ADMIN, sections: [] }, "secrets", KNOWN)).toBe(true);
+  });
+
+  test("a role sees only the pages it lists", () => {
+    expect(canSeeWithGrants(SESSIONS_ONLY, "sessions", KNOWN)).toBe(true);
+    expect(canSeeWithGrants(SESSIONS_ONLY, "home", KNOWN)).toBe(false);
+    expect(canSeeWithGrants(SESSIONS_ONLY, "workflows", KNOWN)).toBe(false);
+    expect(canSeeWithGrants({ ...SESSIONS_ONLY, sections: [] }, "sessions", KNOWN)).toBe(false);
+  });
+
+  test("an entry with no section is always visible", () => {
+    expect(canSeeWithGrants({ ...SESSIONS_ONLY, sections: [] }, undefined, KNOWN)).toBe(true);
+  });
+
+  test("an older API without sections falls back to the legacy pages", () => {
+    for (const section of ["home", "sessions", "files", "pages", "apps", "approvals"] as const) {
+      expect(canSeeWithGrants(REQUESTER, section, KNOWN)).toBe(true);
+    }
+    expect(canSeeWithGrants(VIEWER, "agents", KNOWN)).toBe(true);
+    expect(canSeeWithGrants(VIEWER, "tasks", KNOWN)).toBe(true);
+    for (const section of ["workflows", "schedules", "usage", "people", "configuration"] as const) {
+      expect(canSeeWithGrants(REQUESTER, section, KNOWN)).toBe(false);
+    }
+  });
+});
+
+describe("canRequestWithGrants", () => {
+  const USER = { operatorTab: false, pending: false, fresh: true };
+
+  test("an operator-key tab may start any request", () => {
+    expect(
+      canRequestWithGrants({ operatorTab: true, pending: false, fresh: true, grants: undefined }),
+    ).toBe(true);
+  });
+
+  test("a user tab waits for a fresh answer, even with restored admin grants", () => {
+    expect(canRequestWithGrants({ ...USER, fresh: false, grants: ADMIN }, "config.write.any")).toBe(
+      false,
+    );
+    expect(canRequestWithGrants({ ...USER, pending: true, grants: undefined }, "x")).toBe(false);
+  });
+
+  test("fresh grants decide the verb, and no verb needs full access", () => {
+    expect(canRequestWithGrants({ ...USER, grants: REQUESTER }, "task.create.own")).toBe(true);
+    expect(canRequestWithGrants({ ...USER, grants: REQUESTER }, "config.read.secrets")).toBe(false);
+    expect(canRequestWithGrants({ ...USER, grants: REQUESTER })).toBe(false);
+    expect(canRequestWithGrants({ ...USER, grants: ADMIN })).toBe(true);
   });
 });

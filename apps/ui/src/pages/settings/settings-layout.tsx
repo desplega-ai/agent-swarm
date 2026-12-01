@@ -20,7 +20,7 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import { Fragment, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import { Navigate, NavLink, Outlet, useLocation } from "react-router-dom";
+import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { useFeatureGate } from "@/api/hooks/use-feature-gate";
 import { useOnboarding } from "@/api/hooks/use-onboarding";
 import { AnimatedReveal } from "@/components/shared/animated-reveal";
@@ -30,8 +30,9 @@ import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { readStringParam, useUrlSearchState } from "@/hooks/use-url-search-state";
 import { useRuntimePoolsGate } from "@/lib/runtime-pools";
-import { useIsAdmin } from "@/lib/use-can";
+import { canSeeWithGrants, useCan, useGrantsState } from "@/lib/use-can";
 import { cn } from "@/lib/utils";
+import type { DashboardSectionId } from "../../../../../src/rbac/sections";
 import { RBAC_ROLES_MIN_VERSION, ROLES_PATH } from "../../lib/rbac-roles";
 import { scrollBehavior } from "../../lib/scroll-behavior";
 
@@ -41,8 +42,8 @@ interface SettingsNavItem {
   icon: LucideIcon;
   /** Experimental surface: renders a BETA chip after the label. */
   beta?: { tooltip: string };
-  /** Shown to everyone: browser-local or per-person. The rest is admin-only. */
-  everyone?: boolean;
+  /** The page id: hidden when the caller's role does not list it. Absent: shown to everyone. */
+  section?: DashboardSectionId;
   /** Listed under the rail's "Advanced" label, after the other entries. */
   advanced?: boolean;
   /** Another path prefix that marks this entry active (a detail page outside `path`). */
@@ -59,33 +60,59 @@ const RUNTIME_POOLS_NAV_PATH = "/settings/runtime-pools";
 // People, Templates and a repo's detail page keep their own URLs, but the
 // router renders them inside this shell too (`app/routes.tsx`).
 const SETTINGS_NAV: SettingsNavItem[] = [
-  { title: "Servers", path: "/settings/connections", icon: Server, everyone: true },
+  { title: "Servers", path: "/settings/connections", icon: Server },
   { title: "Setup", path: SETUP_PATH, icon: ListChecks },
-  { title: "People", path: "/people", icon: Contact },
-  { title: "Roles", path: ROLES_PATH, icon: ShieldCheck },
-  { title: "Appearance", path: "/settings/appearance", icon: Palette, everyone: true },
-  { title: "Configuration", path: "/settings/configuration", icon: SlidersHorizontal },
-  { title: "Extensions", path: "/settings/extensions", icon: Blocks },
+  { title: "People", path: "/people", icon: Contact, section: "people" },
+  { title: "Roles", path: ROLES_PATH, icon: ShieldCheck, section: "roles" },
+  { title: "Appearance", path: "/settings/appearance", icon: Palette },
+  {
+    title: "Configuration",
+    path: "/settings/configuration",
+    icon: SlidersHorizontal,
+    section: "configuration",
+  },
+  { title: "Extensions", path: "/settings/extensions", icon: Blocks, section: "extensions" },
   {
     title: "Runtime pools",
     path: RUNTIME_POOLS_NAV_PATH,
     icon: Boxes,
+    section: "runtime-pools",
     beta: { tooltip: "Run agents on Docker or E2B runtimes" },
   },
-  { title: "Repos", path: "/settings/repos", icon: SettingsIcon, alsoActiveOn: "/repos/" },
-  { title: "Debug", path: "/settings/debug", icon: Bug },
-  { title: "Secrets", path: "/settings/secrets", icon: KeyRound, advanced: true },
-  { title: "Templates", path: "/templates", icon: FileText, advanced: true },
+  {
+    title: "Repos",
+    path: "/settings/repos",
+    icon: SettingsIcon,
+    section: "repos",
+    alsoActiveOn: "/repos/",
+  },
+  { title: "Debug", path: "/settings/debug", icon: Bug, section: "debug" },
+  {
+    title: "Secrets",
+    path: "/settings/secrets",
+    icon: KeyRound,
+    section: "secrets",
+    advanced: true,
+  },
+  {
+    title: "Templates",
+    path: "/templates",
+    icon: FileText,
+    section: "templates",
+    advanced: true,
+  },
   {
     title: "Playground",
     path: "/settings/connection-playground",
     icon: FlaskConical,
+    section: "playground",
     advanced: true,
   },
   {
     title: "Fetch credentials",
     path: "/settings/fetch-credentials",
     icon: Key,
+    section: "fetch-credentials",
     advanced: true,
   },
 ];
@@ -99,13 +126,6 @@ function readCollapsed(): boolean {
   } catch {
     return false;
   }
-}
-
-/** Wraps an admin-only Settings route: a non-admin lands on Appearance. */
-export function AdminRoute({ children }: { children: ReactNode }) {
-  const isAdmin = useIsAdmin();
-  if (!isAdmin) return <Navigate to="/settings/appearance" replace />;
-  return children;
 }
 
 /**
@@ -137,13 +157,14 @@ export function SettingsLayout() {
   const onboarding = useOnboarding();
   const runtimePools = useRuntimePoolsGate();
   const roles = useFeatureGate(RBAC_ROLES_MIN_VERSION);
-  // A Requester or Viewer keeps only the browser-local pages; `AdminRoute`
-  // sends a deep link to the rest back to Appearance.
-  const isAdmin = useIsAdmin();
+  // The rail lists the pages the caller's role lists; `SectionRoute` sends a
+  // deep link to the rest away. Setup is for the people who can set up.
+  const grants = useGrantsState();
+  const canSetup = useCan("config.write.any");
   const navItems = SETTINGS_NAV.filter(
     (item) =>
-      (isAdmin || item.everyone) &&
-      (item.path !== SETUP_PATH || onboarding.data) &&
+      canSeeWithGrants(grants.grants, item.section, grants) &&
+      (item.path !== SETUP_PATH || (onboarding.data && canSetup)) &&
       (item.path !== RUNTIME_POOLS_NAV_PATH || runtimePools.open) &&
       (item.path !== ROLES_PATH || roles.supported),
   );

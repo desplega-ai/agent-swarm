@@ -30,7 +30,10 @@ mock.module("@/api/hooks/use-improvements", () => ({
     },
   }),
 }));
-mock.module("@/lib/use-can", () => ({ useCan: () => canApprove }));
+mock.module("@/lib/use-can", () => ({
+  ...require("../../lib/use-can"),
+  useCan: () => canApprove,
+}));
 mock.module("@/contexts/current-user-context", () => ({
   useCurrentUser: () => ({ userId: "u1", user: { email: "dana@acme.com" } }),
 }));

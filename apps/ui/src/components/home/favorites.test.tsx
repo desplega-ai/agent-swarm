@@ -11,6 +11,9 @@ mock.module("@/lib/session-groups", () => require("../../lib/session-groups"));
 mock.module("@/components/shared/task-status-icon", () => require("../shared/task-status-icon"));
 mock.module("@/components/ui/button", () => require("../ui/button"));
 mock.module("@/api/hooks/use-favorites", () => ({ useFavorites: () => ({}) }));
+mock.module("@/lib/command-palette/routes-context", () =>
+  require("../../lib/command-palette/routes-context"),
+);
 mock.module("@/api/hooks/use-pages", () => ({
   usePage: (id: string) =>
     id === "gone"

@@ -2,6 +2,8 @@ import { afterEach, describe, expect, mock, test } from "bun:test";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
+import type { WhoamiGrants } from "../../api/types";
+import { GrantsContext } from "../../lib/use-can";
 
 let rolesSupported = true;
 mock.module("@/api/hooks/use-feature-gate", () => ({
@@ -31,21 +33,20 @@ mock.module("@/components/ui/tooltip", () => ({
 }));
 mock.module("@/hooks/use-url-search-state", () => require("../../hooks/use-url-search-state"));
 mock.module("@/lib/utils", () => require("../../lib/utils"));
-let isAdmin = true;
-// The real module (full export shape), with the admin check under test control.
-mock.module("@/lib/use-can", () => ({
-  ...require("../../lib/use-can"),
-  useIsAdmin: () => isAdmin,
-}));
+mock.module("@/lib/use-can", () => require("../../lib/use-can"));
+/** A user-token tab's grants. Undefined: an operator-key tab, which sees everything. */
+let grants: WhoamiGrants | undefined;
 
 const { SettingsLayout } = await import("./settings-layout");
 
 function render() {
   return renderToStaticMarkup(
     <QueryClientProvider client={new QueryClient()}>
-      <MemoryRouter initialEntries={["/settings/configuration"]}>
-        <SettingsLayout />
-      </MemoryRouter>
+      <GrantsContext.Provider value={{ operatorTab: !grants, pending: false, grants, fresh: true }}>
+        <MemoryRouter initialEntries={["/settings/configuration"]}>
+          <SettingsLayout />
+        </MemoryRouter>
+      </GrantsContext.Provider>
     </QueryClientProvider>,
   );
 }
@@ -59,7 +60,7 @@ function railLabels(html: string): string[] {
 
 describe("SettingsLayout", () => {
   afterEach(() => {
-    isAdmin = true;
+    grants = undefined;
     rolesSupported = true;
   });
 
@@ -75,11 +76,34 @@ describe("SettingsLayout", () => {
     expect(html).toContain("Configuration");
   });
 
-  test("a non-admin sees only Servers and Appearance", () => {
-    isAdmin = false;
+  test("a role that lists no Settings page sees only Servers and Appearance", () => {
+    grants = { grantsAll: false, verbs: [], roles: ["requester"], sections: ["sessions"] };
     const html = render();
     expect(railLabels(html)).toEqual(["Servers", "Appearance"]);
     expect(html).not.toContain(">Advanced<");
+  });
+
+  test("an older API without page lists keeps a Requester on Servers and Appearance", () => {
+    grants = { grantsAll: false, verbs: [], roles: ["requester"] };
+    expect(railLabels(render())).toEqual(["Servers", "Appearance"]);
+  });
+
+  test("a role sees the Settings pages it lists", () => {
+    grants = {
+      grantsAll: false,
+      verbs: [],
+      roles: ["ops"],
+      sections: ["configuration", "repos", "playground"],
+    };
+    const html = render();
+    const rail = html.slice(html.indexOf('aria-label="Settings" class="flex flex-col'));
+    expect(railLabels(rail)).toEqual([
+      "Servers",
+      "Appearance",
+      "Configuration",
+      "Repos",
+      "Playground",
+    ]);
   });
 
   test("an older API hides Roles", () => {
