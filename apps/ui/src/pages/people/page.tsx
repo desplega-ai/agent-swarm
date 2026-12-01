@@ -25,6 +25,7 @@ import { useRolesGate } from "@/hooks/use-roles-gate";
 import { readStringParam, useUrlSearchState } from "@/hooks/use-url-search-state";
 import { formatRelative } from "@/lib/relative-time";
 import { useIsAdmin } from "@/lib/use-can";
+import { userTitle } from "@/lib/user-title";
 import { IdentityBadgeList } from "./identity-badges";
 import { InviteDialog } from "./invite-dialog";
 import { MergeModal } from "./merge-modal";
@@ -47,7 +48,7 @@ function buildHaystack(u: User): string {
   return [
     u.name,
     u.email ?? "",
-    u.role ?? "",
+    userTitle(u) ?? "",
     ...(u.roles ?? []),
     ...(u.emailAliases ?? []),
     ...(u.identities ?? []).flatMap((i) => [i.kind, i.externalId]),
@@ -134,15 +135,17 @@ function PeopleTable({
         },
       },
       {
-        field: "role",
-        headerName: "Role",
+        // The id stays "role", so saved column layouts keep this column.
+        colId: "role",
+        headerName: "Title",
         context: HIDE_WHEN_COMPACT,
         width: 160,
+        valueGetter: (params) => (params.data ? userTitle(params.data) : undefined),
         cellRenderer: (params: { data: User | undefined }) => {
           if (!params.data) return null;
-          const role = params.data.role?.trim();
+          const role = userTitle(params.data)?.trim();
           if (!role) return <span className="text-muted-foreground/60">—</span>;
-          return <span className="text-sm capitalize">{role}</span>;
+          return <span className="text-sm">{role}</span>;
         },
       },
       ...(showRoles ? [ACCESS_COLUMN] : []),
@@ -223,11 +226,7 @@ function PeopleTable({
             status={<UserStatusPill status={user.status} />}
             meta={[
               user.email,
-              user.role ? (
-                <span key="role" className="capitalize">
-                  {user.role}
-                </span>
-              ) : null,
+              userTitle(user) || null,
               showRoles && user.roles?.length ? <RoleChips key="roles" roles={user.roles} /> : null,
               user.identities?.length
                 ? `${user.identities.length} identit${user.identities.length === 1 ? "y" : "ies"}`

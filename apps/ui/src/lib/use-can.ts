@@ -141,6 +141,21 @@ export function useCanRequest(verb?: string): boolean {
   return canRequestWithGrants(useGrantsState(), verb);
 }
 
+/**
+ * Whether a prompt that opens by itself may open for `verb`. Stricter than
+ * `canRequestWithGrants`: the fresh answer of a user-token tab must also
+ * include grants. An older API sends no grants, so its users get no prompt
+ * that their role may not complete.
+ */
+export function canPromptWithGrants(state: GrantsState, verb: string): boolean {
+  if (state.operatorTab) return true;
+  return state.grants !== undefined && canRequestWithGrants(state, verb);
+}
+
+export function useCanPrompt(verb: string): boolean {
+  return canPromptWithGrants(useGrantsState(), verb);
+}
+
 /** Whether the caller holds a grants-all role. `true` while the grants are unknown. */
 export function useIsAdmin(): boolean {
   const state = useGrantsState();

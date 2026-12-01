@@ -29,6 +29,7 @@ interface ApiFixture {
   get<T>(path: string): Promise<T>;
   post<T>(path: string, body: unknown): Promise<T>;
   put<T>(path: string, body: unknown): Promise<T>;
+  patch<T>(path: string, body: unknown): Promise<T>;
   delete<T>(path: string): Promise<T>;
 }
 
@@ -142,7 +143,7 @@ function connectionsValue(apiUrl: string, apiKey: string): string {
 
 function apiClient(apiUrl: string, apiKey: string): ApiFixture {
   const request = async <T>(
-    method: "GET" | "POST" | "PUT" | "DELETE",
+    method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
     path: string,
     body?: unknown,
   ) => {
@@ -161,6 +162,7 @@ function apiClient(apiUrl: string, apiKey: string): ApiFixture {
     get: <T>(path: string) => request<T>("GET", path),
     post: <T>(path: string, body: unknown) => request<T>("POST", path, body),
     put: <T>(path: string, body: unknown) => request<T>("PUT", path, body),
+    patch: <T>(path: string, body: unknown) => request<T>("PATCH", path, body),
     delete: <T>(path: string) => request<T>("DELETE", path),
   };
 }

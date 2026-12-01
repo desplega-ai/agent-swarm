@@ -575,7 +575,7 @@ The wrapper redirects only when the whoami query reports `isFetchedAfterMount`. 
 - [x] Dashboard checks pass: `cd apps/ui && bun run lint && bunx tsc -b`
 - [x] Dashboard unit tests pass: `bun run test:root -- apps/ui/src/lib apps/ui/src/app apps/ui/src/components/shared apps/ui/src/pages/settings`
 - [x] The new spec passes three times in a row: `bun run e2e:ui -- --no-build --repeat-each=3 specs/role-sections.spec.ts`
-- [ ] The full UI suite passes: `bun run e2e:ui` (last local run: 327 passed, 2 failed: a test changed for the new guard, then 3x green alone, and the known sessions-v2 flake; CI decides)
+- [x] The full UI suite passes: `bun run e2e:ui` (CI on #3850 passed 329 of 329, 79 skipped)
 - [ ] The dashboard image builds: `bun run docker:build:ui && bash scripts/smoke-ui-image.sh agent-swarm-ui:latest`
 
 #### Automated QA:
@@ -607,7 +607,7 @@ The wrapper redirects only when the whoami query reports `isFetchedAfterMount`. 
 
 #### 3. Remaining authorization readers
 **File**: the `sql-admin-only` extension template under `templates/extensions/`, `src/slack/enrich.ts:167`
-**Changes**: The template gates on the task creator's RBAC roles (a join on `principal_roles`), not on the profile text. Fix its README. Regenerate with `bun run build:extension-catalog && bun run build:extension-schema`. Slack enrichment keeps writing `member` until Phase 9 (moved on 2026-11-30): six dashboard controls still read an empty Title as admin-like, and Phase 9 removes that check.
+**Changes**: The template gates on the task creator's RBAC roles (a join on `principal_roles`), not on the profile text. Fix its README. Regenerate with `bun run build:extension-catalog && bun run build:extension-schema`. Slack enrichment keeps writing the Title `member` (Taras, 2026-12-01).
 
 #### 4. Report and optional mapping command
 **File**: `src/be/rbac-roles.ts` (`runRbacCliCommand`), `src/cli.tsx`
@@ -622,7 +622,7 @@ The wrapper redirects only when the whoami query reports `isFetchedAfterMount`. 
 - PR #3843. Executor Codex `gpt-6.2-sol`, reviews `gpt-6.2-astra` (Standards, Spec) and desplega-bot.
 - Votes re-read the active user, `approval.respond` and the role names inside the vote transaction. Empty or absent `approvers.roles` keeps main's behavior.
 - `rbac match-titles`: one transaction for `--apply`, full main-role set compared, extras kept, skips printed (last admin, merge source), dynamic `{{...}}` role names reported as unchecked, runs on a database without migration 399 (dry run).
-- Moved to Phase 9 (Claude, not a Taras ruling): Slack enrichment keeps writing `member`, because six dashboard controls still read an empty Title as admin-like.
+- Slack enrichment keeps writing the Title `member` (Taras, 2026-12-01): the dreaming memtax script skips users with an empty Title as placeholders. The Title grants nothing.
 - Production report (read-only SQL over `ssh swarm`, Taras's choice instead of a database copy, 2026-11-30): 0 pending approvals; 27 approval nodes, one lists roles (`lead`, workflow `system-one-decision-demo`, disabled); two people with the Title `admin` (no change); two RBAC admins with the Title `editor` or `viewer`, which `--apply` would demote. Recommendation: do not run `--apply` on production.
 
 ### Success Criteria:
@@ -670,7 +670,7 @@ The People page shows a plain "Title" text field with a note that it grants noth
 | `components/dashboard/dashboard-nudges.tsx:62` | `useCan('config.write.any')` |
 | `lib/feedback-popup.ts:114` | take a boolean from the caller |
 
-In the Phase 9 PR, `src/slack/enrich.ts` stops writing `member` and its onboarding assertion changes.
+Slack enrichment keeps writing the Title `member` (Taras, 2026-12-01): the dreaming memtax script skips users with an empty Title as placeholders. The Title grants nothing.
 
 On an operator-key tab these controls now show for every picked user. That matches every other grant check in the dashboard.
 
@@ -678,16 +678,25 @@ On an operator-key tab these controls now show for every picked user. That match
 **File**: `apps/ui/src/lib/feedback-popup.test.tsx`, `packages/ui-e2e/specs/organization-name.spec.ts:174-186`
 **Changes**: The Playwright spec uses a user-token tab with a role that lacks grant-all.
 
+### Phase 9 results (2026-12-01)
+
+- Executor Opus 5.5, review `gpt-6.2-astra` (Standards and Spec), one fix round.
+- The person page edits a free-text Title ("Shown to agents in task prompts. It grants nothing."). Readers use `title ?? role`. The page writes `title` only when the API reports 2.16.5 or later (dev mode does not count), else `role`. An empty string clears it.
+- `isAdminLike` and `lib/user-role.ts` are gone. The six controls use `config.write.any`. The feedback popup and the organization-name dialog wait for fresh grants from this page load.
+- Inline approvals no longer match the Title: without `viewerCanRespond` (API before 2.16.5) a request that lists roles shows the Review link only.
+- Slack enrichment keeps writing `member` (Taras): the dreaming memtax script skips users with an empty Title as placeholders.
+- desplega-bot review on PR 4: the popup and the dialog also need grants in the answer (`useCanPrompt`), so an API before 2.7.1 (no grants) shows neither. Clearing a Title of only spaces is an edit. Before API 2.16.5 the Title helper says that approvals can still match it.
+
 ### Success Criteria:
 
 #### Automated Verification:
-- [ ] No reader remains, the comment at `components/identity/identity-form.tsx:294` included: `! grep -rn "isAdminLike" apps/ui/src`
-- [ ] Dashboard checks pass: `cd apps/ui && bun run lint && bunx tsc -b`
-- [ ] Dashboard unit tests pass: `bun run test:root -- apps/ui/src/lib apps/ui/src/components`
-- [ ] The full UI suite passes: `bun run e2e:ui`
+- [x] No reader remains, the comment at `components/identity/identity-form.tsx:294` included: `! grep -rn "isAdminLike" apps/ui/src`
+- [x] Dashboard checks pass: `cd apps/ui && bun run lint && bunx tsc -b`
+- [x] Dashboard unit tests pass: `bun run test:root -- apps/ui/src/lib apps/ui/src/components` (with `--parallel=4`: 3514 pass; the serial form fails the same way on main, Happy DOM registers twice)
+- [x] The full UI suite passes: `bun run e2e:ui` (CI on PR 4: 330 passed, 0 failed. The last local run: 328 passed, and 2 session specs failed and then passed 3 times alone)
 
 #### Automated QA:
-- [ ] The agent edits a Title on the person page with `agent-browser`, confirms that `GET /api/users/{id}` returns the same value in `title` and `role`, and saves a before and after screenshot of the person page.
+- [x] The agent edits a Title on the person page with `agent-browser`, confirms that `GET /api/users/{id}` returns the same value in `title` and `role`, and saves a before and after screenshot of the person page.
 
 #### Manual Verification:
 - [ ] None.
