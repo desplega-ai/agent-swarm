@@ -100,6 +100,8 @@ interface ModelComboboxProps {
   clearLabel?: string;
   /** Read-only: shows `value` but does not open (a model profile picks the model). */
   disabled?: boolean;
+  /** The trigger's id, for a `<label htmlFor>`. */
+  id?: string;
 }
 
 export function ModelCombobox({
@@ -111,6 +113,7 @@ export function ModelCombobox({
   creatable = false,
   clearLabel,
   disabled = false,
+  id,
 }: ModelComboboxProps) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
@@ -135,6 +138,7 @@ export function ModelCombobox({
     >
       <PopoverTrigger asChild>
         <Button
+          id={id}
           type="button"
           variant="outline"
           role="combobox"

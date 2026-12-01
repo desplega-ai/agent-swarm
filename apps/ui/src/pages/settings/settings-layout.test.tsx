@@ -88,7 +88,7 @@ describe("SettingsLayout", () => {
     expect(railLabels(render())).toEqual(["Servers", "Appearance"]);
   });
 
-  test("a role sees the Settings pages it lists", () => {
+  test("a role sees the Settings pages it lists, and never the admin-only Models", () => {
     grants = {
       grantsAll: false,
       verbs: [],
@@ -123,6 +123,7 @@ describe("SettingsLayout", () => {
       "Roles",
       "Appearance",
       "Configuration",
+      "Models",
       "Extensions",
       "Repos",
       "Debug",
