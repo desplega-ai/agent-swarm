@@ -1,9 +1,18 @@
-import type { RoleGrantRow, RoleRow, RoleSummaryRow } from "@desplega/storage";
+import type { RoleRow, RoleSummaryRow } from "@desplega/storage";
 import type { PermissionVerb } from "../rbac";
 import { PermissionVerbSchema } from "../rbac";
+import { type AreaId, deriveLevels, type Level } from "../rbac/permission-areas";
+import {
+  DASHBOARD_SECTION_IDS,
+  type DashboardSectionId,
+  isSectionId,
+  LEGACY_OPEN_SECTIONS,
+} from "../rbac/sections";
 import { invalidateTelemetryUserRole } from "../telemetry-identity";
 import { isEnvFlagEnabled } from "../utils/env-flag";
+import { getSwarmConfigs } from "./db";
 import { getStorage } from "./storage";
+import { RBAC_DEFAULT_ROLE_KEY } from "./swarm-config-guard";
 import { findUserById, isLiveUserToken, revokeAllUserCredentials } from "./users";
 
 const rbacRepo = () => getStorage().repos.rbac;
@@ -15,6 +24,7 @@ type BuiltinRoleDefinition = {
   name: string;
   description: string;
   grantsAll: boolean;
+  sections: readonly DashboardSectionId[] | null;
   verbs: PermissionVerb[];
 };
 
@@ -25,6 +35,7 @@ export const BUILTIN_ROLES = [
     description: "Full access including verb-less routes (legacy-equivalent default).",
     isBuiltin: true,
     grantsAll: true,
+    sections: null,
     verbs: [] as PermissionVerb[],
   },
   {
@@ -33,6 +44,7 @@ export const BUILTIN_ROLES = [
     description: "Own-task lifecycle: what legacy policy grants user principals.",
     isBuiltin: true,
     grantsAll: false,
+    sections: LEGACY_OPEN_SECTIONS,
     verbs: [
       "task.create.own",
       "task.read.own",
@@ -49,14 +61,17 @@ export const BUILTIN_ROLES = [
       "objects.read",
       "objects.write",
       "page.launch",
+      "app.read",
+      "app.use",
     ],
   },
   {
     id: "rbac-role-viewer",
     name: "viewer",
-    description: "Read-only: no task, approval or script writes.",
+    description: "Read-only: no task, approval, app or script writes.",
     isBuiltin: true,
     grantsAll: false,
+    sections: LEGACY_OPEN_SECTIONS,
     verbs: [
       "checklist.write.own",
       "favorite.write.own",
@@ -65,6 +80,8 @@ export const BUILTIN_ROLES = [
       "fs.join.own",
       "objects.read",
       "page.launch",
+      "task.read.own",
+      "app.read",
     ],
   },
   {
@@ -76,6 +93,7 @@ export const BUILTIN_ROLES = [
     description: "Extra role: opt in to every user's tasks and sessions, read-only.",
     isBuiltin: true,
     grantsAll: false,
+    sections: [],
     verbs: ["session.read.all"],
   },
   {
@@ -87,6 +105,7 @@ export const BUILTIN_ROLES = [
       "Extra role: create and follow own tasks (optionally bound to a Slack thread), trigger workflows, send workflow events, and launch or cancel durable runs of the global scripts in SCRIPT_RUN_USER_ALLOWLIST (each runs as its owning agent).",
     isBuiltin: true,
     grantsAll: false,
+    sections: [],
     verbs: [
       "task.create.own",
       "task.read.own",
@@ -102,14 +121,64 @@ export const BUILTIN_ROLES = [
 ] satisfies (BuiltinRoleDefinition & { isBuiltin: true })[];
 
 /**
- * Verbs only the operator key may grant. Every new user is a grant-all admin,
- * so letting a grant-all user add a role with one of these would let any user
- * grant it to itself.
+ * Verbs only the operator key may grant. A user can receive grant-all by
+ * default, so these verbs require an explicit operator grant.
  */
 export const OPERATOR_GRANTED_VERBS: readonly PermissionVerb[] = ["session.read.all"];
 
-/** A person holds exactly one of these; other roles are extras on top. */
-export const PRIMARY_ROLE_NAMES: readonly string[] = ["admin", "requester", "viewer"];
+const BUILTIN_PRIMARY_NAMES = ["admin", "requester", "viewer"];
+
+function isPrimaryRole(row: RoleRow): boolean {
+  return row.isBuiltin === 0 || BUILTIN_PRIMARY_NAMES.includes(row.name);
+}
+
+type DefaultRoleSource = "config" | "env" | "builtin";
+
+export async function findEligibleDefaultRole(name: string): Promise<RoleRow | null> {
+  const repo = rbacRepo();
+  const role = await repo.findRoleByName(name);
+  if (!role || !isPrimaryRole(role)) return null;
+  const restricted = await repo.listRoleNamesWithVerbs([role.id], OPERATOR_GRANTED_VERBS);
+  return restricted.length === 0 ? role : null;
+}
+
+/** The stored global row, then the deployment env value, then admin. */
+async function readDefaultRole(): Promise<{ name: string; source: DefaultRoleSource }> {
+  const configs = await getSwarmConfigs({ scope: "global", key: RBAC_DEFAULT_ROLE_KEY });
+  const stored = configs.find((config) => config.scopeId === null);
+  if (stored) return { name: stored.value, source: "config" };
+  const { getDeploymentEnvValue } = await import("../http/core");
+  const env = getDeploymentEnvValue(RBAC_DEFAULT_ROLE_KEY);
+  return env === undefined ? { name: "admin", source: "builtin" } : { name: env, source: "env" };
+}
+
+export async function getDefaultRoleName(): Promise<string> {
+  return (await readDefaultRole()).name;
+}
+
+/** `effective` is admin when the configured role does not exist or cannot be a default. */
+export async function describeDefaultRole(): Promise<{
+  configured: string;
+  effective: string;
+  source: DefaultRoleSource;
+}> {
+  const { name, source } = await readDefaultRole();
+  const eligible = (await findEligibleDefaultRole(name)) !== null;
+  return { configured: name, effective: eligible ? name : "admin", source };
+}
+
+/** Apply inside the transaction that attaches the user's initial admin role. */
+export async function applyDefaultRole(userId: string): Promise<void> {
+  const name = await getDefaultRoleName();
+  if (!name || name === "admin") return;
+
+  const role = await findEligibleDefaultRole(name);
+  const repo = rbacRepo();
+  if (!role || (await repo.countOtherActiveGrantAllUsers(userId)) === 0) return;
+
+  await repo.detachUserRole(userId, DEFAULT_ROLE_ID);
+  await repo.attachUserRole(userId, role.id, null);
+}
 
 export type EffectiveGrant = {
   grantsAll: boolean;
@@ -309,20 +378,76 @@ export async function listUserRoles(userId: string): Promise<UserRole[]> {
   return rows.map(roleRowToUserRole);
 }
 
-export type RbacRoleCatalogEntry = UserRole & { primary: boolean; verbs: string[] };
+function parseRoleSections(stored: string | null): DashboardSectionId[] {
+  if (stored === null) return [];
+  try {
+    const parsed: unknown = JSON.parse(stored);
+    return Array.isArray(parsed) ? parsed.filter(isSectionId) : [];
+  } catch {
+    return [];
+  }
+}
 
-/** Every role with its verbs, for the role picker. */
-export async function listRbacRoles(): Promise<RbacRoleCatalogEntry[]> {
-  const roles = await rbacRepo().listRoles();
-  const perms = await rbacRepo().listRolePermissions();
-  return roles.map((row) => ({
-    ...roleRowToUserRole(row),
-    primary: PRIMARY_ROLE_NAMES.includes(row.name),
-    verbs: perms.filter((p) => p.roleId === row.id).map((p) => p.verb),
-  }));
+export async function getUserSections(userId: string): Promise<DashboardSectionId[]> {
+  const roles = await rbacRepo().listUserRoles(userId);
+  if (roles.some((role) => role.grantsAll === 1)) return [...DASHBOARD_SECTION_IDS];
+
+  return [...new Set(roles.flatMap((role) => parseRoleSections(role.sections)))];
+}
+
+export type RbacRoleCatalogEntry = UserRole & {
+  primary: boolean;
+  verbs: string[];
+  sections: DashboardSectionId[];
+  areas?: Record<AreaId, Level>;
+  holders: number;
+};
+
+export function describeRbacRole(
+  row: RoleRow,
+  verbs: string[],
+  holders: number,
+): RbacRoleCatalogEntry {
+  const role = roleRowToUserRole(row);
+  const sections = parseRoleSections(row.sections);
+  return {
+    ...role,
+    primary: isPrimaryRole(row),
+    verbs,
+    sections,
+    ...(role.isBuiltin ? {} : { areas: deriveLevels(verbs, sections) }),
+    holders,
+  };
+}
+
+/** The catalog, optionally limited to one user's roles. */
+export async function listRbacRoles(userId?: string): Promise<RbacRoleCatalogEntry[]> {
+  const repo = rbacRepo();
+  const roles = userId === undefined ? await repo.listRoles() : await repo.listUserRoles(userId);
+  const perms = await repo.listRolePermissions();
+  const holders = await repo.countAllRoleHolders();
+  return roles.map((row) =>
+    describeRbacRole(
+      row,
+      perms.filter((p) => p.roleId === row.id).map((p) => p.verb),
+      holders.get(row.id) ?? 0,
+    ),
+  );
+}
+
+/** Schedule invalidation while the role still has its assignments. */
+export async function invalidateRoleHoldersAfterCommit(roleId: string): Promise<void> {
+  const storage = getStorage();
+  const holders = await storage.repos.rbac.listRoleHolderIds(roleId);
+  storage.afterCommit(() => {
+    for (const userId of holders) invalidateTelemetryUserRole(userId);
+  });
 }
 
 export class InvalidRoleSetError extends Error {}
+
+/** The user's roles are not the ones the caller read. */
+export class RolesChangedError extends Error {}
 
 /** A user actor tried to add a role that lists an operator-granted verb. */
 export class OperatorGrantedRoleError extends Error {
@@ -350,35 +475,39 @@ export async function assertNotLastAdmin(userId: string): Promise<void> {
 
 /**
  * Replace a user's RBAC roles. The set holds exactly one primary role
- * (admin, requester or viewer) plus any extra roles. Refuses to leave the
+ * (admin, requester, viewer or a custom role) plus any extra roles. Refuses to leave the
  * swarm without an active grant-all user. `actorUserId` is the acting user,
  * or null for the operator key: a user actor gets OperatorGrantedRoleError
- * when the set adds a role with an operator-granted verb.
+ * when the set adds a role with an operator-granted verb. With `expected`, a
+ * user whose roles changed since the caller read them is left as is.
  */
 export async function setUserRoles(
   userId: string,
   roleNames: string[],
   actorUserId: string | null,
+  expected?: string[],
 ): Promise<{ before: string[]; after: string[] }> {
   const names = [...new Set(roleNames)];
-  if (names.filter((name) => PRIMARY_ROLE_NAMES.includes(name)).length !== 1) {
-    throw new InvalidRoleSetError(
-      `Pick exactly one primary role: ${PRIMARY_ROLE_NAMES.join(", ")}`,
-    );
-  }
   const storage = getStorage();
   return storage.transaction(async () => {
-    const wanted: RoleGrantRow[] = [];
+    const wanted: RoleRow[] = [];
     for (const name of names) {
       const row = await rbacRepo().findRoleByName(name);
       if (!row) throw new InvalidRoleSetError(`Unknown role: ${name}`);
       wanted.push(row);
     }
-    const current: RoleGrantRow[] = (await rbacRepo().listUserRoles(userId)).map((r) => ({
-      id: r.id,
-      name: r.name,
-      grantsAll: r.grantsAll,
-    }));
+    if (wanted.filter(isPrimaryRole).length !== 1) {
+      throw new InvalidRoleSetError(
+        "Pick exactly one primary role: admin, requester, viewer or a custom role",
+      );
+    }
+    const current = await rbacRepo().listUserRoles(userId);
+    if (expected) {
+      const read = new Set(expected);
+      if (read.size !== current.length || current.some((row) => !read.has(row.name))) {
+        throw new RolesChangedError();
+      }
+    }
     // A user actor may keep or drop a role with an operator-granted verb but
     // never add one. Checked against `current` inside this transaction, so a
     // concurrent revoke cannot slip between the check and the write.
@@ -444,6 +573,7 @@ export async function ensureRbacSeedsSynced(opts?: {
         name: role.name,
         description: role.description,
         grantsAll: Boolean(role.grantsAll),
+        sections: role.sections === null ? null : JSON.stringify(role.sections),
       };
       const inserted = await rbac.insertBuiltinRole(seed);
       stats.rolesInserted += inserted;
@@ -485,11 +615,11 @@ export async function ensureRbacSeedsSynced(opts?: {
 
     await rbac.ensureDefaultRoleTrigger();
 
-    // DES-445 pre-GA heal: zero user roles is never intentional today; users
-    // are deactivated, not stripped. When RBAC reaches GA with real role
-    // management, zero roles becomes a deliberate deny-all posture and this
-    // auto-attach MUST be removed. Keep the CLI as the explicit operator tool.
-    stats.usersBackfilled += await rbac.attachRoleToRolelessUsers(DEFAULT_ROLE_ID);
+    const healedUserIds = await rbac.attachRoleToRolelessUsers(DEFAULT_ROLE_ID);
+    for (const userId of healedUserIds) {
+      await applyDefaultRole(userId);
+    }
+    stats.usersBackfilled += healedUserIds.length;
     return stats;
   });
 

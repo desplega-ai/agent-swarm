@@ -684,6 +684,7 @@ export function sessionsContract(engine: ContractEngine): void {
       agentTaskSources: ["mcp", "system", "schedule", "workflow"],
       machineSources: ["workflow", "schedule", "system"],
       humanSystemTaskTypes: ["kapso-inbound"],
+      leadSessionTaskType: "lead-session",
     };
     const NOW = "2026-11-21T12:00:00.000Z";
     const insertRoot = (

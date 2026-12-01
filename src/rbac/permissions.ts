@@ -420,6 +420,11 @@ export const PERMISSIONS = {
     description: "Create, update, delete, or roll back apps, and inspect app version history.",
     namespace: "app",
   },
+  "app.read": {
+    description:
+      "View an app: definition, rows, queries and live updates. No writes, sync or actions.",
+    namespace: "app",
+  },
   "app.use": {
     description: "View an app and act through it: queries, rows, and actions.",
     namespace: "app",

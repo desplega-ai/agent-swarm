@@ -3,6 +3,11 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 
+let rolesSupported = true;
+mock.module("@/api/hooks/use-feature-gate", () => ({
+  useFeatureGate: () => ({ supported: rolesSupported }),
+  useVersionGate: () => () => rolesSupported,
+}));
 mock.module("@/api/hooks/use-onboarding", () => ({
   isOnboardingOpen: () => false,
   useOnboarding: () => ({ data: null }),
@@ -55,6 +60,7 @@ function railLabels(html: string): string[] {
 describe("SettingsLayout", () => {
   afterEach(() => {
     isAdmin = true;
+    rolesSupported = true;
   });
 
   test("the side rail only shows from lg, so tablet widths keep the content column", () => {
@@ -76,6 +82,13 @@ describe("SettingsLayout", () => {
     expect(html).not.toContain(">Advanced<");
   });
 
+  test("an older API hides Roles", () => {
+    rolesSupported = false;
+    const html = render();
+    expect(html).toContain("People");
+    expect(html).not.toContain("Roles");
+  });
+
   test("an admin sees the rail in flyout order, with the Advanced group last", () => {
     const html = render();
     // The mobile tab strip repeats the labels; read the desktop rail only.
@@ -83,6 +96,7 @@ describe("SettingsLayout", () => {
     expect(railLabels(rail)).toEqual([
       "Servers",
       "People",
+      "Roles",
       "Appearance",
       "Configuration",
       "Models",

@@ -18,12 +18,14 @@ import {
 import { fillOrgLogoFromWebsite } from "../be/org-profile";
 import { getUserGrant } from "../be/rbac-roles";
 import {
+  DefaultRoleConfigError,
   humanOnlyConfigKeyError,
   humanOnlyConfigKeyPageError,
   internalConfigKeyError,
   isApiOnlyConfigKey,
   isHumanOnlyConfigKey,
   isInternalConfigKey,
+  RBAC_DEFAULT_ROLE_KEY,
   validateConfigEntry,
 } from "../be/swarm-config-guard";
 import { isScriptRunToken } from "../be/users";
@@ -32,7 +34,11 @@ import { isSlackIconConfigKey } from "../slack/reaction-shortcode";
 import { type SwarmConfig, SwarmConfigSchema } from "../types";
 import { authUserId, getRequestAuth, type HttpRequestAuth } from "../utils/request-auth-context";
 import { registerVolatileSecret } from "../utils/secret-scrubber";
-import { reloadGlobalConfigsAndIntegrations, scheduleIntegrationsReload } from "./core";
+import {
+  getDeploymentEnvValue,
+  reloadGlobalConfigsAndIntegrations,
+  scheduleIntegrationsReload,
+} from "./core";
 import { syncRankingAfterConfigChange } from "./ranking";
 import { requestPrincipal } from "./request-principal";
 import { route } from "./route-def";
@@ -230,7 +236,8 @@ export async function ensureHumanOnlyConfigWrite(
     return false;
   }
   const userId = authUserId(auth);
-  if (userId && (!isRbacEnabled() || (await getUserGrant(userId)).grantsAll)) return true;
+  const requireGrantAll = key.toUpperCase() === RBAC_DEFAULT_ROLE_KEY || isRbacEnabled();
+  if (userId && (!requireGrantAll || (await getUserGrant(userId)).grantsAll)) return true;
   jsonError(res, humanOnlyConfigKeyError(key), 403);
   return false;
 }
@@ -520,7 +527,12 @@ export async function handleConfig(
     for (const key of keys) {
       // Organization identity is trimmed by both /status and telemetry.
       // Match that definition without changing presence semantics for secrets.
-      const value = key === "SWARM_ORG_NAME" ? process.env[key]?.trim() : process.env[key];
+      const value =
+        key === RBAC_DEFAULT_ROLE_KEY
+          ? getDeploymentEnvValue(key)
+          : key === "SWARM_ORG_NAME"
+            ? process.env[key]?.trim()
+            : process.env[key];
       // An empty workflow allowlist is an active deny-all setting.
       presence[key] =
         value !== undefined &&
@@ -607,10 +619,14 @@ export async function handleConfig(
         description: description || null,
         exportToEnv,
       });
-      await runConfigWriteSideEffects(scope, key, String(value));
+      await runConfigWriteSideEffects(scope, config.key, String(value));
       const result = includeSecrets || !config.isSecret ? config : maskSecrets([config])[0]!;
       upsertConfig.respond(res, 200, result);
     } catch (error) {
+      if (error instanceof DefaultRoleConfigError) {
+        jsonError(res, error.message, 400);
+        return true;
+      }
       if (modelProfileRefError(error) === "missing") {
         jsonError(res, `Unknown model profile "${String(value)}"`, 400);
         return true;

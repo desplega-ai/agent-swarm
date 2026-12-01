@@ -9,6 +9,7 @@ import {
   registerLead,
   registerWorker,
   retireAgent,
+  type ToolOutcome,
   withMcp,
 } from "./core-helpers";
 
@@ -16,6 +17,47 @@ const GHOST = "00000000-0000-4000-8000-00000000dead";
 
 function soul(marker: string, ctx: ScenarioContext): string {
   return `${marker} ${ctx.nonce}\n${"s".repeat(220)}`;
+}
+
+/**
+ * The full list-model-profiles result. A response over the wire limit keeps a prefix of
+ * `data.profiles`, says so in the message and spills the whole result to overflow KV.
+ */
+async function fullModelProfiles(
+  conn: McpConnection,
+  outcome: ToolOutcome,
+): Promise<{ message: string; profiles: Record<string, unknown>[] }> {
+  const preview = asRecords(outcome.data, "profiles");
+  const truncation = outcome.data.truncation;
+  if (truncation === undefined) return { message: outcome.message, profiles: preview };
+  const pointer = asRecord(truncation).fullValueAt;
+  expect(
+    typeof pointer === "string" && pointer.startsWith("kv://"),
+    `list-model-profiles spill pointer is ${String(pointer)}`,
+  );
+  const match = /^(\d+) model profile\(s\).* \(truncated from (\d+); data\.profiles shortened/.exec(
+    outcome.message,
+  );
+  expect(match !== null, `Unexpected bounded message ${outcome.message}`);
+  const [, kept, original] = match ?? [];
+  expect(
+    Number(kept) === preview.length && Number(original) > preview.length,
+    `Bounded message ${outcome.message} disagrees with ${preview.length} preview profile(s)`,
+  );
+  const rest = (pointer as string).slice("kv://".length);
+  const cut = rest.indexOf("/");
+  const stored = await expectToolOk(conn, "kv-get", {
+    namespace: rest.slice(0, cut),
+    key: rest.slice(cut + 1),
+  });
+  const value = asRecord(stored.data.entry).value;
+  const spilled = asRecord(asRecord(typeof value === "string" ? JSON.parse(value) : value).outcome);
+  const profiles = asRecords(asRecord(spilled.data), "profiles");
+  expect(
+    profiles.length === Number(original),
+    `Overflow holds ${profiles.length} profile(s), the preview promised ${original}`,
+  );
+  return { message: String(spilled.message), profiles };
 }
 
 /** Swarm overview tools any agent can call. */
@@ -34,24 +76,28 @@ async function overviewTools(ctx: ScenarioContext, conn: McpConnection, workerId
   expect(outcome.data.yourAgentId === workerId, "get-swarm yourAgentId is wrong");
   expect(!("soulMd" in slim) && !("claudeMd" in slim), "Slim get-swarm carries identity markdown");
 
-  // list-model-profiles: seeded tier profiles, filterable by harness.
+  // list-model-profiles: seeded tier profiles, filterable by harness. The seeded set can
+  // outgrow the bounded response: then the preview names both counts and the overflow
+  // pointer holds the full list.
   outcome = await expectToolOk(conn, "list-model-profiles");
-  let profiles = asRecords(outcome.data, "profiles");
+  const full = await fullModelProfiles(conn, outcome);
+  let profiles = full.profiles;
   expect(
     profiles.some((profile) => profile.name === "claude-smart" && profile.harness === "claude"),
     "list-model-profiles lacks the seeded claude-smart profile",
   );
   expect(
-    /^\d+ model profile\(s\)\.$/.test(outcome.message),
-    `Unexpected message ${outcome.message}`,
+    full.message === `${profiles.length} model profile(s).`,
+    `Unexpected full message ${full.message} for ${profiles.length} profile(s)`,
   );
   outcome = await expectToolOk(conn, "list-model-profiles", { harness: "codex" });
-  profiles = asRecords(outcome.data, "profiles");
+  const codex = await fullModelProfiles(conn, outcome);
+  profiles = codex.profiles;
   expect(
     profiles.length > 0 && profiles.every((profile) => profile.harness === "codex"),
     "The codex filter returned another harness",
   );
-  expect(outcome.message.endsWith("for codex."), `Filtered message ${outcome.message}`);
+  expect(codex.message.endsWith("for codex."), `Filtered message ${codex.message}`);
 
   // get-metrics mirrors GET /api/metrics.
   outcome = await expectToolOk(conn, "get-metrics");

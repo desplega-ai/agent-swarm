@@ -329,8 +329,9 @@ const listTasks = route({
     requestedByUserId: z.string().min(1).optional(),
     /** `createdAt` enables stable time-axis paging; default preserves table freshness ordering. */
     orderBy: z.enum(["lastUpdatedAt", "createdAt"]).optional(),
-    limit: z.coerce.number().int().optional(),
-    offset: z.coerce.number().int().optional(),
+    // The dashboard activity timeline reads the newest 1200 tasks in one page.
+    limit: z.coerce.number().int().min(0).max(1200).optional(),
+    offset: z.coerce.number().int().min(0).optional(),
     /**
      * `full` restores the legacy shape (full `task` text + all fields);
      * `timeline` is the dashboard timeline's narrow shape; default is slim.

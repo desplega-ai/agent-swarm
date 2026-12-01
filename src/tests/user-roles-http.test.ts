@@ -183,7 +183,9 @@ describe("PUT /api/users/{id}/roles", () => {
     expect(JSON.stringify(change)).toContain("admin");
 
     const catalog = await request("/api/rbac/roles", key);
-    const primary = catalog.body.roles.filter((r: { primary: boolean }) => r.primary);
+    const primary = catalog.body.roles.filter(
+      (r: { isBuiltin: boolean; primary: boolean }) => r.isBuiltin && r.primary,
+    );
     expect(primary.map((r: { name: string }) => r.name).sort()).toEqual([
       "admin",
       "requester",

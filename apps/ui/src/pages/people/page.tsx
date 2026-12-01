@@ -21,6 +21,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useIsMobile } from "@/hooks/use-mobile";
+import { useRolesGate } from "@/hooks/use-roles-gate";
 import { readStringParam, useUrlSearchState } from "@/hooks/use-url-search-state";
 import { formatRelative } from "@/lib/relative-time";
 import { useIsAdmin } from "@/lib/use-can";
@@ -47,19 +48,47 @@ function buildHaystack(u: User): string {
     u.name,
     u.email ?? "",
     u.role ?? "",
+    ...(u.roles ?? []),
     ...(u.emailAliases ?? []),
     ...(u.identities ?? []).flatMap((i) => [i.kind, i.externalId]),
   ].join(" ");
 }
 
+function RoleChips({ roles }: { roles: string[] }) {
+  return (
+    <span className="inline-flex max-w-full min-w-0 items-center gap-1 align-middle">
+      {roles.map((role) => (
+        <Badge key={role} variant="outline" size="tag" className="min-w-0 shrink" title={role}>
+          <span className="truncate">{role}</span>
+        </Badge>
+      ))}
+    </span>
+  );
+}
+
+const ACCESS_COLUMN: ColDef<User> = {
+  colId: "roles",
+  headerName: "Access",
+  flex: 1,
+  minWidth: 180,
+  // A string value: a poll that changes nothing does not repaint the cell.
+  valueGetter: (params) => params.data?.roles?.join(", "),
+  cellRenderer: (params: { data: User | undefined }) => (
+    <RoleChips roles={params.data?.roles ?? []} />
+  ),
+};
+
 function PeopleTable({
   users,
   isLoading,
+  showRoles,
   onRowClick,
   columns,
 }: {
   users: User[] | undefined;
   isLoading: boolean;
+  /** The API sends each person's RBAC role names. */
+  showRoles: boolean;
   onRowClick: (id: string) => void;
   columns: DataGridColumnsState;
 }) {
@@ -116,6 +145,7 @@ function PeopleTable({
           return <span className="text-sm capitalize">{role}</span>;
         },
       },
+      ...(showRoles ? [ACCESS_COLUMN] : []),
       {
         field: "identities",
         headerName: "Identities",
@@ -170,7 +200,7 @@ function PeopleTable({
         ),
       },
     ],
-    [],
+    [showRoles],
   );
 
   // The grid clips every column but the first two at phone width; rows keep
@@ -198,6 +228,7 @@ function PeopleTable({
                   {user.role}
                 </span>
               ) : null,
+              showRoles && user.roles?.length ? <RoleChips key="roles" roles={user.roles} /> : null,
               user.identities?.length
                 ? `${user.identities.length} identit${user.identities.length === 1 ? "y" : "ies"}`
                 : null,
@@ -237,6 +268,7 @@ export default function PeoplePage() {
 
   const isMobile = useIsMobile();
   const { data: users, isLoading } = useUsers();
+  const showRoles = useRolesGate().supported;
   const { data: unmapped } = useUnmapped();
   const unmappedCount = unmapped?.length ?? 0;
 
@@ -369,6 +401,7 @@ export default function PeoplePage() {
           <PeopleTable
             users={filteredUsers}
             isLoading={isLoading}
+            showRoles={showRoles}
             columns={gridColumns}
             onRowClick={(id) => navigate(`/people/${id}`)}
           />

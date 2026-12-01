@@ -30,6 +30,7 @@ import {
   Palette,
   PiggyBank,
   Plus,
+  ShieldCheck,
   SlidersHorizontal,
   Store,
   UserSearch,
@@ -50,6 +51,7 @@ import { UsageLayout } from "@/pages/usage/usage-layout";
 import { nav, unlisted } from "../lib/command-palette/route-meta";
 import { connectPagePath, type IntegrationCategory } from "../lib/integrations-catalog";
 import { loadModelsSnapshot } from "../lib/models-snapshot";
+import { RBAC_ROLES_MIN_VERSION } from "../lib/rbac-roles";
 import { RouteRedirect } from "./route-redirect";
 import { SessionsRoute as SessionsPage } from "./sessions-route";
 
@@ -88,6 +90,8 @@ const ModelsSettingsPage = lazyRoute(
 );
 const ExtensionsPage = lazyRoute(() => import("@/pages/settings/extensions-page"));
 const ExtensionCatalogPage = lazyRoute(() => import("@/pages/settings/extension-catalog-page"));
+const RolesPage = lazyRoute(() => import("@/pages/settings/roles-page"));
+const RoleDetailPage = lazyRoute(() => import("@/pages/settings/role-detail-page"));
 const RuntimePoolsPage = lazyRoute(() => import("@/pages/settings/runtime-pools-page"));
 const RuntimePoolDetailPage = lazyRoute(() => import("@/pages/settings/runtime-pool-detail-page"));
 const RuntimeControllersPage = lazyRoute(() => import("@/pages/settings/runtime-controllers-page"));
@@ -618,6 +622,33 @@ export const appRoutes: RouteObject[] = [
             }),
           },
           { path: "runtime-pools/:id", element: admin(<RuntimePoolDetailPage />) },
+          {
+            path: "roles",
+            element: admin(<RolesPage />),
+            handle: nav(
+              {
+                title: "Roles",
+                icon: ShieldCheck,
+                parent: "Settings",
+                keywords: ["rbac", "permissions", "access"],
+                minVersion: RBAC_ROLES_MIN_VERSION,
+                adminOnly: true,
+              },
+              { searchOptOut: "roles are few and listed on the page" },
+            ),
+          },
+          {
+            path: "roles/new",
+            element: admin(<RoleDetailPage />),
+            handle: nav({
+              title: "New role",
+              icon: Plus,
+              parent: "Settings",
+              minVersion: RBAC_ROLES_MIN_VERSION,
+              adminOnly: true,
+            }),
+          },
+          { path: "roles/:id", element: admin(<RoleDetailPage />) },
           {
             path: "repos",
             element: admin(<ReposPage />),

@@ -56,6 +56,7 @@ import { formatCost } from "@/lib/cost-format";
 import { isDemoMode } from "@/lib/deployment-config";
 import { navActivePath } from "@/lib/integrations-catalog";
 import { needsYouBadgePoll } from "@/lib/needs-you";
+import { RBAC_ROLES_MIN_VERSION, ROLES_PATH } from "@/lib/rbac-roles";
 import { useRuntimePoolsGate } from "@/lib/runtime-pools";
 import { SESSIONS_V2_MIN_VERSION } from "@/lib/sessions-v2";
 import { useIsAdmin } from "@/lib/use-can";
@@ -123,6 +124,8 @@ interface FlyoutEntry {
   adminOnly?: boolean;
   /** Listed under the flyout's "Advanced" label, after the other entries. */
   advanced?: boolean;
+  /** Hidden on an older API; see `NavItem.gate`. */
+  gate?: NavItem["gate"];
   /** Shown only while `useRuntimePoolsGate()` is open. */
   requires?: "runtime-pools";
 }
@@ -221,6 +224,12 @@ const footerNav: FooterItem[] = [
     flyout: [
       { title: "Servers", path: "/settings/connections" },
       { title: "People", path: "/people", adminOnly: true },
+      {
+        title: "Roles",
+        path: ROLES_PATH,
+        adminOnly: true,
+        gate: { minVersion: RBAC_ROLES_MIN_VERSION },
+      },
       { title: "Appearance", path: "/settings/appearance" },
       { title: "Configuration", path: "/settings/configuration", adminOnly: true },
       { title: "Models", path: "/settings/models", adminOnly: true },
@@ -668,9 +677,10 @@ export function AppSidebar() {
     "1.80.0": useFeatureGate("1.80.0"), // People (users count)
     "1.82.0": useFeatureGate("1.82.0"), // Live nav-item counts
     [SESSIONS_V2_MIN_VERSION]: useFeatureGate(SESSIONS_V2_MIN_VERSION), // Sessions "NEW" tag
+    [RBAC_ROLES_MIN_VERSION]: useFeatureGate(RBAC_ROLES_MIN_VERSION), // Roles
   };
   const isAdmin = useIsAdmin();
-  const isGated = (item: NavItem) =>
+  const isGated = (item: Pick<NavItem, "gate" | "adminOnly">) =>
     (!!item.gate && gates[item.gate.minVersion]?.supported === false) ||
     (!!item.adminOnly && !isAdmin);
   const isHidden = (item: NavItem) =>
@@ -835,8 +845,7 @@ export function AppSidebar() {
             if (isGated(item)) return null;
             const flyout = item.flyout?.filter(
               (entry) =>
-                (isAdmin || !entry.adminOnly) &&
-                (entry.requires !== "runtime-pools" || runtimePools.open),
+                !isGated(entry) && (entry.requires !== "runtime-pools" || runtimePools.open),
             );
             return (
               <FooterNavItem

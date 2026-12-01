@@ -17,10 +17,12 @@ import {
   PanelLeftOpen,
   Server,
   Settings as SettingsIcon,
+  ShieldCheck,
   SlidersHorizontal,
 } from "lucide-react";
 import { Fragment, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { Navigate, NavLink, Outlet, useLocation } from "react-router-dom";
+import { useFeatureGate } from "@/api/hooks/use-feature-gate";
 import { useOnboarding } from "@/api/hooks/use-onboarding";
 import { AnimatedReveal } from "@/components/shared/animated-reveal";
 import { BetaTag } from "@/components/shared/beta-tag";
@@ -31,6 +33,7 @@ import { readStringParam, useUrlSearchState } from "@/hooks/use-url-search-state
 import { useRuntimePoolsGate } from "@/lib/runtime-pools";
 import { useIsAdmin } from "@/lib/use-can";
 import { cn } from "@/lib/utils";
+import { RBAC_ROLES_MIN_VERSION, ROLES_PATH } from "../../lib/rbac-roles";
 import { scrollBehavior } from "../../lib/scroll-behavior";
 
 interface SettingsNavItem {
@@ -60,6 +63,7 @@ const SETTINGS_NAV: SettingsNavItem[] = [
   { title: "Servers", path: "/settings/connections", icon: Server, everyone: true },
   { title: "Setup", path: SETUP_PATH, icon: ListChecks },
   { title: "People", path: "/people", icon: Contact },
+  { title: "Roles", path: ROLES_PATH, icon: ShieldCheck },
   { title: "Appearance", path: "/settings/appearance", icon: Palette, everyone: true },
   { title: "Configuration", path: "/settings/configuration", icon: SlidersHorizontal },
   { title: "Models", path: "/settings/models", icon: Layers },
@@ -134,6 +138,7 @@ export function SettingsLayout() {
 
   const onboarding = useOnboarding();
   const runtimePools = useRuntimePoolsGate();
+  const roles = useFeatureGate(RBAC_ROLES_MIN_VERSION);
   // A Requester or Viewer keeps only the browser-local pages; `AdminRoute`
   // sends a deep link to the rest back to Appearance.
   const isAdmin = useIsAdmin();
@@ -141,7 +146,8 @@ export function SettingsLayout() {
     (item) =>
       (isAdmin || item.everyone) &&
       (item.path !== SETUP_PATH || onboarding.data) &&
-      (item.path !== RUNTIME_POOLS_NAV_PATH || runtimePools.open),
+      (item.path !== RUNTIME_POOLS_NAV_PATH || runtimePools.open) &&
+      (item.path !== ROLES_PATH || roles.supported),
   );
 
   // Match the active rail item by path prefix so deep links (e.g.
