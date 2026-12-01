@@ -1,19 +1,11 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { deliverySchedule, RunnerPushDelivery } from "../commands/push-delivery";
+import { deliverySchedule } from "../commands/push-delivery";
 import { heldTaskCount, type RunnerState, type RunningTask } from "../commands/runner";
-import {
-  createKeyedQueue,
-  dispatchPrep,
-  resolvePrepConcurrency,
-  type SerializeStart,
-} from "../commands/runner-prep";
-import { ensureFxSettings } from "../providers/fx-adapter";
-import type { WorkerRealtimeClient } from "../realtime/worker-client";
-import type { WorkerNudge } from "../types";
-import type { ResolvedFxRoute } from "../utils/fx-models";
+import { createKeyedQueue, dispatchPrep, resolvePrepConcurrency } from "../commands/runner-prep";
+import { CHILD_PROCESS_TEST_BUDGET_MS, expectChildOk, runChild } from "./test-proc";
 
 test("prep concurrency defaults to sequential and accepts integers above 1", () => {
   for (const value of [undefined, "", "0", "1", "-3", "2.5", "many"])
@@ -82,127 +74,6 @@ test("tasks in prep count toward the cap, and full prep slots stop claims", () =
   expect(schedule(5, true)).toBe(false);
 });
 
-/** A runner's dispatch state at RUNNER_PREP_CONCURRENCY=2, with a gate per task. */
-function backgroundPrep() {
-  const state = { prepConcurrency: 2, preparingTasks: new Map<string, Promise<void>>() };
-  const locks = createKeyedQueue();
-  const gates = new Map<string, PromiseWithResolvers<void>>();
-  const gate = (id: string) => {
-    if (!gates.has(id)) gates.set(id, Promise.withResolvers<void>());
-    return gates.get(id)!;
-  };
-  const settled: string[] = [];
-  const dispatch = <C>(
-    taskId: string,
-    parentTaskId: string | undefined,
-    claim: () => Promise<C>,
-    run: (claimed: C, start: SerializeStart) => Promise<void>,
-  ) =>
-    dispatchPrep({
-      state,
-      locks,
-      taskId,
-      parentTaskId,
-      claim,
-      run,
-      fail: async () => {},
-      settled: (key) => settled.push(key),
-    });
-  return { state, gate, settled, dispatch, all: () => Promise.all(state.preparingTasks.values()) };
-}
-
-test("a sibling queued behind its parent's earlier follow-up holds its session row from the claim", async () => {
-  const prep = backgroundPrep();
-  // The API's orphan sweep resets an in_progress task that has no session row.
-  const sessions = new Set<string>();
-  const orphans = (claimed: string[]) => claimed.filter((id) => !sessions.has(id));
-  const run = (id: string) => async () => {
-    await prep.gate(id).promise;
-  };
-  const claim = (id: string) => async () => {
-    sessions.add(id);
-  };
-  await prep.dispatch("A", "parent", claim("A"), run("A"));
-  await prep.dispatch("B", "parent", claim("B"), run("B"));
-  // A holds the parent lock, so B waits in the queue: another runtime's sweep must skip it.
-  expect(orphans(["A", "B"])).toEqual([]);
-  prep.gate("A").resolve();
-  prep.gate("B").resolve();
-  await prep.all();
-  expect(prep.settled).toEqual(["A", "B"]);
-  expect(prep.state.preparingTasks.size).toBe(0);
-});
-
-test("a task starts with the harness and iteration it was claimed with", async () => {
-  const prep = backgroundPrep();
-  let harness = "codex";
-  let iteration = 0;
-  const started: Array<[string, string, number]> = [];
-  const dispatch = (id: string) =>
-    prep.dispatch(
-      id,
-      undefined,
-      async () => ({ harness, iteration: ++iteration }),
-      async (claimed) => {
-        await prep.gate(id).promise;
-        started.push([id, claimed.harness, claimed.iteration]);
-      },
-    );
-  await dispatch("A");
-  await dispatch("B");
-  harness = "claude"; // a live harness swap while A and B prepare
-  await dispatch("C");
-  prep.gate("C").resolve();
-  prep.gate("B").resolve();
-  prep.gate("A").resolve();
-  await prep.all();
-  expect(started).toEqual([
-    ["C", "claude", 3],
-    ["B", "codex", 2],
-    ["A", "codex", 1],
-  ]);
-});
-
-test("overlapping provider startups keep every fx model entry", async () => {
-  const home = await mkdtemp(join(tmpdir(), "runner-prep-fx-"));
-  try {
-    const prep = backgroundPrep();
-    const models = ["openai/gpt-5-mini", "deepseek/deepseek-v4.1-flash"];
-    const route = (fxModel: string): ResolvedFxRoute => ({
-      fxProvider: "openrouter",
-      fxModel,
-      keyVar: "OPENROUTER_API_KEY",
-      model: `openrouter/${fxModel}`,
-    });
-    let running = 0;
-    let peak = 0;
-    for (const model of models) {
-      await prep.dispatch(
-        model,
-        undefined,
-        async () => model,
-        (claimed, start) =>
-          start(async () => {
-            peak = Math.max(peak, ++running);
-            await ensureFxSettings({
-              home,
-              route: route(claimed),
-              contextWindow: 128_000,
-              openRouterBaseUrl: "https://openrouter.ai/api/v1",
-            });
-            running--;
-          }),
-      );
-    }
-    await prep.all();
-    expect(peak).toBe(1);
-    const settings = await Bun.file(join(home, ".fx", "settings.json")).json();
-    expect(Object.keys(settings.providers.openrouter.model_metadata).sort()).toEqual(models.sort());
-  } finally {
-    await rm(home, { recursive: true, force: true });
-  }
-});
-
 test("a throw in background prep fails only its own task and frees the slot", async () => {
   const state = { prepConcurrency: 2, preparingTasks: new Map<string, Promise<void>>() };
   const failed: Array<[string, string]> = [];
@@ -241,31 +112,152 @@ test("at concurrency 1 prep runs inline and a throw reaches the caller", async (
   expect(state.preparingTasks.size).toBe(0);
 });
 
-test("a cancel or steer for a task in prep reaches the checks after its session starts", () => {
-  let send: (nudge: WorkerNudge) => void = () => {};
-  const client = {
-    onNudge: (handler: (nudge: WorkerNudge) => void) => {
-      send = handler;
+test("an unconfirmed claim prepares and starts nothing", async () => {
+  const state = { prepConcurrency: 2, preparingTasks: new Map<string, Promise<void>>() };
+  let ran = false;
+  await dispatchPrep({
+    state,
+    locks: createKeyedQueue(),
+    taskId: "A",
+    claim: async () => null,
+    run: async () => {
+      ran = true;
     },
-    isConnected: () => true,
-  } as unknown as WorkerRealtimeClient;
-  const delivery = new RunnerPushDelivery(client);
-  const preparing = new Map([["B", Promise.resolve()]]);
-  send({ kind: "cancel", taskId: "B" } as WorkerNudge);
-  send({ kind: "steer", taskId: "B" } as WorkerNudge);
-  // The loop keeps delivering while B prepares; each pass reads and clears the nudges.
-  for (let pass = 0; pass < 2; pass++) {
-    const checks = delivery.checks("push", pass, Number.POSITIVE_INFINITY);
-    expect(checks.cancelTaskIds.has("B")).toBe(pass === 0);
-    expect(checks.steerTaskIds.has("B")).toBe(pass === 0);
-    delivery.holdPrepNudges(checks, preparing);
-  }
-  delivery.releasePrepNudges("B");
-  const started = delivery.checks("push", 2, Number.POSITIVE_INFINITY);
-  expect([...started.cancelTaskIds]).toEqual(["B"]);
-  expect([...started.steerTaskIds]).toEqual(["B"]);
-  // Delivered once.
-  delivery.releasePrepNudges("B");
-  const later = delivery.checks("push", 3, Number.POSITIVE_INFINITY);
-  expect(later.cancelTaskIds.size + later.steerTaskIds.size).toBe(0);
+    fail: async () => {},
+    settled: () => {},
+  });
+  expect(ran).toBe(false);
+  expect(state.preparingTasks.size).toBe(0);
 });
+
+// The tests below run the real runner loop (src/tests/fixtures/runner-parallel-prep.ts)
+// against a scripted API and record what the provider adapter received.
+const A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+
+type RunnerResult = {
+  end: string;
+  started: string[];
+  spawns: Array<{ taskId: string; adapter: string; iteration: number; model: string }>;
+  finished: string[];
+  sessions: Record<string, string>;
+  swapped?: boolean;
+  smolModels: { pi: string; claude: string };
+  fxModels?: string[];
+  aborted?: string[];
+  steered?: string[];
+};
+
+async function runRunner(
+  scenario: string,
+  env: { prep: number; registration?: string; push?: boolean },
+): Promise<RunnerResult> {
+  const directory = mkdtempSync(join(tmpdir(), `runner-parallel-prep-${scenario}-`));
+  try {
+    expectChildOk(
+      await runChild(
+        [
+          process.execPath,
+          join(import.meta.dir, "fixtures/runner-parallel-prep.ts"),
+          directory,
+          scenario,
+        ],
+        {
+          cwd: directory,
+          env: {
+            PATH: process.env.PATH,
+            HOME: directory,
+            SWARM_WORKSPACE_DIR: directory,
+            AGENT_ID: "11111111-1111-4111-8111-111111111111",
+            API_KEY: "example-fixture-key",
+            MCP_BASE_URL: "http://runner.invalid",
+            HARNESS_PROVIDER: "pi",
+            CRED_CHECK_DISABLE: "1",
+            DATABASE_PATH: ":memory:",
+            ANONYMIZED_TELEMETRY: "false",
+            RUNNER_PREP_CONCURRENCY: String(env.prep),
+            FIXTURE_REGISTRATION: env.registration ?? "ok",
+            SWARM_DELIVERY_MODE: env.push ? "push" : "poll",
+            RUNNER_PUSH_SAFETY_POLL_MS: "600000",
+          },
+        },
+      ),
+      `runner ${scenario} fixture`,
+    );
+    return JSON.parse(readFileSync(join(directory, "result.json"), "utf8")) as RunnerResult;
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+for (const prep of [2, 1]) {
+  test(
+    `prep ${prep}: a claim whose session registration is refused or owned by another poll never starts`,
+    async () => {
+      for (const registration of ["refused", "taken"]) {
+        const result = await runRunner("registration", { prep, registration });
+        expect(result.end).toBe("done");
+        expect(result.started).toEqual([A]);
+        // B is left in_progress with no row of ours: orphan recovery requeues it, not a failure.
+        expect(result.finished).toEqual([]);
+        if (registration === "taken") expect(result.sessions[B]).toBe("second-poll-runner-session");
+        else expect(result.sessions[B]).toBeUndefined();
+      }
+    },
+    2 * CHILD_PROCESS_TEST_BUDGET_MS,
+  );
+
+  test(
+    `prep ${prep}: a confirmed or read-back registration starts the task once, under its own session row`,
+    async () => {
+      for (const registration of ["ok", "lost-ack"]) {
+        const result = await runRunner("registration", { prep, registration });
+        expect(result.end).toBe("done");
+        // Background prep starts B while A still prepares; sequential prep keeps claim order.
+        expect(result.started).toEqual(prep > 1 ? [B, A] : [A, B]);
+        const iterationOf = (id: string) => result.spawns.find((s) => s.taskId === id)?.iteration;
+        expect([iterationOf(A), iterationOf(B)]).toEqual([1, 2]);
+        expect(Object.keys(result.sessions).sort()).toEqual([A, B]);
+        expect(result.sessions[B]).not.toBe("second-poll-runner-session");
+      }
+    },
+    2 * CHILD_PROCESS_TEST_BUDGET_MS,
+  );
+}
+
+test(
+  "a harness swap during prep leaves each task on the adapter, harness and iteration it was claimed with",
+  async () => {
+    const result = await runRunner("pinned", { prep: 2, push: true });
+    expect(result.end).toBe("done");
+    expect(result.swapped).toBe(true);
+    const pi = result.smolModels.pi;
+    expect(pi).not.toBe(result.smolModels.claude);
+    expect(result.spawns).toEqual([
+      { taskId: A, adapter: "pi", iteration: 1, model: pi },
+      { taskId: B, adapter: "pi", iteration: 2, model: pi },
+    ]);
+  },
+  CHILD_PROCESS_TEST_BUDGET_MS,
+);
+
+test(
+  "two provider startups that reach the spawn together keep both fx model entries",
+  async () => {
+    const result = await runRunner("fx", { prep: 2 });
+    expect(result.end).toBe("done");
+    expect(result.fxModels).toEqual(["deepseek/deepseek-v4.1-flash", "openai/gpt-5-mini"]);
+  },
+  CHILD_PROCESS_TEST_BUDGET_MS,
+);
+
+test(
+  "a cancel and a steer pushed while the task prepares reach its live session",
+  async () => {
+    const result = await runRunner("nudges", { prep: 2, push: true });
+    expect(result.end).toBe("done");
+    expect(result.aborted).toEqual([B]);
+    expect(result.steered).toEqual([B]);
+  },
+  CHILD_PROCESS_TEST_BUDGET_MS,
+);

@@ -42,7 +42,9 @@ export type SerializeStart = <T>(fn: () => Promise<T>) => Promise<T>;
 /**
  * Takes one claimed task from claim to spawn. `claim` runs before any wait, so
  * the claim-time values it returns (adapter, provider, iteration) and the
- * session row orphan recovery reads exist from the claim on. At concurrency 1
+ * session row orphan recovery reads exist from the claim on. `claim` returns
+ * null when the runner could not confirm it owns the task: nothing prepares or
+ * starts it, at any concurrency. At concurrency 1
  * `run` finishes inline; above 1 it runs in the background, after the earlier
  * follow-ups of the same parent. `run` gets `start`, which lets one provider
  * startup run at a time: harnesses write shared files when a session starts
@@ -53,7 +55,7 @@ export async function dispatchPrep<C>(opts: {
   locks: KeyedQueue;
   taskId?: string;
   parentTaskId?: string;
-  claim: () => Promise<C>;
+  claim: () => Promise<C | null>;
   run: (claimed: C, start: SerializeStart) => Promise<void>;
   /** A throw from `run` in background prep. Inline, the throw propagates. */
   fail: (claimed: C, err: unknown) => Promise<void>;
@@ -62,6 +64,7 @@ export async function dispatchPrep<C>(opts: {
 }): Promise<void> {
   const { state, locks } = opts;
   const claimed = await opts.claim();
+  if (claimed === null) return;
   const start: SerializeStart = (fn) => locks("provider-start", fn);
   if ((state.prepConcurrency ?? 1) <= 1) return opts.run(claimed, start);
   const key = opts.taskId ?? `${UNTRACKED_PREP_KEY}${crypto.randomUUID()}`;

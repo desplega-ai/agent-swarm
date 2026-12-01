@@ -3405,6 +3405,74 @@ async function registerActiveSession(
   }
 }
 
+/**
+ * Registers a claimed task's active session and resolves true only once the API
+ * confirms the row is this runner's. Orphan recovery requeues an in_progress task
+ * with no row and another poll can then claim it, so a runner that cannot confirm
+ * its row must not start the task. A 2xx confirms. A failed or lost
+ * acknowledgement reads the row back: ours (the write landed) confirms, another
+ * runner's refuses, none retries. `active_sessions.taskId` is unique, so a retry
+ * never adds a second row. Unconfirmed after `attempts`: false, and the task
+ * waits for orphan recovery.
+ */
+export async function claimActiveSession(
+  config: ApiConfig,
+  session: {
+    taskId: string;
+    triggerType: string;
+    taskDescription?: string;
+    runnerSessionId: string;
+  },
+  { attempts = 3, retryDelayMs = 250 }: { attempts?: number; retryDelayMs?: number } = {},
+): Promise<boolean> {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    "X-Agent-ID": config.agentId,
+  };
+  if (config.apiKey) headers.Authorization = `Bearer ${config.apiKey}`;
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    let status: number | undefined;
+    try {
+      const response = await fetch(`${config.apiUrl}/api/active-sessions`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          agentId: config.agentId,
+          taskId: session.taskId,
+          triggerType: session.triggerType,
+          taskDescription: session.taskDescription,
+          runnerSessionId: session.runnerSessionId,
+          runtimeInstanceId: config.runtimeInstanceId,
+        }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (response.ok) return true;
+      status = response.status;
+    } catch {
+      // No acknowledgement: the row may or may not exist. Read it back.
+    }
+    try {
+      const response = await fetch(
+        `${config.apiUrl}/api/active-sessions?agentId=${encodeURIComponent(config.agentId)}`,
+        { headers, signal: AbortSignal.timeout(10_000) },
+      );
+      if (response.ok) {
+        const { sessions } = (await response.json()) as {
+          sessions?: Array<{ taskId?: string | null; runnerSessionId?: string | null }>;
+        };
+        const row = sessions?.find((s) => s.taskId === session.taskId);
+        if (row) return row.runnerSessionId === session.runnerSessionId;
+      }
+    } catch {
+      // Unknown owner: retry the registration.
+    }
+    // 4xx other than timeout/throttle is a refusal (the task is no longer ours).
+    if (status && status >= 400 && status < 500 && status !== 408 && status !== 429) return false;
+    if (attempt < attempts) await Bun.sleep(retryDelayMs * attempt);
+  }
+  return false;
+}
+
 /** Remove an active session by taskId with a bounded retry. */
 async function removeActiveSession(config: ApiConfig, taskId: string): Promise<void> {
   const headers: Record<string, string> = { "X-Agent-ID": config.agentId };
@@ -8530,13 +8598,21 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
             // provider session id is filled in on `session_init`
             // (saveProviderSessionId). Pool triggers with no task id get their
             // synthetic session after the spawn.
-            if (trigger.taskId) {
-              await registerActiveSession(apiConfig, {
+            if (
+              trigger.taskId &&
+              !(await claimActiveSession(apiConfig, {
                 taskId: trigger.taskId,
                 triggerType: trigger.type,
                 taskDescription: taskDesc,
                 runnerSessionId: claimed.taskRunnerSessionId,
-              });
+              }))
+            ) {
+              // Without a confirmed row, orphan recovery can requeue the task
+              // for another poll: starting it here could run it twice.
+              console.warn(
+                `[${role}] Not starting task ${trigger.taskId.slice(0, 8)}: its active session was not confirmed; orphan recovery requeues it`,
+              );
+              return null;
             }
             return claimed;
           },
@@ -8547,7 +8623,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
             pushDelivery.wakeWork();
           },
         });
-        if (prepConcurrency > 1) {
+        if (prepConcurrency > 1 && (!trigger.taskId || state.preparingTasks?.has(trigger.taskId))) {
           console.log(
             `[${role}] Preparing task ${(trigger.taskId ?? "untracked").slice(0, 8)} in background (${state.preparingTasks?.size}/${prepConcurrency} prep slots)`,
           );
