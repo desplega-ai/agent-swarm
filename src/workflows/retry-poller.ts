@@ -258,8 +258,7 @@ export function startRetryPoller(registry: ExecutorRegistry, intervalMs = 5000):
                 continue;
               }
 
-              const port = result.nextPort || "default";
-              const successors = getSuccessors(workflow.definition, step.nodeId, port);
+              const successors = getSuccessors(workflow.definition, step.nodeId, result.nextPort);
               if (successors.length > 0) {
                 await walkGraph(
                   workflow.definition,

@@ -47,7 +47,9 @@ function mayAnswer(
   const listed = users.some((entry) => userMatches(viewer.user, entry));
   if (roles.length === 0) return listed;
   if (approvers.policy === "all" && users.length > 0) return listed && viewerCanRespond !== false;
-  return viewerCanRespond ?? (listed || (!!viewer.user.role && roles.includes(viewer.user.role)));
+  // Without `viewerCanRespond` (an API before 2.16.5) only a listed user
+  // answers inline. A role match is the full page's call.
+  return viewerCanRespond ?? listed;
 }
 
 /** The responder id the server records for this viewer. */

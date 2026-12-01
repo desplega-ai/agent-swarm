@@ -14,6 +14,26 @@ const POLL_TIMEOUT = 15_000;
 const PERSON = "Roles person";
 
 const mainRole = (page: Page) => page.getByRole("combobox", { name: "Main role" });
+const titleField = (page: Page) => page.getByRole("textbox", { name: "Title", exact: true });
+
+/** Clicks Save on the profile card and returns the PATCH body once the API accepted it. */
+async function saveProfile(page: Page, userId: string): Promise<unknown> {
+  const saved = page.waitForResponse(
+    (response) =>
+      response.url().endsWith(`/api/users/${userId}`) && response.request().method() === "PATCH",
+  );
+  await page.getByRole("button", { name: "Save changes" }).click();
+  const response = await saved;
+  expect(response.ok()).toBe(true);
+  return response.request().postDataJSON();
+}
+
+async function storedTitle(api: { get: <T>(path: string) => Promise<T> }, userId: string) {
+  const { user } = await api.get<{ user: { title?: string; role?: string } }>(
+    `/api/users/${userId}`,
+  );
+  return { title: user.title, role: user.role };
+}
 const extraRole = (page: Page, name: string) => page.getByRole("switch", { name, exact: true });
 
 test.describe("people roles @local", () => {
@@ -229,9 +249,55 @@ test.describe("people roles @local", () => {
     expect(roles.map((role) => role.name)).toEqual(["viewer"]);
   });
 
+  test("edits and clears the Title, which the API returns as title and role", async ({
+    page,
+    api,
+  }) => {
+    // An API from 2.16.5 takes `title`.
+    await page.route("**/health", (route) =>
+      route.fulfill({ json: { status: "ok", version: "2.16.5" } }),
+    );
+    const other = await api.post<{ user: UserSummary }>("/api/users", {
+      name: "Title search other",
+      email: `e2e-title-other-${Date.now()}@example.com`,
+    });
+    const title = `Head of support ${Date.now()}`;
+    await page.goto(`/people/${person.id}`);
+    await expect(titleField(page)).toHaveValue("");
+    await expect(
+      page.getByText("Shown to agents in task prompts. It grants nothing."),
+    ).toBeVisible();
+    await titleField(page).fill(title);
+    expect(await saveProfile(page, person.id)).toEqual({ title });
+    expect(await storedTitle(api, person.id)).toEqual({ title, role: title });
+
+    await page.goto("/people");
+    const otherRow = page.getByRole("row").filter({ hasText: other.user.name });
+    await expect(otherRow).toBeVisible();
+    await page.getByPlaceholder("Search people").fill(title);
+    await expect(otherRow).toHaveCount(0);
+    const row = page.getByRole("row").filter({ hasText: PERSON });
+    await expect(row.getByText(title, { exact: true })).toBeVisible();
+
+    await page.goto(`/people/${person.id}`);
+    await expect(titleField(page)).toHaveValue(title);
+    await titleField(page).fill("");
+    expect(await saveProfile(page, person.id)).toEqual({ title: "" });
+    expect(await storedTitle(api, person.id)).toEqual({ title: "", role: "" });
+
+    // The API keeps a Title of only spaces. Clearing it is an edit.
+    await api.patch(`/api/users/${person.id}`, { title: "   " });
+    await page.reload();
+    await expect(titleField(page)).toHaveValue("   ");
+    await titleField(page).fill("");
+    expect(await saveProfile(page, person.id)).toEqual({ title: "" });
+    expect(await storedTitle(api, person.id)).toEqual({ title: "", role: "" });
+  });
+
   test("an older API keeps the person page, the list and the invite dialog as they were", async ({
     page,
     api,
+    swarm,
   }) => {
     // The suite's API runs in dev mode, which bypasses the version gate.
     await page.route("**/api/stats", async (route) => {
@@ -250,13 +316,44 @@ test.describe("people roles @local", () => {
       });
     });
     await api.put(`/api/users/${person.id}/roles`, { roles: [ROLE] });
+    // An API before 2.16.5 sends the Title only as `role`.
+    const patched = await page.request.patch(`${swarm.apiUrl}/api/users/${person.id}`, {
+      headers: { Authorization: `Bearer ${swarm.apiKey}` },
+      data: { title: "Support" },
+    });
+    expect(patched.ok()).toBe(true);
+    await page.route(
+      (url) => url.pathname === `/api/users/${person.id}`,
+      async (route) => {
+        if (route.request().method() !== "GET") return route.fallback();
+        const response = await route.fetch();
+        const body = await response.json();
+        await route.fulfill({
+          response,
+          json: { ...body, user: { ...body.user, title: undefined } },
+        });
+      },
+    );
 
     await page.goto(`/people/${person.id}`);
     await expect(page.getByRole("heading", { name: "Profile" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Access" })).toHaveCount(0);
+    await expect(titleField(page)).toHaveValue("Support");
+    // That API can still match the Title against the roles that an approval lists.
+    await expect(page.getByText(/An API before 2\.16\.5 can also match it/)).toBeVisible();
+    // It also takes the Title only as `role`.
+    await titleField(page).fill("Support lead");
+    expect(await saveProfile(page, person.id)).toEqual({ role: "Support lead" });
+    await page.reload();
+    await expect(titleField(page)).toHaveValue("Support lead");
+    await titleField(page).fill("");
+    expect(await saveProfile(page, person.id)).toEqual({ role: "" });
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Profile" })).toBeVisible();
+    await expect(titleField(page)).toHaveValue("");
 
     await page.goto("/people");
-    await expect(page.getByRole("columnheader", { name: "Role", exact: true })).toBeVisible();
+    await expect(page.getByRole("columnheader", { name: "Title", exact: true })).toBeVisible();
     await expect(page.getByRole("columnheader", { name: "Access" })).toHaveCount(0);
     await page.getByRole("button", { name: "Invite", exact: true }).click();
     const dialog = page.getByRole("dialog");

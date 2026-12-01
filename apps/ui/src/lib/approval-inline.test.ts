@@ -67,8 +67,13 @@ describe("canAnswerInline", () => {
     const admins = request({ approvers: { roles: ["admin"], policy: "any" } });
     expect(canAnswerInline({ ...admins, viewerCanRespond: true }, user(), true, NOW)).toBe(true);
     expect(canAnswerInline({ ...admins, viewerCanRespond: false }, user(), true, NOW)).toBe(false);
-    expect(canAnswerInline(admins, user(), true, NOW)).toBe(true);
-    expect(canAnswerInline(admins, user({ role: "editor" }), true, NOW)).toBe(false);
+  });
+
+  test("without server eligibility, only a listed user answers inline: the Title decides nothing", () => {
+    const admins = request({ approvers: { roles: ["admin"], policy: "any" } });
+    expect(canAnswerInline(admins, user({ title: "admin", role: "admin" }), true, NOW)).toBe(false);
+    const listed = request({ approvers: { users: ["u-taras"], roles: ["admin"], policy: "any" } });
+    expect(canAnswerInline(listed, user({ role: "editor" }), true, NOW)).toBe(true);
   });
 
   test("the operator key never answers inline for listed approvers", () => {
