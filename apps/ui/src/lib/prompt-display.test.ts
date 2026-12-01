@@ -156,6 +156,17 @@ describe("parsePromptDisplay", () => {
     }
   });
 
+  test("a prompt holding every private-use char still parses", () => {
+    let pua = "";
+    for (let code = 0xe000; code <= 0xf8ff; code++) pua += String.fromCharCode(code);
+    const text = `\`\`\`\ncode\n\`\`\`\n\n${pua}`;
+    expect(parsePromptDisplay(text).ask).toBe(text);
+    // Every UTF-16 code unit: an unbounded mark scan never ends on this one.
+    let all = "";
+    for (let code = 0; code <= 0xffff; code++) all += String.fromCharCode(code);
+    expect(parsePromptDisplay(`${text}\n\n${all}`).ask).toContain("```\ncode\n```");
+  });
+
   test("an unclosed tag in a full prompt that ends in … stays text", () => {
     const text = "Add:\n<page_feedback>\nkeep this…";
     expect(parsePromptDisplay(text).ask).toBe(text);

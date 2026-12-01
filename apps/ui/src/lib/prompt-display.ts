@@ -126,7 +126,9 @@ function holdFences(text: string): { text: string; restore: (s: string) => strin
   // The slot mark is a private-use char the input never contains, so restore
   // reads only slots it wrote and literal user text comes back as written.
   let code = 0xe000;
-  while (text.includes(String.fromCharCode(code))) code++;
+  while (code <= 0xf8ff && text.includes(String.fromCharCode(code))) code++;
+  // Every private-use char is taken: parse without holding fences, never hang.
+  if (code > 0xf8ff) return { text, restore: (s) => s };
   const mark = String.fromCharCode(code);
   const slot = new RegExp(`${mark}(\\d+)${mark}`, "g");
   const fences: string[] = [];
