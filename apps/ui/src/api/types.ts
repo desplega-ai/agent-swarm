@@ -3236,7 +3236,10 @@ export interface McpOAuthMetadataResponse {
   tokenUrl?: string;
   revocationUrl?: string | null;
   registrationEndpoint?: string | null;
+  /** Requested when Connect names no scopes. */
   scopes?: string[];
+  /** Everything the resource and its authorization server advertise. */
+  availableScopes?: string[];
   dcrSupported?: boolean;
   bearerMethodsSupported?: string[] | null;
 }
