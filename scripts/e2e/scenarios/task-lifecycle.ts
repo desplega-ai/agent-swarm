@@ -123,6 +123,12 @@ export const taskLifecycle: Scenario = {
     expectStatus(response, [200], "filter tasks by an unused tag");
     expect(records(response.json, "tasks").length === 0, "An unused tag matched a task");
 
+    // Page bounds: SQLite reads a negative LIMIT as "no limit", so it must not reach the query.
+    expectStatus(await ctx.api("GET", "/api/tasks?limit=1200"), [200], "list at the page cap");
+    expectStatus(await ctx.api("GET", "/api/tasks?limit=-1"), [400], "negative limit");
+    expectStatus(await ctx.api("GET", "/api/tasks?limit=1201"), [400], "limit above the cap");
+    expectStatus(await ctx.api("GET", "/api/tasks?offset=-5"), [400], "negative offset");
+
     await cancelQuietly(ctx, String(alertTaskId));
 
     expectStatus(await ctx.api("GET", `/api/agents/${agentId}`), [200], "read agent");

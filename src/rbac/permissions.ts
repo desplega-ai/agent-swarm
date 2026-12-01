@@ -156,6 +156,10 @@ export const PERMISSIONS = {
       "Write or move a memory key under a lead-maintained /longterm root (company-story, entities, timeline).",
     namespace: "memory",
   },
+  "memory.index": {
+    description: "Index memory for oneself, or for any agent as lead, operator, or user.",
+    namespace: "memory",
+  },
   "memory.read.any": {
     description:
       "List every agent's memories, beyond the caller's own and swarm-scoped entries (lead, operator, or user).",
@@ -416,6 +420,11 @@ export const PERMISSIONS = {
     description: "Create, update, delete, or roll back apps, and inspect app version history.",
     namespace: "app",
   },
+  "app.read": {
+    description:
+      "View an app: definition, rows, queries and live updates. No writes, sync or actions.",
+    namespace: "app",
+  },
   "app.use": {
     description: "View an app and act through it: queries, rows, and actions.",
     namespace: "app",
@@ -444,6 +453,10 @@ export const PERMISSIONS = {
   "script.run.cancel": {
     description: "Cancel a durable script run (a user caller: only runs it launched).",
     namespace: "script",
+  },
+  "workflow.write.any": {
+    description: "Create, change, or delete workflow definitions.",
+    namespace: "workflow",
   },
   "workflow.trigger": {
     description: "Trigger a workflow run over HTTP.",
@@ -480,6 +493,10 @@ export const PERMISSIONS = {
   "schedule.target.update.any": {
     description:
       "Change what a schedule the caller did not create runs (its target, task template, workflow, script, script args or params).",
+    namespace: "schedule",
+  },
+  "schedule.write.any": {
+    description: "Create, change, or delete schedules.",
     namespace: "schedule",
   },
   "schedule.run.any": {

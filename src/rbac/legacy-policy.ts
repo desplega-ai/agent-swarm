@@ -298,6 +298,7 @@ export const LEGACY_POLICY = {
   "memory.learning.inject": leadOnly,
   "memory.edit.any": leadOrResourceOwner,
   "memory.write.consolidated": leadOnly,
+  "memory.index": humanOrLeadOrResourceOwner,
   "memory.read.any": leadOrOperatorOrUser,
   "memory.delete.any": memoryDelete,
   "memory.reembed": leadOrOperatorOrUser,
@@ -365,6 +366,7 @@ export const LEGACY_POLICY = {
   "objects.read": operatorOrUser,
   "objects.write": operatorOrUser,
   "app.manage": anyAuthenticated,
+  "app.read": anyAuthenticated,
   "app.use": anyAuthenticated,
   "script.global.write": leadOnly,
   "script.global.delete": leadOnly,
@@ -373,6 +375,7 @@ export const LEGACY_POLICY = {
   // These routes were open to every agent and the operator; user roles gate them at admission.
   "script.run.durable": anyAuthenticated,
   "script.run.cancel": anyAuthenticated,
+  "workflow.write.any": leadOrOperatorOrUser,
   "workflow.trigger": anyAuthenticated,
   "workflow.run.event": anyAuthenticated,
   "script.api.read.secrets": leadOnly,
@@ -383,6 +386,7 @@ export const LEGACY_POLICY = {
   "schedule.deferral.update.any": leadOrResourceOwner,
   // A schedule fires as its creator, so only the creator or a lead picks what it runs.
   "schedule.target.update.any": leadOrResourceOwner,
+  "schedule.write.any": leadOrOperatorOrUser,
   // A manual run fires as the creator too, so only the creator or a lead starts one.
   "schedule.run.any": leadOrResourceOwner,
   // Pool writes pick the image that receives a runtime token, so only humans

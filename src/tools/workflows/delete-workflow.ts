@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { deleteWorkflow } from "@/be/db";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
+import { denyUnless } from "@/tools/write-gate";
 
 export const registerDeleteWorkflowTool = (server: McpServer) => {
   createToolRegistrar(server)(
@@ -15,7 +16,13 @@ export const registerDeleteWorkflowTool = (server: McpServer) => {
       }),
       outputSchema: swarmToolOutputSchema(),
     },
-    async ({ id }) => {
+    async ({ id }, requestInfo) => {
+      const denied = await denyUnless(
+        requestInfo,
+        "workflow.write.any",
+        "Changing workflows requires a lead agent, operator, or user.",
+      );
+      if (denied) return denied;
       try {
         const deleted = await deleteWorkflow(id, "mcp");
         if (!deleted) {

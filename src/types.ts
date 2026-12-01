@@ -554,6 +554,25 @@ export const ModelProfileCredentialsSchema = z.record(
 );
 export type ModelProfileCredentials = z.infer<typeof ModelProfileCredentialsSchema>;
 
+/** The columns a `<harness>-<tier>` seed writes; a PATCH with them resets the profile. */
+export const ModelProfileSeedDefaultsSchema = z.object({
+  model: z.string(),
+  effort: z.null(),
+  allowCustomModel: z.boolean(),
+  description: z.string(),
+  fallbacks: z.array(z.string()),
+  credentials: z.null(),
+});
+export type ModelProfileSeedDefaults = z.infer<typeof ModelProfileSeedDefaultsSchema>;
+
+/**
+ * `default`: every column is the seed's. `refresh-pending`: only the model
+ * differs and it is one the tier once shipped, so the next boot moves it.
+ * `edited`: anything else; the boot refresh leaves it alone.
+ */
+export const ModelProfileSeedStateSchema = z.enum(["default", "refresh-pending", "edited"]);
+export type ModelProfileSeedState = z.infer<typeof ModelProfileSeedStateSchema>;
+
 export const ModelProfileSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -574,6 +593,20 @@ export const ModelProfileSchema = z.object({
   fallbacks: z.array(z.string()),
   createdAt: z.string(),
   lastUpdatedAt: z.string(),
+  /**
+   * Seed status, on every REST response: null for a custom profile,
+   * `{ source: "agent-config" }` for migration 220's rows, and for a tier
+   * seed its tier, state and the seed's own column values.
+   */
+  seed: z
+    .object({
+      source: z.enum(["tier", "agent-config"]),
+      tier: ModelTierSchema.optional(),
+      state: ModelProfileSeedStateSchema.optional(),
+      defaults: ModelProfileSeedDefaultsSchema.optional(),
+    })
+    .nullable()
+    .optional(),
 });
 export type ModelProfile = z.infer<typeof ModelProfileSchema>;
 
@@ -592,6 +625,22 @@ export const ModelGroupSchema = z.object({
   members: z.array(z.string()),
   createdAt: z.string(),
   lastUpdatedAt: z.string(),
+  /**
+   * Seed status, on every REST response: null for a custom group. A tier seed's
+   * state is `default` while its description and member order match what the
+   * boot seed would write today, else `edited` (also when a new harness seed
+   * appeared after the group was seeded). PUT `defaults.members` and PATCH
+   * `defaults.description` reset it.
+   */
+  seed: z
+    .object({
+      source: z.literal("tier"),
+      tier: ModelTierSchema,
+      state: z.enum(["default", "edited"]),
+      defaults: z.object({ description: z.string(), members: z.array(z.string()) }),
+    })
+    .nullable()
+    .optional(),
 });
 export type ModelGroup = z.infer<typeof ModelGroupSchema>;
 
@@ -1415,7 +1464,11 @@ export const RbacRoleSchema = z
     isBuiltin: z.boolean(),
     grantsAll: z.boolean(),
     primary: z.boolean(),
+    createdAt: z.string(),
     verbs: z.array(z.string()),
+    sections: z.array(z.string()),
+    areas: z.record(z.string(), z.enum(["none", "view", "manage"])).optional(),
+    holders: z.number(),
   })
   .openapi("RbacRole");
 

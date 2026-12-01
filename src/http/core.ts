@@ -655,6 +655,9 @@ export async function handleCore(
 
   // POST /internal/reload-config — re-read swarm_config into process.env and re-init integrations
   if (req.method === "POST" && req.url === "/internal/reload-config") {
+    // Lazy import: ./config imports this module.
+    const { ensureConfigReloadAllowed } = await import("./config");
+    if (!(await ensureConfigReloadAllowed(req, res))) return true;
     try {
       const result = await reloadGlobalConfigsAndIntegrations();
       console.log(

@@ -513,7 +513,7 @@ export class SqliteSessionsRepository extends BaseSessionsRepository {
         })`
       : sql`1`;
     return this.db.query<SessionTreeRow>(sql`
-      SELECT a.root_id, a."key", a.source, a."slackChannelId", a."lastActivityAt", a."latestStatus",
+      SELECT a.root_id, a."key", a.source, r."taskType", a."slackChannelId", a."lastActivityAt", a."latestStatus",
         a."readState", a."needsYou", r."scheduleId", (${visible}) AS "defaultVisible"
       FROM (${sessionSummarySql(rules, spec)}) a JOIN ${SESSION_ROOTS} r ON r.id = a.root_id`);
   }

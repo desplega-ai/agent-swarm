@@ -57,6 +57,7 @@ Two tsconfigs cover the two runtimes: `tsconfig.json` (Node, `specs`, `fixtures`
 | `swarm` | worker | `{ apiUrl, apiKey, manifest }`. Remote mode returns the env target and skips the spawn. |
 | `seed` | test | The manifest, or `null` in a remote run without `E2E_REMOTE_SEED=1`. Guard with `test.skip(!seed, ...)`. |
 | `api` | test | `get`, `post`, `put`, `delete` against the worker API with the bearer. |
+| `asUser` | test | `asUser(userId)` mints a token for the user. It gives `api` with that token, and `open()`: a tab in its own context whose connection holds the token. The teardown revokes the token. |
 | `clean` | test, auto | Collects console errors and `/api` responses with status 400 or higher. `assertClean()` fails with both lists. |
 | `storageState` | test | Pre-writes `agent-swarm-connections` (the active connection), `swarm:v1:<apiUrl>:current-user` (the identity), a freshly dismissed `swarm:feedback-popup:v1:<apiUrl>:<userId>`, a dismissed GitHub star nudge (`swarm:v1:<apiUrl>:github-star-nudge:<userId>:done`, a persistent toast over the phone composer), and `agent-swarm-sessions-v2-guide=off` (the sessions v2 first-run guide) so no dialog blocks the dashboard. |
 

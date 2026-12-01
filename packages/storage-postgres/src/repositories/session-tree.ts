@@ -118,7 +118,9 @@ function effectiveSourceSql(rules: SessionTreeRules): SqlQuery {
     ),
     sql` `,
   );
-  return sql`(CASE ${whens} ELSE r.source END)`;
+  return sql`(CASE ${whens}
+    WHEN r.source = 'mcp' AND r."taskType" = ${rules.leadSessionTaskType} THEN 'ui'
+    ELSE r.source END)`;
 }
 
 function sharedWithSql(userId: string | null): SqlQuery {

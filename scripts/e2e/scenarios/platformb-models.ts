@@ -256,6 +256,7 @@ export const platformbModels: Scenario = {
         JSON.stringify(await profileNamed(ctx, profileName)) === JSON.stringify(profile),
         "GET profile differs from the create response",
       );
+      expect(profile.seed === null, `A custom profile's seed is ${JSON.stringify(profile.seed)}`);
 
       response = await ctx.api("POST", "/api/model-profiles", {
         body: { name: profileName, harness: "claude", model: "opus" },
@@ -699,6 +700,21 @@ export const platformbModels: Scenario = {
           toolProfiles.every((entry) => entry.harness === "codex") &&
           toolProfiles.some((entry) => entry.name === "codex-regular"),
         "list-model-profiles disagrees with GET /api/model-profiles?harness=codex",
+      );
+      const restSeeds = new Map(codexProfiles.map((entry) => [entry.name, entry.seed]));
+      for (const entry of toolProfiles) {
+        const rest = restSeeds.get(entry.name);
+        expect(
+          entry.seed !== undefined && Bun.deepEquals(entry.seed, rest),
+          `list-model-profiles seed for ${String(entry.name)} is ${JSON.stringify(entry.seed)}, REST says ${JSON.stringify(rest)}`,
+        );
+      }
+      const codexRegularSeed = asRecord(
+        toolProfiles.find((entry) => entry.name === "codex-regular")?.seed,
+      );
+      expect(
+        codexRegularSeed.source === "tier" && codexRegularSeed.tier === "regular",
+        `list-model-profiles reports codex-regular's seed as ${JSON.stringify(codexRegularSeed)}`,
       );
       const checked = expectToolOk(
         await callTool(workerConn, "check-model-profile", {

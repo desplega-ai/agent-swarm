@@ -7,6 +7,7 @@ import { useAgents } from "@/api/hooks/use-agents";
 import { useConfigs, useDeleteConfig, useUpsertConfig } from "@/api/hooks/use-config-api";
 import type { SwarmConfig, SwarmConfigScope } from "@/api/types";
 import { readStringParam, useUrlSearchState } from "@/hooks/use-url-search-state";
+import { DEFAULT_ROLE_KEY } from "../lib/rbac-roles";
 
 // ---------------------------------------------------------------------------
 // Single-key helpers
@@ -44,7 +45,7 @@ export interface UseSwarmConfigResult {
   value: string | undefined;
   isLoading: boolean;
   /** Upsert `{ scope: "global", key, value, isSecret: false }`. */
-  save: (value: string, options?: { description?: string | null }) => void;
+  save: (value: string, options?: { description?: string | null; successMessage?: string }) => void;
   /** Delete the row so the key falls back to env / the code default. No-op when unset. */
   reset: (successMessage?: string) => void;
   isSaving: boolean;
@@ -70,6 +71,8 @@ export function useSwarmConfig(key: string): UseSwarmConfigResult {
   const invalidate = useCallback(() => {
     queryClient.invalidateQueries({ queryKey: ["configs"] });
     queryClient.invalidateQueries({ queryKey: ["config", "env-presence"] });
+    // The role list carries the default role.
+    if (key === DEFAULT_ROLE_KEY) queryClient.invalidateQueries({ queryKey: ["rbac-roles"] });
     // The server applies global upserts/deletes to `process.env` via a ~250ms
     // debounced reload, so the immediate refetch above usually still observes
     // the OLD env presence. Re-check after the debounce has fired so source
@@ -79,10 +82,10 @@ export function useSwarmConfig(key: string): UseSwarmConfigResult {
       queryClient.invalidateQueries({ queryKey: ["configs"] });
       queryClient.invalidateQueries({ queryKey: ["config", "env-presence"] });
     }, 1500);
-  }, [queryClient]);
+  }, [queryClient, key]);
 
   const save = useCallback(
-    (value: string, options?: { description?: string | null }) => {
+    (value: string, options?: { description?: string | null; successMessage?: string }) => {
       upsertConfig.mutate(
         {
           scope: "global",
@@ -96,7 +99,7 @@ export function useSwarmConfig(key: string): UseSwarmConfigResult {
           onSuccess: () => {
             invalidate();
             applySavedIdentity(queryClient, key, value);
-            toast.success(`Saved ${key}`);
+            toast.success(options?.successMessage ?? `Saved ${key}`);
           },
           onError: (err) => {
             toast.error(`Failed to save ${key}: ${errorMessage(err)}`);

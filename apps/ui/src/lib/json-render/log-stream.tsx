@@ -330,7 +330,8 @@ export function LogStreamView({
         <button
           type="button"
           onClick={jumpToTop}
-          className="absolute top-2 left-1/2 flex -translate-x-1/2 items-center gap-1 rounded-full border border-border bg-background px-3 py-1 font-sans text-xs shadow-sm"
+          data-slot="button"
+          className="absolute top-2 left-1/2 flex -translate-x-1/2 items-center gap-1 rounded-full border border-border bg-background px-3 py-1 font-sans text-xs shadow-sm active:scale-[0.97] motion-reduce:active:scale-100"
         >
           <ArrowUp className="size-3" />
           {unseen} new

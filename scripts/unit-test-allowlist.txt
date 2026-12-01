@@ -42,6 +42,7 @@ src/providers/  # harness adapters, worker runtime
 src/hooks/  # harness hooks, worker runtime
 src/prompts/  # prompt-template registry, worker runtime
 src/claude.ts  # Claude CLI launcher, worker runtime
+src/tests/acp-adapter.test.ts  # the ACP subprocess environment is built inside the worker harness, which the contract E2E suite never starts
 
 # Tooling and packages.
 packages/  # workspace packages with their own unit suites
@@ -110,3 +111,4 @@ src/tests/otel-swarm-state-metrics.test.ts  # OTel export is not observable thro
 src/tests/tool-call-idempotency.test.ts  # lease ownership of keyed bridge calls needs the clock moved past the 2-minute claim lease inside a running call and a stalled owner raced against a takeover; the black-box API cannot pause a tool call or move the server clock
 src/be/seed-scripts/catalog/workflow-suggest-scan.ts  # repeat grouping needs a requester's asks spread over several days; the black-box API stamps createdAt at insert, so a scenario cannot create that history
 src/tests/script-runs-scrub.test.ts  # an executor that throws on start needs setScriptRunExecutor injected in-process; the black-box API always runs the real local executor, so a scenario cannot make a durable run fail to spawn and then check its run token was revoked
+src/tests/pretty-print-error-label.test.ts  # the worker pretty printer runs only inside the harness CLI, which the black-box e2e suite never starts; the result label never crosses an HTTP boundary

@@ -327,6 +327,7 @@
         "knowledge-apps-primitives",
         "knowledge-apps-session-thread-files",
         "knowledge-apps-sync-batched-writes",
+        "knowledge-apps-sync-schedule-in-process",
         "knowledge-apps-template-refs"
       ]
     },
@@ -631,6 +632,14 @@
       "description": "A scoped user token (requester) is refused on workflow trigger, workflow events, durable script runs and Slack-thread-bound task creation, and admitted with the obs-lite-integration role: a named global script runs as its owning agent, idempotency keys are scoped by caller, and a scoped user cancels only its own runs. The operator key and agents are unchanged.",
       "scenarios": ["rbac-integration-role"]
     },
+    "rbac-area-levels": {
+      "description": "Every dashboard Manage verb has a scoped user proof over HTTP, a signed-in page session, or /mcp-user. A viewer fails admission, a task creator without thread binding grants fails the binding checks, and the memory manager still fails the lead-only key guard. Each handler-denied verb has a probe for its specific refusal.",
+      "scenarios": ["rbac-area-levels"]
+    },
+    "rbac-role-management": {
+      "description": "Create, edit and delete custom roles. Validate level and page tuning, assign and invite a holder, and verify changes on the holder's next HTTP and MCP requests.",
+      "scenarios": ["rbac-role-management", "rbac-default-role"]
+    },
     "script-sandbox-identity": {
       "description": "Durable script runs and argsSchema extraction at upsert run user code under the native executor's sandbox identity, and both still complete.",
       "scenarios": ["script-sandbox-identity"]
@@ -654,6 +663,10 @@
     "session-sharing": {
       "description": "Owner, reader, writer and everyone access on a session, triage and moves",
       "scenarios": ["core-sessions", "core-use-case-group"]
+    },
+    "lead-started-session": {
+      "description": "A Lead starts a private use-case session for the requester, who sees it in Sessions and can reply",
+      "scenarios": ["core-lead-started-session"]
     },
     "session-followup-context": {
       "description": "The task and session reads a Lead's Sessions follow-up preamble and the composer's parent pick depend on: parentTaskId, isLeadTask, task text and attachments along a Lead / worker / review chain",
@@ -896,11 +909,11 @@
       "scenarios": ["workflow-schedules"]
     },
     "schedule-target-owner": {
-      "description": "Only a schedule's creator, a lead or a human changes what it runs, over MCP and HTTP; other agents keep the other edits",
-      "scenarios": ["schedule-target-owner"]
+      "description": "Worker workflow and schedule writes follow the human-only worker write setting. Existing schedule ownership checks apply when the restriction is off.",
+      "scenarios": ["schedule-target-owner", "worker-write-gates"]
     },
     "route-caller-identity": {
-      "description": "An agent-bound token acts only as its own agent for a script endpoint's run-as agent, a manual schedule run and indexed memory; the lead token and the shared key keep their access",
+      "description": "An agent-bound token acts only as its own agent for a script endpoint's run-as agent, a manual schedule run and indexed memory; a shared key with a registered agent ID enforces memory ownership",
       "scenarios": ["route-caller-identity"]
     },
     "llm-emulator-backend": {

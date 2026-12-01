@@ -22,6 +22,7 @@ import {
 import {
   effectiveSource,
   isSourceThreadKey,
+  LEAD_SESSION_TASK_TYPE,
   NESTED_THREAD_MIN_ROOTS,
   SESSION_SOURCES,
   sessionThreadGroupKey,
@@ -129,6 +130,7 @@ function treeRules(): SessionTreeRules {
     agentTaskSources: AGENT_TASK_SOURCES,
     machineSources: MACHINE_SESSION_SOURCES,
     humanSystemTaskTypes: HUMAN_SYSTEM_TASK_TYPES,
+    leadSessionTaskType: LEAD_SESSION_TASK_TYPE,
   };
 }
 
@@ -558,7 +560,7 @@ export async function getSessionTree(
     if (row.needsYou) section.needsYou++;
   };
   for (const row of rows) {
-    const source = effectiveSource(row.key, row.source);
+    const source = effectiveSource(row.key, row.source, row.taskType);
     const rowThreadRoots = threadRoots.get(row.key) ?? 0;
     const key = sessionThreadGroupKey(row.key, rowThreadRoots);
     const groupedSchedule = row.scheduleId !== null && showsScheduleRuns(key);

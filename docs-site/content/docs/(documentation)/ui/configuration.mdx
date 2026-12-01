@@ -17,7 +17,8 @@ policy are documented in [Model Gateways](../guides/provider-auth/model-gateways
 
 ## How values resolve
 
-Every setting on this page corresponds to an environment variable the API server reads. Saving a value from the dashboard stores it as a **global swarm config** entry (the same `swarm_config` store used by the `get-config` / `set-config` MCP tools), and the server applies it via an automatic config reload shortly after the save.
+Saving from the dashboard creates a **global swarm config** entry in the `swarm_config` store.
+Most settings correspond to environment variables that the API server applies after an automatic config reload.
 
 Precedence rules:
 
@@ -28,6 +29,17 @@ Precedence rules:
 Each row shows a source chip when the underlying environment variable is set on the server, so you can tell whether the effective value comes from the environment, the stored config, or both.
 
 ## Groups
+
+### Default role for new users
+
+Set `RBAC_DEFAULT_ROLE` in **Security & access** to assign a main role to new users.
+**Settings > Roles** has the same setting as a list, under **Default for new people**.
+Use `admin`, `requester`, `viewer`, or an existing custom role without operator-granted permissions.
+Saving or resetting the setting requires a user session with full access.
+
+The server uses the stored global value first, then the deployment environment value, then `admin`.
+The server assigns `admin` if the configured role is ineligible or no other active user has full access.
+Invites use their explicit role. Existing role assignments stay in place, and changes apply without a restart.
 
 ### Runtime tokens
 
@@ -104,7 +116,7 @@ Workers read all four keys live, so a saved change needs no restart. Rules and l
 | Model tiers | `MODEL_TIER_<PROVIDER>_<TIER>` for every provider with a tier mapping |
 | Database | `DB_QUERY_BOUNDED_ENABLED`, `DB_QUERY_WORKER_POOL_ENABLED`, `DB_QUERY_HTTP_BUDGET_MS`, `DB_QUERY_HTTP_MAX_ROWS`, `DB_QUERY_MCP_BUDGET_MS`, `DB_QUERY_MCP_MAX_ROWS`, `DB_QUERY_CONCURRENCY_CAP`, `SESSION_LOG_RETENTION_DAYS`, `AGENT_LOG_RETENTION_DAYS`, `EVENTS_RETENTION_DAYS`, `SCRIPT_RUNS_RETENTION_DAYS`, `WORKFLOW_RUNS_RETENTION_DAYS`, `DB_RETENTION_DRY_RUN`, `DB_RETENTION_TICK_BUDGET_MS`, `DB_RETENTION_CATCHUP_INTERVAL_MS`, `DB_RETENTION_MAX_STATEMENT_MS`, `APPS_JSON_COLUMN_MAX_BYTES`, `APPS_MAX_MODELS`, `APPS_MAX_COLUMNS_PER_MODEL`, `APPS_MAX_ACTIONS` |
 | Integrations | `MCP_USER_EVENTS_ENABLED` (see [MCP Events](/docs/guides/mcp-events)), `SLACK_MODE`, `SLACK_DISABLE`, `SLACK_ALLOW_DEV_SOCKET_MODE`, `SLACK_RENDER_V2`, `SLACK_RENDER_V2_TASK_TREE_ENABLED`, `SLACK_REPLY_FOOTER_ENABLED`, `SLACK_RENDER_V2_DELEGATION`, `SLACK_RENDER_V2_QUIET_LEAD_THREADS`, `UI_SPEC_ENABLED`, `UI_SPEC_ACTIONS_ENABLED`, `UI_SPEC_SCRIPT_ACTIONS`, `SLACK_TASK_WATCHER_INTERVAL_MS`, `SLACK_CONCLUSION_SETTLE_SEC`, `SLACK_CARD_MERGE_WINDOW_SEC`, `SLACK_CONCLUSION_TIMEOUT_MIN`, `SLACK_TREE_STALL_MIN`, `GITHUB_DISABLE`, `LINEAR_DISABLE`, `SLACK_ALERTS_CHANNEL`, `SLACK_BLOCK_EXTERNAL_CHANNELS`, `SLACK_STOP_BUTTON_ENABLED`, `SLACK_FEEDBACK_BUTTONS`, `SLACK_WORKFLOW_BOT_IDS`, `SLACK_SESSION_MIRROR`, `SLACK_THREAD_WAKE_ON_ANY_MESSAGE`, `SLACK_LEAVE_THREAD_DISABLE`, `AGENT_FS_REQUEST_TIMEOUT_MS`, `COMB_ENABLED`, `CHAT_SDK_ENABLED`, `CHAT_SDK_BUFFER_MS`, `CHAT_SDK_OWNER_WINDOW_MIN`, `AGENT_FS_PUBLIC_URL`, `AGENT_FS_LINK_TARGET`, `AGENT_FS_PROXY`, `SLACK_REACTION_ACCEPTED`, `SLACK_REACTION_BUFFERED`, `SLACK_REACTION_NOW`, `SLACK_REACTION_STEERED`, `SLACK_REACTION_COMPLETED`, `SLACK_REACTION_FAILED`, `SLACK_REACTION_SKIPPED`, `SLACK_STATUS_ICON_COMPLETED` |
-| Security & access | `COMPANY_EMAIL_DOMAINS` (see below), `RBAC_ENABLED`, `BUDGET_ADMISSION_DISABLED`, `BOOT_SCRUB_MODE` (see below), `EXTENSION_ALLOW_INLINE_INSTALL`, `MCP_OAUTH_ALLOW_PRIVATE_HOSTS`, `MCP_USER_EVENTS_ALLOW_PRIVATE_CALLBACKS`, `CORS_ALLOWED_ORIGINS` (custom list replaces hosted/dev defaults; unset or blank uses defaults), `PAGES_FRAME_ANCESTORS` (extra origins that may iframe public pages) |
+| Security & access | `RESTRICT_WORKER_WRITES`, `COMPANY_EMAIL_DOMAINS` (see below), `RBAC_ENABLED`, `BUDGET_ADMISSION_DISABLED`, `BOOT_SCRUB_MODE` (see below), `EXTENSION_ALLOW_INLINE_INSTALL`, `MCP_OAUTH_ALLOW_PRIVATE_HOSTS`, `MCP_USER_EVENTS_ALLOW_PRIVATE_CALLBACKS`, `CORS_ALLOWED_ORIGINS` (custom list replaces hosted/dev defaults; unset or blank uses defaults), `PAGES_FRAME_ANCESTORS` (extra origins that may iframe public pages) |
 | Workflows & scheduler | `WORKFLOW_MAX_ITERATIONS`, `WORKFLOW_INPUT_ENV_ALLOWLIST`, `SCHEDULER_INTERVAL_MS`, `SYSTEM_ONE_DEFAULT_PROVIDER`, `SYSTEM_ONE_EXTRACT_DEFAULT_PROVIDER`, `FOLLOW_UP_GATE_MODE`, `FOLLOW_UP_GATE_SCHEDULE_IDS`, `FOLLOW_UP_GATE_ENFORCE_SCHEDULE_IDS`, `FOLLOW_UP_GATE_VERIFIER_SCRIPT`, `SCRIPT_EXECUTOR`, `SCRIPT_QUICKJS_POOL_SIZE`, `SCRIPT_EGRESS_ALLOW_PRIVATE`, `SCRIPT_EGRESS_ALLOWLIST`, `SEED_AUTOMATIONS_ENABLED`, `SEED_SCRIPTS_ENABLED`, `SEED_SKILLS_ENABLED`, `SEED_WORKFLOWS_ENABLED`, `SEED_SCHEDULES_ENABLED`, `EXTENSION_HANDLER_TIMEOUT_MS`, `EXTENSION_MAX_CONSECUTIVE_FAILURES` |
 | Telemetry & observability | `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_SERVICE_NAME`, `OTEL_TRACE_DB_STATEMENTS`, `OTEL_EXPORT_API_LOGS`, `OTEL_PG_METRICS`, `OTEL_SWARM_METRICS`, `EVENT_LOOP_STALL_WARN_MS`, `ANONYMIZED_TELEMETRY`, `IMPROVEMENTS_ENABLED` |
 | Branding & URLs | `SWARM_ORG_NAME`, `SWARM_ORG_WEBSITE`, `SWARM_ORG_TEAM_SIZE`, `SWARM_ORG_USE_CASE`, `SWARM_ORG_ACQUISITION_SOURCE`, `SWARM_BRAND_COLOR`, `SWARM_ORG_LOGO_URL`, `APP_URL`, `DASHBOARD_URL` (deprecated), the "Show our logo on agent-swarm.dev" switch (`SWARM_USED_BY_CONSENT`), and the public ranking opt-in (`PUBLIC_RANKING_ENABLED`) |
@@ -287,6 +299,30 @@ that is `null` when the follow-up was skipped. Shadow-only schedules keep `mode:
 
 A follow-up that waits on the verifier is created up to 60 seconds late. If the server restarts
 during that wait, the follow-up is not created.
+
+## Restrict worker writes
+
+`RESTRICT_WORKER_WRITES` defaults to `false`. When on, non-lead workers cannot create, change or delete workflows and schedules.
+They cannot index memory for another agent or change skills they do not own.
+When off, the checks that existed before stay as they were: an agent-bound worker token cannot index memory for another agent or change another agent's skill. The wider checks apply only when the setting is on. They cover a worker that sends the shared key with its agent id, and remote skill sync, which has no ownership check when the setting is off.
+They cannot install an extension, because an install creates a workflow, a schedule and a skill. A page that a worker made cannot write a workflow, a schedule or a skill through the person who views it: the page's writes count as the worker's.
+Workers can still trigger workflows, run schedules and manage their own deferrals. Leads, the operator and users keep their existing permissions.
+
+Only a user can change or reset this setting. With RBAC enabled, the user must be an admin.
+A saved global value overrides the deployment environment after the automatic reload. Resetting the setting restores the deployment value.
+
+### Turn it on
+
+Use this when workers must not change shared automation: for example, when a release pipeline registers the workflows and workers only run assigned tasks.
+
+1. Give each worker its own token. Run `agent-swarm worker-token create --name <worker-name>` with the operator key, then set the printed token as that worker's `API_KEY`, with `AGENT_ID` set to the bound agent. See [worker-token](/docs/reference/cli#worker-token).
+2. Remove the shared swarm key from the workers. Keep it for trusted server-side code only.
+3. Turn on **Restrict worker writes** in **Settings → Configuration → Security**, as a user with admin access. Or set `RESTRICT_WORKER_WRITES=true` in the API server environment.
+4. Check it: ask a worker to create a schedule. The tool answers that the change needs a lead, and tells the worker to send the lead the exact call.
+
+The restriction applies to a worker that authenticates with its own token. A worker that holds the shared swarm key and sends no agent id is the operator, and passes every check. Step 2 is what makes the restriction hold.
+
+Existing swarms need no change. With the setting off, workers keep every write they have today.
 
 ## Workflow env allowlist
 

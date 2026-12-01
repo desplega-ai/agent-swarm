@@ -249,6 +249,25 @@ describe("nightly report", () => {
     expect(markdown).toContain("| opencode | opencode-model | PASS | 1 | 9.0s | no record |");
   });
 
+  test("a contract job killed mid-run reports the scenarios it got through", () => {
+    const partial: E2eResult = {
+      ...contractResult(false),
+      gates: { minRouteCoverage: 3, minToolCoverage: 2, failures: ["stopped"], passed: false },
+      partial: { completed: 2, lastScenario: "auth" },
+    };
+    const report = buildNightlyReport({
+      ...base,
+      results: [partial, ...DEFAULT_PROVIDERS.map((provider) => harnessResult([leg(provider)]))],
+    });
+    expect(report.ok).toBe(false);
+    expect(report.contract?.partial).toEqual({ completed: 2, lastScenario: "auth" });
+    expect(report.warnings).toContainEqual(
+      expect.stringContaining("The contract job stopped after auth (2 scenarios)"),
+    );
+    expect(report.warnings).not.toContain("Coverage gates failed in the contract job.");
+    expect(nightlyMarkdown(report, [], DEFAULT_PROVIDERS)).toContain("| auth | FAIL | boom |");
+  });
+
   test("normalizes a legacy leg without attempts and orders the trend newest first", () => {
     const legacy = {
       provider: "claude",

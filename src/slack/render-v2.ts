@@ -1068,7 +1068,7 @@ async function updateThreadTree(
     const cutoff = await passTreeCutoff(reads);
     const app = getSlackApp();
     if (!app) return "unchanged" as const;
-    const current = await getSlackTreeMessageByThread(tree.channelId, tree.threadTs);
+    const current = await passThreadTree(tree.channelId, tree.threadTs, reads);
     if (!current || current.id !== tree.id) return "unchanged" as const;
     if (isPendingSlackMessage(current)) return "pending" as const;
 
@@ -2648,6 +2648,9 @@ type ThreadPassReads = SlackThreadAddress &
     tasks: AgentTask[];
     /** requestMemoEpoch("task") taken before `tasks` was read. */
     tasksEpoch: number;
+    /** The thread's tree row as the pass read it, and requestMemoEpoch("slack") from before that read. */
+    tree: SlackMessageRecord | null;
+    treeEpoch: number;
   };
 
 /**
@@ -2664,6 +2667,23 @@ function passTreeCutoff(reads: ThreadPassReads | undefined): Promise<string | nu
     return Promise.resolve(reads.treeCutoff);
   }
   return syncSlackTreeVisibility();
+}
+
+/** The pass's tree row for the thread while no slack_messages write landed since, else a fresh read. */
+async function passThreadTree(
+  channelId: string,
+  threadTs: string,
+  reads: ThreadPassReads | undefined,
+): Promise<SlackMessageRecord | null> {
+  if (
+    reads &&
+    reads.channelId === channelId &&
+    reads.threadTs === threadTs &&
+    reads.treeEpoch === requestMemoEpoch("slack")
+  ) {
+    return reads.tree;
+  }
+  return getSlackTreeMessageByThread(channelId, threadTs);
 }
 
 /** The pass's thread listing while no task write landed since, else a fresh one. */
@@ -2752,6 +2772,7 @@ async function processSlackThread(
   const tasksEpoch = requestMemoEpoch("task");
   const tasks = await getSlackTasksInThread(thread.channelId, thread.threadTs);
   const outcomeOf = threadOutcomeReader(tasks.map((task) => task.id));
+  const treeEpoch = requestMemoEpoch("slack");
   const existingTree = await getSlackTreeMessageByThread(thread.channelId, thread.threadTs);
   if (
     !existingTree &&
@@ -2988,6 +3009,8 @@ async function processSlackThread(
     treeGeneration,
     tasks,
     tasksEpoch,
+    tree: existingTree,
+    treeEpoch,
   };
   try {
     const tree = await ensureSlackThreadPresentation(
