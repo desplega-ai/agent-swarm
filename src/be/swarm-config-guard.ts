@@ -170,6 +170,14 @@ export function isInternalConfigKey(key: string): boolean {
   return INTERNAL_CONFIG_KEYS.has(key.toLowerCase());
 }
 
+/**
+ * Keys every generic config read (HTTP list, resolved and by-id routes, and the
+ * get-config / list-config MCP tools) leaves out, whatever the caller's role.
+ */
+export function isHiddenFromConfigReads(key: string): boolean {
+  return isApiOnlyConfigKey(key) || isInternalConfigKey(key);
+}
+
 export function internalConfigKeyError(key: string): Error {
   const lower = key.toLowerCase();
   const owner =
