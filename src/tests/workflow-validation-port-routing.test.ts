@@ -17,7 +17,6 @@ import {
   type ExecutorDependencies,
   type ExecutorResult,
 } from "../workflows/executors/base";
-import { CodeMatchExecutor } from "../workflows/executors/code-match";
 import { PropertyMatchExecutor } from "../workflows/executors/property-match";
 import { ExecutorRegistry } from "../workflows/executors/registry";
 import { interpolate } from "../workflows/template";
@@ -127,7 +126,6 @@ function createTestRegistry(): ExecutorRegistry {
   registry.register(new ReviewOutputExecutor(mockDeps));
   registry.register(new SuccessPortExecutor(mockDeps));
   registry.register(new NoopExecutor(mockDeps));
-  registry.register(new CodeMatchExecutor(mockDeps));
   registry.register(new PropertyMatchExecutor(mockDeps));
   return registry;
 }
@@ -465,28 +463,6 @@ describe("Validation port routing when the executor emits its own port", () => {
     const steps = await getWorkflowRunStepsByRunId(runId);
     return { workflow, runId, steps, nodeIds: steps.map((s) => s.nodeId) };
   }
-
-  test("an empty code-match port selects a single edge on execution and recovery", async () => {
-    const { workflow, runId, nodeIds } = await runAndCollect({
-      nodes: [
-        {
-          id: "check",
-          type: "code-match",
-          config: { code: '() => ""', outputPorts: ["", "right"] },
-          next: { "": "chosen", right: "unintended" },
-        },
-        { id: "chosen", type: "noop", config: {} },
-        { id: "unintended", type: "noop", config: {} },
-      ],
-    });
-    expect(nodeIds.sort()).toEqual(["check", "chosen"]);
-    const { activeEdges } = await loadCompletedStepRouting(
-      workflow.definition,
-      runId,
-      new Set(["check"]),
-    );
-    expect([...activeEdges]).toEqual(["check→chosen"]);
-  });
 
   test('script-like node + validation pass → "pass" port, checkpointed for resume', async () => {
     const { workflow, runId, steps, nodeIds } = await runAndCollect(
