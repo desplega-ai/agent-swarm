@@ -118,18 +118,22 @@ const OPEN_FENCE = new RegExp(
   `^[ \\t]*(?:\`{3,}|~{3,})[\\s\\S]*?(?=\\n[ \\t]*<\\/(?:${WRAPPER_TAGS})>|(?![\\s\\S]))`,
   "gm",
 );
-const FENCE_SLOT = /\uE000(\d+)\uE001/g;
-
 /**
  * Swap fenced code for placeholders that no parser below matches. Its text is
  * code: no tag inside it is a wrapper.
  */
 function holdFences(text: string): { text: string; restore: (s: string) => string } {
+  // The slot mark is a private-use char the input never contains, so restore
+  // reads only slots it wrote and literal user text comes back as written.
+  let code = 0xe000;
+  while (text.includes(String.fromCharCode(code))) code++;
+  const mark = String.fromCharCode(code);
+  const slot = new RegExp(`${mark}(\\d+)${mark}`, "g");
   const fences: string[] = [];
-  const restore = (s: string) => s.replace(FENCE_SLOT, (_m, i: string) => fences[Number(i)] ?? "");
+  const restore = (s: string) => s.replace(slot, (_m, i: string) => fences[Number(i)] ?? "");
   // A later pass can take an earlier slot into its span: store the span with
   // that slot restored, so one restore pass gives back the original text.
-  const hold = (fence: string) => `\uE000${fences.push(restore(fence)) - 1}\uE001`;
+  const hold = (fence: string) => `${mark}${fences.push(restore(fence)) - 1}${mark}`;
   const held = text.replace(FENCE, hold).replace(SLACK_CODE, hold).replace(OPEN_FENCE, hold);
   if (fences.length === 0) return { text, restore: (s) => s };
   return { text: held, restore };

@@ -144,6 +144,18 @@ describe("parsePromptDisplay", () => {
     expect(parsePromptDisplay(text).ask).toBe(text);
   });
 
+  test("literal slot-like text in code comes back as written", () => {
+    // A prior unrelated block takes slot 0; the quote holds the old slot text.
+    for (const literal of ["\uE0000\uE001", "\uE0011\uE001", "\uE0020\uE002"]) {
+      const text = `\`\`\`\nfirst block\n\`\`\`\n\nquote \`\`\`${literal}\`\`\` end`;
+      expect(parsePromptDisplay(text).ask).toBe(text);
+      const thread = `<thread_context>\n<@U1|Ana>: \`\`\`\nprior\n\`\`\`\n</thread_context>\n\n<@U1|Ana>: run \`\`\`${literal}\`\`\``;
+      const display = parsePromptDisplay(thread);
+      expect(display.ask).toBe(`run \`\`\`${literal}\`\`\``);
+      expect(display.sections[0]?.messages).toEqual([{ speaker: "Ana", text: "```\nprior\n```" }]);
+    }
+  });
+
   test("an unclosed tag in a full prompt that ends in … stays text", () => {
     const text = "Add:\n<page_feedback>\nkeep this…";
     expect(parsePromptDisplay(text).ask).toBe(text);
