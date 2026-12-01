@@ -1,16 +1,22 @@
 import { expect } from "../http";
 import { MockLlmHttpError } from "../mocks/llm";
 import type { Scenario } from "../run";
-import { createWorkflow, stepOf, triggerWorkflow, waitForRun } from "./workflow-helpers";
+import { createWorkflow, hasStep, stepOf, triggerWorkflow, waitForRun } from "./workflow-helpers";
 
 export const workflowRetryFanout: Scenario = {
   name: "workflow-retry-fanout",
   order: 331,
   async run(ctx) {
     const prompt = `retry-fanout-${ctx.nonce}`;
+    const validationPrompt = `check-empty-port-${ctx.nonce}`;
     let attempts = 0;
+    let validations = 0;
     ctx.llm.setChatResponder((request) => {
-      if (!JSON.stringify(request.input ?? request.messages).includes(prompt)) return;
+      const input = JSON.stringify(request.input ?? request.messages);
+      if (input.includes(validationPrompt)) {
+        return { pass: ++validations > 1, reasoning: "retry once", confidence: 1 };
+      }
+      if (!input.includes(prompt)) return;
       if (++attempts === 1) throw new MockLlmHttpError(400, "first attempt failed");
       return "ready";
     });
@@ -42,6 +48,37 @@ export const workflowRetryFanout: Scenario = {
         completed.join(",") === "archive,source,summarize",
         `expected both successors exactly once, completed: ${completed.join(",")}`,
       );
+
+      const branchId = await createWorkflow(ctx, "empty-port", {
+        nodes: [
+          {
+            id: "branch",
+            type: "code-match",
+            config: { code: '() => ""', outputPorts: ["", "right"] },
+            next: { "": "chosen", right: "unintended" },
+            validation: {
+              executor: "validate",
+              config: { prompt: validationPrompt },
+              mustPass: true,
+              retry: { strategy: "static", maxRetries: 1, baseDelayMs: 1 },
+            },
+          },
+          ...["chosen", "unintended"].map((id) => ({
+            id,
+            type: "notify",
+            config: { channel: "swarm", template: id },
+          })),
+        ],
+      });
+      const branchRun = await triggerWorkflow(ctx, branchId);
+      const run = await waitForRun(ctx, branchRun.runId, "completed");
+      const branch = stepOf(run, "branch");
+      expect(validations === 2 && branch.retryCount === 1, "code-match retried once");
+      expect(
+        stepOf(run, "chosen").status === "completed" && !hasStep(run, "unintended"),
+        `empty port should run only chosen, got ${run.steps.map((step) => step.nodeId)}`,
+      );
+      expect(branch.nextPort === "", `expected a checkpointed empty port, got ${branch.nextPort}`);
     } finally {
       ctx.llm.setChatResponder(undefined);
     }
