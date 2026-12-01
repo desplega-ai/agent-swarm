@@ -62,7 +62,10 @@ interface DiscoveryResult {
   tokenUrl: string;
   revocationUrl: string | null;
   registrationEndpoint: string | null;
+  /** Requested when the caller names no scopes. */
   scopes: string[];
+  /** Everything the resource and its authorization server advertise. */
+  availableScopes: string[];
   requiresOAuth: boolean;
   dcrSupported: boolean;
   bearerMethodsSupported: string[] | null;
@@ -93,6 +96,7 @@ const DiscoveryResultSchema = z.object({
   revocationUrl: z.string().nullable(),
   registrationEndpoint: z.string().nullable(),
   scopes: z.array(z.string()),
+  availableScopes: z.array(z.string()),
   requiresOAuth: z.literal(true),
   dcrSupported: z.boolean(),
   bearerMethodsSupported: z.array(z.string()).nullable(),
@@ -154,6 +158,39 @@ function scopesAreCovered(requested: string[], registered: string[]): boolean {
   return requested.every((scope) => registeredSet.has(scope));
 }
 
+/**
+ * Scopes requested when the caller names none: the resource's own list (the
+ * authorization server's when the resource lists none), plus `offline_access`
+ * when the authorization server advertises it and the refresh_token grant. A resource rarely lists
+ * `offline_access`, and without it such a server issues no refresh token, so
+ * the connection ends when the first access token expires.
+ */
+function defaultScopes(
+  resourceScopes: string[] | undefined,
+  as: { scopes_supported?: string[]; grant_types_supported?: string[] },
+): string[] {
+  const scopes = resourceScopes ?? as.scopes_supported ?? [];
+  if (
+    // Omitted grant types default to authorization_code and implicit (RFC 8414 §2).
+    as.grant_types_supported?.includes("refresh_token") &&
+    as.scopes_supported?.includes("offline_access") &&
+    !scopes.includes("offline_access")
+  ) {
+    return [...scopes, "offline_access"];
+  }
+  return scopes;
+}
+
+/**
+ * `scopes` are what the provider last granted a reused client. A provider may
+ * leave `offline_access` out of that list, and it must still be requested.
+ */
+function withOfflineAccess(scopes: string[], defaults: string[]): string[] {
+  return defaults.includes("offline_access") && !scopes.includes("offline_access")
+    ? [...scopes, "offline_access"]
+    : scopes;
+}
+
 function manualClientFromToken(token: McpOAuthToken | null): OAuthClientForAuthorize | null {
   if (!token || token.clientSource !== "manual" || !token.dcrClientId) return null;
 
@@ -204,7 +241,10 @@ async function discoverForMcp(resourceUrl: string): Promise<DiscoveryResult | nu
     tokenUrl: as.token_endpoint,
     revocationUrl: as.revocation_endpoint ?? null,
     registrationEndpoint: as.registration_endpoint ?? null,
-    scopes: prmd.scopes_supported ?? as.scopes_supported ?? [],
+    scopes: defaultScopes(prmd.scopes_supported, as),
+    availableScopes: [
+      ...new Set([...(prmd.scopes_supported ?? []), ...(as.scopes_supported ?? [])]),
+    ],
     requiresOAuth: true,
     dcrSupported: !!as.registration_endpoint,
     bearerMethodsSupported: prmd.bearer_methods_supported ?? null,
@@ -550,7 +590,10 @@ async function runAuthorizeFlow(
         authorizeUrl: discovery.authorizeUrl,
         tokenUrl: discovery.tokenUrl,
         revocationUrl: discovery.revocationUrl,
-        scopes: reusable.scopes.length > 0 ? reusable.scopes : discovery.scopes,
+        scopes: withOfflineAccess(
+          reusable.scopes.length > 0 ? reusable.scopes : discovery.scopes,
+          discovery.scopes,
+        ),
         // Reusing the client means reusing how it authenticates. A stored null
         // predates the field, so resolve it the same way every other stored
         // read does rather than falling back to the RFC default.

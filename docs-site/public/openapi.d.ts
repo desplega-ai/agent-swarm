@@ -15134,6 +15134,7 @@ export interface paths {
                             revocationUrl: string | null;
                             registrationEndpoint: string | null;
                             scopes: string[];
+                            availableScopes: string[];
                             /** @enum {boolean} */
                             requiresOAuth: true;
                             dcrSupported: boolean;

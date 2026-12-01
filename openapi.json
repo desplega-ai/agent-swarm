@@ -37570,6 +37570,12 @@
                             "type": "string"
                           }
                         },
+                        "availableScopes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
                         "requiresOAuth": {
                           "type": "boolean",
                           "enum": [
@@ -37606,6 +37612,7 @@
                         "revocationUrl",
                         "registrationEndpoint",
                         "scopes",
+                        "availableScopes",
                         "requiresOAuth",
                         "dcrSupported",
                         "bearerMethodsSupported",
