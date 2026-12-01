@@ -221,6 +221,24 @@ export const workflowSchedules: Scenario = {
           Math.abs(Date.parse(once.nextRunAt) - (Date.now() + HOUR_MS)) < 60_000,
         "a one-time schedule is due after its delay",
       );
+      const pausedOnce = await ctx.api("PUT", `/api/schedules/${onceId}`, {
+        body: { enabled: false },
+      });
+      expectStatus(pausedOnce, [200], "pause a pending one-time schedule");
+      const pausedList = await ctx.api("GET", `/api/schedules?name=${name("once")}`);
+      expectStatus(pausedList, [200], "list paused schedules");
+      const resumedOnce = await ctx.api("PATCH", `/api/schedules/${onceId}`, {
+        body: { enabled: true },
+      });
+      expectStatus(resumedOnce, [200], "resume a pending one-time schedule");
+      expect(
+        asRecord(resumedOnce.json).nextRunAt === once.nextRunAt,
+        "resuming preserves the original one-time deadline",
+      );
+      expect(
+        asRecords(pausedList.json, "schedules").some((s) => s.id === onceId && s.enabled === false),
+        "the default schedule list keeps a paused one-time schedule available to resume",
+      );
 
       const future = new Date(Date.now() + 2 * HOUR_MS);
       const atOffset = (hours: number, suffix: string) =>
@@ -232,15 +250,31 @@ export const workflowSchedules: Scenario = {
         targetAgentId: idleId,
       };
       const createdOffset = await ctx.api("POST", "/api/schedules", {
-        body: { ...offsetSchedule, runAt: atOffset(8, "+08:00") },
+        body: { ...offsetSchedule, runAt: atOffset(8, "+08:00"), enabled: false },
       });
       expectStatus(createdOffset, [201], "create a one-time schedule with an offset");
       const offsetId = asString(asRecord(createdOffset.json).id, "offset schedule id");
       schedules.push(offsetId);
       expect(asRecord(createdOffset.json).nextRunAt === future.toISOString(), "create stores UTC");
 
+      // Older versions discarded this deadline when paused. Repairs can supply a new one.
+      expectStatus(
+        await ctx.api("PATCH", `/api/schedules/${offsetId}`, {
+          body: { nextRunAt: null },
+        }),
+        [200],
+        "clear the deadline while paused",
+      );
+      expectStatus(
+        await ctx.api("PATCH", `/api/schedules/${offsetId}`, {
+          body: { enabled: true },
+        }),
+        [400],
+        "resuming without a deadline requires a replacement",
+      );
+
       const editedOffset = await ctx.api("PATCH", `/api/schedules/${offsetId}`, {
-        body: { nextRunAt: atOffset(-5, "-05:00") },
+        body: { enabled: true, nextRunAt: atOffset(-5, "-05:00") },
       });
       expectStatus(editedOffset, [200], "edit a one-time schedule with an offset");
       expect(asRecord(editedOffset.json).nextRunAt === future.toISOString(), "edit stores UTC");
@@ -718,11 +752,24 @@ export const workflowSchedules: Scenario = {
         name: tool.once,
         scheduleType: "one_time",
         delayMs: HOUR_MS,
+        enabled: false,
         taskTemplate: `tool one shot ${marker}`,
         targetAgentId: idleId,
       });
       const toolOnceId = asString(asRecord(madeOnce.structured.schedule).id, "tool one-time id");
       schedules.push(toolOnceId);
+      const toolDeadline = asString(asRecord(madeOnce.structured.schedule).nextRunAt, "deadline");
+      for (const edit of ["patch-schedule", "update-schedule"]) {
+        await callToolOk(connection, edit, { scheduleId: toolOnceId, enabled: false });
+        const resumed = await callToolOk(connection, edit, {
+          scheduleId: toolOnceId,
+          enabled: true,
+        });
+        expect(
+          asRecord(resumed.structured.schedule).nextRunAt === toolDeadline,
+          `${edit} preserves the one-time deadline`,
+        );
+      }
 
       const listed = await callToolOk(connection, "list-schedules", { name: ctx.nonce });
       const listedRows = asRecords(listed.structured, "schedules");

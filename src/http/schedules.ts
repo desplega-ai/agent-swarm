@@ -478,11 +478,9 @@ export async function handleSchedules(
         throw error;
       }
       let nextRunAt: string | undefined;
-      if (body.enabled === false) {
-        nextRunAt = undefined;
-      } else if (isOneTime) {
+      if (isOneTime) {
         nextRunAt = body.delayMs ? new Date(Date.now() + body.delayMs).toISOString() : body.runAt;
-      } else {
+      } else if (body.enabled !== false) {
         const tempSchedule = {
           cronExpression: body.cronExpression || null,
           intervalMs: body.intervalMs || null,
@@ -849,8 +847,11 @@ export async function handleSchedules(
       parsed.body.timezone !== undefined &&
       parsed.body.timezone !== existing.timezone;
     if (existing.scheduleType === "one_time") {
-      if (!newEnabled) {
-        body.nextRunAt = null;
+      const deadline =
+        parsed.body.nextRunAt === undefined ? existing.nextRunAt : parsed.body.nextRunAt;
+      if (newEnabled && !deadline) {
+        jsonError(res, "Set nextRunAt to enable a one-time schedule without a deadline.", 400);
+        return true;
       }
     } else {
       if (!newEnabled) {

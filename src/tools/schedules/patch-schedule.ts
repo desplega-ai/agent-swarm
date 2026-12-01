@@ -401,9 +401,10 @@ export const registerPatchScheduleTool = (server: McpServer) => {
 
         // Recalculate nextRunAt based on schedule type
         if (schedule.scheduleType === "one_time") {
-          // One-time schedules: no recalculation of nextRunAt via cron/interval
-          if (enabled === false) {
-            updateData.nextRunAt = null;
+          if (enabled === true && !schedule.nextRunAt) {
+            return toolErr(
+              "This one-time schedule has no deadline. Set nextRunAt through the schedules API or create a new schedule.",
+            );
           }
         } else {
           // Validate merged timing before recalc — runs BEFORE the enabled===false
