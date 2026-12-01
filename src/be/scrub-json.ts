@@ -16,6 +16,19 @@ export function breaksJsonValidity(before: string, after: string): boolean {
 }
 
 /**
+ * `value` with the string values Postgres `jsonb` refuses made storable: NUL
+ * removed, a lone surrogate (text cut inside an emoji) as U+FFFD.
+ * shortcut: object keys stay as given, sanitize them too if one ever carries model or user text.
+ */
+export function jsonbStorable<T>(value: T): T {
+  return JSON.parse(
+    JSON.stringify(value, (_key, v) =>
+      typeof v === "string" ? v.replaceAll("\u0000", "").toWellFormed() : v,
+    ),
+  );
+}
+
+/**
  * Serialize `value` for a JSON TEXT column with secrets redacted.
  *
  * Scrubs the serialized text first, so context-keyed passes (`"password":

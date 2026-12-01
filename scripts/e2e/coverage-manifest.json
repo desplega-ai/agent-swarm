@@ -897,7 +897,8 @@
         "workflow-predicate-compat",
         "workflow-script-node-executor-setting",
         "workflow-executable-config-sources",
-        "workflow-edited-script-principal"
+        "workflow-edited-script-principal",
+        "workflow-jsonb-unsafe-output"
       ]
     },
     "workflow-savings": {
