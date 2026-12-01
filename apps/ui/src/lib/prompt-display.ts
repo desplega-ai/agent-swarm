@@ -305,7 +305,9 @@ export function parsePromptDisplay(input: string): PromptDisplay {
   // A Chat SDK prompt puts its follow-up marker after the thread block.
   const followUp = slack.thread.length > 0 ? takeFollowUp(slack.ask) : { text: slack.ask };
   // A Slack follow-up puts the speaker prefix after the marker.
-  const after = followUp.meta ? parseSlackPrompt(followUp.text) : { ask: followUp.text };
+  const after = followUp.meta
+    ? parseSlackPrompt(followUp.text)
+    : { ask: followUp.text, speaker: undefined };
   const meta = [...marked.head, ...(followUp.meta ? [followUp.meta] : []), ...marked.tail];
   const ask = fences.restore(formatSlackMentions(after.ask).trim());
   return {
