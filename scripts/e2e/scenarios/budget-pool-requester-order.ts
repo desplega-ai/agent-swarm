@@ -1,80 +1,114 @@
-import { asRecord, asRecords, asString, expect, expectStatus } from "../http";
-import type { Scenario } from "../run";
-import {
-  createUser,
-  readTask,
-  registerLead,
-  registerWorker,
-  retireAgent,
-  withMcp,
-} from "./core-helpers";
+import { asRecord, asRecords, asString, createApiClient, expect, expectStatus } from "../http";
+import { createMcpConnector } from "../mcp";
+import type { Scenario, ScenarioContext } from "../run";
+import { startSut, stopSut } from "../sut";
+import { createUser, readTask, registerLead, registerWorker, withMcp } from "./core-helpers";
+
+async function checkRequesterOrder(ctx: ScenarioContext) {
+  const lead = await registerLead(ctx, "budget-order");
+  const worker = await registerWorker(ctx, "budget-order");
+  const capped = await createUser(ctx, "budget-order-capped");
+  const funded = await createUser(ctx, "budget-order-funded");
+  const setBudget = async (requester: string, dailyBudgetUsd: number) => {
+    expectStatus(
+      await ctx.api("PUT", `/api/budgets/user/${requester}`, { body: { dailyBudgetUsd } }),
+      [200],
+      "set the requester's budget",
+    );
+  };
+  const poll = async () => {
+    const response = await ctx.api("GET", "/api/poll", { agentId: worker });
+    expectStatus(response, [200], "poll the pool");
+    return asRecord(asRecord(response.json).trigger ?? {});
+  };
+  const expectFollowUp = async (taskId: string) => {
+    const response = await ctx.api("GET", "/api/budgets/refusals?limit=500");
+    expectStatus(response, [200], "read refusal notifications");
+    const refusal = asRecords(response.json, "refusals").find((row) => row.taskId === taskId);
+    expect(refusal?.cause === "user", "pool task retains its user refusal");
+    const followUp = await readTask(ctx, asString(refusal.followUpTaskId, "lead follow-up id"));
+    expect(
+      followUp.parentTaskId === taskId && followUp.agentId === lead,
+      "lead gets the refused task's follow-up",
+    );
+  };
+  await withMcp(ctx, lead, async (conn) => {
+    const queue = async (priority: number, requester: string) => {
+      const result = asRecord(
+        await conn.callTool("send-task", {
+          task: `budget-order-${priority}-${ctx.nonce}`,
+          requestedByUserId: requester,
+          priority,
+        }),
+      );
+      const task = asRecord(asRecord(result.structuredContent).task);
+      expect(
+        task.status === "unassigned" && task.requestedByUserId === requester,
+        "pool task queued for its requester",
+      );
+      return asString(task.id, "pool task id");
+    };
+
+    await setBudget(capped, 0);
+    const blocked = await queue(90, capped);
+    const available = await queue(80, funded);
+    const assigned = await poll();
+    expect(
+      assigned.type === "task_assigned" && assigned.taskId === available,
+      `expected the funded task, got ${assigned.type}`,
+    );
+    expect((await readTask(ctx, blocked)).status === "unassigned", "capped task stays queued");
+    await expectFollowUp(blocked);
+
+    expectStatus(
+      await ctx.api("POST", "/api/session-costs", {
+        body: {
+          sessionId: `budget-order-${ctx.nonce}`,
+          agentId: worker,
+          taskId: available,
+          totalCostUsd: 1,
+          harnessCostBilled: true,
+        },
+      }),
+      [201],
+      "record the funded requester's spend",
+    );
+    expectStatus(
+      await ctx.api("POST", `/api/tasks/${available}/finish`, {
+        agentId: worker,
+        body: { status: "completed", output: "done" },
+      }),
+      [200],
+      "free the worker to poll again",
+    );
+    await setBudget(funded, 1);
+    const head = await queue(100, funded);
+    const refused = await poll();
+    expect(
+      refused.type === "budget_refused" &&
+        refused.cause === "user" &&
+        refused.userBudget === 1 &&
+        refused.userSpend === 1,
+      `expected the first requester's $1 refusal, got ${JSON.stringify(refused)}`,
+    );
+    await expectFollowUp(head);
+  });
+}
 
 export const budgetPoolRequesterOrder: Scenario = {
   name: "budget-pool-requester-order",
   order: 9_448,
   async run(ctx) {
-    const capability = `budget-order-${ctx.nonce}`;
-    const lead = await registerLead(ctx, "budget-order");
-    const worker = await registerWorker(ctx, "budget-order");
-    // The lead's refusal follow-up inherits the pool task's capability.
-    for (const id of [worker, lead]) {
-      expectStatus(
-        await ctx.api("PUT", `/api/agents/${id}/profile`, { body: { capabilities: [capability] } }),
-        [200],
-        "set the pool capability",
-      );
-    }
-    const capped = await createUser(ctx, "budget-order-capped");
-    const funded = await createUser(ctx, "budget-order-funded");
-    expectStatus(
-      await ctx.api("PUT", `/api/budgets/user/${capped}`, { body: { dailyBudgetUsd: 0 } }),
-      [200],
-      "set the first requester's budget",
-    );
-    const tasks: string[] = [];
+    // The all-capped poll must exhaust its pool. Other scenarios can leave unassigned work.
+    const sut = await startSut(false, { SLACK_DISABLE: "true" }, {}, undefined, ctx.db.engine);
     try {
-      await withMcp(ctx, lead, async (conn) => {
-        for (const [priority, requester] of [
-          [100, capped],
-          [99, funded],
-        ] as const) {
-          const result = asRecord(
-            await conn.callTool("send-task", {
-              task: `budget-order-${priority}-${ctx.nonce}`,
-              requestedByUserId: requester,
-              requiredCapabilities: [capability],
-              priority,
-            }),
-          );
-          const task = asRecord(asRecord(result.structuredContent).task);
-          expect(
-            task.status === "unassigned" && task.requestedByUserId === requester,
-            "pool task queued for its requester",
-          );
-          tasks.push(asString(task.id, "pool task id"));
-        }
+      await checkRequesterOrder({
+        ...ctx,
+        api: createApiClient(sut.baseUrl, sut.apiKey),
+        connectMcp: createMcpConnector(sut.baseUrl, sut.apiKey),
       });
-      const response = await ctx.api("GET", "/api/poll", { agentId: worker });
-      expectStatus(response, [200], "poll for a funded task");
-      const trigger = asRecord(asRecord(response.json).trigger ?? {});
-      expect(
-        trigger.type === "task_assigned" && trigger.taskId === tasks[1],
-        `expected the funded task, got ${trigger.type}`,
-      );
-      expect((await readTask(ctx, tasks[0]!)).status === "unassigned", "capped task stays queued");
-      const refusals = await ctx.api("GET", "/api/budgets/refusals?limit=500");
-      expectStatus(refusals, [200], "read refusal notifications");
-      const refusal = asRecords(refusals.json, "refusals").find((row) => row.taskId === tasks[0]);
-      expect(
-        refusal?.cause === "user" && !!refusal.followUpTaskId,
-        "first requester retains its refusal and lead follow-up",
-      );
     } finally {
-      for (const id of tasks) {
-        await ctx.api("POST", `/api/tasks/${id}/cancel`, { body: { reason: "e2e cleanup" } });
-      }
-      await retireAgent(ctx, worker);
-      await retireAgent(ctx, lead);
+      await stopSut(sut, false);
     }
   },
 };
