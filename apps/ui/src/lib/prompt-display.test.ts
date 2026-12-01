@@ -88,6 +88,28 @@ describe("parsePromptDisplay", () => {
     ).toEqual([]);
   });
 
+  test("Slack code that opens and closes on text lines stays inside its thread message", () => {
+    const code = "```Daniel  [3:14 PM]\n  we see stalls.\n  \n  any thoughts?```";
+    const display = parsePromptDisplay(
+      `<thread_context>\n<@U1|Taras>: from daniel\n  ${code}\n[Agent]: Daniel is right.\n</thread_context>\n\n[Thread follow-up — 1 message(s) buffered]\n\n<@U1|Taras>: should we merge?`,
+    );
+    expect(display.ask).toBe("should we merge?");
+    expect(display.speaker).toBe("Taras");
+    expect(display.meta).toEqual([{ label: "Thread follow-up", value: "1 buffered message(s)" }]);
+    expect(display.sections[0]?.messages).toEqual([
+      { speaker: "Taras", text: `from daniel\n  ${code}` },
+      { speaker: "Agent", text: "Daniel is right." },
+    ]);
+  });
+
+  test("an unclosed fence stops at the wrapper close tag", () => {
+    const display = parsePromptDisplay(
+      "<thread_context>\n<@U1|Ana>: see\n```\nlog line\n</thread_context>\n\n<@U1|Ana>: why?",
+    );
+    expect(display.ask).toBe("why?");
+    expect(display.sections[0]?.messages).toEqual([{ speaker: "Ana", text: "see\n```\nlog line" }]);
+  });
+
   test("an unclosed tag in a full prompt that ends in … stays text", () => {
     const text = "Add:\n<page_feedback>\nkeep this…";
     expect(parsePromptDisplay(text).ask).toBe(text);
