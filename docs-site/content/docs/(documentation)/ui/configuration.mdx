@@ -571,6 +571,12 @@ still seed normally. Once an external target exists, its schedule can seed on th
 
 Voice-note transcription is configured on the **Transcription** card under **Connect → AI providers**, not on this page. See [Voice notes](/docs/integrations/chat-sdk#voice-notes).
 
+## Task prep concurrency
+
+`RUNNER_PREP_CONCURRENCY` (integer, at least `1`, default `1`) sets how many claimed tasks a worker prepares at once: memories, parent context, repo refresh, skills and prompt, before each session starts. At `1` the worker prepares one task, starts it, then claims the next. Above `1` it claims the next task while earlier ones prepare. Tasks in prep count toward `MAX_CONCURRENT_TASKS`, one git operation runs at a time per clone, follow-ups of one parent start in claim order, and provider sessions start one at a time.
+
+Workers read the value live, so a saved change needs no restart. The row here sets every worker. To raise it for one agent, such as the lead, store an agent-scope value with `set-config`: it overrides the global one.
+
 ## Task titles
 
 `TASK_AUTO_TITLE_ENABLED` (boolean, default `true`, applies on save) gives every new task a short display title. Right after a task is created, the API sends the prompt to a small model and stores the answer as the task title. The sessions sidebar and task lists show that title instead of the first line of the prompt. A title a person sets (session rename) is never replaced, and a prompt shorter than 48 characters keeps the prompt as its title.

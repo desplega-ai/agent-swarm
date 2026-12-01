@@ -121,6 +121,8 @@ export class RunnerPushDelivery {
   private config = false;
   private readonly cancel = new Set<string>();
   private readonly steer = new Set<string>();
+  private readonly heldCancel = new Set<string>();
+  private readonly heldSteer = new Set<string>();
 
   constructor(readonly client: WorkerRealtimeClient) {
     client.onNudge((nudge) => this.receive(nudge));
@@ -164,6 +166,18 @@ export class RunnerPushDelivery {
     this.cancel.clear();
     this.steer.clear();
     return checks;
+  }
+
+  /** Keeps cancel and steer nudges for tasks still in prep: they have no session yet. */
+  holdPrepNudges(checks: DeliveryChecks, preparing?: ReadonlyMap<string, unknown>): void {
+    for (const id of checks.cancelTaskIds) if (preparing?.has(id)) this.heldCancel.add(id);
+    for (const id of checks.steerTaskIds) if (preparing?.has(id)) this.heldSteer.add(id);
+  }
+
+  /** The task left prep: hand its held nudges to the next checks, which see its session. */
+  releasePrepNudges(taskId: string): void {
+    if (this.heldCancel.delete(taskId)) this.cancel.add(taskId);
+    if (this.heldSteer.delete(taskId)) this.steer.add(taskId);
   }
 
   beginPoll(): void {
