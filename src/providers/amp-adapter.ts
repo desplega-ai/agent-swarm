@@ -472,6 +472,8 @@ class AmpSession implements ProviderSession {
   private output: string | undefined;
   private lastAssistantText = "";
   private failure: string | undefined;
+  /** A broken stdin is a symptom: Amp's own error, when it printed one, says why. */
+  private inputFailure: string | undefined;
   private stderr = "";
   private aborted = false;
   private completion: Promise<ProviderResult>;
@@ -1043,7 +1045,7 @@ class AmpSession implements ProviderSession {
         this.readStdout(),
         this.readStderr(),
         this.writeInput(prompt).catch((error) => {
-          this.failure = `Amp stdin write failed: ${scrubSecrets(String(error))}`;
+          this.inputFailure = `Amp stdin write failed: ${scrubSecrets(String(error))}`;
           this.endInput();
           void this.terminate();
         }),
@@ -1060,13 +1062,19 @@ class AmpSession implements ProviderSession {
         this.result !== undefined && (this.result.is_error || this.result.subtype !== "success");
       const output = this.output ?? (this.lastAssistantText || undefined);
       const isError =
-        this.aborted || exitCode !== 0 || !!this.failure || !this.result || resultFailed;
+        this.aborted ||
+        exitCode !== 0 ||
+        !!this.failure ||
+        !!this.inputFailure ||
+        !this.result ||
+        resultFailed;
       const failureReason = isError
         ? this.aborted
           ? "amp session aborted"
           : this.failure ||
             (resultFailed ? this.result?.error || this.result?.result : undefined) ||
             this.stderr.trim().split("\n").slice(-3).join("\n") ||
+            this.inputFailure ||
             `amp exited ${exitCode} without a result`
         : undefined;
       if (failureReason) this.emit({ type: "error", message: failureReason });
