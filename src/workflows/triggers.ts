@@ -396,22 +396,35 @@ export async function handleScheduleTrigger(
   if (workflows.length === 0) return [];
 
   const runIds: string[] = [];
+  let firstFailure: Error | undefined;
   for (const workflow of workflows) {
     const triggerData = {
       scheduleId,
       scheduleName: schedule.name,
       firedAt: new Date().toISOString(),
     };
-    const runId = await startWorkflowExecution(workflow, triggerData, registry, {
-      triggerType: "schedule",
-      triggeredByAgentId: schedule.createdByAgentId,
-      requestedByUserId: schedule.createdBy,
-    });
-    runIds.push(runId);
-    console.log(
-      `[Triggers] Schedule "${schedule.name}" triggered workflow "${workflow.name}" (run: ${runId})`,
-    );
+    try {
+      const runId = await startWorkflowExecution(workflow, triggerData, registry, {
+        triggerType: "schedule",
+        triggeredByAgentId: schedule.createdByAgentId,
+        requestedByUserId: schedule.createdBy,
+      });
+      runIds.push(runId);
+      console.log(
+        `[Triggers] Schedule "${schedule.name}" triggered workflow "${workflow.name}" (run: ${runId})`,
+      );
+    } catch (err) {
+      const failure = err instanceof Error ? err : new Error(String(err));
+      firstFailure ??= failure;
+      console.error(
+        `[Triggers] Schedule ${scheduleId} failed to start workflow ${workflow.id}:`,
+        scrubSecrets(failure.message),
+      );
+    }
   }
+  // An empty result means no bindings and creates a standalone task. If every start
+  // failed, keep the scheduler's error policy. A partial success keeps its cadence.
+  if (runIds.length === 0 && firstFailure) throw firstFailure;
   return runIds;
 }
 
