@@ -21,7 +21,9 @@
     "goals",
     "linear-delivery-loop",
     "slack-reply-gate",
+    "pr-timeline-app",
     "small-company-workflows",
+    "use-cases",
     "---Hot patterns---",
     "patterns"
   ]

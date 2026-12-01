@@ -205,8 +205,8 @@ export function prettyPrintLine(line: string, role: string): void {
         // Non-Claude adapters (opencode, pi) emit a nested `cost` object with
         // CostData fields. Handle both formats gracefully.
         const costObj = json.cost as Record<string, unknown> | undefined;
-        const subtype = (json.subtype as string) ?? (json.isError ? "error" : "success");
         const isError = (json.is_error as boolean) ?? (json.isError as boolean) ?? false;
+        const subtype = (json.subtype as string) ?? (isError ? "error" : "success");
         const duration = (json.duration_ms as number) ?? (costObj?.durationMs as number);
         const costUsd = (json.total_cost_usd as number) ?? (costObj?.totalCostUsd as number);
         const numTurns = (json.num_turns as number) ?? (costObj?.numTurns as number | null);

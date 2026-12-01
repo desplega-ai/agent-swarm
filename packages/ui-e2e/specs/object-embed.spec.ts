@@ -11,6 +11,14 @@ import { expect, test } from "../fixtures";
 const sheetId = "5f0c2a52-58c4-4c11-9e43-6f1f3c0f1a01";
 const boardId = "5f0c2a52-58c4-4c11-9e43-6f1f3c0f1a02";
 
+/**
+ * Budget for an embed's first paint. A cold page load parses the app, fetches the
+ * object and mounts the lazy view: the grid for a sheet, Excalidraw and its canvas
+ * for a board. On a loaded CI runner that took 3.8 s to 5.5 s, past the 5 s expect
+ * default, so every wait on that first paint uses this budget.
+ */
+const pageLoad = { timeout: 15_000 };
+
 type Cell = { v?: number | string | boolean | null; f?: string };
 
 const object = (id: string, kind: string, version: number) => ({
@@ -107,7 +115,7 @@ test("ObjectEmbed sheet: an edited cell saves, recalculates and survives a reloa
     const grid = page.locator('[data-object-kind="sheet"]');
     const a2 = grid.locator('.ag-row[row-id="2"] [col-id="A"]');
     const b2 = grid.locator('.ag-row[row-id="2"] [col-id="B"]');
-    await expect(b2).toHaveText("4");
+    await expect(b2).toHaveText("4", pageLoad);
 
     await a2.dblclick();
     const editor = grid.locator(".ag-cell-editor input");
@@ -123,7 +131,7 @@ test("ObjectEmbed sheet: an edited cell saves, recalculates and survives a reloa
     await editor.press("Escape");
 
     await page.reload();
-    await expect(a2).toHaveText("21");
+    await expect(a2).toHaveText("21", pageLoad);
     await expect(b2).toHaveText("42");
     await clean.assertClean();
   } finally {
@@ -169,7 +177,7 @@ async function stubBoard(page: Page, answers: Array<{ status: number; version: n
 
 async function drawRectangle(page: Page) {
   const canvas = page.locator('[data-object-kind="board"] canvas.interactive');
-  await expect(canvas).toBeVisible();
+  await expect(canvas).toBeVisible(pageLoad);
   const box = await canvas.boundingBox();
   if (!box) throw new Error("board canvas has no box");
   await canvas.click({ position: { x: 20, y: 20 } });

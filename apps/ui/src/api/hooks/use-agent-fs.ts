@@ -270,7 +270,8 @@ export interface AgentFsMediaUrl {
  */
 export function useAgentFsMediaUrl(target: DrivePath, kind: MediaKind): AgentFsMediaUrl {
   const access = useAgentFsAccess();
-  const stat = useAgentFsStat(target).data;
+  const statQuery = useAgentFsStat(target);
+  const stat = statQuery.data;
   const revision = fileRevision(stat);
   const mediaKey = drivePathKey(access, target, "media");
   const enabled = access.client !== null && stat !== undefined;
@@ -338,7 +339,10 @@ export function useAgentFsMediaUrl(target: DrivePath, kind: MediaKind): AgentFsM
   if (presignedUrl) return { url: presignedUrl, tooLarge: false, error: null };
   if (tooLarge) return { url: null, tooLarge: true, error: null };
   if (blobUrl) return { url: blobUrl, tooLarge: false, error: null };
-  return { url: null, tooLarge: false, error: signed.error ?? raw.error };
+  // The URL queries wait on `stat`, so a failed `stat` (a 404 path, a 403
+  // role) is the error: without it the viewer would wait forever.
+  const statError = stat === undefined ? statQuery.error : null;
+  return { url: null, tooLarge: false, error: signed.error ?? raw.error ?? statError };
 }
 
 /**
@@ -935,9 +939,16 @@ export function useSendCombReviewBatch(
   const access = useAgentFsAccess();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (input: Pick<CombReviewBatchInput, "commentIds" | "scopePath" | "note">) =>
-      api.sendCombReviewBatch({ orgId: drive.orgId, driveId: drive.driveId, ...input }),
-    onSuccess: callbacks.onSuccess,
+    mutationFn: (
+      input: Pick<CombReviewBatchInput, "commentIds" | "scopePath" | "note" | "parentTaskId">,
+    ) => api.sendCombReviewBatch({ orgId: drive.orgId, driveId: drive.driveId, ...input }),
+    onSuccess: (result, input) => {
+      if (result.taskId && input.parentTaskId) {
+        void queryClient.invalidateQueries({ queryKey: ["session", input.parentTaskId] });
+        void queryClient.invalidateQueries({ queryKey: ["task-lineage", input.parentTaskId] });
+      }
+      callbacks.onSuccess?.(result);
+    },
     onError: callbacks.onError,
     onSettled: () => queryClient.invalidateQueries({ queryKey: agentFsCommentsKey(access, drive) }),
   });

@@ -3,7 +3,13 @@ import { z } from "zod";
 import type { PermissionVerb } from "../rbac";
 import { getNodeEnv } from "../utils/node-env";
 import { scrubSecrets } from "../utils/secret-scrubber";
-import { jsonError, matchRoute, parseBody, RequestBodyTooLargeError } from "./utils";
+import {
+  jsonError,
+  matchRoute,
+  parseBody,
+  RequestBodyParseError,
+  RequestBodyTooLargeError,
+} from "./utils";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -12,6 +18,7 @@ type HttpMethod = "get" | "post" | "put" | "delete" | "patch";
 interface RouteResponseDef {
   description: string;
   schema?: z.ZodType;
+  headers?: z.ZodObject;
   /**
    * Reason this response intentionally carries no JSON schema — SSE stream,
    * binary download, HTML, redirect, proxied upstream body, intentionally
@@ -465,6 +472,10 @@ export function route<
         }
         if (err instanceof RequestBodyTooLargeError) {
           jsonError(res, err.message, 413);
+          return null;
+        }
+        if (err instanceof RequestBodyParseError) {
+          jsonError(res, err.message, 400);
           return null;
         }
         throw err;

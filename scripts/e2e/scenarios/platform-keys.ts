@@ -1,4 +1,5 @@
-import { asRecord, asRecords, expect, expectStatus } from "../http";
+import { sql } from "../db";
+import { asRecord, asRecords, asString, expect, expectStatus } from "../http";
 import type { Scenario, ScenarioContext } from "../run";
 import {
   cancelQuietly,
@@ -167,7 +168,9 @@ export const platformKeys: Scenario = {
     const row = ctx.db.get<{
       credentialKeySuffix: string | null;
       credentialKeyType: string | null;
-    }>("SELECT credentialKeySuffix, credentialKeyType FROM agent_tasks WHERE id = ?", [taskId]);
+    }>(
+      sql`SELECT "credentialKeySuffix", "credentialKeyType" FROM agent_tasks WHERE id = ${taskId}`,
+    );
     expect(
       row?.credentialKeySuffix === suffixA && row?.credentialKeyType === keyType,
       "report-usage stamps the credential on the task",
@@ -214,6 +217,146 @@ export const platformKeys: Scenario = {
     );
     await cancelQuietly(ctx, running);
     await retireAgent(ctx, worker);
+
+    // ── an agent token reports only keys of pools it holds ───────────────────
+    {
+      const poolType = `${keyType}_SCOPED`;
+      const reporter = await registerWorker(ctx, "key-reporter");
+      const owner = await registerWorker(ctx, "key-owner");
+      const minted = await ctx.api("POST", `/api/agents/${reporter}/token`, { body: {} });
+      expectStatus(minted, [200], "mint the reporter token");
+      const asReporter = { apiKey: asString(asRecord(minted.json).plaintext, "reporter token") };
+      const own = await putConfig(ctx, {
+        scope: "agent",
+        scopeId: reporter,
+        key: poolType,
+        value: `e2e-${ctx.nonce}-aaaaa`,
+        isSecret: true,
+      });
+      const foreign = await putConfig(ctx, {
+        scope: "agent",
+        scopeId: owner,
+        key: poolType,
+        value: `e2e-${ctx.nonce}-bbbbb`,
+        isSecret: true,
+      });
+      try {
+        const rateLimit = (suffix: string) => ({
+          keyType: poolType,
+          keySuffix: suffix,
+          keyIndex: 0,
+          rateLimitedUntil: future,
+          spendCap: { limitUsd: 1, spendUsd: 1, resetsAt: null },
+        });
+        expectStatus(
+          await ctx.api("POST", "/api/keys/report-rate-limit", {
+            ...asReporter,
+            body: rateLimit("aaaaa"),
+          }),
+          [200],
+          "an agent token reports a key of its own pool",
+        );
+        expectStatus(
+          await ctx.api("POST", "/api/keys/report-rate-limit", {
+            ...asReporter,
+            body: { ...rateLimit("bbbbb"), scope: "agent", scopeId: owner },
+          }),
+          [403],
+          "an agent token cannot report a key of another agent's pool",
+        );
+        expect(
+          (
+            await available(ctx, `keyType=${poolType}&totalKeys=1&keySuffixes=bbbbb`)
+          ).spendCappedIndices.join() === "",
+          "the other agent's key stays usable",
+        );
+        // Every route whose write admission reads holds the same line.
+        const key = (suffix: string) => ({ keyType: poolType, keySuffix: suffix, keyIndex: 0 });
+        const opusBlock = {
+          seven_day_opus: {
+            status: "rejected",
+            resetsAt: Math.floor(Date.now() / 1000) + 3_600,
+            lastSeenAt: new Date().toISOString(),
+          },
+        };
+        expectStatus(
+          await ctx.api("POST", "/api/keys/report-auth-failure", {
+            ...asReporter,
+            body: key("aaaaa"),
+          }),
+          [200],
+          "an agent token reports an auth failure on its own pool",
+        );
+        for (const attempt of [1, 2]) {
+          expectStatus(
+            await ctx.api("POST", "/api/keys/report-auth-failure", {
+              ...asReporter,
+              body: { ...key("bbbbb"), scope: "agent", scopeId: owner },
+            }),
+            [403],
+            `auth failure ${attempt} on another agent's pool is refused`,
+          );
+        }
+        expectStatus(
+          await ctx.api("POST", "/api/keys/report-rate-limit-windows", {
+            ...asReporter,
+            body: { ...key("aaaaa"), windows: {} },
+          }),
+          [200],
+          "an agent token reports windows of its own pool",
+        );
+        const refused: Array<[string, string, Record<string, unknown>]> = [
+          ["POST", "report-rate-limit-windows", { ...key("bbbbb"), windows: opusBlock }],
+          [
+            "POST",
+            "report-validation",
+            {
+              keyType: poolType,
+              keys: [{ keyIndex: 0, keySuffix: "bbbbb", ok: false, httpStatus: 401 }],
+            },
+          ],
+          ["POST", "report-seat-mismatch", { ...key("bbbbb"), model: "opus" }],
+          ["POST", "report-usage", key("bbbbb")],
+          ["PATCH", "plan", { keyType: poolType, keySuffix: "bbbbb", plan: null }],
+        ];
+        for (const [method, path, body] of refused) {
+          expectStatus(
+            await ctx.api(method, `/api/keys/${path}`, { ...asReporter, body }),
+            [403],
+            `${path} on another agent's pool is refused`,
+          );
+        }
+        const foreignKey = await available(
+          ctx,
+          `keyType=${poolType}&totalKeys=1&keySuffixes=bbbbb&model=opus`,
+        );
+        expect(
+          foreignKey.availableIndices.join() === "0" &&
+            foreignKey.rejectedIndices.length === 0 &&
+            foreignKey.modelBlockedIndices?.length === 0,
+          "the other agent's key is not benched, rejected or model-blocked",
+        );
+        expectStatus(
+          await ctx.api("POST", "/api/keys/report-rate-limit", {
+            agentId: reporter,
+            body: rateLimit("bbbbb"),
+          }),
+          [200],
+          "the shared key still reports any key",
+        );
+      } finally {
+        for (const suffix of ["aaaaa", "bbbbb"]) {
+          await ctx.api("POST", "/api/keys/clear-rate-limit", {
+            body: { keyType: poolType, keySuffix: suffix },
+          });
+        }
+        await deleteConfig(ctx, asString(own.id, "own pool id"));
+        await deleteConfig(ctx, asString(foreign.id, "foreign pool id"));
+        await ctx.api("DELETE", `/api/agents/${reporter}/token`);
+        await retireAgent(ctx, reporter);
+        await retireAgent(ctx, owner);
+      }
+    }
 
     // ── rate limit, clear, expiry ────────────────────────────────────────────
     await report(ctx, "report-rate-limit", {
@@ -858,19 +1001,9 @@ export const platformKeyPace: Scenario = {
 
       const near = (value: number | undefined, want: number) =>
         typeof value === "number" && Math.abs(value - want) < 0.01;
-      // Flag off (default): the worker ranks by usage; keyPace is reported but unused.
-      expect(
-        (await available(ctx, pool)).selectionStrategy === "usage",
-        "usage is the default strategy",
-      );
-      const row = await putConfig(ctx, { key: "CREDENTIAL_SELECTION_STRATEGY", value: "pace" });
-      cleanup.add("restore the default strategy", async () => {
-        await deleteConfig(ctx, String(row.id));
-        await reloadConfig(ctx);
-      });
-      await reloadConfig(ctx);
+      // Unset (default): the worker ranks by pace.
       const paced = await available(ctx, `${pool}&model=opus`);
-      expect(paced.selectionStrategy === "pace", "the operator setting opts in to pace ranking");
+      expect(paced.selectionStrategy === "pace", "pace is the default strategy");
       expect(
         near(paced.keyPace[0], 0.18 - 2 / 7) && near(paced.keyPace[1], 0.39 - 5 / 7),
         `keyPace is used minus the elapsed share of the week (got ${paced.keyPace.join()})`,
@@ -895,11 +1028,15 @@ export const platformKeyPace: Scenario = {
         [400],
         "an unknown strategy is rejected",
       );
-      await putConfig(ctx, { key: "CREDENTIAL_SELECTION_STRATEGY", value: "usage" });
+      const row = await putConfig(ctx, { key: "CREDENTIAL_SELECTION_STRATEGY", value: "usage" });
+      cleanup.add("restore the default strategy", async () => {
+        await deleteConfig(ctx, String(row.id));
+        await reloadConfig(ctx);
+      });
       await reloadConfig(ctx);
       expect(
         (await available(ctx, pool)).selectionStrategy === "usage",
-        "setting usage switches the worker back to usage ranking",
+        "an explicit usage switches the worker to usage ranking",
       );
     } finally {
       await cleanup.run();
@@ -1143,10 +1280,9 @@ export const platformPoolKeys: Scenario = {
         "the pool shifts down",
       );
       expect(
-        ctx.db.get("SELECT 1 AS one FROM api_key_status WHERE keyType = ? AND keySuffix = ?", [
-          NAN_KEY,
-          goodSuffix,
-        ]) === null,
+        ctx.db.get(
+          sql`SELECT 1 AS one FROM api_key_status WHERE "keyType" = ${NAN_KEY} AND "keySuffix" = ${goodSuffix}`,
+        ) === null,
         "deleting a member retires its key-status row",
       );
       const last = await ctx.api(
@@ -1316,15 +1452,14 @@ export const platformCodexAccounts: Scenario = {
         "delete returns the remaining accounts",
       );
       expect(
-        ctx.db.get("SELECT 1 AS one FROM swarm_config WHERE key = ? AND scope = 'global'", [
-          configKey,
-        ]) === null,
+        ctx.db.get(
+          sql`SELECT 1 AS one FROM swarm_config WHERE key = ${configKey} AND scope = 'global'`,
+        ) === null,
         "the credentials row is deleted",
       );
       expect(
         ctx.db.get(
-          "SELECT 1 AS one FROM api_key_status WHERE keyType = 'CODEX_OAUTH' AND keySuffix = ?",
-          [suffix],
+          sql`SELECT 1 AS one FROM api_key_status WHERE "keyType" = 'CODEX_OAUTH' AND "keySuffix" = ${suffix}`,
         ) === null,
         "deleting the account retires its key-status row",
       );

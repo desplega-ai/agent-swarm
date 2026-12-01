@@ -1,3 +1,4 @@
+import { sql } from "../db";
 // Approval requests: the REST contract (create, read, list, answer, cancel), who may
 // answer and how many answers a policy needs, the late-answer timeout, the MCP tools
 // agents use to ask a person, and approval cards raised by workflow nodes.
@@ -192,8 +193,7 @@ export const workflowApprovals: Scenario = {
       );
       expect(asRecords(created, "questions").length === 5, "all questions are stored");
       const stored = ctx.db.get<{ status: string; title: string }>(
-        "SELECT status, title FROM approval_requests WHERE id = ?",
-        [id],
+        sql`SELECT status, title FROM approval_requests WHERE id = ${id}`,
       );
       expect(stored?.status === "pending" && stored.title === `Ship ${marker}`, "row persisted");
 
@@ -334,7 +334,7 @@ export const workflowApprovals: Scenario = {
       expect(rejected.status === "rejected", "one rejection resolves a min-3 request");
 
       // ── people: user tokens, listed approvers, quorum ───────────────────────
-      const inviteUser = async (role: "requester" | "admin") => {
+      const inviteUser = async (role: string) => {
         const email = `appr-${role}-${ctx.nonce}@example.com`;
         const invite = await ctx.api("POST", "/api/invites", { body: { email, role } });
         expectStatus(invite, [201], `invite a ${role}`);
@@ -398,14 +398,68 @@ export const workflowApprovals: Scenario = {
       );
       await respondApproval(ctx, String(listedOther.id), { go: { approved: true } });
 
-      // Invited users carry no `role`, so a roles list can only refuse them. The
-      // operator is not bound by it.
-      const roleNo = await createRequest(
-        ctx,
-        request({ approvers: { roles: [`no-such-role-${ctx.nonce}`], policy: "any" } }),
+      const reviewerRole = `approval-review-${ctx.nonce}`;
+      expectStatus(
+        await ctx.api("POST", "/api/rbac/roles", {
+          body: { name: reviewerRole, areas: { approvals: "manage" }, sections: ["approvals"] },
+        }),
+        [201],
+        "create an Approvals Manage role",
       );
-      await asUser(String(roleNo.id), { go: { approved: true } }, 403);
-      await respondApproval(ctx, String(roleNo.id), { go: { approved: false } });
+      const reviewer = await inviteUser(reviewerRole);
+      expectStatus(
+        await ctx.api("PATCH", `/api/users/${userId}`, { body: { title: reviewerRole } }),
+        [200],
+        "give the admin a matching title only",
+      );
+      const roleOnly = await createRequest(
+        ctx,
+        request({ approvers: { roles: [reviewerRole], policy: "any" } }),
+      );
+      for (const [apiKey, eligible] of [
+        [token, false],
+        [reviewer.token, true],
+      ] as const) {
+        const detail = await ctx.api("GET", `/api/approval-requests/${roleOnly.id}`, { apiKey });
+        expectStatus(detail, [200], "read role-scoped approval detail");
+        expect(
+          asRecord(asRecord(detail.json).approvalRequest).viewerCanRespond === eligible,
+          `approval detail eligibility must use RBAC. Expected ${eligible}`,
+        );
+        const slim = await ctx.api("GET", "/api/approval-requests?fields=slim&status=pending", {
+          apiKey,
+        });
+        expectStatus(slim, [200], "read role-scoped approval list");
+        const row = asRecords(slim.json, "approvalRequests").find(({ id }) => id === roleOnly.id);
+        expect(
+          row?.viewerCanRespond === eligible,
+          `slim eligibility must use RBAC. Expected ${eligible}`,
+        );
+      }
+      await asUser(String(roleOnly.id), { go: { approved: true } }, 403);
+      const roleAnswer = await ctx.api("POST", `/api/approval-requests/${roleOnly.id}/respond`, {
+        apiKey: reviewer.token,
+        body: { responses: { go: { approved: true } } },
+      });
+      expectStatus(roleAnswer, [200], "custom role may answer");
+      expect(
+        asRecord(asRecord(roleAnswer.json).approvalRequest).resolvedBy === reviewer.userId,
+        "stores the RBAC approver",
+      );
+
+      const noVerb = await createRequest(
+        ctx,
+        request({ approvers: { roles: ["requester"], policy: "any" } }),
+      );
+      expectStatus(
+        await ctx.api("POST", `/api/approval-requests/${noVerb.id}/respond`, {
+          apiKey: requester.token,
+          body: { responses: { go: { approved: true } } },
+        }),
+        [403],
+        "a matching RBAC role still needs approval.respond",
+      );
+      await respondApproval(ctx, String(noVerb.id), { go: { approved: false } });
 
       // { min: 2 }: two distinct responders. The same responder answers once.
       const quorum = await createRequest(ctx, request({ approvers: { policy: { min: 2 } } }));
@@ -582,8 +636,7 @@ export const workflowApprovals: Scenario = {
       const working = await pollUntil(
         async () => {
           const row = ctx.db.get<{ status: string }>(
-            "SELECT status FROM agent_tasks WHERE id = ?",
-            [taskId],
+            sql`SELECT status FROM agent_tasks WHERE id = ${taskId}`,
           );
           return row?.status === "in_progress";
         },
@@ -705,16 +758,14 @@ export const workflowApprovals: Scenario = {
       const followUp = await pollUntil(
         () =>
           ctx.db.query<{ id: string }>(
-            "SELECT id FROM agent_tasks WHERE parentTaskId = ? AND taskType = 'hitl-follow-up'",
-            [taskId],
+            sql`SELECT id FROM agent_tasks WHERE "parentTaskId" = ${taskId} AND "taskType" = 'hitl-follow-up'`,
           ).length === 1,
         15_000,
         200,
       );
       expect(followUp, "the answer created one hitl-follow-up task under the source task");
       const followUpTask = ctx.db.get<{ id: string; agentId: string }>(
-        "SELECT id, agentId FROM agent_tasks WHERE parentTaskId = ? AND taskType = 'hitl-follow-up'",
-        [taskId],
+        sql`SELECT id, "agentId" FROM agent_tasks WHERE "parentTaskId" = ${taskId} AND "taskType" = 'hitl-follow-up'`,
       );
       expect(followUpTask?.agentId === workerId, "the follow-up goes to the agent that asked");
       settleTasks = true;
@@ -954,6 +1005,71 @@ export const workflowApprovals: Scenario = {
         (await getRunDetail(ctx, linkRun.runId)).run.status === "cancelled",
         "the workflow run was cancelled with its request",
       );
+
+      // A resumed approval step routes only on its stored request. A caller cannot forge
+      // approval.resolved for the step's still-pending card (the signal route refuses the
+      // reserved name), and the answer stored through the approval API picks the port.
+      const eventFlow = await createWorkflow(
+        ctx,
+        "appr-event",
+        {
+          nodes: [
+            {
+              id: "ask",
+              type: "human-in-the-loop",
+              config: { title: `Event ${marker}`, questions: [GO], approvers: { policy: "any" } },
+              next: { approved: "yes", rejected: "no" },
+            },
+            { id: "yes", type: "script", config: { runtime: "bash", script: "echo yes" } },
+            { id: "no", type: "script", config: { runtime: "bash", script: "echo no" } },
+          ],
+        },
+        {},
+        workerId,
+      );
+      const eventRun = await triggerWorkflow(ctx, eventFlow, {}, { agentId: workerId });
+      const eventCard = await waitForApproval(ctx, eventRun.runId);
+      const eventStepId = String(stepOf(await getRunDetail(ctx, eventRun.runId), "ask").id);
+      expectStatus(
+        await ctx.api("POST", "/api/workflow-events", {
+          agentId: workerId,
+          body: {
+            name: "approval.resolved",
+            payload: {
+              requestId: String(eventCard.id),
+              status: "approved",
+              responses: { go: { approved: true } },
+              workflowRunId: eventRun.runId,
+              workflowRunStepId: eventStepId,
+            },
+          },
+        }),
+        [403],
+        "publish approval.resolved is refused",
+      );
+      const eventDetail = await getRunDetail(ctx, eventRun.runId);
+      expect(
+        stepOf(eventDetail, "ask").status === "waiting" && !hasStep(eventDetail, "yes"),
+        `a refused publish did not route the step: ${JSON.stringify(stepOf(eventDetail, "ask"))}`,
+      );
+      expect(
+        (await approvalsForRun(ctx, eventRun.runId, "pending")).length === 1,
+        "the request stays pending",
+      );
+      await respondApproval(ctx, String(eventCard.id), { go: { approved: false } });
+      const eventAnswered = await waitForRun(
+        ctx,
+        eventRun.runId,
+        "completed",
+        20_000,
+        "event card",
+      );
+      expect(
+        stepOf(eventAnswered, "ask").nextPort === "rejected",
+        "the stored answer routes the step",
+      );
+      expect(!hasStep(eventAnswered, "yes"), "the approved branch did not run");
+
       const authoring = await ctx.api("POST", "/api/workflows", {
         body: {
           name: `appr-bad-${ctx.nonce}`,

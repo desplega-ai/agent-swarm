@@ -1,5 +1,5 @@
 import * as z from "zod";
-import { getDbClient } from "../be/db";
+import { getStorage } from "../be/storage";
 import { scrubSecrets } from "../utils/secret-scrubber";
 import {
   type AppDefinition,
@@ -314,10 +314,8 @@ async function exportedElementCompatibilityIssues(
   // Phase 4 has no reverse ElementRef index yet. This scan shares no lock with
   // consumer writes, so a concurrent consumer-add can race a producer removal;
   // Phase 6's unresolved-reference error card is the fallback for that TOCTOU.
-  const rows = await getDbClient().query<StoredAppDefinitionRow>(
-    "SELECT id, name, definition FROM apps WHERE id != ? ORDER BY name, id",
-    [appId],
-  );
+  const rows: StoredAppDefinitionRow[] =
+    await getStorage().repos.pages.listOtherAppDefinitions(appId);
   for (const row of rows) {
     let raw: unknown;
     let parseable = false;
@@ -1038,6 +1036,35 @@ function withModelLocks<T>(
  * duration, and one that itself needs the DB lock hangs the process
  * permanently. Keep them pure-DB.
  */
+/**
+ * The migration plan `migrateAppSchema` would run, without writing a row,
+ * the snapshot or the definition. Throws `AppSchemaMigrationError` on the
+ * same issues the real write would.
+ */
+export async function planAppSchemaMigration(input: {
+  appId: string;
+  previousDefinition?: AppDefinition;
+  previousRawDefinition?: unknown;
+  nextDefinition: AppDefinition;
+  migration?: AppMigration;
+  forceElementBreak?: string[];
+}): Promise<AppMigrationReport> {
+  const migration = input.migration ?? {};
+  const modelNames = affectedModelNames(input.previousDefinition, input.nextDefinition, migration);
+  return withModelLocks(input.appId, modelNames, async () => {
+    const plan = await buildPlan(
+      input.appId,
+      input.previousDefinition,
+      input.previousRawDefinition,
+      input.nextDefinition,
+      migration,
+      input.forceElementBreak ?? [],
+    );
+    if (plan.issues.length > 0) throw new AppSchemaMigrationError(plan.issues);
+    return plan.report;
+  });
+}
+
 export async function migrateAppSchema<T>(input: {
   appId: string;
   previousDefinition?: AppDefinition;
@@ -1061,7 +1088,7 @@ export async function migrateAppSchema<T>(input: {
     );
     if (plan.issues.length > 0) throw new AppSchemaMigrationError(plan.issues);
 
-    const result = await getDbClient().transaction(async () => {
+    const result = await getStorage().transaction(async () => {
       await input.snapshot();
       for (const modelPlan of plan.models) {
         for (const row of modelPlan.changedRows) {

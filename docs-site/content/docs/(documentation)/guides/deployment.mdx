@@ -8,7 +8,7 @@ agent:
 
 For Kubernetes, see [Kubernetes and Helm](/docs/guides/kubernetes) for installation, API ingress, dashboard access, and CORS diagnostics.
 
-For the sizing, ownership and rollout decisions around a single production deployment, see [Small tech team operating model](/docs/guides/small-tech-team-operating-model).
+For the sizing, ownership and rollout decisions around a single production deployment, see [Small tech team operating model](/docs/playbooks/use-cases/small-tech-team-operating-model).
 
 ## Docker Compose (Recommended)
 
@@ -48,6 +48,8 @@ API_KEY=your-secret-api-key
 CLAUDE_CODE_OAUTH_TOKEN=your-oauth-token   # Run `claude setup-token` to get this
 SECRETS_ENCRYPTION_KEY=                     # Run `openssl rand -base64 32` and paste here. See "Encryption Key" below.
 AGENT_SWARM_VERSION=                        # Pin a release here. Blank tracks `latest`. See "Pinning the Image Version" below.
+MINIO_ROOT_USER=agentfs                     # MinIO login, also agent-fs's storage key
+MINIO_ROOT_PASSWORD=                        # Run `openssl rand -hex 24` and paste here
 
 # Docker Compose agent IDs (optional overrides)
 # Leave blank to generate a UUID on first boot and reuse it across restarts.
@@ -173,7 +175,7 @@ docker compose --profile tls up -d
 curl -fsS https://swarm-api.example.com/health
 ```
 
-Caddy proxies the API domain to `api:3013`. On the agent-fs domain, `/agentfs/*` goes to `minio:9000` for signed image/PDF/video previews and downloads; all other paths go to `agent-fs:7433`. The bucket path and `Host` header are preserved for S3 signature validation, so previews use the existing file domain without another DNS record. Once it runs, stop exposing ports 3013 and 7433 on a public interface (firewall them or remove the `ports` entries). Certificates persist in the `caddy_data` volume. Requires Docker Compose v2.23.1 or newer for the inline Caddyfile. Caddy publishes host ports 80/443 by default; set `CADDY_HTTP_PORT` / `CADDY_HTTPS_PORT` to remap them, for example under [rootless Podman](/docs/guides/podman-rootless#tls-profile-and-privileged-ports).
+Caddy proxies the API domain to `api:3013`. On the agent-fs domain, `/agentfs/*` goes to `minio:9000` for signed image/PDF/video previews and downloads; all other paths go to `agent-fs:7433`. The bucket path and `Host` header are preserved for S3 signature validation, so previews use the existing file domain without another DNS record. Once it runs, stop exposing ports 3013 and 7433 on a public interface (firewall them or remove the `ports` entries). MinIO ports 9000 and 9001 bind to loopback unless you set `MINIO_BIND_ADDRESS`. Certificates persist in the `caddy_data` volume. Requires Docker Compose v2.23.1 or newer for the inline Caddyfile. Caddy publishes host ports 80/443 by default; set `CADDY_HTTP_PORT` / `CADDY_HTTPS_PORT` to remap them, for example under [rootless Podman](/docs/guides/podman-rootless#tls-profile-and-privileged-ports).
 
 Signed URLs default to `https://${AGENT_FS_DOMAIN}` when `AGENT_FS_DOMAIN` is set, or `http://localhost:9000` otherwise. A non-empty `AGENT_FS_S3_PUBLIC_ENDPOINT` overrides either default and must be an origin browsers can reach over HTTPS for TLS deployments.
 
@@ -310,9 +312,9 @@ docker compose up -d
 
 <h3 id="database-retention">Database retention</h3>
 
-**New installs start with retention on.** On the boot that creates the database, the server stores `SESSION_LOG_RETENTION_DAYS=30`, `SCRIPT_RUNS_RETENTION_DAYS=30`, `EVENTS_RETENTION_DAYS=90`, `AGENT_LOG_RETENTION_DAYS=90` and `CONTEXT_VERSIONS_KEEP_LATEST=100` as global config rows, and rows past those limits are permanently deleted. Delete a key in Settings → Configuration to turn its sweep off; the server never stores it again. To start without a default, set the key in the environment before the first boot: `0` keeps the sweep off, and a valid value applies as is. An install that already exists is not changed on upgrade, and the next paragraph describes it. `WORKFLOW_RUNS_RETENTION_DAYS` is not stored on that boot.
+**New installs start with retention on.** On the boot that creates the database, the server stores `SESSION_LOG_RETENTION_DAYS=30`, `SCRIPT_RUNS_RETENTION_DAYS=30`, `EVENTS_RETENTION_DAYS=90`, `AGENT_LOG_RETENTION_DAYS=90`, `WORKFLOW_RUNS_RETENTION_DAYS=30` and `CONTEXT_VERSIONS_KEEP_LATEST=100` as global config rows, and rows past those limits are permanently deleted. Delete a key in Settings → Configuration to turn its sweep off; the server never stores it again. To start without a default, set the key in the environment before the first boot: `0` keeps the sweep off, and a valid value applies as is. An install that already exists is not changed on upgrade, and the next paragraph describes it.
 
-`SESSION_LOG_RETENTION_DAYS`, `AGENT_LOG_RETENTION_DAYS`, `EVENTS_RETENTION_DAYS`, `SCRIPT_RUNS_RETENTION_DAYS`, and `CONTEXT_VERSIONS_KEEP_LATEST` are disabled until you set them. Each `*_RETENTION_DAYS` value permanently deletes rows older than its window. `CONTEXT_VERSIONS_KEEP_LATEST` is a count, not a window: it keeps that many newest `context_versions` rows per agent and field and deletes older profile history, never the newest version. `SCRIPT_RUNS_RETENTION_DAYS` deletes only finished script runs and their journal, never a running or paused run or a run with an idempotency key. `WORKFLOW_RUNS_RETENTION_DAYS` stays off until set, on a new install and on an existing one. It measures terminal run age from completion, keeps trees with live or recent descendants, and removes steps and unreferenced snapshots with expired runs. Tasks and accepted trigger deduplication survive; old run links return 404. Its dry-run count is the currently deletable tree frontier, which grows as parents are removed. Start with `DB_RETENTION_DRY_RUN=true`, confirm the exact would-delete count via the `agentswarm.db.retention.backlog` metric and `GET /api/metrics`, then enable one table at a time. See the [database-retention runbook](https://github.com/desplega-ai/agent-swarm/blob/main/runbooks/db-retention.md) before activation.
+`SESSION_LOG_RETENTION_DAYS`, `AGENT_LOG_RETENTION_DAYS`, `EVENTS_RETENTION_DAYS`, `SCRIPT_RUNS_RETENTION_DAYS`, `WORKFLOW_RUNS_RETENTION_DAYS`, and `CONTEXT_VERSIONS_KEEP_LATEST` are disabled until you set them. Each `*_RETENTION_DAYS` value permanently deletes rows older than its window. `CONTEXT_VERSIONS_KEEP_LATEST` is a count, not a window: it keeps that many newest `context_versions` rows per agent and field and deletes older profile history, never the newest version. `SCRIPT_RUNS_RETENTION_DAYS` deletes only finished script runs and their journal, never a running or paused run or a run with an idempotency key. `WORKFLOW_RUNS_RETENTION_DAYS` measures terminal run age from completion, keeps trees with live or recent descendants, and removes steps and unreferenced snapshots with expired runs. Tasks and accepted trigger deduplication survive; old run links return 404. Its dry-run count is the currently deletable tree frontier, which grows as parents are removed. Start with `DB_RETENTION_DRY_RUN=true`, confirm the exact would-delete count via the `agentswarm.db.retention.backlog` metric and `GET /api/metrics`, then enable one table at a time. See the [database-retention runbook](https://github.com/desplega-ai/agent-swarm/blob/main/runbooks/db-retention.md) before activation.
 
 Three settings tune the sweep itself, all read fresh on every tick with no restart required:
 
@@ -566,20 +568,20 @@ docker pull ghcr.io/desplega-ai/agent-swarm-worker:1.150.0
 ```bash
 docker build -f Dockerfile.worker -t agent-swarm-worker .
 
-# Override the pinned Claude Code version (default: 2.1.327)
+# Override the pinned Claude Code version (default: 2.1.333)
 docker build -f Dockerfile.worker --build-arg CLAUDE_CODE_VERSION=2.2.0 -t agent-swarm-worker .
 ```
 
 Current worker-image defaults in `Dockerfile.worker`:
 
-- `CLAUDE_CODE_VERSION=2.1.327`
-- `PI_CODING_AGENT_VERSION=1.5.2`
-- `CODEX_VERSION=0.170.0`
-- `OPENCODE_VERSION=2.3.2` (installs `@opencode/cli` and `@opencode/sdk`)
+- `CLAUDE_CODE_VERSION=2.1.333`
+- `PI_CODING_AGENT_VERSION=1.7.0`
+- `CODEX_VERSION=0.172.0`
+- `OPENCODE_VERSION=2.4.3` (installs `@opencode/cli` and `@opencode/sdk`)
 
 The image also sets `DISABLE_AUTOUPDATER=1` so Claude Code stays on the pinned version instead of self-updating at runtime.
 
-The worker image also includes PostgreSQL 16 server binaries for local test setups. Nothing auto-starts unless you set `SWARM_DEP_POSTGRES_ENABLED=true`; in that case the root-stage entrypoint runs [`scripts/init-local-postgres.sh`](https://github.com/desplega-ai/agent-swarm/blob/main/scripts/init-local-postgres.sh) before the worker privilege drop, then starts the cluster as the `worker` user on `localhost:5433` by default. Override with `LOCAL_POSTGRES_DATA_DIR`, `LOCAL_POSTGRES_PORT`, `LOCAL_POSTGRES_USER`, `LOCAL_POSTGRES_PASSWORD`, and `LOCAL_POSTGRES_DB` as needed.
+The worker image also includes PostgreSQL 18 server binaries for local test setups. Nothing auto-starts unless you set `SWARM_DEP_POSTGRES_ENABLED=true`; in that case the root-stage entrypoint runs [`scripts/init-local-postgres.sh`](https://github.com/desplega-ai/agent-swarm/blob/main/scripts/init-local-postgres.sh) before the worker privilege drop, then starts the cluster as the `worker` user on `localhost:5433` by default. Override with `LOCAL_POSTGRES_DATA_DIR`, `LOCAL_POSTGRES_PORT`, `LOCAL_POSTGRES_USER`, `LOCAL_POSTGRES_PASSWORD`, and `LOCAL_POSTGRES_DB` as needed.
 
 Set a non-empty `LOCAL_POSTGRES_PASSWORD` in the worker environment before enabling PostgreSQL. The helper has no password default and reapplies the supplied value to existing clusters on every invocation. Configure password-using clients with that value; loopback binding and local trust authentication are unchanged.
 
@@ -587,7 +589,7 @@ For local Redis, set `SWARM_DEP_REDIS_ENABLED=true`; the root-stage entrypoint r
 
 Both `Dockerfile` and `Dockerfile.worker` now copy the repository `templates/` directory into the image, so system-default skills and templates are available inside compiled deployments without an extra post-build sync step.
 
-The worker image also bundles `/usr/local/bin/install-repo-hooks.sh`. If a registered repo is configured with `hooks: { enabled: true }`, the runner calls that helper after clone/refresh so git hooks are installed automatically inside the worker checkout. For a repo with a `.husky` directory, the helper runs `npm install --ignore-scripts` (no dependency or repo lifecycle script runs) and then the repo's local `husky install`.
+The worker image also bundles `/usr/local/bin/install-repo-hooks.sh`. If a registered repo is configured with `hooks: { enabled: true }`, the runner calls that helper after clone/refresh so git hooks are installed automatically inside the worker checkout. For a repo with a `.husky` directory, the helper runs `npm install --ignore-scripts` (no dependency or repo lifecycle script runs) and then the repo's local `husky` for version 9 and later or `husky install` for earlier versions.
 
 Only the lead, the operator key or a dashboard user may change a repo's `url`, `clonePath` or `hooks` (`repo.exec-config.write`). An agent session token of a non-lead agent gets 403 on such a change. A repo that token creates stores `hooks: { enabled: false }` unless the request sets it, and an explicit `hooks: { enabled: true }` gets 403. A worker on the shared API key acts as the operator. A `url` or `clonePath` that starts with `-` is refused.
 
@@ -664,5 +666,5 @@ sudo bun deploy/update.ts
 - [Architecture Overview](/docs/architecture/overview) — How the system components fit together
 - [Task Lifecycle](/docs/concepts/task-lifecycle) — Graceful shutdown and task resume behavior
 - [Worker Recovery](/docs/guides/worker-recovery-decision) — What happens to running work when a worker stops
-- [Choosing an AI operating model](/docs/guides/choosing-an-ai-operating-model) — A guide for leaders at companies under 100 people on where AI judgment and agent platforms belong in the work.
+- [Choosing an AI operating model](/docs/playbooks/use-cases/choosing-an-ai-operating-model) — A guide for leaders at companies under 100 people on where AI judgment and agent platforms belong in the work.
 - [How to choose a self-hosted AI agent platform for a team](https://www.agent-swarm.dev/blog/omnia/choose-self-hosted-agent-platform-for-teams) — A dated, sourced rule for a team buying a self-hosted agent platform: how six products differ on shared context and worker isolation.

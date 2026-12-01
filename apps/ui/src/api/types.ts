@@ -429,6 +429,8 @@ export interface AgentCredStatus {
   bedrock?: AgentBedrockStatus | null;
   /** Pi-mono only: the `opencode-go` model ids the worker resolves. */
   opencodeGo?: AgentOpencodeGoStatus | null;
+  /** Provider-qualified models reported by the Pi worker. */
+  piModelIds?: string[];
   /** ACP session options most recently advertised by the target. */
   acp?: AgentAcpStatus | null;
 }
@@ -499,6 +501,8 @@ export interface AgentTask {
   output?: string;
   progress?: string;
   model?: string;
+  /** Latest named model reported by a harness session, on task-list rows. */
+  runModel?: string;
   modelTier?: ModelTier;
   /** Concrete model the server resolved when a worker claimed the task. */
   resolvedModel?: string;
@@ -632,6 +636,14 @@ export interface SteeringMessage {
   createdAt: string;
   deliveredAt?: string;
   handledAt?: string;
+  /** Files sent with the message: task attachments of `taskId` (each names its own task). */
+  attachments?: {
+    id: string;
+    taskId: string;
+    name: string;
+    mimeType?: string;
+    sizeBytes?: number;
+  }[];
 }
 
 export interface SteeringMessagesResponse {
@@ -690,6 +702,8 @@ export interface User {
   metadata?: Record<string, unknown>;
   /** Custom avatar, same shapes as an agent's. Null/missing = initials. */
   avatar?: MediaIcon | null;
+  /** RBAC role names. Only on `GET /api/users`, from API 2.16.4. */
+  roles?: string[];
   createdAt: string;
   lastUpdatedAt: string;
 }
@@ -725,6 +739,8 @@ export interface WhoamiGrants {
   verbs: string[];
   /** Role names, e.g. `["requester"]`. */
   roles: string[];
+  /** Dashboard pages the role lists (`src/rbac/sections.ts`). Absent on older APIs. */
+  sections?: string[];
 }
 
 export interface MintTokenResponse {
@@ -739,14 +755,12 @@ export interface ConnectorCodeResponse {
   connectUrl: string;
 }
 
-/** The roles `POST /api/invites` accepts. */
-export type InviteRole = "requester" | "viewer" | "admin";
-
 /** `POST /api/invites` body. */
 export interface CreateInviteInput {
   email: string;
   name?: string;
-  role: InviteRole;
+  /** A main role by name. APIs before 2.16.4 accept admin, requester and viewer only. */
+  role: string;
 }
 
 /** `POST /api/invites` 201. `inviteUrl` carries the one-time code: never log it. */
@@ -766,7 +780,13 @@ export interface InviteExchangeResponse {
   userId: string;
 }
 
-/** One role of `GET /api/rbac/roles`. */
+export type RbacLevel = "none" | "view" | "manage";
+
+/**
+ * One role of `GET /api/rbac/roles`. An API older than `RBAC_ROLES_MIN_VERSION`
+ * omits `sections`, `areas` and `holders`: read them only behind `useRolesGate`,
+ * on a response that carries the area catalog.
+ */
 export interface RbacRole {
   id: string;
   name: string;
@@ -774,10 +794,54 @@ export interface RbacRole {
   isBuiltin: boolean;
   grantsAll: boolean;
   primary: boolean;
+  createdAt: string;
   verbs: string[];
+  /** Dashboard page ids the role shows. */
+  sections: string[];
+  /** Level per area id. Custom roles only. */
+  areas?: Record<string, RbacLevel>;
+  /** How many people hold the role. */
+  holders: number;
+}
+
+/** One product area a custom role can grant a level on. */
+export interface RbacArea {
+  id: string;
+  label: string;
+  /** Dashboard page ids. */
+  pages: string[];
+  levels: RbacLevel[];
+  /** The label of the view level, when it is not "View". */
+  viewLabel?: string;
 }
 
 export interface RbacRolesResponse {
+  roles: RbacRole[];
+  areas: RbacArea[];
+  /** The role of people created outside invites. `effective` is what they get. */
+  defaultRole: { configured: string; effective: string; source: "config" | "env" | "builtin" };
+}
+
+/** Body of `POST /api/rbac/roles`. The name cannot change later. */
+export interface RbacRoleCreateInput {
+  name: string;
+  description: string | null;
+  areas: Record<string, RbacLevel>;
+  sections: string[];
+}
+
+/**
+ * Body of `PATCH /api/rbac/roles/{id}`. `areas` replaces every level. Without
+ * `areas` and `sections` the stored access stays as it is.
+ */
+export type RbacRoleInput = Partial<Omit<RbacRoleCreateInput, "name">> & {
+  /** The access the editor started from. Other stored access fails with `role_changed`. */
+  expected?: Pick<RbacRoleCreateInput, "areas" | "sections">;
+};
+
+/** `GET` and `PUT /api/users/{id}/roles`. */
+export interface UserRbacRoles {
+  userId: string;
   roles: RbacRole[];
 }
 
@@ -1145,7 +1209,8 @@ export type FavoriteItemType =
   | "agent-fs-path"
   | "key"
   | "session"
-  | "hidden-key";
+  | "hidden-key"
+  | "app";
 
 export interface UserFavorite {
   id: string;
@@ -1516,6 +1581,7 @@ export interface SessionCost {
   isError: boolean;
   // Phase 12b: surfaced on each row for the UI badge.
   costSource: SessionCostSource;
+  kind?: "harness" | "system-one";
   harnessCostUsd?: number | null;
   cacheWrite5mTokens?: number | null;
   cacheWrite1hTokens?: number | null;
@@ -2046,6 +2112,10 @@ export interface ScriptRun {
   lastHeartbeatAt?: string;
   idempotencyKey?: string;
   requestedByUserId?: string;
+  /** Set on a durable object call: the class script, the object id and the method. */
+  objectScriptId?: string;
+  objectId?: string;
+  objectMethod?: string;
 }
 
 export type ScriptRunListItem = Omit<ScriptRun, "source" | "args" | "output">;
@@ -2102,6 +2172,8 @@ export interface ScriptListItem {
   createdByAgentId: string | null;
   createdAt: string;
   updatedAt: string;
+  /** `durable` for a DurableObject class script. */
+  kind?: "function" | "durable";
 }
 
 /** Full record served by `GET /api/scripts/{id}` — includes `source` plus parsed `signature`/`argsJsonSchema`. */
@@ -2111,6 +2183,20 @@ export interface ScriptDetail extends ScriptListItem {
   contentHash: string;
   signature: unknown;
   argsJsonSchema: unknown;
+}
+
+/** One durable object, read from the KV namespace `durable:<scriptId>` (key `state/<id>`). */
+export interface DurableObjectEntry {
+  id: string;
+  codeVersion: number | null;
+  stateVersion: number | null;
+  /** Secrets are scrubbed by the KV read. */
+  state: unknown;
+  updatedAt: number;
+  /** Idle TTL expiry (epoch ms), or null when the object never expires. */
+  expiresAt: number | null;
+  /** A call holds the object's lease right now. */
+  busy: boolean;
 }
 
 /** Row served by `GET /api/scripts/{id}/versions` — mirrors ScriptVersionRecord in src/types.ts. */
@@ -3407,11 +3493,16 @@ export interface DbQueryRequest {
   params?: unknown[];
 }
 
+/** SQL dialect of the API's storage engine. */
+export type DbQueryDialect = "sqlite" | "postgres";
+
 export interface DbQueryResponse {
   columns: string[];
   rows: unknown[][];
   elapsed: number;
   total: number;
+  /** Absent on an API from before the Postgres engine (SQLite only). */
+  dialect?: DbQueryDialect;
 }
 
 // Budgets & Pricing — see src/types.ts in the API repo for the source of truth.
@@ -3805,6 +3896,8 @@ export interface StatusComb {
    * "[comb:sent ...]" replies. Null when unknown. Absent on older APIs.
    */
   service_user_id?: string | null;
+  /** The API supports sending review batches as follow-ups. */
+  review_follow_ups?: boolean;
 }
 
 /**
@@ -3849,6 +3942,7 @@ export interface CombRepairedComment {
 }
 
 export interface CombReviewBatchInput {
+  parentTaskId?: string;
   orgId: string;
   driveId: string;
   /** agent-fs root comment ids, 1 to 50. */
@@ -3986,6 +4080,16 @@ export interface PageFeedbackResult {
  * one exposes `agentId` (the listing is bearer-gated, so the creator is
  * visible) — used by the SPA's `/pages` page for the "My pages only" toggle.
  */
+/** `GET /api/link-preview`: `ok: false` when the page could not be read. */
+export interface LinkPreview {
+  url: string;
+  ok: boolean;
+  title: string | null;
+  description: string | null;
+  image: string | null;
+  siteName: string | null;
+}
+
 export interface PageListItem {
   id: string;
   key: string;
@@ -4343,6 +4447,8 @@ export interface AppDefinition {
   icon?: AppIcon;
   /** `sidebar` renders the app shell: page sidebar plus sticky page header. */
   layout?: "sidebar";
+  /** App-wide state: initial values, read and written at `/app/<name>` from every page. */
+  state?: Record<string, unknown>;
 }
 
 /**
@@ -4368,6 +4474,8 @@ export interface AppListItem {
   icon?: AppIcon | null;
   createdAt: string;
   updatedAt: string;
+  /** Whether the viewer starred the app. Set on the list, not on the detail. */
+  favorite?: boolean;
 }
 
 export interface AppDetail extends AppListItem {

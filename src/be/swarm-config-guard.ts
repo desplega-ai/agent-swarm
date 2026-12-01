@@ -1,7 +1,9 @@
 import { validateChatSdkAdaptersValue } from "../integrations/chat-sdk/schema";
 import { parseTelemetryRanking, TELEMETRY_RANKING_KEY } from "../ranking/telemetry-ranking";
+import { RoleNameSchema } from "../rbac/role-name";
 import { validateQuickJSPoolSize } from "../scripts-runtime/executors/quickjs-pool-config";
 import { normalizeSlackReactionShortcode } from "../slack/reaction-shortcode";
+import { SLACK_WORKFLOW_BOT_IDS_KEY, validateSlackWorkflowBotIds } from "../slack/workflow-bots";
 import { ProviderNameSchema } from "../types";
 import {
   UI_SPEC_SCRIPT_ACTIONS_KEY,
@@ -21,7 +23,7 @@ import {
   isFollowUpGateScheduleId,
   parseFollowUpGateScheduleIds,
 } from "../utils/follow-up-gate-schedule-ids";
-import { kindForModelString } from "../utils/internal-ai/models";
+import { INTERNAL_LLM_PROVIDER_OPTIONS, kindForModelString } from "../utils/internal-ai/models";
 import { CREDENTIAL_SELECTION_STRATEGIES } from "../utils/key-usage";
 import { normalizeOrgWebsite } from "../utils/org-website";
 import { parseTaskToolManifest } from "../utils/task-tool-manifest";
@@ -68,6 +70,8 @@ export function teamsSdkEnvKeysSql(): string {
 
 const RESERVED_KEYS = new Set([
   "API_KEY",
+  // getApiKey() reads this name before API_KEY, so it is just as env-only.
+  "AGENT_SWARM_API_KEY",
   "SECRETS_ENCRYPTION_KEY",
   "CORS_ALLOW_ANY_ORIGIN",
   "EXTENSION_ALLOW_LEAD_ACTIVATION",
@@ -82,12 +86,24 @@ const RESERVED_KEYS = new Set([
   // tokens, so only the deployment env may redirect it.
   "GITHUB_URL",
   "GITHUB_API_URL",
+  // Linear host (E2E emulator): the API base receives the OAuth client secret and tokens.
+  "LINEAR_URL",
+  "LINEAR_API_URL",
   // Picks which App installation workers get tokens for; a config writer must not choose it.
   "GITHUB_APP_INSTALLATION_ID",
   // Owners whose repos get a token for their own installation; same reason.
   "GITHUB_APP_REPO_OWNERS",
   // The worker imports this module path into its own process. Deployment env only.
   "OPENCODE_SDK_PATH",
+  // Every script run token goes to this base URL; a config writer must not redirect it.
+  "SCRIPT_API_BASE_URL",
+  // Storage engine selection and its credentials (Postgres decisions D1, D10):
+  // deployment env only, never a config row.
+  "DATABASE_URL",
+  "DATABASE_QUERY_URL",
+  "DATABASE_PASSWORD",
+  // Locates the encryption key file before any config row is read (D2).
+  "SWARM_DATA_DIR",
 ]);
 
 /**
@@ -107,6 +123,9 @@ const API_PROCESS_CONTROL_ENV_KEYS = new Set([
   "BUN_OPTIONS",
   "GCONV_PATH",
   "GLIBC_TUNABLES",
+  // Names the executable the API runs for its own `claude -p` calls
+  // (`defaultSpawnClaudeCli`). Workers read it from their config overlay.
+  "CLAUDE_BINARY",
 ]);
 const API_PROCESS_CONTROL_ENV_PREFIXES = ["LD_", "DYLD_", "BASH_", "BUN_INSPECT"];
 
@@ -151,6 +170,14 @@ export function isInternalConfigKey(key: string): boolean {
   return INTERNAL_CONFIG_KEYS.has(key.toLowerCase());
 }
 
+/**
+ * Keys every generic config read (HTTP list, resolved and by-id routes, and the
+ * get-config / list-config MCP tools) leaves out, whatever the caller's role.
+ */
+export function isHiddenFromConfigReads(key: string): boolean {
+  return isApiOnlyConfigKey(key) || isInternalConfigKey(key);
+}
+
 export function internalConfigKeyError(key: string): Error {
   const lower = key.toLowerCase();
   const owner =
@@ -166,7 +193,7 @@ export function internalConfigKeyError(key: string): Error {
  * Keys only a user (a user token or dashboard session) may write or delete.
  * With RBAC enabled, that user must be an admin. Agents, including the lead,
  * guests and the shared operator key cannot change them. The deployment env
- * can still seed them.
+ * can still supply defaults.
  * `UI_SPEC_SCRIPT_ACTIONS` decides which scripts a card button may run.
  *
  * shortcut: this stops direct writes, not a determined holder of the
@@ -184,9 +211,19 @@ export function internalConfigKeyError(key: string): Error {
  */
 // WORKFLOW_INPUT_ENV_ALLOWLIST limits which server env vars a workflow can read, so an agent
 // (the lead included) must not widen it.
+export const RBAC_DEFAULT_ROLE_KEY = "RBAC_DEFAULT_ROLE";
+
+export function normalizeConfigKey(key: string): string {
+  return key.toUpperCase() === RBAC_DEFAULT_ROLE_KEY ? RBAC_DEFAULT_ROLE_KEY : key;
+}
+
+export class DefaultRoleConfigError extends Error {}
+
 const HUMAN_ONLY_CONFIG_KEYS = new Set([
   UI_SPEC_SCRIPT_ACTIONS_KEY,
   "WORKFLOW_INPUT_ENV_ALLOWLIST",
+  "RESTRICT_WORKER_WRITES",
+  RBAC_DEFAULT_ROLE_KEY,
 ]);
 
 export function isHumanOnlyConfigKey(key: string): boolean {
@@ -194,6 +231,9 @@ export function isHumanOnlyConfigKey(key: string): boolean {
 }
 
 export function humanOnlyConfigKeyError(key: string): string {
+  if (key.toUpperCase() === RBAC_DEFAULT_ROLE_KEY) {
+    return "Changing RBAC_DEFAULT_ROLE requires a user token or dashboard session with full access.";
+  }
   return `Changing key '${key}' requires a user token or dashboard user session. With RBAC enabled, the user must be an admin. Agents and the shared API key cannot change it.`;
 }
 
@@ -324,6 +364,16 @@ function booleanValidators(keys: string[]): Record<string, ConfigValidator> {
 }
 
 /** Build a single `{ KEY: validator }` entry restricted to `options`. */
+function scheduleIdsValidator(key: string): Record<string, ConfigValidator> {
+  const message = `Invalid ${key} (must be comma-separated schedule UUIDs)`;
+  return {
+    [key]: (value: unknown) => {
+      if (typeof value !== "string") return message;
+      return parseFollowUpGateScheduleIds(value).every(isFollowUpGateScheduleId) ? null : message;
+    },
+  };
+}
+
 function enumValidator(key: string, options: string[]): Record<string, ConfigValidator> {
   const listed = options.filter(Boolean).join(", ");
   const message = `Invalid ${key} value (must be one of: ${listed}${options.includes("") ? ", or empty" : ""})`;
@@ -503,8 +553,13 @@ function validateWorkflowInputEnvAllowlist(value: unknown): string | null {
 }
 
 const VALIDATED_KEYS: Record<string, ConfigValidator> = {
+  [RBAC_DEFAULT_ROLE_KEY]: (value) =>
+    RoleNameSchema.safeParse(value).success
+      ? null
+      : "RBAC_DEFAULT_ROLE must be a lowercase role name of at most 40 characters",
   SLACK_DEFAULT_TIMEZONE: (value) =>
     isValidTimezone(value) ? null : "SLACK_DEFAULT_TIMEZONE must be a valid IANA timezone",
+  ...booleanValidators(["RESTRICT_WORKER_WRITES"]),
   WORKFLOW_INPUT_ENV_ALLOWLIST: validateWorkflowInputEnvAllowlist,
   [UI_SPEC_SCRIPT_ACTIONS_KEY]: validateScriptActionAllowlist,
   ...booleanValidators(["RUNTIME_POOLS_ENABLED", "DOCKER_HARDENED"]),
@@ -637,13 +692,9 @@ const VALIDATED_KEYS: Record<string, ConfigValidator> = {
   ...enumValidator("MODEL_WINDOW_EXHAUSTED_POLICY", ["fail", "fallback"]),
   ...enumValidator("CREDENTIAL_SELECTION_STRATEGY", [...CREDENTIAL_SELECTION_STRATEGIES]),
   ...enumValidator("HEARTBEAT_CHECKLIST_GATE_MODE", ["shadow", "enforce"]),
-  // `enforce` is deliberately absent: the follow-up gate only records decisions.
-  ...enumValidator("FOLLOW_UP_GATE_MODE", ["off", "shadow"]),
-  FOLLOW_UP_GATE_SCHEDULE_IDS: (value: unknown) => {
-    const message = "Invalid FOLLOW_UP_GATE_SCHEDULE_IDS (must be comma-separated schedule UUIDs)";
-    if (typeof value !== "string") return message;
-    return parseFollowUpGateScheduleIds(value).every(isFollowUpGateScheduleId) ? null : message;
-  },
+  ...enumValidator("FOLLOW_UP_GATE_MODE", ["off", "shadow", "enforce"]),
+  ...scheduleIdsValidator("FOLLOW_UP_GATE_SCHEDULE_IDS"),
+  ...scheduleIdsValidator("FOLLOW_UP_GATE_ENFORCE_SCHEDULE_IDS"),
   ...enumValidator("SYSTEM_ONE_DEFAULT_PROVIDER", [...SYSTEM_ONE_DEFAULT_PROVIDER_OPTIONS]),
   ...enumValidator("SYSTEM_ONE_EXTRACT_DEFAULT_PROVIDER", [
     ...SYSTEM_ONE_EXTRACT_DEFAULT_PROVIDER_OPTIONS,
@@ -716,8 +767,12 @@ const VALIDATED_KEYS: Record<string, ConfigValidator> = {
     "CHAT_SDK_ENABLED",
     "SLACK_RENDER_V2",
     "SLACK_RENDER_V2_TASK_TREE_ENABLED",
+    "SLACK_REPLY_FOOTER_ENABLED",
     "SLACK_RENDER_V2_DELEGATION",
+    "SLACK_RENDER_V2_QUIET_LEAD_THREADS",
     "SLACK_BLOCK_EXTERNAL_CHANNELS",
+    "SLACK_STOP_BUTTON_ENABLED",
+    "SLACK_FEEDBACK_BUTTONS",
     "GITHUB_DISABLE",
     "GITLAB_DISABLE",
     "AZURE_DEVOPS_DISABLE",
@@ -740,7 +795,10 @@ const VALIDATED_KEYS: Record<string, ConfigValidator> = {
     "BUDGET_ADMISSION_DISABLED",
     "MCP_OAUTH_ALLOW_PRIVATE_HOSTS",
     "OTEL_TRACE_POLL",
+    "OTEL_TRACE_DB_STATEMENTS",
     "OTEL_EXPORT_API_LOGS",
+    "OTEL_PG_METRICS",
+    "OTEL_SWARM_METRICS",
     "ANONYMIZED_TELEMETRY",
     "IMPROVEMENTS_ENABLED",
     "SWARM_HIDE_CLOUD_PROMO",
@@ -754,10 +812,12 @@ const VALIDATED_KEYS: Record<string, ConfigValidator> = {
     "TASK_AUTO_TITLE_ENABLED",
   ]),
   TASK_AUTO_TITLE_MODEL: validateTaskAutoTitleModel,
+  ...enumValidator("INTERNAL_LLM_PROVIDER", ["", ...INTERNAL_LLM_PROVIDER_OPTIONS]),
   ...enumValidator("SLACK_MODE", ["socket", "http"]),
   ...enumValidator("SLACK_THREAD_STEERING", ["off", "lead", "all"]),
   ...enumValidator("SLACK_THREAD_STEERING_MODE", ["steer", "queue"]),
   ...enumValidator("SLACK_SESSION_MIRROR", ["off", "reply", "both"]),
+  [SLACK_WORKFLOW_BOT_IDS_KEY]: validateSlackWorkflowBotIds,
   ...shortcodeValidators([
     "SLACK_REACTION_ACCEPTED",
     "SLACK_REACTION_BUFFERED",
@@ -793,6 +853,7 @@ const VALIDATED_KEYS: Record<string, ConfigValidator> = {
       "DB_QUERY_MCP_MAX_ROWS",
       "AGENT_FS_REQUEST_TIMEOUT_MS",
       "SLACK_CONCLUSION_SETTLE_SEC",
+      "SLACK_CARD_MERGE_WINDOW_SEC",
       "SLACK_CONCLUSION_TIMEOUT_MIN",
       "SLACK_TREE_STALL_MIN",
       "SLACK_TASK_WATCHER_INTERVAL_MS",
@@ -906,6 +967,9 @@ export function validateConfigEntry(entry: {
   if (keyError) return keyError;
   if (isReservedConfigKey(entry.key)) return reservedKeyError(entry.key).message;
   if (isInternalConfigKey(entry.key)) return internalConfigKeyError(entry.key).message;
+  if (entry.key.toUpperCase() === RBAC_DEFAULT_ROLE_KEY && entry.scope !== "global") {
+    return "RBAC_DEFAULT_ROLE requires global scope";
+  }
   return (
     validateConfigValue(entry.key, entry.value) ?? validateExportToEnv(entry.key, entry.exportToEnv)
   );

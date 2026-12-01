@@ -1,3 +1,4 @@
+import { sql, sqlList } from "../db";
 import { asRecord, asRecords, expect, expectStatus, pollUntil } from "../http";
 import type { Scenario, ScenarioContext } from "../run";
 import { cleanupStack, putConfig, reloadConfig } from "./platform-helpers";
@@ -102,7 +103,7 @@ export const platformOnboarding: Scenario = {
       );
       expect(
         ctx.db.get<{ value: string }>(
-          "SELECT value FROM swarm_config WHERE key = 'onboarding_state'",
+          sql`SELECT value FROM swarm_config WHERE key = 'onboarding_state'`,
         ) !== null,
         "the state is stored in swarm_config",
       );
@@ -219,8 +220,7 @@ export const platformOnboarding: Scenario = {
       const embeddingKeys = ["EMBEDDING_API_BASE_URL", "EMBEDDING_MODEL", "EMBEDDING_API_KEY"];
       const storedEmbeddingRows = () =>
         ctx.db.query<{ key: string }>(
-          "SELECT key FROM swarm_config WHERE scope = 'global' AND key IN (?, ?, ?)",
-          embeddingKeys,
+          sql`SELECT key FROM swarm_config WHERE scope = 'global' AND key IN (${sqlList(embeddingKeys)})`,
         );
       const before = storedEmbeddingRows().length;
       for (const [body, label] of [
@@ -422,6 +422,10 @@ export const platformTelemetry: Scenario = {
       );
       expect(first.source === "api-server", `the event comes from the api-server: ${first.source}`);
       expect(asRecord(first.properties).via === "settings", "the event names the `via` we sent");
+      expect(
+        asRecord(first.properties).db_engine === ctx.db.engine,
+        `an api-server event names the storage engine: got ${asRecord(first.properties).db_engine}, want ${ctx.db.engine}`,
+      );
       expect(
         typeof first.actor_anonymous_id === "string" &&
           first.actor_anonymous_id.startsWith("install_"),

@@ -176,7 +176,8 @@ export const getTaskDetailsOutputSchema = swarmToolOutputSchema({
     .looseObject({
       name: z.string().optional(),
       email: z.string().optional(),
-      role: z.string().optional(),
+      title: z.string().optional(),
+      role: z.string().optional().describe("Deprecated alias for title."),
       notes: z.string().optional(),
       comms: z
         .looseObject({
@@ -372,7 +373,13 @@ function fitToBudget(full: DetailsData, include: ReadonlySet<GetTaskDetailsInclu
       ] as const) {
         if (!record) continue;
         for (const [key, value] of Object.entries(record)) {
-          if (typeof value === "string" && key !== "name" && key !== "email" && key !== "role") {
+          if (
+            typeof value === "string" &&
+            key !== "name" &&
+            key !== "email" &&
+            key !== "role" &&
+            key !== "title"
+          ) {
             out.push({ field: `${prefix}.${key}`, value, set: (next) => (record[key] = next) });
           }
         }
@@ -444,6 +451,7 @@ export async function getTaskDetailsHandler(
     ? {
         name: requestedByUser.name,
         email: requestedByUser.email,
+        title: requestedByUser.title,
         role: requestedByUser.role,
         notes: requestedByUser.notes,
         comms: getUserCommsPrefs(requestedByUser),

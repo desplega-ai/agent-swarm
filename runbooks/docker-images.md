@@ -14,7 +14,7 @@ Worker sizes include the bytecode-compiled `agent-swarm` binary (~245 MB, +140 M
 
 Compressed ghcr pull size ≈ 35–45 % of uncompressed.
 
-CI tracks uncompressed amd64 sizes over time via the **ci-metrics** swarm script: merge-gate posts `image.api` + `image.worker-slim` per PR (sticky PR comment with a diff vs main), `docker-and-deploy.yml` posts all three (incl. `image.worker`) on main as the baseline. Contract + query examples: `agent-fs cat docs/ci-metrics.md`. The full worker is intrinsically heavy because it ships **four harnesses** (claude / pi / codex / opencode) + Playwright + a full dev toolchain. Don't chase further cuts without measuring with `docker history <img> --format "{{.Size}}\t{{.CreatedBy}}" | sort -h -r | head -10` first. Known irreducible chunk: `libllvm17t64` (~115 MB) is a hard `Depends:` of `postgresql-16` on Ubuntu 24.04 (NOT a recommends), and `libllvm20`+mesa (~180 MB) is a hard dep chain of `libgbm1`, which Chromium needs — both exist only in the full image.
+CI tracks uncompressed amd64 sizes over time via the **ci-metrics** swarm script: merge-gate posts `image.api` + `image.worker-slim` per PR (sticky PR comment with a diff vs main), `docker-and-deploy.yml` posts all three (incl. `image.worker`) on main as the baseline. Contract + query examples: `agent-fs cat docs/ci-metrics.md`. The full worker is intrinsically heavy because it ships **four harnesses** (claude / pi / codex / opencode) + Playwright + a full dev toolchain. Don't chase further cuts without measuring with `docker history <img> --format "{{.Size}}\t{{.CreatedBy}}" | sort -h -r | head -10` first. Known heavy chunks: `libllvm19` (about 115 MB) comes with `postgresql-18-jit`, a `Recommends:` of the PGDG `postgresql-18` package (the full stage installs recommends), and `libllvm20`+mesa (~180 MB) is a hard dep chain of `libgbm1`, which Chromium needs — both exist only in the full image.
 
 ## Stage map (`Dockerfile.worker`)
 
@@ -37,6 +37,7 @@ Placement rules:
 - **Code-dependent COPYs (the "leaf block") live ONLY in the two leaf stages**, duplicated verbatim and marked `KEEP IN SYNC`. Putting them in `worker-base` would invalidate every heavy `worker-full-base` layer on each `src/` edit.
 - New heavy tool? Decide slim-vs-full deliberately: `worker-base` if the entrypoint or a harness needs it to boot, `worker-full-base` otherwise. If a tool is full-only and the entrypoint references it, guard the entrypoint with `command -v` (see the glab / postgres / redis guards in `docker-entrypoint.sh`).
 - Full-only npm globals go in `/opt/global-deps-full` (separate staging dir) — never extend the base `/opt/global-deps` from `worker-full-base`, that rewrites its node_modules into a duplicate layer.
+- **Order layers by how often they change.** A changed layer rebuilds every layer under it in its stage and in every stage built on it. In `worker-full-base`, the pinned standalone CLIs (amp, qwen, copilot, kiro, …; amp moves almost daily) sit below the Playwright/Chromium layers, in ascending bump frequency. In the leaf block and the API runtime stage, the `src/`-derived COPYs (compiled binary, entrypoint helpers, script bundles) come last. A new pinned CLI goes in that tail by its expected bump rate, never above Playwright.
 
 ### Worker boot helpers
 

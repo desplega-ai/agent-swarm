@@ -2,8 +2,8 @@
 # (once as-is, once again under SLACK_RENDER_V2=true plus the delegated-delivery scenarios,
 # which only exist under v2), renders one PNG per Slack event from the slack-mock journal, and
 # uploads the result as an artifact.
-# Images live on the single-commit `ci-visuals` branch (rebuilt on every run, so history never
-# grows) — but publishing and commenting happen in a SEPARATE workflow,
+# Images live on agent-fs as a public share site per PR commit — but publishing and commenting
+# happen in a SEPARATE workflow,
 # slack-visuals-publish.yml, triggered by `workflow_run` once this one completes. This job
 # always runs with a read-only token (no `contents`/`pull-requests` permission at all), even on
 # a same-repo PR, so fork PRs and same-repo PRs behave identically here: build the visuals,
@@ -13,13 +13,15 @@ name: Slack Visuals
 
 on:
   pull_request:
-    # The frames come from the Slack renderer, the prompts, the runner, and the scenarios in
-    # the visuals-legacy and visuals-v2 groups. loadScenarios() (scripts/e2e/scenarios/
+    # The frames come from the Slack renderer, the Chat SDK adapter (Slack frames from an
+    # HTTP-mode mock), the prompts, the runner, and the scenarios in the visuals-legacy and
+    # visuals-v2 groups. loadScenarios() (scripts/e2e/scenarios/
     # registry.ts) keeps those scenarios in slack-*.ts files, which import only *-helpers.ts
     # files. Another scenario file, a runner doc or the coverage manifest cannot change a
     # frame, so they do not start this workflow. A later pattern overrides an earlier one.
     paths:
       - "src/slack/**"
+      - "src/integrations/chat-sdk/**"
       - "src/prompts/**"
       - "scripts/e2e/**"
       - "!scripts/e2e/scenarios/**"

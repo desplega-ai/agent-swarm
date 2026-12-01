@@ -26,13 +26,17 @@ import {
   syncSkillsToFilesystem,
 } from "../be/skill-sync";
 import { getSkillUsageDetail, getSkillUsageSummary, SKILL_USAGE_WINDOWS } from "../be/skill-usage";
+import { workerWritesRestricted } from "../be/worker-write-restriction";
+import { fetchRemoteSkillFile } from "../github/skill-file";
+import { can, type PermissionVerb, type RbacResource } from "../rbac";
 import {
   AgentSkillSchema,
   SkillFileSchema,
   SkillSchema,
   SkillWithInstallInfoSchema,
 } from "../types";
-import { refuseAgentTokenWithout } from "./request-principal";
+import { getRequestAuth } from "../utils/request-auth-context";
+import { refuseAgentTokenWithout, writePrincipal } from "./request-principal";
 import { route } from "./route-def";
 import { jsonError } from "./utils";
 
@@ -583,6 +587,48 @@ const getAgentSkillsBundleRoute = route({
 
 // ─── Handler ─────────────────────────────────────────────────────────────────
 
+/**
+ * Skill write check for RESTRICT_WORKER_WRITES. It judges every agent caller, including
+ * a worker that sends the shared key with its agent id. A user and the operator pass:
+ * admission checks a user's role.
+ */
+async function refuseRestrictedSkillWrite(
+  req: IncomingMessage,
+  res: ServerResponse,
+  agentId: string | undefined,
+  verb: PermissionVerb,
+  resource: RbacResource = { kind: "none" },
+): Promise<boolean> {
+  const principal = await writePrincipal(getRequestAuth(req), agentId, "anonymous-agent");
+  if (principal.kind === "user" || principal.kind === "operator") return false;
+  if (
+    resource.kind === "agent" &&
+    principal.kind === "agent" &&
+    principal.agentId &&
+    principal.agentId === resource.agentId
+  )
+    return false;
+  if (can({ principal, verb, resource, source: "http" }).allow) return false;
+  jsonError(res, "Forbidden: this skill change requires the lead agent or the skill owner.", 403);
+  return true;
+}
+
+/**
+ * The same check in both modes, for the call sites whose condition does not change:
+ * the restricted check when RESTRICT_WORKER_WRITES is on, else the agent-token check.
+ */
+async function refuseSkillWrite(
+  req: IncomingMessage,
+  res: ServerResponse,
+  agentId: string | undefined,
+  verb: PermissionVerb,
+  resource?: RbacResource,
+): Promise<boolean> {
+  return workerWritesRestricted()
+    ? refuseRestrictedSkillWrite(req, res, agentId, verb, resource)
+    : refuseAgentTokenWithout(req, res, verb, resource);
+}
+
 export async function handleSkills(
   req: IncomingMessage,
   res: ServerResponse,
@@ -629,7 +675,7 @@ export async function handleSkills(
   if (installRemoteRoute.match(req.method, pathSegments)) {
     const parsed = await installRemoteRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
-    if (await refuseAgentTokenWithout(req, res, "skill.install.global")) return true;
+    if (await refuseSkillWrite(req, res, myAgentId, "skill.install.global")) return true;
 
     try {
       const branch = "main";
@@ -638,12 +684,16 @@ export async function handleSkills(
 
       let content = "";
       if (!parsed.body.isComplex) {
-        const response = await fetch(rawUrl);
-        if (!response.ok) {
-          jsonError(res, `Failed to fetch SKILL.md: HTTP ${response.status}`, 400);
+        const fetched = await fetchRemoteSkillFile(
+          parsed.body.sourceRepo,
+          branch,
+          parsed.body.sourcePath,
+        );
+        if (!fetched.ok) {
+          jsonError(res, `Failed to fetch SKILL.md: ${fetched.error}`, 400);
           return true;
         }
-        content = await response.text();
+        content = fetched.content;
       }
 
       let name: string;
@@ -684,6 +734,16 @@ export async function handleSkills(
     const parsed = await syncRemoteRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
 
+    if (workerWritesRestricted()) {
+      const target = parsed.body.skillId ? await getSkillById(parsed.body.skillId) : null;
+      if (
+        await refuseRestrictedSkillWrite(req, res, myAgentId, "skill.update.any", {
+          kind: "owned",
+          ownerAgentId: target?.ownerAgentId ?? null,
+        })
+      )
+        return true;
+    }
     const remoteSkills = parsed.body.skillId
       ? await (async () => {
           const s = await getSkillById(parsed.body.skillId!);
@@ -700,14 +760,16 @@ export async function handleSkills(
     for (const skill of remoteSkills) {
       if (skill.isComplex || !skill.sourceRepo) continue;
       try {
-        const fp = skill.sourcePath ? `${skill.sourcePath}/SKILL.md` : "SKILL.md";
-        const url = `https://raw.githubusercontent.com/${skill.sourceRepo}/${skill.sourceBranch}/${fp}`;
-        const resp = await fetch(url);
-        if (!resp.ok) {
-          errors.push(`${skill.name}: HTTP ${resp.status}`);
+        const fetched = await fetchRemoteSkillFile(
+          skill.sourceRepo,
+          skill.sourceBranch,
+          skill.sourcePath,
+        );
+        if (!fetched.ok) {
+          errors.push(`${skill.name}: ${fetched.error}`);
           continue;
         }
-        const newContent = await resp.text();
+        const newContent = fetched.content;
         const newHash = new Bun.CryptoHasher("sha256").update(newContent).digest("hex");
         const now = new Date().toISOString();
 
@@ -772,12 +834,12 @@ export async function handleSkills(
       jsonError(res, "Skill not found", 404);
       return true;
     }
+    const installTarget = { kind: "agent", agentId: parsed.body.agentId } as const;
     if (
-      parsed.body.agentId !== myAgentId &&
-      (await refuseAgentTokenWithout(req, res, "skill.install.any", {
-        kind: "agent",
-        agentId: parsed.body.agentId,
-      }))
+      workerWritesRestricted()
+        ? await refuseRestrictedSkillWrite(req, res, myAgentId, "skill.install.any", installTarget)
+        : parsed.body.agentId !== myAgentId &&
+          (await refuseAgentTokenWithout(req, res, "skill.install.any", installTarget))
     ) {
       return true;
     }
@@ -795,12 +857,18 @@ export async function handleSkills(
   if (uninstallSkillRoute.match(req.method, pathSegments)) {
     const parsed = await uninstallSkillRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
+    const uninstallTarget = { kind: "agent", agentId: parsed.params.agentId } as const;
     if (
-      parsed.params.agentId !== myAgentId &&
-      (await refuseAgentTokenWithout(req, res, "skill.uninstall.any", {
-        kind: "agent",
-        agentId: parsed.params.agentId,
-      }))
+      workerWritesRestricted()
+        ? await refuseRestrictedSkillWrite(
+            req,
+            res,
+            myAgentId,
+            "skill.uninstall.any",
+            uninstallTarget,
+          )
+        : parsed.params.agentId !== myAgentId &&
+          (await refuseAgentTokenWithout(req, res, "skill.uninstall.any", uninstallTarget))
     ) {
       return true;
     }
@@ -889,7 +957,7 @@ export async function handleSkills(
       return true;
     }
     if (
-      await refuseAgentTokenWithout(req, res, "skill.update.any", {
+      await refuseSkillWrite(req, res, myAgentId, "skill.update.any", {
         kind: "owned",
         ownerAgentId: skill.ownerAgentId,
       })
@@ -951,7 +1019,7 @@ export async function handleSkills(
       return true;
     }
     if (
-      await refuseAgentTokenWithout(req, res, "skill.update.any", {
+      await refuseSkillWrite(req, res, myAgentId, "skill.update.any", {
         kind: "owned",
         ownerAgentId: skill.ownerAgentId,
       })
@@ -988,7 +1056,7 @@ export async function handleSkills(
       return true;
     }
     if (
-      await refuseAgentTokenWithout(req, res, "skill.update.any", {
+      await refuseSkillWrite(req, res, myAgentId, "skill.update.any", {
         kind: "owned",
         ownerAgentId: skill.ownerAgentId,
       })
@@ -1033,7 +1101,20 @@ export async function handleSkills(
   if (createSkillRoute.match(req.method, pathSegments)) {
     const parsed = await createSkillRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
-    if (
+    if (workerWritesRestricted()) {
+      const { ownerAgentId, scope, systemDefault } = parsed.body;
+      const selfScoped = ownerAgentId && (scope ?? "agent") === "agent" && !systemDefault;
+      if (
+        await refuseRestrictedSkillWrite(
+          req,
+          res,
+          myAgentId,
+          "skill.create.swarm",
+          selfScoped ? { kind: "agent", agentId: ownerAgentId } : { kind: "none" },
+        )
+      )
+        return true;
+    } else if (
       ((parsed.body.scope ?? "agent") !== "agent" || parsed.body.systemDefault === true) &&
       (await refuseAgentTokenWithout(req, res, "skill.create.swarm"))
     ) {
@@ -1072,20 +1153,29 @@ export async function handleSkills(
     const parsed = await updateSkillRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
 
+    const restricted = workerWritesRestricted();
+    if (restricted) {
+      const field = z.boolean().optional().safeParse(parsed.body.systemDefault);
+      if (!field.success) {
+        jsonError(res, `Validation error: systemDefault: ${field.error.issues[0]!.message}`, 400);
+        return true;
+      }
+    }
+
     const existing = await getSkillById(parsed.params.id);
     if (!existing) {
       jsonError(res, "Skill not found", 404);
       return true;
     }
     const owned = { kind: "owned", ownerAgentId: existing.ownerAgentId } as const;
-    if (await refuseAgentTokenWithout(req, res, "skill.update.any", owned)) return true;
+    if (await refuseSkillWrite(req, res, myAgentId, "skill.update.any", owned)) return true;
     // Widening a skill to every agent, or handing it to another owner, is a lead decision.
     const { scope, systemDefault, ownerAgentId } = parsed.body;
     if (
       ((scope !== undefined && scope !== existing.scope && scope !== "agent") ||
         systemDefault === true ||
         (Object.hasOwn(parsed.body, "ownerAgentId") && ownerAgentId !== existing.ownerAgentId)) &&
-      (await refuseAgentTokenWithout(req, res, "skill.promote.swarm", owned))
+      (await refuseSkillWrite(req, res, myAgentId, "skill.promote.swarm", owned))
     ) {
       return true;
     }
@@ -1162,7 +1252,7 @@ export async function handleSkills(
       return true;
     }
     if (
-      await refuseAgentTokenWithout(req, res, "skill.delete.any", {
+      await refuseSkillWrite(req, res, myAgentId, "skill.delete.any", {
         kind: "owned",
         ownerAgentId: existing.ownerAgentId,
       })

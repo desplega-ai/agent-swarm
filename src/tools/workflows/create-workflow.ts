@@ -3,6 +3,7 @@ import { z } from "zod";
 import { authorizeAssetKeyWrite } from "@/be/asset-key-auth";
 import { resolveTaskAuditUserId } from "@/be/audit-user";
 import { createWorkflow } from "@/be/db";
+import { workerWritesRestricted } from "@/be/worker-write-restriction";
 import {
   createToolRegistrar,
   findLongScriptTimeoutHint,
@@ -10,8 +11,10 @@ import {
   toolErr,
   toolOk,
 } from "@/tools/utils";
+import { denyUnless } from "@/tools/write-gate";
 import {
   AssetKeySchema,
+  AutomationIntegrationIdSchema,
   CooldownConfigSchema,
   InputValueSchema,
   TriggerConfigSchema,
@@ -115,6 +118,18 @@ export const registerCreateWorkflowTool = (server: McpServer) => {
               "Supported keywords: type, required, properties, enum, const, items. " +
               "Other JSON-Schema keywords are silently ignored.",
           ),
+        requires: z
+          .array(AutomationIntegrationIdSchema)
+          .optional()
+          .describe(
+            "Integrations the workflow needs (slack, github, linear, jira, gsc, agentmail, agentfs). Preflight marks it needs_setup when one is not connected.",
+          ),
+        enabled: z
+          .boolean()
+          .optional()
+          .describe(
+            "Default true. false saves a draft that refuses every trigger until someone enables it.",
+          ),
       }),
       outputSchema: swarmToolOutputSchema({
         yourAgentId: z.string().optional(),
@@ -134,12 +149,20 @@ export const registerCreateWorkflowTool = (server: McpServer) => {
         dir,
         vcsRepo,
         triggerSchema,
+        requires,
+        enabled,
       },
       requestInfo,
     ) => {
-      if (!requestInfo.agentId) {
+      if (!workerWritesRestricted() && !requestInfo.agentId) {
         return toolErr("Agent ID required.");
       }
+      const denied = await denyUnless(
+        requestInfo,
+        "workflow.write.any",
+        "Changing workflows requires a lead agent, operator, or user.",
+      );
+      if (denied) return denied;
       try {
         // Validate definition structure
         const validation = validateDefinition(definition, getExecutorRegistry());
@@ -152,7 +175,10 @@ export const registerCreateWorkflowTool = (server: McpServer) => {
         }
 
         const refKeys = serverRefInputKeys(input);
-        if (refKeys.length > 0 && !(await agentMaySetServerRefInput(requestInfo.agentId))) {
+        if (
+          refKeys.length > 0 &&
+          !(requestInfo.agentId && (await agentMaySetServerRefInput(requestInfo.agentId)))
+        ) {
           return toolErr(serverRefInputDeniedMessage(refKeys));
         }
 
@@ -178,7 +204,9 @@ export const registerCreateWorkflowTool = (server: McpServer) => {
             dir,
             vcsRepo,
             triggerSchema,
-            createdByAgentId: requestInfo.agentId,
+            requires,
+            enabled,
+            createdByAgentId: requestInfo.agentId || undefined,
             createdBy,
           },
           "mcp",

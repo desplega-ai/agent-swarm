@@ -68,11 +68,12 @@ import {
   SEARCH_PROVIDER_IDS,
   type SearchProviderId,
 } from "@/lib/command-palette/route-meta";
+import { RoutesContext, useCanSeeHref } from "@/lib/command-palette/routes-context";
 import { usePaletteIdentity } from "@/lib/command-palette/use-palette-identity";
 import { getConfig } from "@/lib/config";
 import { useRuntimePoolsGate } from "@/lib/runtime-pools";
 import { taskListTitle } from "@/lib/task-title";
-import { useIsAdmin } from "@/lib/use-can";
+import { canSeeWithGrants, useGrantsState } from "@/lib/use-can";
 import { cn } from "@/lib/utils";
 
 /** One command a page adds to the palette. */
@@ -112,7 +113,6 @@ const RegisterContext = createContext<RegisterGroup | null>(null);
 const GroupsContext = createContext<CommandMenuGroupEntry[]>([]);
 const SearchContext = createContext<SearchState | null>(null);
 const OpenContext = createContext<OpenState | null>(null);
-const RoutesContext = createContext<readonly RouteObject[]>([]);
 
 /**
  * Hands the router's route table to the palette. `App` mounts it around the
@@ -219,17 +219,17 @@ function parseScope(text: string): { scope: PaletteScopeId | null; query: string
 
 // --- Gates ---------------------------------------------------------------
 
-type Gate = Pick<PaletteNav, "adminOnly" | "minVersion" | "requires">;
+type Gate = Pick<PaletteNav, "section" | "minVersion" | "requires">;
 
-/** The sidebar's gates for a route or provider: admin, API version, runtime switch. */
+/** The sidebar's gates for a route or provider: the role's pages, API version, runtime switch. */
 function usePaletteGate(): (gate: Gate | undefined) => boolean {
-  const isAdmin = useIsAdmin();
+  const grants = useGrantsState();
   const versionOk = useVersionGate();
   const { data: status } = useStatusContext();
   const runtimePools = useRuntimePoolsGate().open;
   return (gate) => {
     if (!gate) return true;
-    if (gate.adminOnly && !isAdmin) return false;
+    if (!canSeeWithGrants(grants.grants, gate.section, grants)) return false;
     if (gate.minVersion && !versionOk(gate.minVersion)) return false;
     if (gate.requires === "comb") return navRequirementMet("comb", status?.agent_fs?.comb);
     if (gate.requires === "runtime-pools") return runtimePools;
@@ -496,6 +496,7 @@ function PaletteBody({ close }: { close: () => void }) {
   const navigate = useNavigate();
   const location = useLocation();
   const gate = usePaletteGate();
+  const canSeeHref = useCanSeeHref();
   const listRef = useRef<HTMLDivElement>(null);
   const [recents, setRecents] = useState<RecentItem[]>(() => readRecents(getConfig()));
 
@@ -509,6 +510,14 @@ function PaletteBody({ close }: { close: () => void }) {
   const nav = useMemo(() => navEntries(routes), [routes]);
   const visibleNav = nav.filter((entry) => gate(entry));
   const navByPath = useMemo(() => new Map(nav.map((entry) => [entry.path, entry])), [nav]);
+  // A recent passes the gate of its Go to entry, or of its search provider.
+  const visibleRecents = recents.filter((recent) => {
+    const gateOf =
+      recent.kind === "nav"
+        ? navByPath.get(recent.href)
+        : SEARCH_PROVIDERS[recent.kind as SearchProviderId]?.gate;
+    return gate(gateOf);
+  });
   const providers = SEARCH_PROVIDER_IDS.filter((id) => gate(SEARCH_PROVIDERS[id].gate));
   const scopes = PALETTE_SCOPES.filter(
     (entry) =>
@@ -622,8 +631,10 @@ function PaletteBody({ close }: { close: () => void }) {
     : [];
 
   const actionRows: RowProps[] = [];
+  // "Create task" and "Assign new task to" open the Tasks page.
+  const tasksPage = canSeeHref("/tasks");
   if (isAll) {
-    const createTask = matchText("Create task", query, ["new task", "assign"]);
+    const createTask = tasksPage && matchText("Create task", query, ["new task", "assign"]);
     if (createTask) {
       actionRows.push({
         value: "action:create-task",
@@ -634,7 +645,7 @@ function PaletteBody({ close }: { close: () => void }) {
       });
     }
     if (query) {
-      for (const agent of agents ?? []) {
+      for (const agent of tasksPage ? (agents ?? []) : []) {
         const title = `Assign new task to ${agent.name}`;
         const match = matchText(title, query, [agent.role ?? ""]);
         if (!match || !isWordMatch(matchText(agent.name, query, [agent.role ?? ""]))) continue;
@@ -694,7 +705,7 @@ function PaletteBody({ close }: { close: () => void }) {
     }
   }
 
-  const showRecents = isAll && !query && recents.length > 0;
+  const showRecents = isAll && !query && visibleRecents.length > 0;
   const activeProviders = providers.filter((id) => {
     const provider = SEARCH_PROVIDERS[id];
     if (!isAll && provider.scope !== scope) return false;
@@ -750,7 +761,7 @@ function PaletteBody({ close }: { close: () => void }) {
       <CommandList ref={listRef} className="max-h-[min(480px,60vh)] scroll-pt-8 py-1">
         {showRecents ? (
           <CommandGroup heading="Recent">
-            {recents.map((recent) => {
+            {visibleRecents.map((recent) => {
               const icon =
                 recent.kind === "nav"
                   ? navByPath.get(recent.href)?.icon

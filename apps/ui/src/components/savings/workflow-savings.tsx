@@ -83,7 +83,8 @@ export function SavingsHeaderAmount({
         <button
           type="button"
           onClick={onOpen}
-          className="inline-flex items-center gap-1.5 rounded-md border border-status-success/30 bg-status-success/5 px-2 py-0.5 text-xs transition-colors hover:bg-status-success/10"
+          data-slot="button"
+          className="inline-flex items-center gap-1.5 rounded-md border border-status-success/30 bg-status-success/5 px-2 py-0.5 text-xs transition-colors hover:bg-status-success/10 active:scale-[0.97] motion-reduce:active:scale-100"
         >
           <PiggyBank className="size-3.5 text-status-success-strong" />
           <span className="font-mono font-semibold tabular-nums text-status-success-strong">

@@ -1,3 +1,4 @@
+import { sql } from "../db";
 // Workflow definitions over HTTP and MCP: create/list/get/update/patch/delete, version
 // history, executor types, trigger payload validation, and the authoring errors each
 // surface answers with. Run behaviour lives in workflow-engine-*.
@@ -194,8 +195,7 @@ export const workflowDefinitions: Scenario = {
     expect(asRecords({ t: workflow.triggers }, "t")[0]?.type === "webhook", "trigger round-trips");
     expect(workflow.warnings === undefined, "a clean workflow carries no save warnings");
     const row = ctx.db.get<{ name: string; enabled: number; createdByAgentId: string }>(
-      "SELECT name, enabled, createdByAgentId FROM workflows WHERE id = ?",
-      [id],
+      sql`SELECT name, enabled, "createdByAgentId" FROM workflows WHERE id = ${id}`,
     );
     expect(row?.name === workflow.name && row.enabled === 1, "workflow row persisted");
 
@@ -490,6 +490,19 @@ export const workflowDefinitions: Scenario = {
     const refused = await ctx.api("POST", `/api/workflows/${id}/trigger`, { body: {} });
     expectStatus(refused, [400], "trigger a disabled workflow");
     expect(String(asRecord(refused.json).error).includes("disabled"), "disabled error message");
+    const draftResponse = await ctx.api("POST", "/api/workflows", {
+      agentId: workerId,
+      body: { name: `wf-defs-draft-${ctx.nonce}`, definition: original, enabled: false },
+    });
+    expectStatus(draftResponse, [201], "create a disabled draft workflow");
+    const draftId = asString(asRecord(draftResponse.json).id, "draft workflow id");
+    created.push(draftId);
+    expect(
+      asRecord(draftResponse.json).enabled === false,
+      "POST enabled:false saves a disabled draft",
+    );
+    const draftRefused = await ctx.api("POST", `/api/workflows/${draftId}/trigger`, { body: {} });
+    expectStatus(draftRefused, [400], "trigger a workflow created disabled");
     await ctx.api("PUT", `/api/workflows/${id}`, {
       body: { enabled: true, cooldown: null, input: null },
     });
@@ -510,8 +523,7 @@ export const workflowDefinitions: Scenario = {
     const doomedRun = await triggerWorkflow(ctx, doomed, {}, { agentId: workerId });
     await waitForRun(ctx, doomedRun.runId, "completed");
     const runsBefore = ctx.db.get<{ n: number }>(
-      "SELECT COUNT(*) AS n FROM workflow_runs WHERE workflowId = ?",
-      [doomed],
+      sql`SELECT COUNT(*) AS n FROM workflow_runs WHERE "workflowId" = ${doomed}`,
     );
     expect(runsBefore?.n === 1, "the doomed workflow has one run");
     const deleted = await ctx.api("DELETE", `/api/workflows/${doomed}`);
@@ -520,12 +532,10 @@ export const workflowDefinitions: Scenario = {
     expectStatus(await ctx.api("GET", `/api/workflows/${doomed}`), [404], "get after delete");
     expectStatus(await ctx.api("DELETE", `/api/workflows/${doomed}`), [404], "delete twice");
     const left = ctx.db.get<{ n: number }>(
-      "SELECT COUNT(*) AS n FROM workflow_runs WHERE workflowId = ?",
-      [doomed],
+      sql`SELECT COUNT(*) AS n FROM workflow_runs WHERE "workflowId" = ${doomed}`,
     );
     const leftSteps = ctx.db.get<{ n: number }>(
-      "SELECT COUNT(*) AS n FROM workflow_run_steps WHERE runId = ?",
-      [doomedRun.runId],
+      sql`SELECT COUNT(*) AS n FROM workflow_run_steps WHERE "runId" = ${doomedRun.runId}`,
     );
     expect(left?.n === 0 && leftSteps?.n === 0, "delete removes the runs and their steps");
     expectStatus(
@@ -568,9 +578,22 @@ export const workflowDefinitions: Scenario = {
         "create-workflow reports the workflow",
       );
       expect(
-        ctx.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM workflows WHERE id = ?", [mcpId])
+        ctx.db.get<{ n: number }>(sql`SELECT COUNT(*) AS n FROM workflows WHERE id = ${mcpId}`)
           ?.n === 1,
         "create-workflow persisted the row",
+      );
+      const mcpDraft = await callToolOk(connection, "create-workflow", {
+        name: `${mcpName}-draft`,
+        definition: { nodes: [bash("d1", "draft-one")] },
+        enabled: false,
+        requires: ["slack"],
+      });
+      const mcpDraftWorkflow = asRecord(mcpDraft.structured.workflow);
+      created.push(asString(mcpDraftWorkflow.id, "mcp draft workflow id"));
+      expect(
+        mcpDraftWorkflow.enabled === false &&
+          JSON.stringify(mcpDraftWorkflow.requires) === JSON.stringify(["slack"]),
+        "create-workflow saves enabled:false and requires",
       );
 
       const mcpGot = await callToolOk(connection, "get-workflow", { id: mcpId });
@@ -683,14 +706,13 @@ export const workflowDefinitions: Scenario = {
       );
 
       const mcpVersions = ctx.db.get<{ n: number }>(
-        "SELECT COUNT(*) AS n FROM workflow_versions WHERE workflowId = ?",
-        [mcpId],
+        sql`SELECT COUNT(*) AS n FROM workflow_versions WHERE "workflowId" = ${mcpId}`,
       );
       expect(mcpVersions?.n === 3, `three tool edits wrote three versions, got ${mcpVersions?.n}`);
 
       const mcpDeleted = await callToolOk(connection, "delete-workflow", { id: mcpId });
       expect(mcpDeleted.text.includes(mcpId), "delete-workflow names the workflow");
-      created.pop();
+      created.splice(created.indexOf(mcpId), 1);
       await callToolErr(connection, "delete-workflow", { id: mcpId }, "not found");
       expectStatus(await ctx.api("GET", `/api/workflows/${mcpId}`), [404], "tool-deleted workflow");
     } finally {

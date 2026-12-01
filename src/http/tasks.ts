@@ -11,7 +11,6 @@ import {
   failTask,
   getAgentById,
   getAllTasks,
-  getDbClient,
   getInProgressTasksByContextKey,
   getLeadAgent,
   getLogsByTaskId,
@@ -45,6 +44,7 @@ import {
 import {
   getModelProfileByName,
   hasUnreadableCredentialAllowlist,
+  modelGroupRefError,
   modelProfileRefError,
   taskProfileError,
 } from "../be/db/model-profiles";
@@ -64,6 +64,7 @@ import {
   STEERING_MOVED_ERROR,
   SteeringRequestError,
 } from "../be/steering";
+import { getStorage } from "../be/storage";
 import { getTaskCitations, TaskCitationSchema } from "../be/task-citations";
 import { getTaskUiSpec, TaskUiSpecSchema } from "../be/task-ui-spec";
 import { can, isRbacEnabled, type RbacPrincipal, type RbacResource } from "../rbac";
@@ -71,6 +72,7 @@ import { mirrorSessionPrompt } from "../slack/session-mirror";
 import { chatThreadOfContextKey } from "../tasks/context-key";
 import { TaskCreationBlockedError, TaskRoutingAuthorizationError } from "../tasks/errors";
 import { prepareTaskWithSiblingAwareness } from "../tasks/sibling-awareness";
+import { slackChannelFromContextKey } from "../tasks/slack-routing";
 import { finalizeSkippedTaskReaction, skipReasonFrom } from "../tasks/task-skip";
 import { guardTerminalTaskResultWrite } from "../tasks/terminal-result-guard";
 import {
@@ -89,6 +91,7 @@ import {
   AssetKeySchema,
   type FallbackHop,
   isTerminalTaskStatus,
+  MAX_STEERING_ATTACHMENTS,
   ModelProfileCredentialsSchema,
   ModelTierSchema,
   OnUnsupportedSchema,
@@ -180,6 +183,7 @@ const AgentTaskSummarySchema = AgentTaskSchema.pick({
   resolvedEffort: true,
   profile: true,
   resolvedProfile: true,
+  modelGroup: true,
   provider: true,
   requestedByUserId: true,
   progress: true,
@@ -189,6 +193,10 @@ const AgentTaskSummarySchema = AgentTaskSchema.pick({
   statusKind: true,
   peakContextPercent: true,
   totalCostUsd: true,
+});
+
+const TaskListItemSchema = AgentTaskSummarySchema.extend({
+  runModel: z.string().optional().describe("Latest named model reported by a harness session."),
 });
 
 /** `/api/tasks?fields=timeline` item — mirrors `AgentTaskTimelineItem` in ../types. */
@@ -307,6 +315,12 @@ const listTasks = route({
     createdBefore: z.string().datetime().optional(),
     /** Comma-separated source filter (e.g. `ui,slack`). Omit to include all. */
     source: z.string().optional(),
+    tags: z
+      .string()
+      .optional()
+      .describe(
+        "Comma-separated tags (e.g. `alert:abc123,obs-lite`). Returns tasks that carry any of them, matched case-insensitively. Omit to include all.",
+      ),
     /**
      * When present, restrict results to tasks where `agent_tasks.requestedByUserId`
      * equals this value. The sentinel `none` matches rows where it IS NULL
@@ -315,8 +329,9 @@ const listTasks = route({
     requestedByUserId: z.string().min(1).optional(),
     /** `createdAt` enables stable time-axis paging; default preserves table freshness ordering. */
     orderBy: z.enum(["lastUpdatedAt", "createdAt"]).optional(),
-    limit: z.coerce.number().int().optional(),
-    offset: z.coerce.number().int().optional(),
+    // The dashboard activity timeline reads the newest 1200 tasks in one page.
+    limit: z.coerce.number().int().min(0).max(1200).optional(),
+    offset: z.coerce.number().int().min(0).optional(),
     /**
      * `full` restores the legacy shape (full `task` text + all fields);
      * `timeline` is the dashboard timeline's narrow shape; default is slim.
@@ -337,7 +352,7 @@ const listTasks = route({
       schema: z.object({
         tasks: z.union([
           z.array(AgentTaskSchema),
-          z.array(AgentTaskSummarySchema),
+          z.array(TaskListItemSchema),
           z.array(AgentTaskTimelineItemSchema),
         ]),
         /** Present only when the request passed `includeTotal=true`. */
@@ -398,6 +413,8 @@ const createTask = route({
       effort: ReasoningEffortSchema.optional(),
       /** Model profile name, applied at claim. Exclusive with `model` and `modelTier`. */
       profile: z.string().trim().min(1).optional(),
+      /** Model group name, resolved per agent at claim. Exclusive with `model`, `modelTier` and `profile`. */
+      modelGroup: z.string().trim().min(1).optional(),
       /**
        * Create in `draft` status instead of the normal pending/unassigned/offered
        * status (#1240) — the task exists and is visible to its owner, but is not
@@ -406,8 +423,29 @@ const createTask = route({
        * once the upload batch settles (or it self-promotes on a timeout).
        */
       draft: z.boolean().optional(),
+      slackChannelId: z
+        .string()
+        .trim()
+        .min(1)
+        .optional()
+        .describe(
+          "Slack channel the task's progress and outcome post to. Set together with `slackThreadTs`. Needs `task.slack.thread.bind`.",
+        ),
+      slackThreadTs: z
+        .string()
+        .trim()
+        .min(1)
+        .optional()
+        .describe("Slack thread ts in `slackChannelId` the task posts into."),
     })
     .superRefine((body, ctx) => {
+      if ((body.slackChannelId === undefined) !== (body.slackThreadTs === undefined)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "slackChannelId and slackThreadTs must both be set, or both omitted.",
+          path: [body.slackChannelId === undefined ? "slackChannelId" : "slackThreadTs"],
+        });
+      }
       if ((body.agentId !== undefined || body.offeredTo !== undefined) && !body.routingReason) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
@@ -426,7 +464,7 @@ const createTask = route({
     410: { description: "The task created under this Idempotency-Key was deleted" },
     403: {
       description:
-        "Parent/session access denied, unauthorized chat-thread binding, routing requirements reject the assignment, or an Idempotency-Key replay of a task whose session the caller can no longer read",
+        "Parent/session access denied, unauthorized chat-thread or Slack-thread binding, routing requirements reject the assignment, or an Idempotency-Key replay of a task whose session the caller can no longer read",
     },
     422: {
       description: "Task creation blocked by an extension",
@@ -490,6 +528,10 @@ const updateSession = route({
     200: { description: "Session ID updated", schema: AgentTaskSchema },
     404: { description: "Task not found" },
   },
+  rbac: {
+    ungated:
+      "worker runner endpoint for its own task; the route's session posture gates any user caller",
+  },
 });
 
 const cancelTaskRoute = route({
@@ -526,6 +568,9 @@ const steerTaskRoute = route({
     // feed can say where a steer originated.
     source: SteeringSourceSchema.optional(),
     requestedByUserId: z.string().optional(),
+    // Files uploaded to this task first (`POST /api/fs/tasks/{id}/files`).
+    // The worker receives a fetch command for each one.
+    attachmentIds: z.array(z.string().min(1)).max(MAX_STEERING_ATTACHMENTS).optional(),
   }),
   rbac: { permission: "task.steer.own" },
   responses: {
@@ -704,6 +749,7 @@ const updateTaskProgressRoute = route({
   session: { taskParam: "id" },
   summary: "Update task progress text",
   tags: ["Tasks"],
+  rbac: { permission: "task.progress.write" },
   params: z.object({ id: z.string() }),
   body: z.object({ progress: z.string().min(1) }),
   responses: {
@@ -744,6 +790,10 @@ const finishTask = route({
       description: "Differing terminal result text was discarded",
       schema: FinishTaskConflictSchema,
     },
+  },
+  rbac: {
+    ungated:
+      "worker runner endpoint for its own task; the route's session posture gates any user caller",
   },
 });
 
@@ -872,6 +922,10 @@ const supersedeTaskRoute = route({
     403: { description: "Task belongs to another agent" },
     404: { description: "Task not found" },
   },
+  rbac: {
+    ungated:
+      "worker runner endpoint for its own task; the route's session posture gates any user caller",
+  },
 });
 
 const updateTaskVcsRoute = route({
@@ -894,6 +948,10 @@ const updateTaskVcsRoute = route({
     404: { description: "Task not found" },
   },
   auth: { apiKey: true },
+  rbac: {
+    ungated:
+      "worker runner endpoint for its own task; the route's session posture gates any user caller",
+  },
 });
 
 const updateTaskTitleRoute = route({
@@ -1039,6 +1097,25 @@ async function mayBindChatThread(principal: RbacPrincipal): Promise<boolean> {
 }
 
 /**
+ * May this caller bind a new task to a Slack thread? The task's agent then posts its progress
+ * and outcome there. The operator may; an agent uses `send-task`. A user needs admin, or a
+ * role with `task.slack.thread.bind`.
+ */
+async function mayBindSlackThread(principal: RbacPrincipal): Promise<boolean> {
+  if (principal.kind === "user") {
+    if (!isRbacEnabled()) return true;
+    const grant = await getUserGrant(principal.userId);
+    return grant.grantsAll || grant.verbs.has("task.slack.thread.bind");
+  }
+  return can({
+    principal,
+    verb: "task.slack.thread.bind",
+    resource: { kind: "none" },
+    source: "http",
+  }).allow;
+}
+
+/**
  * Sibling awareness copies the open tasks under a contextKey into the new task, and may pick
  * one as its parent. A non-admin user may name a context only when they may write each of
  * its open tasks.
@@ -1109,6 +1186,11 @@ export async function handleTasks(
       if (validated.length > 0) source = validated;
     }
 
+    const tags = parsed.query.tags
+      ?.split(",")
+      .map((t) => t.trim())
+      .filter(Boolean);
+
     // Every shape carries task text, so a user sees only sessions they can
     // read, and `total` counts the same rows.
     const actor = await resolveSessionActor(req, myAgentId, {
@@ -1127,6 +1209,7 @@ export async function handleTasks(
       createdAfter: parsed.query.createdAfter || undefined,
       createdBefore: parsed.query.createdBefore || undefined,
       source,
+      tags: tags && tags.length > 0 ? tags : undefined,
       requestedByUserId:
         parsed.query.requestedByUserId && parsed.query.requestedByUserId !== "none"
           ? parsed.query.requestedByUserId
@@ -1267,6 +1350,24 @@ export async function handleTasks(
       );
       return true;
     }
+    // createTaskExtended backfills the Slack fields from a slack-family contextKey, and its
+    // normalization keeps the contextKey's thread over explicit fields, so naming a Slack
+    // thread in the contextKey binds it as surely as the fields do. Only the parent's own
+    // thread is exempt: parent access is checked above.
+    const contextSlack = slackChannelFromContextKey(parsed.body.contextKey);
+    const bindsSlackThread =
+      Boolean(parsed.body.slackChannelId) ||
+      (contextSlack !== null &&
+        (contextSlack.channelId !== parentTask?.slackChannelId ||
+          contextSlack.threadTs !== parentTask?.slackThreadTs));
+    if (bindsSlackThread && !(await mayBindSlackThread(principal))) {
+      jsonError(
+        res,
+        "Permission denied: binding a task to a Slack thread needs task.slack.thread.bind.",
+        403,
+      );
+      return true;
+    }
     if (
       parsed.body.contextKey &&
       parsed.body.contextKey !== parentTask?.contextKey &&
@@ -1279,6 +1380,7 @@ export async function handleTasks(
     // the worker loads config from, so the profile check judges the same pool.
     const profileError = await taskProfileError({
       profile: parsed.body.profile,
+      modelGroup: parsed.body.modelGroup,
       ...splitLegacyModelAlias({ model: parsed.body.model, modelTier: parsed.body.modelTier }),
       agentId: defaultAgentId,
       vcsRepo: vcsRepo ?? parentTask?.vcsRepo,
@@ -1341,6 +1443,8 @@ export async function handleTasks(
           source: parsed.body.source || "api",
           outputSchema: parsed.body.outputSchema || undefined,
           contextKey: parsed.body.contextKey || undefined,
+          slackChannelId: parsed.body.slackChannelId,
+          slackThreadTs: parsed.body.slackThreadTs,
           requestedByUserId,
           status: parsed.body.draft ? "draft" : undefined,
           ...splitLegacyModelAlias({
@@ -1349,20 +1453,23 @@ export async function handleTasks(
           }),
           effort: parsed.body.effort,
           profile: parsed.body.profile,
+          modelGroup: parsed.body.modelGroup,
         },
         { origin: "rest", allowCustomModel: parsed.body.allowCustomModel },
       );
       // Extension pre-hooks ran above, outside the transaction; the key record
       // commits with the task, so a rollback drops both.
       const task = claim
-        ? await getDbClient().transaction(async () => {
+        ? await getStorage().transaction(async () => {
             // A concurrent request with this key committed while this one got ready.
             if (await findAcceptedTaskCreate(claim)) throw new IdempotencyKeyTakenError();
             const created = await createTaskExtended(prepared.description, prepared.options);
             await recordAcceptedTaskCreate(claim, created.id);
             return created;
           })
-        : await createTaskExtended(prepared.description, prepared.options);
+        : await createTaskExtended(prepared.description, prepared.options, {
+            readCommitted: true,
+          });
 
       ensure({
         id: "created",
@@ -1382,7 +1489,7 @@ export async function handleTasks(
 
       // A person's Sessions follow-up shows up in the session's Slack thread too.
       if (principal.kind === "user" || principal.kind === "operator") {
-        getDbClient().afterCommit(() => mirrorSessionPrompt(task));
+        getStorage().afterCommit(() => mirrorSessionPrompt(task));
       }
 
       createTask.respond(res, 201, task);
@@ -1412,7 +1519,11 @@ export async function handleTasks(
         jsonError(res, error.message, 400);
         return true;
       }
-      // The profile was deleted between taskProfileError and the insert.
+      // The profile or group was deleted between taskProfileError and the insert.
+      if (modelGroupRefError(error)) {
+        jsonError(res, `Unknown model group "${parsed.body.modelGroup}"`, 400);
+        return true;
+      }
       if (modelProfileRefError(error) === "missing") {
         jsonError(res, `Unknown model profile "${parsed.body.profile}"`, 400);
         return true;
@@ -1450,7 +1561,7 @@ export async function handleTasks(
     }
     // A draft holds back its mirror until its uploads settle, like its claim.
     if (existingTask.status === "draft") {
-      getDbClient().afterCommit(() => mirrorSessionPrompt(promoted));
+      getStorage().afterCommit(() => mirrorSessionPrompt(promoted));
     }
 
     promoteDraftTaskRoute.respond(res, 200, promoted);
@@ -1466,7 +1577,7 @@ export async function handleTasks(
     // the offeree while a task is offered or in review (its review session), else
     // strictly the assignee, so a stale offer never grants a write.
     // Check and write in one transaction so a reassignment cannot slip between.
-    const task = await getDbClient().transaction(async () => {
+    const task = await getStorage().transaction(async () => {
       if (auth?.kind === "agent") {
         if (auth.taskId !== null && auth.taskId !== parsed.params.id) return "forbidden";
         const existing = await getTaskById(parsed.params.id);
@@ -1653,6 +1764,7 @@ export async function handleTasks(
           authUserId(auth) || requestedByUserId ? "user" : createdByAgentId ? "agent" : "system",
         createdByAgentId,
         createdByUserId: requestedByUserId,
+        attachmentIds: parsed.body.attachmentIds,
       });
       steerTaskRoute.respond(res, 200, result);
     } catch (error) {
@@ -1915,7 +2027,7 @@ export async function handleTasks(
     const principal = await resolveTaskWritePrincipal(req, myAgentId);
 
     // Check and write in one transaction so a reassignment cannot slip between.
-    const status = await getDbClient().transaction(async (): Promise<200 | 403 | 404> => {
+    const status = await getStorage().transaction(async (): Promise<200 | 403 | 404> => {
       const task = await getTaskById(parsed.params.id);
       if (!task) return 404;
       const decision = can({
@@ -1998,8 +2110,19 @@ export async function handleTasks(
     ): r is Extract<FinishTaskTransactionResult, { task: AgentTask; wasPaused: boolean }> =>
       !("alreadyFinished" in r && r.alreadyFinished);
 
-    const result = await getDbClient().transaction(
+    // Decision D7 opt-down: on Postgres this transaction runs at READ COMMITTED.
+    // Reason: under SERIALIZABLE, 72% of finishes retried in stress-poll-claim on
+    // a seeded database (ledger part 7), from predicate reads of agent_tasks
+    // (capacity count, dependents). Locks that keep the old invariants, taken in
+    // the poll write pass order (agent, then task): the caller's agent row (its
+    // capacity count and status write run one at a time, and never beside its
+    // own poll claim), then the task row (one finish per task; the terminal
+    // guard and every status write read the locked row). Each status write also
+    // keeps its `status NOT IN terminal` guard. Scenario: stress-task-finish.
+    const result = await getStorage().transaction(
       async (): Promise<FinishTaskTransactionResult> => {
+        await getStorage().repos.agents.lockAgent(myAgentId);
+        await getStorage().repos.tasks.lockTask(parsed.params.id);
         const task = await getTaskById(parsed.params.id);
 
         if (!task) {
@@ -2079,6 +2202,7 @@ export async function handleTasks(
 
         return { task: updatedTask, wasPaused };
       },
+      { isolation: "read committed" },
     );
 
     if (hasFinishError(result)) {
@@ -2241,7 +2365,7 @@ export async function handleTasks(
     const parsed = await updateTaskVcsRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
     const auth = getRequestAuth(req);
-    const task = await getDbClient().transaction(async () => {
+    const task = await getStorage().transaction(async () => {
       if (auth?.kind === "agent") {
         const existing = await getTaskById(parsed.params.id);
         if (!existing) return null;

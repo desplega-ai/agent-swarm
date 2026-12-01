@@ -1,3 +1,4 @@
+import { sql } from "../db";
 import { asRecord, asString, expect, expectStatus } from "../http";
 import type { Scenario, ScenarioContext } from "../run";
 import { upsertScript } from "./script-helpers";
@@ -27,8 +28,9 @@ function skillMarkdown(name: string): string {
 
 /**
  * Flow `agent-access-tokens`: an agent-bound token must hold the route's permission on
- * swarm-wide admin routes (heartbeat, MCP OAuth, MCP servers, repos, script endpoints,
- * skills, trackers). The shared key with an X-Agent-ID, and the lead's own token, still pass.
+ * swarm-wide admin routes (heartbeat, config reload, MCP OAuth, MCP servers, repos, script endpoints,
+ * skills, prompt templates, trackers, budget writes). The shared key with an X-Agent-ID,
+ * and the lead's own token, still pass.
  */
 export const platformAgentTokenPermissions: Scenario = {
   name: "platform-agent-token-permissions",
@@ -59,6 +61,25 @@ export const platformAgentTokenPermissions: Scenario = {
         [200],
         "sweep with the lead token",
       );
+
+      // ── config reload ──────────────────────────────────────────────────────
+      for (const path of ["/api/config/reload", "/internal/reload-config"]) {
+        expectStatus(
+          await ctx.api("POST", path, { ...asWorker, body: {} }),
+          [403],
+          `${path} with a worker token`,
+        );
+        expectStatus(
+          await ctx.api("POST", path, { ...sharedKeyWorker, body: {} }),
+          [200],
+          `${path} with the shared key and a worker X-Agent-ID`,
+        );
+        expectStatus(
+          await ctx.api("POST", path, { ...asLead, body: {} }),
+          [200],
+          `${path} with the lead token`,
+        );
+      }
 
       // ── MCP OAuth management ───────────────────────────────────────────────
       const missing = `perm-missing-${ctx.nonce}`;
@@ -148,7 +169,7 @@ export const platformAgentTokenPermissions: Scenario = {
         "worker token deletes a repo",
       );
       expect(
-        ctx.db.get("SELECT id FROM swarm_repos WHERE id = ?", [repoId]),
+        ctx.db.get(sql`SELECT id FROM swarm_repos WHERE id = ${repoId}`),
         "a refused repo delete removed the row",
       );
       expectStatus(
@@ -305,6 +326,111 @@ export default async function (_args: z.infer<typeof argsSchema>, _ctx: any) {
         await ctx.api("DELETE", `/api/skills/${ownId}`, asWorker),
         [200],
         "worker token deletes its own skill",
+      );
+
+      // ── prompt templates: global and repo overrides reach every agent's prompts ──
+      const templateEvent = `e2e.perm.${ctx.nonce}`;
+      const bridgeSet = (auth: { apiKey: string }, args: Record<string, unknown>) =>
+        ctx.api("POST", "/api/mcp-bridge", {
+          ...auth,
+          body: { tool: "set-prompt-template", args: { eventType: templateEvent, ...args } },
+        });
+      for (const [label, args] of [
+        ["a global template", { body: "worker global" }],
+        ["a global skip", { state: "skip_event", body: "" }],
+        ["the lead's agent template", { scope: "agent", scopeId: lead.id, body: "worker" }],
+      ] as const) {
+        const refused = await bridgeSet(asWorker, args);
+        expectStatus(refused, [200], `bridge ${label} with a worker token`);
+        expect(asRecord(refused.json).success === false, `the bridge refuses ${label} to a worker`);
+        expectStatus(
+          await ctx.api("PUT", "/api/prompt-templates", {
+            ...asWorker,
+            body: { eventType: templateEvent, ...args },
+          }),
+          [403],
+          `PUT ${label} with a worker token`,
+        );
+      }
+      const ownTemplate = await bridgeSet(asWorker, {
+        scope: "agent",
+        scopeId: worker.id,
+        body: "own",
+      });
+      expect(
+        asRecord(ownTemplate.json).success === true,
+        "a worker token sets its own agent template",
+      );
+      const ownTemplateId = asString(
+        asRecord(asRecord(ownTemplate.json).template).id,
+        "own template id",
+      );
+      cleanups.push(() => ctx.api("DELETE", `/api/prompt-templates/${ownTemplateId}`));
+      const leadTemplate = await bridgeSet(asLead, { body: "lead global" });
+      expect(asRecord(leadTemplate.json).success === true, "the lead token sets a global template");
+      const globalTemplateId = asString(
+        asRecord(asRecord(leadTemplate.json).template).id,
+        "global template id",
+      );
+      cleanups.push(() => ctx.api("DELETE", `/api/prompt-templates/${globalTemplateId}`));
+      for (const [method, path, body] of [
+        ["DELETE", `/api/prompt-templates/${globalTemplateId}`, undefined],
+        ["POST", `/api/prompt-templates/${globalTemplateId}/reset`, undefined],
+        ["POST", `/api/prompt-templates/${globalTemplateId}/checkout`, { version: 1 }],
+      ] as const) {
+        expectStatus(
+          await ctx.api(method, path, { ...asWorker, body }),
+          [403],
+          `${method} ${path} on a global template with a worker token`,
+        );
+      }
+      const bridgeDelete = await ctx.api("POST", "/api/mcp-bridge", {
+        ...asWorker,
+        body: { tool: "delete-prompt-template", args: { id: globalTemplateId } },
+      });
+      expect(
+        asRecord(bridgeDelete.json).success === false,
+        "the bridge refuses a worker's delete of a global template",
+      );
+      expectStatus(
+        await ctx.api("PUT", "/api/prompt-templates", {
+          ...sharedKeyWorker,
+          body: { eventType: templateEvent, body: "shared key global" },
+        }),
+        [200],
+        "PUT a global template with the shared key",
+      );
+
+      // ── budgets: reads stay open, writes need budget.write ─────────────────
+      const workerBudget = `/api/budgets/agent/${worker.id}`;
+      expectStatus(
+        await ctx.api("PUT", workerBudget, { body: { dailyBudgetUsd: 3 } }),
+        [200],
+        "PUT a worker budget with the shared key",
+      );
+      cleanups.push(() => ctx.api("DELETE", workerBudget));
+      expectStatus(await ctx.api("GET", workerBudget, asWorker), [200], "GET a budget as a worker");
+      for (const [method, path, body] of [
+        ["PUT", workerBudget, { dailyBudgetUsd: 1000 }],
+        ["PUT", `/api/budgets/agent/${other.id}`, { dailyBudgetUsd: 1000 }],
+        ["DELETE", workerBudget, undefined],
+      ] as const) {
+        expectStatus(
+          await ctx.api(method, path, { ...asWorker, body }),
+          [403],
+          `${method} ${path} with a worker token`,
+        );
+      }
+      expect(
+        ctx.db.get<{ daily_budget_usd: number }>(
+          sql`SELECT daily_budget_usd FROM budgets WHERE scope = 'agent' AND scope_id = ${worker.id}`,
+        )?.daily_budget_usd === 3,
+        "A worker token changed its own budget",
+      );
+      expectStatus(
+        await ctx.api("PUT", workerBudget, { ...asLead, body: { dailyBudgetUsd: 5 } }),
+        [200],
+        "PUT a worker budget with the lead token",
       );
 
       // ── trackers (disabled in the suite: the shared key gets the 503 contract) ──

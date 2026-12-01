@@ -256,8 +256,11 @@ Who may answer (`POST /api/approval-requests/{id}/respond`, permission `approval
   `aseph_` session token, the shared key with `X-Agent-ID`, or a page session with no signed-in
   user. The body's `respondedBy` is stored as an unverified `claimedRespondedBy`, never as
   `resolvedBy`.
-- `approvers.users` entries match a user's id or email; `approvers.roles` entries match the user's
-  `role`. With neither set, any person may answer. The operator may answer any request.
+- `approvers.users` entries match a user's ID or email. `approvers.roles` entries match assigned RBAC role names.
+  The user must hold `approval.respond`. Built-in `requester` and `viewer` lack that permission.
+  With neither list set, any person with permission may answer. The operator may answer any request.
+- Run `agent-swarm rbac match-titles` to find stored approval entries that name unknown roles or roles
+  without `approval.respond`. The report covers workflow nodes and pending approval requests.
 - `policy`: a rejection resolves the request at once. `any` resolves on the first approval,
   `{ min: N }` on N distinct responders, `all` when every listed user has approved (one approval
   when no users are listed). Until then the request stays `pending` and each answer is kept in
@@ -344,7 +347,7 @@ completion, foreach drives and restart recovery.
 - `deleteWorkflow` collects the distinct hashes of its runs before deleting them. In the
   same transaction, it checks only those snapshots in batches of 100 and removes each one
   only if no remaining run references it, regardless of status. Shared snapshots and
-  unrelated orphans stay untouched. Opt-in `WORKFLOW_RUNS_RETENTION_DAYS` applies the same cleanup when terminal
+  unrelated orphans stay untouched. `WORKFLOW_RUNS_RETENTION_DAYS` (30 on a new install, off on an existing one) applies the same cleanup when terminal
   runs expire, measured from `finishedAt`. Entire trees must be expired before
   parents are removed, followed by children in bounded batches. Tasks and accepted
   trigger keys survive; deleted run links return 404. See [database retention](./db-retention.md)
@@ -454,6 +457,8 @@ Both executors emit the `success` port. To branch on a check, add a `validation`
 - `cwd`: optional working directory.
 - `timeout`: optional wall-clock timeout in milliseconds, from `1000` through `300000`; defaults to `30000`. This value applies to both the inline script executor and the workflow step watchdog.
 
+A `script` node runs as a native subprocess. When the API server sets `SCRIPT_EXECUTOR=quickjs`, the step fails before it spawns; use a `swarm-script` node there.
+
 Reserved `env` names:
 
 | Group | Rejected names |
@@ -464,7 +469,7 @@ Reserved `env` names:
 
 Loader controls could execute native code before the wrapper installs its resource limits. Shell controls can execute startup files or be rewritten by Bash, so they are not supported application variables. Use names such as `GITLAB_TOKEN`, `PROJECT_ID`, or `MY_SETTING` instead. This filter does not provide isolation from other same-UID processes.
 
-Inline executable source may interpolate only `input`, `workflow`, `swarm`, and `run` values. It may not splice `trigger` data or declared upstream aliases directly into source. Pass those dynamic values through `config.args` (argv) or `config.env` (environment). For `runtime: "bash"`, the engine runs `bash -c <script> ...args`, so `args: ["a", "b"]` gives `$0=a` and `$1=b`; for `runtime: "ts"`, it runs `bun -e <script> -- ...args`, so the same args give `Bun.argv[1]="a"` and `Bun.argv[2]="b"`. A disallowed or unresolved source token fails the node before execution instead of running partially blanked code.
+Inline executable source may interpolate only `input`, `workflow`, `swarm`, and `run` values. It may not splice `trigger` data or declared upstream aliases directly into source. Pass those dynamic values through `config.args` (argv) or `config.env` (environment). For `runtime: "bash"`, the engine runs `bash -c <script> ...args`, so `args: ["a", "b"]` gives `$0=a` and `$1=b`; for `runtime: "ts"`, it runs `bun -e <script> -- ...args`, so the same args give `Bun.argv[1]="a"` and `Bun.argv[2]="b"`. A disallowed or unresolved source token fails the node before execution instead of running partially blanked code. The same allowlist applies to `code-match` `config.code` and a string `wait` `config.filter`, which are compiled as JavaScript. In `code-match` code, read trigger, alias and `item` values from the function's `input` argument. A string wait filter receives only the event payload, so correlate on run values with the object form of `filter`.
 
 Use `env` for credentials instead of positional arguments or shell wrappers:
 
@@ -509,6 +514,8 @@ The node runs as the workflow's `createdByAgentId`. A workflow with no creator (
 | A schedule with `targetType: workflow` | the schedule's `createdByAgentId` (not `targetAgentId`, which the creator picks) |
 | A `sub-workflow` node | the parent's principal (its creator, else its stamped agent); `agentId` in `inputs` is plain data |
 | Webhook or event trigger | none: the `workflow` sentinel with no agent token, global scripts only |
+
+Workers can edit workflows by default. With `RESTRICT_WORKER_WRITES=true`, workflow edits require a lead, operator or authorized user. The creator stays the principal only while the workflow's `updatedByAgentId` is the creator, a lead, or empty (a person's edit). After another agent's edit, `swarm-script` and `sub-workflow` nodes fail with an error that names the editor, until the creator or a lead saves the workflow again. The run decides this once, from the definition it pins at start, and stores it on the run row (`workflow_runs.principal`, migration 367): an edit or re-save while the run is in flight does not change it. Runs created before migration 367 decide from the live row.
 
 Retries and resumes reuse the run row, so they keep its principal. `trigger.agentId` remains ordinary trigger data for interpolation. Agent-scoped lookup uses the same principal; with none, only global scripts resolve. A seeded workflow should pin `scope: "global"` on every node so the starting agent cannot swap a script for its own copy.
 
@@ -1090,6 +1097,8 @@ curl -X POST http://localhost:3013/api/workflow-events \
   -d '{ "name": "release.cut", "payload": { "version": "1.2.3" } }'
 ```
 
+Both routes answer 403 for names only the server emits: provider webhook names (`isReservedProviderEvent`) and every name the extension post-bridge forwards (`isExtensionBridgedEvent` in `src/extensions/post-bridge.ts`: `approval.resolved`, the bridged `task.*` names, `slack.message`, `chat.message.*`, `agentmail.message.received`, `kapso.message.received`, and any `github.` / `gitlab.` / `azure-devops.` / `bitbucket.` name). Wait on those names; do not fire them.
+
 ### Built-in event names (no extra wiring required)
 
 The following events are already emitted on `workflowEventBus` today and are usable from a wait node out of the box:
@@ -1173,11 +1182,14 @@ No `eval` risk, declarative, easiest to author. Missing keys → no-match. Type 
 filter: "(payload) => payload.labels.some(l => l.name === 'release') && payload.number > 1000"
 ```
 
-Compiled with `new Function(...)` inside a sandbox that shadows `require`, `process`, `Bun`, `globalThis`, `global`, `fetch`, `setTimeout`, `setInterval`, `eval`, `Function`, `AsyncFunction` to `undefined`. Result is coerced to boolean. Throws → no-match.
+Evaluated in a fresh QuickJS runtime (`src/workflows/predicate-sandbox.ts`), the same sandbox `code-match` nodes use. The filter has no access to API-process globals (`process`, `Bun`, `fetch`, `require`) and receives a JSON copy of the payload. Result is coerced to boolean. Throws or returns a Promise → no-match.
+
+Compatibility with the earlier `new Function` evaluator is pinned by the `workflow-predicate-compat` e2e scenario: same `!!` coercion and code-match port mapping (custom `toString`, `"[object Promise]"` for async), strict `this === undefined` in code-match, and `console.*` calls kept as no-ops. Differences by design: the input is a JSON copy (no `Date` instances, keys with `undefined` values are dropped, mutations stay local), the guest has its own `globalThis`, `eval` and `Function` instead of `undefined`, plain objects keep `Object.prototype`, Bun-only globals (`structuredClone`, `URL`, `TextEncoder`) are absent, and error text after the `code-match execution error:` prefix uses QuickJS wording. QuickJS interprets roughly 20x slower than JSC, so a predicate that took over ~2ms (filter) or ~40ms (code-match) under Bun now hits its deadline.
 
 Hardening (all enforced):
 
-- 50ms execution timeout — infinite loops and catastrophic-backtracking regex resolve to no-match.
+- 50ms execution timeout, enforced inside the interpreter — infinite loops and catastrophic-backtracking regex resolve to no-match. `code-match` nodes get 1s.
+- 64 MB memory and 1 MB stack limits per evaluation.
 - 2KB cap on filter source length (rejected at the Zod boundary).
 - Parsed at executor-init time so syntax errors fail the workflow definition, not the first event.
 

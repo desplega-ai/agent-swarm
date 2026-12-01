@@ -18,12 +18,14 @@ import {
 import { fillOrgLogoFromWebsite } from "../be/org-profile";
 import { getUserGrant } from "../be/rbac-roles";
 import {
+  DefaultRoleConfigError,
   humanOnlyConfigKeyError,
   humanOnlyConfigKeyPageError,
   internalConfigKeyError,
-  isApiOnlyConfigKey,
+  isHiddenFromConfigReads,
   isHumanOnlyConfigKey,
   isInternalConfigKey,
+  RBAC_DEFAULT_ROLE_KEY,
   validateConfigEntry,
 } from "../be/swarm-config-guard";
 import { isScriptRunToken } from "../be/users";
@@ -32,7 +34,11 @@ import { isSlackIconConfigKey } from "../slack/reaction-shortcode";
 import { type SwarmConfig, SwarmConfigSchema } from "../types";
 import { authUserId, getRequestAuth, type HttpRequestAuth } from "../utils/request-auth-context";
 import { registerVolatileSecret } from "../utils/secret-scrubber";
-import { reloadGlobalConfigsAndIntegrations, scheduleIntegrationsReload } from "./core";
+import {
+  getDeploymentEnvValue,
+  reloadGlobalConfigsAndIntegrations,
+  scheduleIntegrationsReload,
+} from "./core";
 import { syncRankingAfterConfigChange } from "./ranking";
 import { requestPrincipal } from "./request-principal";
 import { route } from "./route-def";
@@ -43,9 +49,7 @@ const SECRETS_FORCE_MASK_NOTE =
   " (secret values masked: this token cannot read secrets in this scope)";
 
 function stripApiOnlyKeys<T extends { key: string }>(configs: T[]): T[] {
-  return configs.filter(
-    (config) => !isApiOnlyConfigKey(config.key) && !isInternalConfigKey(config.key),
-  );
+  return configs.filter((config) => !isHiddenFromConfigReads(config.key));
 }
 
 function singleHeader(req: IncomingMessage, name: string): string | undefined {
@@ -190,6 +194,24 @@ export async function ensureConfigAdmin(
 }
 
 /**
+ * Gate an explicit config reload. A reload stops and restarts every shared
+ * integration, so it takes the same permission as a config write: the
+ * operator, users and the lead pass, other agents get a 403. Shared by
+ * `POST /api/config/reload` and `POST /internal/reload-config`.
+ */
+export async function ensureConfigReloadAllowed(
+  req: IncomingMessage,
+  res: ServerResponse,
+): Promise<boolean> {
+  return ensureHttpPermission(
+    req,
+    res,
+    "config.write.any",
+    "Reloading swarm config requires the lead agent",
+  );
+}
+
+/**
  * A human-only key (see `isHumanOnlyConfigKey`) needs a user token or dashboard
  * user session, with admin access when RBAC is enabled. The operator key resolves to the operator,
  * and every worker holds it, so it is refused like an agent or a guest. A
@@ -212,7 +234,8 @@ export async function ensureHumanOnlyConfigWrite(
     return false;
   }
   const userId = authUserId(auth);
-  if (userId && (!isRbacEnabled() || (await getUserGrant(userId)).grantsAll)) return true;
+  const requireGrantAll = key.toUpperCase() === RBAC_DEFAULT_ROLE_KEY || isRbacEnabled();
+  if (userId && (!requireGrantAll || (await getUserGrant(userId)).grantsAll)) return true;
   jsonError(res, humanOnlyConfigKeyError(key), 403);
   return false;
 }
@@ -339,6 +362,7 @@ const reloadConfigRoute = route({
     },
     500: { description: "Reload failed" },
   },
+  rbac: { permission: "config.write.any" },
 });
 
 const getConfigById = route({
@@ -501,7 +525,12 @@ export async function handleConfig(
     for (const key of keys) {
       // Organization identity is trimmed by both /status and telemetry.
       // Match that definition without changing presence semantics for secrets.
-      const value = key === "SWARM_ORG_NAME" ? process.env[key]?.trim() : process.env[key];
+      const value =
+        key === RBAC_DEFAULT_ROLE_KEY
+          ? getDeploymentEnvValue(key)
+          : key === "SWARM_ORG_NAME"
+            ? process.env[key]?.trim()
+            : process.env[key];
       // An empty workflow allowlist is an active deny-all setting.
       presence[key] =
         value !== undefined &&
@@ -512,6 +541,7 @@ export async function handleConfig(
   }
 
   if (reloadConfigRoute.match(req.method, pathSegments)) {
+    if (!(await ensureConfigReloadAllowed(req, res))) return true;
     try {
       const result = await reloadGlobalConfigsAndIntegrations();
       console.log(
@@ -531,7 +561,7 @@ export async function handleConfig(
     if (!parsed) return true;
     const includeSecrets = parsed.query.includeSecrets === "true";
     const config = await getSwarmConfigById(parsed.params.id);
-    if (!config || isInternalConfigKey(config.key)) {
+    if (!config || isHiddenFromConfigReads(config.key)) {
       jsonError(res, "Config not found", 404);
       return true;
     }
@@ -587,10 +617,14 @@ export async function handleConfig(
         description: description || null,
         exportToEnv,
       });
-      await runConfigWriteSideEffects(scope, key, String(value));
+      await runConfigWriteSideEffects(scope, config.key, String(value));
       const result = includeSecrets || !config.isSecret ? config : maskSecrets([config])[0]!;
       upsertConfig.respond(res, 200, result);
     } catch (error) {
+      if (error instanceof DefaultRoleConfigError) {
+        jsonError(res, error.message, 400);
+        return true;
+      }
       if (modelProfileRefError(error) === "missing") {
         jsonError(res, `Unknown model profile "${String(value)}"`, 400);
         return true;

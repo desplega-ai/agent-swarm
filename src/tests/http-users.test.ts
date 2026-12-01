@@ -12,7 +12,7 @@
  * deterministic.
  */
 
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { unlink } from "node:fs/promises";
 import {
   createServer as createHttpServer,
@@ -152,7 +152,7 @@ describe("auth", () => {
 });
 
 describe("GET /api/users", () => {
-  test("returns users composed with identities, tokens, recentEvents", async () => {
+  test("returns users composed with identities, tokens, recentEvents and roles", async () => {
     const u = await createUser({ name: "Composed", email: "c@x.com" });
     await linkIdentity(u.id, "slack", "U_COMP", { kind: "operator", id: OPERATOR_FP });
 
@@ -164,8 +164,39 @@ describe("GET /api/users", () => {
     expect(row.id).toBe(u.id);
     expect(row.identities).toEqual([{ kind: "slack", externalId: "U_COMP" }]);
     expect(row.tokens).toEqual([]);
+    expect(row.roles).toEqual(["admin"]);
     const events = row.recentEvents as Array<{ eventType: string }>;
     expect(events.map((e) => e.eventType)).toContain("identity_added");
+
+    // The list reads a fixed number of statements as the number of users grows.
+    const client = getDbClient();
+    const statements = async () => {
+      const spies = [spyOn(client, "query"), spyOn(client, "get"), spyOn(client, "run")];
+      try {
+        const response = await authedFetch("/api/users");
+        expect(response.status).toBe(200);
+        const users = ((await response.json()) as { users: Array<{ id: string; roles: string[] }> })
+          .users;
+        return { users, count: spies.reduce((n, spy) => n + spy.mock.calls.length, 0) };
+      } finally {
+        for (const spy of spies) spy.mockRestore();
+      }
+    };
+    const one = await statements();
+    for (const name of ["Second", "Third"]) {
+      const other = await createUser({ name });
+      await linkIdentity(other.id, "slack", `U_${name}`, { kind: "operator", id: OPERATOR_FP });
+    }
+    const three = await statements();
+    expect(one.users.length).toBe(1);
+    expect(three.users.length).toBe(3);
+    expect(three.count).toBe(one.count);
+    // The list includes roles alongside the single-user fields.
+    for (const { roles, ...listed } of three.users) {
+      expect(roles).toEqual(["admin"]);
+      const single = await authedFetch(`/api/users/${listed.id}?recentEvents=5`);
+      expect(listed).toEqual(((await single.json()) as { user: unknown }).user);
+    }
   });
 
   test("recentEvents=0 returns no events, on the list and on a single user", async () => {
@@ -1076,7 +1107,7 @@ describe("POST /api/users/:id/merge", () => {
   });
 
   test("409 last_admin when the source is the only admin, and nothing is merged", async () => {
-    ensureRbacSeedsSynced({ quiet: true });
+    await ensureRbacSeedsSynced({ quiet: true });
     const admin = await createUser({ name: "OnlyAdmin" });
     const viewer = await createUser({ name: "Viewer" });
     await setUserRoles(admin.id, ["admin"], null);
@@ -1097,7 +1128,7 @@ describe("POST /api/users/:id/merge", () => {
   });
 
   test("merging an admin source succeeds when another admin remains", async () => {
-    ensureRbacSeedsSynced({ quiet: true });
+    await ensureRbacSeedsSynced({ quiet: true });
     const keeper = await createUser({ name: "KeeperAdmin" });
     const source = await createUser({ name: "SourceAdmin" });
     const viewer = await createUser({ name: "Viewer2" });

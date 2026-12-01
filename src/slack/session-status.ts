@@ -24,7 +24,7 @@ import { getSlackApp } from "./app";
  *  - It works in channel threads as well as DMs, and creates the session on
  *    first use.
  *  - Slack shows a Stop button only if the app subscribes to
- *    `agent_session_stopped`. The manifest does not, so there is none.
+ *    `agent_session_stopped`, an opt-in step (see `session-stop.ts`).
  *
  * The indicator is only ever a nicety. Every failure is absorbed here: the
  * thread keeps the reaction and the tree message (DMs also keep the legacy
@@ -212,8 +212,12 @@ function decideSlackSessionStatus(
   return awaitingHuman ? "suspended" : "active";
 }
 
-async function desiredStatus(channelId: string, threadTs: string): Promise<SlackSessionStatus> {
-  const tasks = await getSlackTasksInThread(channelId, threadTs);
+async function desiredStatus(
+  channelId: string,
+  threadTs: string,
+  loadTasks: () => Promise<readonly Pick<AgentTask, "status">[]>,
+): Promise<SlackSessionStatus> {
+  const tasks = await loadTasks();
   const running = tasks.some((task) => !isTerminalTaskStatus(task.status));
   const awaitingHuman = running ? false : await isSlackThreadAwaitingHuman(channelId, threadTs);
   return decideSlackSessionStatus(tasks, awaitingHuman);
@@ -432,13 +436,33 @@ export async function reconcileSlackSessionStatus(input: {
   client?: WebClient;
   budget?: StatusBudget;
   outcomeDelivered?: boolean;
+  /** A person clicked Stop: Slack holds `processing` whatever this process last recorded. */
+  stopped?: boolean;
+  /** The thread's tasks; a render pass hands over the listing it already holds. */
+  loadTasks?: () => Promise<readonly Pick<AgentTask, "status">[]>;
 }): Promise<void> {
   try {
     const client = input.client ?? getSlackApp()?.client;
     if (!client) return;
     const { channelId, threadTs } = input;
-    await withThreadLock(threadKey(channelId, threadTs), async () => {
-      const desired = await desiredStatus(channelId, threadTs);
+    const key = threadKey(channelId, threadTs);
+    await withThreadLock(key, async () => {
+      const entry = threads.get(key);
+      if (input.stopped && !entry?.refused) {
+        threads.set(key, {
+          status: "processing",
+          setAt: 0,
+          failures: entry?.failures ?? 0,
+          retryAt: 0,
+          refused: false,
+          uncertain: true,
+        });
+      }
+      const desired = await desiredStatus(
+        channelId,
+        threadTs,
+        input.loadTasks ?? (() => getSlackTasksInThread(channelId, threadTs)),
+      );
       const result = await applyStatus(client, channelId, threadTs, desired, input.budget);
       if (input.outcomeDelivered && result === "unavailable") {
         await clearLegacyDmStatus(client, channelId, threadTs);
@@ -486,16 +510,20 @@ export async function markSlackSessionProcessing(input: {
 export function beginSlackStatusTick(): {
   /** Shared by every native status write the tick starts; hand it to anything the tick calls that may write. */
   budget: StatusBudget;
-  reconcile: (channelId: string, threadTs: string) => Promise<void>;
+  reconcile: (
+    channelId: string,
+    threadTs: string,
+    loadTasks?: () => Promise<readonly Pick<AgentTask, "status">[]>,
+  ) => Promise<void>;
   finish: () => Promise<void>;
 } {
   const budget: StatusBudget = { remaining: CALLS_PER_TICK };
   const visited = new Set<string>();
   return {
     budget,
-    reconcile: async (channelId, threadTs) => {
+    reconcile: async (channelId, threadTs, loadTasks) => {
       visited.add(threadKey(channelId, threadTs));
-      await reconcileSlackSessionStatus({ channelId, threadTs, budget });
+      await reconcileSlackSessionStatus({ channelId, threadTs, budget, loadTasks });
     },
     finish: async () => {
       try {

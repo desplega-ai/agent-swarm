@@ -14,12 +14,13 @@ import {
   deleteBudget,
   getBudget,
   getBudgets,
-  getDbClient,
   getRecentBudgetRefusalNotifications,
   upsertBudget,
 } from "../be/db";
+import { getStorage } from "../be/storage";
 import { BudgetRefusalNotificationSchema, BudgetSchema, BudgetScopeSchema } from "../types";
 import { scrubSecrets } from "../utils/secret-scrubber";
+import { refuseAgentTokenWithout } from "./request-principal";
 import { route } from "./route-def";
 import { jsonError } from "./utils";
 
@@ -100,7 +101,9 @@ const upsertBudgetRoute = route({
   responses: {
     200: { description: "Budget upserted", schema: BudgetSchema },
     400: { description: "Validation error" },
+    403: { description: "Agent token without the budget.write permission" },
   },
+  rbac: { permission: "budget.write" },
 });
 
 const deleteBudgetRoute = route({
@@ -112,8 +115,10 @@ const deleteBudgetRoute = route({
   params: z.object({ scope: BudgetScopeSchema, scopeId: ScopeIdSchema }),
   responses: {
     204: { description: "Budget deleted" },
+    403: { description: "Agent token without the budget.write permission" },
     404: { description: "Budget not configured" },
   },
+  rbac: { permission: "budget.write" },
 });
 
 // ─── Handler ─────────────────────────────────────────────────────────────────
@@ -169,13 +174,14 @@ export async function handleBudgets(
   }
 
   if (upsertBudgetRoute.match(req.method, pathSegments)) {
+    if (await refuseAgentTokenWithout(req, res, "budget.write")) return true;
     const parsed = await upsertBudgetRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
     const scopeId = parsed.params.scopeId === "_global" ? "" : parsed.params.scopeId;
 
     // One transaction so the audit log's `before` cannot be a stale read from
     // a concurrent budget write.
-    const { before, updated } = await getDbClient().transaction(async () => ({
+    const { before, updated } = await getStorage().transaction(async () => ({
       before: await getBudget(parsed.params.scope, scopeId),
       updated: await upsertBudget(parsed.params.scope, scopeId, parsed.body.dailyBudgetUsd),
     }));
@@ -196,12 +202,13 @@ export async function handleBudgets(
   }
 
   if (deleteBudgetRoute.match(req.method, pathSegments)) {
+    if (await refuseAgentTokenWithout(req, res, "budget.write")) return true;
     const parsed = await deleteBudgetRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
     const scopeId = parsed.params.scopeId === "_global" ? "" : parsed.params.scopeId;
 
     // Same rationale as the upsert route above.
-    const { before, deleted } = await getDbClient().transaction(async () => ({
+    const { before, deleted } = await getStorage().transaction(async () => ({
       before: await getBudget(parsed.params.scope, scopeId),
       deleted: await deleteBudget(parsed.params.scope, scopeId),
     }));

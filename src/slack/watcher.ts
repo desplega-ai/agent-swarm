@@ -11,6 +11,7 @@ import {
   setSlackMessageTracking,
 } from "../be/db";
 import { bindLoopPath } from "../be/event-loop-lag";
+import { runDetached } from "../otel";
 import type { AgentTask } from "../types";
 import { finalizeTerminalSlackReactions } from "./ack";
 import { getSlackApp } from "./app";
@@ -633,9 +634,23 @@ export async function processPendingSlackRelays(now = Date.now()): Promise<void>
 export const DEFAULT_SLACK_TASK_WATCHER_INTERVAL_MS = 10_000;
 
 /**
+ * Under render v2 the full reconcile runs on every Nth tick. Task events render
+ * their own thread, so the reconcile is only the safety net; running it every
+ * 10 s cost about 20 statements per pass, about a third of the background DB load.
+ * shortcut: fixed multiple, not configurable; add a knob if a deployment needs
+ * faster recovery of missed events.
+ */
+export const SLACK_RENDER_RECONCILE_EVERY_TICKS = 3;
+
+/** True on the first tick and then once per SLACK_RENDER_RECONCILE_EVERY_TICKS ticks. */
+export function shouldReconcileSlackRender(tickCount: number): boolean {
+  return tickCount % SLACK_RENDER_RECONCILE_EVERY_TICKS === 0;
+}
+
+/**
  * Watcher tick from SLACK_TASK_WATCHER_INTERVAL_MS (milliseconds), else 10 s.
- * Under render v2 each tick is the full reconcile; task events render their
- * own thread in between, so the tick is the safety net, not the cadence.
+ * Under render v2 every third tick is the full reconcile; task events render
+ * their own thread in between, so the reconcile is the safety net, not the cadence.
  */
 export function slackTaskWatcherIntervalMs(): number {
   const raw = process.env.SLACK_TASK_WATCHER_INTERVAL_MS?.trim();
@@ -707,6 +722,7 @@ export async function startTaskWatcher(intervalMs = slackTaskWatcherIntervalMs()
 
   startSlackRenderV2Events();
   startSessionReplyMirror();
+  let tickCount = 0;
   const watcherTick = async () => {
     // Prevent overlapping processing cycles
     if (isProcessing || !getSlackApp()) return;
@@ -714,7 +730,7 @@ export async function startTaskWatcher(intervalMs = slackTaskWatcherIntervalMs()
 
     try {
       if (isSlackRenderV2Enabled()) {
-        await processSlackRenderV2();
+        if (shouldReconcileSlackRender(tickCount++)) await processSlackRenderV2();
         await markFinalizedSlackRelaysDelivered();
         return;
       }
@@ -881,7 +897,10 @@ export async function startTaskWatcher(intervalMs = slackTaskWatcherIntervalMs()
     }
   };
   // Name the entry point for the event-loop stall line.
-  watcherInterval = setInterval(bindLoopPath("slack.watcher.tick", watcherTick), intervalMs);
+  // Detached: the watcher can be started from a request (an integrations reload).
+  watcherInterval = runDetached(() =>
+    setInterval(bindLoopPath("slack.watcher.tick", watcherTick), intervalMs),
+  );
 
   console.log(`[Slack] Task watcher started (interval: ${intervalMs}ms)`);
 }

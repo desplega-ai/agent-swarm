@@ -56,10 +56,12 @@ import { formatCost } from "@/lib/cost-format";
 import { isDemoMode } from "@/lib/deployment-config";
 import { navActivePath } from "@/lib/integrations-catalog";
 import { needsYouBadgePoll } from "@/lib/needs-you";
+import { RBAC_ROLES_MIN_VERSION, ROLES_PATH } from "@/lib/rbac-roles";
 import { useRuntimePoolsGate } from "@/lib/runtime-pools";
 import { SESSIONS_V2_MIN_VERSION } from "@/lib/sessions-v2";
-import { useIsAdmin } from "@/lib/use-can";
+import { canSeeWithGrants, useGrantsState } from "@/lib/use-can";
 import { cn, formatCompactNumber } from "@/lib/utils";
+import type { DashboardSectionId } from "../../../../../src/rbac/sections";
 import { CombSidebarPins } from "./comb-sidebar-pins";
 import { SwarmSwitcher } from "./swarm-switcher";
 
@@ -69,7 +71,7 @@ interface AnimatedIconHandle {
   stopAnimation: () => void;
 }
 
-/** A vendored animated icon from `components/icons/` (see CLAUDE.md § Motion). */
+/** A vendored animated icon from `components/icons/` (see docs/motion.md). */
 type AnimatedIconComponent = ForwardRefExoticComponent<
   { size?: number; className?: string } & RefAttributes<AnimatedIconHandle>
 >;
@@ -97,11 +99,11 @@ interface NavItem {
    */
   requires?: "comb";
   /**
-   * Hidden unless the caller holds a grants-all role (`useIsAdmin()`). The
-   * server still gates the routes; this only drops links a Requester or a
-   * Viewer could not use. Unknown grants (operator key, older API) show it.
+   * The page id. Hidden when the caller's role does not list it
+   * (`canSeeWithGrants`). The server still gates the routes. Unknown grants
+   * (operator key, older API) show it.
    */
-  adminOnly?: boolean;
+  section?: DashboardSectionId;
 }
 
 interface NavGroup {
@@ -119,10 +121,12 @@ interface FlyoutEntry {
   path: string;
   /** Match the path exactly (index routes) rather than by prefix. */
   end?: boolean;
-  /** Hidden unless `useIsAdmin()`; see `NavItem.adminOnly`. */
-  adminOnly?: boolean;
+  /** See `NavItem.section`. */
+  section?: DashboardSectionId;
   /** Listed under the flyout's "Advanced" label, after the other entries. */
   advanced?: boolean;
+  /** Hidden on an older API; see `NavItem.gate`. */
+  gate?: NavItem["gate"];
   /** Shown only while `useRuntimePoolsGate()` is open. */
   requires?: "runtime-pools";
 }
@@ -137,11 +141,12 @@ const navGroups: NavGroup[] = [
     id: "work",
     label: "WORK",
     items: [
-      { title: "Home", path: "/", icon: HomeIcon },
+      { title: "Home", path: "/", icon: HomeIcon, section: "home" },
       {
         title: "Sessions",
         path: "/sessions",
         icon: MessageSquareIcon,
+        section: "sessions",
         gate: { minVersion: "1.76.0" },
         newTag: {
           tooltip: "The new sessions view: groups, triage, tabs, and a split",
@@ -152,26 +157,32 @@ const navGroups: NavGroup[] = [
         title: "Files",
         path: "/file",
         icon: FolderOpenIcon,
+        section: "files",
         requires: "comb",
       },
       {
         title: "Pages",
         path: "/pages",
         icon: GlobeIcon,
+        section: "pages",
         gate: { minVersion: "1.79.0" },
       },
-      // Everyone sees Apps: the page gates create and edit, and the server
-      // RBAC is the real gate.
-      { title: "Apps", path: "/apps", icon: LayoutGridIcon },
+      // The page gates create and edit, and the server RBAC is the real gate.
+      { title: "Apps", path: "/apps", icon: LayoutGridIcon, section: "apps" },
     ],
   },
   {
     id: "automate",
     label: "AUTOMATE",
     items: [
-      { title: "Schedules", path: "/schedules", icon: ClockIcon, adminOnly: true },
-      { title: "Workflows", path: "/workflows", icon: WorkflowIcon, adminOnly: true },
-      { title: "Approvals", path: "/approval-requests", icon: ClipboardCheckIcon },
+      { title: "Schedules", path: "/schedules", icon: ClockIcon, section: "schedules" },
+      { title: "Workflows", path: "/workflows", icon: WorkflowIcon, section: "workflows" },
+      {
+        title: "Approvals",
+        path: "/approval-requests",
+        icon: ClipboardCheckIcon,
+        section: "approvals",
+      },
     ],
   },
   {
@@ -182,10 +193,15 @@ const navGroups: NavGroup[] = [
         title: "Channels",
         path: "/integrations/channels",
         icon: MessageCircleIcon,
-        adminOnly: true,
+        section: "channels",
       },
-      { title: "Tools", path: "/integrations/tools", icon: WrenchIcon, adminOnly: true },
-      { title: "AI providers", path: "/integrations/ai", icon: CpuIcon, adminOnly: true },
+      { title: "Tools", path: "/integrations/tools", icon: WrenchIcon, section: "tools" },
+      {
+        title: "AI providers",
+        path: "/integrations/ai",
+        icon: CpuIcon,
+        section: "ai-providers",
+      },
     ],
   },
   {
@@ -195,11 +211,11 @@ const navGroups: NavGroup[] = [
     label: "BUILD",
     defaultOpen: false,
     items: [
-      { title: "Agents", path: "/agents", icon: UsersIcon },
-      { title: "Tasks", path: "/tasks", icon: ListTodoIcon },
-      { title: "Skills", path: "/skills", icon: BookOpenIcon, adminOnly: true },
-      { title: "Memory", path: "/memory", icon: BrainIcon, adminOnly: true },
-      { title: "Scripts", path: "/scripts", icon: FileClockIcon, adminOnly: true },
+      { title: "Agents", path: "/agents", icon: UsersIcon, section: "agents" },
+      { title: "Tasks", path: "/tasks", icon: ListTodoIcon, section: "tasks" },
+      { title: "Skills", path: "/skills", icon: BookOpenIcon, section: "skills" },
+      { title: "Memory", path: "/memory", icon: BrainIcon, section: "memory" },
+      { title: "Scripts", path: "/scripts", icon: FileClockIcon, section: "scripts" },
     ],
   },
 ];
@@ -220,30 +236,36 @@ const footerNav: FooterItem[] = [
     icon: SettingsIcon,
     flyout: [
       { title: "Servers", path: "/settings/connections" },
-      { title: "People", path: "/people", adminOnly: true },
+      { title: "People", path: "/people", section: "people" },
+      {
+        title: "Roles",
+        path: ROLES_PATH,
+        section: "roles",
+        gate: { minVersion: RBAC_ROLES_MIN_VERSION },
+      },
       { title: "Appearance", path: "/settings/appearance" },
-      { title: "Configuration", path: "/settings/configuration", adminOnly: true },
-      { title: "Extensions", path: "/settings/extensions", adminOnly: true },
+      { title: "Configuration", path: "/settings/configuration", section: "configuration" },
+      { title: "Extensions", path: "/settings/extensions", section: "extensions" },
       {
         title: "Runtime pools",
         path: "/settings/runtime-pools",
-        adminOnly: true,
+        section: "runtime-pools",
         requires: "runtime-pools",
       },
-      { title: "Repos", path: "/settings/repos", adminOnly: true },
-      { title: "Debug", path: "/settings/debug", adminOnly: true },
-      { title: "Secrets", path: "/settings/secrets", adminOnly: true, advanced: true },
-      { title: "Templates", path: "/templates", adminOnly: true, advanced: true },
+      { title: "Repos", path: "/settings/repos", section: "repos" },
+      { title: "Debug", path: "/settings/debug", section: "debug" },
+      { title: "Secrets", path: "/settings/secrets", section: "secrets", advanced: true },
+      { title: "Templates", path: "/templates", section: "templates", advanced: true },
       {
         title: "Playground",
         path: "/settings/connection-playground",
-        adminOnly: true,
+        section: "playground",
         advanced: true,
       },
       {
         title: "Fetch credentials",
         path: "/settings/fetch-credentials",
-        adminOnly: true,
+        section: "fetch-credentials",
         advanced: true,
       },
     ],
@@ -252,7 +274,7 @@ const footerNav: FooterItem[] = [
     title: "Usage",
     path: "/usage",
     icon: ChartColumnIcon,
-    adminOnly: true,
+    section: "usage",
     flyout: [
       { title: "Usage", path: "/usage", end: true },
       { title: "Budgets", path: "/usage/budgets" },
@@ -261,6 +283,65 @@ const footerNav: FooterItem[] = [
     ],
   },
 ];
+
+/**
+ * Every gate of a nav entry: the caller's pages, the API version, Comb and
+ * runtime pools. `pending` while the version or `/status` is still unknown.
+ */
+function useNavGates() {
+  const status = useStatusContext();
+  // Feature-gate lookups for nav items whose backing routes need a min API
+  // version. Add a new entry here when introducing another gated surface.
+  const gates: Record<string, ReturnType<typeof useFeatureGate>> = {
+    "1.76.0": useFeatureGate("1.76.0"), // Sessions
+    "1.79.0": useFeatureGate("1.79.0"), // Pages
+    "1.80.0": useFeatureGate("1.80.0"), // People (users count)
+    "1.82.0": useFeatureGate("1.82.0"), // Live nav-item counts
+    [SESSIONS_V2_MIN_VERSION]: useFeatureGate(SESSIONS_V2_MIN_VERSION), // Sessions "NEW" tag
+    [RBAC_ROLES_MIN_VERSION]: useFeatureGate(RBAC_ROLES_MIN_VERSION), // Roles
+  };
+  const grants = useGrantsState();
+  const runtimePools = useRuntimePoolsGate();
+  const canSee = (section: DashboardSectionId | undefined) =>
+    canSeeWithGrants(grants.grants, section, grants);
+  const isGated = (item: Pick<NavItem, "gate" | "section">) =>
+    (!!item.gate && gates[item.gate.minVersion]?.supported === false) || !canSee(item.section);
+  const version = gates["1.76.0"];
+  return {
+    status: status.data,
+    gates,
+    grants,
+    canSee,
+    isGated,
+    isHidden: (item: NavItem) =>
+      isGated(item) || !navRequirementMet(item.requires, status.data?.agent_fs?.comb),
+    isFlyoutHidden: (entry: FlyoutEntry) =>
+      isGated(entry) || (entry.requires === "runtime-pools" && !runtimePools.open),
+    pending:
+      (version.currentVersion === null && !version.isError) ||
+      status.isLoading ||
+      runtimePools.loading,
+  };
+}
+
+/**
+ * The first page in sidebar order that passes every nav gate, else
+ * Appearance (open to everyone). `SectionRoute` sends a hidden page here, so
+ * the target never redirects again. Null while a gate is still unknown.
+ */
+export function useFirstVisiblePath(): string | null {
+  const nav = useNavGates();
+  if (nav.pending) return null;
+  const entries = [
+    ...navGroups.flatMap((group) => group.items.filter((item) => !nav.isHidden(item))),
+    ...footerNav.flatMap((item) =>
+      nav.isGated(item)
+        ? []
+        : [item, ...(item.flyout ?? []).filter((entry) => !nav.isFlyoutHidden(entry))],
+    ),
+  ];
+  return entries.find((entry) => entry.section)?.path ?? "/settings/appearance";
+}
 
 /**
  * One nav row: SidebarMenuButton + NavLink + animated icon + label. The ROW
@@ -561,10 +642,13 @@ function SidebarBrandRow({
   name,
   logo,
   brandColor,
+  homePath,
 }: {
   name: string;
   logo: string;
   brandColor: string | null;
+  /** The first page the caller sees: Home unless the role hides it. */
+  homePath: string;
 }) {
   const { isMobile, state, toggleSidebar } = useSidebar();
   const collapseRef = useRef<HTMLButtonElement>(null);
@@ -597,7 +681,7 @@ function SidebarBrandRow({
       )}
     >
       <NavLink
-        to="/"
+        to={homePath}
         className="flex min-w-0 flex-1 items-center gap-2 group-data-[collapsible=icon]:hidden"
       >
         <SidebarLogo src={logo} alt={`${name} logo`} allowWide />
@@ -634,7 +718,8 @@ function SidebarBrandRow({
             onClick={toggle}
             aria-label="Expand sidebar"
             aria-keyshortcuts={TOGGLE_ARIA_KEYS}
-            className="group/expand relative hidden size-8 shrink-0 items-center justify-center rounded-md text-sidebar-foreground outline-hidden ring-sidebar-ring transition-colors hover-linger hover:bg-sidebar-accent focus-visible:ring-2 group-data-[collapsible=icon]:flex"
+            data-slot="button"
+            className="group/expand relative hidden size-8 shrink-0 items-center justify-center rounded-md text-sidebar-foreground outline-hidden ring-sidebar-ring transition-colors hover-linger hover:bg-sidebar-accent focus-visible:ring-2 group-data-[collapsible=icon]:flex active:scale-[0.97] motion-reduce:active:scale-100"
           >
             <SidebarLogo
               src={logo}
@@ -657,22 +742,8 @@ export function AppSidebar() {
   const location = useLocation();
   // An integration page highlights the Connect page that lists it.
   const activePath = navActivePath(location.pathname);
-  const { data: status } = useStatusContext();
-  // Feature-gate lookups for nav items whose backing routes need a min API
-  // version. Add a new entry here when introducing another gated surface.
-  const gates: Record<string, ReturnType<typeof useFeatureGate>> = {
-    "1.76.0": useFeatureGate("1.76.0"), // Sessions
-    "1.79.0": useFeatureGate("1.79.0"), // Pages
-    "1.80.0": useFeatureGate("1.80.0"), // People (users count)
-    "1.82.0": useFeatureGate("1.82.0"), // Live nav-item counts
-    [SESSIONS_V2_MIN_VERSION]: useFeatureGate(SESSIONS_V2_MIN_VERSION), // Sessions "NEW" tag
-  };
-  const isAdmin = useIsAdmin();
-  const isGated = (item: NavItem) =>
-    (!!item.gate && gates[item.gate.minVersion]?.supported === false) ||
-    (!!item.adminOnly && !isAdmin);
-  const isHidden = (item: NavItem) =>
-    isGated(item) || !navRequirementMet(item.requires, status?.agent_fs?.comb);
+  const { status, gates, grants, canSee, isGated, isHidden, isFlyoutHidden } = useNavGates();
+  const homePath = useFirstVisiblePath() ?? "/";
 
   // Live counts surfaced as right-aligned badges on existing nav items.
   // Gated entirely on API ≥1.82: the backing queries don't even fire on
@@ -681,10 +752,12 @@ export function AppSidebar() {
   const { data: metrics } = useMetrics({ enabled: countsEnabled });
   const { data: dashboardCosts } = useDashboardCosts({ enabled: countsEnabled });
   const { data: users } = useUsers();
-  const runtimePools = useRuntimePoolsGate();
   // The AI providers dot: any pooled key rate-limited or rejected.
-  const { data: apiKeys } = useApiKeyStatuses(undefined, { enabled: countsEnabled && isAdmin });
-  const { data: codexAccounts } = useCodexAccounts({ enabled: countsEnabled && isAdmin });
+  // Only once whoami answered: a pending answer shows every page.
+  // `useCodexAccounts` also needs secret reads.
+  const showAiDot = countsEnabled && !grants.pending && canSee("ai-providers");
+  const { data: apiKeys } = useApiKeyStatuses(undefined, { enabled: showAiDot });
+  const { data: codexAccounts } = useCodexAccounts({ enabled: showAiDot });
   // The Home badge: the Needs-you count of Home (same reads, same caches).
   // Off Home it polls slower, since only the badge reads it there.
   const needsYou = useNeedsYou({
@@ -743,7 +816,12 @@ export function AppSidebar() {
   return (
     <Sidebar collapsible="icon" variant="floating">
       <SidebarHeader className="border-b border-sidebar-border">
-        <SidebarBrandRow name={identityName} logo={identityLogo} brandColor={brandColor} />
+        <SidebarBrandRow
+          name={identityName}
+          logo={identityLogo}
+          brandColor={brandColor}
+          homePath={homePath}
+        />
         <div className="group-data-[collapsible=icon]:hidden">
           <SwarmSwitcher />
         </div>
@@ -831,11 +909,7 @@ export function AppSidebar() {
         <SidebarMenu>
           {footerNav.map((item) => {
             if (isGated(item)) return null;
-            const flyout = item.flyout?.filter(
-              (entry) =>
-                (isAdmin || !entry.adminOnly) &&
-                (entry.requires !== "runtime-pools" || runtimePools.open),
-            );
+            const flyout = item.flyout?.filter((entry) => !isFlyoutHidden(entry));
             return (
               <FooterNavItem
                 key={item.path}

@@ -1,5 +1,5 @@
 import { getApiKey } from "../utils/api-key";
-import { getMcpBaseUrl } from "../utils/constants";
+import { getMcpBaseUrl, getScriptApiBaseUrl } from "../utils/constants";
 import { type EgressPolicy, parseEgressAllowlist } from "../utils/egress-guard";
 import { isEnvFlagEnabled } from "../utils/env-flag";
 import { createValueScrubber, scrubObject, scrubSecrets } from "../utils/secret-scrubber";
@@ -21,6 +21,7 @@ import {
 } from "./executors/types";
 import { HOST_VALIDATED_ARGS } from "./host-validated-args";
 import { validateScriptImports } from "./import-allowlist";
+import type { ScriptDbDialect } from "./script-db";
 
 /**
  * `capacity_exceeded` (see `ScriptExecutorError`) means the sandboxed process
@@ -72,6 +73,11 @@ export type RunScriptInput = {
    * calls so their writes get the same audit person. The api re-checks ownership.
    */
   sourceTaskId?: string;
+  /**
+   * Set when the run was started with an `idempotencyKey`: every `ctx.swarm`
+   * call in the run derives its own key from it (`<prefix>:<method>:<ordinal>`).
+   */
+  toolCallKeyPrefix?: string;
   signal?: AbortSignal;
   timeoutMs?: number;
   mcpBaseUrl?: string;
@@ -82,6 +88,11 @@ export type RunScriptInput = {
   apiConnections?: ScriptApiConnectionDescriptor[];
   mcpConnections?: ScriptMcpConnectionDescriptor[];
   agentFs?: ScriptAgentFsDescriptor;
+  /**
+   * SQL dialect of the swarm database, read by the api-side caller from the
+   * storage capability. It becomes `ctx.db.dialect`.
+   */
+  dbDialect?: ScriptDbDialect;
 };
 
 export type RunScriptOutput = Omit<ExecutorOutput, "result" | "stdout" | "stderr"> & {
@@ -111,15 +122,18 @@ async function buildConfigPayload(input: RunScriptInput): Promise<SwarmConfigPay
     system: {
       apiKey: { value: apiKey, isSecret: true },
       agentId: { value: input.agentId, isSecret: false },
-      mcpBaseUrl: {
-        value: input.mcpBaseUrl ?? getMcpBaseUrl(),
-        isSecret: false,
-      },
+      // Script code reads mcpBaseUrl (and may fetch it, which the quickjs egress
+      // guard allows only for a public host). The SDK clients use sdkBaseUrl.
+      mcpBaseUrl: { value: input.mcpBaseUrl ?? getMcpBaseUrl(), isSecret: false },
+      sdkBaseUrl: { value: input.mcpBaseUrl ?? getScriptApiBaseUrl(), isSecret: false },
       ...(input.runtimeInstanceId
         ? { runtimeInstanceId: { value: input.runtimeInstanceId, isSecret: false as const } }
         : {}),
       ...(input.sourceTaskId
         ? { auditSourceTaskId: { value: input.sourceTaskId, isSecret: false as const } }
+        : {}),
+      ...(input.toolCallKeyPrefix
+        ? { toolCallKeyPrefix: { value: input.toolCallKeyPrefix, isSecret: false as const } }
         : {}),
     },
     user: input.userConfig ?? {},
@@ -130,6 +144,7 @@ async function buildConfigPayload(input: RunScriptInput): Promise<SwarmConfigPay
     apiConnections: input.apiConnections ?? [],
     mcpConnections: input.mcpConnections ?? [],
     ...(input.agentFs ? { agentFs: input.agentFs } : {}),
+    ...(input.dbDialect ? { db: { dialect: input.dbDialect } } : {}),
   };
 }
 

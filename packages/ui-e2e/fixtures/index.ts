@@ -1,7 +1,13 @@
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { test as base, expect as baseExpect } from "@playwright/test";
+import {
+  type BrowserContext,
+  type BrowserContextOptions,
+  test as base,
+  expect as baseExpect,
+  type Page,
+} from "@playwright/test";
 import type { SeedManifest } from "../boot/manifest";
 import { readTarget } from "../boot/policy";
 import { coverageEnabled, startCoverage, stopCoverage } from "./coverage";
@@ -30,8 +36,17 @@ interface CleanFixture {
   assertClean(): Promise<void>;
 }
 
+/** A user's own token, for API calls and for a browser tab. */
+interface UserSession {
+  api: ApiFixture;
+  /** Opens a tab in its own context, on a connection that holds the token. */
+  open(): Promise<Page>;
+}
+
 interface TestFixtures {
   api: ApiFixture;
+  /** Mints a token for the user with the operator key. */
+  asUser: (userId: string) => Promise<UserSession>;
   clean: CleanFixture;
   seed: SeedManifest | null;
 }
@@ -116,6 +131,40 @@ async function waitForExit(
   });
 }
 
+const CONNECTIONS_KEY = "agent-swarm-connections";
+
+function connectionsValue(apiUrl: string, apiKey: string): string {
+  return JSON.stringify({
+    connections: [{ id: "conn_e2e", name: "e2e", apiUrl, apiKey }],
+    activeId: "conn_e2e",
+  });
+}
+
+function apiClient(apiUrl: string, apiKey: string): ApiFixture {
+  const request = async <T>(
+    method: "GET" | "POST" | "PUT" | "DELETE",
+    path: string,
+    body?: unknown,
+  ) => {
+    const response = await fetch(`${apiUrl}${path}`, {
+      method,
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    if (!response.ok) throw new Error(`${method} ${path} failed: ${response.status}`);
+    return response.json() as Promise<T>;
+  };
+  return {
+    get: <T>(path: string) => request<T>("GET", path),
+    post: <T>(path: string, body: unknown) => request<T>("POST", path, body),
+    put: <T>(path: string, body: unknown) => request<T>("PUT", path, body),
+    delete: <T>(path: string) => request<T>("DELETE", path),
+  };
+}
+
 export const test = base.extend<TestFixtures, WorkerFixtures>({
   swarm: [
     async ({ browserName }, use, workerInfo) => {
@@ -195,18 +244,8 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
     const uiUrl = requireUiUrl();
     const localStorage = [
       {
-        name: "agent-swarm-connections",
-        value: JSON.stringify({
-          connections: [
-            {
-              id: "conn_e2e",
-              name: "e2e",
-              apiUrl: swarm.apiUrl,
-              apiKey: swarm.apiKey,
-            },
-          ],
-          activeId: "conn_e2e",
-        }),
+        name: CONNECTIONS_KEY,
+        value: connectionsValue(swarm.apiUrl, swarm.apiKey),
       },
       {
         // A fresh profile opens the sessions v2 first-run guide, a modal dialog that
@@ -301,28 +340,43 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
     { auto: true },
   ],
   api: async ({ swarm }, use) => {
-    const request = async <T>(
-      method: "GET" | "POST" | "PUT" | "DELETE",
-      path: string,
-      body?: unknown,
-    ) => {
-      const response = await fetch(`${swarm.apiUrl}${path}`, {
-        method,
-        headers: {
-          Authorization: `Bearer ${swarm.apiKey}`,
-          "Content-Type": "application/json",
+    await use(apiClient(swarm.apiUrl, swarm.apiKey));
+  },
+  asUser: async ({ api, browser, storageState, swarm }, use) => {
+    const contexts: BrowserContext[] = [];
+    const tokenPaths: string[] = [];
+    await use(async (userId) => {
+      const path = `/api/users/${userId}/mcp-tokens`;
+      const { plaintext, token } = await api.post<{ plaintext: string; token: { id: string } }>(
+        path,
+        { label: "ui-e2e" },
+      );
+      tokenPaths.push(`${path}/${token.id}`);
+      return {
+        api: apiClient(swarm.apiUrl, plaintext),
+        open: async () => {
+          const state = storageState as Exclude<BrowserContextOptions["storageState"], string>;
+          const context = await browser.newContext({
+            storageState: {
+              cookies: [],
+              origins: (state?.origins ?? []).map(({ origin, localStorage }) => ({
+                origin,
+                localStorage: localStorage.map((entry) =>
+                  entry.name === CONNECTIONS_KEY
+                    ? { name: entry.name, value: connectionsValue(swarm.apiUrl, plaintext) }
+                    : entry,
+                ),
+              })),
+            },
+          });
+          contexts.push(context);
+          return context.newPage();
         },
-        body: body === undefined ? undefined : JSON.stringify(body),
-      });
-      if (!response.ok) throw new Error(`${method} ${path} failed: ${response.status}`);
-      return response.json() as Promise<T>;
-    };
-    await use({
-      get: <T>(path: string) => request<T>("GET", path),
-      post: <T>(path: string, body: unknown) => request<T>("POST", path, body),
-      put: <T>(path: string, body: unknown) => request<T>("PUT", path, body),
-      delete: <T>(path: string) => request<T>("DELETE", path),
+      };
     });
+    for (const context of contexts) await context.close();
+    // A test can have revoked the token itself.
+    for (const path of tokenPaths) await api.delete(path).catch(() => undefined);
   },
 });
 

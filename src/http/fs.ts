@@ -40,7 +40,7 @@ import { dashboardUserIdHeader } from "./favorite-owner";
 import { createIpRateLimiter } from "./ip-rate-limit";
 import { requestPrincipal } from "./request-principal";
 import { route } from "./route-def";
-import { canReadSession, SESSION_READ_DENIED } from "./session-access";
+import { canReadSession, deniesNonOwnerTaskWrite, SESSION_READ_DENIED } from "./session-access";
 import { BODY_TOO_LARGE, enforceContentLengthCap, jsonError } from "./utils";
 
 // Upload wall-clock past which the provider round-trip is worth a log line.
@@ -295,6 +295,7 @@ const ensureAgentCredentialsRoute = route({
     500: { description: "Provisioning failed" },
   },
   auth: { apiKey: true, agentId: true },
+  rbac: { ungated: "worker-only: needs X-Agent-ID, which a user token cannot send" },
 });
 
 const inviteMemberRoute = route({
@@ -978,7 +979,12 @@ async function findAttachment(
 }
 
 async function canMutateTask(
-  task: { id: string; agentId: string | null; creatorAgentId?: string },
+  task: {
+    id: string;
+    agentId: string | null;
+    creatorAgentId?: string;
+    requestedByUserId?: string | null;
+  },
   myAgentId: string | undefined,
   req: IncomingMessage,
 ): Promise<boolean> {
@@ -996,6 +1002,8 @@ async function canMutateTask(
   // found" branch).
   const principal = await requestPrincipal(req, myAgentId);
   if (!principal) return false;
+  // Same owner check as cancel/pause/title: the session wall reads an ownerless root as everyone's.
+  if (await deniesNonOwnerTaskWrite(req, task)) return false;
   return can({ principal, verb: "task.fs.mutate", resource, source: "http" }).allow;
 }
 

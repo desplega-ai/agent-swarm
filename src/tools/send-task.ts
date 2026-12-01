@@ -1,5 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
+import { isGroupKey, isResourceGroupPrefix } from "@/assets/key";
+import { LEAD_SESSION_TASK_TYPE, sourceOfKey } from "@/assets/source-key";
 import { AssetKeyAuthorizationError, authorizeAssetKeyWrite } from "@/be/asset-key-auth";
 import { resolveTaskAuditUserId } from "@/be/audit-user";
 import {
@@ -8,7 +10,6 @@ import {
   findExistingLinearTrackerContextWork,
   getActiveTaskCount,
   getAgentById,
-  getDbClient,
   getLeadAgent,
   getTaskById,
   getUserById,
@@ -16,9 +17,10 @@ import {
   isExtensionAgent,
   isLinearTrackerContextKey,
 } from "@/be/db";
-import { modelProfileRefError, taskProfileError } from "@/be/db/model-profiles";
+import { modelGroupRefError, modelProfileRefError, taskProfileError } from "@/be/db/model-profiles";
 import { repointTrackerSyncBySwarmId } from "@/be/db-queries/tracker";
 import { explicitModelErrorForAgent } from "@/be/model-validation";
+import { getStorage } from "@/be/storage";
 import { applyPreTaskCreate } from "@/extensions/apply-task-create";
 import { can } from "@/rbac";
 import {
@@ -121,6 +123,12 @@ export const sendTaskInputSchema = z
       .describe(
         "Parent task ID for session continuity. Child task will resume the parent's Claude session. Auto-routes to the same worker unless agentId is explicitly provided.",
       ),
+    startSession: z
+      .boolean()
+      .optional()
+      .describe(
+        "For Leads: start a new dashboard session for the current task's requester. Supply a use-case group key. The root queues for the calling Lead. Omit agentId, offerMode, parentTaskId, taskType, and Slack routing fields.",
+      ),
     dir: z
       .string()
       .min(1)
@@ -144,7 +152,7 @@ export const sendTaskInputSchema = z
         "Concrete model override for this task, interpreted by the assignee's harness/provider. This does not switch providers. Prefer `profile` for a named harness + model + effort. The model must run on the assignee's harness (an Anthropic model on a Claude agent, an OpenAI model on a Codex agent); a mismatch is rejected.",
       ),
     modelTier: ModelTierSchema.optional().describe(
-      "Deprecated: pass profile \"<harness>-<tier>\" instead (same model). Portable model tier for this task: 'smol', 'regular', 'smart', or 'ultra'. Resolved at claim time through the seeded <harness>-<tier> profile of the assignee's harness. Legacy model shortnames map as haiku→smol, sonnet→regular, opus→smart, fable→ultra.",
+      "Deprecated: pass modelGroup \"<tier>\" (the tier's group) or profile \"<harness>-<tier>\" (same model) instead. Portable model tier for this task: 'smol', 'regular', 'smart', or 'ultra'. Resolved at claim time through the model group named after the tier, else the seeded <harness>-<tier> profile of the assignee's harness. Legacy model shortnames map as haiku→smol, sonnet→regular, opus→smart, fable→ultra.",
     ),
     allowCustomModel: z
       .boolean()
@@ -162,6 +170,14 @@ export const sendTaskInputSchema = z
       .optional()
       .describe(
         "Model profile name (see list-model-profiles): a named harness + model + effort, applied when the task is claimed. Must run on the assignee's harness. Exclusive with model and modelTier. A set `effort` still wins over the profile's.",
+      ),
+    modelGroup: z
+      .string()
+      .trim()
+      .min(1)
+      .optional()
+      .describe(
+        "Model group name (GET /api/model-groups): an ordered list of profiles that may span harnesses. The claiming agent runs the first member on its harness that passes the profile check, and a provider error hops to the next one. With agentId, one member must run on that agent. A pool task waits for an agent where a member runs. Exclusive with model, modelTier and profile.",
       ),
     allowDuplicate: z
       .boolean()
@@ -296,12 +312,14 @@ export async function sendTaskHandler(
     dependsOn,
     dir,
     parentTaskId,
+    startSession,
     vcsRepo,
     model,
     modelTier,
     allowCustomModel,
     effort,
     profile,
+    modelGroup,
     allowDuplicate,
     allowRedelegation,
     slackChannelId,
@@ -348,29 +366,59 @@ export async function sendTaskHandler(
 
   const creatorAgentId = ctx.kind === "owner" ? ctx.agentId : undefined;
   const sourceTaskId = ctx.kind === "owner" ? ctx.sourceTaskId : undefined;
+  if (startSession && !creatorAgentId) {
+    return toolErr("Only Lead agents can start a dashboard session.");
+  }
+  if (
+    startSession &&
+    (agentId ||
+      offerMode ||
+      parentTaskId ||
+      taskType ||
+      slackChannelId ||
+      slackThreadTs ||
+      slackUserId)
+  ) {
+    return toolErr(
+      "startSession requires omitting agentId, offerMode, parentTaskId, taskType, and Slack routing fields.",
+    );
+  }
+  if (!startSession && taskType === LEAD_SESSION_TASK_TYPE) {
+    return toolErr("Use startSession to start a dashboard session.");
+  }
+  const trustedUserId =
+    ctx.kind === "user" ? ctx.userId : await resolveTaskAuditUserId(sourceTaskId, creatorAgentId);
   const requestedByUserId =
-    ctx.kind === "user" ? ctx.userId : (inputRequestedByUserId ?? undefined);
+    ctx.kind === "user" || startSession ? (trustedUserId ?? undefined) : inputRequestedByUserId;
 
   // An agent may pass the requester of its own current task, which is what omitting the field
   // inherits. Naming anyone else is the lead's call: workers share one swarm key, so a
   // self-declared requester would let any worker attribute work, and its cost, to another user.
-  if (ctx.kind === "owner" && creatorAgentId && requestedByUserId) {
-    const ownRequester = await resolveTaskAuditUserId(sourceTaskId, creatorAgentId);
-    if (requestedByUserId !== ownRequester) {
-      const caller = await getAgentById(creatorAgentId);
-      const decision = can({
-        principal: { kind: "agent", agentId: creatorAgentId, isLead: caller?.isLead ?? false },
-        verb: "task.requester.assign",
-        resource: { kind: "none" },
-        source: "mcp",
-      });
-      if (!decision.allow) {
-        return toolErr(
-          "Only lead agents can set requestedByUserId to anyone but the requester of your current task. Omit it to inherit that requester.",
-          { data: { yourAgentId: creatorAgentId } },
-        );
-      }
+  if (
+    creatorAgentId &&
+    (startSession || (requestedByUserId && requestedByUserId !== trustedUserId))
+  ) {
+    const caller = await getAgentById(creatorAgentId);
+    const decision = can({
+      principal: { kind: "agent", agentId: creatorAgentId, isLead: caller?.isLead ?? false },
+      verb: "task.requester.assign",
+      resource: { kind: "none" },
+      source: "mcp",
+    });
+    if (!decision.allow) {
+      return toolErr(
+        startSession
+          ? "Only Lead agents can start a dashboard session."
+          : "Only lead agents can set requestedByUserId to anyone but the requester of your current task. Omit it to inherit that requester.",
+        { data: { yourAgentId: creatorAgentId } },
+      );
     }
+  }
+  if (
+    startSession &&
+    (!trustedUserId || (inputRequestedByUserId && inputRequestedByUserId !== trustedUserId))
+  ) {
+    return toolErr("startSession requires the registered requester of your current task.");
   }
 
   if (ctx.kind === "owner" && requestedByUserId && !(await getUserById(requestedByUserId))) {
@@ -396,8 +444,8 @@ export async function sendTaskHandler(
   const effectiveVcsRepo = vcsRepo;
   const normalizedModel = splitLegacyModelAlias({ model, modelTier });
 
-  // Auto-default parentTaskId to caller's current task for tree tracking
-  const effectiveParentTaskId = parentTaskId ?? sourceTaskId;
+  // A new dashboard session is a root even when it was started from a running task.
+  const effectiveParentTaskId = startSession ? undefined : (parentTaskId ?? sourceTaskId);
   const effectiveParentTask = effectiveParentTaskId
     ? await getTaskById(effectiveParentTaskId)
     : null;
@@ -468,8 +516,6 @@ export async function sendTaskHandler(
 
   let assetKey: string | undefined;
   try {
-    const trustedUserId =
-      ctx.kind === "user" ? ctx.userId : await resolveTaskAuditUserId(sourceTaskId, creatorAgentId);
     const requestedKey = key ?? effectiveParentTask?.key;
     assetKey = requestedKey ? await authorizeAssetKeyWrite(requestedKey, trustedUserId) : undefined;
   } catch (error) {
@@ -481,9 +527,15 @@ export async function sendTaskHandler(
           : String(error);
     return toolErr(message, { data: { yourAgentId: creatorAgentId } });
   }
+  if (
+    startSession &&
+    (!assetKey || !isGroupKey(assetKey) || sourceOfKey(assetKey) || isResourceGroupPrefix(assetKey))
+  ) {
+    return toolErr("startSession requires a writable use-case group key.");
+  }
 
   // Auto-route to parent's worker if parentTaskId is set and no explicit agentId
-  let effectiveAgentId = requestedAgentId;
+  let effectiveAgentId = startSession ? creatorAgentId : requestedAgentId;
   if (effectiveParentTaskId && !requestedAgentId) {
     if (effectiveParentTask?.agentId) {
       effectiveAgentId = effectiveParentTask.agentId;
@@ -501,13 +553,15 @@ export async function sendTaskHandler(
     profile,
     model: normalizedModel.model,
     modelTier: normalizedModel.modelTier,
+    modelGroup,
     agentId: effectiveAgentId,
     // createTaskExtended fills an unset repo from the parent; judge that repo's config.
     vcsRepo: effectiveVcsRepo || effectiveParentTask?.vcsRepo,
   });
   if (profileError) return toolErr(profileError, { data: { yourAgentId: creatorAgentId } });
-  const effectiveRoutingReason =
-    requestedAgentId !== undefined
+  const effectiveRoutingReason = startSession
+    ? "skill"
+    : requestedAgentId !== undefined
       ? requestedRoutingReason
       : effectiveAgentId
         ? "continuity"
@@ -529,11 +583,11 @@ export async function sendTaskHandler(
     creatorAgentId,
     requestedByUserId,
     source: "mcp",
-    sourceTaskId,
+    sourceTaskId: startSession ? undefined : sourceTaskId,
     // Where this dispatch happened. parentTaskId can point at an earlier task
     // for context continuity; the dashboard groups delegations by this.
     dispatchedByTaskId: sourceTaskId,
-    taskType,
+    taskType: startSession ? LEAD_SESSION_TASK_TYPE : taskType,
     tags,
     priority,
     dependsOn,
@@ -544,6 +598,7 @@ export async function sendTaskHandler(
     modelTier: normalizedModel.modelTier,
     effort,
     profile,
+    modelGroup,
     slackChannelId,
     slackThreadTs,
     slackUserId,
@@ -582,6 +637,16 @@ export async function sendTaskHandler(
     (taskOptions.agentId !== userLead!.id || taskOptions.offeredTo !== undefined)
   ) {
     return toolErr("A pre.task.create extension cannot change the user task's Lead assignment.");
+  }
+  if (
+    startSession &&
+    (taskOptions.agentId !== creatorAgentId ||
+      taskOptions.offeredTo !== undefined ||
+      taskOptions.creatorAgentId !== creatorAgentId ||
+      taskOptions.source !== "mcp" ||
+      taskOptions.taskType !== LEAD_SESSION_TASK_TYPE)
+  ) {
+    return toolErr("A pre.task.create extension cannot change the session's Lead or origin.");
   }
 
   // The three dedup guards are pure reads, so they run twice: once here as a
@@ -661,7 +726,7 @@ export async function sendTaskHandler(
       : toolErr(guard.message, { data: guardData });
   }
 
-  const created = getDbClient().transaction(async () => {
+  const created = getStorage().transaction(async () => {
     // Authoritative re-check: the reads above are separated from the INSERT by
     // the whole handler, so only a guard inside this transaction can see a
     // concurrent send-task's committed task.
@@ -670,17 +735,19 @@ export async function sendTaskHandler(
 
     // This transaction already checked the tracker key, excluding the caller's
     // lineage. The creation guard would otherwise match work in that lineage.
-    if (isLinearTrackerContextKey(effectiveParentTask?.contextKey)) {
-      taskOptions.bypassTrackerContextDedup = true;
-    }
+    // A copy, not a write to taskOptions: a replayed attempt (decision D6) must
+    // run its guards on the caller's options.
+    const options = isLinearTrackerContextKey(effectiveParentTask?.contextKey)
+      ? { ...taskOptions, bypassTrackerContextDedup: true }
+      : taskOptions;
 
     // If no agentId (and no auto-routed agentId), create an unassigned task for the pool
-    const targetAgentId = taskOptions.offeredTo ?? taskOptions.agentId ?? undefined;
+    const targetAgentId = options.offeredTo ?? options.agentId ?? undefined;
     if (!targetAgentId) {
-      const newTask = await createTaskExtended(taskDescription, taskOptions);
+      const newTask = await createTaskExtended(taskDescription, options);
       await transferTrackerSyncToResumeChild({
-        parentTaskId: taskOptions.parentTaskId,
-        taskType: taskOptions.taskType,
+        parentTaskId: options.parentTaskId,
+        taskType: options.taskType,
         child: newTask,
       });
 
@@ -711,15 +778,20 @@ export async function sendTaskHandler(
       return { success: false, message: extensionAgentAssignmentError(agent) };
     }
 
-    if (taskOptions.routingAffinity?.leadOnly && !agent.isLead) {
+    if (options.routingAffinity?.leadOnly && !agent.isLead) {
       return {
         success: false,
         message: `Lead-only task requires a Lead agent; "${agent.name}" is not a Lead.`,
       };
     }
 
-    // For direct assignment (not offer), check if agent has capacity
-    if (ctx.kind !== "user" && !taskOptions.offeredTo && !(await hasCapacity(targetAgentId))) {
+    // Dashboard sessions can queue for the Lead. Poll waits for capacity before dispatch.
+    if (
+      ctx.kind !== "user" &&
+      !startSession &&
+      !options.offeredTo &&
+      !(await hasCapacity(targetAgentId))
+    ) {
       const activeCount = await getActiveTaskCount(targetAgentId);
       return {
         success: false,
@@ -727,12 +799,12 @@ export async function sendTaskHandler(
       };
     }
 
-    if (taskOptions.offeredTo) {
+    if (options.offeredTo) {
       // Offer the task to the agent (they must accept/reject)
-      const newTask = await createTaskExtended(taskDescription, taskOptions);
+      const newTask = await createTaskExtended(taskDescription, options);
       await transferTrackerSyncToResumeChild({
-        parentTaskId: taskOptions.parentTaskId,
-        taskType: taskOptions.taskType,
+        parentTaskId: options.parentTaskId,
+        taskType: options.taskType,
         child: newTask,
       });
 
@@ -744,10 +816,10 @@ export async function sendTaskHandler(
     }
 
     // Direct assignment
-    const newTask = await createTaskExtended(taskDescription, taskOptions);
+    const newTask = await createTaskExtended(taskDescription, options);
     await transferTrackerSyncToResumeChild({
-      parentTaskId: taskOptions.parentTaskId,
-      taskType: taskOptions.taskType,
+      parentTaskId: options.parentTaskId,
+      taskType: options.taskType,
       child: newTask,
     });
 
@@ -758,7 +830,10 @@ export async function sendTaskHandler(
     };
   });
   const result = await created.catch((error: unknown) => {
-    // The profile was deleted between taskProfileError and the insert.
+    // The profile or group was deleted between taskProfileError and the insert.
+    if (modelGroupRefError(error)) {
+      return { success: false, message: `Unknown model group "${modelGroup}".`, task: undefined };
+    }
     if (modelProfileRefError(error) !== "missing") throw error;
     return { success: false, message: `Unknown model profile "${profile}".`, task: undefined };
   });
@@ -793,7 +868,7 @@ export const registerSendTaskTool = (server: McpServer) => {
       title: "Send a task",
       annotations: { destructiveHint: false },
       description:
-        "Sends a task to a specific agent, creates an unassigned task for the pool, or offers a task for acceptance.",
+        "Sends a task to a specific agent, creates an unassigned task for the pool, or offers a task for acceptance. Leads can use startSession to open a new thread in a dashboard use case.",
       inputSchema: sendTaskInputSchema,
       outputSchema: sendTaskOutputSchema,
     },

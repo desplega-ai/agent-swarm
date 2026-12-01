@@ -1,25 +1,29 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { EMPTY_MANIFEST, emptyCoverage } from "../../scripts/e2e/coverage";
 import { mergeShardResults, type ShardFile } from "../../scripts/e2e/merge";
 import { type E2eResult, markdownSummary, parseOptions } from "../../scripts/e2e/report";
 import { bandOf, bandProblems, type Observations, parseShard } from "../../scripts/e2e/shard";
+import { runChild } from "./test-proc";
 
 describe("shard bands", () => {
-  test("cuts at 130, 140 and 190", () => {
-    expect([10, 126, 129.5, 130, 136.5, 139, 140, 180, 190, 690].map(bandOf)).toEqual([
-      1, 1, 1, 2, 2, 2, 3, 3, 4, 4,
-    ]);
+  test("cuts at 130, 140, 190, 500 and 9006", () => {
+    expect(
+      [10, 126, 129.5, 130, 136.5, 139, 140, 180, 190, 499, 500, 9005, 9006, 9446].map(bandOf),
+    ).toEqual([1, 1, 1, 2, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6]);
   });
 
-  test("--shard takes i/4 only", () => {
-    expect(parseShard("2/4")).toEqual({ index: 2, total: 4 });
-    for (const bad of ["0/4", "5/4", "1/3", "1", "a/4"]) expect(() => parseShard(bad)).toThrow();
+  test("--shard takes i/6 only", () => {
+    expect(parseShard("2/6")).toEqual({ index: 2, total: 6 });
+    for (const bad of ["0/6", "7/6", "1/4", "1", "a/6"]) expect(() => parseShard(bad)).toThrow();
   });
 
   test("a shard cannot gate coverage or run harness legs", () => {
-    expect(() => parseOptions(["--shard", "1/4", "--strict"], [])).toThrow();
-    expect(() => parseOptions(["--shard", "1/4", "--min-route-coverage", "5"], [])).toThrow();
-    expect(() => parseOptions(["--shard", "1/4", "--harness", "pi"], [])).toThrow();
+    expect(() => parseOptions(["--shard", "1/6", "--strict"], [])).toThrow();
+    expect(() => parseOptions(["--shard", "1/6", "--min-route-coverage", "5"], [])).toThrow();
+    expect(() => parseOptions(["--shard", "1/6", "--harness", "pi"], [])).toThrow();
     expect(parseOptions([], []).shard).toBeUndefined();
   });
 
@@ -121,6 +125,20 @@ describe("merge", () => {
     );
     expect(failed.ok).toBe(false);
     expect(failed.mergeProblems).toContain("shard 3/3 failed");
+
+    const killed = shard(3, { calledTools: ["t2"] }, false);
+    killed.result = { ...killed.result!, partial: { completed: 1, lastScenario: "s3" } };
+    const partial = mergeShardResults(
+      [shards[0]!, shards[1]!, killed],
+      EMPTY_MANIFEST,
+      [],
+      "2026-11-11",
+      strict,
+    );
+    expect(partial.ok).toBe(false);
+    expect(partial.mergeProblems).toContain(
+      "shard-3.json: the shard stopped after s3 (1 scenarios)",
+    );
   });
 
   test("an expired quarantine entry fails the merged run", () => {
@@ -133,5 +151,30 @@ describe("merge", () => {
     );
     expect(merged.ok).toBe(false);
     expect(merged.quarantine?.problems[0]).toContain("expired");
+  });
+});
+
+describe("result file", () => {
+  test("a final write that fails leaves the last checkpoint whole", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "e2e-result-"));
+    try {
+      const jsonPath = join(dir, "e2e-results.json");
+      const checkpoint = { partial: { completed: 3, lastScenario: "s3" } };
+      await Bun.write(jsonPath, JSON.stringify(checkpoint));
+      // An 8 KiB file-size limit stops the 20 KB final write part way through.
+      const report = resolve(import.meta.dir, "../../scripts/e2e/report.ts");
+      const writer = `const { writeReports } = await import(${JSON.stringify(report)}); await writeReports({ big: "x".repeat(20000) }, ${JSON.stringify(jsonPath)});`;
+      const child = await runChild([
+        "bash",
+        "-c",
+        `ulimit -f 8; exec "$0" -e "$1"`,
+        process.execPath,
+        writer,
+      ]);
+      expect(child.exitCode === 0 && child.signalCode === null).toBe(false);
+      expect(JSON.parse(await readFile(jsonPath, "utf8"))).toEqual(checkpoint);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

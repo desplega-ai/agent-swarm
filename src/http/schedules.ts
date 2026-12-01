@@ -1,8 +1,10 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { CronExpressionParser } from "cron-parser";
 import { z } from "zod";
+import { canWriteSchedule, workerWritesRestricted } from "@/be/worker-write-restriction";
 import { AssetKeyAuthorizationError } from "../be/asset-key-auth";
 import { resolveHttpAuditUserId, resolveHttpRequesterUserId } from "../be/audit-user";
+import { parseScheduleInstant } from "../be/date-utils";
 import {
   createScheduledTask,
   deleteScheduledTask,
@@ -17,6 +19,7 @@ import {
   withFavoriteFlags,
 } from "../be/db";
 import {
+  modelGroupRefError,
   modelProfileRefError,
   scheduleProfileUpdate,
   taskProfileError,
@@ -42,7 +45,7 @@ import {
 import { getRequestAuth } from "../utils/request-auth-context";
 import { authorizeHttpAssetKeyWrite } from "./asset-key-write";
 import { resolveHttpFavoriteOwner } from "./favorite-owner";
-import { agentFirstPrincipal } from "./request-principal";
+import { agentFirstPrincipal, refuseRestrictedWrite, writePrincipal } from "./request-principal";
 import { route } from "./route-def";
 import { jsonError } from "./utils";
 
@@ -65,6 +68,8 @@ const scheduleUpdateBodySchema = z.object({
   modelTier: ModelTierSchema.nullable().optional(),
   /** Model profile for every fired task. Exclusive with model/modelTier; setting one clears the other. */
   profile: z.string().nullable().optional(),
+  /** Model group for every fired task. Exclusive with model/modelTier/profile; setting one clears the others. */
+  modelGroup: z.string().nullable().optional(),
   /** Accept a `model` the catalog does not list (a custom id). Without it an unknown id is a 400. */
   allowCustomModel: z.boolean().optional(),
   nextRunAt: z.string().nullable().optional(),
@@ -128,6 +133,8 @@ const createSchedule = route({
     modelTier: ModelTierSchema.optional(),
     /** Model profile for every fired task. Exclusive with model/modelTier. */
     profile: z.string().optional(),
+    /** Model group for every fired task. Exclusive with model/modelTier/profile. */
+    modelGroup: z.string().optional(),
     /** Accept a `model` the catalog does not list (a custom id). Without it an unknown id is a 400. */
     allowCustomModel: z.boolean().optional(),
     scheduleType: z.enum(["recurring", "one_time"]).optional(),
@@ -145,6 +152,9 @@ const createSchedule = route({
     201: { description: "Schedule created", schema: ScheduledTaskSchema },
     400: { description: "Validation error" },
     409: { description: "Duplicate name" },
+  },
+  rbac: {
+    ungated: "matches PATCH /api/schedules/{id}: bearer-authenticated agents may manage schedules",
   },
 });
 
@@ -167,6 +177,7 @@ const runScheduleNow = route({
     400: { description: "Schedule is disabled" },
     404: { description: "Schedule not found" },
   },
+  rbac: { permission: "schedule.run.any" },
 });
 
 const listSchedules = route({
@@ -240,6 +251,9 @@ const updateSchedule = route({
     404: { description: "Schedule not found" },
     409: { description: "Duplicate name" },
   },
+  rbac: {
+    ungated: "matches PATCH /api/schedules/{id}: bearer-authenticated agents may manage schedules",
+  },
 });
 
 const patchSchedule = route({
@@ -275,6 +289,9 @@ const deleteSchedule = route({
   responses: {
     200: { description: "Schedule deleted", schema: z.object({ success: z.literal(true) }) },
     404: { description: "Schedule not found" },
+  },
+  rbac: {
+    ungated: "matches PATCH /api/schedules/{id}: bearer-authenticated agents may manage schedules",
   },
 });
 
@@ -323,6 +340,7 @@ export async function handleSchedules(
   if (createSchedule.match(req.method, pathSegments)) {
     const parsed = await createSchedule.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
+    if (await refuseRestrictedWrite(req, res, myAgentId, "schedule.write.any")) return true;
     const body = parsed.body;
 
     const isOneTime = body.scheduleType === "one_time";
@@ -345,9 +363,16 @@ export async function handleSchedules(
         jsonError(res, "Provide either delayMs or runAt, not both.", 400);
         return true;
       }
-      if (body.runAt && new Date(body.runAt).getTime() <= Date.now()) {
-        jsonError(res, "runAt must be in the future.", 400);
-        return true;
+      if (body.runAt) {
+        const instant = parseScheduleInstant(body.runAt);
+        if (!instant) {
+          jsonError(res, "runAt must be a valid timestamp.", 400);
+          return true;
+        }
+        if (instant.getTime() <= Date.now()) {
+          jsonError(res, "runAt must be in the future.", 400);
+          return true;
+        }
       }
     } else {
       if (body.delayMs || body.runAt) {
@@ -430,6 +455,7 @@ export async function handleSchedules(
       profile: body.profile,
       model: body.model,
       modelTier: body.modelTier,
+      modelGroup: body.modelGroup,
       agentId: body.targetAgentId,
     });
     if (profileError) {
@@ -484,6 +510,7 @@ export async function handleSchedules(
         timezone: body.timezone,
         ...splitLegacyModelAlias({ model: body.model, modelTier: body.modelTier }),
         profile: body.profile?.trim() || undefined,
+        modelGroup: body.modelGroup?.trim() || undefined,
         scheduleType: body.scheduleType,
         targetType: body.targetType,
         workflowId: body.workflowId,
@@ -499,7 +526,11 @@ export async function handleSchedules(
 
       createSchedule.respond(res, 201, schedule);
     } catch (error) {
-      // The profile was deleted between taskProfileError and the insert.
+      // The profile or group was deleted between taskProfileError and the insert.
+      if (modelGroupRefError(error)) {
+        jsonError(res, `Unknown model group "${body.modelGroup}".`, 400);
+        return true;
+      }
       if (modelProfileRefError(error) === "missing") {
         jsonError(res, `Unknown model profile "${body.profile}".`, 400);
         return true;
@@ -618,10 +649,20 @@ export async function handleSchedules(
       jsonError(res, "Schedule not found", 404);
       return true;
     }
-    // A deferral continues its owner's task, in that task's chat thread when
-    // it has one (src/scheduler/schedule-task.ts). An agent may change it only
-    // as its owner or a lead, as in the patch-schedule and update-schedule tools.
-    if (existing.taskType === "deferred") {
+    if (workerWritesRestricted()) {
+      const writer = await writePrincipal(getRequestAuth(req), myAgentId);
+      if (!canWriteSchedule(writer, existing, "http", parsed.body)) {
+        jsonError(
+          res,
+          "Forbidden: changing schedules requires a lead, operator, user, or the owner of a deferral.",
+          403,
+        );
+        return true;
+      }
+    } else if (existing.taskType === "deferred") {
+      // A deferral continues its owner's task, in that task's chat thread when
+      // it has one (src/scheduler/schedule-task.ts). An agent may change it only
+      // as its owner or a lead, as in the patch-schedule and update-schedule tools.
       const principal = await agentFirstPrincipal(req, myAgentId);
       if (
         principal.kind === "agent" &&
@@ -691,7 +732,12 @@ export async function handleSchedules(
       if (parsed.body.modelTier !== undefined || normalizedModel.modelTier) {
         body.modelTier = normalizedModel.modelTier ?? null;
       }
-    } else if (agentChanged && existing.model && !profileUpdate.fields.profile) {
+    } else if (
+      agentChanged &&
+      existing.model &&
+      !profileUpdate.fields.profile &&
+      !profileUpdate.fields.modelGroup
+    ) {
       // Harness only: the stored id already passed the catalog check when it was written.
       const modelError = await explicitModelErrorForAgent({
         model: existing.model,
@@ -792,6 +838,10 @@ export async function handleSchedules(
       }
     }
 
+    if (typeof parsed.body.nextRunAt === "string" && !parseScheduleInstant(parsed.body.nextRunAt)) {
+      jsonError(res, "nextRunAt must be a valid timestamp.", 400);
+      return true;
+    }
     // Recalculate nextRunAt when timing fields or enabled status changes
     const newEnabled = parsed.body.enabled !== undefined ? parsed.body.enabled : existing.enabled;
     const cronTimezoneChanged =
@@ -842,7 +892,11 @@ export async function handleSchedules(
     try {
       schedule = await updateScheduledTask(parsed.params.id, body);
     } catch (error) {
-      // The profile was deleted between scheduleProfileUpdate and the write.
+      // The profile or group was deleted between scheduleProfileUpdate and the write.
+      if (modelGroupRefError(error)) {
+        jsonError(res, `Unknown model group "${body.modelGroup}".`, 400);
+        return true;
+      }
       if (modelProfileRefError(error) !== "missing") throw error;
       jsonError(res, `Unknown model profile "${body.profile}".`, 400);
       return true;
@@ -854,6 +908,22 @@ export async function handleSchedules(
   if (deleteSchedule.match(req.method, pathSegments)) {
     const parsed = await deleteSchedule.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
+    if (workerWritesRestricted()) {
+      const principal = await writePrincipal(getRequestAuth(req), myAgentId);
+      const existing = await getScheduledTaskById(parsed.params.id);
+      if (!existing) {
+        jsonError(res, "Schedule not found", 404);
+        return true;
+      }
+      if (!canWriteSchedule(principal, existing, "http")) {
+        jsonError(
+          res,
+          "Forbidden: changing schedules requires a lead, operator, user, or the owner of a deferral.",
+          403,
+        );
+        return true;
+      }
+    }
     const deleted = await deleteScheduledTask(parsed.params.id);
 
     if (!deleted) {

@@ -881,21 +881,24 @@ Link env: \`APP_URL\` for pages, \`MCP_BASE_URL\` for the API. Report missing va
 Swarm tools are already in your tool list.
 `;
 
-  test("included when UI_SPEC_ENABLED is true", async () => {
+  test("included by default and when UI_SPEC_ENABLED is true", async () => {
+    delete process.env.UI_SPEC_ENABLED;
+    const unset = await getBasePrompt({ ...minimalArgs, traits: localTraits });
+    expect(unset).toContain(RICH_CARDS_HEADER);
     process.env.UI_SPEC_ENABLED = "true";
     const result = await getBasePrompt({ ...minimalArgs, traits: localTraits });
     expect(result).toContain(RICH_CARDS_HEADER);
     expect(result).toContain("`ui-spec` skill");
   });
 
-  test("excluded when UI_SPEC_ENABLED is not set", async () => {
-    delete process.env.UI_SPEC_ENABLED;
+  test("excluded when UI_SPEC_ENABLED is false", async () => {
+    process.env.UI_SPEC_ENABLED = "false";
     const result = await getBasePrompt({ ...minimalArgs, traits: localTraits });
     expect(result).not.toContain(RICH_CARDS_HEADER);
   });
 
   test("the flag-off prompt equals the kept snapshot", async () => {
-    delete process.env.UI_SPEC_ENABLED;
+    process.env.UI_SPEC_ENABLED = "false";
     const result = await getBasePrompt({ ...minimalArgs, traits: localTraits });
     expect(result).toBe(FLAG_OFF_PROMPT);
   });
@@ -1248,7 +1251,8 @@ describe("getTaskContextPrompt: repository section", () => {
     expect(result).toContain("### Repository Guidelines (MANDATORY)");
     expect(result).toContain("`bun run lint`");
     expect(result).toContain("`bun run tsc:check`");
-    expect(result).toContain("Auto-merge: Not allowed (default)");
+    expect(result).toContain("Agent hand-merge: not allowed (default)");
+    expect(result).not.toContain("Swarm auto-merge");
     expect(result).toContain("CI green");
     expect(result).toContain("Flag any new env var without docs");
     expect(result).toContain("Do NOT push code with failing checks.");
@@ -1275,7 +1279,40 @@ describe("getTaskContextPrompt: repository section", () => {
       },
     });
     expect(result).toContain("### Repository Guidelines (MANDATORY)");
-    expect(result).toContain("Auto-merge: Allowed");
+    expect(result).toContain("Agent hand-merge: allowed");
+  });
+
+  test("swarm auto-merge on points at the live record and guide, not the threshold", async () => {
+    const autoMerge = {
+      enabled: true,
+      threshold: 87,
+      baseScores: {},
+      maxLines: {},
+      riskyPaths: ["migrations/**"],
+      classes: ["docs"],
+    };
+    const render = (enabled: boolean) =>
+      getTaskContextPrompt({
+        ...minimalArgs,
+        repoContext: {
+          clonePath: CLONE_PATH,
+          guidelines: {
+            prChecks: [],
+            mergeChecks: [],
+            allowMerge: false,
+            review: [],
+            mergePolicy: { autoMerge: { ...autoMerge, enabled } },
+          },
+        },
+      });
+    const on = await render(true);
+    expect(on).toContain("Agent hand-merge: not allowed (default)");
+    expect(on).toContain("- Swarm auto-merge: on.");
+    expect(on).toContain("`mergePolicy.autoMerge` (`get-repos`)");
+    expect(on).toContain("https://docs.agent-swarm.dev/docs/guides/repo-merge-policy");
+    expect(on).not.toContain("87");
+    expect(on).not.toContain("migrations/**");
+    expect(await render(false)).toContain("- Swarm auto-merge: off");
   });
 
   test("a remote worker keeps the guidelines but loses the clone sentence", async () => {
@@ -1346,9 +1383,10 @@ describe("getBasePrompt: size budget", () => {
   // +150 for the multi-person thread line in the communication block (~105 chars).
   // +200 for the chat-card outputs line (~190 chars).
   // +300 for the rich-card line in the communication block (~220 chars).
-  test("a fresh claude worker stays under 6,400 characters", async () => {
+  // +1,000 for the Rich cards section, on by default since UI_SPEC_ENABLED defaults to true (~980 chars).
+  test("a fresh claude worker stays under 7,400 characters", async () => {
     const result = await getBasePrompt({ ...minimalArgs, name: "Ada", traits: localTraits });
-    expect(result.length).toBeLessThan(6_400);
+    expect(result.length).toBeLessThan(7_400);
   });
 
   // The lead ceiling includes the swarm-docs pointer (~190 chars), which renders
@@ -1356,14 +1394,15 @@ describe("getBasePrompt: size budget", () => {
   // the use-case paragraph (~790 chars), and the rich-card line in the
   // communication block (~220 chars).
   // +250 for the chat-card outputs line (~190 chars).
-  test("a fresh claude lead stays under 7,750 characters", async () => {
+  // +1,000 for the Rich cards section, on by default since UI_SPEC_ENABLED defaults to true (~980 chars).
+  test("a fresh claude lead stays under 8,750 characters", async () => {
     const result = await getBasePrompt({
       ...minimalArgs,
       role: "lead",
       name: "Cora",
       traits: localTraits,
     });
-    expect(result.length).toBeLessThan(7_750);
+    expect(result.length).toBeLessThan(8_750);
   });
 
   test("Picateclas spawn-OOM hardening: the kitchen sink stays below MAX_ARG_STRLEN", async () => {
@@ -1597,7 +1636,7 @@ describe("getBasePromptWithParts", () => {
   describe("template overrides", () => {
     const soulOnly: BasePromptArgs = { ...minimalArgs, soulMd: "ZZ" };
     const overrides = (bodies: Record<string, string>) =>
-      configureDbResolver((eventType) => {
+      configureDbResolver(async (eventType) => {
         const body = bodies[eventType];
         return body === undefined ? null : { template: { id: eventType, body, scope: "global" } };
       });

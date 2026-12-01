@@ -85,6 +85,7 @@ import { parsePromptDisplay } from "@/lib/prompt-display";
 import { statusLabel } from "@/lib/status-labels";
 import { taskListTitle } from "@/lib/task-title";
 import { cn, formatDuration, formatRelativeTime, parseUTCDate } from "@/lib/utils";
+import { scrollBehavior } from "../../../lib/scroll-behavior";
 import { MessageText } from "./message-text";
 import { ToolDetails } from "./tool-details";
 import {
@@ -581,6 +582,8 @@ export function TranscriptUserMessage({
         <div
           className={cn(
             "relative w-full max-w-full min-w-0 overflow-hidden rounded-2xl px-3.5 py-2 text-base leading-relaxed whitespace-pre-wrap wrap-anywhere md:w-fit md:min-w-32 md:text-sm",
+            // Monaco measures its parent. Give fenced code the available column width.
+            "has-[[data-monaco-snippet]]:w-full",
             align === "end"
               ? "rounded-tr-sm bg-muted"
               : "rounded-tl-sm border border-border bg-card",
@@ -990,7 +993,9 @@ function ScrollToEndButton({ scroller }: { scroller: HTMLElement }) {
         size="sm"
         variant="outline"
         className="pointer-events-auto rounded-full bg-background/90 shadow-sm backdrop-blur"
-        onClick={() => scroller.scrollTo({ top: scroller.scrollHeight, behavior: "smooth" })}
+        onClick={() =>
+          scroller.scrollTo({ top: scroller.scrollHeight, behavior: scrollBehavior() })
+        }
       >
         <ArrowDown />
         Jump to latest

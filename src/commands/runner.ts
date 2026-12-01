@@ -2,7 +2,7 @@ import { existsSync, statSync } from "node:fs";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { chatgptSubscriptionModel, chatgptSubscriptionTrait } from "@desplega/model-catalog";
 import { deriveDefaultRoute } from "@desplega/model-routing";
-import type { TemplateResponse } from "../../templates/schema.ts";
+import * as z from "zod";
 import { isGroupKey } from "../assets/key.ts";
 import { sourceOfKey } from "../assets/source-key.ts";
 import {
@@ -33,6 +33,10 @@ import {
 import { type RelevantMemory, renderMemoriesPrompt } from "../prompts/memories.ts";
 import { configureHttpResolver, resolveTemplateAsync } from "../prompts/resolver.ts";
 import { renderSteeringDelivery } from "../prompts/steering-delivery.ts";
+import {
+  readClaudeRequestSettings,
+  removeClaudeSessionTranscript,
+} from "../providers/claude-request-settings";
 import {
   authJsonToCredentialSelection,
   credentialsToAuthJson,
@@ -102,10 +106,14 @@ import {
   type RateLimitWindowTelemetry,
   resolveCodexCreditsExhaustedCooldownMs,
 } from "../utils/error-tracker.ts";
-import { isGitHubUrl, scopeGitHubTokenToEnterprise } from "../utils/github-host";
+import { scopeGitHubTokenToEnterprise } from "../utils/github-host";
 import { probeHarnessCliVersion, reportHarnessModelOutcome } from "../utils/harness-cli-version.ts";
 import { resolveHarnessProvider } from "../utils/harness-provider.ts";
-import { isEffectiveOutputSchema } from "../utils/output-schema.ts";
+import {
+  isEffectiveOutputSchema,
+  matchOutputSchema,
+  normalizeOutputSchema,
+} from "../utils/output-schema.ts";
 import { prettyPrintLine, prettyPrintStderr } from "../utils/pretty-print.ts";
 import { terminateRegisteredProcessGroups } from "../utils/process-group.ts";
 import { refreshRuntimeModelCatalog } from "../utils/runtime-model-catalog.ts";
@@ -119,15 +127,15 @@ import { refreshSkillsIfChanged } from "../utils/skills-refresh.ts";
 import { guardSpawnModel } from "../utils/spawn-model-guard.ts";
 import { isSteeringEnabled } from "../utils/steering-enabled.ts";
 import { interpolate } from "../utils/template.ts";
-import { vcsRepoName, vcsRepoUrlMatches } from "../utils/vcs-repo-match.ts";
 import {
-  canonicalAzureDevOpsRepoUrl,
-  isAzureDevOpsUrl,
-  parseAzureDevOpsRepoUrl,
-} from "../vcs/azure-devops.ts";
-import { bitbucketFullName, isBitbucketUrl, parseBitbucketRepoUrl } from "../vcs/bitbucket.ts";
-import { detectVcsProvider, type VcsProvider } from "../vcs/index.ts";
-import { validateJsonSchema } from "../workflows/json-schema-validator.ts";
+  TELEMETRY_OMITTED,
+  telemetryOmitsToolResult,
+  telemetryToolArgs,
+} from "../utils/tool-telemetry-redaction.ts";
+import { vcsRepoName, vcsRepoUrlMatches } from "../utils/vcs-repo-match.ts";
+import { canonicalAzureDevOpsRepoUrl, parseAzureDevOpsRepoUrl } from "../vcs/azure-devops.ts";
+import { bitbucketFullName, parseBitbucketRepoUrl } from "../vcs/bitbucket.ts";
+import { detectVcsProvider } from "../vcs/index.ts";
 import { buildAttachmentsSection } from "./attachments-section.ts";
 import {
   buildContextPreamble,
@@ -158,9 +166,14 @@ import { refreshIdentityIfChanged } from "./identity-refresh.ts";
 import {
   bootIdentityBaselines,
   fetchProfileSyncRejectionBanner,
+  HEARTBEAT_MD_PATH,
+  IDENTITY_MD_PATH,
   prependProfileSyncRejectionBanner,
   resolveClaudeMdPath,
+  SETUP_SCRIPT_PATH,
+  SOUL_MD_PATH,
   syncProfileFilesToServer,
+  TOOLS_MD_PATH,
   WORKSPACE_CLAUDE_MD_PATH,
   writeIdentityBaselines,
   writeProfileFileFromDb,
@@ -704,6 +717,7 @@ async function pollAndStartSteeringDispatches(
               message.id,
               message.body,
               message.senderLabel ?? message.createdByKind,
+              message.attachments,
             )
           : undefined;
     }
@@ -1814,27 +1828,13 @@ async function validateProviderOutputIfNeeded(
     }
 
     // The first candidate is the raw text, so a final message that is already
-    // bare JSON keeps its exact bytes. Later candidates recover JSON that the
-    // model wrapped in a ```json fence or a line of prose.
-    let firstValidationErrors: string[] | undefined;
-    for (const [index, candidate] of jsonOutputCandidates(providerOutput).entries()) {
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(candidate);
-      } catch {
-        continue;
-      }
-      const validationErrors = validateJsonSchema(taskData.outputSchema, parsed);
-      if (validationErrors.length === 0) {
-        return index === 0 ? { ok: true } : { ok: true, output: candidate };
-      }
-      firstValidationErrors ??= validationErrors;
-    }
-
-    if (firstValidationErrors) {
+    // bare JSON keeps its exact bytes.
+    const match = matchOutputSchema(taskData.outputSchema, providerOutput);
+    if (match.ok) return match;
+    if (match.errors) {
       return {
         ok: false,
-        failReason: `Structured output did not match outputSchema: ${firstValidationErrors.join("; ")}`,
+        failReason: `Structured output did not match outputSchema: ${match.errors.join("; ")}`,
       };
     }
     return {
@@ -1845,33 +1845,6 @@ async function validateProviderOutputIfNeeded(
   } catch {
     return { ok: true };
   }
-}
-
-/**
- * Texts that may hold the JSON in an agent's final message, in the order to
- * try them: the whole message, each fenced code block from last to first, then
- * the span from the first `{` (or `[`) to the last `}` (or `]`). Agents often
- * answer a schema-bound task with "Here is the result:" plus a ```json block
- * instead of calling store-progress, and `JSON.parse` on the whole message
- * fails on that. Fences run last to first because an earlier fence is often an
- * example or a draft that also matches the schema, and the answer comes last.
- */
-function jsonOutputCandidates(text: string): string[] {
-  const candidates = [text];
-  const fenced: string[] = [];
-  for (const match of text.matchAll(/```[a-zA-Z]*[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*```/g)) {
-    if (match[1]?.trim()) fenced.push(match[1].trim());
-  }
-  candidates.push(...fenced.reverse());
-  for (const [open, close] of [
-    ["{", "}"],
-    ["[", "]"],
-  ] as const) {
-    const start = text.indexOf(open);
-    const end = text.lastIndexOf(close);
-    if (start >= 0 && end > start) candidates.push(text.slice(start, end + 1));
-  }
-  return [...new Set(candidates)];
 }
 
 function finalUpdateDeadline(): number {
@@ -3097,11 +3070,13 @@ async function saveProviderSessionId(
   if (model !== undefined && model !== "") body.model = model;
   if (harnessVariant !== undefined) body.harnessVariant = harnessVariant;
   if (harnessVariantMeta !== undefined) body.harnessVariantMeta = harnessVariantMeta;
-  await fetch(`${apiUrl}/api/tasks/${taskId}/session`, {
+  const response = await fetch(`${apiUrl}/api/tasks/${taskId}/session`, {
     method: "PUT",
     headers,
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(5000),
   });
+  if (!response.ok) throw new Error(`Session update returned HTTP ${response.status}`);
 }
 
 async function findBridgeFailureArtifact(cwd: string): Promise<string | undefined> {
@@ -3153,11 +3128,13 @@ async function updateHarnessVariantMeta(
 ): Promise<void> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
-  await fetch(`${apiUrl}/api/tasks/${taskId}/session`, {
+  const response = await fetch(`${apiUrl}/api/tasks/${taskId}/session`, {
     method: "PUT",
     headers,
     body: JSON.stringify({ claudeSessionId, harnessVariantMeta: meta }),
+    signal: AbortSignal.timeout(5000),
   });
+  if (!response.ok) throw new Error(`Session update returned HTTP ${response.status}`);
 }
 
 /** Cache of tasks that already have VCS linked — prevents repeated gh pr list calls */
@@ -3232,15 +3209,14 @@ export async function detectVcsForTask(
     ).trim();
 
     // 4. Detect provider and check for PR/MR
-    let vcsProvider: VcsProvider;
+    const vcsProvider = detectVcsProvider(remoteUrl);
     let prJson: string;
     let azureRepo: string | null = null;
     let bitbucketRepo: string | null = null;
 
-    if (isAzureDevOpsUrl(remoteUrl)) {
+    if (vcsProvider === "azure-devops") {
       const parsed = parseAzureDevOpsRepoUrl(remoteUrl);
       if (!parsed) return;
-      vcsProvider = "azure-devops";
       azureRepo = canonicalAzureDevOpsRepoUrl(remoteUrl);
       const prs = JSON.parse(
         await Bun.$`az repos pr list --organization ${parsed.orgUrl} --project ${parsed.project} --repository ${parsed.repository} --source-branch ${branch} --status active --top 1 --output json`
@@ -3253,25 +3229,16 @@ export async function detectVcsForTask(
           url: `${azureRepo}/pullrequest/${pr.pullRequestId}`,
         })),
       );
-    } else if (isBitbucketUrl(remoteUrl)) {
-      // Checked before the loose "github" substring match below, so a
-      // Bitbucket repo with "github" in its slug is not sent to `gh`.
+    } else if (vcsProvider === "bitbucket") {
       bitbucketRepo = bitbucketFullName(remoteUrl);
       if (!bitbucketRepo) return;
-      vcsProvider = "bitbucket";
       const pr = await findBitbucketOpenPullRequest(remoteUrl, branch);
       prJson = JSON.stringify(pr ? [pr] : []);
-    } else if (
-      remoteUrl.includes("github.com") ||
-      remoteUrl.includes("github") ||
-      isGitHubUrl(remoteUrl)
-    ) {
-      vcsProvider = "github";
+    } else if (vcsProvider === "github") {
       prJson = (
         await Bun.$`gh pr list --head ${branch} --json number,url --limit 1`.quiet().text()
       ).trim();
-    } else if (remoteUrl.includes("gitlab")) {
-      vcsProvider = "gitlab";
+    } else if (vcsProvider === "gitlab") {
       prJson = (
         await Bun.$`glab mr list --source-branch ${branch} --json iid,web_url --per-page 1`
           .quiet()
@@ -3547,6 +3514,7 @@ interface Trigger {
     id?: string;
     name: string;
     email?: string;
+    title?: string;
     role?: string;
     notes?: string;
     /** Structured communication preferences from `users.metadata.comms`. */
@@ -3554,6 +3522,8 @@ interface Trigger {
   };
   /** One-shot setup nudge for the lead (server-picked open checklist item). */
   checklistNudge?: ChecklistNudge;
+  /** The lead task is a person's ask: point at the `workflow-suggestion` skill. */
+  workflowSuggest?: boolean;
   /** People in a multi-person Slack thread (server: `buildTaskThreadParticipants`). */
   threadParticipants?: {
     total: number;
@@ -3630,6 +3600,15 @@ export async function buildChecklistNudgePrompt(
   return result.skipped ? "" : result.text.trim();
 }
 
+/** The lead's pointer to the `workflow-suggestion` skill on a person's ask. Task prompt only. */
+export async function buildWorkflowSuggestPrompt(
+  workflowSuggest: boolean | undefined,
+): Promise<string> {
+  if (!workflowSuggest) return "";
+  const result = await resolveTemplateAsync("task.workflow_suggest", {});
+  return result.skipped ? "" : result.text.trim();
+}
+
 /**
  * The lead's use-case note: the task's key when it is a use-case group (the
  * rule `create-schedule` and `create-page` use to inherit it). Task prompt only.
@@ -3650,10 +3629,11 @@ function profileSections(
     comms?.language ? `language: ${comms.language}` : undefined,
     comms?.verbosity ? `verbosity: ${comms.verbosity}` : undefined,
   ].filter((part): part is string => Boolean(part));
-  if (!profile?.role && !profile?.notes && commsParts.length === 0) return undefined;
+  const title = profile?.title ?? profile?.role;
+  if (!title && !profile?.notes && commsParts.length === 0) return undefined;
   const notes = profile?.notes?.trim();
   return {
-    role: profile?.role ? ` (${profile.role})` : "",
+    role: title ? ` (${title})` : "",
     comms:
       commsParts.length > 0 ? `\nTheir communication preferences: ${commsParts.join(", ")}.` : "",
     notes: notes ? `\nTheir stated notes for how you should respond and act:\n${notes}` : "",
@@ -3781,6 +3761,7 @@ export function missingTaskDirWarning(
 export type TaskSessionContext = Omit<TaskContextPromptArgs, keyof BasePromptArgs> & {
   requestedBy?: RequesterProfile;
   checklistNudge?: ChecklistNudge;
+  workflowSuggest?: boolean;
   /** The task's asset key; the lead gets a use-case note when it is a group key. */
   taskKey?: string;
   threadParticipants?: ThreadParticipants;
@@ -3818,6 +3799,7 @@ export async function buildTaskSessionPrompts(input: {
     await buildUseCasePrompt(basePromptArgs.role, context.taskKey),
     ...(await buildRequesterPrompts(context.requestedBy, context.threadParticipants)),
     await buildChecklistNudgePrompt(context.checklistNudge),
+    await buildWorkflowSuggestPrompt(context.workflowSuggest),
     context.cwdWarning?.trim(),
   ]
     .filter((part): part is string => Boolean(part))
@@ -4387,6 +4369,25 @@ function telemetryPreview(value: unknown): string | undefined {
   }
 }
 
+/** Tool span args preview; a `data-query` call keeps its SQL out of telemetry. */
+export function workerToolArgsPreview(mcpTool: string | undefined, args: unknown) {
+  return telemetryPreview(telemetryToolArgs(mcpTool, args));
+}
+
+/** Tool span result preview; a `data-query` result (file rows) never reaches telemetry. */
+export function workerToolResultPreview(mcpTool: string | undefined, result: unknown) {
+  return telemetryOmitsToolResult(mcpTool) ? TELEMETRY_OMITTED : telemetryPreview(result);
+}
+
+/**
+ * The tool id the telemetry redaction policy keys on: the MCP tool name when the
+ * harness reports one, else the raw tool name (an OpenCode `swarm_<tool>` id, or
+ * a bare name on a tool_end with no recorded start).
+ */
+export function telemetryToolId(toolName: string, args: unknown): string {
+  return classifyTool(toolName, args).mcpTool ?? toolName;
+}
+
 type ToolTelemetry = {
   kind: "mcp" | "harness" | "skill" | "agent" | "shell" | "file" | "unknown";
   name: string;
@@ -4570,6 +4571,8 @@ export function withHarnessTelemetryEnv(
 export type ActiveToolSpanEntry = {
   span: SwarmSpan;
   startedAt: number;
+  /** Redaction tool id from tool_start (`telemetryToolId`), so tool_end can redact its result. */
+  mcpTool?: string;
 };
 
 /**
@@ -4644,6 +4647,8 @@ export async function spawnProviderProcess(
     /** Claim-time profile (task.resolvedProfile) and its pooled-key allowlist. */
     resolvedProfile?: string;
     credentialAllowlist?: Record<string, string[]>;
+    /** The task's effective outputSchema; codex enforces it natively. */
+    outputSchema?: Record<string, unknown>;
   },
   logDir: string,
 ): Promise<RunningTask> {
@@ -4871,6 +4876,7 @@ export async function spawnProviderProcess(
     contextKey: opts.contextKey,
     reasoningEffort: reasoningEffortOverride,
     onPromptSkill: skillInvokes.promptSkill,
+    outputSchema: opts.outputSchema,
   };
 
   // Both new and resumed tasks reach this boundary with the current harness
@@ -4896,6 +4902,9 @@ export async function spawnProviderProcess(
     "agentswarm.session.vcs_repo": opts.vcsRepo,
     "gen_ai.request.model": model || undefined,
   });
+  // The harness sends its swarm MCP calls itself, with headers fixed at spawn,
+  // so `worker.session` is the closest span a `POST /mcp` can name as parent.
+  config.traceHeaders = withSpanContext(sessionSpan, () => injectTraceContext({}));
 
   const session = await withSpanContext(sessionSpan, () =>
     withSpan(
@@ -4945,7 +4954,8 @@ export async function spawnProviderProcess(
     // runner-resolved value.
     reasoningEffort: reasoningEffortOverride,
   });
-  if (initialModelReport) {
+  // Pi updates the last-used model when a result reports which model ran.
+  if (initialModelReport && adapter.name !== "pi") {
     reportLatestModel(opts.apiUrl, opts.apiKey, opts.agentId, initialModelReport).catch((err) =>
       console.warn(`[runner] Failed to report latest model: ${err}`),
     );
@@ -5038,15 +5048,10 @@ export async function spawnProviderProcess(
   let providerSessionId = session.sessionId;
   let pendingHarnessVariant: string | undefined;
   let pendingHarnessVariantMeta: Record<string, unknown> | undefined;
+  let sessionIdReport = Promise.resolve();
   let acpStatusReport: Promise<void> | undefined;
   let runningTaskForSessionInit: RunningTask | undefined;
-  const activeToolSpans = new Map<
-    string,
-    {
-      span: SwarmSpan;
-      startedAt: number;
-    }
-  >();
+  const activeToolSpans = new Map<string, ActiveToolSpanEntry>();
   // sessionSpan was created above (before provider-session creation). Stamp the
   // provider session ID now that it exists; it's refreshed on `session_init`.
   if (providerSessionId) {
@@ -5143,18 +5148,22 @@ export async function spawnProviderProcess(
             }).catch((err) => console.warn(`[runner] Failed to report ACP options: ${err}`));
           }
           if (realTaskId) {
-            saveProviderSessionId(
-              opts.apiUrl,
-              opts.apiKey,
-              realTaskId,
-              event.sessionId,
-              event.provider,
-              event.providerMeta,
-              model,
-              event.harnessVariant,
-              event.harnessVariantMeta,
-              sessionEffort,
-            ).catch((err) => console.warn(`[runner] Failed to save session ID: ${err}`));
+            sessionIdReport = sessionIdReport
+              .then(() =>
+                saveProviderSessionId(
+                  opts.apiUrl,
+                  opts.apiKey,
+                  realTaskId,
+                  event.sessionId,
+                  event.provider,
+                  event.providerMeta,
+                  model,
+                  event.harnessVariant,
+                  event.harnessVariantMeta,
+                  sessionEffort,
+                ),
+              )
+              .catch((err) => console.warn(`[runner] Failed to save session ID: ${err}`));
           } else {
             // Pool task: save provider session ID on active session so it can be
             // propagated to the real task when the agent claims one
@@ -5204,6 +5213,7 @@ export async function spawnProviderProcess(
         }
         case "tool_start": {
           const tool = classifyTool(event.toolName, event.args);
+          const redactionId = telemetryToolId(event.toolName, event.args);
           const toolSpan = startSpan(tool.kind === "mcp" ? "worker.mcp.tool" : "worker.tool", {
             "agent.id": opts.agentId,
             "agentswarm.task.id": effectiveTaskId,
@@ -5217,11 +5227,12 @@ export async function spawnProviderProcess(
             "agentswarm.tool.call_id": event.toolCallId,
             "mcp.server.name": tool.mcpServer,
             "mcp.tool.name": tool.mcpTool,
-            "agentswarm.tool.args_preview": telemetryPreview(event.args),
+            "agentswarm.tool.args_preview": workerToolArgsPreview(redactionId, event.args),
           });
           activeToolSpans.set(event.toolCallId, {
             span: toolSpan,
             startedAt: Date.now(),
+            mcpTool: redactionId,
           });
 
           // Auto-progress: report tool activity as task progress (throttled)
@@ -5265,7 +5276,10 @@ export async function spawnProviderProcess(
           if (active) {
             active.span.setAttributes({
               "agentswarm.tool.duration_ms": now - active.startedAt,
-              "agentswarm.tool.result_preview": telemetryPreview(event.result),
+              "agentswarm.tool.result_preview": workerToolResultPreview(
+                active.mcpTool,
+                event.result,
+              ),
             });
             active.span.setStatus({ code: 1 });
             active.span.end();
@@ -5285,7 +5299,10 @@ export async function spawnProviderProcess(
               "agentswarm.tool.call_id": event.toolCallId,
               "mcp.server.name": tool.mcpServer,
               "mcp.tool.name": tool.mcpTool,
-              "agentswarm.tool.result_preview": telemetryPreview(event.result),
+              "agentswarm.tool.result_preview": workerToolResultPreview(
+                telemetryToolId(event.toolName, undefined),
+                event.result,
+              ),
               "agentswarm.tool.missing_start": true,
             });
             span.end();
@@ -5477,6 +5494,32 @@ export async function spawnProviderProcess(
         // Keep the agent-level ACP option snapshot ordered before the poll
         // loop can publish a post-task credential snapshot for a harness swap.
         await acpStatusReport;
+
+        if (adapter.name === "claude" && realTaskId && result.sessionId) {
+          const settings = await readClaudeRequestSettings(
+            result.sessionId,
+            config.env ?? process.env,
+          );
+          if (settings) {
+            await sessionIdReport;
+            pendingHarnessVariantMeta = { ...pendingHarnessVariantMeta, ...settings };
+            if (runningTaskForSessionInit)
+              runningTaskForSessionInit.harnessVariantMeta = pendingHarnessVariantMeta;
+            await updateHarnessVariantMeta(
+              opts.apiUrl,
+              opts.apiKey,
+              realTaskId,
+              result.sessionId,
+              pendingHarnessVariantMeta,
+            ).catch((err) =>
+              console.warn(`[runner] Failed to save Claude request settings: ${err}`),
+            );
+          }
+        }
+        // shortcut: a crashed runner leaves the transcript to Claude Code's own
+        // cleanupPeriodDays pruning; add a boot sweep if worker disks fill up.
+        if (adapter.name === "claude" && result.sessionId)
+          await removeClaudeSessionTranscript(result.sessionId, config.env ?? process.env);
 
         // Final log flush
         if (shouldStream && logBuffer.lines.length > 0) {
@@ -6085,6 +6128,7 @@ export async function checkCompletedProcesses(
                   taskId,
                   result.sessionId,
                   {
+                    ...harnessVariantMeta,
                     failureArtifact: bridgeDiagnostics.artifactPath,
                   },
                 ).catch((err) =>
@@ -6313,20 +6357,90 @@ async function saveGeneratedProfile({
   }
 }
 
-async function fetchTemplate(
+// Runtime shape of a registry template (templates/schema.ts): the fields the
+// runner reads must have the declared types; other metadata passes through.
+const TemplateResponseSchema = z.object({
+  config: z.looseObject({
+    displayName: z.string().optional(),
+    agentDefaults: z.looseObject({
+      role: z.string().optional(),
+      capabilities: z.array(z.string()).optional(),
+      maxTasks: z.number().int().positive().optional(),
+      isLead: z.boolean().optional(),
+    }),
+  }),
+  files: z.looseObject({
+    claudeMd: z.string().default(""),
+    soulMd: z.string().default(""),
+    identityMd: z.string().default(""),
+    toolsMd: z.string().default(""),
+    setupScript: z.string().default(""),
+    heartbeatMd: z.string().default(""),
+  }),
+});
+type TemplateResponse = z.infer<typeof TemplateResponseSchema>;
+
+/**
+ * Parse a registry template body. Returns null when the body does not match
+ * `expectedSha256` (hex digest of the exact body bytes, from TEMPLATE_SHA256)
+ * or does not fit the template schema.
+ */
+function parseTemplate(
+  templateId: string,
+  body: string,
+  expectedSha256: string | undefined,
+): TemplateResponse | null {
+  if (expectedSha256) {
+    const actual = new Bun.CryptoHasher("sha256").update(body).digest("hex");
+    if (actual !== expectedSha256.trim().toLowerCase()) {
+      console.warn(
+        `[template] Ignoring ${templateId}: sha256 ${actual} does not match TEMPLATE_SHA256`,
+      );
+      return null;
+    }
+  }
+  let json: unknown;
+  try {
+    json = JSON.parse(body);
+  } catch {
+    console.warn(`[template] Ignoring ${templateId}: body is not JSON`);
+    return null;
+  }
+  const parsed = TemplateResponseSchema.safeParse(json);
+  if (!parsed.success) {
+    console.warn(`[template] Ignoring ${templateId}: ${z.prettifyError(parsed.error)}`);
+    return null;
+  }
+  return parsed.data;
+}
+
+export async function fetchTemplate(
   templateId: string,
   registryUrl: string,
   cacheDir: string,
+  expectedSha256?: string,
 ): Promise<TemplateResponse | null> {
   const safeId = templateId.replace(/[^a-zA-Z0-9_-]/g, "_");
   const cachePath = `${cacheDir}/${safeId}.json`;
+  const readCache = async (): Promise<TemplateResponse | null> => {
+    try {
+      return parseTemplate(templateId, await readFile(cachePath, "utf-8"), expectedSha256);
+    } catch {
+      return null;
+    }
+  };
+  const readExpiredCache = async (): Promise<TemplateResponse | null> => {
+    const cached = await readCache();
+    if (cached) console.log(`[template] Using expired cache for ${templateId}`);
+    return cached;
+  };
 
   // Check local cache
   try {
     const info = await stat(cachePath);
     if (Date.now() - info.mtimeMs < TEMPLATE_CACHE_TTL_MS) {
-      const cached = await readFile(cachePath, "utf-8");
-      return JSON.parse(cached) as TemplateResponse;
+      const cached = await readCache();
+      if (cached) return cached;
     }
   } catch {
     // No cache or expired, continue to fetch
@@ -6337,22 +6451,17 @@ async function fetchTemplate(
     const resp = await fetch(`${registryUrl}/api/templates/${templateId}`);
     if (!resp.ok) {
       console.warn(`[template] Registry returned ${resp.status} for ${templateId}`);
-      // Fall back to expired cache if available
-      try {
-        const cached = await readFile(cachePath, "utf-8");
-        console.log(`[template] Using expired cache for ${templateId}`);
-        return JSON.parse(cached) as TemplateResponse;
-      } catch {
-        return null;
-      }
+      return await readExpiredCache();
     }
 
-    const template = (await resp.json()) as TemplateResponse;
+    const body = await resp.text();
+    const template = parseTemplate(templateId, body, expectedSha256);
+    if (!template) return await readExpiredCache();
 
-    // Cache the response
+    // Cache the exact body so a later boot can check it against TEMPLATE_SHA256 again
     try {
       await mkdir(cacheDir, { recursive: true });
-      await writeFile(cachePath, JSON.stringify(template), "utf-8");
+      await writeFile(cachePath, body, "utf-8");
     } catch {
       console.warn(`[template] Could not cache template to ${cachePath}`);
     }
@@ -6360,14 +6469,7 @@ async function fetchTemplate(
     return template;
   } catch (err) {
     console.warn(`[template] Failed to fetch from registry: ${err}`);
-    // Fall back to expired cache
-    try {
-      const cached = await readFile(cachePath, "utf-8");
-      console.log(`[template] Using expired cache for ${templateId}`);
-      return JSON.parse(cached) as TemplateResponse;
-    } catch {
-      return null;
-    }
+    return await readExpiredCache();
   }
 }
 
@@ -6623,7 +6725,12 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
 
   if (templateId) {
     try {
-      cachedTemplate = await fetchTemplate(templateId, registryUrl, "/workspace/.template-cache");
+      cachedTemplate = await fetchTemplate(
+        templateId,
+        registryUrl,
+        "/workspace/.template-cache",
+        process.env.TEMPLATE_SHA256,
+      );
       if (cachedTemplate) {
         console.log(`[${role}] Fetched template: ${templateId}`);
 
@@ -7232,9 +7339,6 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
   }
 
   // Write SOUL.md and IDENTITY.md to workspace before spawning Claude
-  const SOUL_MD_PATH = "/workspace/SOUL.md";
-  const IDENTITY_MD_PATH = "/workspace/IDENTITY.md";
-
   if (agentSoulMd) {
     try {
       const backupPath = await writeProfileFileFromDb(SOUL_MD_PATH, agentSoulMd);
@@ -7258,8 +7362,8 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
   // Only create if it doesn't exist — the entrypoint already composed/prepended it at container start
   if (agentSetupScript) {
     try {
-      if (!(await Bun.file("/workspace/start-up.sh").exists())) {
-        await Bun.write("/workspace/start-up.sh", `#!/bin/bash\n${agentSetupScript}\n`);
+      if (!(await Bun.file(SETUP_SCRIPT_PATH).exists())) {
+        await Bun.write(SETUP_SCRIPT_PATH, `#!/bin/bash\n${agentSetupScript}\n`);
         console.log(`[${role}] Wrote start-up.sh to workspace`);
       }
     } catch (err) {
@@ -7270,7 +7374,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
   // Write TOOLS.md to workspace (agent can edit during session)
   if (agentToolsMd) {
     try {
-      const backupPath = await writeProfileFileFromDb("/workspace/TOOLS.md", agentToolsMd);
+      const backupPath = await writeProfileFileFromDb(TOOLS_MD_PATH, agentToolsMd);
       if (backupPath) console.warn(`[${role}] Archived differing TOOLS.md at ${backupPath}`);
       console.log(`[${role}] Wrote TOOLS.md to workspace`);
     } catch (err) {
@@ -7281,7 +7385,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
   // Write HEARTBEAT.md to workspace (lead's periodic checklist)
   if (agentHeartbeatMd) {
     try {
-      const backupPath = await writeProfileFileFromDb("/workspace/HEARTBEAT.md", agentHeartbeatMd);
+      const backupPath = await writeProfileFileFromDb(HEARTBEAT_MD_PATH, agentHeartbeatMd);
       if (backupPath) console.warn(`[${role}] Archived differing HEARTBEAT.md at ${backupPath}`);
       console.log(`[${role}] Wrote HEARTBEAT.md to workspace`);
     } catch (err) {
@@ -7310,7 +7414,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
   try {
     // start-up.sh is not rewritten here when it exists: the entrypoint composed
     // it from the DB at container start, so its agent-managed section is the base.
-    const setupFile = Bun.file("/workspace/start-up.sh");
+    const setupFile = Bun.file(SETUP_SCRIPT_PATH);
     const baselines = bootIdentityBaselines(
       {
         soulMd: agentSoulMd,
@@ -7593,6 +7697,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
               contextKey: (task as { contextKey?: string }).contextKey,
               localBlocks: state.modelWindowBlocks,
               compositionParts: resumeSession.parts,
+              outputSchema: normalizeOutputSchema(task.outputSchema),
               resolvedProfile: task.resolvedProfile,
               credentialAllowlist: task.credentialAllowlist,
             },
@@ -8154,6 +8259,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
             slackContext: taskSlackContext,
             requestedBy: trigger.requestedBy,
             checklistNudge: trigger.checklistNudge,
+            workflowSuggest: trigger.workflowSuggest,
             taskKey: (trigger.task as { key?: string } | undefined)?.key,
             threadParticipants: trigger.threadParticipants,
             cwdWarning,
@@ -8248,6 +8354,9 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
               contextKey: taskContextKey,
               localBlocks: state.modelWindowBlocks,
               compositionParts: taskSession.parts,
+              outputSchema: normalizeOutputSchema(
+                (trigger.task as { outputSchema?: unknown } | undefined)?.outputSchema,
+              ),
               resolvedProfile: (trigger.task as { resolvedProfile?: string } | undefined)
                 ?.resolvedProfile,
               credentialAllowlist: (

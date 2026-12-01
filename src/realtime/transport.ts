@@ -3,7 +3,7 @@ import { WebSocket, WebSocketServer } from "ws";
 import { removeAwarenessStates } from "y-protocols/awareness";
 import { z } from "zod";
 import { getPage } from "../be/db";
-import { findUserById } from "../be/users";
+import { findUserById, isLiveUserToken } from "../be/users";
 import { resolveHttpRequestAuth } from "../http/auth";
 import { getApiKey } from "../utils/api-key";
 import { extractAndVerifyCookie } from "../utils/page-session";
@@ -111,6 +111,7 @@ function identityFromHttpAuth(
         : undefined;
   const user = authUser(auth);
   const userId = authUserId(auth);
+  const userTokenId = auth.kind === "user" ? auth.tokenId : undefined;
   const guestId = `guest-${crypto.randomUUID()}`;
   return {
     runtimeId:
@@ -144,7 +145,17 @@ function identityFromHttpAuth(
             },
           },
         }
-      : {}),
+      : userTokenId && userId
+        ? {
+            sessionToken: {
+              tokenId: userTokenId,
+              check: async () => {
+                if (!(await isLiveUserToken(userTokenId, userId)))
+                  throw new Error("User token revoked or expired");
+              },
+            },
+          }
+        : {}),
   };
 }
 
@@ -156,7 +167,10 @@ async function authenticate(req: IncomingMessage): Promise<AuthenticatedConnecti
   if (ticket) {
     const auth = redeemRealtimeTicket(ticket);
     if (!auth) throw new Error("Authentication required");
-    return identityFromHttpAuth(req, auth);
+    const connection = identityFromHttpAuth(req, auth);
+    // The ticket outlives the request that minted it: re-check the token it came from.
+    await connection.sessionToken?.check();
+    return connection;
   }
   const pageId = url.searchParams.get("pageId");
   if (pageId) {
@@ -334,6 +348,9 @@ function connect(
       if (namespace.startsWith("presence:session:") && msg.name !== "default") {
         throw new Error("Session presence uses the default room");
       }
+      if (namespace.startsWith("presence:app:") && msg.name !== "default") {
+        throw new Error("App presence uses the default room");
+      }
       const denied = await authorizeRoomNamespace(namespace, auth.identity, msg.op, msg.name);
       if (denied) throw new Error(typeof denied === "string" ? denied : "Forbidden");
       if (closed) return;
@@ -378,7 +395,9 @@ function connect(
             const creationDenied = await authorizeRoomNamespace(
               namespace,
               auth.identity,
-              namespace.startsWith("presence:comb:") || namespace.startsWith("presence:session:")
+              namespace.startsWith("presence:comb:") ||
+                namespace.startsWith("presence:session:") ||
+                namespace.startsWith("presence:app:")
                 ? "join"
                 : true,
             );

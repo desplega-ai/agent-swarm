@@ -6,12 +6,12 @@ import {
   createAgent,
   deleteSwarmConfigByKey,
   EXTENSION_AGENT_ROLE,
+  getActiveTaskCounts,
   getAgentById,
   getAgentDailyTaskCounts,
   getAgentWithTasks,
   getAllAgents,
   getAllAgentsWithTasks,
-  getDbClient,
   getResolvedConfig,
   getSwarmConfigs,
   isAgentDeleted,
@@ -52,7 +52,8 @@ import {
   upsertRuntimeInstance,
 } from "../be/multi-runtime";
 import { getPoolForAgent, resolvePoolDelivery } from "../be/runtime-pools/db";
-import { isAgentOnDemand } from "../be/runtime-pools/reachability";
+import { isAgentOnDemand, listOnDemandAgentIds } from "../be/runtime-pools/reachability";
+import { getStorage } from "../be/storage";
 import { ACP_TARGET_IDS } from "../providers/acp-target-catalog";
 import { reasoningCapability } from "../providers/reasoning-effort";
 import { ALL_CAPABILITIES, getEnabledCapabilities } from "../server";
@@ -97,7 +98,7 @@ import { isRuntimePoolsEnabled } from "../utils/runtime-pools-flag";
 import { scrubSecrets } from "../utils/secret-scrubber";
 import { route, runtimeInstanceHeader } from "./route-def";
 import { readableByFor, resolveSessionActor } from "./session-access";
-import { agentWithCapacity, json, jsonError } from "./utils";
+import { agentWithCapacity, json, jsonError, withCapacity } from "./utils";
 
 function singleHeaderValue(req: IncomingMessage, name: string): string | undefined {
   const raw = req.headers[name];
@@ -200,6 +201,7 @@ const registerAgent = route({
       description: "An operator deleted this agent id (`agent_deleted`); the worker must stop",
     },
   },
+  rbac: { ungated: "worker self-registration at boot; no user flow calls it" },
 });
 
 const setAgentHarnessProviderRoute = route({
@@ -219,6 +221,7 @@ const setAgentHarnessProviderRoute = route({
     400: { description: "Validation error (unknown provider)" },
     404: { description: "Agent not found" },
   },
+  rbac: { permission: "config.write.any" },
 });
 
 const LocalHarnessProviderSchema = z.enum([
@@ -316,6 +319,7 @@ const updateAgentRuntimeRoute = route({
     400: { description: "Validation error, or `{ error, check }` when the profile check fails" },
     404: { description: "Agent not found" },
   },
+  rbac: { permission: "config.write.any" },
 });
 
 class ClaudeTransportConflictError extends Error {}
@@ -392,14 +396,15 @@ const AgentListItemSchema = AgentWithCapacityAndTasksSchema.extend({
 });
 
 /** The list/detail extras: effective Claude transport and the on-demand flag, when set. */
-async function withListExtras<T extends Agent>(
+function withListExtras<T extends Agent>(
   agent: T,
   claudeTransport: ClaudeTransport | undefined,
-): Promise<T & { claudeTransport?: ClaudeTransport; onDemand?: true }> {
+  onDemand: boolean,
+): T & { claudeTransport?: ClaudeTransport; onDemand?: true } {
   return {
     ...agent,
     ...(claudeTransport ? { claudeTransport } : {}),
-    ...((await isAgentOnDemand(agent)) ? { onDemand: true as const } : {}),
+    ...(onDemand ? { onDemand: true as const } : {}),
   };
 }
 
@@ -460,6 +465,7 @@ const updateAgentNameRoute = route({
     404: { description: "Agent not found" },
     409: { description: "Name conflict" },
   },
+  rbac: { permission: "agent.profile.update.any" },
 });
 
 const getAgentSetupScript = route({
@@ -584,6 +590,7 @@ const updateAgentProfileRoute = route({
     },
     404: { description: "Agent not found, or changedByAgentId names no agent" },
   },
+  rbac: { permission: "agent.profile.update.any" },
 });
 
 const updateAgentActivityRoute = route({
@@ -596,6 +603,7 @@ const updateAgentActivityRoute = route({
   responses: {
     204: { description: "Activity updated" },
   },
+  rbac: { ungated: "worker telemetry ingest; no user flow writes it" },
 });
 
 const getAgent = route({
@@ -653,6 +661,7 @@ const updateAgentCredentialStatusRoute = route({
     400: { description: "Missing X-Runtime-Instance-ID in multi-runtime mode" },
     404: { description: "Agent not found" },
   },
+  rbac: { ungated: "worker telemetry ingest; no user flow writes it" },
 });
 
 const getAgentCredentialStatusRoute = route({
@@ -748,7 +757,7 @@ export async function handleAgentRegister(
       return true;
     }
 
-    const result = await getDbClient().transaction(async () => {
+    const result = await getStorage().transaction(async () => {
       const existingAgent = await getAgentById(agentId);
       if (existingAgent) {
         if (existingAgent.status === "offline") {
@@ -785,7 +794,7 @@ export async function handleAgentRegister(
             await getSwarmConfigs({ scope: "agent", scopeId: agentId, key: "MODEL_OVERRIDE" })
           )[0]?.value;
           if (override && (await harnessModelErrorFor(override, harness))) {
-            getDbClient().afterCommit(() => {
+            getStorage().afterCommit(() => {
               console.warn(
                 `[agents] MODEL_OVERRIDE ${override} of agent ${agentId} does not run on its new ${harness} harness (was ${existingAgent.harnessProvider ?? "unset"}); update or clear it`,
               );
@@ -941,13 +950,19 @@ export async function handleAgentsRest(
       : await getAllAgents({ slim });
     // Filtered before the per-agent capacity lookups.
     const agents = searchAgents(allAgents, parsed.query.q, parsed.query.limit);
-    const [agentsWithCapacity, transports] = await Promise.all([
-      Promise.all(agents.map(agentWithCapacity)),
+    // One read each for capacity, transports and on-demand flags, not one per agent.
+    const [activeCounts, transports, onDemand] = await Promise.all([
+      getActiveTaskCounts(agents.map((agent) => agent.id)),
       resolveListClaudeTransports(agents),
+      listOnDemandAgentIds(agents),
     ]);
     listAgents.respond(res, 200, {
-      agents: await Promise.all(
-        agentsWithCapacity.map((agent) => withListExtras(agent, transports.get(agent.id))),
+      agents: agents.map((agent) =>
+        withListExtras(
+          withCapacity(agent, activeCounts.get(agent.id) ?? 0),
+          transports.get(agent.id),
+          onDemand.has(agent.id),
+        ),
       ),
     });
     return true;
@@ -1331,7 +1346,7 @@ export async function handleAgentsRest(
 
     let agent: Agent | null;
     try {
-      agent = await getDbClient().transaction(async () => {
+      agent = await getStorage().transaction(async () => {
         const updated = await setAgentHarnessProvider(
           parsed.params.id,
           harness_provider as ProviderName,
@@ -1675,11 +1690,12 @@ export async function handleAgentsRest(
       return true;
     }
 
-    const [agentWithCap, transports] = await Promise.all([
+    const [agentWithCap, transports, onDemand] = await Promise.all([
       agentWithCapacity(agent),
       resolveListClaudeTransports([agent]),
+      isAgentOnDemand(agent),
     ]);
-    getAgent.respond(res, 200, await withListExtras(agentWithCap, transports.get(agent.id)));
+    getAgent.respond(res, 200, withListExtras(agentWithCap, transports.get(agent.id), onDemand));
     return true;
   }
 

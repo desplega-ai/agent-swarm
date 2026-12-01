@@ -13,9 +13,11 @@ import {
   formatDuration,
   getTaskLink,
   isTreeOutputTruncated,
+  MAX_MARKDOWN_BLOCK_LENGTH,
   markdownToSlack,
   splitSlackSectionText,
 } from "./blocks";
+import { isSlackReplyFooterEnabled } from "./config";
 import { completedStatusIcon, iconPrefix } from "./reaction-shortcode";
 import { getSlackOutputAttachments } from "./task-attachments";
 import { slackTaskOutput } from "./task-output";
@@ -120,6 +122,10 @@ export async function sendInlineTaskOutput(task: AgentTask): Promise<boolean> {
  * `slack-reply` produces: the output, then a small `<agent> · <task>` footer.
  * Used when the agent answered somewhere else (a Sessions follow-up) and the
  * thread should read as if it had replied in Slack. Marks `slackReplySent`.
+ *
+ * The output goes in a `markdown` block, as on the outcome card, so Slack
+ * renders its tables, headings and links. A `mrkdwn` section shows a table as
+ * raw pipes.
  */
 export async function sendTaskOutputAsReply(task: AgentTask): Promise<boolean> {
   const app = getSlackApp();
@@ -136,27 +142,29 @@ export async function sendTaskOutputAsReply(task: AgentTask): Promise<boolean> {
     (await slackTaskOutput(task)) || "Task completed.",
   );
   const body =
-    markdownToSlack(output) +
-    formatAttachmentsBlockForSlack(await getSlackOutputAttachments(task.id));
-  const sections = splitSlackSectionText(body);
+    output.trim() +
+    formatAttachmentsBlockForSlack(await getSlackOutputAttachments(task.id), "markdown");
+  // shortcut: an output over 12,000 chars splits at a line break, which can cut a
+  // table or code fence in two; use a fence-aware split if long outputs need it.
+  const chunks = splitSlackSectionText(body, MAX_MARKDOWN_BLOCK_LENGTH);
   const footer = {
     type: "context",
     elements: [{ type: "mrkdwn", text: `${agent.name} · ${getTaskLink(task.id)}` }],
   };
 
   try {
-    for (let i = 0; i < sections.length; i += MAX_INLINE_OUTPUT_BLOCKS_PER_MESSAGE) {
-      const batch = sections.slice(i, i + MAX_INLINE_OUTPUT_BLOCKS_PER_MESSAGE);
-      const isLast = i + MAX_INLINE_OUTPUT_BLOCKS_PER_MESSAGE >= sections.length;
+    // One `markdown` block per message: Slack caps their combined text at 12,000.
+    for (const [i, chunk] of chunks.entries()) {
+      const isLast = i === chunks.length - 1;
       await sendWithPersona(app.client, {
         channel: task.slackChannelId,
         thread_ts: task.slackThreadTs,
-        text: batch.join("\n\n"),
+        text: markdownToSlack(chunk),
         username: getAgentDisplayName(agent),
         icon: getAgentSlackIcon(agent),
         blocks: [
-          ...batch.map((chunk) => ({ type: "section", text: { type: "mrkdwn", text: chunk } })),
-          ...(isLast ? [footer] : []),
+          { type: "markdown", text: chunk },
+          ...(isLast && isSlackReplyFooterEnabled() ? [footer] : []),
         ],
       });
     }

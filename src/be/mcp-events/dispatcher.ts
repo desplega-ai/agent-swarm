@@ -12,11 +12,13 @@
  */
 
 import { createHash } from "node:crypto";
-import { getDbClient, getTaskById, getUserById } from "@/be/db";
+import { getTaskById, getUserById } from "@/be/db";
+import { getStorage } from "@/be/storage";
 import { isLiveUserToken } from "@/be/users";
 import { getAppUrl } from "@/utils/constants";
 import { scrubSecrets } from "@/utils/secret-scrubber";
 import { workflowEventBus } from "@/workflows/event-bus";
+import { runDetached } from "../../otel";
 import { isMcpUserEventsEnabled, parseTaskEventArguments, type TaskEventName } from "./catalog";
 import {
   getSubscription,
@@ -53,9 +55,8 @@ async function isUnderTask(taskId: string, filterTaskId: string): Promise<boolea
   let current: string | null = taskId;
   for (let hop = 0; current && hop <= MAX_ANCESTOR_HOPS; hop++) {
     if (current === filterTaskId) return true;
-    const row: { parentTaskId: string | null } | null = await getDbClient().get<{
-      parentTaskId: string | null;
-    }>("SELECT parentTaskId FROM agent_tasks WHERE id = ?", [current]);
+    const row: { parentTaskId: string | null } | null =
+      await getStorage().repos.tasks.findTaskParentId(current);
     current = row?.parentTaskId ?? null;
   }
   return false;
@@ -101,10 +102,13 @@ async function attemptDelivery(
   await recordDeliveryOutcome(row.id, { ok: false, category: result.category, atIso });
   const delay = retryDelaysMs[attempt];
   if (delay === undefined) return;
-  const timer = setTimeout(() => {
-    pendingTimers.delete(timer);
-    void attemptDelivery(subscriptionId, eventId, body, attempt + 1).catch(logError);
-  }, delay);
+  // Detached: the first attempt runs inside the request that emitted the event.
+  const timer = runDetached(() =>
+    setTimeout(() => {
+      pendingTimers.delete(timer);
+      void attemptDelivery(subscriptionId, eventId, body, attempt + 1).catch(logError);
+    }, delay),
+  );
   timer.unref?.();
   pendingTimers.add(timer);
 }

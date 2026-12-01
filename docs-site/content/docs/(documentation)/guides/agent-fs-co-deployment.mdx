@@ -14,7 +14,7 @@ Agent prompts direct short answers to the task output and documents such as repo
 
 ## What Changes
 
-With agent-fs enabled, task attachments and `/api/fs/*` use a shared filesystem provider instead of the local data directory. The dashboard can upload, preview, download, and delete task files. Workers can also write agent-fs pointers through `store-progress`; before changing task state, the server verifies that every pointer exists in the exact organization and drive supplied on the attachment or resolved from the registering agent's configured defaults. If scope, credentials, or a file is missing, the entire call fails without registering any attachment or terminal result.
+With agent-fs enabled, task attachments and `/api/fs/*` use a shared filesystem provider instead of the local data directory. The dashboard can upload, preview, download, and delete task files. Workers can also write agent-fs pointers through `store-progress`; before changing task state, the server verifies that every pointer exists in the exact organization and drive supplied on the attachment or resolved from the registering agent's configured defaults, using only that agent's own agent-scoped `AGENT_FS_API_KEY`. If scope, credentials, or a file is missing, the entire call fails without registering any attachment or terminal result.
 
 Assigned-task prompts now also include a ready-to-run download recipe for each attachment using the provider-agnostic raw route:
 
@@ -58,6 +58,8 @@ S3_ACCESS_KEY_ID=minioadmin
 S3_SECRET_ACCESS_KEY=minioadmin
 EMBEDDING_PROVIDER=local
 ```
+
+`docker-compose.example.yml` takes the MinIO login, and the agent-fs S3 key, from `MINIO_ROOT_USER` and `MINIO_ROOT_PASSWORD` in `.env`. Both are required.
 
 Set `API_AGENT_FS_API_KEY` if you want to pre-provision a stable API-owned bootstrap key. Otherwise, the API seeder calls `/auth/register`, stores the generated key as an encrypted global swarm config secret, creates the shared org and drive, and persists `AGENT_FS_DEFAULT_ORG_ID` plus `AGENT_FS_DEFAULT_DRIVE_ID`. Workers do not receive this bootstrap key; the runner asks the API to create an agent-scoped `AGENT_FS_API_KEY` for each agent. If an agent's canonical registration already exists but its key was lost, provisioning registers a UUID-suffixed recovery identity, invites it to the shared organization as an editor, and stores the new agent-scoped key.
 
@@ -140,7 +142,7 @@ Enable the co-deployed service with `agentFs.enabled=true`:
 agentFs:
   enabled: true
   image:
-    tag: 0.18.33
+    tag: 0.18.43
   bucket: agentfs
   s3:
     existingSecret: agent-fs-s3

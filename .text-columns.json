@@ -2180,6 +2180,9 @@
     "description": {
       "pending": "unassigned: no batch yet scrubs this writer"
     },
+    "sections": {
+      "exempt": "enum or fixed-format value"
+    },
     "createdAt": {
       "exempt": "timestamp"
     },
@@ -3558,6 +3561,9 @@
     },
     "handled_note": {
       "pending": "unassigned: no batch yet scrubs this writer"
+    },
+    "attachments": {
+      "pending": "unassigned: no batch yet scrubs this writer"
     }
   },
   "task_templates": {
@@ -3994,6 +4000,9 @@
     },
     "sourceStepId": {
       "exempt": "identifier"
+    },
+    "principal": {
+      "exempt": "server-built WorkflowRunPrincipal JSON: agent ids plus the workflow name, which workflows.name already exempts"
     }
   },
   "workflow_versions": {

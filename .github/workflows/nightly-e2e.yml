@@ -28,10 +28,14 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # One process and one DB for the whole suite, unlike Merge Gate's six shards, so this is
+  # the run that catches a scenario reading state an earlier band left behind. The suite took
+  # about 24 minutes unsharded at 306 scenarios (2026-11-29, local). The runner rewrites
+  # out/e2e-results.json after each scenario, so a timeout still uploads a partial result.
   contract:
     if: github.repository == 'desplega-ai/agent-swarm'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 40
     permissions:
       contents: read
 
@@ -108,7 +112,7 @@ jobs:
       - name: Install pinned dsh
         if: matrix.provider == 'dsh'
         run: |
-          npm install --ignore-scripts --global --prefix "$RUNNER_TEMP/dsh" @deepseek-ai/dsh@0.2.2-rc.4
+          npm install --ignore-scripts --global --prefix "$RUNNER_TEMP/dsh" @deepseek-ai/dsh@0.2.3-alpha.3
           "$RUNNER_TEMP/dsh/bin/dsh" --version
           echo "DSH_BINARY=$RUNNER_TEMP/dsh/bin/dsh" >> "$GITHUB_ENV"
 

@@ -370,7 +370,7 @@ export function HitlOutput({ step, node }: { step: WorkflowRunStep; node?: Workf
       return (
         <div className="flex items-center gap-2 text-xs text-status-active-strong py-1">
           <span className="relative flex h-2 w-2">
-            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-status-active opacity-75" />
+            <span className="animate-ping motion-reduce:animate-none absolute inline-flex h-full w-full rounded-full bg-status-active opacity-75" />
             <span className="relative inline-flex rounded-full h-2 w-2 bg-status-active" />
           </span>
           <span>Awaiting approval</span>
@@ -861,7 +861,7 @@ function PendingReview({ step, node }: { step: WorkflowRunStep; node?: WorkflowN
   return (
     <div className="flex items-center gap-2 text-xs text-status-active-strong py-1 flex-wrap">
       <span className="relative flex h-2 w-2">
-        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-status-active opacity-75" />
+        <span className="animate-ping motion-reduce:animate-none absolute inline-flex h-full w-full rounded-full bg-status-active opacity-75" />
         <span className="relative inline-flex rounded-full h-2 w-2 bg-status-active" />
       </span>
       <span>{request ? request.title : "Awaiting approval"}</span>
@@ -1207,7 +1207,7 @@ function CollapsibleOutput({ label, data }: { label: string; data: unknown }) {
 
 // --- Raw JSON Toggle ---
 
-function RawJsonToggle({ data }: { data: unknown }) {
+export function RawJsonToggle({ data }: { data: unknown }) {
   const [showRaw, setShowRaw] = useState(false);
 
   return (
@@ -1225,7 +1225,11 @@ function RawJsonToggle({ data }: { data: unknown }) {
       </button>
       {showRaw && (
         <pre className="mt-1 whitespace-pre-wrap text-xs font-mono leading-relaxed rounded-md bg-muted p-3 text-muted-foreground max-h-[300px] overflow-y-auto">
-          {typeof data === "string" ? data : JSON.stringify(data, null, 2)}
+          {data === undefined
+            ? "No output"
+            : typeof data === "string"
+              ? data
+              : JSON.stringify(data, null, 2)}
         </pre>
       )}
     </div>

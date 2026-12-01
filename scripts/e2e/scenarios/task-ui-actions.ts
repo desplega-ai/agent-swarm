@@ -1,3 +1,4 @@
+import { sql } from "../db";
 import { asRecord, expect, expectStatus, pollUntil } from "../http";
 import type { Scenario, ScenarioContext } from "../run";
 import {
@@ -43,24 +44,17 @@ async function waitForFlags(ctx: ScenarioContext, present: boolean): Promise<voi
 
 /**
  * A worker completes a task with a card whose Button declares a `follow_up`
- * action. The first POST to the ui-action route starts one follow-up task for
- * the requester; the second returns `already_done` and starts none.
+ * action, with both card flags unset: they are on by default. The first POST
+ * to the ui-action route starts one follow-up task for the requester; the
+ * second returns `already_done` and starts none.
  */
 export const taskUiActions: Scenario = {
   name: "task-ui-actions",
   order: 141,
   async run(ctx) {
-    const configIds: string[] = [];
     let taskId: string | undefined;
     try {
-      for (const key of FLAGS) {
-        const upsert = await ctx.api("PUT", "/api/config", {
-          body: { scope: "global", scopeId: null, key, value: "true", isSecret: false },
-        });
-        expectStatus(upsert, [200], `enable ${key}`);
-        configIds.push(String(asRecord(upsert.json).id));
-      }
-      await waitForFlags(ctx, true);
+      await waitForFlags(ctx, false);
 
       const worker = await registerWorker(ctx, "ui-actions");
       const requester = await createUser(ctx, "ui-actions-requester");
@@ -112,8 +106,7 @@ export const taskUiActions: Scenario = {
       );
       // The completion also wakes the lead with its own child task; count the action's only.
       const children = ctx.db.get<{ count: number }>(
-        "SELECT COUNT(*) AS count FROM agent_tasks WHERE parentTaskId = ? AND task LIKE ?",
-        [taskId, `%${PROMPT}%`],
+        sql`SELECT COUNT(*) AS count FROM agent_tasks WHERE "parentTaskId" = ${taskId} AND task LIKE ${`%${PROMPT}%`}`,
       );
       expect(children?.count === 1, `The clicks created ${children?.count} follow-up tasks`);
 
@@ -123,15 +116,10 @@ export const taskUiActions: Scenario = {
       // Cancel the follow-up and the completion's lead task: later scenarios need an idle lead.
       if (taskId) {
         const children = ctx.db.query<{ id: string }>(
-          "SELECT id FROM agent_tasks WHERE parentTaskId = ?",
-          [taskId],
+          sql`SELECT id FROM agent_tasks WHERE "parentTaskId" = ${taskId}`,
         );
         for (const child of children) await cancelQuietly(ctx, child.id);
       }
-      for (const id of configIds) {
-        expectStatus(await ctx.api("DELETE", `/api/config/${id}`), [200], "delete a card flag");
-      }
-      await waitForFlags(ctx, false);
     }
   },
 };
@@ -191,8 +179,7 @@ export const taskUiScriptActions: Scenario = {
       });
       expectStatus(upserted, [200], "upsert the card script");
       const row = ctx.db.get<{ contentHash: string }>(
-        "SELECT contentHash FROM scripts WHERE name = ? AND scope = 'global'",
-        [scriptName],
+        sql`SELECT "contentHash" FROM scripts WHERE name = ${scriptName} AND scope = 'global'`,
       );
       expect(Boolean(row?.contentHash), "The card script has no contentHash");
       const allowlist = `${scriptName}@${row?.contentHash.slice(0, 12)}`;
@@ -274,8 +261,7 @@ export const taskUiScriptActions: Scenario = {
     } finally {
       if (taskId) {
         const children = ctx.db.query<{ id: string }>(
-          "SELECT id FROM agent_tasks WHERE parentTaskId = ?",
-          [taskId],
+          sql`SELECT id FROM agent_tasks WHERE "parentTaskId" = ${taskId}`,
         );
         for (const child of children) await cancelQuietly(ctx, child.id);
       }

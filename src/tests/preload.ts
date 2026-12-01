@@ -76,6 +76,9 @@ function turnRetentionOffForSpawnedServers(): void {
   for (const { envKey } of DB_RETENTION_TABLES) {
     process.env[envKey] = "0";
   }
+  // The same seed stores WORKTREE_REAPER_MODE=on; keep the pre-seed dry-run
+  // so a worker the suite spawns never removes a worktree.
+  process.env.WORKTREE_REAPER_MODE = "dry-run";
 }
 turnRetentionOffForSpawnedServers();
 
@@ -190,7 +193,9 @@ function migrationTemplateCacheKey(): string {
     join(import.meta.dir, "../be/seed-prompt-templates.ts"),
   ];
   const migrationsDir = join(import.meta.dir, "../be/migrations");
-  for (const name of readdirSync(migrationsDir).sort()) {
+  for (const name of readdirSync(migrationsDir)
+    .filter((f) => f.endsWith(".sql"))
+    .sort()) {
     inputs.push(join(migrationsDir, name));
   }
   for (const file of inputs) {

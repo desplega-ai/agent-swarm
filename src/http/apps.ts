@@ -1,12 +1,33 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import * as z from "zod";
 import type { AppActionCaller } from "../apps/action-caller";
+import {
+  ActionRunStateSchema,
+  MAX_ACTION_RUN_WAIT_SECONDS,
+  resolveActionRunState,
+} from "../apps/action-run-status";
 import { runAppAction } from "../apps/action-runner";
 import {
+  AppBundleSchema,
+  type AppImportWriter,
+  exportAppBundle,
+  importAppBundle,
+} from "../apps/bundle";
+import {
+  CATALOG_TOPICS,
+  catalogAction,
+  catalogComponent,
+  catalogIndex,
+  catalogTopic,
+} from "../apps/catalog-reference";
+import { CLOSEST_NAME_MAX_LENGTH } from "../apps/closest-names";
+import {
   type AppDefinition,
+  AppDefinitionOpSchema,
   AppNameSchema,
   type AppQueryDef,
   type AppValidationIssue,
+  applyAppDefinitionOps,
   applyAppDefinitionPatch,
   isIso8601Date,
   type ModelDef,
@@ -26,6 +47,7 @@ import {
   getAppRow,
   listAppRows,
   patchAppRow,
+  purgeAppPresenceRooms,
   purgeAppRows,
 } from "../apps/row-store";
 import {
@@ -63,7 +85,13 @@ import {
   rollbackApp,
   snapshotApp,
 } from "../apps/version";
-import { getAgentById, getAppVersion, getAppVersions, getTaskById } from "../be/db";
+import {
+  getAgentById,
+  getAppVersion,
+  getAppVersions,
+  getTaskById,
+  withFavoriteFlags,
+} from "../be/db";
 import type { RbacResource } from "../rbac";
 import { can } from "../rbac";
 import { APP_SESSION_KEY_PATTERN, appSessionContextKey } from "../tasks/context-key";
@@ -80,6 +108,12 @@ import { BODY_TOO_LARGE, enforceContentLengthCap, json, jsonError } from "./util
 const MAX_APP_BODY_BYTES = 5 * 1024 * 1024;
 export const MAX_APP_ROW_BODY_BYTES = 1 * 1024 * 1024;
 export const MAX_APP_BULK_ROWS_BODY_BYTES = 10 * 1024 * 1024;
+const MAX_APP_BUNDLE_BODY_BYTES = 64 * 1024 * 1024;
+/**
+ * Callers with an import in flight: one import per caller at a time.
+ * shortcut: in-process only; move to a shared lock if the API runs replicas.
+ */
+const importsInFlight = new Set<string>();
 const MAX_USER_CONFIG_BODY_BYTES = 64 * 1024;
 const MAX_USER_CONFIG_VALUES_BYTES = 16 * 1024;
 const DECIMAL_NUMBER_PATTERN = /^[+-]?\d+(?:\.\d+)?$/;
@@ -146,6 +180,8 @@ const AppSummarySchema = z.object({
   icon: AppIconSchema.optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
+  /** Whether the caller starred the app (an `app` favorite). */
+  favorite: z.boolean(),
 });
 
 /**
@@ -263,7 +299,7 @@ const getUserConfigRoute = route({
     404: { description: "App not found" },
     409: { description: "App definition needs repair" },
   },
-  rbac: { permission: "app.use" },
+  rbac: { permission: "app.use", alsoAdmits: ["app.read"] },
 });
 
 const putUserConfigRoute = route({
@@ -309,6 +345,29 @@ const listAppsRoute = route({
   },
   // App summaries remain list-level until a future policy can filter them per app.
   rbac: { ungated: "app summaries are list-level; per-app filtering is future work" },
+});
+
+// Before getAppRoute: `/api/apps/catalog` must not read as an app id.
+const appCatalogRoute = route({
+  method: "get",
+  path: "/api/apps/catalog",
+  pattern: ["api", "apps", "catalog"],
+  summary: "Read the app component catalog",
+  description:
+    "No query: every component (one line, child slots) and action type. `component` returns its props schema (`prop` drills into one prop), `action` an action step's params, `topic=expressions` the binding reference.",
+  tags: ["Apps"],
+  query: z.object({
+    component: z.string().min(1).max(CLOSEST_NAME_MAX_LENGTH).optional(),
+    prop: z.string().min(1).max(CLOSEST_NAME_MAX_LENGTH).optional(),
+    action: z.string().min(1).max(CLOSEST_NAME_MAX_LENGTH).optional(),
+    topic: z.enum(CATALOG_TOPICS).optional(),
+  }),
+  responses: {
+    200: { description: "Catalog entry", schema: z.record(z.string(), z.unknown()) },
+    400: { description: "More than one of component, action and topic, or prop without component" },
+    404: { description: "Unknown component, prop or action; names the closest" },
+  },
+  rbac: { ungated: "static catalog of the app vocabulary; holds no app data" },
 });
 
 const createAppRoute = route({
@@ -388,6 +447,68 @@ const rollbackAppRoute = route({
   rbac: { permission: "app.manage" },
 });
 
+const exportAppRoute = route({
+  method: "get",
+  path: "/api/apps/{id}/export",
+  pattern: ["api", "apps", null, "export"],
+  summary: "Export an app as a bundle",
+  description:
+    "The definition, every row of every model (no list cap) and the scripts the definition references. POST the response body to /api/apps/import to copy the app.",
+  tags: ["Apps"],
+  params: appParamsSchema,
+  responses: {
+    200: {
+      description: "App bundle",
+      schema: AppBundleSchema.extend({
+        rows: z.record(z.string(), z.array(AppRowSchema)),
+        warnings: z.array(z.string()).optional(),
+      }),
+    },
+    403: { description: "Permission denied" },
+    404: { description: "App not found" },
+    409: { description: "App definition needs repair" },
+    413: { description: "App has more rows than one export carries" },
+  },
+  rbac: { permission: "app.manage" },
+});
+
+const importAppRoute = route({
+  method: "post",
+  path: "/api/apps/import",
+  pattern: ["api", "apps", "import"],
+  summary: "Import an app bundle",
+  description:
+    "Creates a new app from a bundle that GET /api/apps/{id}/export produced: scripts first (reused by id or by name and source, created in the caller's scope otherwise), then the definition with script ids rewritten, then the rows with their ids. A warning names each script action or sync source that needs a connection, credential binding or config key this swarm lacks.",
+  tags: ["Apps"],
+  query: z.object({
+    keepId: z
+      .enum(["0", "1", "true", "false"])
+      .optional()
+      .describe("Keep the bundle's app id instead of minting a new one (409 when it exists)"),
+  }),
+  body: AppBundleSchema,
+  maxBodyBytes: MAX_APP_BUNDLE_BODY_BYTES,
+  responses: {
+    201: {
+      description: "Imported app",
+      schema: z.object({
+        app: AppRecordSchema,
+        scriptIds: z
+          .record(z.string(), z.string())
+          .describe("Bundle script id to the local script id"),
+        rows: z.record(z.string(), z.number()).describe("Rows written per model"),
+        warnings: z.array(z.string()),
+      }),
+    },
+    400: { description: "Invalid bundle, definition, scripts or rows" },
+    403: { description: "Permission denied" },
+    409: { description: "App id or script name conflict" },
+    413: { description: "Bundle too large" },
+    429: { description: "This caller already has an import in flight" },
+  },
+  rbac: { permission: "app.manage" },
+});
+
 const getAppRoute = route({
   method: "get",
   path: "/api/apps/{id}",
@@ -407,7 +528,7 @@ const getAppRoute = route({
     403: { description: "Permission denied" },
     404: { description: "App not found" },
   },
-  rbac: { permission: "app.use" },
+  rbac: { permission: "app.use", alsoAdmits: ["app.read"] },
 });
 
 const updateAppRoute = route({
@@ -439,13 +560,14 @@ const patchAppRoute = route({
   pattern: ["api", "apps", null],
   summary: "Patch an app",
   description:
-    "Applies an RFC 7396 merge patch to the definition, with reusable elements, app actions, page elements, and model columns treated as atomic entries.",
+    "Applies an RFC 7396 merge patch to the definition, with reusable elements, app actions, page elements, and model columns treated as atomic entries. `ops` applies JSON-pointer add/replace/remove/test ops instead; the first failing op stores nothing.",
   tags: ["Apps"],
   params: appParamsSchema,
   body: z.object({
     name: z.string().min(1).optional(),
     description: z.string().nullable().optional(),
     definition: z.record(z.string(), z.unknown()).optional(),
+    ops: z.array(AppDefinitionOpSchema).min(1).max(200).optional(),
     migration: AppMigrationSchema.optional(),
     forceElementBreak: ForceElementBreakSchema.optional(),
   }),
@@ -527,7 +649,7 @@ const listRowsRoute = route({
     403: { description: "Permission denied" },
     404: { description: "App or model not found" },
   },
-  rbac: { permission: "app.use" },
+  rbac: { permission: "app.use", alsoAdmits: ["app.read"] },
 });
 
 const getRowRoute = route({
@@ -542,7 +664,7 @@ const getRowRoute = route({
     403: { description: "Permission denied" },
     404: { description: "App, model, or row not found" },
   },
-  rbac: { permission: "app.use" },
+  rbac: { permission: "app.use", alsoAdmits: ["app.read"] },
 });
 
 const patchRowRoute = route({
@@ -591,7 +713,7 @@ const runNamedQueryRoute = route({
     409: { description: "App definition needs repair" },
     404: { description: "App or query not found" },
   },
-  rbac: { permission: "app.use" },
+  rbac: { permission: "app.use", alsoAdmits: ["app.read"] },
 });
 
 /**
@@ -605,11 +727,15 @@ const runActionScriptResultSchema = z.object({
   stdout: z.string(),
   error: z.string().optional(),
   durationMs: z.number(),
+  /** The action's script run: read or wait on it with GET /api/apps/{id}/action-runs/{runId}. */
+  run: z.object({ id: z.string() }).optional(),
 });
 const runActionTaskResultSchema = z.object({
   ok: z.literal(true),
   taskId: z.string(),
   status: AgentTaskStatusSchema,
+  /** `run.id` is the task id, for GET /api/apps/{id}/action-runs/{runId}. */
+  run: z.object({ id: z.string() }),
 });
 /**
  * Sync actions deliberately reuse the SCRIPT-action shape minus `stdout`/
@@ -683,6 +809,26 @@ const runActionRoute = route({
     403: { description: "Permission denied" },
     409: { description: "App definition needs repair" },
     404: { description: "App, action, or parent task not found" },
+  },
+  rbac: { permission: "app.use" },
+});
+
+const getActionRunRoute = route({
+  method: "get",
+  path: "/api/apps/{id}/action-runs/{runId}",
+  pattern: ["api", "apps", null, "action-runs", null],
+  summary: "Read or wait on an app action run",
+  description:
+    "`runId` is the `run.id` an action returned. A script action's run settles when it and every run its script launched or called have finished; a task action's run settles with its task. `waitSeconds` (0-25) holds the request until the run settles or the wait ends.",
+  tags: ["Apps"],
+  params: z.object({ id: z.string().min(1), runId: z.string().min(1) }),
+  query: z.object({
+    waitSeconds: z.coerce.number().min(0).max(MAX_ACTION_RUN_WAIT_SECONDS).optional(),
+  }),
+  responses: {
+    200: { description: "Action run state", schema: ActionRunStateSchema },
+    403: { description: "Permission denied" },
+    404: { description: "App or action run not found" },
   },
   rbac: { permission: "app.use" },
 });
@@ -1003,19 +1149,12 @@ function filtersFromQuery(
   return { filters, issues };
 }
 
-function compareValues(
-  left: unknown,
-  right: unknown,
-  direction: "asc" | "desc",
-  dateValues = false,
-): number {
+function compareValues(left: unknown, right: unknown, direction: "asc" | "desc"): number {
   if (left === right) return 0;
   if (left === undefined || left === null) return 1;
   if (right === undefined || right === null) return -1;
   let result: number;
-  if (dateValues && typeof left === "string" && typeof right === "string") {
-    result = Date.parse(left) - Date.parse(right);
-  } else if (typeof left === "number" && typeof right === "number") {
+  if (typeof left === "number" && typeof right === "number") {
     result = left - right;
   } else if (typeof left === "boolean" && typeof right === "boolean") {
     result = Number(left) - Number(right);
@@ -1027,6 +1166,30 @@ function compareValues(
 
 function rowValue(row: AppRow, column: string): unknown {
   return Object.hasOwn(row, column) ? row[column] : undefined;
+}
+
+// Sorts like compareValues but parses each date string once, not twice per
+// comparison: Date.parse inside the comparator froze the event loop for seconds
+// on large tables. Order is identical (nulls last, NaN compares as a tie).
+export function sortRowsByColumn(
+  rows: AppRow[],
+  column: string,
+  dir: "asc" | "desc",
+  dateValues: boolean,
+): AppRow[] {
+  const keyed = rows.map((row) => {
+    const value = rowValue(row, column);
+    return { row, value, ts: dateValues && typeof value === "string" ? Date.parse(value) : 0 };
+  });
+  keyed.sort((a, b) => {
+    if (dateValues && typeof a.value === "string" && typeof b.value === "string") {
+      if (a.value === b.value) return 0;
+      const result = a.ts - b.ts;
+      return dir === "asc" ? result : -result;
+    }
+    return compareValues(a.value, b.value, dir);
+  });
+  return keyed.map((k) => k.row);
 }
 
 export function rowMatchesFilters(row: AppRow, filters: RowFilter[]): boolean {
@@ -1046,17 +1209,13 @@ export function applyQuery(
   );
   const sort = query.sort;
   if (sort) {
-    selected = [...selected].sort((a, b) => {
-      const result = compareValues(
-        rowValue(a, sort.column),
-        rowValue(b, sort.column),
-        sort.dir,
-        SORTABLE_SYSTEM_DATE_COLUMNS.has(sort.column) ||
-          (Object.hasOwn(model.columns, sort.column) &&
-            model.columns[sort.column]!.kind === "date"),
-      );
-      return result;
-    });
+    selected = sortRowsByColumn(
+      selected,
+      sort.column,
+      sort.dir,
+      SORTABLE_SYSTEM_DATE_COLUMNS.has(sort.column) ||
+        (Object.hasOwn(model.columns, sort.column) && model.columns[sort.column]!.kind === "date"),
+    );
   }
   return selected.slice(0, query.limit ?? 200);
 }
@@ -1080,7 +1239,7 @@ export async function selectAppRows(
   if (jsonFilterIssues.length > 0) throw new AppRowValidationError(jsonFilterIssues);
 
   // SQL narrows the scan; the `===` re-check keeps the exact filter semantics.
-  const rows = (
+  let rows = (
     await listAppRows(
       appId,
       modelName,
@@ -1112,16 +1271,13 @@ export async function selectAppRows(
     if (model.columns[column]?.kind === "json") {
       throw new AppRowValidationError([{ path: "sort", message: "json columns cannot be sorted" }]);
     }
-    rows.sort((a, b) => {
-      const result = compareValues(
-        rowValue(a, column),
-        rowValue(b, column),
-        dir,
-        SORTABLE_SYSTEM_DATE_COLUMNS.has(column) ||
-          (Object.hasOwn(model.columns, column) && model.columns[column]!.kind === "date"),
-      );
-      return result;
-    });
+    rows = sortRowsByColumn(
+      rows,
+      column,
+      dir,
+      SORTABLE_SYSTEM_DATE_COLUMNS.has(column) ||
+        (Object.hasOwn(model.columns, column) && model.columns[column]!.kind === "date"),
+    );
   }
   const total = rows.length;
   return { rows: rows.slice(0, limit), total };
@@ -1134,6 +1290,78 @@ export async function handleApps(
   queryParams: URLSearchParams,
   myAgentId: string | undefined,
 ): Promise<boolean> {
+  if (exportAppRoute.match(req.method, pathSegments)) {
+    const parsed = await exportAppRoute.parse(req, res, pathSegments, queryParams);
+    if (!parsed) return true;
+    if (!(await authorizeAppManage(req, res, myAgentId, parsed.params.id))) return true;
+    const result = await exportAppBundle(parsed.params.id);
+    if (!result.ok) {
+      json(
+        res,
+        { error: result.error, ...(result.issues ? { issues: result.issues } : {}) },
+        result.status,
+      );
+      return true;
+    }
+    exportAppRoute.respond(res, 200, {
+      ...result.bundle,
+      ...(result.warnings.length > 0 ? { warnings: result.warnings } : {}),
+    });
+    return true;
+  }
+
+  if (importAppRoute.match(req.method, pathSegments)) {
+    if (enforceContentLengthCap(req, res, MAX_APP_BUNDLE_BODY_BYTES) === BODY_TOO_LARGE) {
+      return true;
+    }
+    const parsed = await importAppRoute.parse(req, res, pathSegments, queryParams);
+    if (!parsed) return true;
+    // A new app has no app resource to scope yet, as for create.
+    const authorized = await authorizeAppCaller(req, res, myAgentId, "app.manage", {
+      kind: "none",
+    });
+    if (!authorized) return true;
+    const { caller } = authorized;
+    const writer: AppImportWriter =
+      caller.kind === "agent" && caller.id
+        ? {
+            kind: "agent",
+            agentId: caller.id,
+            writerIsUser: authUserId(getRequestAuth(req)) !== undefined,
+          }
+        : caller.kind === "operator"
+          ? { kind: "operator" }
+          : { kind: "other" };
+    const keepId = parsed.query.keepId === "1" || parsed.query.keepId === "true";
+    const flightKey = `${caller.kind}:${caller.id ?? ""}`;
+    if (importsInFlight.has(flightKey)) {
+      json(res, { error: "an import from this caller is already running" }, 429);
+      return true;
+    }
+    importsInFlight.add(flightKey);
+    let result: Awaited<ReturnType<typeof importAppBundle>>;
+    try {
+      result = await importAppBundle(parsed.body, { keepId, writer });
+    } finally {
+      importsInFlight.delete(flightKey);
+    }
+    if (!result.ok) {
+      json(
+        res,
+        { error: result.error, ...(result.issues ? { issues: result.issues } : {}) },
+        result.status,
+      );
+      return true;
+    }
+    importAppRoute.respond(res, 201, {
+      app: result.app,
+      scriptIds: result.scriptIds,
+      rows: result.rows,
+      warnings: result.warnings,
+    });
+    return true;
+  }
+
   if (createAppRoute.match(req.method, pathSegments)) {
     if (enforceContentLengthCap(req, res, MAX_APP_BODY_BYTES) === BODY_TOO_LARGE) return true;
     const parsed = await createAppRoute.parse(req, res, pathSegments, queryParams);
@@ -1173,11 +1401,45 @@ export async function handleApps(
     return true;
   }
 
+  if (appCatalogRoute.match(req.method, pathSegments)) {
+    const parsed = await appCatalogRoute.parse(req, res, pathSegments, queryParams);
+    if (!parsed) return true;
+    const { component, prop, action, topic } = parsed.query;
+    if ([component, action, topic].filter((value) => value !== undefined).length > 1) {
+      jsonError(res, "give at most one of component, action or topic", 400);
+      return true;
+    }
+    if (prop !== undefined && component === undefined) {
+      jsonError(res, "prop needs component", 400);
+      return true;
+    }
+    if (topic !== undefined) {
+      appCatalogRoute.respond(res, 200, { topic, content: catalogTopic(topic) });
+      return true;
+    }
+    const lookup =
+      component !== undefined
+        ? catalogComponent(component, prop)
+        : action !== undefined
+          ? catalogAction(action)
+          : { ok: true as const, value: catalogIndex() };
+    if (!lookup.ok) {
+      json(res, { error: lookup.message, closest: lookup.closest }, 404);
+      return true;
+    }
+    appCatalogRoute.respond(res, 200, lookup.value);
+    return true;
+  }
+
   if (listAppsRoute.match(req.method, pathSegments)) {
     const parsed = await listAppsRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
+    const favoriteScope = (await resolveHttpFavoriteOwner(req, myAgentId))?.scope;
     listAppsRoute.respond(res, 200, {
-      apps: await listApps({ q: parsed.query.q, limit: parsed.query.limit }),
+      apps: await withFavoriteFlags(
+        await listApps({ q: parsed.query.q, limit: parsed.query.limit }),
+        { favoriteScope, itemType: "app" },
+      ),
     });
     return true;
   }
@@ -1513,6 +1775,23 @@ export async function handleApps(
     return true;
   }
 
+  if (getActionRunRoute.match(req.method, pathSegments)) {
+    const parsed = await getActionRunRoute.parse(req, res, pathSegments, queryParams);
+    if (!parsed) return true;
+    if (!(await authorizeAppUse(req, res, myAgentId, parsed.params.id))) return true;
+    const state = await resolveActionRunState(
+      parsed.params.id,
+      parsed.params.runId,
+      parsed.query.waitSeconds,
+    );
+    if (!state) {
+      jsonError(res, "app action run not found", 404);
+      return true;
+    }
+    getActionRunRoute.respond(res, 200, state);
+    return true;
+  }
+
   if (syncAppRoute.match(req.method, pathSegments)) {
     if (enforceContentLengthCap(req, res, MAX_APP_ROW_BODY_BYTES) === BODY_TOO_LARGE) return true;
     const parsed = await syncAppRoute.parse(req, res, pathSegments, queryParams);
@@ -1567,7 +1846,14 @@ export async function handleApps(
           responseHandled = true;
           return;
         }
-        const patch = applyAppDefinitionPatch(existing.definition, parsed.body.definition ?? {});
+        if (parsed.body.definition !== undefined && parsed.body.ops !== undefined) {
+          jsonError(res, "give definition or ops, not both", 400);
+          responseHandled = true;
+          return;
+        }
+        const patch = parsed.body.ops
+          ? applyAppDefinitionOps(existing.definition, parsed.body.ops)
+          : applyAppDefinitionPatch(existing.definition, parsed.body.definition ?? {});
         if (!patch.success) {
           invalidDefinition(res, patch.issues);
           responseHandled = true;
@@ -1585,7 +1871,9 @@ export async function handleApps(
           responseHandled = true;
           return;
         }
-        if (parsed.body.definition !== undefined) writtenDefinition = definition.definition;
+        if (parsed.body.definition !== undefined || parsed.body.ops !== undefined) {
+          writtenDefinition = definition.definition;
+        }
         const migrated = await migrateAppSchema({
           appId: parsed.params.id,
           previousDefinition: existing.definition,
@@ -1761,6 +2049,7 @@ export async function handleApps(
       jsonError(res, "app not found", 404);
       return true;
     }
+    await purgeAppPresenceRooms(app.id);
     deleteAppRoute.respond(res, 200, { ok: true });
     return true;
   }

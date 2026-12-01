@@ -294,7 +294,8 @@ function RowAction({
             event.stopPropagation();
             onClick(event);
           }}
-          className="grid size-6 place-items-center rounded-sm bg-accent text-foreground hover:bg-muted disabled:opacity-50"
+          data-slot="button"
+          className="grid size-6 place-items-center rounded-sm bg-accent text-foreground hover:bg-muted disabled:opacity-50 active:scale-[0.97] motion-reduce:active:scale-100"
         >
           {children}
         </button>

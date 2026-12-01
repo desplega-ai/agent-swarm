@@ -1,3 +1,4 @@
+import { sql } from "../db";
 import { asRecord, asRecords, expect, expectStatus } from "../http";
 import type { Scenario } from "../run";
 import { Cleanup, registerLead, registerWorker, retireAgent } from "./platformb-helpers";
@@ -5,7 +6,8 @@ import { Cleanup, registerLead, registerWorker, retireAgent } from "./platformb-
 /**
  * Model groups over HTTP: the four seeded tier groups, CRUD with the lead /
  * operator / worker split, the shared name space with profiles, the member
- * reorder, and the delete guards (seed, profile still a member).
+ * reorder, the `seed` status of a tier group (default, edited, reset), and
+ * the delete guards (seed, profile still a member).
  */
 export const platformbModelGroups: Scenario = {
   name: "platformb-model-groups",
@@ -51,6 +53,35 @@ export const platformbModelGroups: Scenario = {
       );
       response = await ctx.api("GET", "/api/model-groups/smart", { agentId: workerId });
       expectStatus(response, [200], "a worker reads a group");
+      const seed = asRecord(asRecord(response.json).seed);
+      expect(
+        seed.source === "tier" && seed.tier === "smart" && seed.state === "default",
+        `Seeded smart group seed is ${JSON.stringify(seed)}`,
+      );
+      const seedMembers = asRecord(seed.defaults).members as string[];
+      const smartState = async () =>
+        asRecord(asRecord((await ctx.api("GET", "/api/model-groups/smart")).json).seed).state;
+      try {
+        expectStatus(
+          await ctx.api("PUT", "/api/model-groups/smart/members", {
+            body: { members: [...seedMembers.slice(1), seedMembers[0]] },
+          }),
+          [200],
+          "reorder the smart group",
+        );
+        const state = await smartState();
+        expect(state === "edited", `smart after a reorder reads ${String(state)}`);
+      } finally {
+        expectStatus(
+          await ctx.api("PUT", "/api/model-groups/smart/members", {
+            body: { members: seedMembers },
+          }),
+          [200],
+          "reset the smart group to seed.defaults.members",
+        );
+      }
+      const resetState = await smartState();
+      expect(resetState === "default", `smart after a reset reads ${String(resetState)}`);
       expectStatus(
         await ctx.api("GET", `/api/model-groups/no-such-${ctx.nonce}`),
         [404],
@@ -82,6 +113,7 @@ export const platformbModelGroups: Scenario = {
           JSON.stringify(created.members) === JSON.stringify(["claude-smol", "codex-smol"]),
         `Created group is ${JSON.stringify(created)}`,
       );
+      expect(created.seed === null, `A custom group's seed is ${JSON.stringify(created.seed)}`);
       expectStatus(
         await ctx.api("POST", "/api/model-groups", {
           body: { name: groupName, members: ["claude-smol"] },
@@ -133,7 +165,13 @@ export const platformbModelGroups: Scenario = {
 
       // ===== members =====
       response = await ctx.api("POST", "/api/model-profiles", {
-        body: { name: profileName, harness: "codex", model: "gpt-5", allowCustomModel: true },
+        // A custom id no catalog lists, so a models.dev deprecation cannot reject it.
+        body: {
+          name: profileName,
+          harness: "codex",
+          model: "e2e-custom-codex-model",
+          allowCustomModel: true,
+        },
       });
       expectStatus(response, [201], "create a member profile");
       response = await ctx.api("PUT", `/api/model-groups/${groupName}/members`, {
@@ -141,9 +179,8 @@ export const platformbModelGroups: Scenario = {
       });
       expectStatus(response, [200], "reorder group members");
       const rows = ctx.db.query<{ position: number; profileName: string }>(
-        `SELECT m.position, m.profileName FROM model_group_members m
-           JOIN model_groups g ON g.id = m.groupId WHERE g.name = ? ORDER BY m.position`,
-        [groupName],
+        sql`SELECT m.position, m."profileName" FROM model_group_members m
+           JOIN model_groups g ON g.id = m."groupId" WHERE g.name = ${groupName} ORDER BY m.position`,
       );
       expect(
         JSON.stringify(rows.map((r) => [r.position, r.profileName])) ===

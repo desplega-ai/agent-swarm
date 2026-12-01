@@ -1,6 +1,6 @@
 /**
  * Favorites on Home: every starred use case (a Sessions group key), page,
- * workflow, schedule and agent-fs path of the picked user, newest star first.
+ * workflow, schedule, app and agent-fs path of the picked user, newest star first.
  * The first 3 show; "Show all" opens the rest, with a search past 6. The
  * header's "New use case" starts a session that asks the Lead to plan one.
  * A star can outlive its item: a deleted group, page or schedule still lists,
@@ -8,9 +8,20 @@
  */
 
 import type { LucideIcon } from "lucide-react";
-import { Clock, File, FolderOpen, Globe, Plus, Search, Star, Workflow } from "lucide-react";
+import {
+  Clock,
+  File,
+  FolderOpen,
+  Globe,
+  LayoutGrid,
+  Plus,
+  Search,
+  Star,
+  Workflow,
+} from "lucide-react";
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { useApp } from "@/api/hooks/use-apps";
 import { useFavorites } from "@/api/hooks/use-favorites";
 import { usePage } from "@/api/hooks/use-pages";
 import { useScheduledTask } from "@/api/hooks/use-schedules";
@@ -19,6 +30,7 @@ import { useWorkflow } from "@/api/hooks/use-workflows";
 import type { UserFavorite } from "@/api/types";
 import { TaskStatusIcon } from "@/components/shared/task-status-icon";
 import { useCurrentUser } from "@/contexts/current-user-context";
+import { useCanSeeHref } from "@/lib/command-palette/routes-context";
 import { favoriteHref, favoriteKind, mergeFavorites } from "@/lib/home-favorites";
 import { groupLabel } from "@/lib/session-groups";
 import { cn, formatRelativeTime, formatSmartTime } from "@/lib/utils";
@@ -38,6 +50,7 @@ export function Favorites({
     useFavorites("page"),
     useFavorites("workflow"),
     useFavorites("schedule"),
+    useFavorites("app"),
     useFavorites("agent-fs-path"),
   ];
   const favorites = mergeFavorites(queries.map((query) => query.data?.favorites));
@@ -106,6 +119,8 @@ export function FavoritesView({
     : favorites;
   const shown = open ? matching : favorites.slice(0, initialLimit);
   const hidden = favorites.length - initialLimit;
+  // No action that only opens a page the caller's role hides.
+  const canSeeHref = useCanSeeHref();
   return (
     <HomeWidget
       className={className}
@@ -114,13 +129,15 @@ export function FavoritesView({
       meta={favorites.length > 0 ? <HomeWidgetCount>{favorites.length}</HomeWidgetCount> : null}
       collapse={{ id: "favorites" }}
       action={
-        <Link
-          to={NEW_USE_CASE_HREF}
-          className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[13px] text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
-        >
-          <Plus className="size-3.5" aria-hidden />
-          New use case
-        </Link>
+        canSeeHref(NEW_USE_CASE_HREF) ? (
+          <Link
+            to={NEW_USE_CASE_HREF}
+            className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[13px] text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
+          >
+            <Plus className="size-3.5" aria-hidden />
+            New use case
+          </Link>
+        ) : null
       }
       footer={
         hidden > 0 ? (
@@ -142,8 +159,8 @@ export function FavoritesView({
         {favorites.length === 0 ? (
           state.isLoading ? null : (
             <HomeWidgetEmpty>
-              Nothing starred yet. Star a use case in Sessions, or a page, workflow, schedule or
-              file, and it shows here.
+              Nothing starred yet. Star a use case in Sessions, or a page, workflow, schedule, app
+              or file, and it shows here.
             </HomeWidgetEmpty>
           )
         ) : (
@@ -190,6 +207,8 @@ function FavoriteRow({ favorite }: { favorite: UserFavorite }) {
       return <WorkflowRow id={favorite.itemId} />;
     case "schedule":
       return <ScheduleRow id={favorite.itemId} />;
+    case "app":
+      return <AppRow id={favorite.itemId} />;
     case "agent-fs-path":
       return <PathRow id={favorite.itemId} />;
     // Home does not list these: the Sessions sidebar reads them.
@@ -277,6 +296,20 @@ function ScheduleRow({ id }: { id: string }) {
   );
 }
 
+function AppRow({ id }: { id: string }) {
+  const { data, isError } = useApp(id);
+  return (
+    <Row
+      icon={LayoutGrid}
+      title={data?.app.name || (isError ? "App not found" : "App")}
+      muted={isError}
+      meta={data ? `Updated ${formatRelativeTime(data.app.updatedAt)}` : null}
+      kind={favoriteKind("app", id)}
+      to={favoriteHref("app", id)}
+    />
+  );
+}
+
 /** An agent-fs pin id is `<org>/<drive>/<path>`: show the path. */
 function PathRow({ id }: { id: string }) {
   const path = id.split("/").slice(2).join("/");
@@ -335,7 +368,9 @@ function Row({
     </>
   );
   const className = "flex h-12 items-center gap-3 px-4";
-  if (!to) return <div className={className}>{body}</div>;
+  // A favorite on a page that the caller's role hides keeps its row, with no link.
+  const canSeeHref = useCanSeeHref();
+  if (!to || !canSeeHref(to)) return <div className={className}>{body}</div>;
   return (
     <Link
       to={to}

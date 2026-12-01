@@ -401,7 +401,7 @@ describe("claim-time harness guard", () => {
     const trigger = await callPoll(worker.id, header({ codex: { smart: "claude-opus-5-5" } }));
     expect(trigger?.task.modelSource).not.toBe("worker-env");
     expect(await taskRow(task.id)).toEqual({
-      resolvedModel: "gpt-6.1-sol",
+      resolvedModel: "gpt-6.2-sol",
       modelSource: "tier-default",
       modelAlias: null,
     });
@@ -542,7 +542,7 @@ describe("task list summaries", () => {
       task.id,
     ]);
     expect(row).not.toBeNull();
-    const summary = rowToAgentTaskSummary(row as AgentTaskRow);
+    const summary = rowToAgentTaskSummary(row);
     expect(summary.modelTier).toBe("smart");
     expect(summary.resolvedModel).toBe("claude-opus-5-5");
     expect(summary.modelSource).toBe("tier-config");

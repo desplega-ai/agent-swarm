@@ -17,6 +17,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { useCanRequest } from "@/lib/use-can";
 import { RANKING_TAXONOMY } from "../../../../../src/telemetry-contract/ranking-taxonomy.gen";
 
 const NO_SUBCATEGORY = "__none__";
@@ -31,8 +32,15 @@ const CATEGORIES = Object.keys(RANKING_TAXONOMY) as Array<keyof typeof RANKING_T
  * Needs telemetry on and a real organization name and website; the name and
  * domain shown on the page are copied from them. Get ranked is the whole
  * opt-in: the install shows at the next hourly refresh.
+ *
+ * Only for a caller who may write swarm config: the ranking read needs
+ * `config.write.any`, and a role that only views Configuration lacks it.
  */
 export function PublicRankingRow() {
+  return useCanRequest("config.write.any") ? <PublicRankingForm /> : null;
+}
+
+function PublicRankingForm() {
   const { data: configs } = useConfigs({ scope: "global" });
   const value = (key: string) => configs?.find((entry) => entry.key === key)?.value.trim() || "";
   // Keyed on the identity edited in the rows above, so a save refreshes eligibility.

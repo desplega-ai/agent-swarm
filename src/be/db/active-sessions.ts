@@ -1,5 +1,5 @@
 import type { ActiveSession } from "../../types";
-import { getDbClient } from "./runtime";
+import { getStorage } from "../storage";
 
 /**
  * Minimum gap between two activity-driven liveness writes for one session.
@@ -16,20 +16,24 @@ export const SESSION_ACTIVITY_REFRESH_MIN_INTERVAL_MS = 30_000;
  *
  * Scoped to the one session row for this task. The `lastHeartbeatAt < cutoff`
  * guard throttles the write across API processes with no in-memory state and
- * never moves the timestamp backwards. Returns whether the row was written.
+ * never moves the timestamp backwards. With `agentId`, only that agent's row
+ * is written. Returns whether the row was written.
  */
 export async function refreshActiveSessionOnActivity(
   taskId: string,
   minIntervalMs: number = SESSION_ACTIVITY_REFRESH_MIN_INTERVAL_MS,
+  agentId?: string,
 ): Promise<boolean> {
   const nowMs = Date.now();
-  const result = await getDbClient().run(
-    "UPDATE active_sessions SET lastHeartbeatAt = ? WHERE taskId = ? AND lastHeartbeatAt < ?",
-    [new Date(nowMs).toISOString(), taskId, new Date(nowMs - minIntervalMs).toISOString()],
+  const changes = await getStorage().repos.agents.heartbeatActiveSession(
+    taskId,
+    new Date(nowMs).toISOString(),
+    new Date(nowMs - minIntervalMs).toISOString(),
+    agentId,
   );
-  return result.changes > 0;
+  return changes > 0;
 }
 
 export async function getActiveSessionById(id: string): Promise<ActiveSession | null> {
-  return getDbClient().get<ActiveSession>("SELECT * FROM active_sessions WHERE id = ?", [id]);
+  return (await getStorage().repos.agents.findActiveSessionById(id)) as ActiveSession | null;
 }

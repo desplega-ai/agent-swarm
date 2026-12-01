@@ -13,12 +13,10 @@
  *     live `can()` call site outside src/rbac/ (no dead verbs).
  *
  *  3. ROUTES — every non-GET route registered via the `route()` factory must
- *     declare its posture: either an inline typed `rbac:` field on the route
- *     def (preferred for new routes), or an entry in ROUTE_RBAC_BACKLOG
- *     below. The backlog documents pre-RBAC routes pinned ungated at slice 1;
- *     it should only ever shrink (entries migrate to inline `rbac:` fields).
+ *     declare its posture with an inline typed `rbac:` field on the route def.
+ *     There is no backlog: a route without one fails the check.
  *
- * Stale allowlist/backlog entries fail the check, so the maps stay honest.
+ * Stale allowlist entries fail the check, so the map stays honest.
  * Modelled on scripts/check-sdk-tool-registration.ts.
  *
  * When this check fails for something you added, decide explicitly:
@@ -44,6 +42,8 @@ const REPO_ROOT = join(import.meta.dir, "..");
  * file importing one of these counts as gated.
  */
 const GATE_HELPER_SPECIFIERS = [
+  "tools/write-gate", // denyUnless checks restricted writes.
+  "worker-write-restriction", // canWriteSchedule checks edits and deletes, including deferrals.
   "realtime/auth", // Room tools enforce namespace access through the shared guard.
   "kv-write-auth", // kv-set / kv-delete / kv-incr shared write guard
   "task-tool-ctx", // assertOwnsTask → task.read.own / task.cancel.own / task.action.own
@@ -68,10 +68,14 @@ const UNGATED_TOOL_FILES: Record<string, string> = {
   "src/tools/runtime-pool-bind-agent.ts": "proxies to HTTP routes enforcing runtime_pool.bind",
   "src/tools/runtime-pool-create-agent.ts": "proxies to HTTP routes enforcing runtime_pool.bind",
   "src/tools/app-list.ts": "app summaries are list-level; per-app filtering is future work",
+  "src/tools/app-catalog.ts":
+    "read-only static catalog of the app component/action vocabulary; takes no app id and returns no app data",
   "src/tools/objects.ts":
     "own-scoped: acts only on the caller's default agent-fs drive with the caller's own agent-scoped key, and agent-fs enforces drive permissions",
   "src/tools/sheets.ts":
     "own-scoped: acts only on the caller's default agent-fs drive with the caller's own agent-scoped key, and agent-fs enforces drive permissions",
+  "src/tools/data.ts":
+    "own-scoped: reads only through the caller's own agent-scoped agent-fs key (its default drive or a drive that key can read), and agent-fs enforces drive permissions",
   "src/tools/boards.ts":
     "own-scoped: acts only on the caller's default agent-fs drive with the caller's own agent-scoped key, and agent-fs enforces drive permissions",
   "src/tools/chat-reply.ts":
@@ -103,6 +107,8 @@ const UNGATED_TOOL_FILES: Record<string, string> = {
     "read-only, like the ungated GET /api/agents/{id}/profile-check",
   "src/tools/model-profiles/list-model-profiles.ts":
     "read-only, like the ungated GET /api/model-profiles",
+  "src/tools/integration-status.ts":
+    "read-only: the same integration setup states as the API-key GET /status, plus slugs of the script connections scoped to the caller",
   "src/tools/get-metrics.ts": PIN_REASON,
   "src/tools/get-swarm.ts": PIN_REASON,
   "src/tools/join-swarm.ts": PIN_REASON,
@@ -118,18 +124,14 @@ const UNGATED_TOOL_FILES: Record<string, string> = {
   "src/tools/oauth-access-token.ts": PIN_REASON,
   "src/tools/poll-task.ts": PIN_REASON,
   "src/tools/post-message.ts": PIN_REASON,
-  "src/tools/prompt-templates/delete.ts": PIN_REASON,
   "src/tools/prompt-templates/get.ts": PIN_REASON,
   "src/tools/prompt-templates/list.ts": PIN_REASON,
   "src/tools/prompt-templates/preview.ts": PIN_REASON,
-  "src/tools/prompt-templates/set.ts": PIN_REASON,
   "src/tools/read-messages.ts": PIN_REASON,
   "src/tools/register-agentmail-inbox.ts": PIN_REASON,
   "src/tools/repos/get-repos.ts": PIN_REASON,
   "src/tools/request-human-input.ts": PIN_REASON,
   "src/tools/resolve-user.ts": PIN_REASON,
-  "src/tools/schedules/create-schedule.ts": PIN_REASON,
-  "src/tools/schedules/delete-schedule.ts": PIN_REASON,
   "src/tools/schedules/list-schedules.ts": PIN_REASON,
   "src/tools/script-delete.ts": PIN_REASON,
   "src/tools/script-query-types.ts": PIN_REASON,
@@ -142,7 +144,6 @@ const UNGATED_TOOL_FILES: Record<string, string> = {
   "src/tools/skills/skill-list.ts": PIN_REASON,
   "src/tools/skills/skill-publish.ts": PIN_REASON,
   "src/tools/skills/skill-search.ts": PIN_REASON,
-  "src/tools/skills/skill-sync-remote.ts": PIN_REASON,
   "src/tools/slack-download-file.ts": PIN_REASON,
   "src/tools/slack-list-channels.ts": PIN_REASON,
   "src/tools/slack-reply.ts": PIN_REASON,
@@ -156,17 +157,12 @@ const UNGATED_TOOL_FILES: Record<string, string> = {
   "src/tools/tracker/tracker-unlink.ts": PIN_REASON,
   "src/tools/whatsapp-message.ts": PIN_REASON,
   "src/tools/workflows/cancel-workflow-run.ts": PIN_REASON,
-  "src/tools/workflows/create-workflow.ts": PIN_REASON,
-  "src/tools/workflows/delete-workflow.ts": PIN_REASON,
   "src/tools/workflows/get-workflow-run.ts": PIN_REASON,
   "src/tools/workflows/get-workflow.ts": PIN_REASON,
   "src/tools/workflows/list-workflow-runs.ts": PIN_REASON,
   "src/tools/workflows/list-workflows.ts": PIN_REASON,
-  "src/tools/workflows/patch-workflow-node.ts": PIN_REASON,
-  "src/tools/workflows/patch-workflow.ts": PIN_REASON,
   "src/tools/workflows/retry-workflow-run.ts": PIN_REASON,
   "src/tools/workflows/trigger-workflow.ts": PIN_REASON,
-  "src/tools/workflows/update-workflow.ts": PIN_REASON,
 };
 
 function walk(dir: string, out: string[] = []): string[] {
@@ -238,148 +234,15 @@ function checkVerbs(): string[] {
 
 // ─── 3. Routes ───────────────────────────────────────────────────────────────
 
-/**
- * Non-GET routes pinned WITHOUT a principal gate at slice 1 (they still
- * require bearer auth via handleCore; "ungated" means no per-principal
- * authorization beyond that). This backlog must only shrink: when a route
- * gains a gate — or you make the posture explicit — move the decision to an
- * inline `rbac:` field on the route def and delete the entry here.
- */
-const BACKLOG_REASON =
-  "pre-RBAC route pinned ungated at slice 1 (bearer auth only, no principal gate)";
-
-const ROUTE_RBAC_BACKLOG: Record<string, string> = {
-  "DELETE /@swarm/api/{path}": BACKLOG_REASON,
-  "DELETE /api/active-sessions/{id}": BACKLOG_REASON,
-  "DELETE /api/active-sessions/by-task/{taskId}": BACKLOG_REASON,
-  "DELETE /api/budgets/{scope}/{scopeId}": BACKLOG_REASON,
-  "DELETE /api/metrics/definitions/{id}": BACKLOG_REASON,
-  "DELETE /api/oauth/refresh-locks/{key}": BACKLOG_REASON,
-  "DELETE /api/pages/{id}": BACKLOG_REASON,
-  "DELETE /api/pricing/{provider}/{model}/{tokenClass}/{effectiveFrom}": BACKLOG_REASON,
-  "DELETE /api/prompt-templates/{id}": BACKLOG_REASON,
-  "DELETE /api/schedules/{id}": BACKLOG_REASON,
-  "DELETE /api/script-runs/{id}": BACKLOG_REASON,
-  "DELETE /api/users/{id}/identities/{kind}/{externalId}": BACKLOG_REASON,
-  "DELETE /api/users/{id}/mcp-tokens/{tokenId}": BACKLOG_REASON,
-  "DELETE /api/workflows/{id}": BACKLOG_REASON,
-  "PATCH /@swarm/api/{path}": BACKLOG_REASON,
-  "PATCH /api/agents/{id}/harness-provider": BACKLOG_REASON,
-  "PATCH /api/agents/{id}/runtime": BACKLOG_REASON,
-  "PATCH /api/keys/name": BACKLOG_REASON,
-  "PATCH /api/tasks/{id}/vcs": BACKLOG_REASON,
-  "PATCH /api/users/{id}": BACKLOG_REASON,
-  "PATCH /api/workflows/{id}": BACKLOG_REASON,
-  "PATCH /api/workflows/{id}/nodes/{nodeId}": BACKLOG_REASON,
-  "POST /@swarm/api/{path}": BACKLOG_REASON,
-  "POST /api/active-sessions": BACKLOG_REASON,
-  "POST /api/active-sessions/cleanup": BACKLOG_REASON,
-  "POST /api/active-sessions/recover-orphaned-tasks": BACKLOG_REASON,
-  "POST /api/agentmail/webhook": BACKLOG_REASON,
-  "POST /api/agents": BACKLOG_REASON,
-  "POST /api/approval-requests": BACKLOG_REASON,
-  "POST /api/channel-activity/commit-cursors": BACKLOG_REASON,
-  "POST /api/config/reload": BACKLOG_REASON,
-  "POST /api/db-query": BACKLOG_REASON,
-  "POST /api/events": BACKLOG_REASON,
-  "POST /api/events/batch": BACKLOG_REASON,
-  "POST /api/fs/agent-credentials": BACKLOG_REASON,
-  "POST /api/github/webhook": BACKLOG_REASON,
-  "POST /api/gitlab/webhook": BACKLOG_REASON,
-  "POST /api/integrations/claude-managed/test": BACKLOG_REASON,
-  "POST /api/integrations/kapso/webhook": BACKLOG_REASON,
-  "POST /api/internal/raw-llm": BACKLOG_REASON,
-  "POST /api/internal/script-runs/{runId}/agent-task": BACKLOG_REASON,
-  "POST /api/internal/script-runs/{runId}/heartbeat": BACKLOG_REASON,
-  "POST /api/internal/script-runs/{runId}/status": BACKLOG_REASON,
-  "POST /api/internal/script-runs/{runId}/steps": BACKLOG_REASON,
-  "POST /api/keys/clear-rate-limit": BACKLOG_REASON,
-  "POST /api/keys/report-rate-limit": BACKLOG_REASON,
-  "POST /api/keys/report-usage": BACKLOG_REASON,
-  "POST /api/mcp-bridge": BACKLOG_REASON,
-  "POST /api/memory/rate": BACKLOG_REASON,
-  "POST /api/memory/re-embed": BACKLOG_REASON,
-  "POST /api/memory/search": BACKLOG_REASON,
-  "POST /api/metrics/definitions": BACKLOG_REASON,
-  "POST /api/metrics/definitions/{id}/run": BACKLOG_REASON,
-  "POST /api/oauth/keep-warm/codex": BACKLOG_REASON,
-  "POST /api/oauth/refresh-locks/{key}": BACKLOG_REASON,
-  "POST /api/pages": BACKLOG_REASON,
-  "POST /api/pricing/{provider}/{model}/{tokenClass}": BACKLOG_REASON,
-  "POST /api/prompt-templates/{id}/checkout": BACKLOG_REASON,
-  "POST /api/prompt-templates/{id}/reset": BACKLOG_REASON,
-  "POST /api/prompt-templates/preview": BACKLOG_REASON,
-  "POST /api/prompt-templates/render": BACKLOG_REASON,
-  "POST /api/schedules": BACKLOG_REASON,
-  "POST /api/schedules/{id}/run": BACKLOG_REASON,
-  "POST /api/scripts/run": BACKLOG_REASON,
-  "POST /api/session-costs": BACKLOG_REASON,
-  "POST /api/session-logs": BACKLOG_REASON,
-  "POST /api/tasks/{id}/context": BACKLOG_REASON,
-  "POST /api/tasks/{id}/finish": BACKLOG_REASON,
-  "POST /api/tasks/{id}/progress": BACKLOG_REASON,
-  "POST /api/tasks/{id}/supersede": BACKLOG_REASON,
-  "POST /api/trackers/jira/refresh": BACKLOG_REASON,
-  "POST /api/trackers/jira/webhook/{token}": BACKLOG_REASON,
-  "POST /api/trackers/linear/refresh": BACKLOG_REASON,
-  "POST /api/trackers/linear/webhook": BACKLOG_REASON,
-  "POST /api/users": BACKLOG_REASON,
-  "POST /api/users/{id}/identities": BACKLOG_REASON,
-  "POST /api/users/{id}/mcp-tokens": BACKLOG_REASON,
-  "POST /api/users/{id}/merge": BACKLOG_REASON,
-  "POST /api/users/unmapped/{kind}/{externalId}/resolve": BACKLOG_REASON,
-  "POST /api/webhooks/{workflowId}": BACKLOG_REASON,
-  "POST /api/workflow-events": BACKLOG_REASON,
-  "POST /api/workflow-runs/{id}/cancel": BACKLOG_REASON,
-  "POST /api/workflow-runs/{id}/retry": BACKLOG_REASON,
-  "POST /api/workflow-runs/{runId}/events": BACKLOG_REASON,
-  "POST /api/workflows": BACKLOG_REASON,
-  "POST /api/workflows/{id}/trigger": BACKLOG_REASON,
-  "POST /api/workflows/{id}/trigger/validate": BACKLOG_REASON,
-  "POST /api/x/script/{endpointId}": BACKLOG_REASON,
-  "POST /status/test-connection": BACKLOG_REASON,
-  "PUT /@swarm/api/{path}": BACKLOG_REASON,
-  "PUT /api/active-sessions/heartbeat/{taskId}": BACKLOG_REASON,
-  "PUT /api/active-sessions/provider-session/{taskId}": BACKLOG_REASON,
-  "PUT /api/agents/{id}/activity": BACKLOG_REASON,
-  "PUT /api/agents/{id}/credential-status": BACKLOG_REASON,
-  "PUT /api/agents/{id}/name": BACKLOG_REASON,
-  "PUT /api/agents/{id}/profile": BACKLOG_REASON,
-  "PUT /api/budgets/{scope}/{scopeId}": BACKLOG_REASON,
-  "PUT /api/metrics/definitions/{id}": BACKLOG_REASON,
-  "PUT /api/pages/{id}": BACKLOG_REASON,
-  "PUT /api/prompt-templates": BACKLOG_REASON,
-  "PUT /api/schedules/{id}": BACKLOG_REASON,
-  "PUT /api/tasks/{id}/session": BACKLOG_REASON,
-  "PUT /api/workflows/{id}": BACKLOG_REASON,
-};
-
 function checkRoutes(): string[] {
   const errors: string[] = [];
-  const seen = new Set<string>();
-
   for (const def of routeRegistry) {
-    if (def.method === "get") continue;
+    if (def.method === "get" || def.rbac !== undefined) continue;
     const key = `${def.method.toUpperCase()} ${def.path}`;
-    seen.add(key);
-    const inline = def.rbac !== undefined;
-    const backlogged = key in ROUTE_RBAC_BACKLOG;
-
-    if (inline && backlogged) {
-      errors.push(`${key}: has an inline rbac field — remove the stale ROUTE_RBAC_BACKLOG entry.`);
-    } else if (!inline && !backlogged) {
-      errors.push(
-        `${key}: non-GET route with no RBAC decision.\n` +
-          `    Preferred: add \`rbac: { permission: "<verb>" }\` or \`rbac: { ungated: "<reason>" }\` to the route() def.\n` +
-          `    Or backlog it:  "${key}": BACKLOG_REASON,`,
-      );
-    }
-  }
-
-  for (const key of Object.keys(ROUTE_RBAC_BACKLOG)) {
-    if (!seen.has(key)) {
-      errors.push(`ROUTE_RBAC_BACKLOG has a stale entry (route gone or now GET): ${key}`);
-    }
+    errors.push(
+      `${key}: non-GET route with no RBAC decision.\n` +
+        `    Add \`rbac: { permission: "<verb>" }\` or \`rbac: { ungated: "<reason>" }\` to the route() def.`,
+    );
   }
   return errors;
 }

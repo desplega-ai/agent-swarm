@@ -10,9 +10,11 @@ import { initAgentMail } from "../agentmail";
 import { initAzureDevOps, initAzureDevOpsOutbound } from "../azure-devops";
 import { drainApi, isApiDraining } from "../be/api-drain";
 import {
-  closeDb,
+  closeDatabase,
   emitBuiltInIntegrationConnectedOnce,
   getSwarmConfigs,
+  isPostgresEngine,
+  startPostgres,
   upsertSwarmConfig,
 } from "../be/db";
 import { startTaskSearchBackfill, stopTaskSearchBackfill } from "../be/db/tasks/search-index";
@@ -31,6 +33,7 @@ import {
   stopAuditGc,
   stopAuditWriter,
 } from "../be/rbac-audit";
+import { withRequestMemo } from "../be/request-memo";
 import { startPoolRouting, stopPoolRouting } from "../be/runtime-pools/routing";
 import { seedRuntimePools } from "../be/runtime-pools/seed";
 import { startRuntimeSupervisor, stopRuntimeSupervisor } from "../be/runtime-pools/supervisor";
@@ -38,9 +41,13 @@ import { startSavingsRollup, stopSavingsRollup } from "../be/savings/rollup";
 import { startScratchScriptGc, stopScratchScriptGc } from "../be/scripts/retention";
 import { loadSecretRegistry } from "../be/secret-registry";
 import { seedLegacyCapabilitiesConfig } from "../be/seed-capabilities";
+import { getStorage } from "../be/storage";
+import { readEngineStats } from "../be/storage-root";
+import { readSwarmStateStats } from "../be/swarm-state-stats";
 import { startTaskAutoTitleListener } from "../be/task-auto-title-listener";
 import { initApiTelemetry } from "../be/telemetry-enable";
 import { startWorkerNudgeListener } from "../be/worker-nudge-listener";
+import { withRequestWriteScope } from "../be/write-stats";
 import { initBitbucket } from "../bitbucket";
 import {
   loadEnabledExtensions,
@@ -55,8 +62,12 @@ import { initJira } from "../jira";
 import { initLinear } from "../linear";
 import {
   initOtel,
+  isPgMetricsEnabled,
   isPollTracingEnabled,
+  isSwarmMetricsEnabled,
+  startPostgresStatsMetrics,
   startSpan,
+  startSwarmStateMetrics,
   withRemoteContext,
   withSpanContext,
 } from "../otel";
@@ -68,12 +79,16 @@ import { attachRealtimeTransport } from "../realtime/transport";
 import { startScriptRunSupervisor, stopScriptRunSupervisor } from "../script-workflows/supervisor";
 import { getServerSessionsProcessed } from "../server-runtime-counters";
 import { startSlackApp, stopSlackApp } from "../slack";
-import { telemetry } from "../telemetry";
+import { setTelemetryDbEngine, telemetry } from "../telemetry";
 import { startTelemetryTicker } from "../telemetry-snapshot";
 import { API_DRAINING_HEADER } from "../utils/api-drain";
 import { getApiKey } from "../utils/api-key";
 import { ensure, initialize } from "../utils/business-use";
-import { getConfiguredAppUrls, getMcpBaseUrl } from "../utils/constants";
+import {
+  getConfiguredAppUrls,
+  getScriptApiBaseUrl,
+  setApiLoopbackBaseUrl,
+} from "../utils/constants";
 import { isEnvFlagEnabled } from "../utils/env-flag";
 import { scrubSecrets } from "../utils/secret-scrubber";
 import { initWorkflows } from "../workflows";
@@ -90,6 +105,7 @@ import { handleChecklist } from "./checklist";
 import { handleCodexOAuthAccounts } from "./codex-oauth-accounts";
 import { handleCodexOAuthDevice } from "./codex-oauth-device";
 import { handleCodexOAuthKeepWarm } from "./codex-oauth-keep-warm";
+import { handleCodexOAuthSlots } from "./codex-oauth-slots";
 import { handleComb } from "./comb";
 import { handleConfig } from "./config";
 import { handleContext } from "./context";
@@ -107,6 +123,7 @@ import { handleImprovements } from "./improvements";
 import { handleInboxState } from "./inbox-state";
 import { handleIntegrations } from "./integrations";
 import { handleKv } from "./kv";
+import { handleLinkPreview } from "./link-preview";
 import {
   closeIdleMcpTransports,
   DEFAULT_MCP_TRANSPORT_IDLE_TIMEOUT_MS,
@@ -208,6 +225,8 @@ const globalState = globalThis as typeof globalThis & {
   __runId?: string;
   __closeRealtime?: () => void;
   __stopExtensions?: () => Promise<void>;
+  /** Closes the Postgres engine of the previous module instance (pool and lock watcher). */
+  __closeDatabase?: () => Promise<void>;
 };
 
 const API_GC_INTERVAL_MS = 5 * 60 * 1000;
@@ -277,6 +296,16 @@ if (globalState.__httpServer) {
   await globalState.__stopExtensions?.();
   console.log("[HTTP] Hot reload detected, closing previous server...");
   globalState.__httpServer.close();
+  // A reload re-evaluates the db module, so its Postgres engine would leak its
+  // pool and ownership lock. Retire it before the new start below.
+  const closePrevious = globalState.__closeDatabase;
+  globalState.__closeDatabase = undefined;
+  await closePrevious?.().catch((err) =>
+    console.error(
+      "[HTTP] Closing the previous Postgres engine failed:",
+      scrubSecrets(err instanceof Error ? err.message : String(err)),
+    ),
+  );
 }
 
 const transports: Record<string, StreamableHTTPServerTransport> = globalState.__transports ?? {};
@@ -392,6 +421,7 @@ const httpServer = createHttpServer(async (req, res) => {
         () => handleOnboarding(req, res, pathSegments, queryParams),
         () => handleCodexOAuthDevice(req, res, pathSegments, queryParams),
         () => handleCodexOAuthAccounts(req, res, pathSegments, queryParams),
+        () => handleCodexOAuthSlots(req, res, pathSegments, queryParams),
         () => handleActiveSessions(req, res, pathSegments, queryParams, myAgentId),
         () => handlePricing(req, res, pathSegments, queryParams, myAgentId),
         () => handleSchedules(req, res, pathSegments, queryParams, myAgentId),
@@ -437,6 +467,7 @@ const httpServer = createHttpServer(async (req, res) => {
         () => handlePageProxy(req, res),
         () => handlePages(req, res, pathSegments, queryParams, myAgentId),
         () => handleDesignSystem(req, res, pathSegments, queryParams, myAgentId),
+        () => handleLinkPreview(req, res, pathSegments, queryParams),
         () => handleApiKeys(req, res, pathSegments, queryParams),
         () => handleHeartbeat(req, res, pathSegments),
         () => handleEvents(req, res, pathSegments, queryParams, myAgentId),
@@ -486,9 +517,12 @@ const httpServer = createHttpServer(async (req, res) => {
       }
     };
 
-    // Name the entry point for the event-loop stall line.
-    await withLoopPath(loopPathForRequest(req.method, pathSegments), () =>
-      span ? withSpanContext(span, handleRequest) : handleRequest(),
+    // Name the entry point for the event-loop stall line (and the e2e commit budget).
+    const loopPath = loopPathForRequest(req.method, pathSegments);
+    await withLoopPath(loopPath, () =>
+      withRequestWriteScope(loopPath, () =>
+        withRequestMemo(() => (span ? withSpanContext(span, handleRequest) : handleRequest())),
+      ),
     );
   });
 });
@@ -618,11 +652,19 @@ async function shutdown() {
   }
 
   // Drain accepted requests before flushing rooms and closing their database.
-  await new Promise<void>((resolve, reject) => {
-    httpServer.close((error) => (error ? reject(error) : resolve()));
-  });
+  // Bun's `close()` drops only the connections idle at that moment: a keep-alive
+  // socket mid-request stays open and keeps serving a polling worker, so the
+  // close never resolves. Drop each such socket once its request ends.
+  const closeIdle = setInterval(() => httpServer.closeIdleConnections(), 100);
+  try {
+    await new Promise<void>((resolve, reject) => {
+      httpServer.close((error) => (error ? reject(error) : resolve()));
+    });
+  } finally {
+    clearInterval(closeIdle);
+  }
   await closeRooms();
-  closeDb();
+  await closeDatabase();
   console.log("MCP HTTP server closed, and database connection closed");
   process.exit(0);
 }
@@ -667,6 +709,22 @@ startEventLoopLagProbe();
 // credential saved only in swarm_config silently reverts to the stale env
 // value on the next deploy (2026-09-16 prod Slack outage). Reserved keys
 // (API_KEY, SECRETS_ENCRYPTION_KEY, ...) stay env-only regardless.
+// DATABASE_URL with a postgres:// scheme selects the Postgres engine (decision D1).
+// Its start is asynchronous, so it runs here, before the first database access.
+// The SQLite engine opens lazily on first use, as before.
+if (isPostgresEngine()) {
+  try {
+    await startPostgres();
+    globalState.__closeDatabase = closeDatabase;
+  } catch (err) {
+    console.error(
+      "[startup] Postgres start failed:",
+      scrubSecrets(err instanceof Error ? err.message : String(err)),
+    );
+    process.exit(1);
+  }
+}
+
 // New-install seed: a database created by this boot gets the default
 // retention values as global config rows. Runs before the load below so the
 // rows are injected. Non-fatal: a failed seed leaves retention off.
@@ -735,7 +793,7 @@ try {
   // Guarded per DB handle: `createServer()` (one per MCP session) calls the
   // same helper, so seeding here is what keeps session init off this path.
   const { ensurePricingSeeded } = await import("../be/boot-seeds");
-  ensurePricingSeeded();
+  await ensurePricingSeeded();
   const { startPricingRefreshLoop } = await import("../be/pricing-refresh");
   startPricingRefreshLoop();
 } catch (err) {
@@ -751,7 +809,7 @@ try {
 
 try {
   const { ensureRbacSeeded } = await import("../be/boot-seeds");
-  ensureRbacSeeded();
+  await ensureRbacSeeded();
 } catch (err) {
   console.error("[startup] Failed to sync RBAC seed rows:", err);
   // RBAC flag-on must fail closed; flag-off deployments should not be bricked
@@ -806,14 +864,33 @@ startScratchScriptGc();
 initialize();
 
 await initOtel("api");
+// Postgres server gauges (pg_stat_*), read once per metric export over the engine pool.
+if (isPostgresEngine() && isPgMetricsEnabled()) startPostgresStatsMetrics(readEngineStats);
+// Swarm state gauges (failed tasks, approvals, queue) on any engine.
+if (isSwarmMetricsEnabled()) startSwarmStateMetrics(() => readSwarmStateStats());
 
 httpServer
   .listen(port, async () => {
     const boundAddress = httpServer.address();
     if (boundAddress && typeof boundAddress === "object") {
       setExtensionLoopbackBaseUrl(`http://127.0.0.1:${boundAddress.port}`);
+      setApiLoopbackBaseUrl(`http://127.0.0.1:${boundAddress.port}`);
     }
     console.log(`MCP HTTP server running on http://localhost:${port}/mcp`);
+
+    // Webhook signature handlers (if configured), before the first await below:
+    // /health answers as soon as the server listens, and a delivery that lands
+    // before its handler holds the secret gets a 401 (GitHub does not redeliver).
+    // On Postgres the awaited startup reads below take long enough for that to
+    // happen (github-emulate-flows, ledger part 10). Each init is synchronous.
+    initGitHub();
+    initGitLab();
+    initAzureDevOps();
+    initBitbucket();
+    // Started here, awaited below: the authorize route waits for this run, so a request that
+    // lands before the awaited reads finish does not read an empty oauth_apps table.
+    const linearInit = initLinear();
+    linearInit.catch(() => {});
 
     ensure({
       id: "listen",
@@ -839,6 +916,8 @@ httpServer
     const telemetrySetConfig = async (key: string, value: string) => {
       await upsertSwarmConfig({ scope: "global", key, value });
     };
+    // Every event of this process carries the storage engine (`db_engine`).
+    setTelemetryDbEngine(getStorage().capabilities.dbQueryDialect);
     // Also keeps the accessors so turning telemetry on at runtime re-inits it.
     await initApiTelemetry(telemetryGetConfig, telemetrySetConfig);
     telemetry.server("started", { port });
@@ -896,27 +975,16 @@ httpServer
     // Independent of workers, scheduler targets, and heartbeat agent tasks.
     startQueueStallAlarm();
 
-    // Initialize GitHub webhook handler (if configured)
-    initGitHub();
-
-    // Initialize GitLab webhook handler (if configured)
-    initGitLab();
-
-    // Initialize Azure DevOps service-hook handler (if configured)
-    initAzureDevOps();
     initAzureDevOpsOutbound();
 
     // MCP Events webhook delivery for /mcp-user subscribers (gated per event by MCP_USER_EVENTS_ENABLED)
     initMcpEventsDispatcher();
 
-    // Initialize Bitbucket Cloud webhook handler (if configured)
-    initBitbucket();
-
     // Initialize AgentMail webhook handler (if configured)
     initAgentMail();
 
     // Initialize Linear tracker integration (if configured)
-    await initLinear();
+    await linearInit;
 
     // Initialize Jira tracker integration (if configured)
     await initJira();
@@ -925,7 +993,7 @@ httpServer
     await initWorkflows();
 
     // Reconcile durable script workflow subprocesses
-    await startScriptRunSupervisor(getMcpBaseUrl());
+    await startScriptRunSupervisor(getScriptApiBaseUrl());
 
     // Start scheduler (if enabled). The interval is read post-hydration, like
     // heartbeat below, and parsed so an unusable value keeps the 10s default (#3169).
@@ -985,8 +1053,10 @@ httpServer
     // task tree, or a restart mid-drain). Wakes on demand; see human-free-drain.ts.
     startHumanFreeDrain();
 
-    // Index the task rows migration 256 left out, in batches. Task search
-    // stays on LIKE until it finishes. See src/be/db/tasks/search-index.ts.
+    // Index the task rows migration 256 (SQLite) or 391 (Postgres) left out,
+    // in batches. Until it finishes, SQLite search stays on LIKE and Postgres
+    // search matches those rows through the expression indexes of 368. See
+    // src/be/db/tasks/search-index.ts.
     void startTaskSearchBackfill();
 
     // (RBAC audit sink is wired pre-listen — see above httpServer.listen.)

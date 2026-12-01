@@ -41,7 +41,11 @@ export function mergeShardResults(
   const parts: E2eResult[] = [];
   for (const file of files) {
     if (!file.result) problems.push(`${file.path}: ${file.error ?? "no result"}`);
-    else if (!file.result.shard) problems.push(`${file.path}: not a --shard result`);
+    else if (file.result.partial) {
+      problems.push(
+        `${file.path}: the shard stopped after ${file.result.partial.lastScenario} (${file.result.partial.completed} scenarios)`,
+      );
+    } else if (!file.result.shard) problems.push(`${file.path}: not a --shard result`);
     else parts.push(file.result);
   }
   parts.sort((a, b) => (a.shard?.index ?? 0) - (b.shard?.index ?? 0));

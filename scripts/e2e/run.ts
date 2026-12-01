@@ -2,7 +2,13 @@ import { randomBytes } from "node:crypto";
 import { basename, resolve } from "node:path";
 import type { SlackMock } from "@desplega.ai/slack-mock";
 import { type SimulatedAgent, type SimulatedAgentOptions, startSimulatedAgent } from "./agent-sim";
-import { calledCliCommands, cleanupCliTemp, setCliCoverageDir } from "./cli";
+import {
+  type CliResult,
+  calledCliCommands,
+  cleanupCliTemp,
+  runCli,
+  setCliCoverageDir,
+} from "./cli";
 import {
   type CoverageManifest,
   coverageFrom,
@@ -11,7 +17,7 @@ import {
   fetchUniverse,
   loadManifest,
 } from "./coverage";
-import { openReadOnlyDb, type ReadOnlyDb } from "./db";
+import { type DbFixture, dropPostgresTemplate, openReadOnlyDb, type ReadOnlyDb } from "./db";
 import { runHarnessLeg, stopHarnessChildren } from "./harness";
 import {
   type ApiClient,
@@ -42,13 +48,26 @@ import {
   printTotals,
   type ScenarioResult,
   SkipError,
+  type StorageCounts,
   writeReports,
+  writeResultJson,
 } from "./report";
 import { rerunPlan, settleRerun } from "./rerun";
 import { loadScenarios } from "./scenarios/registry";
 import { bandOf, bandProblems, coverageInputs, type Observations } from "./shard";
 import { type SlackHarness, startSlackMock, stopSlackMock } from "./slack";
-import { repoRoot, restartSut, type Sut, startSut, stopSut, tailLog } from "./sut";
+import {
+  copySutKey,
+  repoRoot,
+  restartSut,
+  type Sut,
+  startFixtureSut,
+  startSut,
+  stopSut,
+  stopSutProcess,
+  sutDbTarget,
+  tailLog,
+} from "./sut";
 
 export type ScenarioContext = {
   api: ApiClient;
@@ -67,15 +86,90 @@ export type ScenarioContext = {
   startAgent: (options?: SimulatedAgentOptions) => Promise<SimulatedAgent>;
   /** Count a request made outside `ctx.api` (raw fetch, WebSocket, SSE) toward coverage. */
   recordHttpCall: typeof recordHttpCall;
+  /** Read a manifest state surface while the scenario holds a transient state. */
+  captureStateSurface: (name: string) => void;
   /** The environment the SUT booted with (ports for stand-ins, feature flags). Read-only. */
   sutEnv: Readonly<Record<string, string>>;
   /** The SUT's stdout/stderr so far (current process only). Compare lengths to read what a step added. */
   sutLog: () => Promise<string>;
   log: (message: string) => void;
-  markThread: (label: string, channel: string, ts: string) => void;
+  /**
+   * Mark a Slack thread for the visuals renderer (`--visuals`). `journal` is the `file` of a
+   * `slackJournal()` result, for a thread on a mock the scenario started itself. Default:
+   * the journal of the run's Socket Mode mock.
+   */
+  markThread: (label: string, channel: string, ts: string, journal?: string) => void;
+  /**
+   * A journal for a Slack mock that the scenario starts itself: start the mock with `path`
+   * as its `dataFile` and pass `file` to `markThread`. Undefined without `--visuals`, and
+   * on a rerun (a rerun keeps no thread marks).
+   */
+  slackJournal: () => SlackJournal | undefined;
   /** `env` adds variables to the restarted process only; the next restart drops them. */
   restartSut: (options?: { env?: Record<string, string> }) => Promise<void>;
+  /**
+   * Boot a second API on a named fixture or a prepared SQLite image (Slack off).
+   * The main SUT keeps running. Call `stop` when done; the runner stops it otherwise.
+   * `env` adds variables to this API only.
+   */
+  startFixtureSut: (
+    fixture: string | DbFixture,
+    env?: Record<string, string>,
+  ) => Promise<FixtureSut>;
+  /**
+   * The data copy of decision D11 (check 20), whatever engine the run uses: boot a new
+   * source API on a SQLite file. `copy()` stops it, runs `agent-swarm db-copy` into a new
+   * Postgres database (needs E2E_POSTGRES_URL) and boots a target API on the copy with
+   * the source's encryption key. The runner stops both otherwise. `env` adds variables to
+   * both APIs (for example `ctx.llm.env`, so memories get embeddings).
+   */
+  startDataCopy: (options?: { env?: Record<string, string> }) => Promise<DataCopyPair>;
   nonce: string;
+};
+export type DataCopyPair = {
+  source: ApiClient;
+  /**
+   * `beforeCopy` runs after the source API stopped and before the copy that the target
+   * boots on: a scenario can change the SQLite file as a deployment would leave it, and
+   * run copies that must be refused (`runCopy`) into the same empty target database.
+   * `args` are more `db-copy` options for the copy that the target boots on.
+   */
+  copy: (step?: {
+    args?: string[];
+    beforeCopy?: (at: {
+      sourcePath: string;
+      targetUrl: string;
+      runCopy: () => Promise<CliResult>;
+    }) => Promise<void>;
+  }) => Promise<{
+    cli: CliResult;
+    target: ApiClient;
+    /** The same copy again into the target database, while the target API holds it. */
+    recopy: () => Promise<CliResult>;
+    /** The source SQLite file (its API is stopped) and the target database URL. */
+    sourcePath: string;
+    targetUrl: string;
+    /** Read-only handles on the source file and on the copy. */
+    sourceDb: ReadOnlyDb;
+    targetDb: ReadOnlyDb;
+    /**
+     * Stop the target API and start it again on the copy, as a later start or a later
+     * release does. `env` applies to that process only.
+     */
+    restartTarget: (env?: Record<string, string>) => Promise<void>;
+    /** The output of the target API process that runs now (each start has its own). */
+    targetLog: () => Promise<string>;
+  }>;
+  stop: () => Promise<void>;
+};
+export type SlackJournal = { file: string; path: string };
+export type FixtureSut = {
+  api: ApiClient;
+  baseUrl: string;
+  db: ReadOnlyDb;
+  /** The fixture's companion JSON (ids and values it holds). */
+  meta: Record<string, unknown>;
+  stop: () => Promise<void>;
 };
 export type Scenario = {
   name: string;
@@ -104,9 +198,17 @@ export type Scenario = {
   run: (ctx: ScenarioContext) => Promise<void>;
 };
 
-type BaseContext = Omit<ScenarioContext, "markThread">;
+type BaseContext = Omit<ScenarioContext, "markThread" | "slackJournal">;
 
-type ThreadMark = { scenario: string; label: string; channel: string; ts: string };
+/** Journals of the Slack mocks that scenarios start themselves (see `slackJournal`). */
+const EXTRA_JOURNAL_PREFIX = "slack-http-journal-";
+type ThreadMark = {
+  scenario: string;
+  label: string;
+  channel: string;
+  ts: string;
+  journal?: string;
+};
 
 const MANIFEST_PATH = `${import.meta.dir}/coverage-manifest.json`;
 
@@ -186,12 +288,44 @@ async function cleanup(keep: boolean): Promise<void> {
   await stopHarnessChildren();
   for (const stack of [...stacks]) await stopStack(stack, keep);
   await cleanupCliTemp(keep);
+  // Also under --keep: each kept database is a full clone and does not need its template.
+  await dropPostgresTemplate().catch((error) =>
+    console.error(`Could not drop the Postgres template database: ${errorMessage(error)}`),
+  );
 }
 
-async function bootStack(
-  options: Options,
-  journalPath?: string,
-): Promise<{ stack: Stack; sut: Sut; db: ReadOnlyDb; ctx: BaseContext }> {
+/** A SUT that ignores --tx-replay would pass every scenario without replay: refuse that. */
+async function assertSutReplaysTransactions(logPath: string): Promise<void> {
+  const log = await Bun.file(logPath).text();
+  if (!log.includes("[storage] tx-replay on:")) {
+    throw new Error(
+      `--tx-replay: the API never reported replay mode in ${logPath}; it is not replaying transactions`,
+    );
+  }
+}
+
+/** A SUT that ignores DATABASE_URL would pass every scenario on the default engine: refuse that. */
+function assertSutUsesDatabase(db: ReadOnlyDb, engine: string): void {
+  // The runner applies the migration chain before the SUT starts (the db-query
+  // reader role needs the tables), or clones a template that holds it, so a migrated
+  // schema proves nothing: the boot seeds the SUT writes do. The template holds no
+  // seed rows (no migration writes seed_state), so a clone proves it the same way.
+  let seeded: unknown;
+  try {
+    seeded = db.get("SELECT 1 AS present FROM seed_state LIMIT 1");
+  } catch (error) {
+    throw new Error(
+      `--engine ${engine}: the per-run database has no seed_state table (${errorMessage(error)}); the API is not using DATABASE_URL`,
+    );
+  }
+  if (!seeded) {
+    throw new Error(
+      `--engine ${engine}: the API wrote no boot seed into the per-run database; it is not using DATABASE_URL`,
+    );
+  }
+}
+
+async function bootStack(options: Options, manifest: CoverageManifest, journalPath?: string) {
   const stack: Stack = {};
   stacks.add(stack);
   try {
@@ -204,6 +338,7 @@ async function bootStack(
       { ...slack.mock.env, ...llm.env },
       options.sutEnv,
       options.coverageDir,
+      options.engine,
     );
     stack.sut = sut;
     try {
@@ -214,12 +349,15 @@ async function bootStack(
         `Slack socket mode never connected: ${errorMessage(error)}\nLast 40 lines of ${sut.logPath}:\n${await tailLog(sut.logPath, 40)}`,
       );
     }
-    const db = openReadOnlyDb(sut.dbPath);
+    const db = openReadOnlyDb(sutDbTarget(sut));
     stack.db = db;
+    if (options.engine !== "sqlite") assertSutUsesDatabase(db, options.engine);
+    if (options.txReplay) await assertSutReplaysTransactions(sut.logPath);
     const api = createApiClient(sut.baseUrl, sut.apiKey);
     const connectMcp = createMcpConnector(sut.baseUrl, sut.apiKey);
     const nonce = randomBytes(6).toString("hex");
     await probeToolUniverse(api, connectMcp, nonce);
+    const captured = new Map<string, Set<string>>();
     const ctx: BaseContext = {
       api,
       connectMcp,
@@ -234,10 +372,99 @@ async function bootStack(
         return agent;
       },
       recordHttpCall,
+      captureStateSurface(name) {
+        if (!options.strict && !options.shard) return;
+        const spec = manifest.stateSurfaces.find((surface) => surface.name === name);
+        if (!spec) throw new Error(`Unknown coverage state surface: ${name}`);
+        captured.set(spec.query, readStateValues(db, spec.query, captured.get(spec.query)));
+      },
       sutEnv: sut.env,
       async sutLog() {
         sut.flushLog();
         return Bun.file(sut.logPath).text();
+      },
+      async startFixtureSut(source, env = {}) {
+        const fixtureStack: Stack = {};
+        stacks.add(fixtureStack);
+        const { sut: fixtureSut, fixture } = await startFixtureSut(
+          options.keep,
+          source,
+          { ...options.sutEnv, ...env },
+          options.engine,
+        );
+        fixtureStack.sut = fixtureSut;
+        const fixtureDb = openReadOnlyDb(sutDbTarget(fixtureSut));
+        fixtureStack.db = fixtureDb;
+        return {
+          api: createApiClient(fixtureSut.baseUrl, fixtureSut.apiKey),
+          baseUrl: fixtureSut.baseUrl,
+          db: fixtureDb,
+          meta: fixture.meta,
+          stop: () => stopStack(fixtureStack, options.keep),
+        };
+      },
+      async startDataCopy(copyOptions = {}) {
+        const sourceStack: Stack = {};
+        const targetStack: Stack = {};
+        stacks.add(sourceStack);
+        const pairEnv = { SLACK_DISABLE: "true", ...copyOptions.env };
+        const source = await startSut(options.keep, pairEnv, options.sutEnv, undefined, "sqlite");
+        sourceStack.sut = source;
+        const copyCli = (databaseUrl: string, args: string[] = []) =>
+          runCli(["db-copy", "--from", source.dbPath, "--to", databaseUrl, ...args], {
+            env: { DESPLEGA_TELEMETRY_ENV: "test" },
+            timeoutMs: 300_000,
+          });
+        return {
+          source: createApiClient(source.baseUrl, source.apiKey),
+          async copy(step = {}) {
+            await stopSutProcess(source);
+            stacks.add(targetStack);
+            let cli: CliResult | undefined;
+            const target = await startSut(
+              options.keep,
+              pairEnv,
+              options.sutEnv,
+              undefined,
+              "postgres",
+              async (prepared) => {
+                await copySutKey(source, prepared);
+                const targetUrl = prepared.databaseUrl ?? "";
+                await step.beforeCopy?.({
+                  sourcePath: source.dbPath,
+                  targetUrl,
+                  runCopy: () => copyCli(targetUrl),
+                });
+                cli = await copyCli(targetUrl, step.args);
+              },
+              // db-copy refuses a target that has tables.
+              "empty",
+            );
+            targetStack.sut = target;
+            if (!cli) throw new Error("db-copy did not run");
+            // stopStack closes both handles before it deletes the databases.
+            sourceStack.db = openReadOnlyDb(sutDbTarget(source));
+            targetStack.db = openReadOnlyDb(sutDbTarget(target));
+            return {
+              cli,
+              target: createApiClient(target.baseUrl, target.apiKey),
+              recopy: () => copyCli(target.databaseUrl ?? ""),
+              sourcePath: source.dbPath,
+              targetUrl: target.databaseUrl ?? "",
+              sourceDb: sourceStack.db,
+              targetDb: targetStack.db,
+              restartTarget: (env) => restartSut(target, env),
+              async targetLog() {
+                target.flushLog();
+                return Bun.file(target.logPath).text();
+              },
+            };
+          },
+          async stop() {
+            await stopStack(targetStack, options.keep);
+            await stopStack(sourceStack, options.keep);
+          },
+        };
       },
       async restartSut(options) {
         const connectionCalls = slack.mock.apiCalls("apps.connections.open").length;
@@ -258,11 +485,98 @@ async function bootStack(
       log: console.log,
       nonce,
     };
-    return { stack, sut, db, ctx };
+    return { stack, sut, db, ctx, observe: () => observe(db, manifest, captured) };
   } catch (error) {
     await stopStack(stack, options.keep);
     throw error;
   }
+}
+
+type ProcessWriteStats = {
+  commits: number;
+  readOnlyCommits: number;
+  rollbacks: number;
+  writeStatements: number;
+  windows: Record<
+    string,
+    {
+      requests: number;
+      maxRequestCommits: number;
+      maxRequestCommitsPath: string;
+      maxRequestWriteStatements: number;
+      maxRequestWriteStatementsPath: string;
+    }
+  >;
+};
+
+/**
+ * `--write-stats`: the file of each API process of the run (src/be/write-stats.ts). Each
+ * is cumulative and rewritten after each transaction, so processes that started or
+ * stopped during a scenario count too.
+ */
+async function readWriteStats(dir: string): Promise<ProcessWriteStats[]> {
+  const files = [...new Bun.Glob("*.json").scanSync(dir)];
+  return Promise.all(
+    files.map(async (file) => (await Bun.file(`${dir}/${file}`).json()) as ProcessWriteStats),
+  );
+}
+
+/** The API processes read this file at each request start: requests then belong to `name`. */
+async function setWriteStatsWindow(dir: string, name: string): Promise<void> {
+  await Bun.write(`${dir}/window.tmp`, name);
+  await Bun.$`mv -f ${`${dir}/window.tmp`} ${`${dir}/window`}`.quiet();
+}
+
+function sumTotals(stats: ProcessWriteStats[]) {
+  return stats.reduce(
+    (sum, s) => ({
+      commits: sum.commits + s.commits,
+      readOnlyCommits: sum.readOnlyCommits + s.readOnlyCommits,
+      rollbacks: sum.rollbacks + s.rollbacks,
+      writeStatements: sum.writeStatements + s.writeStatements,
+    }),
+    { commits: 0, readOnlyCommits: 0, rollbacks: 0, writeStatements: 0 },
+  );
+}
+
+/** `http POST api/apps/<uuid>` becomes `http POST api/apps/:id`, so two runs compare. */
+function requestLabel(path: string): string {
+  return path.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, ":id");
+}
+
+/** Totals are differences of the sums; the request maximums come from the scenario's window. */
+function scenarioCounts(
+  name: string,
+  before: ProcessWriteStats[],
+  after: ProcessWriteStats[],
+): StorageCounts {
+  const start = sumTotals(before);
+  const end = sumTotals(after);
+  const counts: StorageCounts = {
+    commits: end.commits - start.commits,
+    readOnlyCommits: end.readOnlyCommits - start.readOnlyCommits,
+    rollbacks: end.rollbacks - start.rollbacks,
+    writeStatements: end.writeStatements - start.writeStatements,
+    requests: 0,
+    maxRequestCommits: 0,
+    maxRequestCommitsPath: "",
+    maxRequestWriteStatements: 0,
+    maxRequestWriteStatementsPath: "",
+  };
+  for (const process of after) {
+    const window = process.windows[name];
+    if (!window) continue;
+    counts.requests += window.requests;
+    if (window.maxRequestCommits > counts.maxRequestCommits) {
+      counts.maxRequestCommits = window.maxRequestCommits;
+      counts.maxRequestCommitsPath = requestLabel(window.maxRequestCommitsPath);
+    }
+    if (window.maxRequestWriteStatements > counts.maxRequestWriteStatements) {
+      counts.maxRequestWriteStatements = window.maxRequestWriteStatements;
+      counts.maxRequestWriteStatementsPath = requestLabel(window.maxRequestWriteStatementsPath);
+    }
+  }
+  return counts;
 }
 
 /** Run one scenario, then stop its pollers and scripted answers so none outlive it. */
@@ -270,8 +584,9 @@ async function runInStack(
   scenario: Scenario,
   ctx: BaseContext,
   markThread: ScenarioContext["markThread"],
+  slackJournal: ScenarioContext["slackJournal"] = () => undefined,
 ): Promise<ScenarioResult> {
-  const result = await runScenario(scenario, { ...ctx, markThread });
+  const result = await runScenario(scenario, { ...ctx, markThread, slackJournal });
   await stopActiveAgents();
   ctx.llm.reset();
   return result;
@@ -288,17 +603,28 @@ async function printLogTails(sut: Sut): Promise<void> {
 /** Coverage that the final DB read may no longer show: a rerun's DB is gone once it stops, and the main DB is read after the reruns. */
 type RerunObservations = { nodeTypes: Set<string>; stateValues: Map<string, Set<string>> };
 
-function observe(db: ReadOnlyDb, manifest: CoverageManifest): RerunObservations {
+function readStateValues(
+  db: ReadOnlyDb,
+  query: string,
+  captured?: ReadonlySet<string>,
+): Set<string> {
+  const seen = new Set(captured);
+  for (const row of db.query<{ value: unknown }>(query)) seen.add(String(row.value));
+  return seen;
+}
+
+function observe(
+  db: ReadOnlyDb,
+  manifest: CoverageManifest,
+  captured: ReadonlyMap<string, Set<string>>,
+): RerunObservations {
   const stateValues = new Map<string, Set<string>>();
   for (const spec of manifest.stateSurfaces) {
-    stateValues.set(
-      spec.query,
-      new Set(db.query<{ value: unknown }>(spec.query).map((row) => String(row.value))),
-    );
+    stateValues.set(spec.query, readStateValues(db, spec.query, captured.get(spec.query)));
   }
   const nodeTypes = new Set(
     db
-      .query<{ nodeType: string }>("SELECT DISTINCT nodeType FROM workflow_run_steps")
+      .query<{ nodeType: string }>('SELECT DISTINCT "nodeType" FROM workflow_run_steps')
       .map((row) => row.nodeType),
   );
   return { nodeTypes, stateValues };
@@ -327,7 +653,7 @@ async function rerunScenario(
     console.log(
       `RERUN ${scenario.name} on a fresh API and DB${replay.length > 0 ? ` after ${replay.join(", ")}` : ""}`,
     );
-    booted = await bootStack(options);
+    booted = await bootStack(options, manifest);
     for (const prerequisite of plan.slice(0, -1)) {
       const result = await runInStack(prerequisite, booted.ctx, noThreads);
       if (result.status !== "pass") {
@@ -338,9 +664,9 @@ async function rerunScenario(
     }
     truncateHttpCalls(callMark);
     restoreMcpTools(toolMark);
-    const before = observe(booted.db, manifest);
+    const before = booted.observe();
     const rerun = await runInStack(scenario, booted.ctx, noThreads);
-    const after = observe(booted.db, manifest);
+    const after = booted.observe();
     // Only what the rerun itself added, never what the replay produced.
     for (const type of after.nodeTypes) {
       if (!before.nodeTypes.has(type)) observed.nodeTypes.add(type);
@@ -398,38 +724,96 @@ async function main(): Promise<number> {
   const journalPath = visualsDir ? `${visualsDir}/slack-journal.jsonl` : undefined;
   if (visualsDir && journalPath) {
     await Bun.$`mkdir -p ${visualsDir}`.quiet();
-    await Bun.file(journalPath)
-      .delete()
-      .catch(() => {});
+    // A mock replays a journal that is already there, so a reused directory starts clean.
+    const stale = [...new Bun.Glob(`${EXTRA_JOURNAL_PREFIX}*.jsonl`).scanSync(visualsDir)];
+    for (const path of [journalPath, ...stale.map((file) => `${visualsDir}/${file}`)]) {
+      await Bun.file(path)
+        .delete()
+        .catch(() => {});
+    }
   }
   // A fresh directory: the report unions every lcov in it, and stale ones would count.
   if (options.coverageDir) await Bun.$`rm -rf ${options.coverageDir}`.quiet();
+  // A fresh directory too: the counts of each scenario are differences of its sums.
+  const writeStatsDir = options.writeStatsDir;
+  if (writeStatsDir) await Bun.$`rm -rf ${writeStatsDir} && mkdir -p ${writeStatsDir}`.quiet();
   // CLI children write their lcov next to the API's, so rule 3 sees CLI lines too.
   setCliCoverageDir(options.coverageDir);
-  const { sut, db, ctx } = await bootStack(options, journalPath);
+  const { sut, db, ctx, observe: observeMain } = await bootStack(options, manifest, journalPath);
   const api = ctx.api;
   const scenarioResults: ScenarioResult[] = [];
   const threadMarks: ThreadMark[] = [];
+  // No reruns, coverage or gates yet: a reader must not take this file for a finished run.
+  const writePartial = async (lastScenario: string) => {
+    const result: E2eResult = {
+      startedAt,
+      durationMs: Date.now() - started,
+      sut: { port: sut.port, dbPath: sut.dbPath, logPath: sut.logPath },
+      scenarios: scenarioResults,
+      harness: [],
+      coverage: emptyCoverage(),
+      gates: {
+        minRouteCoverage: options.minRouteCoverage,
+        minToolCoverage: options.minToolCoverage,
+        strict: options.strict,
+        failures: [`The run stopped after ${lastScenario}, before reruns and coverage.`],
+        passed: false,
+      },
+      ok: false,
+      partial: { completed: scenarioResults.length, lastScenario },
+    };
+    await writeResultJson(result, options.jsonPath);
+  };
   for (const scenario of scenarios) {
     if (options.only && !options.only.has(scenario.name)) continue;
     if (options.skip.has(scenario.name)) continue;
     if (options.group && !scenario.groups?.includes(options.group)) continue;
     if (options.shard && bandOf(scenario.order) !== options.shard.index) continue;
-    const result = await runInStack(scenario, ctx, (label, channel, ts) => {
-      if (!/^[a-z0-9-]+$/.test(label)) {
-        throw new Error(`Invalid visual thread label: ${label}`);
-      }
-      threadMarks.push({ scenario: scenario.name, label, channel, ts });
-    });
+    // One journal file per extra mock, named after the scenario: the name does not depend
+    // on which other scenarios ran.
+    let extraJournals = 0;
+    const slackJournal = (): SlackJournal | undefined => {
+      if (!visualsDir) return undefined;
+      extraJournals += 1;
+      const file = `${EXTRA_JOURNAL_PREFIX}${scenario.name}-${extraJournals}.jsonl`;
+      return { file, path: `${visualsDir}/${file}` };
+    };
+    let countsBefore: ProcessWriteStats[] | undefined;
+    if (writeStatsDir) {
+      countsBefore = await readWriteStats(writeStatsDir);
+      await setWriteStatsWindow(writeStatsDir, scenario.name);
+    }
+    const result = await runInStack(
+      scenario,
+      ctx,
+      (label, channel, ts, journal) => {
+        if (!/^[a-z0-9-]+$/.test(label)) {
+          throw new Error(`Invalid visual thread label: ${label}`);
+        }
+        threadMarks.push({ scenario: scenario.name, label, channel, ts, journal });
+      },
+      slackJournal,
+    );
+    if (writeStatsDir && countsBefore) {
+      await setWriteStatsWindow(writeStatsDir, "");
+      result.storage = scenarioCounts(
+        scenario.name,
+        countsBefore,
+        await readWriteStats(writeStatsDir),
+      );
+    }
     scenarioResults.push(result);
     printScenario(result);
+    // A harness leg runs one scenario and writes its file at the end. Its partial file would
+    // carry no harness rows and read as the contract job's in the nightly report.
+    if (options.harness.length === 0) await writePartial(result.name);
   }
   if (scenarioResults.some((result) => result.status === "fail")) await printLogTails(sut);
 
   // A failure reruns once, alone, on a fresh API: a pass there is `flaky`, not a failure.
   // Seeded with the main DB as the scenarios left it: a rerun or harness leg keeps the API up
   // past the 5 s boot sweep, which fails the `in_progress` tasks the strict gate needs.
-  const rerunObserved = observe(db, manifest);
+  const rerunObserved = observeMain();
   const byName = new Map(scenarios.map((scenario) => [scenario.name, scenario]));
   for (const [index, first] of scenarioResults.entries()) {
     if (first.status !== "fail") continue;
@@ -477,7 +861,7 @@ async function main(): Promise<number> {
       nodeTypes: [
         ...new Set([
           ...db
-            .query<{ nodeType: string }>("SELECT DISTINCT nodeType FROM workflow_run_steps")
+            .query<{ nodeType: string }>('SELECT DISTINCT "nodeType" FROM workflow_run_steps')
             .map((row) => row.nodeType),
           ...rerunObserved.nodeTypes,
         ]),
@@ -488,12 +872,7 @@ async function main(): Promise<number> {
       stateValues: Object.fromEntries(
         manifest.stateSurfaces.map((spec) => [
           spec.query,
-          [
-            ...new Set([
-              ...db.query<{ value: unknown }>(spec.query).map((row) => String(row.value)),
-              ...(rerunObserved.stateValues.get(spec.query) ?? []),
-            ]),
-          ],
+          [...readStateValues(db, spec.query, rerunObserved.stateValues.get(spec.query))],
         ]),
       ),
     };
@@ -540,7 +919,8 @@ async function main(): Promise<number> {
             error: scenario.error ?? null,
             threads: threadMarks
               .filter((thread) => thread.scenario === scenario.name)
-              .map(({ label, channel, ts }) => ({ label, channel, ts })),
+              // `journal` is left out of the JSON when the thread is on the run's Socket mock.
+              .map(({ label, channel, ts, journal }) => ({ label, channel, ts, journal })),
           })),
         },
         null,

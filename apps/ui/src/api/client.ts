@@ -55,6 +55,7 @@ import type {
   CredentialMissingAgent,
   CredentialMissingAgentsResponse,
   DashboardCostResponse,
+  DurableObjectEntry,
   EventDefinition,
   Extension,
   ExtensionBundle,
@@ -83,6 +84,7 @@ import type {
   InboxStateUpsertResponse,
   IntegrationsCatalogResponse,
   IntegrationsSurfaceResponse,
+  LinkPreview,
   LogsResponse,
   McpOAuthMetadataResponse,
   McpOAuthStatusResponse,
@@ -115,6 +117,9 @@ import type {
   PricingTokenClass,
   PromptTemplate,
   PromptTemplateHistory,
+  RbacRole,
+  RbacRoleCreateInput,
+  RbacRoleInput,
   RbacRolesResponse,
   ReasoningEffortLevel,
   ResolveUnmappedInput,
@@ -204,6 +209,7 @@ import type {
   UserIdentity,
   UserMergeJob,
   UserMergeJobResponse,
+  UserRbacRoles,
   UserResponse,
   UsersResponse,
   WhoamiResponse,
@@ -957,6 +963,8 @@ class ApiClient {
       mode: SteerMode;
       requestedByUserId?: string;
       source?: SteeringSource;
+      /** Attachments already uploaded to this task. */
+      attachmentIds?: string[];
     },
   ): Promise<SteerResult> {
     const url = `${this.getBaseUrl()}/api/tasks/${id}/steer`;
@@ -1855,6 +1863,8 @@ class ApiClient {
     status?: ScriptRunStatus | "all";
     agentId?: string;
     scriptName?: string;
+    objectScriptId?: string;
+    objectId?: string;
     limit?: number;
     offset?: number;
   }): Promise<ScriptRunsResponse> {
@@ -1862,6 +1872,8 @@ class ApiClient {
     if (filters?.status && filters.status !== "all") params.set("status", filters.status);
     if (filters?.agentId) params.set("agentId", filters.agentId);
     if (filters?.scriptName) params.set("scriptName", filters.scriptName);
+    if (filters?.objectScriptId) params.set("objectScriptId", filters.objectScriptId);
+    if (filters?.objectId) params.set("objectId", filters.objectId);
     if (filters?.limit) params.set("limit", String(filters.limit));
     if (filters?.offset) params.set("offset", String(filters.offset));
     const suffix = params.toString() ? `?${params.toString()}` : "";
@@ -1901,6 +1913,50 @@ class ApiClient {
     if (!res.ok) throw new Error(`Failed to fetch script: ${res.status}`);
     const data = (await res.json()) as { script: ScriptDetail };
     return data.script;
+  }
+
+  /**
+   * Objects of a durable script, read from its KV namespace. This is the one
+   * place that knows the storage layout: `state/<id>` holds
+   * `{ codeVersion, stateVersion, state }` and `lease/<id>` exists during a call.
+   */
+  async fetchDurableObjects(
+    scriptId: string,
+  ): Promise<{ objects: DurableObjectEntry[]; total: number }> {
+    const namespace = encodeURIComponent(`durable:${scriptId}`);
+    const list = async (prefix: string) => {
+      const params = new URLSearchParams({ prefix, limit: "1000" });
+      const res = await fetch(`${this.getBaseUrl()}/api/kv/_/${namespace}?${params}`, {
+        headers: this.getHeaders(),
+      });
+      if (!res.ok) throw new Error(`Failed to fetch objects: ${res.status}`);
+      return (await res.json()) as {
+        entries: { key: string; value: unknown; expiresAt: number | null; updatedAt: number }[];
+        total: number;
+      };
+    };
+    // One page only: each state can be up to 2 MiB, so `total` tells the tab
+    // when the list is cut instead of paging through every object.
+    const [states, leases] = await Promise.all([list("state/"), list("lease/")]);
+    const busy = new Set(leases.entries.map((entry) => entry.key.slice("lease/".length)));
+    const objects = states.entries.map((entry) => {
+      const id = entry.key.slice("state/".length);
+      const value = (entry.value ?? {}) as {
+        codeVersion?: unknown;
+        stateVersion?: unknown;
+        state?: unknown;
+      };
+      return {
+        id,
+        codeVersion: typeof value.codeVersion === "number" ? value.codeVersion : null,
+        stateVersion: typeof value.stateVersion === "number" ? value.stateVersion : null,
+        state: value.state,
+        updatedAt: entry.updatedAt,
+        expiresAt: entry.expiresAt,
+        busy: busy.has(id),
+      };
+    });
+    return { objects, total: states.total };
   }
 
   async fetchScriptVersions(id: string): Promise<ScriptVersion[]> {
@@ -2584,7 +2640,16 @@ class ApiClient {
       headers: this.getHeaders(),
       body: JSON.stringify({ sql, params }),
     });
-    if (!res.ok) throw new Error(`Failed to execute query: ${res.status}`);
+    if (!res.ok) {
+      // 400 answers { error: <text> }; 408 and 429 answer { error: <code>, message: <text> }.
+      const body = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+      const detail = body.message || body.error;
+      throw new Error(
+        detail
+          ? `Query failed (${res.status}): ${detail}`
+          : `Failed to execute query: ${res.status}`,
+      );
+    }
     return res.json();
   }
 
@@ -3545,10 +3610,55 @@ class ApiClient {
   }
 
   async fetchRbacRoles(): Promise<RbacRolesResponse> {
-    const url = `${this.getBaseUrl()}/api/rbac/roles`;
-    const res = await fetch(url, { headers: this.getHeaders() });
-    if (!res.ok) throw new Error(`Failed to fetch roles: ${res.status}`);
-    return (await res.json()) as RbacRolesResponse;
+    return this.rbacRequest("GET", "/api/rbac/roles", "Failed to fetch roles");
+  }
+
+  async createRbacRole(input: RbacRoleCreateInput): Promise<RbacRole> {
+    return this.rbacRequest("POST", "/api/rbac/roles", "Failed to create role", input);
+  }
+
+  async updateRbacRole(id: string, input: RbacRoleInput): Promise<RbacRole> {
+    const path = `/api/rbac/roles/${encodeURIComponent(id)}`;
+    return this.rbacRequest("PATCH", path, "Failed to save role", input);
+  }
+
+  async deleteRbacRole(id: string): Promise<void> {
+    const path = `/api/rbac/roles/${encodeURIComponent(id)}`;
+    await this.rbacRequest("DELETE", path, "Failed to delete role");
+  }
+
+  async fetchUserRoles(userId: string): Promise<UserRbacRoles> {
+    const path = `/api/users/${encodeURIComponent(userId)}/roles`;
+    return this.rbacRequest("GET", path, "Failed to fetch the person's roles");
+  }
+
+  /**
+   * Replaces the person's roles: exactly one main role plus any extras, by name.
+   * Fails with `roles_changed` when the person no longer holds `expected`.
+   */
+  async setUserRoles(userId: string, roles: string[], expected: string[]): Promise<UserRbacRoles> {
+    const path = `/api/users/${encodeURIComponent(userId)}/roles`;
+    const body = { roles, expected };
+    return this.rbacRequest("PUT", path, "Failed to save the person's roles", body);
+  }
+
+  /** The thrown message is the server's own when it sends one. */
+  private async rbacRequest<T>(
+    method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE",
+    path: string,
+    failure: string,
+    body?: unknown,
+  ): Promise<T> {
+    const res = await fetch(`${this.getBaseUrl()}${path}`, {
+      method,
+      headers: this.getHeaders(),
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    if (!res.ok) {
+      const error = (await res.json().catch(() => null)) as { error?: string } | null;
+      throw new Error(error?.error ?? `${failure}: ${res.status}`);
+    }
+    return (await res.json()) as T;
   }
 
   async revokeUserToken(id: string, tokenId: string): Promise<User> {
@@ -4318,6 +4428,16 @@ class ApiClient {
     const url = `${this.getBaseUrl()}/api/pages/${encodeURIComponent(id)}`;
     const res = await fetch(url, { headers: this.getHeaders() });
     if (!res.ok) throw new Error(`getPage ${id}: ${res.status}`);
+    return res.json();
+  }
+
+  /** The Open Graph preview of an external link, fetched and cached by the API. */
+  async getLinkPreview(url: string): Promise<LinkPreview> {
+    const res = await fetch(
+      `${this.getBaseUrl()}/api/link-preview?url=${encodeURIComponent(url)}`,
+      { headers: this.getHeaders() },
+    );
+    if (!res.ok) throw new Error(`getLinkPreview: ${res.status}`);
     return res.json();
   }
 

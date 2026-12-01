@@ -12,7 +12,11 @@ import {
   isExtensionAgent,
   updateScheduledTask,
 } from "@/be/db";
-import { modelProfileRefError, scheduleProfileUpdate } from "@/be/db/model-profiles";
+import {
+  modelGroupRefError,
+  modelProfileRefError,
+  scheduleProfileUpdate,
+} from "@/be/db/model-profiles";
 import { explicitModelErrorForAgent } from "@/be/model-validation";
 import {
   changesScheduleTarget,
@@ -20,7 +24,9 @@ import {
   validateRecurringTiming,
 } from "@/be/schedules/validate";
 import { getScript } from "@/be/scripts/db";
-import { can } from "@/rbac";
+import { canWriteSchedule, workerWritesRestricted } from "@/be/worker-write-restriction";
+import { writePrincipal } from "@/http/request-principal";
+import { can, type RbacPrincipal } from "@/rbac";
 import { calculateNextRun } from "@/scheduler";
 import {
   createToolRegistrar,
@@ -30,6 +36,7 @@ import {
   toolErr,
   toolOk,
 } from "@/tools/utils";
+import { getCurrentRequestAuth } from "@/utils/request-auth-context";
 import {
   AssetKeySchema,
   ModelTierSchema,
@@ -89,7 +96,7 @@ export const updateScheduleInputSchema = z.object({
   modelTier: ModelTierSchema.nullable()
     .optional()
     .describe(
-      'Deprecated: pass profile "<harness>-<tier>" instead (same model). Portable model tier for tasks created by this schedule, resolved at claim time through the seeded <harness>-<tier> profile. Set to null to clear.',
+      'Deprecated: pass modelGroup "<tier>" (the group of that tier) or profile "<harness>-<tier>" (same model) instead. Portable model tier for tasks created by this schedule, resolved at claim time through the model group named after the tier, else the seeded <harness>-<tier> profile. Set to null to clear.',
     ),
   profile: z
     .string()
@@ -99,6 +106,15 @@ export const updateScheduleInputSchema = z.object({
     .optional()
     .describe(
       "Model profile name for tasks created by this schedule (see list-model-profiles). Must run on the target agent. Exclusive with model and modelTier: setting a profile clears them, and setting either clears the profile. Set to null to clear.",
+    ),
+  modelGroup: z
+    .string()
+    .trim()
+    .min(1)
+    .nullable()
+    .optional()
+    .describe(
+      "Model group name for tasks created by this schedule (GET /api/model-groups): an ordered list of profiles that may span harnesses. Each fired task runs the first member that runs on the claiming agent and hops to the next one on a provider error. With a target agent, one member must run there. Exclusive with model, modelTier and profile: setting a group clears them, and setting any of them clears the group. Set to null to clear.",
     ),
   allowCustomModel: z
     .boolean()
@@ -129,6 +145,7 @@ const scheduleDataShape = {
   model: z.string().optional(),
   modelTier: ModelTierSchema.optional(),
   profile: z.string().optional(),
+  modelGroup: z.string().optional(),
   scheduleType: z.string().optional(),
   targetType: ScheduledTaskTargetTypeSchema.optional(),
   workflowId: z.string().optional(),
@@ -176,15 +193,16 @@ export const registerUpdateScheduleTool = (server: McpServer) => {
         model,
         modelTier,
         profile,
+        modelGroup,
         allowCustomModel,
       },
       requestInfo,
       _meta,
     ) => {
-      if (!requestInfo.agentId) {
+      const restricted = workerWritesRestricted();
+      if (!restricted && !requestInfo.agentId) {
         return toolErr('Agent ID not found. Set the "X-Agent-ID" header.');
       }
-
       // Find the schedule
       const schedule = scheduleId
         ? await getScheduledTaskById(scheduleId)
@@ -196,18 +214,33 @@ export const registerUpdateScheduleTool = (server: McpServer) => {
         return toolErr("Schedule not found.");
       }
 
-      const caller = await getAgentById(requestInfo.agentId);
-      if (!caller) {
+      const caller = requestInfo.agentId ? await getAgentById(requestInfo.agentId) : null;
+      if (!restricted && !caller) {
         return toolErr("Agent not found.");
       }
 
-      // A deferral continues its owner's task, in that task's chat thread when
-      // it has one (src/scheduler/schedule-task.ts). Only the owner or a lead
-      // may change it.
-      if (
+      // With the setting off, the caller is the registered agent, as before.
+      const principal: RbacPrincipal =
+        restricted || !caller
+          ? await writePrincipal(getCurrentRequestAuth(), requestInfo.agentId, "anonymous-agent")
+          : { kind: "agent", agentId: caller.id, isLead: caller.isLead };
+
+      if (restricted) {
+        if (
+          !canWriteSchedule(principal, schedule, "mcp", { taskType, targetType, targetAgentId })
+        ) {
+          return toolErr(
+            "Changing schedules requires a lead, operator, user, or the owner of a deferral.",
+            { data: { reason: "worker_write_restricted" } },
+          );
+        }
+      } else if (
+        // A deferral continues its owner's task, in that task's chat thread when
+        // it has one (src/scheduler/schedule-task.ts). Only the owner or a lead
+        // may change it.
         schedule.taskType === "deferred" &&
         !can({
-          principal: { kind: "agent", agentId: caller.id, isLead: caller.isLead },
+          principal,
           verb: "schedule.deferral.update.any",
           resource: { kind: "owned", ownerAgentId: schedule.createdByAgentId },
           source: "mcp",
@@ -220,6 +253,7 @@ export const registerUpdateScheduleTool = (server: McpServer) => {
 
       // A schedule fires as its creator. Only the creator or a lead picks what it runs.
       if (
+        principal.kind === "agent" &&
         changesScheduleTarget(schedule, {
           targetType,
           taskTemplate,
@@ -228,7 +262,7 @@ export const registerUpdateScheduleTool = (server: McpServer) => {
           scriptArgs,
         }) &&
         !can({
-          principal: { kind: "agent", agentId: caller.id, isLead: caller.isLead },
+          principal,
           verb: "schedule.target.update.any",
           resource: { kind: "owned", ownerAgentId: schedule.createdByAgentId },
           source: "mcp",
@@ -236,6 +270,7 @@ export const registerUpdateScheduleTool = (server: McpServer) => {
       ) {
         return toolErr(
           `Schedule "${schedule.name}" runs as the agent that created it. Only that agent or a lead can change its targetType, taskTemplate, workflowId, scriptName or scriptArgs.`,
+          restricted ? { data: { reason: "worker_write_restricted" } } : undefined,
         );
       }
 
@@ -327,6 +362,7 @@ export const registerUpdateScheduleTool = (server: McpServer) => {
           targetAgentId !== undefined && targetAgentId !== schedule.targetAgentId;
         const profileUpdate = await scheduleProfileUpdate(schedule, {
           profile,
+          modelGroup,
           model,
           modelTier,
           targetAgentId,
@@ -347,7 +383,12 @@ export const registerUpdateScheduleTool = (server: McpServer) => {
           if (modelTier !== undefined || normalizedModel.modelTier) {
             updateData.modelTier = normalizedModel.modelTier ?? null;
           }
-        } else if (agentChanged && schedule.model && !profileUpdate.fields.profile) {
+        } else if (
+          agentChanged &&
+          schedule.model &&
+          !profileUpdate.fields.profile &&
+          !profileUpdate.fields.modelGroup
+        ) {
           // Harness only: the stored id already passed the catalog check when it was written.
           const modelError = await explicitModelErrorForAgent({
             model: schedule.model,
@@ -414,7 +455,7 @@ export const registerUpdateScheduleTool = (server: McpServer) => {
         const updated = await updateScheduledTask(schedule.id, {
           ...updateData,
           updatedBy: updatedBy ?? null,
-          updatedByAgentId: requestInfo.agentId ?? null,
+          updatedByAgentId: requestInfo.agentId || null,
         });
 
         if (!updated) {
@@ -438,7 +479,12 @@ export const registerUpdateScheduleTool = (server: McpServer) => {
           },
         );
       } catch (error) {
-        // The profile was deleted between scheduleProfileUpdate and the write.
+        // The profile or group was deleted between scheduleProfileUpdate and the write.
+        if (modelGroupRefError(error)) {
+          return toolErr(`Unknown model group "${modelGroup}".`, {
+            data: { yourAgentId: requestInfo.agentId },
+          });
+        }
         if (modelProfileRefError(error) === "missing") {
           return toolErr(`Unknown model profile "${profile}".`, {
             data: { yourAgentId: requestInfo.agentId },
