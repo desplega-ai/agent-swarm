@@ -59,9 +59,8 @@ import { needsYouBadgePoll } from "@/lib/needs-you";
 import { RBAC_ROLES_MIN_VERSION, ROLES_PATH } from "@/lib/rbac-roles";
 import { useRuntimePoolsGate } from "@/lib/runtime-pools";
 import { SESSIONS_V2_MIN_VERSION } from "@/lib/sessions-v2";
-import { canSeeWithGrants, useGrantsState } from "@/lib/use-can";
+import { ADMIN_ONLY_PAGE, canSeeWithGrants, type PageId, useGrantsState } from "@/lib/use-can";
 import { cn, formatCompactNumber } from "@/lib/utils";
-import type { DashboardSectionId } from "../../../../../src/rbac/sections";
 import { CombSidebarPins } from "./comb-sidebar-pins";
 import { SwarmSwitcher } from "./swarm-switcher";
 
@@ -103,7 +102,7 @@ interface NavItem {
    * (`canSeeWithGrants`). The server still gates the routes. Unknown grants
    * (operator key, older API) show it.
    */
-  section?: DashboardSectionId;
+  section?: PageId;
 }
 
 interface NavGroup {
@@ -122,7 +121,7 @@ interface FlyoutEntry {
   /** Match the path exactly (index routes) rather than by prefix. */
   end?: boolean;
   /** See `NavItem.section`. */
-  section?: DashboardSectionId;
+  section?: PageId;
   /** Listed under the flyout's "Advanced" label, after the other entries. */
   advanced?: boolean;
   /** Hidden on an older API; see `NavItem.gate`. */
@@ -245,7 +244,7 @@ const footerNav: FooterItem[] = [
       },
       { title: "Appearance", path: "/settings/appearance" },
       { title: "Configuration", path: "/settings/configuration", section: "configuration" },
-      { title: "Models", path: "/settings/models", section: "configuration" },
+      { title: "Models", path: "/settings/models", section: ADMIN_ONLY_PAGE },
       { title: "Extensions", path: "/settings/extensions", section: "extensions" },
       {
         title: "Runtime pools",
@@ -303,8 +302,7 @@ function useNavGates() {
   };
   const grants = useGrantsState();
   const runtimePools = useRuntimePoolsGate();
-  const canSee = (section: DashboardSectionId | undefined) =>
-    canSeeWithGrants(grants.grants, section, grants);
+  const canSee = (section: PageId | undefined) => canSeeWithGrants(grants.grants, section, grants);
   const isGated = (item: Pick<NavItem, "gate" | "section">) =>
     (!!item.gate && gates[item.gate.minVersion]?.supported === false) || !canSee(item.section);
   const version = gates["1.76.0"];

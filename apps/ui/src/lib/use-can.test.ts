@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { WhoamiGrants } from "../api/types";
 import {
+  ADMIN_ONLY_PAGE,
   canRequestWithGrants,
   canSeeWithGrants,
   canWithGrants,
@@ -93,6 +94,12 @@ describe("canSeeWithGrants", () => {
     expect(canSeeWithGrants(SESSIONS_ONLY, "home", KNOWN)).toBe(false);
     expect(canSeeWithGrants(SESSIONS_ONLY, "workflows", KNOWN)).toBe(false);
     expect(canSeeWithGrants({ ...SESSIONS_ONLY, sections: [] }, "sessions", KNOWN)).toBe(false);
+  });
+
+  test("an admin-only page needs grantsAll, whatever the role lists", () => {
+    const configuration = { ...SESSIONS_ONLY, sections: ["configuration" as const] };
+    expect(canSeeWithGrants(configuration, ADMIN_ONLY_PAGE, KNOWN)).toBe(false);
+    expect(canSeeWithGrants({ ...ADMIN, sections: [] }, ADMIN_ONLY_PAGE, KNOWN)).toBe(true);
   });
 
   test("an entry with no section is always visible", () => {

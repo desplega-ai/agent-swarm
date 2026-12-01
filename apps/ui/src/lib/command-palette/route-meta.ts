@@ -13,7 +13,7 @@ import type { Params, RouteObject } from "react-router-dom";
 // A namespace import: unit tests mock `react-router-dom` with a few exports,
 // and a named import of `matchRoutes` would fail to link there.
 import * as ReactRouter from "react-router-dom";
-import type { DashboardSectionId } from "../../../../../src/rbac/sections";
+import type { PageId } from "../use-can";
 
 /**
  * Every searchable entity type, in the order the palette shows their groups.
@@ -46,7 +46,7 @@ export interface PaletteNav {
   /** More words the search matches. */
   keywords?: string[];
   /** The page id: hidden when the caller's role does not list it. Mirrors the sidebar. */
-  section?: DashboardSectionId;
+  section?: PageId;
   /** Hidden while the API is older than this. */
   minVersion?: string;
   requires?: PaletteRequirement;
@@ -138,7 +138,7 @@ export function navEntries(routes: readonly RouteObject[]): NavEntry[] {
 }
 
 /** The sections of one page: one listed section is enough. */
-export type PageSections = DashboardSectionId | readonly DashboardSectionId[];
+export type PageSections = PageId | readonly PageId[];
 
 /** A page guard's `section` (`SectionRoute`): sections, or a resolver from the route params. */
 export type RouteSection = PageSections | ((params: Params) => PageSections | undefined);
@@ -147,7 +147,7 @@ export type RouteSection = PageSections | ((params: Params) => PageSections | un
 export function resolveSections(
   section: RouteSection,
   params: Params,
-): readonly DashboardSectionId[] | undefined {
+): readonly PageId[] | undefined {
   const resolved = typeof section === "function" ? section(params) : section;
   return typeof resolved === "string" ? [resolved] : resolved;
 }
@@ -160,7 +160,7 @@ export function resolveSections(
 export function sectionsOfHref(
   routes: readonly RouteObject[],
   href: string,
-): readonly DashboardSectionId[] | undefined {
+): readonly PageId[] | undefined {
   if (routes.length === 0 || !href.startsWith("/")) return undefined;
   const leaf = ReactRouter.matchRoutes([...routes], href.split(/[?#]/)[0] || "/")?.at(-1);
   const element = leaf?.route.element;

@@ -31,9 +31,14 @@ import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { readStringParam, useUrlSearchState } from "@/hooks/use-url-search-state";
 import { useRuntimePoolsGate } from "@/lib/runtime-pools";
-import { canSeeWithGrants, useCan, useGrantsState } from "@/lib/use-can";
+import {
+  ADMIN_ONLY_PAGE,
+  canSeeWithGrants,
+  type PageId,
+  useCan,
+  useGrantsState,
+} from "@/lib/use-can";
 import { cn } from "@/lib/utils";
-import type { DashboardSectionId } from "../../../../../src/rbac/sections";
 import { RBAC_ROLES_MIN_VERSION, ROLES_PATH } from "../../lib/rbac-roles";
 import { scrollBehavior } from "../../lib/scroll-behavior";
 
@@ -44,7 +49,7 @@ interface SettingsNavItem {
   /** Experimental surface: renders a BETA chip after the label. */
   beta?: { tooltip: string };
   /** The page id: hidden when the caller's role does not list it. Absent: shown to everyone. */
-  section?: DashboardSectionId;
+  section?: PageId;
   /** Listed under the rail's "Advanced" label, after the other entries. */
   advanced?: boolean;
   /** Another path prefix that marks this entry active (a detail page outside `path`). */
@@ -72,7 +77,7 @@ const SETTINGS_NAV: SettingsNavItem[] = [
     icon: SlidersHorizontal,
     section: "configuration",
   },
-  { title: "Models", path: "/settings/models", icon: Layers, section: "configuration" },
+  { title: "Models", path: "/settings/models", icon: Layers, section: ADMIN_ONLY_PAGE },
   { title: "Extensions", path: "/settings/extensions", icon: Blocks, section: "extensions" },
   {
     title: "Runtime pools",

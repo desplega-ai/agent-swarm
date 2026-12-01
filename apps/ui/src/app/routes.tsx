@@ -62,6 +62,7 @@ import {
 } from "../lib/integrations-catalog";
 import { loadModelsSnapshot } from "../lib/models-snapshot";
 import { RBAC_ROLES_MIN_VERSION } from "../lib/rbac-roles";
+import { ADMIN_ONLY_PAGE } from "../lib/use-can";
 import { RouteRedirect } from "./route-redirect";
 import { SessionsRoute as SessionsPage } from "./sessions-route";
 
@@ -609,13 +610,13 @@ export const appRoutes: RouteObject[] = [
           },
           {
             path: "models",
-            element: guard("configuration", <ModelsSettingsPage />),
+            element: guard(ADMIN_ONLY_PAGE, <ModelsSettingsPage />),
             handle: nav({
               title: "Models",
               icon: Layers,
               parent: "Settings",
               keywords: ["profile", "group", "tier", "model"],
-              section: "configuration",
+              section: ADMIN_ONLY_PAGE,
             }),
           },
           {
