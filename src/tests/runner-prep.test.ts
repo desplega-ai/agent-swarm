@@ -192,14 +192,15 @@ async function runRunner(
 
 for (const prep of [2, 1]) {
   test(
-    `prep ${prep}: a claim whose session registration is refused or owned by another poll never starts`,
+    `prep ${prep}: a claim whose session registration is refused, owned by another poll or unconfirmed never starts`,
     async () => {
-      for (const registration of ["refused", "taken"]) {
+      for (const registration of ["refused", "taken", "offline"]) {
         const result = await runRunner("registration", { prep, registration });
         expect(result.end).toBe("done");
         expect(result.started).toEqual([A]);
         // B is left in_progress with no row of ours: orphan recovery requeues it, not a failure.
         expect(result.finished).toEqual([]);
+        // offline: B's row committed unacknowledged; the runner releases it once the API answers.
         if (registration === "taken") expect(result.sessions[B]).toBe("second-poll-runner-session");
         else expect(result.sessions[B]).toBeUndefined();
       }

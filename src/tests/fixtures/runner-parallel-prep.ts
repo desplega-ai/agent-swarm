@@ -4,8 +4,9 @@
  * provider adapter saw to result.json. Scenarios, by argv[3]:
  *
  * - registration: A then B are claimed; B's active-session POST answers per
- *   FIXTURE_REGISTRATION (ok, refused, taken, lost-ack). Records which tasks
- *   started a provider session.
+ *   FIXTURE_REGISTRATION (ok, refused, taken, lost-ack, offline). Records which
+ *   tasks started a provider session. offline: B's row commits, every
+ *   acknowledgement and the claim's read-backs are lost, then the API answers again.
  * - pinned: A and B prepare while a config nudge swaps the harness from pi to
  *   claude. Records each spawn's adapter, iteration and model.
  * - fx: A and B reach their provider startup together; each session start
@@ -158,7 +159,10 @@ async function onSessionStart(adapter: string, config: ProviderSessionConfig) {
 }
 
 function afterSessionStart() {
-  if (scenario === "registration" && started.includes(A) && polls >= 3) finish("done");
+  if (scenario === "registration" && started.includes(A) && polls >= 3) {
+    // offline: done once the runner released B's row after the API came back.
+    if (registration !== "offline" || !sessions.has(B)) finish("done");
+  }
   if ((scenario === "pinned" || scenario === "fx") && started.length === 2) {
     if (scenario === "fx") {
       const settings = JSON.parse(readFileSync(join(directory, ".fx", "settings.json"), "utf8"));
@@ -221,6 +225,8 @@ let polls = 0;
 const sessions = new Map<string, string>();
 const memoryArrived = new Set<string>();
 let emittedAtWait = -1;
+/** offline: the claim's three read-backs of B's row fail. */
+let readBacksToFail = 3;
 
 async function memorySearch(taskId: string) {
   memoryArrived.add(taskId);
@@ -293,18 +299,35 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
         sessions.set(B, body.runnerSessionId);
         throw new TypeError("fetch failed: connection reset after the write");
       }
+      if (registration === "offline") {
+        if (!sessions.has(B)) sessions.set(B, body.runnerSessionId);
+        throw new TypeError("fetch failed: connection reset after the write");
+      }
     }
     if (sessions.has(body.taskId)) return new Response("UNIQUE constraint failed", { status: 500 });
     sessions.set(body.taskId, body.runnerSessionId);
     return Response.json({ session: { taskId: body.taskId } }, { status: 201 });
   }
   if (path === "/api/active-sessions" && method === "GET") {
+    if (registration === "offline" && sessions.has(B) && readBacksToFail > 0) {
+      readBacksToFail--;
+      throw new TypeError("fetch failed: API unreachable");
+    }
     return Response.json({
-      sessions: [...sessions].map(([taskId, runnerSessionId]) => ({ taskId, runnerSessionId })),
+      sessions: [...sessions].map(([taskId, runnerSessionId]) => ({
+        id: `row-${taskId}`,
+        taskId,
+        runnerSessionId,
+      })),
     });
   }
   if (path.startsWith("/api/active-sessions/by-task/") && method === "DELETE") {
     return Response.json({ deleted: sessions.delete(path.split("/").pop()!) });
+  }
+  if (path.startsWith("/api/active-sessions/row-") && method === "DELETE") {
+    return Response.json({
+      deleted: sessions.delete(path.slice("/api/active-sessions/row-".length)),
+    });
   }
   if (path === "/api/memory/search") {
     const taskId = header(input, init, "X-Source-Task-Id");

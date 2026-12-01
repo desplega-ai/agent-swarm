@@ -3412,8 +3412,9 @@ async function registerActiveSession(
  * its row must not start the task. A 2xx confirms. A failed or lost
  * acknowledgement reads the row back: ours (the write landed) confirms, another
  * runner's refuses, none retries. `active_sessions.taskId` is unique, so a retry
- * never adds a second row. Unconfirmed after `attempts`: false, and the task
- * waits for orphan recovery.
+ * never adds a second row. Unknown after `attempts`: "unconfirmed". The row may
+ * still exist (a lost acknowledgement), and orphan recovery skips a task with a
+ * row, so the caller hands it to `releaseUnconfirmedSessions`.
  */
 export async function claimActiveSession(
   config: ApiConfig,
@@ -3424,7 +3425,7 @@ export async function claimActiveSession(
     runnerSessionId: string;
   },
   { attempts = 3, retryDelayMs = 250 }: { attempts?: number; retryDelayMs?: number } = {},
-): Promise<boolean> {
+): Promise<"confirmed" | "refused" | "unconfirmed"> {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     "X-Agent-ID": config.agentId,
@@ -3446,7 +3447,7 @@ export async function claimActiveSession(
         }),
         signal: AbortSignal.timeout(10_000),
       });
-      if (response.ok) return true;
+      if (response.ok) return "confirmed";
       status = response.status;
     } catch {
       // No acknowledgement: the row may or may not exist. Read it back.
@@ -3461,16 +3462,59 @@ export async function claimActiveSession(
           sessions?: Array<{ taskId?: string | null; runnerSessionId?: string | null }>;
         };
         const row = sessions?.find((s) => s.taskId === session.taskId);
-        if (row) return row.runnerSessionId === session.runnerSessionId;
+        if (row) return row.runnerSessionId === session.runnerSessionId ? "confirmed" : "refused";
       }
     } catch {
       // Unknown owner: retry the registration.
     }
     // 4xx other than timeout/throttle is a refusal (the task is no longer ours).
-    if (status && status >= 400 && status < 500 && status !== 408 && status !== 429) return false;
+    if (status && status >= 400 && status < 500 && status !== 408 && status !== 429) {
+      return "refused";
+    }
     if (attempt < attempts) await Bun.sleep(retryDelayMs * attempt);
   }
-  return false;
+  return "unconfirmed";
+}
+
+/**
+ * Deletes the rows this runner may have left behind for claims it never started
+ * (`pending`: taskId -> runnerSessionId), so orphan recovery can requeue those
+ * tasks. Deletes by row id, only where the row is still ours. An entry leaves
+ * `pending` once its outcome is known; an unreachable API keeps it for the next pass.
+ */
+export async function releaseUnconfirmedSessions(
+  config: ApiConfig,
+  pending: Map<string, string>,
+): Promise<void> {
+  const headers: Record<string, string> = { "X-Agent-ID": config.agentId };
+  if (config.apiKey) headers.Authorization = `Bearer ${config.apiKey}`;
+  try {
+    const response = await fetch(
+      `${config.apiUrl}/api/active-sessions?agentId=${encodeURIComponent(config.agentId)}`,
+      { headers, signal: AbortSignal.timeout(10_000) },
+    );
+    if (!response.ok) return;
+    const { sessions } = (await response.json()) as {
+      sessions?: Array<{ id: string; taskId?: string | null; runnerSessionId?: string | null }>;
+    };
+    for (const [taskId, runnerSessionId] of pending) {
+      const row = sessions?.find((s) => s.taskId === taskId);
+      if (row?.runnerSessionId === runnerSessionId) {
+        const deleted = await fetch(`${config.apiUrl}/api/active-sessions/${row.id}`, {
+          method: "DELETE",
+          headers,
+          signal: AbortSignal.timeout(10_000),
+        });
+        if (!deleted.ok) continue;
+        console.log(
+          `[runner] Released the unconfirmed session row of task ${taskId.slice(0, 8)}; orphan recovery requeues it`,
+        );
+      }
+      pending.delete(taskId);
+    }
+  } catch {
+    // API still unreachable: retry on the next loop pass.
+  }
 }
 
 /** Remove an active session by taskId with a bounded retry. */
@@ -7870,6 +7914,8 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
   const taskReconcileIntervalMs = resolveTaskReconcileIntervalMs();
   const terminalTaskGraceMs = resolveTerminalTaskGraceMs();
   const prepLocks = createKeyedQueue();
+  /** Claims never started whose session row may exist: taskId -> runnerSessionId. */
+  const unconfirmedSessions = new Map<string, string>();
   // A throw in background prep fails only its own task; the loop keeps polling.
   const failTaskPrep = async (
     taskId: string | undefined,
@@ -8033,6 +8079,9 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
         );
       }
     }
+
+    if (unconfirmedSessions.size > 0)
+      await releaseUnconfirmedSessions(apiConfig, unconfirmedSessions);
 
     // Only poll if we have capacity and neither the API nor worker is draining
     const schedule = pushDelivery.schedule({
@@ -8598,17 +8647,21 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
             // provider session id is filled in on `session_init`
             // (saveProviderSessionId). Pool triggers with no task id get their
             // synthetic session after the spawn.
-            if (
+            const registration =
               trigger.taskId &&
-              !(await claimActiveSession(apiConfig, {
+              (await claimActiveSession(apiConfig, {
                 taskId: trigger.taskId,
                 triggerType: trigger.type,
                 taskDescription: taskDesc,
                 runnerSessionId: claimed.taskRunnerSessionId,
-              }))
-            ) {
+              }));
+            if (trigger.taskId && registration !== "confirmed") {
               // Without a confirmed row, orphan recovery can requeue the task
-              // for another poll: starting it here could run it twice.
+              // for another poll: starting it here could run it twice. A row
+              // that may exist is released once the API answers again.
+              if (registration === "unconfirmed") {
+                unconfirmedSessions.set(trigger.taskId, claimed.taskRunnerSessionId);
+              }
               console.warn(
                 `[${role}] Not starting task ${trigger.taskId.slice(0, 8)}: its active session was not confirmed; orphan recovery requeues it`,
               );
