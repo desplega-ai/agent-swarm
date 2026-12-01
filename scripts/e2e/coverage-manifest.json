@@ -732,6 +732,7 @@
         "slack-feedback-buttons",
         "slack-task-output-ui-spec",
         "slack-pre-task-create-block",
+        "slack-agent-router",
         "slack-cancelled-task"
       ]
     },
