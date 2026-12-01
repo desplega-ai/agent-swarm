@@ -31,7 +31,7 @@ import {
   orgNameFromDomain,
   storedOrgName,
 } from "@/lib/company-profile";
-import { useCanRequest } from "@/lib/use-can";
+import { useCanPrompt } from "@/lib/use-can";
 import { cn } from "@/lib/utils";
 import {
   isFilledOrgLogoUrl,
@@ -78,8 +78,9 @@ function PerkCheck({
  * The org name is required: while `SWARM_ORG_NAME` is unset, admins get this
  * popup on every dashboard route and cannot dismiss it (no Later, X, Esc or
  * outside click). A role without `config.write.any` (the save would fail)
- * never sees it, and a user-token tab waits for fresh grants from this page
- * load. The Title grants nothing here. The name and website are pre-filled
+ * never sees it. A user-token tab waits for fresh grants from this page load
+ * that hold the verb, so an older API without grants shows no dialog. The
+ * Title grants nothing here. The name and website are pre-filled
  * from a company domain (the website, else the admin's work email domain)
  * for the admin to confirm. Two opt-in perks (a featured logo, a Slack
  * Connect channel) share one contact email, sent to Desplega only with a box
@@ -108,9 +109,10 @@ export function OrganizationNameDialog() {
   const [mountedAt] = useState(Date.now);
   const sendEvent = useUiTelemetry();
   const shownReported = useRef(false);
-  // Saving writes `SWARM_ORG_NAME`. Wait for fresh grants, so a role without
-  // the verb never sees it, also after a role change with a warm cache.
-  const canWriteConfig = useCanRequest("config.write.any");
+  // Saving writes `SWARM_ORG_NAME`. Wait for fresh grants that hold the verb,
+  // so a role without it never sees the dialog: not after a role change with a
+  // warm cache, and not on an older API that sends no grants.
+  const canWriteConfig = useCanPrompt("config.write.any");
 
   const status = useStatusContext().data;
   // Only an explicit false establishes that the server has no name. Older

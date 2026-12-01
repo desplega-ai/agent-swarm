@@ -264,6 +264,9 @@ test.describe("people roles @local", () => {
     const title = `Head of support ${Date.now()}`;
     await page.goto(`/people/${person.id}`);
     await expect(titleField(page)).toHaveValue("");
+    await expect(
+      page.getByText("Shown to agents in task prompts. It grants nothing."),
+    ).toBeVisible();
     await titleField(page).fill(title);
     expect(await saveProfile(page, person.id)).toEqual({ title });
     expect(await storedTitle(api, person.id)).toEqual({ title, role: title });
@@ -278,6 +281,14 @@ test.describe("people roles @local", () => {
 
     await page.goto(`/people/${person.id}`);
     await expect(titleField(page)).toHaveValue(title);
+    await titleField(page).fill("");
+    expect(await saveProfile(page, person.id)).toEqual({ title: "" });
+    expect(await storedTitle(api, person.id)).toEqual({ title: "", role: "" });
+
+    // The API keeps a Title of only spaces. Clearing it is an edit.
+    await api.patch(`/api/users/${person.id}`, { title: "   " });
+    await page.reload();
+    await expect(titleField(page)).toHaveValue("   ");
     await titleField(page).fill("");
     expect(await saveProfile(page, person.id)).toEqual({ title: "" });
     expect(await storedTitle(api, person.id)).toEqual({ title: "", role: "" });
@@ -328,6 +339,8 @@ test.describe("people roles @local", () => {
     await expect(page.getByRole("heading", { name: "Profile" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Access" })).toHaveCount(0);
     await expect(titleField(page)).toHaveValue("Support");
+    // That API can still match the Title against the roles that an approval lists.
+    await expect(page.getByText(/An API before 2\.16\.5 can also match it/)).toBeVisible();
     // It also takes the Title only as `role`.
     await titleField(page).fill("Support lead");
     expect(await saveProfile(page, person.id)).toEqual({ role: "Support lead" });

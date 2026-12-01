@@ -1,4 +1,4 @@
-import type { Route } from "@playwright/test";
+import type { Page, Route } from "@playwright/test";
 import { expect, test } from "../fixtures";
 
 test.describe("organization name gate", () => {
@@ -177,26 +177,23 @@ test.describe("organization name gate", () => {
   }) => {
     const created: string[] = [];
     // A Title is free text: the old `admin` Title check would hide the dialog from this admin.
-    const tabFor = async (role: string, title?: string) => {
+    const tabFor = async (role: string, title?: string, label = role) => {
       const { user } = await api.post<{ user: { id: string } }>("/api/users", {
-        name: `Org name ${role}`,
-        email: `e2e-org-name-${role}-${Date.now()}@example.com`,
+        name: `Org name ${label}`,
+        email: `e2e-org-name-${label}-${Date.now()}@example.com`,
         title,
       });
       created.push(user.id);
       await api.put(`/api/users/${user.id}/roles`, { roles: [role] });
       return (await asUser(user.id)).open();
     };
-    try {
-      const admin = await tabFor("admin", "Founder");
-      await admin.goto("/tasks");
-      await expect(admin.getByRole("dialog", { name: "Name your organization" })).toBeVisible();
-
-      const requester = await tabFor("requester");
-      const presence = requester.waitForResponse((response) =>
+    // Opens the dashboard and checks that the dialog stays closed after both
+    // of its inputs answered, so only the grants keep it closed.
+    const expectClosed = async (page: Page, label: string) => {
+      const presence = page.waitForResponse((response) =>
         response.url().includes("/api/config/env-presence?"),
       );
-      const profile = requester.waitForResponse((response) => {
+      const profile = page.waitForResponse((response) => {
         const url = new URL(response.url());
         return (
           url.pathname === "/api/config" &&
@@ -204,14 +201,28 @@ test.describe("organization name gate", () => {
           response.request().method() === "GET"
         );
       });
-      await requester.goto("/tasks");
-      await expect(requester.getByText("Signed in as Org name requester")).toBeVisible();
-      // Both inputs of the gate answered: only the grants keep it closed.
+      await page.goto("/tasks");
+      await expect(page.getByText(`Signed in as Org name ${label}`)).toBeVisible();
       expect((await presence).ok()).toBe(true);
       expect((await profile).ok()).toBe(true);
-      await expect(
-        requester.getByRole("dialog", { name: "Name your organization" }),
-      ).not.toBeVisible();
+      await expect(page.getByRole("dialog", { name: "Name your organization" })).not.toBeVisible();
+    };
+    try {
+      const admin = await tabFor("admin", "Founder");
+      await admin.goto("/tasks");
+      await expect(admin.getByRole("dialog", { name: "Name your organization" })).toBeVisible();
+
+      await expectClosed(await tabFor("requester"), "requester");
+
+      // An older API sends whoami without grants. The dashboard cannot tell an
+      // admin from a requester, so no user gets the dialog, even a Title admin.
+      const oldApi = await tabFor("admin", "admin", "old-api");
+      await oldApi.route("**/api/whoami", async (route) => {
+        const response = await route.fetch();
+        const body = (await response.json()) as Record<string, unknown>;
+        await route.fulfill({ response, json: { ...body, grants: undefined } });
+      });
+      await expectClosed(oldApi, "old-api");
     } finally {
       // Users cannot be deleted: leave them without admin rights.
       for (const id of created) await api.put(`/api/users/${id}/roles`, { roles: ["viewer"] });

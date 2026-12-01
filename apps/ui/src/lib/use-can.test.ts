@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { WhoamiGrants } from "../api/types";
 import {
+  canPromptWithGrants,
   canRequestWithGrants,
   canSeeWithGrants,
   canWithGrants,
@@ -132,6 +133,32 @@ describe("canRequestWithGrants", () => {
     expect(canRequestWithGrants({ ...USER, grants: REQUESTER }, "config.read.secrets")).toBe(false);
     expect(canRequestWithGrants({ ...USER, grants: REQUESTER })).toBe(false);
     expect(canRequestWithGrants({ ...USER, grants: ADMIN })).toBe(true);
+  });
+});
+
+describe("canPromptWithGrants", () => {
+  const USER = { operatorTab: false, pending: false, fresh: true };
+
+  test("an operator-key tab gets the prompt", () => {
+    expect(
+      canPromptWithGrants(
+        { operatorTab: true, pending: false, fresh: true, grants: undefined },
+        "config.write.any",
+      ),
+    ).toBe(true);
+  });
+
+  test("an older API that omits grants gives a user tab no prompt", () => {
+    expect(canRequestWithGrants({ ...USER, grants: undefined }, "config.write.any")).toBe(true);
+    expect(canPromptWithGrants({ ...USER, grants: undefined }, "config.write.any")).toBe(false);
+  });
+
+  test("a user tab needs fresh grants that hold the verb", () => {
+    expect(canPromptWithGrants({ ...USER, grants: ADMIN }, "config.write.any")).toBe(true);
+    expect(canPromptWithGrants({ ...USER, grants: REQUESTER }, "config.write.any")).toBe(false);
+    expect(canPromptWithGrants({ ...USER, fresh: false, grants: ADMIN }, "config.write.any")).toBe(
+      false,
+    );
   });
 });
 

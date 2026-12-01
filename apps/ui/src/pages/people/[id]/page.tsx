@@ -33,7 +33,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useRolesGate } from "@/hooks/use-roles-gate";
 import { formatRelative } from "@/lib/relative-time";
-import { titleWriteKey, userTitle } from "@/lib/user-title";
+import { titleEdit, titleWriteKey, userTitle } from "@/lib/user-title";
 import { formatSmartTime } from "@/lib/utils";
 import { IdentitiesTable } from "../identities-table";
 import { getIntegrationLabel, IntegrationIcon } from "../integration-icons";
@@ -136,8 +136,8 @@ function draftDiff(
     changes.email = draft.email.trim() === "" ? undefined : draft.email.trim();
   }
   // An empty string clears the Title: JSON drops `undefined`.
-  const title = draft.title.trim();
-  if (title !== (userTitle(user) ?? "").trim()) changes[titleKey] = title;
+  const title = titleEdit(userTitle(user), draft.title);
+  if (title !== undefined) changes[titleKey] = title;
   if ((draft.notes.trim() || undefined) !== (user.notes ?? undefined)) {
     changes.notes = draft.notes.trim() === "" ? undefined : draft.notes.trim();
   }
@@ -305,7 +305,11 @@ function ProfileCard({ user }: { user: User }) {
             <Field
               label="Title"
               htmlFor="f-title"
-              helper="Shown to agents in task prompts. It grants nothing."
+              helper={
+                titleKey === "title"
+                  ? "Shown to agents in task prompts. It grants nothing."
+                  : "Shown to agents in task prompts. An API before 2.16.5 can also match it against the roles that an approval lists."
+              }
             >
               <Input
                 id="f-title"

@@ -685,6 +685,7 @@ On an operator-key tab these controls now show for every picked user. That match
 - `isAdminLike` and `lib/user-role.ts` are gone. The six controls use `config.write.any`. The feedback popup and the organization-name dialog wait for fresh grants from this page load.
 - Inline approvals no longer match the Title: without `viewerCanRespond` (API before 2.16.5) a request that lists roles shows the Review link only.
 - Slack enrichment keeps writing `member` (Taras): the dreaming memtax script skips users with an empty Title as placeholders.
+- desplega-bot review on PR 4: the popup and the dialog also need grants in the answer (`useCanPrompt`), so an API before 2.7.1 (no grants) shows neither. Clearing a Title of only spaces is an edit. Before API 2.16.5 the Title helper says that approvals can still match it.
 
 ### Success Criteria:
 
@@ -692,7 +693,7 @@ On an operator-key tab these controls now show for every picked user. That match
 - [x] No reader remains, the comment at `components/identity/identity-form.tsx:294` included: `! grep -rn "isAdminLike" apps/ui/src`
 - [x] Dashboard checks pass: `cd apps/ui && bun run lint && bunx tsc -b`
 - [x] Dashboard unit tests pass: `bun run test:root -- apps/ui/src/lib apps/ui/src/components` (with `--parallel=4`: 3514 pass; the serial form fails the same way on main, Happy DOM registers twice)
-- [ ] The full UI suite passes: `bun run e2e:ui` (last local run: 328 passed, 2 session specs failed and then passed 3x alone; CI decides)
+- [x] The full UI suite passes: `bun run e2e:ui` (CI on PR 4: 330 passed, 0 failed. The last local run: 328 passed, and 2 session specs failed and then passed 3 times alone)
 
 #### Automated QA:
 - [x] The agent edits a Title on the person page with `agent-browser`, confirms that `GET /api/users/{id}` returns the same value in `title` and `role`, and saves a before and after screenshot of the person page.

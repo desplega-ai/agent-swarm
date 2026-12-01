@@ -43,7 +43,7 @@ import {
   followUpQuestion,
   parseFeedbackPopupState,
 } from "@/lib/feedback-popup";
-import { useCan, useCanRequest } from "@/lib/use-can";
+import { useCan, useCanPrompt } from "@/lib/use-can";
 import { cn } from "@/lib/utils";
 import { randomUUID } from "../../lib/uuid";
 
@@ -127,8 +127,9 @@ function CheckboxRow({
 export function FeedbackDialog() {
   const status = useStatusContext();
   const currentUser = useCurrentUser();
-  // Fresh grants from this page load: a demoted admin with a warm cache gets no card.
-  const isAdmin = useCanRequest("config.write.any");
+  // Fresh grants from this page load that hold the verb: a demoted admin with a
+  // warm cache gets no card, and neither does a user on an older API without grants.
+  const isAdmin = useCanPrompt("config.write.any");
   const { config } = useConfig();
   const { data: globalConfigs } = useConfigs({ scope: "global" });
   const otherDialogOpen = useOtherDialogOpen();

@@ -21,3 +21,12 @@ export function titleWriteKey(apiVersion: string | null | undefined): "title" | 
 export function userTitle(user: Pick<User, "title" | "role">): string | undefined {
   return user.title ?? user.role;
 }
+
+/**
+ * The Title to send for an edit of the stored text, or `undefined` when the
+ * draft has no edit. The raw texts decide: clearing a Title of only spaces is
+ * an edit. The value sent is trimmed, and an empty string clears the Title.
+ */
+export function titleEdit(stored: string | undefined, draft: string): string | undefined {
+  return draft === (stored ?? "") ? undefined : draft.trim();
+}
