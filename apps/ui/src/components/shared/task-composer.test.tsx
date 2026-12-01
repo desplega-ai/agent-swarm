@@ -1271,6 +1271,14 @@ describe("composer attachment types", () => {
       '"tool.exe" isn\'t an allowed file type',
     );
   });
+
+  test("HTML files are accepted in any extension case", async () => {
+    const { partitionAttachmentFiles } = await import("../sessions/composer-dock");
+    const files = ["report.html", "page.htm", "INDEX.HTML"].map(
+      (name) => new File([new Uint8Array([1])], name, { type: "text/html" }),
+    );
+    expect(partitionAttachmentFiles(files)).toEqual({ valid: files, error: null });
+  });
   test("custom limits: extensions and MIME types, the size cap and the count per message", async () => {
     const { partitionAttachmentFiles } = await import("../sessions/composer-dock");
     const limits = { accept: [".PDF", "image/*"], maxBytes: 20 * 1024 * 1024, maxFiles: 2 };
