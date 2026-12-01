@@ -100,11 +100,16 @@ function repairPreview(text: string): string {
 /** A fenced code block: its closing fence alone on a line. */
 const FENCE = /^[ \t]*(`{3,}|~{3,})[^\n]*(?:\n[\s\S]*?)?\n[ \t]*\1[ \t]*(?=\n|$)/gm;
 /**
- * Slack code: ```…``` that closes at the end of a text line, as Slack writes it
- * (`text?```). CommonMark would read its opening line as a fence with no close.
- * The group is the code, so `text.split(SLACK_CODE)` puts code at odd indexes.
+ * Slack code: ```…``` that closes at the next ```, even mid-line or after a
+ * space, as Slack writes it (`text?```, ```ls ```). CommonMark would read its
+ * opening line as a fence with no close. It never crosses a wrapper closing
+ * tag line. The group is the code, so `text.split(SLACK_CODE)` puts code at
+ * odd indexes.
  */
-export const SLACK_CODE = /```([\s\S]*?[^\s`])```/g;
+export const SLACK_CODE = new RegExp(
+  String.raw`\`\`\`(?!\`)((?:(?!\n[ \t]*<\/(?:${WRAPPER_TAGS})>)[\s\S])+?)\`\`\``,
+  "g",
+);
 /**
  * An opening fence with no close (a cut preview). It runs to the next wrapper
  * closing tag line, or to the end, so it cannot swallow the block around it.
@@ -121,13 +126,13 @@ const FENCE_SLOT = /\uE000(\d+)\uE001/g;
  */
 function holdFences(text: string): { text: string; restore: (s: string) => string } {
   const fences: string[] = [];
-  const hold = (fence: string) => `\uE000${fences.push(fence) - 1}\uE001`;
+  const restore = (s: string) => s.replace(FENCE_SLOT, (_m, i: string) => fences[Number(i)] ?? "");
+  // A later pass can take an earlier slot into its span: store the span with
+  // that slot restored, so one restore pass gives back the original text.
+  const hold = (fence: string) => `\uE000${fences.push(restore(fence)) - 1}\uE001`;
   const held = text.replace(FENCE, hold).replace(SLACK_CODE, hold).replace(OPEN_FENCE, hold);
   if (fences.length === 0) return { text, restore: (s) => s };
-  return {
-    text: held,
-    restore: (s) => s.replace(FENCE_SLOT, (_m, i: string) => fences[Number(i)] ?? ""),
-  };
+  return { text: held, restore };
 }
 
 /**

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { parsePromptDisplay, promptTitle } from "./prompt-display";
+import { parsePromptDisplay, promptTitle, SLACK_CODE } from "./prompt-display";
 import { taskListTitle } from "./task-title";
 
 // The shape of a Slack-sourced session root, as `src/slack/handlers.ts` writes it.
@@ -108,6 +108,40 @@ describe("parsePromptDisplay", () => {
     );
     expect(display.ask).toBe("why?");
     expect(display.sections[0]?.messages).toEqual([{ speaker: "Ana", text: "see\n```\nlog line" }]);
+  });
+
+  test("Slack code closes at its first ```, even after a space", () => {
+    const display = parsePromptDisplay(
+      [
+        "<thread_context>",
+        "<@U1|Ana>: ```ls ```",
+        "</thread_context>",
+        "Should we also run ```pwd```?",
+      ].join("\n"),
+    );
+    expect(display.ask).toBe("Should we also run ```pwd```?");
+    expect(display.sections[0]?.messages).toEqual([{ speaker: "Ana", text: "```ls ```" }]);
+    // PromptContext splits on the same matcher: prose between blocks stays prose.
+    expect("```\nfoo\n```\nthen run ```pwd``` ok".split(SLACK_CODE)).toEqual([
+      "",
+      "\nfoo\n",
+      "\nthen run ",
+      "pwd",
+      " ok",
+    ]);
+  });
+
+  test("Slack code never pairs across the wrapper close tag", () => {
+    const display = parsePromptDisplay(
+      "<thread_context>\n<@U1|Ana>: see\n```\nlog line\n</thread_context>\n\n<@U1|Ana>: run ```pwd```",
+    );
+    expect(display.ask).toBe("run ```pwd```");
+    expect(display.sections[0]?.messages).toEqual([{ speaker: "Ana", text: "see\n```\nlog line" }]);
+  });
+
+  test("Slack code inside an unclosed fence comes back as written", () => {
+    const text = "~~~md\nUse ```hello``` here";
+    expect(parsePromptDisplay(text).ask).toBe(text);
   });
 
   test("an unclosed tag in a full prompt that ends in … stays text", () => {
