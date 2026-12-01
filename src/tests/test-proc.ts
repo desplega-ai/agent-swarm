@@ -24,7 +24,8 @@ export interface ChildResult {
   stdout: string;
   stderr: string;
   exitCode: number | null;
-  signalCode: string | null;
+  /** Bun's own type: bun-types 1.4.5 widened it to `NodeJS.Signals | number | null`. */
+  signalCode: Bun.Subprocess["signalCode"];
   durationMs: number;
   timedOut: boolean;
 }
