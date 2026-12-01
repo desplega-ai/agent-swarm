@@ -18,7 +18,7 @@ import { rankResults } from "@/lib/command-palette/match";
 import type { SearchProviderId } from "@/lib/command-palette/route-meta";
 import type { MentionChar } from "@/lib/composer-mentions";
 import { formatRecentOrStamp } from "@/lib/relative-time";
-import { useIsAdmin } from "@/lib/use-can";
+import { canSeeWithGrants, useGrantsState } from "@/lib/use-can";
 
 /** Rows per group. */
 const LIMIT = 4;
@@ -47,12 +47,12 @@ export interface MentionMenuState {
  * gets agents and tasks instead of a crash.
  */
 export function useMentionProviders(char: MentionChar): SearchProviderId[] {
-  const isAdmin = useIsAdmin();
+  const grants = useGrantsState();
   const versionOk = useVersionGate();
   const status = useOptionalStatusContext();
   const open = (gate: SearchProvider["gate"]) => {
     if (!gate) return true;
-    if (gate.adminOnly && !isAdmin) return false;
+    if (!canSeeWithGrants(grants.grants, gate.section, grants)) return false;
     if (gate.minVersion && !versionOk(gate.minVersion)) return false;
     // Files need Comb, and the app shell's agent-fs provider that comes with the status one.
     if (gate.requires)

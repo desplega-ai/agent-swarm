@@ -57,7 +57,7 @@ bun run dev:http # HTTP
 
 ### MCP Inspector
 
-Debug and test MCP tools interactively:
+The HTTP inspector targets the local Portless endpoint. Complete the [Portless setup](#local-development-with-portless) below, then start the API with `bun run dev:http` before launching the inspector:
 
 ```bash
 bun run inspector:http # HTTP transport

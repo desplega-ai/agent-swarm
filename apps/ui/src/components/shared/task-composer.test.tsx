@@ -1237,6 +1237,7 @@ describe("TaskComposer on the task page", () => {
     const viewer = {
       operatorTab: false,
       pending: false,
+      fresh: true,
       grants: { grantsAll: false, verbs: ["session.presence"], roles: ["viewer"] },
     };
     const { container, unmount } = await mount(

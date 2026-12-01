@@ -17,16 +17,26 @@ import { useQuery } from "@tanstack/react-query";
 import { useConfig } from "@/hooks/use-config";
 import { api } from "../client";
 
-export function useWhoami(enabled: boolean) {
+export function whoamiQueryKey(apiUrl: string, apiKey: string) {
+  return ["whoami", apiUrl, apiKey.slice(-4)] as const;
+}
+
+/**
+ * `refreshOnLoad`: fetch once on mount even when the persisted copy is still
+ * fresh. `CurrentUserProvider` sets it, because a page redirect waits for an
+ * answer from this page load.
+ */
+export function useWhoami(enabled: boolean, { refreshOnLoad = false } = {}) {
   const { config } = useConfig();
   return useQuery({
-    queryKey: ["whoami", config.apiUrl, config.apiKey.slice(-4)],
+    queryKey: whoamiQueryKey(config.apiUrl, config.apiKey),
     queryFn: () => api.whoami(),
     enabled,
     // The token→user binding is fixed for the life of the tab, but its role
     // is not: refetch on focus (at most once a minute) so a promotion or a
     // demotion shows up without a reload. No polling.
     staleTime: 60_000,
+    refetchOnMount: refreshOnLoad ? "always" : true,
     refetchOnWindowFocus: true,
     refetchInterval: false,
   });

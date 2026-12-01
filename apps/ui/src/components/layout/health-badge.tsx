@@ -34,6 +34,7 @@ import { useCurrentUser } from "@/contexts/current-user-context";
 import { useConfig } from "@/hooks/use-config";
 import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard";
 import { HARNESS_LABEL } from "@/lib/agent-runtime-models";
+import { useCanSeeHref } from "@/lib/command-palette/routes-context";
 import { type FailingCheck, failingChecks } from "@/lib/setup-checks";
 import { useCan } from "@/lib/use-can";
 import { cn } from "@/lib/utils";
@@ -163,6 +164,9 @@ export function HealthPopoverBody({
   const onboarding = useOnboarding().data;
   // Setup writes swarm config: only an admin is pointed at it.
   const canSetup = useCan("config.write.any");
+  // No link to a page that the caller's role hides.
+  const canSeeHref = useCanSeeHref();
+  const newTaskHref = firstTask?.action_url ?? "/tasks?new=true";
   const setupUnfinished =
     canSetup && Boolean(onboarding && !isOnboardingFinished(onboarding.state));
 
@@ -205,7 +209,7 @@ export function HealthPopoverBody({
                   <p className="text-xs text-muted-foreground">{milestone.hint}</p>
                 ) : null}
               </div>
-              {milestone.action_url ? (
+              {milestone.action_url && canSeeHref(milestone.action_url) ? (
                 <Button asChild size="xs" variant="outline">
                   <Link
                     to={milestone.action_url}
@@ -234,13 +238,13 @@ export function HealthPopoverBody({
           <StatusLine tone="success">
             Worker registered{provider ? ` (${HARNESS_LABEL[provider] ?? provider})` : ""}
           </StatusLine>
-          {firstTask && firstTask.state !== "verified" ? (
+          {firstTask && firstTask.state !== "verified" && canSeeHref(newTaskHref) ? (
             <>
               <span className="block text-xs text-muted-foreground">
                 Next: send a first task. It confirms the swarm runs end to end.
               </span>
               <Button asChild size="xs" variant="outline">
-                <Link to={firstTask.action_url ?? "/tasks?new=true"} onClick={onNavigate}>
+                <Link to={newTaskHref} onClick={onNavigate}>
                   New task
                   <ArrowRight aria-hidden="true" />
                 </Link>

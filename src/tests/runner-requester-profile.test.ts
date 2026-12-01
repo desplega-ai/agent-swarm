@@ -8,11 +8,12 @@ describe("runner requester profile prompt", () => {
     ).resolves.toBe("");
   });
 
-  test("formats requester role and free-text notes", async () => {
+  test("prefers the requester title and formats free-text notes", async () => {
     const prompt = await buildRequesterProfilePrompt({
       name: "Taras",
       email: "t@example.com",
-      role: "CEO",
+      title: "CEO",
+      role: "Legacy role",
       notes: "Lead with the answer; keep updates terse.",
     });
 

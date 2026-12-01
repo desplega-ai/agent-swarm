@@ -30,6 +30,7 @@ import { getStorage } from "../be/storage";
 import { WorkflowReplayStateError } from "../be/workflow-replay";
 import { telemetry } from "../telemetry";
 import type { Workflow, WorkflowDefinition, WorkflowNode, WorkflowRunStep } from "../types";
+import { scrubSecrets } from "../utils/secret-scrubber";
 import {
   adoptStoredContext,
   checkpointStep,
@@ -1029,6 +1030,17 @@ async function executeStep(
   } catch (err) {
     if (await failRunOnUnreadableReplay(runId, err, dedup.stepId)) {
       return { outcome: "failed", successors: [] };
+    }
+    // A write that threw (a checkpoint the database refused) left the step
+    // `running`. Recovery reads that as a crash orphan and runs the node again
+    // in a new step, every sweep, so settle it here. The fence makes this a
+    // no-op for a step the throwing path already settled.
+    const errorMsg = err instanceof Error ? err.message : String(err);
+    const settled = await checkpointStepFailure(runId, dedup.stepId, errorMsg, 0, undefined, {
+      fence: dedup.fence,
+    }).catch(() => undefined);
+    if (settled && !settled.stale) {
+      console.error(`[workflow] Step ${node.id} of run ${runId} threw: ${scrubSecrets(errorMsg)}`);
     }
     throw err;
   } finally {

@@ -22,7 +22,7 @@ import {
   humanOnlyConfigKeyError,
   humanOnlyConfigKeyPageError,
   internalConfigKeyError,
-  isApiOnlyConfigKey,
+  isHiddenFromConfigReads,
   isHumanOnlyConfigKey,
   isInternalConfigKey,
   RBAC_DEFAULT_ROLE_KEY,
@@ -49,9 +49,7 @@ const SECRETS_FORCE_MASK_NOTE =
   " (secret values masked: this token cannot read secrets in this scope)";
 
 function stripApiOnlyKeys<T extends { key: string }>(configs: T[]): T[] {
-  return configs.filter(
-    (config) => !isApiOnlyConfigKey(config.key) && !isInternalConfigKey(config.key),
-  );
+  return configs.filter((config) => !isHiddenFromConfigReads(config.key));
 }
 
 function singleHeader(req: IncomingMessage, name: string): string | undefined {
@@ -563,7 +561,7 @@ export async function handleConfig(
     if (!parsed) return true;
     const includeSecrets = parsed.query.includeSecrets === "true";
     const config = await getSwarmConfigById(parsed.params.id);
-    if (!config || isInternalConfigKey(config.key)) {
+    if (!config || isHiddenFromConfigReads(config.key)) {
       jsonError(res, "Config not found", 404);
       return true;
     }
