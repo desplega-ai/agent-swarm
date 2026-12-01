@@ -1,5 +1,5 @@
 import { ChevronRight } from "lucide-react";
-import type { PromptDisplay } from "@/lib/prompt-display";
+import { type PromptDisplay, SLACK_CODE } from "@/lib/prompt-display";
 import { cn } from "@/lib/utils";
 
 /**
@@ -51,7 +51,18 @@ export function PromptContext({
                     <span className="font-medium text-foreground/80">
                       {m.speaker ?? "Someone"}:
                     </span>{" "}
-                    {m.text}
+                    {m.text.split(SLACK_CODE).map((part, j) =>
+                      j % 2 === 1 ? (
+                        <code
+                          key={j}
+                          className="my-1 block rounded bg-muted px-2 py-1 font-mono text-xs"
+                        >
+                          {part}
+                        </code>
+                      ) : (
+                        part
+                      ),
+                    )}
                   </li>
                 ))}
               </ul>
