@@ -21,7 +21,10 @@ if ! grep -rqs "apt.postgresql.org" /etc/apt/sources.list /etc/apt/sources.list.
   KEY=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc
   CODENAME="$(. /etc/os-release && echo "$VERSION_CODENAME")"
   $SUDO install -d "$(dirname "$KEY")"
-  curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | $SUDO tee "$KEY" > /dev/null
+  # Retried: one dropped connection here cost a nightly budget shard all its scenarios.
+  # `-o` (not a pipe) so a retry rewrites the file instead of appending a partial key.
+  $SUDO curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 --max-time 60 \
+    -o "$KEY" https://www.postgresql.org/media/keys/ACCC4CF8.asc
   echo "deb [signed-by=$KEY] https://apt.postgresql.org/pub/repos/apt ${CODENAME}-pgdg main" \
     | $SUDO tee /etc/apt/sources.list.d/pgdg.list > /dev/null
 fi
