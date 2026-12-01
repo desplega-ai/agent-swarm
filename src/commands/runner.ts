@@ -3477,14 +3477,24 @@ export async function claimActiveSession(
 }
 
 /**
+ * How long an unconfirmed claim with no row yet waits for a late commit of its
+ * registration POST. shortcut: a commit later than this window strands its task
+ * again; upgrade to an atomic server-side claim if that shows up in logs.
+ */
+export const LATE_REGISTRATION_WINDOW_MS = 10 * 60_000;
+
+/**
  * Deletes the rows this runner may have left behind for claims it never started
- * (`pending`: taskId -> runnerSessionId), so orphan recovery can requeue those
- * tasks. Deletes by row id, only where the row is still ours. An entry leaves
- * `pending` once its outcome is known; an unreachable API keeps it for the next pass.
+ * (`pending`: runnerSessionId -> { taskId, since }), so orphan recovery can
+ * requeue those tasks. Deletes by row id, only where the row is still ours. An
+ * entry leaves `pending` once its row is deleted or owned by another session.
+ * No row yet is not an outcome: the server may still commit the timed-out POST,
+ * so the entry waits `windowMs` for it. An unreachable API keeps every entry.
  */
 export async function releaseUnconfirmedSessions(
   config: ApiConfig,
-  pending: Map<string, string>,
+  pending: Map<string, { taskId: string; since: number }>,
+  windowMs = LATE_REGISTRATION_WINDOW_MS,
 ): Promise<void> {
   const headers: Record<string, string> = { "X-Agent-ID": config.agentId };
   if (config.apiKey) headers.Authorization = `Bearer ${config.apiKey}`;
@@ -3497,9 +3507,13 @@ export async function releaseUnconfirmedSessions(
     const { sessions } = (await response.json()) as {
       sessions?: Array<{ id: string; taskId?: string | null; runnerSessionId?: string | null }>;
     };
-    for (const [taskId, runnerSessionId] of pending) {
+    for (const [runnerSessionId, { taskId, since }] of pending) {
       const row = sessions?.find((s) => s.taskId === taskId);
-      if (row?.runnerSessionId === runnerSessionId) {
+      if (!row) {
+        if (Date.now() - since > windowMs) pending.delete(runnerSessionId);
+        continue;
+      }
+      if (row.runnerSessionId === runnerSessionId) {
         const deleted = await fetch(`${config.apiUrl}/api/active-sessions/${row.id}`, {
           method: "DELETE",
           headers,
@@ -3510,7 +3524,7 @@ export async function releaseUnconfirmedSessions(
           `[runner] Released the unconfirmed session row of task ${taskId.slice(0, 8)}; orphan recovery requeues it`,
         );
       }
-      pending.delete(taskId);
+      pending.delete(runnerSessionId);
     }
   } catch {
     // API still unreachable: retry on the next loop pass.
@@ -7914,8 +7928,8 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
   const taskReconcileIntervalMs = resolveTaskReconcileIntervalMs();
   const terminalTaskGraceMs = resolveTerminalTaskGraceMs();
   const prepLocks = createKeyedQueue();
-  /** Claims never started whose session row may exist: taskId -> runnerSessionId. */
-  const unconfirmedSessions = new Map<string, string>();
+  /** Claims never started whose session row may exist or commit late, by runnerSessionId. */
+  const unconfirmedSessions = new Map<string, { taskId: string; since: number }>();
   // A throw in background prep fails only its own task; the loop keeps polling.
   const failTaskPrep = async (
     taskId: string | undefined,
@@ -8660,7 +8674,10 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
               // for another poll: starting it here could run it twice. A row
               // that may exist is released once the API answers again.
               if (registration === "unconfirmed") {
-                unconfirmedSessions.set(trigger.taskId, claimed.taskRunnerSessionId);
+                unconfirmedSessions.set(claimed.taskRunnerSessionId, {
+                  taskId: trigger.taskId,
+                  since: Date.now(),
+                });
               }
               console.warn(
                 `[${role}] Not starting task ${trigger.taskId.slice(0, 8)}: its active session was not confirmed; orphan recovery requeues it`,

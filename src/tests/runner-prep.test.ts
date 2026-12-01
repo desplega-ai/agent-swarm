@@ -3,7 +3,12 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deliverySchedule } from "../commands/push-delivery";
-import { heldTaskCount, type RunnerState, type RunningTask } from "../commands/runner";
+import {
+  heldTaskCount,
+  type RunnerState,
+  type RunningTask,
+  releaseUnconfirmedSessions,
+} from "../commands/runner";
 import { createKeyedQueue, dispatchPrep, resolvePrepConcurrency } from "../commands/runner-prep";
 import { CHILD_PROCESS_TEST_BUDGET_MS, expectChildOk, runChild } from "./test-proc";
 
@@ -128,6 +133,36 @@ test("an unconfirmed claim prepares and starts nothing", async () => {
   });
   expect(ran).toBe(false);
   expect(state.preparingTasks.size).toBe(0);
+});
+
+test("a registration that commits after the cleanup read is still released", async () => {
+  // B's timed-out POST commits only after the first cleanup pass read an empty list.
+  const rows = new Map<string, { id: string; taskId: string; runnerSessionId: string }>();
+  let reads = 0;
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(String(input));
+    if (init?.method === "DELETE") {
+      return Response.json({ deleted: rows.delete(url.pathname.split("/").pop()!) });
+    }
+    const sessions = [...rows.values()];
+    if (++reads === 1) rows.set("row-b", { id: "row-b", taskId: "B", runnerSessionId: "run-b" });
+    return Response.json({ sessions });
+  }) as typeof fetch;
+  try {
+    const config = { apiUrl: "http://runner.invalid", apiKey: "", agentId: "agent-1" };
+    const pending = new Map([["run-b", { taskId: "B", since: Date.now() }]]);
+    await releaseUnconfirmedSessions(config, pending);
+    expect([rows.size, pending.size]).toEqual([1, 1]);
+    await releaseUnconfirmedSessions(config, pending);
+    expect([rows.size, pending.size]).toEqual([0, 0]);
+    // A row that never commits stops being polled once the window has passed.
+    pending.set("run-c", { taskId: "C", since: Date.now() - 2 });
+    await releaseUnconfirmedSessions(config, pending, 1);
+    expect(pending.size).toBe(0);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });
 
 // The tests below run the real runner loop (src/tests/fixtures/runner-parallel-prep.ts)
