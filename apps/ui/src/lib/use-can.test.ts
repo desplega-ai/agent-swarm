@@ -5,6 +5,8 @@ import {
   canSeeWithGrants,
   canWithGrants,
   isAdminWithGrants,
+  isFreshAnswer,
+  nextFreshBaseline,
 } from "./use-can";
 
 const REQUESTER: WhoamiGrants = {
@@ -130,5 +132,30 @@ describe("canRequestWithGrants", () => {
     expect(canRequestWithGrants({ ...USER, grants: REQUESTER }, "config.read.secrets")).toBe(false);
     expect(canRequestWithGrants({ ...USER, grants: REQUESTER })).toBe(false);
     expect(canRequestWithGrants({ ...USER, grants: ADMIN })).toBe(true);
+  });
+});
+
+describe("fresh whoami answers", () => {
+  test("an answer counts only after the restored baseline", () => {
+    const base = nextFreshBaseline(null, "a", 3);
+    expect(isFreshAnswer(base, "a", 3)).toBe(false);
+    expect(nextFreshBaseline(base, "a", 4)).toBe(base);
+    expect(isFreshAnswer(base, "a", 4)).toBe(true);
+  });
+
+  test("a reset cache lowers the baseline, so the next success counts", () => {
+    const base = nextFreshBaseline(null, "a", 2);
+    const reset = nextFreshBaseline(base, "a", 0);
+    expect(reset).toEqual({ key: "a", successes: 0 });
+    expect(isFreshAnswer(reset, "a", 0)).toBe(false);
+    expect(isFreshAnswer(reset, "a", 1)).toBe(true);
+  });
+
+  test("another connection starts a new baseline", () => {
+    const base = nextFreshBaseline(null, "a", 5);
+    const other = nextFreshBaseline(base, "b", 5);
+    expect(other).toEqual({ key: "b", successes: 5 });
+    expect(isFreshAnswer(other, "a", 6)).toBe(false);
+    expect(isFreshAnswer(other, "b", 6)).toBe(true);
   });
 });

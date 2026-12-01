@@ -58,7 +58,13 @@ import { noteAllUsersScopeUserSwitch } from "@/lib/all-users-scope";
 import { isUserTokenApiKey } from "@/lib/config";
 import { CURRENT_USER_CARD_KEY } from "@/lib/dashboard-user";
 import { uiDeploymentConfig } from "@/lib/deployment-config";
-import { GrantsContext, type GrantsState } from "@/lib/use-can";
+import {
+  type FreshBaseline,
+  GrantsContext,
+  type GrantsState,
+  isFreshAnswer,
+  nextFreshBaseline,
+} from "@/lib/use-can";
 
 export { CURRENT_USER_CARD_KEY } from "@/lib/dashboard-user";
 
@@ -264,13 +270,13 @@ export function CurrentUserProvider({ children }: { children: ReactNode }) {
   const successes = whoamiQuery.dataUpdatedAt
     ? (queryClient.getQueryState(whoamiKey)?.dataUpdateCount ?? 0)
     : 0;
-  const [restored, setRestored] = useState<{ key: string; successes: number } | null>(null);
+  const [restored, setRestored] = useState<FreshBaseline | null>(null);
   const restoredKey = whoamiKey.join("|");
-  if (!isRestoring && restored?.key !== restoredKey) {
-    setRestored({ key: restoredKey, successes });
+  if (!isRestoring) {
+    const next = nextFreshBaseline(restored, restoredKey, successes);
+    if (next !== restored) setRestored(next);
   }
-  const grantsFresh =
-    !tokenLocked || (restored?.key === restoredKey && successes > restored.successes);
+  const grantsFresh = !tokenLocked || isFreshAnswer(restored, restoredKey, successes);
   const grantsState = useMemo<GrantsState>(
     () => ({ operatorTab: !tokenLocked, pending: grantsPending, grants, fresh: grantsFresh }),
     [tokenLocked, grantsPending, grants, grantsFresh],

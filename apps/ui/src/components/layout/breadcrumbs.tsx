@@ -25,6 +25,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useCurrentUser } from "@/contexts/current-user-context";
 import { chatSdkPageChannel } from "@/lib/channel-cards";
+import { useCanSeeHref } from "@/lib/command-palette/routes-context";
 import { connectPageHref, connectPageTitle, INTEGRATIONS } from "@/lib/integrations-catalog";
 import { shortId } from "@/lib/short-id";
 import { useCanSee } from "@/lib/use-can";
@@ -172,6 +173,8 @@ export function Breadcrumbs() {
   const location = useLocation();
   // A role that hides Home gets no Home crumb: the link would send it away.
   const canSeeHome = useCanSee("home");
+  // A parent crumb whose page the role hides is plain text: its link would send the person away.
+  const canSeeHref = useCanSeeHref();
   const pathSegments = location.pathname.split("/").filter(Boolean);
   // Comb (`/file/~/<org>/<drive>/<path>`) draws its own path trail in the page.
   // Sessions stops at "Sessions": the open session's title is in its tab and
@@ -334,7 +337,8 @@ export function Breadcrumbs() {
       // ancestors go.
       const task = mono ? taskPath?.task : undefined;
 
-      return { path, label, isLast, mono, task };
+      const linked = !isLast && canSeeHref(path);
+      return { path, label, isLast, linked, mono, task };
     })
     .filter((_, index) => !(appPageName && index === 2));
 
@@ -350,6 +354,7 @@ export function Breadcrumbs() {
       path: "/settings",
       label: "Settings",
       isLast: false,
+      linked: true,
       mono: false,
       task: undefined,
     });
@@ -359,6 +364,7 @@ export function Breadcrumbs() {
       path: connectPageHref(integration),
       label: connectPageTitle(integration.category),
       isLast: false,
+      linked: canSeeHref(connectPageHref(integration)),
       mono: false,
       task: undefined,
     });
@@ -473,14 +479,14 @@ export function Breadcrumbs() {
               return (
                 <DropdownMenuItem
                   key={key}
-                  asChild={!crumb.isLast}
+                  asChild={crumb.linked}
                   style={indent}
                   // The leaf is the current page: shown for context, not
                   // navigable (Radix `disabled` would grey it out, so it's
                   // just a non-link row that closes the menu).
                   className={cn(crumb.isLast && "font-medium text-foreground")}
                 >
-                  {crumb.isLast ? (
+                  {!crumb.linked ? (
                     <span className="flex items-center gap-2">{content}</span>
                   ) : (
                     <Link to={crumb.path} className="flex items-center gap-2">
@@ -538,6 +544,8 @@ export function Breadcrumbs() {
                     {crumb.label}
                   </span>
                 </TaskCrumbPeek>
+              ) : !crumb.linked ? (
+                <span className={cn("truncate", crumb.mono && "font-mono")}>{crumb.label}</span>
               ) : (
                 <TaskCrumbPeek task={crumb.task}>
                   <Link

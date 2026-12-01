@@ -86,6 +86,27 @@ export function canSeeSomeWithGrants(
   return !sections || sections.some((section) => canSeeWithGrants(grants, section, opts));
 }
 
+/** The whoami success count that an answer must pass to count as fresh, per connection key. */
+export type FreshBaseline = { key: string; successes: number };
+
+/**
+ * The baseline after the persisted cache is restored. A new key starts a new
+ * baseline. A count below the baseline means the cache was reset (a removed or
+ * switched connection): the baseline drops to it, so the next success counts.
+ */
+export function nextFreshBaseline(
+  prev: FreshBaseline | null,
+  key: string,
+  successes: number,
+): FreshBaseline | null {
+  if (prev?.key === key && successes >= prev.successes) return prev;
+  return { key, successes };
+}
+
+export function isFreshAnswer(baseline: FreshBaseline | null, key: string, successes: number) {
+  return baseline?.key === key && successes > baseline.successes;
+}
+
 export function useGrantsState(): GrantsState {
   return useContext(GrantsContext);
 }

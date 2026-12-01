@@ -277,6 +277,10 @@ test.describe("role sections @local", () => {
     await taskWhoami;
     await expect(page.locator("[data-crumb-leaf]")).toBeVisible({ timeout: POLL_TIMEOUT });
     expect(new URL(page.url()).pathname).toBe(taskPath);
+    // Its Tasks crumb is plain text: the Tasks list is hidden.
+    const trail = page.getByRole("navigation", { name: "Breadcrumb" }).last();
+    await expect(trail.getByText("Tasks", { exact: true })).toBeVisible();
+    await expect(trail.getByRole("link", { name: "Tasks", exact: true })).toHaveCount(0);
 
     // The Settings rail keeps the pages that are open to everyone.
     await page.goto("/settings/configuration");
