@@ -128,6 +128,35 @@ export const memoryProjectVisibility: Scenario = {
       );
       expectStatus(await ctx.api("GET", overflowPath, a), [200], "mode off allows existing spills");
 
+      const externalSource = "github:example/tracker#1";
+      const references = [otherId, `memory:${otherId}`, externalSource];
+      expectStatus(
+        await ctx.api("POST", "/api/memory/rate", {
+          ...a,
+          body: {
+            events: references.map((referencesSource) => ({
+              memoryId: legacy,
+              source: "llm",
+              signal: 1,
+              weight: 0.5,
+              referencesSource,
+            })),
+          },
+        }),
+        [200],
+        "store legacy source references",
+      );
+      const referenceTargets = async (task: ProjectTask) => {
+        const response = await ctx.api("GET", `/api/memory/edges?memoryId=${legacy}`, task);
+        expectStatus(response, [200], "list memory source references");
+        return asRecords(response.json, "edges").map((edge) => edge.to);
+      };
+      const originalTargets = await referenceTargets(a);
+      expect(
+        references.every((reference) => originalTargets.includes(reference)),
+        "legacy edges contain all source references",
+      );
+
       const before = await get(linker, a);
       expectStatus(before, [200], "mode off keeps swarm reads available");
       expect(
@@ -174,6 +203,16 @@ export const memoryProjectVisibility: Scenario = {
         "operator shares legacy row",
       );
       const shared = legacy;
+      const visibleTargets = await referenceTargets(a);
+      expect(
+        visibleTargets.length === 1 && visibleTargets.includes(externalSource),
+        "a shared anchor returns external sources while hiding references to B",
+      );
+      const projectBTargets = await referenceTargets(b);
+      expect(
+        references.every((reference) => projectBTargets.includes(reference)),
+        "B can see its own references from the shared anchor",
+      );
       const manual = expectToolOk(
         await callTool(mcp, "memory-store", { name: `A habitat ${ctx.nonce}`, content: query }),
         "store with default project visibility",

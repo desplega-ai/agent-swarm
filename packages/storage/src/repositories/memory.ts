@@ -517,8 +517,11 @@ export interface MemoryRepository {
   insertVecRow(memoryId: string, embedding: Uint8Array): Promise<void>;
 
   // ---- agent_memory_edge ----
-  /** references-source edges from the memory, createdAt descending (ties in engine order). */
-  listReferenceEdges(memoryId: string): Promise<MemoryEdgeDbRow[]>;
+  /** references-source edges, createdAt descending (ties in engine order). */
+  listReferenceEdges(
+    memoryId: string,
+    viewer?: { agentId: string; allowedVisibilities: readonly string[] },
+  ): Promise<MemoryEdgeDbRow[]>;
   /** Insert with prior 1 + delta, or add the deltas to the stored posterior. */
   upsertReferenceEdge(
     fromId: string,
@@ -1164,12 +1167,39 @@ export abstract class BaseMemoryRepository implements MemoryRepository {
 
   // ---- agent_memory_edge ----
 
-  listReferenceEdges(memoryId: string): Promise<MemoryEdgeDbRow[]> {
+  listReferenceEdges(
+    memoryId: string,
+    viewer?: { agentId: string; allowedVisibilities: readonly string[] },
+  ): Promise<MemoryEdgeDbRow[]> {
+    if (!viewer) {
+      return this.db.query<MemoryEdgeDbRow>(sql`
+        SELECT to_id, alpha, beta, "createdAt"
+          FROM agent_memory_edge
+         WHERE from_id = ${memoryId} AND type = 'references-source'
+         ORDER BY "createdAt" DESC`);
+    }
+
+    const anchorConditions = [this.visibilityCondition(viewer.allowedVisibilities, "anchor")];
+    const targetConditions = [this.visibilityCondition(viewer.allowedVisibilities, "target")];
+    this.scopeConditions(anchorConditions, viewer.agentId, "all", false, "anchor");
+    this.scopeConditions(targetConditions, viewer.agentId, "all", false, "target");
+
+    // A reference can be an external identifier. Only IDs that resolve to a
+    // memory row (bare or prefixed) inherit the target's visibility boundary.
+    const memoryPrefix = "memory:";
     return this.db.query<MemoryEdgeDbRow>(sql`
-      SELECT to_id, alpha, beta, "createdAt"
-        FROM agent_memory_edge
-       WHERE from_id = ${memoryId} AND type = 'references-source'
-       ORDER BY "createdAt" DESC`);
+      SELECT e.to_id, e.alpha, e.beta, e."createdAt"
+        FROM agent_memory_edge e
+        JOIN agent_memory anchor ON anchor.id = e.from_id
+        LEFT JOIN agent_memory target ON target.id = CASE
+          WHEN substr(e.to_id, 1, ${memoryPrefix.length}) = ${memoryPrefix}
+            THEN substr(e.to_id, ${memoryPrefix.length + 1})
+          ELSE e.to_id
+        END
+       WHERE e.from_id = ${memoryId} AND e.type = 'references-source'
+         AND ${sqlJoin(anchorConditions, sql` AND `)}
+         AND (target.id IS NULL OR (${sqlJoin(targetConditions, sql` AND `)}))
+       ORDER BY e."createdAt" DESC`);
   }
 
   async upsertReferenceEdge(

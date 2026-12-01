@@ -11,7 +11,6 @@
  * Server-side only.
  */
 import { getStorage } from "@/be/storage";
-import { memoryVisible } from "./project-visibility";
 
 const USEFULNESS_FLOOR = 1.0;
 const USEFULNESS_CEILING = 2.0;
@@ -27,11 +26,9 @@ export type MemoryEdgeRow = {
 };
 
 /**
- * List edges for a memory, with defence-in-depth: the joined `agent_memory`
- * row must either be swarm-scope or owned by the requesting agent. Returns
- * `[]` when the memory does not exist or is not visible to the agent — same
- * shape as a memory with no edges, since neither case has anything useful
- * to surface to the caller.
+ * List edges for a swarm-scope memory or a memory owned by the requester.
+ * In project mode the anchor and each target that resolves to a memory
+ * must satisfy both the scope and the project visibility checks.
  */
 export async function listEdgesForAgent(
   agentId: string,
@@ -39,11 +36,15 @@ export async function listEdgesForAgent(
   allowedVisibilities?: readonly string[],
 ): Promise<MemoryEdgeRow[]> {
   const repo = getStorage().repos.memory;
-  const memory = await repo.getScopeOwner(memoryId);
-  if (!memory || !memoryVisible(memory, allowedVisibilities)) return [];
-  if (memory.scope !== "swarm" && memory.agentId !== agentId) return [];
+  if (allowedVisibilities === undefined) {
+    const memory = await repo.getScopeOwner(memoryId);
+    if (!memory || (memory.scope !== "swarm" && memory.agentId !== agentId)) return [];
+  }
 
-  const rows = await repo.listReferenceEdges(memoryId);
+  const rows = await repo.listReferenceEdges(
+    memoryId,
+    allowedVisibilities === undefined ? undefined : { agentId, allowedVisibilities },
+  );
 
   return rows.map((row) => ({
     to: row.to_id,
