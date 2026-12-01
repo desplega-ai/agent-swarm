@@ -606,18 +606,26 @@ The wrapper redirects only when the whoami query reports `isFetchedAfterMount`. 
 **File**: `scripts/e2e/scenarios/workflow-approvals.ts`, `scripts/e2e/scenarios/slack-approval-buttons.ts`, `scripts/e2e/scenarios/platform-users.ts`, `MCP.md`, `runbooks/workflows.md:259`, `docs-site/content/docs/(documentation)/features/team-collaboration.mdx`, `personalization.mdx`, `harness-providers.mdx:890`
 **Changes**: Approver matched by an RBAC role name. A Title that equals a listed value no longer matches. `title` and `role` round trip on the user routes and on `manage-user`. The poll `requestedBy` payload carries both. Docs describe `title`, mark `role` as deprecated, and state that `approvers.roles` means RBAC roles.
 
+### Phase 8 results (2026-11-30)
+
+- PR #3843. Executor Codex `gpt-6.2-sol`, reviews `gpt-6.2-astra` (Standards, Spec) and desplega-bot.
+- Votes re-read the active user, `approval.respond` and the role names inside the vote transaction. Empty or absent `approvers.roles` keeps main's behavior.
+- `rbac match-titles`: one transaction for `--apply`, full main-role set compared, extras kept, skips printed (last admin, merge source), dynamic `{{...}}` role names reported as unchecked, runs on a database without migration 399 (dry run).
+- Moved to Phase 9 (Claude, not a Taras ruling): Slack enrichment keeps writing `member`, because six dashboard controls still read an empty Title as admin-like.
+- Production report (read-only SQL over `ssh swarm`, Taras's choice instead of a database copy, 2026-11-30): 0 pending approvals; 27 approval nodes, one lists roles (`lead`, workflow `system-one-decision-demo`, disabled); two people with the Title `admin` (no change); two RBAC admins with the Title `editor` or `viewer`, which `--apply` would demote. Recommendation: do not run `--apply` on production.
+
 ### Success Criteria:
 
 #### Automated Verification:
-- [ ] The changed scenarios pass: `bun run e2e --only workflow-approvals`, `bun run e2e --only slack-approval-buttons`, `bun run e2e --only platform-users-lifecycle`
-- [ ] The strict contract passes, including the new CLI commands: `bun run e2e --strict`
-- [ ] CLI help lists the command: `bun run src/cli.tsx rbac --help`
-- [ ] The spec and generated files are fresh: `bun run docs:openapi && bun run build:extension-catalog && bun run build:extension-schema && git diff --exit-code`
-- [ ] MCP tool checks pass: `bun scripts/check-sdk-tool-registration.ts && bun run build:script-types && git diff --exit-code src/scripts-runtime/types`
-- [ ] Type check and lint pass: `bun run tsc:check:tsc && bun run lint`
+- [x] The changed scenarios pass: `bun run e2e --only workflow-approvals`, `bun run e2e --only slack-approval-buttons`, `bun run e2e --only platform-users-lifecycle`
+- [x] The strict contract passes, including the new CLI commands: `bun run e2e --strict`
+- [x] CLI help lists the command: `bun run src/cli.tsx rbac --help`
+- [x] The spec and generated files are fresh: `bun run docs:openapi && bun run build:extension-catalog && bun run build:extension-schema && git diff --exit-code`
+- [x] MCP tool checks pass: `bun scripts/check-sdk-tool-registration.ts && bun run build:script-types && git diff --exit-code src/scripts-runtime/types`
+- [x] Type check and lint pass: `bun run tsc:check:tsc && bun run lint`
 
 #### Automated QA:
-- [ ] The agent runs `bun run src/cli.tsx rbac match-titles` against a copy of the production database (recipe in memory note `project_prod_copy_rehearsal`) and attaches the two reports. Nothing is applied.
+- [x] The agent runs `bun run src/cli.tsx rbac match-titles` against a copy of the production database (recipe in memory note `project_prod_copy_rehearsal`) and attaches the two reports. Nothing is applied. Replaced by Taras's choice: the same two reports as read-only SQL on production (Phase 8 results).
 
 #### Manual Verification:
 - [ ] Taras reads the approvers report and decides whether any workflow needs an edit before the release.
@@ -651,7 +659,7 @@ The People page shows a plain "Title" text field with a note that it grants noth
 | `components/dashboard/dashboard-nudges.tsx:62` | `useCan('config.write.any')` |
 | `lib/feedback-popup.ts:114` | take a boolean from the caller |
 
-In the same PR, `src/slack/enrich.ts` stops writing `member` and its onboarding assertion changes.
+In the Phase 9 PR, `src/slack/enrich.ts` stops writing `member` and its onboarding assertion changes.
 
 On an operator-key tab these controls now show for every picked user. That matches every other grant check in the dashboard.
 
