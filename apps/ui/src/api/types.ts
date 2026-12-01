@@ -683,6 +683,9 @@ export interface User {
   id: string;
   name: string;
   email?: string;
+  /** Free-text profile Title. It grants nothing. From API 2.16.5; read it with `userTitle()`. */
+  title?: string;
+  /** Deprecated alias of `title`, and the only copy on APIs before 2.16.5. */
   role?: string;
   notes?: string;
   emailAliases: string[];
@@ -922,6 +925,8 @@ export interface UserCommsPrefs {
 export interface UpdateUserInput {
   name?: string;
   email?: string;
+  /** APIs before 2.16.5 drop it: send `role` there (`TITLE_MIN_VERSION`). */
+  title?: string;
   role?: string;
   notes?: string;
   emailAliases?: string[];

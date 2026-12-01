@@ -20,6 +20,7 @@ import { Label } from "@/components/ui/label";
 import { CURRENT_USER_CARD_KEY } from "@/contexts/current-user-context";
 import { deriveStorageKey } from "@/hooks/use-dismissible-card-key";
 import { type Connection, getConnections } from "@/lib/config";
+import { userTitle } from "@/lib/user-title";
 import { cn } from "@/lib/utils";
 import {
   ConnectApiError,
@@ -409,9 +410,9 @@ function UserStep({
                   Last used
                 </Badge>
               ) : null}
-              {user.role ? (
+              {userTitle(user) ? (
                 <Badge variant="secondary" size="tag">
-                  {user.role}
+                  {userTitle(user)}
                 </Badge>
               ) : null}
             </CommandItem>
@@ -486,9 +487,8 @@ function ConfirmStep({
       description={
         <>
           The token can do what {user.name} can do on{" "}
-          <span className="font-medium text-foreground">{host}</span>
-          {user.role ? ` (${user.role})` : ""}, nothing more. You then go back to{" "}
-          <span className="font-medium text-foreground">{returnTo.host}</span>.
+          <span className="font-medium text-foreground">{host}</span>, nothing more. You then go
+          back to <span className="font-medium text-foreground">{returnTo.host}</span>.
         </>
       }
     >

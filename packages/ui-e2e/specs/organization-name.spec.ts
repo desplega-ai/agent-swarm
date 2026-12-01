@@ -171,20 +171,51 @@ test.describe("organization name gate", () => {
     await expect(page.getByRole("dialog", { name: "Name your organization" })).toBeVisible();
   });
 
-  test("members never see it", async ({ page }) => {
-    await page.route("**/api/users**", async (route) => {
-      const response = await route.fetch({ maxRetries: 2 });
-      const body = await response.json();
-      await route.fulfill({
-        json: {
-          ...body,
-          users: body.users.map((user: Record<string, unknown>) => ({ ...user, role: "member" })),
-        },
+  test("a role without config writes never sees it, an admin with any Title does @local", async ({
+    api,
+    asUser,
+  }) => {
+    const created: string[] = [];
+    // A Title is free text: the old `admin` Title check would hide the dialog from this admin.
+    const tabFor = async (role: string, title?: string) => {
+      const { user } = await api.post<{ user: { id: string } }>("/api/users", {
+        name: `Org name ${role}`,
+        email: `e2e-org-name-${role}-${Date.now()}@example.com`,
+        title,
       });
-    });
-    await page.goto("/tasks");
-    await expect(page.getByRole("link", { name: "Settings", exact: true })).toBeVisible();
-    await expect(page.getByRole("dialog", { name: "Name your organization" })).not.toBeVisible();
+      created.push(user.id);
+      await api.put(`/api/users/${user.id}/roles`, { roles: [role] });
+      return (await asUser(user.id)).open();
+    };
+    try {
+      const admin = await tabFor("admin", "Founder");
+      await admin.goto("/tasks");
+      await expect(admin.getByRole("dialog", { name: "Name your organization" })).toBeVisible();
+
+      const requester = await tabFor("requester");
+      const presence = requester.waitForResponse((response) =>
+        response.url().includes("/api/config/env-presence?"),
+      );
+      const profile = requester.waitForResponse((response) => {
+        const url = new URL(response.url());
+        return (
+          url.pathname === "/api/config" &&
+          url.searchParams.get("scope") === "global" &&
+          response.request().method() === "GET"
+        );
+      });
+      await requester.goto("/tasks");
+      await expect(requester.getByText("Signed in as Org name requester")).toBeVisible();
+      // Both inputs of the gate answered: only the grants keep it closed.
+      expect((await presence).ok()).toBe(true);
+      expect((await profile).ok()).toBe(true);
+      await expect(
+        requester.getByRole("dialog", { name: "Name your organization" }),
+      ).not.toBeVisible();
+    } finally {
+      // Users cannot be deleted: leave them without admin rights.
+      for (const id of created) await api.put(`/api/users/${id}/roles`, { roles: ["viewer"] });
+    }
   });
 
   // Cold: no cached profile. Cached: the persisted query cache holds a profile
