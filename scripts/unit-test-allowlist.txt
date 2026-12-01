@@ -32,6 +32,7 @@ src/commands/provider-credentials.ts  # worker runtime helper imported by the ru
 src/commands/provider-error-class.ts  # worker runtime helper imported by the runner
 src/commands/push-delivery.ts  # worker runtime helper imported by the runner
 src/commands/rate-limit-outcome.ts  # worker runtime helper imported by the runner
+src/commands/runner-prep.ts  # worker runtime helper imported by the runner
 src/commands/seat-mismatch-report.ts  # worker runtime helper imported by the runner
 src/commands/templates.ts  # runner trigger prompt templates, worker runtime
 src/commands/worktree-reaper.ts  # worker runtime helper imported by the runner

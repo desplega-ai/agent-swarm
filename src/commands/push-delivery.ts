@@ -81,11 +81,14 @@ export function deliverySchedule(options: {
   activeCount: number;
   maxConcurrent: number;
   draining?: boolean;
+  /** Every prep slot is taken (RUNNER_PREP_CONCURRENCY): claim nothing until one frees. */
+  prepFull?: boolean;
   lastPushPingAt: number;
   pollInterval: number;
   now?: number;
 }) {
-  const blocked = options.draining || options.activeCount >= options.maxConcurrent;
+  const blocked =
+    options.draining || options.prepFull || options.activeCount >= options.maxConcurrent;
   return {
     poll: !blocked && (!options.push || options.work),
     singlePoll: options.mode === "push",
