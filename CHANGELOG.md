@@ -6,6 +6,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.16.4] - 2026-12-01
+
+### Added
+- RBAC: custom roles with per-area levels and a page list, plus a configurable default role for new users (`RBAC_DEFAULT_ROLE`) (#3818); the dashboard gets a Roles page and a role select on People and in invites (#3842).
+- Models: model profile and group reads (REST and `list-model-profiles`) report seed status and defaults (#3816).
+
+### Changed
+- agent-fs pins bumped 0.18.42 -> 0.18.43.
+- Worker image: Docker layers reordered so small changes rebuild less (#3836); opencode, amp and qwen bumped (#3824, #3837).
+- Docs: TLA+ specs synced with main (#3823).
+
+### Fixed
+- Security: agent-token key-status reports are accepted only for pools the agent holds (#3840); agent-token session writes are scoped to the caller in SQL (#3820); the task owner check covers task files and follow-ups (#3819); realtime sockets close when their user token is revoked (#3833); `AGENT_SWARM_API_KEY` stays out of `swarm_config` like `API_KEY` (#3844).
+- RBAC: viewers can open apps and requesters can use them (#3835).
+- HTTP: keep-alive sockets close so the API exits on SIGTERM (#3839); the task list route bounds `limit` and `offset` (#3825).
+- Sessions: threads started by the Lead show up (#3838); Slack renders Sessions follow-up replies as markdown so tables show (#3846).
+- ACP: proxy variables are forwarded to OpenCode and Gemini CLI (#3829).
+- UI: the composer mention list is wider and tells similar rows apart (#3831).
+
 ## [2.16.3] - 2026-11-30
 
 ### Added

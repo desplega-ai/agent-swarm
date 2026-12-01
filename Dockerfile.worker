@@ -247,7 +247,7 @@ ARG SKILLS_CLI_VERSION
 # agent-fs version pins BOTH the skill source tag (here) and the CLI in
 # /opt/global-deps (below). Bump with `bun run bump:agent-fs` so the chart,
 # Compose, and docs pins move in lockstep with this ARG.
-ARG AGENT_FS_VERSION=0.18.42
+ARG AGENT_FS_VERSION=0.18.43
 RUN npx -y skills@${SKILLS_CLI_VERSION} add desplega-ai/agent-fs@v${AGENT_FS_VERSION} --skill agent-fs -g -a claude-code -y \
     && test -e /home/worker/.claude/skills/agent-fs/SKILL.md \
     && rm -rf /home/worker/.npm
@@ -500,10 +500,20 @@ RUN apt-get update && apt-get install -y \
     redis-server redis-tools \
     && rm -rf /var/lib/apt/lists/*
 
-# Install GitLab CLI (glab) for GitLab integration
+# Install GitLab CLI (glab) for GitLab integration. The .deb is verified
+# against the pinned SHA-256 (from the release's checksums.txt) before dpkg
+# runs it. Bump GLAB_VERSION and both pins together.
 ARG GLAB_VERSION=1.89.0
+ARG GLAB_SHA256_AMD64=628d90535f0975c2b3ecb20950b9a423d46b2940eeedd1d58acfba237bb78281
+ARG GLAB_SHA256_ARM64=08cb1cb206210809e110c1626c2f606971c45d757bc1aef84fe09abafc95c1b8
 ARG TARGETARCH
-RUN curl -fsSL "https://gitlab.com/api/v4/projects/gitlab-org%2Fcli/packages/generic/glab/${GLAB_VERSION}/glab_${GLAB_VERSION}_linux_${TARGETARCH}.deb" -o /tmp/glab.deb \
+RUN case "$TARGETARCH" in \
+      amd64) glab_sha256="$GLAB_SHA256_AMD64" ;; \
+      arm64) glab_sha256="$GLAB_SHA256_ARM64" ;; \
+      *) echo "Unsupported glab architecture: $TARGETARCH" >&2; exit 1 ;; \
+    esac \
+    && curl -fsSL "https://gitlab.com/api/v4/projects/gitlab-org%2Fcli/packages/generic/glab/${GLAB_VERSION}/glab_${GLAB_VERSION}_linux_${TARGETARCH}.deb" -o /tmp/glab.deb \
+    && echo "${glab_sha256}  /tmp/glab.deb" | sha256sum -c - \
     && dpkg -i /tmp/glab.deb \
     && rm /tmp/glab.deb
 
