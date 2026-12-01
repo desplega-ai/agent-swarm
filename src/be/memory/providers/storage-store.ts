@@ -93,6 +93,7 @@ type SearchArmOptions = {
   limit: number;
   source?: AgentMemorySource;
   isLead: boolean;
+  allowedVisibilities?: readonly string[];
   includeExpired: boolean;
   keyPrefix?: string;
   excludeReviewTaskCompletions?: boolean;
@@ -105,6 +106,7 @@ function searchFilter(agentId: string, options: SearchArmOptions): MemorySearchF
     agentId,
     scope: options.scope,
     isLead: options.isLead,
+    allowedVisibilities: options.allowedVisibilities,
     keyPrefix: options.keyPrefix,
     source: options.source,
     includeExpired: options.includeExpired,
@@ -119,6 +121,7 @@ function rowToAgentMemory(row: AgentMemoryRow): AgentMemory {
     id: row.id,
     agentId: row.agentId,
     scope: row.scope as AgentMemoryScope,
+    ...(row.visibility === null ? {} : { visibility: row.visibility }),
     key: row.key ?? null,
     name: row.name,
     content: row.content,
@@ -420,6 +423,7 @@ export class StorageMemoryStore implements MemoryStore {
         id,
         agentId: input.agentId ?? null,
         scope: input.scope,
+        visibility: input.visibility,
         key,
         name,
         content,
@@ -476,7 +480,12 @@ export class StorageMemoryStore implements MemoryStore {
       // Only this owner's rows of this source, in this scope, under this key.
       // Another source holding the key is left alone and the insert fails.
       const ids = await storage.repos.memory.listDocumentIdsOfSource(
-        { key: document.key, scope: document.scope, agentId: document.agentId ?? null },
+        {
+          key: document.key,
+          scope: document.scope,
+          agentId: document.agentId ?? null,
+          visibility: document.visibility ?? null,
+        },
         document.source,
       );
       if (ids.length > 0) {
@@ -491,21 +500,41 @@ export class StorageMemoryStore implements MemoryStore {
     });
   }
 
-  async get(id: string): Promise<AgentMemory | null> {
-    const repo = memoryRepo();
-    const row = await repo.findMemoryById(id);
-    if (!row) return null;
-
-    // Update accessedAt and increment accessCount
-    await repo.touchMemory(id, new Date().toISOString());
-
-    return rowToAgentMemory(row);
+  async get(id: string, allowedVisibilities?: readonly string[]): Promise<AgentMemory | null> {
+    const storage = getStorage();
+    const repo = storage.repos.memory;
+    const readAndTouch = async () => {
+      const row = await repo.findMemoryById(id, allowedVisibilities);
+      if (!row) return null;
+      await repo.touchMemory(id, new Date().toISOString());
+      return rowToAgentMemory(row);
+    };
+    // Classification may race with a read that also updates the access count.
+    return allowedVisibilities === undefined ? readAndTouch() : storage.transaction(readAndTouch);
   }
 
-  async peek(id: string): Promise<AgentMemory | null> {
-    const row = await memoryRepo().findMemoryById(id);
-    if (!row) return null;
-    return rowToAgentMemory(row);
+  async peek(id: string, allowedVisibilities?: readonly string[]): Promise<AgentMemory | null> {
+    const row = await memoryRepo().findMemoryById(id, allowedVisibilities);
+    return row ? rowToAgentMemory(row) : null;
+  }
+
+  async classifyVisibility(id: string, visibility: string): Promise<boolean> {
+    const storage = getStorage();
+    const repo = storage.repos.memory;
+    return storage.transaction(async () => {
+      const row = await repo.findMemoryById(id);
+      if (!row) return false;
+      const ids = row.key
+        ? await repo.listDocumentIds({
+            key: row.key,
+            scope: row.scope,
+            agentId: row.agentId,
+            visibility: row.visibility,
+          })
+        : [id];
+      await repo.setVisibility(ids, visibility);
+      return true;
+    });
   }
 
   async search(
@@ -532,6 +561,7 @@ export class StorageMemoryStore implements MemoryStore {
       includeExpired = false,
       keyPrefix,
       excludeReviewTaskCompletions,
+      allowedVisibilities,
     } = options;
 
     if (options.exhaustive) {
@@ -542,6 +572,7 @@ export class StorageMemoryStore implements MemoryStore {
         isLead,
         includeExpired,
         keyPrefix,
+        allowedVisibilities,
         excludeReviewTaskCompletions,
         minSimilarity: options.minSimilarity,
       });
@@ -566,6 +597,7 @@ export class StorageMemoryStore implements MemoryStore {
         isLead,
         includeExpired,
         keyPrefix,
+        allowedVisibilities,
         excludeReviewTaskCompletions,
       });
     }
@@ -581,6 +613,7 @@ export class StorageMemoryStore implements MemoryStore {
         isLead,
         includeExpired,
         keyPrefix,
+        allowedVisibilities,
         excludeReviewTaskCompletions,
         minSimilarity: options.minSimilarity,
       });
@@ -597,6 +630,7 @@ export class StorageMemoryStore implements MemoryStore {
         isLead,
         includeExpired,
         keyPrefix,
+        allowedVisibilities,
         excludeReviewTaskCompletions,
       });
     }
@@ -611,6 +645,7 @@ export class StorageMemoryStore implements MemoryStore {
       isLead,
       includeExpired,
       keyPrefix,
+      allowedVisibilities,
       excludeReviewTaskCompletions,
       minSimilarity: options.minSimilarity,
     });
@@ -625,6 +660,7 @@ export class StorageMemoryStore implements MemoryStore {
       limit: number;
       source?: AgentMemorySource;
       isLead: boolean;
+      allowedVisibilities?: readonly string[];
       includeExpired: boolean;
       keyPrefix?: string;
       excludeReviewTaskCompletions?: boolean;
@@ -704,6 +740,7 @@ export class StorageMemoryStore implements MemoryStore {
       limit: number;
       source?: AgentMemorySource;
       isLead: boolean;
+      allowedVisibilities?: readonly string[];
       includeExpired: boolean;
       keyPrefix?: string;
       excludeReviewTaskCompletions?: boolean;
@@ -751,6 +788,7 @@ export class StorageMemoryStore implements MemoryStore {
       limit: number;
       source?: AgentMemorySource;
       isLead: boolean;
+      allowedVisibilities?: readonly string[];
       includeExpired: boolean;
       keyPrefix?: string;
       excludeReviewTaskCompletions?: boolean;
@@ -802,6 +840,7 @@ export class StorageMemoryStore implements MemoryStore {
       limit: number;
       source?: AgentMemorySource;
       isLead: boolean;
+      allowedVisibilities?: readonly string[];
       includeExpired: boolean;
       keyPrefix?: string;
       excludeReviewTaskCompletions?: boolean;
@@ -824,6 +863,7 @@ export class StorageMemoryStore implements MemoryStore {
     const rows = await memoryRepo().listRowsByIds(
       top.map((hit) => hit.id),
       searchReader(),
+      options.allowedVisibilities,
     );
     const byId = new Map(rows.map((row) => [row.id, row]));
     const candidates: MemoryCandidate[] = [];
@@ -887,6 +927,7 @@ export class StorageMemoryStore implements MemoryStore {
       limit: number;
       source?: AgentMemorySource;
       isLead: boolean;
+      allowedVisibilities?: readonly string[];
       includeExpired: boolean;
       keyPrefix?: string;
       excludeReviewTaskCompletions?: boolean;
@@ -923,6 +964,9 @@ export class StorageMemoryStore implements MemoryStore {
       isLead,
       keyPrefix,
       ownerAgentId,
+      allowedVisibilities: options.allowedVisibilities,
+      visibility: options.visibility,
+      exactSourcePath: options.exactSourcePath,
       source,
       sourcePathNeedle: sourcePath?.trim().toLowerCase() || undefined,
     };
@@ -956,12 +1000,16 @@ export class StorageMemoryStore implements MemoryStore {
     const repo = storage.repos.memory;
     return await storage.transaction(async (): Promise<MemoryEditResult> => {
       const row = input.id
-        ? await repo.findMemoryById(input.id)
-        : await repo.findFirstChunk({
-            key: input.key!,
-            scope: input.scope!,
-            agentId: input.agentId ?? null,
-          });
+        ? await repo.findMemoryById(input.id, input.allowedVisibilities, input.visibility)
+        : await repo.findFirstChunk(
+            {
+              key: input.key!,
+              scope: input.scope!,
+              agentId: input.agentId ?? null,
+              visibility: input.visibility,
+            },
+            input.allowedVisibilities,
+          );
 
       if (!row) throw new Error("memory not found");
       // A pure move (newKey, no content fields) may span every chunk; any
@@ -1010,7 +1058,12 @@ export class StorageMemoryStore implements MemoryStore {
       if (moving) {
         const owner = row.agentId ?? null;
         if (row.key) {
-          targets = await repo.listChunks({ key: row.key, scope: row.scope, agentId: owner });
+          targets = await repo.listChunks({
+            key: row.key,
+            scope: row.scope,
+            agentId: owner,
+            visibility: row.visibility,
+          });
         }
         if (
           targets.length !== (row.totalChunks ?? 1) ||
@@ -1024,6 +1077,7 @@ export class StorageMemoryStore implements MemoryStore {
           key: input.newKey!,
           scope: row.scope,
           agentId: owner,
+          visibility: row.visibility,
         });
         if (taken) throw new Error(`key "${input.newKey}" is already used in this scope`);
       }
@@ -1122,15 +1176,20 @@ export class StorageMemoryStore implements MemoryStore {
     await this.deleteFtsRows(ids);
   }
 
-  async delete(id: string): Promise<boolean> {
+  async delete(id: string, allowedVisibilities?: readonly string[]): Promise<boolean> {
     const storage = getStorage();
     const repo = storage.repos.memory;
     return storage.transaction(async () => {
-      const row = await repo.findMemoryById(id);
+      const row = await repo.findMemoryById(id, allowedVisibilities);
       if (!row) return false;
       // Explicit keys identify a document. Legacy generated keys identify only a row.
       const ids = row.key
-        ? await repo.listDocumentIds({ key: row.key, scope: row.scope, agentId: row.agentId })
+        ? await repo.listDocumentIds({
+            key: row.key,
+            scope: row.scope,
+            agentId: row.agentId,
+            visibility: row.visibility,
+          })
         : [id];
       await this.purgeByIds(ids);
       await repo.deleteMemoriesByIds(ids);
@@ -1138,15 +1197,18 @@ export class StorageMemoryStore implements MemoryStore {
     });
   }
 
-  async deleteBySourcePath(sourcePath: string, agentId: string): Promise<number> {
-    const repo = memoryRepo();
-
-    const ids = await repo.listIdsBySourcePath(sourcePath, agentId);
-
-    await this.purgeByIds(ids);
-
-    const changes = await repo.deleteBySourcePath(sourcePath, agentId);
-    return ids.length || changes;
+  async deleteBySourcePath(
+    sourcePath: string,
+    agentId: string,
+    visibility?: string | null,
+  ): Promise<number> {
+    const storage = getStorage();
+    const repo = storage.repos.memory;
+    return storage.transaction(async () => {
+      const ids = await repo.listIdsBySourcePath(sourcePath, agentId, visibility);
+      await this.purgeByIds(ids);
+      return repo.deleteMemoriesByIds(ids);
+    });
   }
 
   async purgeExpired(): Promise<number> {

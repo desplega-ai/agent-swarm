@@ -257,6 +257,8 @@ export function rowToAgentTask(row: AgentTaskRow): AgentTask {
     key: row.key,
     agentId: row.agentId,
     creatorAgentId: row.creatorAgentId ?? undefined,
+    ...(row.memoryProjectId && { memoryProjectId: row.memoryProjectId }),
+    ...(row.memoryProjectAgentId && { memoryProjectAgentId: row.memoryProjectAgentId }),
     task: row.task,
     title: row.title ?? undefined,
     status: row.status,

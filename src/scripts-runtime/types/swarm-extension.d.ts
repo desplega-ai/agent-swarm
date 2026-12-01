@@ -182,6 +182,8 @@ declare module "swarm-extension" {
     lastUpdatedAt: string;
     slackReplySent: boolean;
     wasPaused: boolean;
+    memoryProjectId?: string | undefined;
+    memoryProjectAgentId?: string | undefined;
     creatorAgentId?: string | undefined;
     title?: string | undefined;
     routingReason?:

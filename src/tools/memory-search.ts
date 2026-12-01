@@ -6,6 +6,7 @@ import { CANDIDATE_SET_MULTIPLIER } from "@/be/memory/constants";
 import { attachDemotionEvidence } from "@/be/memory/demotion-evidence";
 import { expandCandidatesWithGraph } from "@/be/memory/graph-expansion";
 import { MEMORY_KEY_MAX_LENGTH } from "@/be/memory/key-paths";
+import { resolveMemoryProjectContext } from "@/be/memory/project-visibility";
 import {
   dedupeMemoryDocumentIds,
   recordMemoryAccesses,
@@ -17,6 +18,7 @@ import { searchMemoryCandidates } from "@/be/memory/search-candidates";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
 import type { AgentMemorySource } from "@/types";
 import { AgentMemoryScopeSchema, AgentMemorySourceSchema } from "@/types";
+import { getCurrentRequestAuth } from "@/utils/request-auth-context";
 
 const NUDGE_ELIGIBLE_SOURCES: ReadonlySet<AgentMemorySource> = new Set(["manual", "file_index"]);
 
@@ -118,6 +120,13 @@ export const registerMemorySearchTool = (server: McpServer) => {
 
       const agent = await getAgentById(requestInfo.agentId);
       const isLead = agent?.isLead ?? false;
+      const project = await resolveMemoryProjectContext(
+        { kind: "agent", agentId: requestInfo.agentId, isLead },
+        getCurrentRequestAuth(),
+        requestInfo.sourceTaskId,
+      );
+      const sourceTaskId = project ? (project.taskId ?? undefined) : requestInfo.sourceTaskId;
+      const allowedVisibilities = project?.allowedVisibilities;
 
       // Try vector search first
       const provider = getEmbeddingProvider();
@@ -126,7 +135,7 @@ export const registerMemorySearchTool = (server: McpServer) => {
 
       const candidateLimit = limit * CANDIDATE_SET_MULTIPLIER;
       // A review task never recalls other review tasks' task_completion rows.
-      const excludeReviewTaskCompletions = await isReviewTaskId(requestInfo.sourceTaskId);
+      const excludeReviewTaskCompletions = await isReviewTaskId(sourceTaskId);
       const candidates = await searchMemoryCandidates(
         store,
         queryEmbedding ?? new Float32Array(0),
@@ -139,6 +148,7 @@ export const registerMemorySearchTool = (server: McpServer) => {
           queryText: query,
           keyPrefix,
           excludeReviewTaskCompletions,
+          allowedVisibilities,
         },
       );
       // Default-on 1-hop memory_link neighbor expansion (disable with
@@ -148,6 +158,7 @@ export const registerMemorySearchTool = (server: McpServer) => {
         source,
         keyPrefix,
         isLead,
+        allowedVisibilities,
       });
       const expanded = excludeReviewTaskCompletions
         ? await dropReviewTaskCompletions(graphExpanded)
@@ -159,10 +170,10 @@ export const registerMemorySearchTool = (server: McpServer) => {
         // `memory_retrieval` row per returned memory so server-side raters
         // (ImplicitCitationRater) can score them at task completion.
         // Plan: thoughts/taras/plans/2026-05-05-memory-rater-v1.5/step-2.md §3
-        if (requestInfo.sourceTaskId) {
+        if (sourceTaskId) {
           try {
             await recordRetrievals(
-              requestInfo.sourceTaskId,
+              sourceTaskId,
               requestInfo.agentId,
               ranked.map((r) => ({
                 memoryId: r.id,
@@ -186,7 +197,7 @@ export const registerMemorySearchTool = (server: McpServer) => {
         }
         const consumedIdSet = new Set(consumedIds);
 
-        const inTaskContext = !!requestInfo.sourceTaskId;
+        const inTaskContext = !!sourceTaskId;
         const mapped = ranked.map((r) => ({
           id: r.id,
           name: r.name,
@@ -218,6 +229,7 @@ export const registerMemorySearchTool = (server: McpServer) => {
         isLead,
         source,
         keyPrefix,
+        allowedVisibilities,
       });
       const recent = excludeReviewTaskCompletions
         ? await dropReviewTaskCompletions(listed)

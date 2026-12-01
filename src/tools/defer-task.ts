@@ -9,6 +9,7 @@ import {
   getTaskById,
   updateAgentStatusFromCapacity,
 } from "@/be/db";
+import { hasConflictingProjectTaskToken } from "@/be/memory/project-write";
 import { resolveRequesterTimezone } from "@/be/requester-timezone";
 import { getStorage } from "@/be/storage";
 import {
@@ -270,6 +271,9 @@ export const registerDeferTaskTool = (server: McpServer) => {
       const task = await getTaskById(taskId);
       if (!task) {
         return toolErr(`Task with ID "${taskId}" not found.`);
+      }
+      if (hasConflictingProjectTaskToken(task, getCurrentRequestAuth())) {
+        return toolErr("The project task must match the task bound to the token.");
       }
 
       const forbidden = assertOwnsTask(ownerCtx(requestInfo), task);

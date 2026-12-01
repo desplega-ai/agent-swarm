@@ -11,6 +11,7 @@
  * Server-side only.
  */
 import { getStorage } from "@/be/storage";
+import { memoryVisible } from "./project-visibility";
 
 const USEFULNESS_FLOOR = 1.0;
 const USEFULNESS_CEILING = 2.0;
@@ -35,10 +36,11 @@ export type MemoryEdgeRow = {
 export async function listEdgesForAgent(
   agentId: string,
   memoryId: string,
+  allowedVisibilities?: readonly string[],
 ): Promise<MemoryEdgeRow[]> {
   const repo = getStorage().repos.memory;
   const memory = await repo.getScopeOwner(memoryId);
-  if (!memory) return [];
+  if (!memory || !memoryVisible(memory, allowedVisibilities)) return [];
   if (memory.scope !== "swarm" && memory.agentId !== agentId) return [];
 
   const rows = await repo.listReferenceEdges(memoryId);

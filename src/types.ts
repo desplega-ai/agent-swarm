@@ -955,6 +955,12 @@ export const TaskSlackParticipantsSchema = z.object({
 });
 export type TaskSlackParticipants = z.infer<typeof TaskSlackParticipantsSchema>;
 
+export const MemoryProjectIdSchema = z
+  .string()
+  .min(1)
+  .max(120)
+  .regex(/^[a-z0-9][a-z0-9._-]*$/);
+
 export const AgentTaskSchema = z
   .object({
     id: z.uuid(),
@@ -963,6 +969,8 @@ export const AgentTaskSchema = z
     // IDs (AGENT_ID env / join-swarm agentId), and a UUID constraint here makes MCP
     // tool responses fail output validation after the write already applied.
     agentId: z.string().nullable(), // Nullable for unassigned tasks
+    memoryProjectId: MemoryProjectIdSchema.optional(),
+    memoryProjectAgentId: z.string().optional(),
     creatorAgentId: z.string().optional(), // Who created this task (optional for Slack/API)
     task: z.string().min(1),
     title: z.string().optional(), // Human-facing display title override (e.g. session rename); falls back to `task` when unset
@@ -2654,6 +2662,7 @@ export const AgentMemorySchema = z
     id: z.string().uuid(),
     agentId: z.string().nullable(),
     scope: AgentMemoryScopeSchema,
+    visibility: z.string().nullable().optional(),
     key: z.string().nullable().optional(),
     name: z.string().min(1).max(500),
     content: z.string(),

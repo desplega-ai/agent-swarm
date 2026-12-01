@@ -8,6 +8,8 @@ import {
 } from "@modelcontextprotocol/sdk/server/zod-compat.js";
 import { z } from "zod";
 import { createServer } from "@/server";
+import { getTaskById } from "../be/db";
+import { memoryProjectVisibilityEnabled } from "../be/memory/project-visibility";
 import {
   runIdempotentToolCall,
   TOOL_CALL_IDEMPOTENCY_TTL_MS,
@@ -20,7 +22,7 @@ import {
   markScriptSdkRequestOrigin,
   type RequestInfo,
 } from "../tools/utils";
-import { runForBridgedScriptRun } from "../utils/request-auth-context";
+import { getRequestAuth, runForBridgedScriptRun } from "../utils/request-auth-context";
 import {
   IDEMPOTENCY_KEY_PATTERN,
   IDEMPOTENT_REPLAYED_HEADER,
@@ -28,6 +30,25 @@ import {
 } from "./idempotency-key";
 import { route, runtimeInstanceHeader } from "./route-def";
 import { json, jsonError } from "./utils";
+
+// These mutations can return memory text, IDs, or deduplication matches. Persist
+// only an acknowledgement so a replay cannot bypass a later reclassification.
+const PROJECT_MEMORY_MUTATIONS = new Set([
+  "memory-edit",
+  "memory-store",
+  "memory_rate",
+  "memory-delete",
+  "inject-learning",
+  "store-progress",
+  "defer-task",
+]);
+const PROJECT_MEMORY_REPLAY_ACK = {
+  structuredContent: {
+    success: true,
+    idempotentReplay: true,
+    message: "This call already ran under the same Idempotency-Key.",
+  },
+};
 
 // Lazy singleton — created once on first bridge call to avoid boot-time cost.
 let _bridgeServer: McpServer | null = null;
@@ -163,7 +184,8 @@ const mcpBridgeRoute = route({
           "that fails or that the tool refuses records nothing. A second call while the first " +
           "still runs waits for it, then gets a 409. Read-only tools ignore the key. Records " +
           `expire after ${TOOL_CALL_IDEMPOTENCY_TTL_MS / 86_400_000} days. Durable script runs ` +
-          "send one on every ctx.swarm call.",
+          "send one on every ctx.swarm call. In project memory mode, memory searches run fresh " +
+          "and protected memory writes replay an acknowledgement scoped to the caller and authorized task.",
       ),
   }),
   body: z.object({
@@ -189,6 +211,30 @@ const mcpBridgeRoute = route({
 function headerValue(req: IncomingMessage, name: string): string | undefined {
   const value = req.headers[name];
   return Array.isArray(value) ? value[0] : value;
+}
+
+async function projectMemoryReplayPrincipal(
+  principal: string,
+  req: IncomingMessage,
+  sourceTaskId: string | undefined,
+  toolName: string,
+  args: Record<string, unknown>,
+): Promise<string> {
+  const auth = getRequestAuth(req);
+  let taskId = auth?.kind === "agent" ? auth.taskId : undefined;
+  // Central HTTP authentication validates the source header for worker/runtime
+  // credentials. These tools can instead target another task the caller owns.
+  if (
+    !taskId &&
+    auth?.kind === "agent" &&
+    (toolName === "memory-store" || toolName === "store-progress" || toolName === "defer-task") &&
+    typeof args.taskId === "string" &&
+    (await getTaskById(args.taskId))?.agentId === auth.agentId
+  ) {
+    taskId = args.taskId;
+  }
+  if (auth?.kind === "agent") taskId ??= sourceTaskId;
+  return JSON.stringify(["project-memory", principal, taskId ?? null]);
 }
 
 export async function handleMcpBridge(
@@ -228,15 +274,39 @@ export async function handleMcpBridge(
         }),
       );
     let result: unknown;
-    if (idempotency && !(await isReadOnlyBridgeTool(toolName))) {
+    const projectMode = memoryProjectVisibilityEnabled();
+    // memory-search is marked as a write for retrieval telemetry, but a stored
+    // result would bypass the current task grant and memory visibility checks.
+    const freshSearch = projectMode && toolName === "memory-search";
+    if (idempotency && !freshSearch && !(await isReadOnlyBridgeTool(toolName))) {
+      const protectedReplay = projectMode && PROJECT_MEMORY_MUTATIONS.has(toolName);
+      const principal = protectedReplay
+        ? await projectMemoryReplayPrincipal(
+            idempotency.principal,
+            req,
+            sourceTaskId,
+            toolName,
+            args,
+          )
+        : idempotency.principal;
+      let actualResult: unknown;
+      // A refusal (toolErr) changed nothing, so let a retry run it again.
+      const accepted = (value: unknown) =>
+        !(value && typeof value === "object" && "isError" in value && value.isError);
       const outcome = await runIdempotentToolCall(
-        { principal: idempotency.principal, tool: toolName, key: idempotency.key },
-        invoke,
-        // A refusal (toolErr) changed nothing: let a retry run it again.
-        (value) => !(value && typeof value === "object" && "isError" in value && value.isError),
+        { principal, tool: toolName, key: idempotency.key },
+        protectedReplay
+          ? async () => {
+              const value = await invoke();
+              if (!accepted(value)) return value;
+              actualResult = value;
+              return PROJECT_MEMORY_REPLAY_ACK;
+            }
+          : invoke,
+        accepted,
       );
       if (outcome.replayed) res.setHeader(IDEMPOTENT_REPLAYED_HEADER, "true");
-      result = outcome.result;
+      result = actualResult ?? outcome.result;
     } else {
       result = await invoke();
     }

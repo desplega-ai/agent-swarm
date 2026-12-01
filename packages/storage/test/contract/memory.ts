@@ -126,6 +126,48 @@ export function memoryContract(engine: ContractEngine): void {
       expect(await repo.listChunks(owner)).toEqual([]);
     });
 
+    test("project visibility separates documents sharing the same owner, key, and source path", async () => {
+      const owner = { agentId: AGENT, key: "/notes/current.md", scope: "swarm" };
+      const projectA = { ...owner, visibility: "project:a" };
+      const projectB = { ...owner, visibility: "project:b" };
+      for (const ref of [
+        { ...projectA, id: "a0", chunkIndex: 0, totalChunks: 2 },
+        { ...projectA, id: "a1", chunkIndex: 1, totalChunks: 2 },
+        { ...projectB, id: "b0" },
+        { ...owner, id: "legacy", now: T2 },
+      ]) {
+        await repo.insertMemory(memory({ ...ref, sourcePath: owner.key }));
+      }
+
+      const allowed = ["project:a", "shared"];
+      expect((await repo.findFirstChunk(owner, allowed))?.id).toBe("a0");
+      expect(await repo.findMemoryById("b0", allowed)).toBeNull();
+      expect(await repo.findMemoryById("legacy", allowed)).toBeNull();
+      expect((await repo.listChunks(projectA)).map((r) => r.id)).toEqual(["a0", "a1"]);
+      expect((await repo.listIdsBySourcePath(owner.key, AGENT, "project:b")).sort()).toEqual([
+        "b0",
+      ]);
+      expect(
+        (await repo.listChunkRowsByKey({ key: owner.key, allowedVisibilities: allowed })).map(
+          (r) => r.id,
+        ),
+      ).toEqual(["a0", "a1"]);
+      expect(await repo.count({ ...searchAll(), allowedVisibilities: allowed })).toBe(2);
+
+      await repo.setVisibility(["a0", "a1"], "shared");
+      expect(
+        (await repo.listChunks({ ...projectA, visibility: "shared" })).map((r) => r.id),
+      ).toEqual(["a0", "a1"]);
+      expect((await repo.listChunks(projectB)).map((r) => r.id)).toEqual(["b0"]);
+      expect(
+        (await repo.listKeySummaries("/notes/", AGENT, 10, allowed)).map((r) => [
+          r.memoryId,
+          r.chunkRows,
+        ]),
+      ).toEqual([["a0", 2]]);
+      expect((await repo.findMemoryById("legacy"))?.visibility).toBeNull();
+    });
+
     test("updateChunk keeps the expiry unless resetExpiry", async () => {
       await repo.insertMemory(memory({ id: "e1", expiresAt: T2 }));
       const base = {
@@ -366,7 +408,11 @@ export function memoryContract(engine: ContractEngine): void {
         { to_id: "pr#2", alpha: 1, beta: 1, createdAt: T2 },
         { to_id: "pr#1", alpha: 1.5, beta: 1.25, createdAt: T0 },
       ]);
-      expect(await repo.getScopeOwner("m")).toEqual({ scope: "agent", agentId: AGENT });
+      expect(await repo.getScopeOwner("m")).toEqual({
+        scope: "agent",
+        agentId: AGENT,
+        visibility: null,
+      });
     });
 
     test("retrievals: newest first, filtered by agent and task, stale search rows purged in batches", async () => {
@@ -425,10 +471,50 @@ export function memoryContract(engine: ContractEngine): void {
       expect((await repo.listRetrievalsForTask("t1")).length).toBe(2);
     });
 
+    test("scoped retrieval history intersects current ownership with project visibility", async () => {
+      await insertTask("history-task", null, "[]");
+      for (const entry of [
+        { id: "own-private", visibility: "project:a" },
+        { id: "peer-private", agentId: OTHER, visibility: "project:a" },
+        { id: "peer-shared", agentId: OTHER, scope: "swarm", visibility: "shared" },
+        { id: "other-project", agentId: OTHER, scope: "swarm", visibility: "project:b" },
+      ]) {
+        await repo.insertMemory(memory(entry));
+        await repo.insertRetrieval({
+          id: `retrieval-${entry.id}`,
+          taskId: "history-task",
+          agentId: AGENT,
+          sessionId: null,
+          memoryId: entry.id,
+          similarity: 0.5,
+          retrievedAt: T0,
+          contextKey: null,
+          intent: null,
+          eventType: "search",
+          retrievalId: "history",
+          rank: 0,
+          retrievalSource: "vec",
+          relevance: null,
+        });
+      }
+      const rows = await repo.listRetrievalsForAgent(
+        AGENT,
+        { taskId: "history-task", allowedVisibilities: ["project:a", "shared"] },
+        500,
+        10,
+      );
+      expect(rows.map((row) => row.id).sort()).toEqual(["own-private", "peer-shared"]);
+    });
+
     test("links: insert-if-absent, content links, outgoing and backlinks in createdAt, id order", async () => {
-      await repo.insertMemory(memory({ id: "from" }));
-      await repo.insertMemory(memory({ id: "to", scope: "swarm", agentId: OTHER }));
+      await repo.insertMemory(memory({ id: "from", visibility: "project:a" }));
+      await repo.insertMemory(
+        memory({ id: "to", scope: "swarm", agentId: OTHER, visibility: "shared" }),
+      );
       await repo.insertMemory(memory({ id: "private", agentId: OTHER }));
+      await repo.insertMemory(
+        memory({ id: "foreign", scope: "swarm", agentId: OTHER, visibility: "project:b" }),
+      );
       const link = (id: string, targetId: string, now: string, linkType = "wikilink") => ({
         id,
         fromMemoryId: "from",
@@ -456,15 +542,18 @@ export function memoryContract(engine: ContractEngine): void {
       expect(back.map((r) => r.id)).toEqual(["seq", "l2"]);
       expect(back[0]).toMatchObject({ fromId: "from", fromScope: "agent" });
       expect(await repo.listBacklinks("to", { isLead: false, viewerAgentId: OTHER })).toEqual([]);
-      const neighbors = await repo.listGraphNeighbors(["from"], {
-        agentId: AGENT,
-        scope: "all",
-        isLead: false,
-      });
-      expect(neighbors.map((r) => r.id).sort()).toEqual(["to", "to"]);
+      await repo.insertLinkIfAbsent(link("l3", "foreign", T1));
+      const graphViewer = { agentId: AGENT, scope: "all", isLead: false };
+      const neighbors = await repo.listGraphNeighbors(["from"], graphViewer);
+      expect(neighbors.map((r) => r.id).sort()).toEqual(["foreign", "to", "to"]);
       expect(neighbors[0]).toMatchObject({ fromMemoryId: "from", linkStrength: 1 });
+      const projectNeighbors = await repo.listGraphNeighbors(["from"], {
+        ...graphViewer,
+        allowedVisibilities: ["shared", "project:a"],
+      });
+      expect(projectNeighbors.map((r) => r.id)).toEqual(["to", "to"]);
       await repo.deleteLink("l2");
-      expect((await repo.listContentLinks("from")).map((r) => r.id)).toEqual(["l1"]);
+      expect((await repo.listContentLinks("from")).map((r) => r.id).sort()).toEqual(["l1", "l3"]);
       expect(await repo.findIdByNameVisible("name-to", AGENT)).toBe("to");
       expect(await repo.findIdByNameVisible("name-private", AGENT)).toBeNull();
     });
@@ -607,6 +696,46 @@ export function memoryContract(engine: ContractEngine): void {
       const ranks = hits.map((r) => r.rank);
       expect([...ranks].sort((a, b) => a - b)).toEqual(ranks);
       expect((await repo.searchFtsRows(terms, searchAll(), 2)).length).toBe(2);
+    });
+
+    test("project visibility filters index candidates before the search limits", async () => {
+      await engine.prepareMemorySearch(storage, 4);
+      const rows = [
+        { id: "foreign", visibility: "project:b", values: [1, 0, 0, 0] },
+        { id: "legacy", visibility: null, values: [1, 0.01, 0, 0] },
+        { id: "project", visibility: "project:a", values: [0.9, 0.1, 0, 0] },
+        { id: "shared", visibility: "shared", values: [0.8, 0.2, 0, 0] },
+      ];
+      for (const { id, visibility, values } of rows) {
+        await repo.insertMemory(memory({ id, visibility, scope: "swarm", content: "heron" }));
+        await repo.setEmbedding(id, blob(values), "m");
+        await repo.insertVecRow(id, blob(values));
+      }
+      // The project also contains a row whose embedding index has not caught up yet.
+      await repo.insertMemory(memory({ id: "unindexed", visibility: "project:a", scope: "swarm" }));
+      await repo.setEmbedding("unindexed", blob([1, 0.001, 0, 0]), "m");
+      await repo.insertMissingFtsRows(rows.map((row) => row.id));
+
+      const query = blob([1, 0, 0, 0]);
+      const filter = { ...searchAll(), allowedVisibilities: ["project:a", "shared"] };
+      const ids = (matches: { id: string }[]) => matches.map((row) => row.id);
+      expect(ids(await repo.searchVecRows(query, filter, 2, 2))).toEqual(["project", "shared"]);
+      expect(ids(await repo.searchVecRows(query, searchAll(), 2, 2))).toEqual([
+        "foreign",
+        "legacy",
+      ]);
+      expect(ids(await repo.searchFtsRows(["heron"], filter, 2)).sort()).toEqual([
+        "project",
+        "shared",
+      ]);
+      expect(
+        await repo.searchFtsRows(["heron"], { ...filter, allowedVisibilities: [] }, 2),
+      ).toEqual([]);
+      expect(ids(await repo.scoreCappedRows(query, filter, 4, 0, 3))).toEqual([
+        "unindexed",
+        "project",
+        "shared",
+      ]);
     });
 
     test("vector parity: k-NN order, the k-then-filter width, the engine-scored arm and health", async () => {

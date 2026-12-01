@@ -35,7 +35,10 @@ export type RetrievalExtras = {
   eventType?: "search" | "get";
 };
 
-type MemoryDocumentRef = Pick<AgentMemory, "id" | "agentId" | "scope" | "sourcePath" | "key">;
+type MemoryDocumentRef = Pick<
+  AgentMemory,
+  "id" | "agentId" | "scope" | "sourcePath" | "key" | "visibility"
+>;
 
 /**
  * Select one search-result row per logical memory document.
@@ -51,7 +54,12 @@ export function dedupeMemoryDocumentIds(memories: MemoryDocumentRef[]): string[]
     const identity = memory.sourcePath ?? memory.key;
     if (identity == null) continue;
 
-    const documentKey = JSON.stringify([memory.agentId, memory.scope, identity]);
+    const documentKey = JSON.stringify([
+      memory.agentId,
+      memory.scope,
+      memory.visibility ?? null,
+      identity,
+    ]);
     if (!documents.has(documentKey)) documents.set(documentKey, memory.id);
   }
 

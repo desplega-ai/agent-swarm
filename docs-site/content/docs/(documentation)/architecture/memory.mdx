@@ -90,6 +90,20 @@ Memories are automatically created from:
 
 The `inject-learning` tool creates swarm-scoped memories by default, so learnings injected by the lead are available to all workers.
 
+## Project visibility
+
+Set `MEMORY_PROJECT_VISIBILITY=true` on the API server or enable **Project memory visibility** in **Settings → Configuration → Memory** as an admin. It defaults to `false`. Give workers individual [worker tokens](/docs/reference/cli#worker-token) and keep the shared operator key on the server.
+
+Create a task through `POST /api/tasks` with `memoryProjectId`, `agentId`, and `routingReason: "human_pinned"` as an operator or admin. The grant belongs to that task and assignee. Reuse the same project ID for tasks in any repositories that share memory. Create a new grant when assigning a follow-up or reassignment that needs project memory.
+
+A worker on a granted task can recall its project's memories and explicitly shared memories. The API resolves the task from its bound token or verifies the supplied `X-Source-Task-ID` against the authenticated agent's active assignment. With no authorized project task, the worker can only recall explicitly shared memories. Project visibility applies to search, related memories, reads by ID and initial prompt recall.
+
+New project notes and automatic learning use the task's project. `memory-store` and `POST /api/memory/index` accept `visibility: "shared"` for authorized publishers. The `scope` field still controls whether a memory can be read by peers. Use `scope: "swarm"` for notes meant for other workers with the same project or shared visibility.
+
+Existing memories start unclassified. An operator or admin can classify a memory and its same-key chunks through `POST /api/memory/{id}/visibility` with `{"visibility":"project","projectId":"my-project"}` or `{"visibility":"shared"}`. Classify each record separately if its original ingestion gave every chunk a different key. Review legacy notes before sharing them. Agent-scoped notes retain their existing owner access within the chosen visibility.
+
+Unscoped `db-query` and SQL-backed metric runs require an operator or admin while this mode is enabled. Bridge retries acknowledge a completed memory write without replaying its original payload. If a memory tool result exceeds the wire limit, narrow the query or use the scoped HTTP memory API. Turning the mode off restores the existing agent and swarm scope rules, including swarm-wide recall for notes with swarm scope.
+
 ## TTL & Expiry
 
 Memories have a time-to-live (TTL) based on their source type. Expired memories are filtered from search results at once, and the periodic memory GC deletes them.

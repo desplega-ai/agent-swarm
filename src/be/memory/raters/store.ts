@@ -1,3 +1,4 @@
+import { memoryVisible } from "@/be/memory/project-visibility";
 import { getStorage } from "@/be/storage";
 import { ensure } from "../../../utils/business-use";
 import { type RatingEvent, REFERENCES_SOURCE_MAX_LENGTH, sanitizeReferencesSource } from "./types";
@@ -33,6 +34,8 @@ export type ApplyRatingResult = {
 export type ApplyRatingContext = {
   taskId?: string;
   contextKey?: string;
+  viewer?: { agentId: string; allowedVisibilities: readonly string[]; canReadOthers?: boolean };
+  requireRetrieval?: boolean;
 };
 
 export class ExplicitSelfDuplicateError extends Error {
@@ -103,9 +106,25 @@ export async function applyRating(
     const lateRejects: ApplyRatingResult["rejected"] = [];
     const appliedEvents: AppliedEntry[] = [];
     for (const { event, sanitizedReferencesSource } of accepted) {
-      const exists = await repo.memoryExists(event.memoryId);
-      if (!exists) {
+      const viewer = ctx.viewer;
+      const memory = viewer ? await repo.getScopeOwner(event.memoryId) : undefined;
+      const readable = viewer
+        ? memory &&
+          memoryVisible(memory, viewer.allowedVisibilities) &&
+          (viewer.canReadOthers || memory.scope === "swarm" || memory.agentId === viewer.agentId)
+        : await repo.memoryExists(event.memoryId);
+      if (!readable) {
         lateRejects.push({ event, reason: "memoryId not found in agent_memory" });
+        continue;
+      }
+      if (
+        ctx.requireRetrieval &&
+        (!ctx.taskId || !(await repo.hasRetrievalForTask(ctx.taskId, event.memoryId)))
+      ) {
+        lateRejects.push({
+          event,
+          reason: "The memory must have been retrieved by this task before it can be rated.",
+        });
         continue;
       }
       const alphaDelta = Math.max(0, event.signal) * event.weight;

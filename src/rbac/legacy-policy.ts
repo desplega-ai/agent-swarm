@@ -299,6 +299,8 @@ export const LEGACY_POLICY = {
   "memory.edit.any": leadOrResourceOwner,
   "memory.write.consolidated": leadOnly,
   "memory.index": humanOrLeadOrResourceOwner,
+  "memory.visibility.admin": operatorOrUser,
+  "memory.publish.shared": leadOrOperatorOrUser,
   "memory.read.any": leadOrOperatorOrUser,
   "memory.delete.any": memoryDelete,
   "memory.reembed": leadOrOperatorOrUser,

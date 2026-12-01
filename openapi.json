@@ -129,6 +129,15 @@
               "null"
             ]
           },
+          "memoryProjectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "pattern": "^[a-z0-9][a-z0-9._-]*$"
+          },
+          "memoryProjectAgentId": {
+            "type": "string"
+          },
           "creatorAgentId": {
             "type": "string"
           },
@@ -3093,6 +3102,12 @@
             "enum": [
               "agent",
               "swarm"
+            ]
+          },
+          "visibility": {
+            "type": [
+              "string",
+              "null"
             ]
           },
           "key": {
@@ -8777,10 +8792,10 @@
             "schema": {
               "type": "string",
               "pattern": "^[\\x21-\\x7E]{1,255}$",
-              "description": "Optional key, 1-255 visible ASCII characters, scoped to the caller and the tool. The first successful call of a tool that is not read-only runs it and records its result; a later call with the same key and tool returns that result (with `Idempotent-Replayed: true`) and runs nothing, whatever its args. A call that fails or that the tool refuses records nothing. A second call while the first still runs waits for it, then gets a 409. Read-only tools ignore the key. Records expire after 7 days. Durable script runs send one on every ctx.swarm call."
+              "description": "Optional key, 1-255 visible ASCII characters, scoped to the caller and the tool. The first successful call of a tool that is not read-only runs it and records its result; a later call with the same key and tool returns that result (with `Idempotent-Replayed: true`) and runs nothing, whatever its args. A call that fails or that the tool refuses records nothing. A second call while the first still runs waits for it, then gets a 409. Read-only tools ignore the key. Records expire after 7 days. Durable script runs send one on every ctx.swarm call. In project memory mode, memory searches run fresh and protected memory writes replay an acknowledgement scoped to the caller and authorized task."
             },
             "required": false,
-            "description": "Optional key, 1-255 visible ASCII characters, scoped to the caller and the tool. The first successful call of a tool that is not read-only runs it and records its result; a later call with the same key and tool returns that result (with `Idempotent-Replayed: true`) and runs nothing, whatever its args. A call that fails or that the tool refuses records nothing. A second call while the first still runs waits for it, then gets a 409. Read-only tools ignore the key. Records expire after 7 days. Durable script runs send one on every ctx.swarm call.",
+            "description": "Optional key, 1-255 visible ASCII characters, scoped to the caller and the tool. The first successful call of a tool that is not read-only runs it and records its result; a later call with the same key and tool returns that result (with `Idempotent-Replayed: true`) and runs nothing, whatever its args. A call that fails or that the tool refuses records nothing. A second call while the first still runs waits for it, then gets a 409. Read-only tools ignore the key. Records expire after 7 days. Durable script runs send one on every ctx.swarm call. In project memory mode, memory searches run fresh and protected memory writes replay an acknowledgement scoped to the caller and authorized task.",
             "name": "Idempotency-Key",
             "in": "header"
           }
@@ -13428,6 +13443,16 @@
           },
           "400": {
             "description": "Invalid or disallowed SQL, including queries that read credential tables",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Project memory visibility reserves unscoped SQL for operators and admins",
             "content": {
               "application/json": {
                 "schema": {
@@ -30755,6 +30780,13 @@
                       "swarm"
                     ]
                   },
+                  "visibility": {
+                    "type": "string",
+                    "enum": [
+                      "project",
+                      "shared"
+                    ]
+                  },
                   "source": {
                     "type": "string",
                     "enum": [
@@ -30827,7 +30859,7 @@
             }
           },
           "400": {
-            "description": "Validation error, or a sourcePath under /longterm that is not an allowed memory key",
+            "description": "Validation error, disabled project visibility, or a sourcePath under /longterm that is not an allowed memory key",
             "content": {
               "application/json": {
                 "schema": {
@@ -30837,7 +30869,7 @@
             }
           },
           "403": {
-            "description": "sourcePath is under a lead-only /longterm root and the caller is not the lead",
+            "description": "Caller may not use the requested task, memory visibility, owner or sourcePath",
             "content": {
               "application/json": {
                 "schema": {
@@ -31530,7 +31562,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Keyed memories grouped by (key, scope, agentId). accessCount is summed over chunk rows; rating pools alpha/beta over chunk rows; estTokens = ceil(chars / 4)",
+            "description": "Keyed memories grouped by key, scope, owner, and visibility. Access counts and ratings aggregate over the chunks.",
             "content": {
               "application/json": {
                 "schema": {
@@ -32140,6 +32172,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "Swarm-wide health is restricted in project visibility mode",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -32385,6 +32427,16 @@
           },
           "400": {
             "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Swarm-wide usefulness is restricted in project visibility mode",
             "content": {
               "application/json": {
                 "schema": {
@@ -32670,6 +32722,140 @@
         }
       }
     },
+    "/api/memory/{id}/visibility": {
+      "post": {
+        "operationId": "memory_classifyVisibility",
+        "summary": "Classify a memory document's visibility",
+        "description": "Apply visibility to the memory and any chunks with the same document key. Operators can classify legacy records before enabling project memory visibility.",
+        "tags": [
+          "Memory"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "visibility": {
+                        "type": "string",
+                        "enum": [
+                          "shared"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "visibility"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "visibility": {
+                        "type": "string",
+                        "enum": [
+                          "project"
+                        ]
+                      },
+                      "projectId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 120,
+                        "pattern": "^[a-z0-9][a-z0-9._-]*$"
+                      }
+                    },
+                    "required": [
+                      "visibility",
+                      "projectId"
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Memory classified",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "classified": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    }
+                  },
+                  "required": [
+                    "classified"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller may not classify memory visibility",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Memory not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A document with this key already exists in the target visibility",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/memory/rate": {
       "post": {
         "summary": "Submit RatingEvents to update memory usefulness posteriors",
@@ -32792,6 +32978,16 @@
           },
           "400": {
             "description": "Validation error or explicit-self R6 spam-guard rejection",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Memory not found in project context",
             "content": {
               "application/json": {
                 "schema": {
@@ -33583,6 +33779,16 @@
           },
           "400": {
             "description": "Invalid or disallowed query",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Project memory visibility reserves metric SQL for operators and admins",
             "content": {
               "application/json": {
                 "schema": {
@@ -42374,6 +42580,13 @@
                     "minLength": 1,
                     "description": "A registered repo (`swarm_repos`), as `owner/repo` or its URL. The worker clones or refreshes it and loads its `CLAUDE.md`. Stored as the registered repo's URL; an unregistered or ambiguous repo is a 400."
                   },
+                  "memoryProjectId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120,
+                    "pattern": "^[a-z0-9][a-z0-9._-]*$",
+                    "description": "Operator-assigned memory project for this pinned task. Reuse the same project ID across repositories."
+                  },
                   "parentTaskId": {
                     "type": "string"
                   },
@@ -42493,7 +42706,7 @@
             }
           },
           "403": {
-            "description": "Parent/session access denied, unauthorized chat-thread or Slack-thread binding, routing requirements reject the assignment, or an Idempotency-Key replay of a task whose session the caller can no longer read",
+            "description": "Parent/session access denied, unauthorized project grant, chat-thread or Slack-thread binding, routing requirements reject the assignment, or an Idempotency-Key replay of a task whose session the caller can no longer read",
             "content": {
               "application/json": {
                 "schema": {

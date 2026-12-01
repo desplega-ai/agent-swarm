@@ -7,7 +7,16 @@ import {
   nowIso,
 } from "../dialect";
 import type { SqlExecutor } from "../executor";
-import { dialectFragment, EMPTY, SqlQuery, sql, sqlIdent, sqlJoin, sqlList, sqlWhere } from "../sql";
+import {
+  dialectFragment,
+  EMPTY,
+  SqlQuery,
+  sql,
+  sqlIdent,
+  sqlJoin,
+  sqlList,
+  sqlWhere,
+} from "../sql";
 
 /**
  * Domain: tasks (`agent_tasks`, `agent_tasks_fts*`, `task_attachments`,
@@ -85,6 +94,8 @@ export type TaskRoutingSource = (typeof TASK_ROUTING_SOURCES)[number];
 /** One `agent_tasks` row. */
 export type TaskRow = {
   id: string;
+  memoryProjectId?: string | null;
+  memoryProjectAgentId?: string | null;
   key: string;
   agentId: string | null;
   creatorAgentId: string | null;
@@ -661,6 +672,8 @@ export type NewSteeringMessage = {
 /** The columns `createTaskExtended` writes on a new `agent_tasks` row (flags as JS booleans). */
 export type NewTaskRow = {
   id: string;
+  memoryProjectId?: string | null;
+  memoryProjectAgentId?: string | null;
   key: string;
   agentId: string | null;
   creatorAgentId: string | null;
@@ -3322,7 +3335,8 @@ export abstract class BaseTasksRepository implements TasksRepository {
         "modelTier", effort, profile, "modelGroup", "fallbackHops", "scheduleId",
         "workflowRunId", "workflowRunStepId", "outputSchema", "followUpConfig", "requestedByUserId",
         "requestedByUserIdInherited", "contextKey", "routingAffinity", "swarmVersion", "createdAt",
-        "lastUpdatedAt", created_by, updated_by, "isHumanFree", "sourceStepId", "sourceScriptRunId"
+        "lastUpdatedAt", created_by, updated_by, "isHumanFree", "sourceStepId", "sourceScriptRunId",
+        "memoryProjectId", "memoryProjectAgentId"
       ) VALUES (
         ${r.id}, ${r.key}, ${r.agentId}, ${r.creatorAgentId}, ${r.task}, ${r.status}, ${r.source},
         ${r.routing_reason}, ${r.routing_source}, ${r.routing_note}, ${r.taskType}, ${jsonText(r.tags)},
@@ -3338,7 +3352,8 @@ export abstract class BaseTasksRepository implements TasksRepository {
         ${r.workflowRunId}, ${r.workflowRunStepId}, ${jsonText(r.outputSchema)}, ${jsonText(r.followUpConfig)},
         ${r.requestedByUserId}, ${r.requestedByUserIdInherited}, ${r.contextKey},
         ${r.routingAffinity}, ${r.swarmVersion}, ${r.createdAt}, ${r.lastUpdatedAt},
-        ${r.created_by}, ${r.updated_by}, ${r.isHumanFree}, ${r.sourceStepId}, ${r.sourceScriptRunId}
+        ${r.created_by}, ${r.updated_by}, ${r.isHumanFree}, ${r.sourceStepId}, ${r.sourceScriptRunId},
+        ${r.memoryProjectId ?? null}, ${r.memoryProjectAgentId ?? null}
       ) RETURNING *`),
     );
   }

@@ -1,9 +1,16 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
+import { getAgentById } from "@/be/db";
+import {
+  memoryProjectVisibilityEnabled,
+  resolveMemoryProjectContext,
+} from "@/be/memory/project-visibility";
+import { applyRating, ExplicitSelfDuplicateError } from "@/be/memory/raters/store";
 import { REFERENCES_SOURCE_MAX_LENGTH, sanitizeReferencesSource } from "@/be/memory/raters/types";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
 import { getApiKey } from "@/utils/api-key";
 import { getScriptApiBaseUrl } from "@/utils/constants";
+import { getCurrentRequestAuth } from "@/utils/request-auth-context";
 
 /**
  * Plan: thoughts/taras/plans/2026-05-05-memory-rater-v1.5/step-5.md §1
@@ -93,9 +100,6 @@ export const registerMemoryRateTool = (server: McpServer) => {
         cleanedReferencesSource = cleaned;
       }
 
-      const apiUrl = getScriptApiBaseUrl();
-      const apiKey = getApiKey();
-
       const event = {
         memoryId: resolvedMemoryId,
         signal: useful ? 1 : -1,
@@ -109,6 +113,36 @@ export const registerMemoryRateTool = (server: McpServer) => {
       };
 
       try {
+        if (memoryProjectVisibilityEnabled()) {
+          // Reuse the caller's authenticated task context. The legacy HTTP
+          // bridge uses the server's API key and cannot carry this identity.
+          const { agentId } = requestInfo;
+          const agent = await getAgentById(agentId);
+          const isLead = agent?.isLead === true;
+          const context = await resolveMemoryProjectContext(
+            { kind: "agent", agentId, isLead },
+            getCurrentRequestAuth(),
+            event.taskId,
+          );
+          if (context?.taskId !== event.taskId) {
+            return toolErr("Memory rating requires an authorized task.");
+          }
+          const result = await applyRating([event], {
+            taskId: event.taskId,
+            requireRetrieval: true,
+            viewer: {
+              agentId,
+              canReadOthers: isLead,
+              allowedVisibilities: context.allowedVisibilities,
+            },
+          });
+          return result.applied
+            ? toolOk(`Memory ${resolvedMemoryId} rated as ${useful ? "useful" : "not useful"}.`)
+            : toolErr(result.rejected[0]?.reason ?? "Memory rating was rejected.");
+        }
+
+        const apiUrl = getScriptApiBaseUrl();
+        const apiKey = getApiKey();
         const response = await fetch(`${apiUrl}/api/memory/rate`, {
           method: "POST",
           headers: {
@@ -143,6 +177,7 @@ export const registerMemoryRateTool = (server: McpServer) => {
 
         return toolOk(`Memory ${resolvedMemoryId} rated as ${useful ? "useful" : "not useful"}.`);
       } catch (err) {
+        if (err instanceof ExplicitSelfDuplicateError) return toolErr(DUPLICATE_MESSAGE);
         return toolErr(`Memory rating failed: ${(err as Error).message}`);
       }
     },

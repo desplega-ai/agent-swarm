@@ -19,6 +19,7 @@ export type AgentMemoryRow = {
   id: string;
   agentId: string | null;
   scope: string;
+  visibility: string | null;
   name: string;
   content: string;
   summary: string | null;
@@ -49,6 +50,7 @@ export type NewMemory = {
   id: string;
   agentId: string | null;
   scope: string;
+  visibility?: string | null;
   key: string;
   name: string;
   content: string;
@@ -94,14 +96,22 @@ export type MemoryChunkUpdate = {
 
 export type MemoryScrubColumns = { name: string; content: string; summary: string | null };
 
-/** Owner of a document: the rows sharing (key, scope, agentId). A NULL agentId matches NULL. */
-export type MemoryDocumentOwner = { key: string; scope: string; agentId: string | null };
+/** The rows sharing key, scope, owner, and visibility. NULL owners match NULL. */
+export type MemoryDocumentOwner = {
+  key: string;
+  scope: string;
+  agentId: string | null;
+  /** undefined keeps the legacy lookup; null selects unclassified rows only. */
+  visibility?: string | null;
+};
 
 /** Visibility and filter of a memory search or list. */
 export type MemoryFilter = {
   agentId: string;
   scope: string;
   isLead: boolean;
+  /** undefined applies no project restriction. An empty array matches nothing. */
+  allowedVisibilities?: readonly string[];
   keyPrefix?: string;
   source?: string;
 };
@@ -117,6 +127,8 @@ export type MemorySearchFilter = MemoryFilter & {
 
 export type MemoryListFilter = MemoryFilter & {
   ownerAgentId?: string;
+  visibility?: string | null;
+  exactSourcePath?: string;
   /** Lowercased, trimmed needle; matched as a substring of the lowercased sourcePath. */
   sourcePathNeedle?: string;
 };
@@ -227,6 +239,7 @@ export type MemoryOutgoingLinkRow = {
   targetName: string | null;
   targetScope: string | null;
   targetAgentId: string | null;
+  targetVisibility: string | null;
 };
 
 export type MemoryBacklinkRow = {
@@ -248,6 +261,7 @@ export type MemoryGraphNeighborRow = AgentMemoryRow & {
 export type MemoryKeySummaryRow = {
   key: string;
   scope: string;
+  visibility: string | null;
   agentId: string | null;
   memoryId: string;
   name: string;
@@ -313,7 +327,12 @@ export interface MemoryRepository {
   // ---- agent_memory: rows ----
   insertMemory(row: NewMemory): Promise<AgentMemoryRow | null>;
   insertMemoryVersion(row: NewMemoryVersion): Promise<void>;
-  findMemoryById(id: string): Promise<AgentMemoryRow | null>;
+  findMemoryById(
+    id: string,
+    allowedVisibilities?: readonly string[],
+    visibility?: string | null,
+  ): Promise<AgentMemoryRow | null>;
+  setVisibility(ids: string[], visibility: string): Promise<void>;
   /** Bump accessedAt and accessCount of one row. */
   touchMemory(id: string, now: string): Promise<void>;
   /** Ids of the document's rows of one source. Order unspecified (callers use the set). */
@@ -322,7 +341,10 @@ export interface MemoryRepository {
   listDocumentIds(owner: MemoryDocumentOwner): Promise<string[]>;
   deleteMemoriesByIds(ids: string[]): Promise<number>;
   /** The lowest-chunkIndex row of the document. */
-  findFirstChunk(owner: MemoryDocumentOwner): Promise<AgentMemoryRow | null>;
+  findFirstChunk(
+    owner: MemoryDocumentOwner,
+    allowedVisibilities?: readonly string[],
+  ): Promise<AgentMemoryRow | null>;
   /** Every row of the document, chunkIndex ascending (ties in engine order). */
   listChunks(owner: MemoryDocumentOwner): Promise<AgentMemoryRow[]>;
   /** Any one row id of the document, or null. */
@@ -340,8 +362,11 @@ export interface MemoryRepository {
   /** Order unspecified (engine scan order). */
   listForReembedding(agentId?: string): Promise<{ id: string; content: string }[]>;
   /** Order unspecified (callers use the set). */
-  listIdsBySourcePath(sourcePath: string, agentId: string): Promise<string[]>;
-  deleteBySourcePath(sourcePath: string, agentId: string): Promise<number>;
+  listIdsBySourcePath(
+    sourcePath: string,
+    agentId: string,
+    visibility?: string | null,
+  ): Promise<string[]>;
   /** Ids whose expiresAt is at or before now, id ascending. */
   listExpiredIds(): Promise<string[]>;
   /** The ids among `ids` that are still expired. Order unspecified (callers use the set). */
@@ -369,11 +394,18 @@ export interface MemoryRepository {
     taskId: string,
     contentHash: string,
     learningsRoot: string,
+    visibility?: string | null,
   ): Promise<{ id: string; key: string } | null>;
-  findSwarmIdByKey(key: string): Promise<string | null>;
+  findSwarmIdByKey(key: string, visibility?: string | null): Promise<string | null>;
   /** One id whose name matches, own or swarm scope (engine order picks). */
-  findIdByNameVisible(name: string, agentId: string): Promise<string | null>;
-  getScopeOwner(id: string): Promise<{ scope: string; agentId: string | null } | null>;
+  findIdByNameVisible(
+    name: string,
+    agentId: string,
+    allowedVisibilities?: readonly string[],
+  ): Promise<string | null>;
+  getScopeOwner(
+    id: string,
+  ): Promise<Pick<AgentMemoryRow, "scope" | "agentId" | "visibility"> | null>;
   getPosteriorsByIds(ids: string[]): Promise<{ id: string; alpha: number; beta: number }[]>;
   /** Bump accessedAt/accessCount on each id. */
   recordAccesses(ids: string[], now: string): Promise<void>;
@@ -425,7 +457,11 @@ export interface MemoryRepository {
     reader?: MemoryReadExecutor,
   ): Promise<AgentMemoryRow[]>;
   /** Full rows of `ids`. Order unspecified (callers key by id). */
-  listRowsByIds(ids: string[], reader?: MemoryReadExecutor): Promise<AgentMemoryRow[]>;
+  listRowsByIds(
+    ids: string[],
+    reader?: MemoryReadExecutor,
+    allowedVisibilities?: readonly string[],
+  ): Promise<AgentMemoryRow[]>;
   /** id + embedding of `ids`. Order unspecified (callers key by id). */
   listEmbeddingsByIds(
     ids: string[],
@@ -502,7 +538,7 @@ export interface MemoryRepository {
   /** Newest first by retrievedAt (ties in engine order), at most `limit`. */
   listRetrievalsForAgent(
     agentId: string,
-    filter: { taskId?: string; sessionId?: string },
+    filter: { taskId?: string; sessionId?: string; allowedVisibilities?: readonly string[] },
     snippetChars: number,
     limit: number,
   ): Promise<MemoryRetrievalListRow[]>;
@@ -524,7 +560,11 @@ export interface MemoryRepository {
   /** createdAt, then id. `viewerAgentId` undefined means a lead (no visibility filter). */
   listBacklinks(
     memoryId: string,
-    visibility: { isLead: boolean; viewerAgentId: string | null },
+    visibility: {
+      isLead: boolean;
+      viewerAgentId: string | null;
+      allowedVisibilities?: readonly string[];
+    },
   ): Promise<MemoryBacklinkRow[]>;
   /** One-hop memory neighbours. Order unspecified (callers reduce per neighbour). */
   listGraphNeighbors(parentIds: string[], filter: MemoryFilter): Promise<MemoryGraphNeighborRow[]>;
@@ -535,6 +575,7 @@ export interface MemoryRepository {
     prefix: string,
     visibleToAgentId: string | undefined,
     limit: number,
+    allowedVisibilities?: readonly string[],
   ): Promise<MemoryKeySummaryRow[]>;
   findChunkRowById(id: string): Promise<AgentMemoryRowNoEmbedding | null>;
   /** chunkIndex, createdAt, id. */
@@ -545,10 +586,11 @@ export interface MemoryRepository {
     scope?: string;
     agentId?: string | null;
     visibleToAgentId?: string;
+    allowedVisibilities?: readonly string[];
   }): Promise<AgentMemoryRowNoEmbedding[]>;
 }
 
-const CHUNK_COLUMNS = sql`id, "agentId", scope, key, name, content, summary, source, "sourceTaskId",
+const CHUNK_COLUMNS = sql`id, "agentId", scope, visibility, key, name, content, summary, source, "sourceTaskId",
     "sourcePath", "chunkIndex", "totalChunks", tags, "createdAt", "updatedAt", "accessedAt", "expiresAt",
     "accessCount", "embeddingModel", alpha, beta, "contentHash", version`;
 
@@ -561,6 +603,15 @@ function prefixOf(alias: string): SqlQuery {
 /** `COALESCE("agentId", '') = COALESCE(?, '')`, the NULL-matching owner check. */
 function sameOwner(agentId: string | null): SqlQuery {
   return sql`COALESCE("agentId", '') = COALESCE(${agentId}, '')`;
+}
+
+/** Apply an exact namespace when supplied, including NULL for unclassified rows. */
+function exactVisibility(visibility: string | null | undefined): SqlQuery {
+  return visibility === undefined ? EMPTY : sql` AND visibility IS NOT DISTINCT FROM ${visibility}`;
+}
+
+function documentCondition(owner: MemoryDocumentOwner): SqlQuery {
+  return sql`key = ${owner.key} AND scope = ${owner.scope} AND ${sameOwner(owner.agentId)}${exactVisibility(owner.visibility)}`;
 }
 
 export abstract class BaseMemoryRepository implements MemoryRepository {
@@ -587,6 +638,12 @@ export abstract class BaseMemoryRepository implements MemoryRepository {
   /** `m.` (or nothing) before a column of the aliased table. */
   protected prefix(alias: string): SqlQuery {
     return prefixOf(alias);
+  }
+
+  protected visibilityCondition(allowed: readonly string[] | undefined, alias = ""): SqlQuery {
+    if (allowed === undefined) return EMPTY;
+    if (allowed.length === 0) return sql`FALSE`;
+    return sql`${prefixOf(alias)}visibility IN (${sqlList(allowed)})`;
   }
 
   /** Search visibility, in the order the conditions are written. */
@@ -641,6 +698,9 @@ export abstract class BaseMemoryRepository implements MemoryRepository {
     const p = prefixOf(alias);
     const conditions = [...leading];
     this.scopeConditions(conditions, filter.agentId, filter.scope, filter.isLead, alias);
+    if (filter.allowedVisibilities !== undefined) {
+      conditions.push(this.visibilityCondition(filter.allowedVisibilities, alias));
+    }
     this.keyPrefixCondition(conditions, filter.keyPrefix, alias);
     if (filter.excludeReviewTaskCompletions) {
       conditions.push(this.notReviewTaskCompletion(alias, filter.excludeReviewTaskCompletions));
@@ -669,8 +729,8 @@ export abstract class BaseMemoryRepository implements MemoryRepository {
 
   insertMemory(r: NewMemory): Promise<AgentMemoryRow | null> {
     return this.db.get<AgentMemoryRow>(sql`
-      INSERT INTO agent_memory (id, "agentId", scope, key, name, content, summary, source, "sourceTaskId", "sourcePath", "chunkIndex", "totalChunks", tags, "createdAt", "updatedAt", "accessedAt", "expiresAt", "accessCount", "embeddingModel", "contextKey", "contentHash", version)
-      VALUES (${r.id}, ${r.agentId}, ${r.scope}, ${r.key}, ${r.name}, ${r.content}, ${r.summary}, ${r.source}, ${r.sourceTaskId}, ${r.sourcePath}, ${r.chunkIndex}, ${r.totalChunks}, ${jsonText(r.tags)}, ${r.now}, ${r.now}, ${r.now}, ${r.expiresAt}, ${0}, ${null}, ${r.contextKey}, ${r.contentHash}, ${r.version}) RETURNING *`);
+      INSERT INTO agent_memory (id, "agentId", scope, visibility, key, name, content, summary, source, "sourceTaskId", "sourcePath", "chunkIndex", "totalChunks", tags, "createdAt", "updatedAt", "accessedAt", "expiresAt", "accessCount", "embeddingModel", "contextKey", "contentHash", version)
+      VALUES (${r.id}, ${r.agentId}, ${r.scope}, ${r.visibility ?? null}, ${r.key}, ${r.name}, ${r.content}, ${r.summary}, ${r.source}, ${r.sourceTaskId}, ${r.sourcePath}, ${r.chunkIndex}, ${r.totalChunks}, ${jsonText(r.tags)}, ${r.now}, ${r.now}, ${r.now}, ${r.expiresAt}, ${0}, ${null}, ${r.contextKey}, ${r.contentHash}, ${r.version}) RETURNING *`);
   }
 
   async insertMemoryVersion(v: NewMemoryVersion): Promise<void> {
@@ -679,8 +739,23 @@ export abstract class BaseMemoryRepository implements MemoryRepository {
       VALUES (${v.id}, ${v.memoryId}, ${v.version}, ${v.content}, ${v.contentHash}, ${v.intent}, ${v.operation}, ${v.changedByAgentId}, ${v.now}, ${v.now}, ${v.changedByAgentId}, ${v.changedByAgentId})`);
   }
 
-  findMemoryById(id: string): Promise<AgentMemoryRow | null> {
-    return this.db.get<AgentMemoryRow>(sql`SELECT * FROM agent_memory WHERE id = ${id}`);
+  findMemoryById(
+    id: string,
+    allowedVisibilities?: readonly string[],
+    visibility?: string | null,
+  ): Promise<AgentMemoryRow | null> {
+    const where = sqlWhere([
+      sql`id = ${id}${exactVisibility(visibility)}`,
+      this.visibilityCondition(allowedVisibilities),
+    ]);
+    return this.db.get<AgentMemoryRow>(sql`SELECT * FROM agent_memory${where}`);
+  }
+
+  async setVisibility(ids: string[], visibility: string): Promise<void> {
+    if (ids.length === 0) return;
+    await this.db.run(
+      sql`UPDATE agent_memory SET visibility = ${visibility} WHERE id IN (${sqlList(ids)})`,
+    );
   }
 
   async touchMemory(id: string, now: string): Promise<void> {
@@ -692,13 +767,13 @@ export abstract class BaseMemoryRepository implements MemoryRepository {
   async listDocumentIdsOfSource(owner: MemoryDocumentOwner, source: string): Promise<string[]> {
     const rows = await this.db.query<{ id: string }>(sql`
       SELECT id FROM agent_memory
-       WHERE key = ${owner.key} AND scope = ${owner.scope} AND ${sameOwner(owner.agentId)} AND source = ${source}`);
+       WHERE ${documentCondition(owner)} AND source = ${source}`);
     return rows.map((row) => row.id);
   }
 
   async listDocumentIds(owner: MemoryDocumentOwner): Promise<string[]> {
     const rows = await this.db.query<{ id: string }>(
-      sql`SELECT id FROM agent_memory WHERE key = ${owner.key} AND scope = ${owner.scope} AND ${sameOwner(owner.agentId)}`,
+      sql`SELECT id FROM agent_memory WHERE ${documentCondition(owner)}`,
     );
     return rows.map((row) => row.id);
   }
@@ -709,25 +784,31 @@ export abstract class BaseMemoryRepository implements MemoryRepository {
     return result.changes;
   }
 
-  findFirstChunk(owner: MemoryDocumentOwner): Promise<AgentMemoryRow | null> {
+  findFirstChunk(
+    owner: MemoryDocumentOwner,
+    allowedVisibilities?: readonly string[],
+  ): Promise<AgentMemoryRow | null> {
+    const where = sqlWhere([
+      documentCondition(owner),
+      this.visibilityCondition(allowedVisibilities),
+    ]);
     return this.db.get<AgentMemoryRow>(sql`
-      SELECT * FROM agent_memory
-       WHERE key = ${owner.key} AND scope = ${owner.scope} AND ${sameOwner(owner.agentId)}
-       ORDER BY "chunkIndex" ASC
+      SELECT * FROM agent_memory${where}
+       ORDER BY "chunkIndex", id
        LIMIT 1`);
   }
 
   listChunks(owner: MemoryDocumentOwner): Promise<AgentMemoryRow[]> {
     return this.db.query<AgentMemoryRow>(sql`
       SELECT * FROM agent_memory
-       WHERE key = ${owner.key} AND scope = ${owner.scope} AND ${sameOwner(owner.agentId)}
+       WHERE ${documentCondition(owner)}
        ORDER BY "chunkIndex" ASC`);
   }
 
   async findAnyIdOfDocument(owner: MemoryDocumentOwner): Promise<string | null> {
     const row = await this.db.get<{ id: string }>(sql`
       SELECT id FROM agent_memory
-       WHERE key = ${owner.key} AND scope = ${owner.scope} AND ${sameOwner(owner.agentId)}
+       WHERE ${documentCondition(owner)}
        LIMIT 1`);
     return row?.id ?? null;
   }
@@ -762,18 +843,15 @@ export abstract class BaseMemoryRepository implements MemoryRepository {
     return this.db.query(sql`SELECT id, content FROM agent_memory`);
   }
 
-  async listIdsBySourcePath(sourcePath: string, agentId: string): Promise<string[]> {
+  async listIdsBySourcePath(
+    sourcePath: string,
+    agentId: string,
+    visibility?: string | null,
+  ): Promise<string[]> {
     const rows = await this.db.query<{ id: string }>(
-      sql`SELECT id FROM agent_memory WHERE "sourcePath" = ${sourcePath} AND "agentId" = ${agentId}`,
+      sql`SELECT id FROM agent_memory WHERE "sourcePath" = ${sourcePath} AND "agentId" = ${agentId}${exactVisibility(visibility)}`,
     );
     return rows.map((row) => row.id);
-  }
-
-  async deleteBySourcePath(sourcePath: string, agentId: string): Promise<number> {
-    const result = await this.db.run(
-      sql`DELETE FROM agent_memory WHERE "sourcePath" = ${sourcePath} AND "agentId" = ${agentId}`,
-    );
-    return result.changes;
   }
 
   async listExpiredIds(): Promise<string[]> {
@@ -849,6 +927,13 @@ export abstract class BaseMemoryRepository implements MemoryRepository {
   protected listWhere(filter: MemoryListFilter): SqlQuery {
     const conditions: SqlQuery[] = [];
     this.scopeConditions(conditions, filter.agentId, filter.scope, filter.isLead);
+    conditions.push(this.visibilityCondition(filter.allowedVisibilities));
+    if (filter.visibility !== undefined) {
+      conditions.push(sql`visibility IS NOT DISTINCT FROM ${filter.visibility}`);
+    }
+    if (filter.exactSourcePath !== undefined) {
+      conditions.push(sql`"sourcePath" = ${filter.exactSourcePath}`);
+    }
     this.keyPrefixCondition(conditions, filter.keyPrefix);
     if (filter.ownerAgentId) conditions.push(sql`"agentId" = ${filter.ownerAgentId}`);
     if (filter.source) conditions.push(sql`source = ${filter.source}`);
@@ -901,29 +986,38 @@ export abstract class BaseMemoryRepository implements MemoryRepository {
     taskId: string,
     contentHash: string,
     learningsRoot: string,
+    visibility?: string | null,
   ): Promise<{ id: string; key: string } | null> {
     return this.db.get<{ id: string; key: string }>(sql`
       SELECT id, key FROM agent_memory
-       WHERE "sourceTaskId" = ${taskId} AND "contentHash" = ${contentHash} AND ${likeAsciiCi(sql`key`, sql`${`${learningsRoot}/%`}`)}
+       WHERE "sourceTaskId" = ${taskId} AND "contentHash" = ${contentHash} AND ${likeAsciiCi(sql`key`, sql`${`${learningsRoot}/%`}`)}${exactVisibility(visibility)}
        LIMIT 1`);
   }
 
-  async findSwarmIdByKey(key: string): Promise<string | null> {
+  async findSwarmIdByKey(key: string, visibility?: string | null): Promise<string | null> {
     const row = await this.db.get<{ id: string }>(
-      sql`SELECT id FROM agent_memory WHERE scope = 'swarm' AND key = ${key} LIMIT 1`,
+      sql`SELECT id FROM agent_memory WHERE scope = 'swarm' AND key = ${key}${exactVisibility(visibility)} LIMIT 1`,
     );
     return row?.id ?? null;
   }
 
-  async findIdByNameVisible(name: string, agentId: string): Promise<string | null> {
-    const row = await this.db.get<{ id: string }>(
-      sql`SELECT id FROM agent_memory WHERE name = ${name} AND ("agentId" = ${agentId} OR scope = 'swarm') LIMIT 1`,
-    );
+  async findIdByNameVisible(
+    name: string,
+    agentId: string,
+    allowedVisibilities?: readonly string[],
+  ): Promise<string | null> {
+    const where = sqlWhere([
+      sql`name = ${name} AND ("agentId" = ${agentId} OR scope = 'swarm')`,
+      this.visibilityCondition(allowedVisibilities),
+    ]);
+    const row = await this.db.get<{ id: string }>(sql`SELECT id FROM agent_memory${where} LIMIT 1`);
     return row?.id ?? null;
   }
 
-  getScopeOwner(id: string): Promise<{ scope: string; agentId: string | null } | null> {
-    return this.db.get(sql`SELECT scope, "agentId" FROM agent_memory WHERE id = ${id}`);
+  getScopeOwner(
+    id: string,
+  ): Promise<Pick<AgentMemoryRow, "scope" | "agentId" | "visibility"> | null> {
+    return this.db.get(sql`SELECT scope, "agentId", visibility FROM agent_memory WHERE id = ${id}`);
   }
 
   async getPosteriorsByIds(ids: string[]): Promise<{ id: string; alpha: number; beta: number }[]> {
@@ -992,11 +1086,17 @@ export abstract class BaseMemoryRepository implements MemoryRepository {
     );
   }
 
-  async listRowsByIds(ids: string[], reader?: MemoryReadExecutor): Promise<AgentMemoryRow[]> {
+  async listRowsByIds(
+    ids: string[],
+    reader?: MemoryReadExecutor,
+    allowedVisibilities?: readonly string[],
+  ): Promise<AgentMemoryRow[]> {
     if (ids.length === 0) return [];
-    return this.via(reader).query<AgentMemoryRow>(
-      sql`SELECT * FROM agent_memory WHERE id IN (${sqlList(ids)})`,
-    );
+    const where = sqlWhere([
+      sql`id IN (${sqlList(ids)})`,
+      this.visibilityCondition(allowedVisibilities),
+    ]);
+    return this.via(reader).query<AgentMemoryRow>(sql`SELECT * FROM agent_memory${where}`);
   }
 
   async listEmbeddingsByIds(
@@ -1122,11 +1222,18 @@ export abstract class BaseMemoryRepository implements MemoryRepository {
 
   listRetrievalsForAgent(
     agentId: string,
-    filter: { taskId?: string; sessionId?: string },
+    filter: { taskId?: string; sessionId?: string; allowedVisibilities?: readonly string[] },
     snippetChars: number,
     limit: number,
   ): Promise<MemoryRetrievalListRow[]> {
-    const conditions = [sql`mr."agentId" = ${agentId}`];
+    const conditions = [
+      sql`mr."agentId" = ${agentId}`,
+      this.visibilityCondition(filter.allowedVisibilities, "am"),
+    ];
+    if (filter.allowedVisibilities !== undefined) {
+      // A past retrieval does not grant access to another agent's private memory.
+      this.scopeConditions(conditions, agentId, "all", false, "am");
+    }
     if (filter.taskId) conditions.push(sql`mr."taskId" = ${filter.taskId}`);
     if (filter.sessionId) conditions.push(sql`mr."sessionId" = ${filter.sessionId}`);
     return this.db.query<MemoryRetrievalListRow>(sql`
@@ -1239,7 +1346,8 @@ export abstract class BaseMemoryRepository implements MemoryRepository {
       SELECT ml.id, ml."linkType", ml."targetKind", ml."targetId", ml.strength,
              ml.resolver, ml."sourceText", ml."createdAt",
              m.id AS "targetMemoryId", m.name AS "targetName",
-             m.scope AS "targetScope", m."agentId" AS "targetAgentId"
+             m.scope AS "targetScope", m."agentId" AS "targetAgentId",
+             m.visibility AS "targetVisibility"
         FROM memory_link ml
         LEFT JOIN agent_memory m
           ON ml."targetKind" = 'memory'
@@ -1251,12 +1359,17 @@ export abstract class BaseMemoryRepository implements MemoryRepository {
 
   listBacklinks(
     memoryId: string,
-    visibility: { isLead: boolean; viewerAgentId: string | null },
+    visibility: {
+      isLead: boolean;
+      viewerAgentId: string | null;
+      allowedVisibilities?: readonly string[];
+    },
   ): Promise<MemoryBacklinkRow[]> {
     const conditions = [
       sql`ml."targetKind" = 'memory'`,
       sql`ml."targetId" = ${memoryId}`,
       sql`(m."expiresAt" IS NULL OR m."expiresAt" > ${nowText})`,
+      this.visibilityCondition(visibility.allowedVisibilities, "m"),
     ];
     if (!visibility.isLead) {
       conditions.push(sql`(m."agentId" = ${visibility.viewerAgentId} OR m.scope = 'swarm')`);
@@ -1279,6 +1392,7 @@ export abstract class BaseMemoryRepository implements MemoryRepository {
       sql`ml.from_memory_id IN (${sqlList(parentIds)})`,
       sql`ml."targetKind" = 'memory'`,
       sql`(m."expiresAt" IS NULL OR m."expiresAt" > ${nowText})`,
+      this.visibilityCondition(filter.allowedVisibilities, "m"),
     ];
     this.scopeConditions(conditions, filter.agentId, filter.scope, filter.isLead, "m");
     if (filter.source) conditions.push(sql`m.source = ${filter.source}`);
@@ -1296,21 +1410,25 @@ export abstract class BaseMemoryRepository implements MemoryRepository {
     prefix: string,
     visibleToAgentId: string | undefined,
     limit: number,
+    allowedVisibilities?: readonly string[],
   ): Promise<MemoryKeySummaryRow[]> {
-    const visibility =
-      visibleToAgentId !== undefined
-        ? sql`AND (m."agentId" = ${visibleToAgentId} OR m.scope = 'swarm')`
-        : EMPTY;
+    const conditions = [
+      sql`m.key IS NOT NULL AND substr(m.key, 1, length(${prefix})) = ${prefix}`,
+      this.visibilityCondition(allowedVisibilities, "m"),
+    ];
+    if (visibleToAgentId !== undefined) {
+      conditions.push(sql`(m."agentId" = ${visibleToAgentId} OR m.scope = 'swarm')`);
+    }
     // substr/length: literal prefix match, so `%`, `_`, `*` in a key are text.
     return this.db.query<MemoryKeySummaryRow>(sql`
       WITH docs AS (
         SELECT m.*,
                ROW_NUMBER() OVER (
-                 PARTITION BY m.key, m.scope, COALESCE(m."agentId", '')
+                 PARTITION BY m.key, m.scope, COALESCE(m."agentId", ''), m.visibility
                  ORDER BY m."chunkIndex", m."createdAt", m.id
                ) AS rn
           FROM agent_memory m
-         WHERE m.key IS NOT NULL AND substr(m.key, 1, length(${prefix})) = ${prefix} ${visibility}
+         ${sqlWhere(conditions)}
       ),
       ratings AS (
         SELECT "memoryId",
@@ -1322,6 +1440,7 @@ export abstract class BaseMemoryRepository implements MemoryRepository {
       )
       SELECT d.key AS key,
              d.scope AS scope,
+             d.visibility,
              MAX(d."agentId") AS "agentId",
              MAX(CASE WHEN d.rn = 1 THEN d.id END) AS "memoryId",
              MAX(CASE WHEN d.rn = 1 THEN d.name END) AS name,
@@ -1342,8 +1461,8 @@ export abstract class BaseMemoryRepository implements MemoryRepository {
              MAX(COALESCE(d."updatedAt", d."createdAt")) AS "updatedAt"
         FROM docs d
         LEFT JOIN ratings r ON r."memoryId" = d.id
-       GROUP BY d.key, d.scope, COALESCE(d."agentId", '')
-       ORDER BY d.key, d.scope, COALESCE(d."agentId", '')
+       GROUP BY d.key, d.scope, COALESCE(d."agentId", ''), d.visibility
+       ORDER BY d.key, d.scope, COALESCE(d."agentId", ''), COALESCE(d.visibility, '')
        LIMIT ${limit}`);
   }
 
@@ -1356,7 +1475,7 @@ export abstract class BaseMemoryRepository implements MemoryRepository {
   listChunkRowsOfDocument(owner: MemoryDocumentOwner): Promise<AgentMemoryRowNoEmbedding[]> {
     return this.db.query<AgentMemoryRowNoEmbedding>(sql`
       SELECT ${CHUNK_COLUMNS} FROM agent_memory
-       WHERE key = ${owner.key} AND scope = ${owner.scope} AND COALESCE("agentId", '') = ${owner.agentId ?? ""}
+       WHERE ${documentCondition(owner)}
        ORDER BY "chunkIndex", "createdAt", id`);
   }
 
@@ -1365,8 +1484,12 @@ export abstract class BaseMemoryRepository implements MemoryRepository {
     scope?: string;
     agentId?: string | null;
     visibleToAgentId?: string;
+    allowedVisibilities?: readonly string[];
   }): Promise<AgentMemoryRowNoEmbedding[]> {
-    const conditions = [sql`key = ${filter.key}`];
+    const conditions = [
+      sql`key = ${filter.key}`,
+      this.visibilityCondition(filter.allowedVisibilities),
+    ];
     if (filter.scope) conditions.push(sql`scope = ${filter.scope}`);
     if (filter.agentId !== undefined) {
       conditions.push(sql`COALESCE("agentId", '') = ${filter.agentId ?? ""}`);
@@ -1376,6 +1499,6 @@ export abstract class BaseMemoryRepository implements MemoryRepository {
     }
     return this.db.query<AgentMemoryRowNoEmbedding>(sql`
       SELECT ${CHUNK_COLUMNS} FROM agent_memory WHERE ${sqlJoin(conditions, sql` AND `)}
-       ORDER BY scope, COALESCE("agentId", ''), "chunkIndex", "createdAt", id`);
+       ORDER BY scope, COALESCE("agentId", ''), COALESCE(visibility, ''), "chunkIndex", "createdAt", id`);
   }
 }

@@ -215,6 +215,7 @@ const HUMAN_ONLY_CONFIG_KEYS = new Set([
   UI_SPEC_SCRIPT_ACTIONS_KEY,
   "WORKFLOW_INPUT_ENV_ALLOWLIST",
   "RESTRICT_WORKER_WRITES",
+  "MEMORY_PROJECT_VISIBILITY",
   RBAC_DEFAULT_ROLE_KEY,
 ]);
 
@@ -551,7 +552,7 @@ const VALIDATED_KEYS: Record<string, ConfigValidator> = {
       : "RBAC_DEFAULT_ROLE must be a lowercase role name of at most 40 characters",
   SLACK_DEFAULT_TIMEZONE: (value) =>
     isValidTimezone(value) ? null : "SLACK_DEFAULT_TIMEZONE must be a valid IANA timezone",
-  ...booleanValidators(["RESTRICT_WORKER_WRITES"]),
+  ...booleanValidators(["RESTRICT_WORKER_WRITES", "MEMORY_PROJECT_VISIBILITY"]),
   WORKFLOW_INPUT_ENV_ALLOWLIST: validateWorkflowInputEnvAllowlist,
   [UI_SPEC_SCRIPT_ACTIONS_KEY]: validateScriptActionAllowlist,
   ...booleanValidators(["RUNTIME_POOLS_ENABLED", "DOCKER_HARDENED"]),

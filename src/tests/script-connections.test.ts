@@ -746,6 +746,9 @@ describe("script connections", () => {
       markMigrationApplied(database, "388_workflow_runs_retention_order.sql");
       // 399 alters roles, which this fixture does not create.
       markMigrationApplied(database, "399_role_sections.sql");
+      // Memory visibility migrations are unrelated to this migration-112-only fixture.
+      markMigrationApplied(database, "403_memory_visibility.sql");
+      markMigrationApplied(database, "404_task_memory_project_grant.sql");
 
       const id = crypto.randomUUID();
       const now = new Date().toISOString();

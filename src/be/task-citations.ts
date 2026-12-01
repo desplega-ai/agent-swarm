@@ -5,6 +5,8 @@ import { getAppUrl } from "../utils/constants";
 import { getGitHubLinkConfig } from "../utils/github-host";
 import { taskAttachmentDisplayUrl } from "../utils/task-attachment-links";
 import { citationHttpUrl, type TaskCitation } from "../utils/task-citations";
+import { getMemoryStore } from "./memory";
+import { memoryVisible } from "./memory/project-visibility";
 import { getStorage } from "./storage";
 
 export const MAX_TASK_CITATIONS = 50;
@@ -95,6 +97,7 @@ export function memoryQuoteMatches(body: string, quote: string): boolean {
 export async function upsertTaskCitations(
   taskId: string,
   citations: CitationInput[],
+  memoryScope?: { agentId: string; isLead: boolean; allowedVisibilities: readonly string[] },
 ): Promise<void> {
   const tasks = getStorage().repos.tasks;
   const indices = new Set((await getTaskCitations(taskId)).map((entry) => entry.index));
@@ -105,7 +108,20 @@ export async function upsertTaskCitations(
     let verified: TaskCitation["verified"] = "unchecked";
     if (isCitationTargetKind(citation.kind)) {
       try {
-        const row = await tasks.findCitationTarget(citation.kind, citation.ref);
+        const row =
+          citation.kind === "memory" && memoryScope
+            ? await getMemoryStore()
+                .peek(citation.ref)
+                .then((memory) => {
+                  if (!memory || !memoryVisible(memory, memoryScope.allowedVisibilities))
+                    return null;
+                  return memoryScope.isLead ||
+                    memory.scope === "swarm" ||
+                    memory.agentId === memoryScope.agentId
+                    ? memory
+                    : null;
+                })
+            : await tasks.findCitationTarget(citation.kind, citation.ref);
         verified =
           row &&
           (citation.kind !== "memory" ||

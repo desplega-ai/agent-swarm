@@ -1,9 +1,11 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
+import { mayRunUnscopedMemoryQueries } from "@/be/memory/project-visibility";
 import { getStorage } from "@/be/storage";
 import { DbQueryInputShape, executeReadOnlyQueryGated, resolveDbQuerySql } from "@/http/db-query";
 import { getDbQueryMcpBudgetMs, getDbQueryMcpMaxRows } from "@/http/db-query-shared";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
+import { getCurrentRequestAuth } from "@/utils/request-auth-context";
 
 const DbQueryToolInputSchema = z
   .object({
@@ -60,7 +62,10 @@ export const registerDbQueryTool = (server: McpServer) => {
         dialect: z.string().optional(),
       }),
     },
-    async (input, _requestInfo, _meta) => {
+    async (input, requestInfo, _meta) => {
+      if (!(await mayRunUnscopedMemoryQueries(getCurrentRequestAuth(), requestInfo.agentId))) {
+        return toolErr("Project memory visibility reserves unscoped SQL for operators and admins.");
+      }
       try {
         const sql = resolveDbQuerySql(input);
         const params = input.params ?? [];

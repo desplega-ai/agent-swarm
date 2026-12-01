@@ -2,8 +2,14 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
 import { getAgentById } from "@/be/db";
 import { getEmbeddingProvider, getMemoryStore } from "@/be/memory";
+import {
+  MemoryVisibilityError,
+  MemoryWriteVisibilitySchema,
+  resolveMemoryWriteVisibility,
+} from "@/be/memory/project-write";
 import { can } from "@/rbac";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
+import { getCurrentRequestAuth } from "@/utils/request-auth-context";
 
 const LearningCategoryEnum = z.enum([
   "mistake-pattern",
@@ -26,24 +32,28 @@ export const registerInjectLearningTool = (server: McpServer) => {
         category: LearningCategoryEnum.describe(
           "Category of the learning: mistake-pattern, best-practice, codebase-knowledge, or preference",
         ),
+        visibility: MemoryWriteVisibilitySchema.optional().describe(
+          "With project memory enabled, 'project' uses the calling task's project and 'shared' publishes swarm-wide with permission.",
+        ),
       }),
       outputSchema: swarmToolOutputSchema({
         memoryId: z.string().optional(),
       }),
     },
-    async ({ agentId: targetAgentId, learning, category }, requestInfo, _meta) => {
+    async ({ agentId: targetAgentId, learning, category, visibility }, requestInfo, _meta) => {
       if (!requestInfo.agentId) {
         return toolErr('Agent ID not found. The MCP client should define the "X-Agent-ID" header.');
       }
 
       // Validate caller is the lead agent
       const callerAgent = await getAgentById(requestInfo.agentId);
+      const principal = {
+        kind: "agent" as const,
+        agentId: requestInfo.agentId,
+        isLead: callerAgent?.isLead ?? false,
+      };
       const decision = can({
-        principal: {
-          kind: "agent",
-          agentId: requestInfo.agentId,
-          isLead: callerAgent?.isLead ?? false,
-        },
+        principal,
         verb: "memory.learning.inject",
         resource: { kind: "agent", agentId: targetAgentId },
         source: "mcp",
@@ -58,7 +68,20 @@ export const registerInjectLearningTool = (server: McpServer) => {
         return toolErr(`Agent with ID "${targetAgentId}" not found in the swarm.`);
       }
 
-      // Create swarm-scoped memory — lead learnings are organizational knowledge visible to all workers
+      let write: Awaited<ReturnType<typeof resolveMemoryWriteVisibility>>;
+      try {
+        write = await resolveMemoryWriteVisibility({
+          principal,
+          auth: getCurrentRequestAuth(),
+          taskId: requestInfo.sourceTaskId,
+          visibility,
+          source: "mcp",
+        });
+      } catch (err) {
+        if (err instanceof MemoryVisibilityError) return toolErr(err.message);
+        throw err;
+      }
+
       const content = `[Lead Feedback — ${category}]\n\n${learning}`;
       const store = getMemoryStore();
       const memory = await store.store({
@@ -67,6 +90,8 @@ export const registerInjectLearningTool = (server: McpServer) => {
         name: `Lead feedback: ${category} — ${learning.slice(0, 60)}`,
         content,
         source: "manual",
+        visibility: write.visibility,
+        ...(write.visibility !== undefined && { sourceTaskId: write.taskId }),
         tags: [category],
       });
 

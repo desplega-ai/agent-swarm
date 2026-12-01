@@ -91,10 +91,12 @@ export async function storeTaskLearning(params: {
   isLead: boolean;
   task: Pick<AgentTask, "id" | "vcsRepo">;
   learning: TaskLearningInput;
+  /** Resolved under the progress transaction, before a terminal update can clear task context. */
+  visibility?: string | null;
   /** The same call's progress and output: a learning that only restates them is rejected. */
   sameCall?: { progress?: string; output?: string };
 }): Promise<TaskLearningResult> {
-  const { agentId, isLead, task } = params;
+  const { agentId, isLead, task, visibility } = params;
   const input = typeof params.learning === "string" ? { text: params.learning } : params.learning;
   // Scrub before anything is derived: a token in the title, workstream or a tag
   // would otherwise survive (kebab-cased) in the key and tags, and the replay
@@ -122,11 +124,14 @@ export async function storeTaskLearning(params: {
   );
 
   try {
+    if (visibility === null) {
+      return { status: "failed", error: "This task has no memory project grant." };
+    }
     // Replay first: the same text on the same task is a retry, not a duplicate.
-    const replay = await findReplay(task.id, contentSha256(text));
+    const replay = await findReplay(task.id, contentSha256(text), visibility);
     if (replay) return replay;
     // Outside the write transaction: the embedding call goes over the network.
-    const duplicate = await findNearDuplicate({ agentId, isLead, text });
+    const duplicate = await findNearDuplicate({ agentId, isLead, text, visibility });
     if (duplicate) {
       await rateDuplicate(duplicate, task.id);
       return duplicate;
@@ -134,7 +139,7 @@ export async function storeTaskLearning(params: {
     // One write transaction for the replay check and the insert, so two
     // overlapping calls with the same learning store it once.
     return await getStorage().transaction(() =>
-      insertLearning({ agentId, isLead, taskId: task.id, text, tags, workstream }),
+      insertLearning({ agentId, isLead, taskId: task.id, text, tags, workstream, visibility }),
     );
   } catch (err) {
     return {
@@ -181,11 +186,13 @@ export function checkNoiseFloor(
 async function findReplay(
   taskId: string,
   contentHash: string,
+  visibility?: string,
 ): Promise<Extract<TaskLearningResult, { status: "replayed" }> | null> {
   const replay = await getStorage().repos.memory.findLearningReplay(
     taskId,
     contentHash,
     LEARNINGS_ROOT,
+    visibility,
   );
   return replay ? { status: "replayed", memoryId: replay.id, key: replay.key } : null;
 }
@@ -205,6 +212,7 @@ async function findNearDuplicate(params: {
   agentId: string;
   isLead: boolean;
   text: string;
+  visibility?: string;
 }): Promise<Extract<TaskLearningResult, { status: "duplicate" }> | null> {
   try {
     const embedding = await getEmbeddingProvider().embed(params.text);
@@ -223,6 +231,7 @@ async function findNearDuplicate(params: {
           // The dedup bar, not the retrieval floor: MEMORY_MIN_SIMILARITY above
           // it would drop a real duplicate before the threshold check below.
           minSimilarity: LEARNING_DUPLICATE_MIN_SIMILARITY,
+          allowedVisibilities: params.visibility ? [params.visibility] : undefined,
         }),
       ),
     );
@@ -279,11 +288,12 @@ async function insertLearning(params: {
   text: string;
   tags: string[];
   workstream: string;
+  visibility?: string;
 }): Promise<TaskLearningResult> {
-  const { agentId, isLead, taskId, text, tags, workstream } = params;
+  const { agentId, isLead, taskId, text, tags, workstream, visibility } = params;
   // indexMemoryContent stores text this short as one trimmed chunk, so this
   // hash is the row's contentHash: a replayed call finds its own earlier write.
-  const replay = await findReplay(taskId, contentSha256(text));
+  const replay = await findReplay(taskId, contentSha256(text), visibility);
   if (replay) return replay;
 
   const title = text.split(/\r?\n/, 1)[0]!.trim().slice(0, 200);
@@ -293,7 +303,7 @@ async function insertLearning(params: {
   // Keep the path unique across the swarm: on a taken key, add a short suffix.
   for (let attempt = 0; attempt < KEY_ATTEMPTS; attempt++) {
     const key = attempt === 0 ? baseKey : `${baseKey}-${crypto.randomUUID().slice(0, 6)}`;
-    const taken = await getStorage().repos.memory.findSwarmIdByKey(key);
+    const taken = await getStorage().repos.memory.findSwarmIdByKey(key, visibility);
     if (taken) continue;
     try {
       const result = await indexMemoryContent({
@@ -301,6 +311,7 @@ async function insertLearning(params: {
         content: text,
         name: title,
         scope: "swarm",
+        visibility,
         source: "manual",
         sourceTaskId: taskId,
         tags: ["learning", ...tags],

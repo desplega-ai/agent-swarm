@@ -190,12 +190,20 @@ export function rerank(candidates: MemoryCandidate[], options: RerankOptions): M
  * is ranked on its own (anything but a chunk of a multi-chunk task memory).
  */
 export function collapsedDocumentKey(
-  candidate: Pick<MemoryCandidate, "source" | "totalChunks" | "key" | "agentId" | "scope">,
+  candidate: Pick<
+    MemoryCandidate,
+    "source" | "totalChunks" | "key" | "agentId" | "scope" | "visibility"
+  >,
 ): string | null {
   if (candidate.source !== "task_completion" || candidate.totalChunks <= 1 || !candidate.key) {
     return null;
   }
-  return JSON.stringify([candidate.agentId, candidate.scope, candidate.key]);
+  return JSON.stringify([
+    candidate.agentId,
+    candidate.scope,
+    candidate.visibility ?? null,
+    candidate.key,
+  ]);
 }
 
 /**

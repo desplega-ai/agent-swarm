@@ -4,10 +4,12 @@ import { getAgentById } from "@/be/db";
 import { getMemoryStore } from "@/be/memory";
 import { canReadMemory } from "@/be/memory/access";
 import { getLinksForMemory, type MemoryLinksResult } from "@/be/memory/links-store";
+import { memoryVisible, resolveMemoryProjectContext } from "@/be/memory/project-visibility";
 import { recordRetrievals } from "@/be/memory/raters/retrieval";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
 import type { AgentMemorySource } from "@/types";
 import { AgentMemoryScopeSchema, AgentMemorySourceSchema } from "@/types";
+import { getCurrentRequestAuth } from "@/utils/request-auth-context";
 
 const NUDGE_ELIGIBLE_SOURCES: ReadonlySet<AgentMemorySource> = new Set(["manual", "file_index"]);
 
@@ -110,8 +112,18 @@ export const registerMemoryGetTool = (server: McpServer) => {
       }
       const memoryId = requestedMemoryId ?? id;
       if (!memoryId) return toolErr("Supply memoryId (or its alias id) from memory-search.");
+      const { agentId } = requestInfo;
+      const agent = agentId ? await getAgentById(agentId) : undefined;
+      const isLead = agent?.isLead ?? false;
+      const project = await resolveMemoryProjectContext(
+        { kind: "agent", agentId: agentId ?? "", isLead },
+        getCurrentRequestAuth(),
+        requestInfo.sourceTaskId,
+      );
+      const sourceTaskId = project ? (project.taskId ?? undefined) : requestInfo.sourceTaskId;
+      const allowedVisibilities = project?.allowedVisibilities;
       const store = getMemoryStore();
-      const memoryForAuth = await store.peek(memoryId);
+      const memoryForAuth = await store.peek(memoryId, allowedVisibilities);
 
       if (!memoryForAuth) {
         return toolErr(`Memory "${memoryId}" not found.`, {
@@ -123,13 +135,20 @@ export const registerMemoryGetTool = (server: McpServer) => {
         return toolErr("Not authorized", { data: { yourAgentId: requestInfo.agentId } });
       }
 
-      const memory = (await store.get(memoryId))!;
+      const memory = await store.get(memoryId, allowedVisibilities);
+      if (
+        !memory ||
+        !memoryVisible(memory, allowedVisibilities) ||
+        !canReadMemory(memory, agentId)
+      ) {
+        return toolErr("Memory not found.", { data: { yourAgentId: agentId } });
+      }
 
-      if (requestInfo.sourceTaskId && requestInfo.agentId) {
+      if (sourceTaskId && agentId) {
         try {
           await recordRetrievals(
-            requestInfo.sourceTaskId,
-            requestInfo.agentId,
+            sourceTaskId,
+            agentId,
             [{ memoryId: memory.id, similarity: 1.0 }],
             requestInfo.sessionId,
             { intent, contextKey: requestInfo.contextKey, eventType: "get" },
@@ -139,7 +158,7 @@ export const registerMemoryGetTool = (server: McpServer) => {
         }
       }
 
-      const inTaskContext = !!requestInfo.sourceTaskId;
+      const inTaskContext = !!sourceTaskId;
       const rateHint =
         inTaskContext && NUDGE_ELIGIBLE_SOURCES.has(memory.source as AgentMemorySource)
           ? `memory_rate(id="${memory.id}", useful=true|false)`
@@ -150,10 +169,10 @@ export const registerMemoryGetTool = (server: McpServer) => {
       // as the memory-search visibility rules.
       let linkBlocks: MemoryLinksResult = { links: [], backlinks: [] };
       try {
-        const agent = requestInfo.agentId ? await getAgentById(requestInfo.agentId) : undefined;
         linkBlocks = await getLinksForMemory(memory.id, {
-          viewerAgentId: requestInfo.agentId,
-          isLead: agent?.isLead ?? false,
+          viewerAgentId: agentId,
+          isLead,
+          allowedVisibilities,
         });
       } catch (err) {
         console.error("[memory-get] link traversal failed:", (err as Error).message);

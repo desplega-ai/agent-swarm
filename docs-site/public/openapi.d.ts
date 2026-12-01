@@ -656,7 +656,7 @@ export interface paths {
                 header?: {
                     /** @description Identifies the concrete runtime instance (worker process) making the call, as generated at its boot. Required to acquire work through bridged tools when multi-runtime mode (MULTI_RUNTIME_ENABLED) is on; ignored otherwise. */
                     "X-Runtime-Instance-ID"?: string;
-                    /** @description Optional key, 1-255 visible ASCII characters, scoped to the caller and the tool. The first successful call of a tool that is not read-only runs it and records its result; a later call with the same key and tool returns that result (with `Idempotent-Replayed: true`) and runs nothing, whatever its args. A call that fails or that the tool refuses records nothing. A second call while the first still runs waits for it, then gets a 409. Read-only tools ignore the key. Records expire after 7 days. Durable script runs send one on every ctx.swarm call. */
+                    /** @description Optional key, 1-255 visible ASCII characters, scoped to the caller and the tool. The first successful call of a tool that is not read-only runs it and records its result; a later call with the same key and tool returns that result (with `Idempotent-Replayed: true`) and runs nothing, whatever its args. A call that fails or that the tool refuses records nothing. A second call while the first still runs waits for it, then gets a 409. Read-only tools ignore the key. Records expire after 7 days. Durable script runs send one on every ctx.swarm call. In project memory mode, memory searches run fresh and protected memory writes replay an acknowledgement scoped to the caller and authorized task. */
                     "Idempotency-Key"?: string;
                 };
                 path?: never;
@@ -2969,6 +2969,15 @@ export interface paths {
                 };
                 /** @description Invalid or disallowed SQL, including queries that read credential tables */
                 400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Project memory visibility reserves unscoped SQL for operators and admins */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -11785,6 +11794,8 @@ export interface paths {
                         /** @enum {string} */
                         scope: "agent" | "swarm";
                         /** @enum {string} */
+                        visibility?: "project" | "shared";
+                        /** @enum {string} */
                         source: "manual" | "file_index" | "session_summary" | "task_completion";
                         /** Format: uuid */
                         sourceTaskId?: string;
@@ -11810,7 +11821,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Validation error, or a sourcePath under /longterm that is not an allowed memory key */
+                /** @description Validation error, disabled project visibility, or a sourcePath under /longterm that is not an allowed memory key */
                 400: {
                     headers: {
                         [name: string]: unknown;
@@ -11819,7 +11830,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description sourcePath is under a lead-only /longterm root and the caller is not the lead */
+                /** @description Caller may not use the requested task, memory visibility, owner or sourcePath */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -12209,7 +12220,7 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description Keyed memories grouped by (key, scope, agentId). accessCount is summed over chunk rows; rating pools alpha/beta over chunk rows; estTokens = ceil(chars / 4) */
+                /** @description Keyed memories grouped by key, scope, owner, and visibility. Access counts and ratings aggregate over the chunks. */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -12428,6 +12439,15 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Swarm-wide health is restricted in project visibility mode */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
             };
         };
         put?: never;
@@ -12513,6 +12533,15 @@ export interface paths {
                 };
                 /** @description Validation error */
                 400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Swarm-wide usefulness is restricted in project visibility mode */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -12658,6 +12687,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/memory/{id}/visibility": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Classify a memory document's visibility
+         * @description Apply visibility to the memory and any chunks with the same document key. Operators can classify legacy records before enabling project memory visibility.
+         */
+        post: operations["memory_classifyVisibility"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/memory/rate": {
         parameters: {
             query?: never;
@@ -12713,6 +12762,15 @@ export interface paths {
                 };
                 /** @description Validation error or explicit-self R6 spam-guard rejection */
                 400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Memory not found in project context */
+                404: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -13145,6 +13203,15 @@ export interface paths {
                 };
                 /** @description Invalid or disallowed query */
                 400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Project memory visibility reserves metric SQL for operators and admins */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -17142,6 +17209,8 @@ export interface paths {
                         dir?: string;
                         /** @description A registered repo (`swarm_repos`), as `owner/repo` or its URL. The worker clones or refreshes it and loads its `CLAUDE.md`. Stored as the registered repo's URL; an unregistered or ambiguous repo is a 400. */
                         vcsRepo?: string;
+                        /** @description Operator-assigned memory project for this pinned task. Reuse the same project ID across repositories. */
+                        memoryProjectId?: string;
                         parentTaskId?: string;
                         /** @description Non-unique asset directory namespace (for example shared/ or personal/<user-id>/drafts/). Runtime write boundaries normalize and validate the canonical form. */
                         key?: string;
@@ -17188,7 +17257,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description Parent/session access denied, unauthorized chat-thread or Slack-thread binding, routing requirements reject the assignment, or an Idempotency-Key replay of a task whose session the caller can no longer read */
+                /** @description Parent/session access denied, unauthorized project grant, chat-thread or Slack-thread binding, routing requirements reject the assignment, or an Idempotency-Key replay of a task whose session the caller can no longer read */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -33630,6 +33699,8 @@ export interface components {
             /** @description Non-unique asset directory namespace (for example shared/ or personal/<user-id>/drafts/). Runtime write boundaries normalize and validate the canonical form. */
             key: string;
             agentId: string | null;
+            memoryProjectId?: string;
+            memoryProjectAgentId?: string;
             creatorAgentId?: string;
             task: string;
             title?: string;
@@ -34374,6 +34445,7 @@ export interface components {
             agentId: string | null;
             /** @enum {string} */
             scope: "agent" | "swarm";
+            visibility?: string | null;
             key?: string | null;
             name: string;
             content: string;
@@ -36233,6 +36305,78 @@ export interface operations {
                 };
             };
             /** @description The ext:<name> agent name is held by an agent that is not an extension identity */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    memory_classifyVisibility: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    visibility: "shared";
+                } | {
+                    /** @enum {string} */
+                    visibility: "project";
+                    projectId: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Memory classified */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        classified: true;
+                    };
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Caller may not classify memory visibility */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Memory not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description A document with this key already exists in the target visibility */
             409: {
                 headers: {
                     [name: string]: unknown;

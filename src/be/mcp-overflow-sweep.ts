@@ -1,4 +1,4 @@
-import { MCP_OVERFLOW_NAMESPACE } from "../kv-overflow";
+import { MCP_OVERFLOW_NAMESPACE, MCP_SCOPED_OVERFLOW_NAMESPACE } from "../kv-overflow";
 import { sweepExpiredKvPrefix } from "./db";
 import { withLoopPath } from "./event-loop-lag";
 
@@ -13,7 +13,9 @@ let sweepTimer: ReturnType<typeof setInterval> | null = null;
  */
 export async function runMcpOverflowSweep(now = Date.now()): Promise<number> {
   try {
-    const removed = await sweepExpiredKvPrefix(MCP_OVERFLOW_NAMESPACE, now);
+    const legacy = await sweepExpiredKvPrefix(MCP_OVERFLOW_NAMESPACE, now);
+    const scoped = await sweepExpiredKvPrefix(MCP_SCOPED_OVERFLOW_NAMESPACE, now);
+    const removed = legacy + scoped;
     if (removed > 0) {
       console.debug(`[mcp-overflow] Sweep removed ${removed} expired value(s)`);
     }

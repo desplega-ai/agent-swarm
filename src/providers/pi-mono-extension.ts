@@ -271,7 +271,7 @@ export async function autoIndexMemoryFile(
 
     await fetch(`${config.apiUrl}/api/memory/index`, {
       method: "POST",
-      headers: apiHeaders(config),
+      headers: { ...apiHeaders(config), "X-Source-Task-ID": config.taskId },
       body: JSON.stringify({
         agentId: config.agentId,
         content: fileContent,

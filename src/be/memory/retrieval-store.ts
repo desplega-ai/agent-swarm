@@ -50,6 +50,7 @@ export type RetrievalListRow = {
 export type RetrievalListFilter = {
   taskId?: string;
   sessionId?: string;
+  allowedVisibilities?: readonly string[];
 };
 
 /**

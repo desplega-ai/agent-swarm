@@ -52,8 +52,10 @@ export interface MemoryStore {
    * sources are never touched.
    */
   replaceDocument(document: MemoryDocumentRef, inputs: MemoryInput[]): Promise<AgentMemory[]>;
-  get(id: string): Promise<AgentMemory | null>;
-  peek(id: string): Promise<AgentMemory | null>;
+  get(id: string, allowedVisibilities?: readonly string[]): Promise<AgentMemory | null>;
+  peek(id: string, allowedVisibilities?: readonly string[]): Promise<AgentMemory | null>;
+  /** Classify every chunk of the identified document together. */
+  classifyVisibility(id: string, visibility: string): Promise<boolean>;
   search(
     embedding: Float32Array,
     agentId: string,
@@ -68,8 +70,12 @@ export interface MemoryStore {
     agentId?: string,
   ): Promise<{ id: string; source: string; name: string; createdAt: string }[]>;
   listForReembedding(options?: { agentId?: string }): Promise<{ id: string; content: string }[]>;
-  delete(id: string): Promise<boolean>;
-  deleteBySourcePath(sourcePath: string, agentId: string): Promise<number>;
+  delete(id: string, allowedVisibilities?: readonly string[]): Promise<boolean>;
+  deleteBySourcePath(
+    sourcePath: string,
+    agentId: string,
+    visibility?: string | null,
+  ): Promise<number>;
   purgeExpired(): Promise<number>;
   updateEmbedding(id: string, embedding: Float32Array, model: string): Promise<void>;
   /** Drop a row's vector, so vector search skips it until the backfill embeds it again. */
@@ -99,6 +105,7 @@ export type MemoryScrubFields = { name: string; content: string; summary: string
 export interface MemoryInput {
   agentId: string | null;
   scope: AgentMemoryScope;
+  visibility?: string | null;
   name: string;
   content: string;
   summary?: string | null;
@@ -117,6 +124,7 @@ export interface MemoryInput {
 export interface MemoryDocumentRef {
   key: string;
   scope: AgentMemoryScope;
+  visibility?: string | null;
   agentId: string | null;
   source: AgentMemorySource;
 }
@@ -155,6 +163,8 @@ export interface DemotionEvidence {
 export type MemoryRetrievalSource = "vec" | "fts" | "hybrid" | "fallback" | "graph";
 
 export interface MemorySearchOptions {
+  /** undefined applies no project restriction. */
+  allowedVisibilities?: readonly string[];
   scope?: "agent" | "swarm" | "all";
   limit?: number;
   source?: AgentMemorySource;
@@ -212,6 +222,8 @@ export interface MemoryEditInput {
   key?: string;
   scope?: AgentMemoryScope;
   agentId?: string | null;
+  visibility?: string | null;
+  allowedVisibilities?: readonly string[];
   mode: MemoryEditMode;
   content?: string;
   oldString?: string;
@@ -236,6 +248,9 @@ export interface MemoryEditResult {
 }
 
 export interface MemoryListOptions {
+  allowedVisibilities?: readonly string[];
+  /** When specified, match this exact namespace (including null for unclassified rows). */
+  visibility?: string | null;
   scope?: "agent" | "swarm" | "all";
   limit?: number;
   offset?: number;
@@ -243,6 +258,7 @@ export interface MemoryListOptions {
   ownerAgentId?: string;
   source?: AgentMemorySource;
   sourcePath?: string;
+  exactSourcePath?: string;
   /** Keep only memories whose `key` starts with this string. */
   keyPrefix?: string;
 }

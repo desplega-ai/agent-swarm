@@ -54,6 +54,7 @@ import {
   type TaskIdempotencyClaim,
 } from "../be/db/task-idempotency";
 import { IdempotencyKeyTakenError, requestFingerprint } from "../be/db/workflow-idempotency";
+import { mayAdministerMemoryVisibility } from "../be/memory/project-visibility";
 import { explicitModelErrorForAgent } from "../be/model-validation";
 import { getUserGrant } from "../be/rbac-roles";
 import { hasSessionAccess, type SessionAccess } from "../be/session-shares";
@@ -92,6 +93,7 @@ import {
   type FallbackHop,
   isTerminalTaskStatus,
   MAX_STEERING_ATTACHMENTS,
+  MemoryProjectIdSchema,
   ModelProfileCredentialsSchema,
   ModelTierSchema,
   OnUnsupportedSchema,
@@ -392,6 +394,9 @@ const createTask = route({
         .describe(
           "A registered repo (`swarm_repos`), as `owner/repo` or its URL. The worker clones or refreshes it and loads its `CLAUDE.md`. Stored as the registered repo's URL; an unregistered or ambiguous repo is a 400.",
         ),
+      memoryProjectId: MemoryProjectIdSchema.optional().describe(
+        "Operator-assigned memory project for this pinned task. Reuse the same project ID across repositories.",
+      ),
       parentTaskId: z.string().optional(),
       key: AssetKeySchema.optional(),
       source: AgentTaskSourceSchema.optional(),
@@ -439,6 +444,16 @@ const createTask = route({
         .describe("Slack thread ts in `slackChannelId` the task posts into."),
     })
     .superRefine((body, ctx) => {
+      if (
+        body.memoryProjectId &&
+        (!body.agentId || body.offeredTo || body.routingReason !== "human_pinned")
+      ) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "A memory project grant requires a directly pinned agentId.",
+          path: ["memoryProjectId"],
+        });
+      }
       if ((body.slackChannelId === undefined) !== (body.slackThreadTs === undefined)) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
@@ -464,7 +479,7 @@ const createTask = route({
     410: { description: "The task created under this Idempotency-Key was deleted" },
     403: {
       description:
-        "Parent/session access denied, unauthorized chat-thread or Slack-thread binding, routing requirements reject the assignment, or an Idempotency-Key replay of a task whose session the caller can no longer read",
+        "Parent/session access denied, unauthorized project grant, chat-thread or Slack-thread binding, routing requirements reject the assignment, or an Idempotency-Key replay of a task whose session the caller can no longer read",
     },
     422: {
       description: "Task creation blocked by an extension",
@@ -1331,6 +1346,13 @@ export async function handleTasks(
     // have created the parent, and a follow-up in someone else's session needs a
     // write share. The same gate guards app actions that chain under a task.
     const principal = await resolveTaskWritePrincipal(req, myAgentId);
+    if (
+      parsed.body.memoryProjectId &&
+      !(await mayAdministerMemoryVisibility(principal, getRequestAuth(req), "http"))
+    ) {
+      jsonError(res, "Only an operator or admin can grant access to a memory project.", 403);
+      return true;
+    }
     if (parentTask && (await denyParentAttach(req, res, myAgentId, parentTask, principal))) {
       return true;
     }
@@ -1463,12 +1485,15 @@ export async function handleTasks(
         ? await getStorage().transaction(async () => {
             // A concurrent request with this key committed while this one got ready.
             if (await findAcceptedTaskCreate(claim)) throw new IdempotencyKeyTakenError();
-            const created = await createTaskExtended(prepared.description, prepared.options);
+            const created = await createTaskExtended(prepared.description, prepared.options, {
+              memoryProjectId: parsed.body.memoryProjectId,
+            });
             await recordAcceptedTaskCreate(claim, created.id);
             return created;
           })
         : await createTaskExtended(prepared.description, prepared.options, {
             readCommitted: true,
+            memoryProjectId: parsed.body.memoryProjectId,
           });
 
       ensure({

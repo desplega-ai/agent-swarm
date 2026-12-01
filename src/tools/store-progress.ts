@@ -16,6 +16,12 @@ import {
 } from "@/be/db";
 import { LEARNING_TTL_DAYS } from "@/be/memory/constants";
 import {
+  memoryProjectVisibilityEnabled,
+  projectMemoryVisibility,
+  resolveMemoryProjectContext,
+} from "@/be/memory/project-visibility";
+import { hasConflictingProjectTaskToken } from "@/be/memory/project-write";
+import {
   LEARNING_MAX_TAGS,
   LEARNING_MIN_CHARS,
   storeTaskLearning,
@@ -39,11 +45,17 @@ import {
   guardTerminalTaskResultWrite,
 } from "@/tasks/terminal-result-guard";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
-import { AgentTaskStatusSchema, AttachmentInputSchema, isTerminalTaskStatus } from "@/types";
+import {
+  type AgentTask,
+  AgentTaskStatusSchema,
+  AttachmentInputSchema,
+  isTerminalTaskStatus,
+} from "@/types";
 import { TaskUiSpecInputSchema } from "@/ui-spec/schema";
 import { scriptActionIssues, scriptActionPinIssues } from "@/ui-spec/script-actions";
 import { validateTaskUiSpec } from "@/ui-spec/validate";
 import { isEnvFlagEnabled } from "@/utils/env-flag";
+import { getCurrentRequestAuth } from "@/utils/request-auth-context";
 import { scrubSecrets } from "@/utils/secret-scrubber";
 import { taskCitationIssues, taskCitationWarnings } from "@/utils/task-citations";
 import { ensure } from "../utils/business-use";
@@ -77,9 +89,12 @@ const BLOCKED_WAITING_MIN_ELAPSED_MS = 3 * 60 * 1000;
  */
 async function foreignTaskWriteError(
   caller: { id: string; isLead?: boolean },
-  task: { id: string; agentId?: string | null },
+  task: Pick<AgentTask, "id" | "agentId" | "memoryProjectId" | "memoryProjectAgentId">,
   sourceTaskId: string | undefined,
 ): Promise<string | undefined> {
+  if (hasConflictingProjectTaskToken(task, getCurrentRequestAuth())) {
+    return "The project task must match the task bound to the token.";
+  }
   const decision = can({
     principal: { kind: "agent", agentId: caller.id, isLead: caller.isLead === true },
     verb: "task.progress.write",
@@ -525,12 +540,32 @@ export const registerStoreProgressTool = (server: McpServer) => {
           }
         }
 
+        const memoryProjectsEnabled = memoryProjectVisibilityEnabled();
+        const memoryContext =
+          memoryProjectsEnabled && (learning || citations?.length)
+            ? await resolveMemoryProjectContext(
+                { kind: "agent", agentId: agent.id, isLead: agent.isLead === true },
+                getCurrentRequestAuth(),
+                taskId,
+              )
+            : undefined;
+
         // A lead may update another agent's task (see foreignTaskWriteError),
         // but only the assigned agent may author sources. Check under the same
         // transaction as the upsert, including for terminal tasks. Ignore an
         // unauthorized batch so citations never block the task update itself.
         if (citations?.length && existingTask.agentId === agent.id) {
-          await upsertTaskCitations(taskId, citations);
+          await upsertTaskCitations(
+            taskId,
+            citations,
+            memoryContext
+              ? {
+                  agentId: agent.id,
+                  isLead: agent.isLead === true,
+                  allowedVisibilities: memoryContext.allowedVisibilities,
+                }
+              : undefined,
+          );
         }
 
         // A finished task takes no new writes, learnings included.
@@ -548,6 +583,11 @@ export const registerStoreProgressTool = (server: McpServer) => {
                 agentId: agent.id,
                 isLead: agent.isLead === true,
                 task: existingTask,
+                visibility: memoryContext?.projectId
+                  ? projectMemoryVisibility(memoryContext.projectId)
+                  : memoryProjectsEnabled
+                    ? null
+                    : undefined,
                 learning,
                 sameCall: { progress, output },
               }).then(resolve, (err) =>

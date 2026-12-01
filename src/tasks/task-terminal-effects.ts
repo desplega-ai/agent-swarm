@@ -17,6 +17,11 @@
 
 import { getSessionLogsByTaskId } from "@/be/db";
 import { indexMemoryContent, taskCompletionMemoryKey } from "@/be/memory/index-content";
+import {
+  memoryProjectOfTask,
+  memoryProjectVisibilityEnabled,
+  projectMemoryVisibility,
+} from "@/be/memory/project-visibility";
 import { getRetrievalsForTask } from "@/be/memory/raters/retrieval";
 import { runServerRaters } from "@/be/memory/raters/run-server-raters";
 import { shouldPersistTaskCompletionMemory } from "@/memory/automatic-task-gate";
@@ -62,11 +67,18 @@ export async function runTaskTerminalEffects(args: {
         // key makes the chunks one document, like a keyed manual memory, and a
         // repeat write for the task replaces that document atomically.
         const key = taskCompletionMemoryKey(taskId);
+        const projectVisibilityEnabled = memoryProjectVisibilityEnabled();
+        const projectId = projectVisibilityEnabled ? memoryProjectOfTask(task) : null;
         await indexMemoryContent({
           agentId: agentId ?? null,
           content: taskContent,
           name: `Task: ${safeTask.slice(0, 80)}`,
-          scope: "agent",
+          scope: projectId ? "swarm" : "agent",
+          visibility: projectId
+            ? projectMemoryVisibility(projectId)
+            : projectVisibilityEnabled
+              ? null
+              : undefined,
           source: "task_completion",
           sourceTaskId: taskId,
           key,
@@ -76,6 +88,7 @@ export async function runTaskTerminalEffects(args: {
 
         // Auto-promote high-value completions to swarm memory (P3)
         const shouldShareWithSwarm =
+          !projectVisibilityEnabled &&
           status === "completed" &&
           (task.taskType === "research" ||
             task.tags?.includes("knowledge") ||

@@ -10,9 +10,19 @@ import {
   MEMORY_KEY_PATTERN_MESSAGE,
 } from "@/be/memory/key-paths";
 import { refreshLinks } from "@/be/memory/link-resolver";
+import {
+  mayPublishSharedMemory,
+  memoryProjectVisibilityEnabled,
+  memoryVisible,
+  projectMemoryVisibility,
+  resolveMemoryProjectContext,
+} from "@/be/memory/project-visibility";
+import { MemoryVisibilityError } from "@/be/memory/project-write";
+import { getStorage } from "@/be/storage";
 import { can } from "@/rbac";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
 import { AgentMemoryScopeSchema, AgentMemorySourceSchema } from "@/types";
+import { getCurrentRequestAuth } from "@/utils/request-auth-context";
 
 // Loose, format-pin-free mirror of AgentMemorySchema for MCP output validation.
 const agentMemoryOutputSchema = z.looseObject({
@@ -111,7 +121,8 @@ export const registerMemoryEditTool = (server: McpServer) => {
       requestInfo,
       _meta,
     ) => {
-      if (!requestInfo.agentId) {
+      const { agentId, sourceTaskId } = requestInfo;
+      if (!agentId) {
         return toolErr("Agent ID required. Are you registered in the swarm?");
       }
 
@@ -122,62 +133,76 @@ export const registerMemoryEditTool = (server: McpServer) => {
       }
 
       try {
+        const agent =
+          newKey || memoryId || memoryProjectVisibilityEnabled()
+            ? await getAgentById(agentId)
+            : undefined;
+        const principal = { kind: "agent" as const, agentId, isLead: agent?.isLead ?? false };
         if (newKey) {
-          const agent = await getAgentById(requestInfo.agentId);
           assertKeyWritable(newKey, "key", {
-            principal: {
-              kind: "agent",
-              agentId: requestInfo.agentId,
-              isLead: agent?.isLead ?? false,
-            },
+            principal,
             source: "mcp",
           });
         }
 
+        const auth = getCurrentRequestAuth();
+        const context = await resolveMemoryProjectContext(principal, auth, sourceTaskId);
         const store = getMemoryStore();
-        // Key+scope edits already constrain the owner in store.edit(). IDs do not.
-        // Keep this boundary gate out of the internal indexer/store write path.
-        if (memoryId) {
-          const memory = await store.peek(memoryId);
-          if (!memory) {
-            return toolErr(`Memory "${memoryId}" not found.`, {
-              data: { yourAgentId: requestInfo.agentId },
+        const edit = async () => {
+          let visibility: string | null | undefined;
+          // Key+scope edits already constrain the owner in store.edit(). IDs do not.
+          if (memoryId) {
+            const memory = await store.peek(memoryId);
+            if (!memory || !memoryVisible(memory, context?.allowedVisibilities)) {
+              throw new MemoryVisibilityError(`Memory "${memoryId}" not found.`, 400);
+            }
+            if (
+              memoryProjectVisibilityEnabled() &&
+              memory.visibility === "shared" &&
+              !(await mayPublishSharedMemory(principal, auth, "mcp"))
+            ) {
+              throw new MemoryVisibilityError(
+                "You do not have permission to publish shared memory.",
+                403,
+              );
+            }
+            const decision = can({
+              principal,
+              verb: "memory.edit.any",
+              resource: { kind: "owned", ownerAgentId: memory.agentId, scope: memory.scope },
+              source: "mcp",
             });
+            if (!decision.allow) {
+              throw new MemoryVisibilityError(
+                "Permission denied. You can only edit your own memories unless you are the lead.",
+                403,
+              );
+            }
+            if (context) visibility = memory.visibility ?? null;
+          } else if (context) {
+            if (!context.projectId) {
+              throw new MemoryVisibilityError("Memory not found for key and scope.", 400);
+            }
+            visibility = projectMemoryVisibility(context.projectId);
           }
-          const agent = await getAgentById(requestInfo.agentId);
-          const decision = can({
-            principal: {
-              kind: "agent",
-              agentId: requestInfo.agentId,
-              isLead: agent?.isLead ?? false,
-            },
-            verb: "memory.edit.any",
-            resource: { kind: "owned", ownerAgentId: memory.agentId, scope: memory.scope },
-            source: "mcp",
+
+          return store.edit({
+            id: memoryId,
+            key,
+            scope,
+            agentId,
+            mode,
+            content,
+            oldString,
+            newString,
+            intent,
+            expectedVersion,
+            changedByAgentId: agentId,
+            newKey,
+            visibility,
           });
-          if (!decision.allow) {
-            return toolErr(
-              "Permission denied. You can only edit your own memories unless you are the lead.",
-              {
-                data: { yourAgentId: requestInfo.agentId },
-              },
-            );
-          }
-        }
-        const result = await store.edit({
-          id: memoryId,
-          key,
-          scope,
-          agentId: requestInfo.agentId,
-          mode,
-          content,
-          oldString,
-          newString,
-          intent,
-          expectedVersion,
-          changedByAgentId: requestInfo.agentId,
-          newKey,
-        });
+        };
+        const result = context ? await getStorage().transaction(edit) : await edit();
 
         // A pure move leaves the content, so the embedding and links stay valid.
         const contentEdited =
@@ -190,8 +215,9 @@ export const registerMemoryEditTool = (server: McpServer) => {
             // Edit path: prune links derived from removed content (sequel links survive).
             await refreshLinks(
               result.memory.id,
-              result.memory.agentId ?? requestInfo.agentId,
+              result.memory.agentId ?? agentId,
               result.memory.content,
+              context?.allowedVisibilities,
             );
           } catch (err) {
             console.error(
@@ -216,7 +242,7 @@ export const registerMemoryEditTool = (server: McpServer) => {
           },
         );
       } catch (err) {
-        if (err instanceof MemoryKeyError) {
+        if (err instanceof MemoryKeyError || err instanceof MemoryVisibilityError) {
           return toolErr(err.message, { data: { yourAgentId: requestInfo.agentId } });
         }
         return toolErr(`Memory edit failed: ${(err as Error).message}`, {

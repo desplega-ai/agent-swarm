@@ -160,6 +160,14 @@ export const PERMISSIONS = {
     description: "Index memory for oneself, or for any agent as lead, operator, or user.",
     namespace: "memory",
   },
+  "memory.visibility.admin": {
+    description: "Grant task project access and classify existing memory documents.",
+    namespace: "memory",
+  },
+  "memory.publish.shared": {
+    description: "Explicitly publish memory for all projects.",
+    namespace: "memory",
+  },
   "memory.read.any": {
     description:
       "List every agent's memories, beyond the caller's own and swarm-scoped entries (lead, operator, or user).",

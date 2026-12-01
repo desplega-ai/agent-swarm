@@ -16,6 +16,7 @@
  */
 import { getStorage } from "@/be/storage";
 import type { LinkType, TargetKind } from "./link-resolver";
+import { memoryVisible } from "./project-visibility";
 
 /** Minimal metadata about a linked/backlinking memory — enough to memory-get it. */
 export interface LinkedMemoryRef {
@@ -63,6 +64,7 @@ export interface GetLinksOptions {
   viewerAgentId?: string;
   /** Leads see all linked-memory metadata regardless of scope. Default false. */
   isLead?: boolean;
+  allowedVisibilities?: readonly string[];
 }
 
 type OutgoingRow = {
@@ -75,6 +77,7 @@ type OutgoingRow = {
   sourceText: string | null;
   createdAt: string;
   targetMemoryId: string | null;
+  targetVisibility?: string | null;
   targetName: string | null;
   targetScope: string | null;
   targetAgentId: string | null;
@@ -101,7 +104,7 @@ export async function getLinksForMemory(
   memoryId: string,
   options: GetLinksOptions = {},
 ): Promise<MemoryLinksResult> {
-  const { viewerAgentId, isLead = false } = options;
+  const { viewerAgentId, isLead = false, allowedVisibilities } = options;
   const repo = getStorage().repos.memory;
 
   // Outgoing links. The LEFT JOIN resolves memory-kind targets to a live
@@ -125,6 +128,7 @@ export async function getLinksForMemory(
     const live = row.targetMemoryId !== null;
     const visible =
       live &&
+      memoryVisible({ visibility: row.targetVisibility }, allowedVisibilities) &&
       (isLead || row.targetScope === "swarm" || (row.targetAgentId ?? "") === viewerAgentId);
     // Redact targetId for every memory-kind row the viewer can't see: exposing
     // a stored UUID would leak private memory ids (live-but-hidden AND
@@ -162,6 +166,7 @@ export async function getLinksForMemory(
   const inbound = (await repo.listBacklinks(memoryId, {
     isLead,
     viewerAgentId: viewerAgentId ?? null,
+    allowedVisibilities,
   })) as BacklinkRow[];
 
   const backlinks: MemoryBacklinkView[] = inbound.map((row) => ({

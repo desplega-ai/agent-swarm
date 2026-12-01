@@ -12,6 +12,7 @@ import {
   sql,
   sqlJoin,
   sqlList,
+  sqlWhere,
 } from "@desplega/storage";
 
 /**
@@ -196,17 +197,22 @@ export class PostgresMemoryRepository extends BaseMemoryRepository {
     limit: number,
     reader?: MemoryReadExecutor,
   ): Promise<(AgentMemoryRow & { distance: number })[]> {
-    // sqlite-vec takes the k nearest memory_vec rows first, then the join and
-    // the filter drop rows: same here, exact (no ANN index).
-    const conditions = this.searchConditions([], filter, "m");
+    // Unscoped searches keep the existing KNN window. In project mode the
+    // eligible rows take that window so hidden rows cannot crowd them out.
+    const from =
+      filter.allowedVisibilities === undefined
+        ? sql`FROM memory_vec`
+        : sql`FROM memory_vec JOIN agent_memory eligible ON eligible.id = memory_vec.memory_id
+            ${sqlWhere(this.searchConditions([], filter, "eligible"))}`;
+    const where = sqlWhere(this.searchConditions([], filter, "m"));
     return this.via(reader).query<AgentMemoryRow & { distance: number }>(sql`
       SELECT m.*, v.distance
-        FROM (SELECT memory_id, embedding <=> ${vectorValue(embedding)} AS distance
-                FROM memory_vec
+        FROM (SELECT memory_id, memory_vec.embedding <=> ${vectorValue(embedding)} AS distance
+                ${from}
                ORDER BY distance, memory_id
                LIMIT ${knn}) v
         JOIN agent_memory m ON m.id = v.memory_id
-       ${conditions.length > 0 ? sql`WHERE ${sqlJoin(conditions, sql` AND `)}` : sql``}
+       ${where}
        ORDER BY v.distance, m.id
        LIMIT ${limit}`);
   }

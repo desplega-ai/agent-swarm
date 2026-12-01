@@ -38,6 +38,7 @@ export interface GraphExpansionOptions {
   /** Key prefix the search ran with — expansion must not add off-prefix rows. */
   keyPrefix?: string;
   isLead?: boolean;
+  allowedVisibilities?: readonly string[];
 }
 
 type NeighborRow = MemoryGraphNeighborRow;
@@ -66,6 +67,7 @@ export async function expandCandidatesWithGraph(
       isLead,
       source,
       keyPrefix,
+      allowedVisibilities: options.allowedVisibilities,
     });
   } catch (err) {
     // Best-effort: a graph-expansion failure must never poison search.

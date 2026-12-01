@@ -13,6 +13,7 @@ import {
   listMetricsByAgent,
   updateMetric,
 } from "../be/db";
+import { mayRunUnscopedMemoryQueries } from "../be/memory/project-visibility";
 import { snapshotMetric } from "../metrics/version";
 import {
   type Metric,
@@ -25,6 +26,7 @@ import {
   type MetricWidget,
   MetricWidgetSchema,
 } from "../types";
+import { getRequestAuth } from "../utils/request-auth-context";
 import { scrubObject } from "../utils/secret-scrubber";
 import { assertSelectOnlyQuery, executeReadOnlyQueryNative } from "./db-query";
 import { route } from "./route-def";
@@ -393,6 +395,7 @@ const runMetricRoute = route({
   responses: {
     200: { description: "Metric result", schema: metricRunResultSchema },
     400: { description: "Invalid or disallowed query" },
+    403: { description: "Project memory visibility reserves metric SQL for operators and admins" },
     404: { description: "Metric not found" },
   },
   rbac: {
@@ -521,6 +524,14 @@ export async function handleMetrics(
   if (runMetricRoute.match(req.method, pathSegments)) {
     const parsed = await runMetricRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
+    if (!(await mayRunUnscopedMemoryQueries(getRequestAuth(req), myAgentId))) {
+      jsonError(
+        res,
+        "Project memory visibility reserves metric SQL for operators and admins.",
+        403,
+      );
+      return true;
+    }
     const metric = await getMetric(parsed.params.id);
     if (!metric) {
       res.writeHead(404);

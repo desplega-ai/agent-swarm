@@ -1932,8 +1932,10 @@ export async function createTaskExtended(
    * `readCommitted`: run the INSERT transaction at READ COMMITTED on Postgres
    * when it is the outermost transaction (decision D7 opt-down). Only the
    * unkeyed REST create sets it; see the comment at the transaction.
+   * `memoryProjectId` is a grant from authorized HTTP ingress, kept outside
+   * the task options that workers, workflows, and scripts can populate.
    */
-  txMode?: { readCommitted?: boolean },
+  writeOptions?: { readCommitted?: boolean; memoryProjectId?: string },
 ): Promise<AgentTask> {
   if (typeof task !== "string" || task.trim().length === 0) {
     throw new Error("createTaskExtended: 'task' must be a non-empty string");
@@ -1943,6 +1945,13 @@ export async function createTaskExtended(
   // coerce: a bad shape throws before anything reaches the INSERT; absent
   // fields keep the `??` defaults at the bind site below.
   options = CreateTaskOptionsSchema.parse(options ?? {});
+  const memoryProjectId = writeOptions?.memoryProjectId;
+  if (
+    memoryProjectId &&
+    (!options.agentId || options.offeredTo || options.routingReason !== "human_pinned")
+  ) {
+    throw new Error("A memory project grant requires a directly pinned assignee.");
+  }
   if (
     options.inheritParentRoutingAffinity === false &&
     options.routingAffinity?.leadOnly !== true
@@ -2365,7 +2374,7 @@ export async function createTaskExtended(
   // locks the parent row first (`FOR UPDATE`), so an in-flight chain move
   // commits before the read. Scenario: stress-task-create.
   const readCommitted =
-    txMode?.readCommitted === true &&
+    writeOptions?.readCommitted === true &&
     !options?.workflowRunStepId &&
     (options?.bypassTrackerContextDedup || !isLinearTrackerContextKey(options?.contextKey));
   const claim = await getStorage().transaction<
@@ -2442,6 +2451,8 @@ export async function createTaskExtended(
           : null,
         vcsProvider: options?.vcsProvider ?? null,
         vcsRepo: options?.vcsRepo ?? null,
+        memoryProjectId: memoryProjectId ?? null,
+        memoryProjectAgentId: memoryProjectId ? (options.agentId ?? null) : null,
         vcsEventType: options?.vcsEventType ?? null,
         vcsNumber: options?.vcsNumber ?? null,
         vcsCommentId: options?.vcsCommentId ?? null,

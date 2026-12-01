@@ -13,6 +13,7 @@
  */
 import type { AgentMemoryRow } from "@desplega/storage";
 import { getStorage } from "@/be/storage";
+import { memoryVisible } from "./project-visibility";
 
 export const MEMORY_KEYS_DEFAULT_PREFIX = "/longterm/";
 export const MEMORY_KEYS_MAX_LIMIT = 2000;
@@ -73,7 +74,12 @@ type KeySummaryRow = Omit<MemoryKeySummary, "complete" | "estTokens" | "rating">
  * under the same key, and those stay separate.
  */
 export async function listMemoryKeys(
-  options: { prefix?: string; limit?: number; visibleToAgentId?: string } = {},
+  options: {
+    prefix?: string;
+    limit?: number;
+    visibleToAgentId?: string;
+    allowedVisibilities?: readonly string[];
+  } = {},
 ): Promise<{ keys: MemoryKeySummary[]; truncated: boolean }> {
   const prefix = options.prefix ?? MEMORY_KEYS_DEFAULT_PREFIX;
   const limit = Math.min(options.limit ?? MEMORY_KEYS_MAX_LIMIT, MEMORY_KEYS_MAX_LIMIT);
@@ -82,6 +88,7 @@ export async function listMemoryKeys(
     prefix,
     options.visibleToAgentId,
     limit + 1,
+    options.allowedVisibilities,
   );
 
   const truncated = rows.length > limit;
@@ -175,7 +182,7 @@ export type MemoryChunkRow = Omit<AgentMemoryRow, "embedding" | "tags"> & { tags
  */
 export async function getMemoryChunks(
   target: { memoryId: string } | { key: string; scope?: string; agentId?: string | null },
-  options: { visibleToAgentId?: string } = {},
+  options: { visibleToAgentId?: string; allowedVisibilities?: readonly string[] } = {},
 ): Promise<{
   key: string | null;
   scope: string;
@@ -186,9 +193,10 @@ export async function getMemoryChunks(
   type Row = Omit<AgentMemoryRow, "embedding">;
 
   const visible = (row: Row) =>
-    options.visibleToAgentId === undefined ||
-    row.scope === "swarm" ||
-    row.agentId === options.visibleToAgentId;
+    memoryVisible(row, options.allowedVisibilities) &&
+    (options.visibleToAgentId === undefined ||
+      row.scope === "swarm" ||
+      row.agentId === options.visibleToAgentId);
 
   let rows: Row[];
   if ("memoryId" in target) {
@@ -201,6 +209,7 @@ export async function getMemoryChunks(
             key: anchor.key,
             scope: anchor.scope,
             agentId: anchor.agentId,
+            visibility: anchor.visibility,
           });
   } else {
     const matches = await repo.listChunkRowsByKey({
@@ -208,11 +217,15 @@ export async function getMemoryChunks(
       scope: target.scope,
       agentId: target.agentId,
       visibleToAgentId: options.visibleToAgentId,
+      allowedVisibilities: options.allowedVisibilities,
     });
     const doc = matches[0];
     rows = doc
       ? matches.filter(
-          (row) => row.scope === doc.scope && (row.agentId ?? "") === (doc.agentId ?? ""),
+          (row) =>
+            row.scope === doc.scope &&
+            (row.agentId ?? "") === (doc.agentId ?? "") &&
+            row.visibility === doc.visibility,
         )
       : [];
   }

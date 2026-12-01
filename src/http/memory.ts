@@ -24,6 +24,19 @@ import { MEMORY_KEY_MAX_LENGTH } from "../be/memory/key-paths";
 import { refreshLinks } from "../be/memory/link-resolver";
 import { getLinksForMemory, type MemoryLinksResult } from "../be/memory/links-store";
 import {
+  mayAdministerMemoryVisibility,
+  mayPublishSharedMemory,
+  memoryProjectVisibilityEnabled,
+  memoryVisible,
+  projectMemoryVisibility,
+  resolveMemoryProjectContext,
+} from "../be/memory/project-visibility";
+import {
+  MemoryVisibilityError,
+  MemoryWriteVisibilitySchema,
+  resolveMemoryWriteVisibility,
+} from "../be/memory/project-write";
+import {
   dedupeMemoryDocumentIds,
   recordMemoryAccesses,
   recordRetrievals,
@@ -46,7 +59,12 @@ import { shouldPersistAutomaticTaskMemory } from "../memory/automatic-task-gate"
 import { buildRecallQuery } from "../memory/recall-query";
 import { memoryRelevance, SIMILARITY_THRESHOLD } from "../prompts/memories";
 import { can, type RbacPrincipal } from "../rbac";
-import { AgentMemorySchema, AgentMemoryScopeSchema, AgentMemorySourceSchema } from "../types";
+import {
+  AgentMemorySchema,
+  AgentMemoryScopeSchema,
+  AgentMemorySourceSchema,
+  MemoryProjectIdSchema,
+} from "../types";
 import { getRequestAuth } from "../utils/request-auth-context";
 import { scrubSecrets } from "../utils/secret-scrubber";
 import {
@@ -90,6 +108,7 @@ const indexMemory = route({
     content: z.string().min(1),
     name: z.string().min(1),
     scope: AgentMemoryScopeSchema,
+    visibility: MemoryWriteVisibilitySchema.optional(),
     source: AgentMemorySourceSchema,
     sourceTaskId: z.string().uuid().optional(),
     sourcePath: z.string().optional(),
@@ -101,10 +120,10 @@ const indexMemory = route({
     202: { description: "Content queued for embedding", schema: IndexMemoryResponseSchema },
     400: {
       description:
-        "Validation error, or a sourcePath under /longterm that is not an allowed memory key",
+        "Validation error, disabled project visibility, or a sourcePath under /longterm that is not an allowed memory key",
     },
     403: {
-      description: "sourcePath is under a lead-only /longterm root and the caller is not the lead",
+      description: "Caller may not use the requested task, memory visibility, owner or sourcePath",
     },
   },
 });
@@ -349,7 +368,7 @@ const listMemoryKeysRoute = route({
   responses: {
     200: {
       description:
-        "Keyed memories grouped by (key, scope, agentId). accessCount is summed over chunk rows; rating pools alpha/beta over chunk rows; estTokens = ceil(chars / 4)",
+        "Keyed memories grouped by key, scope, owner, and visibility. Access counts and ratings aggregate over the chunks.",
       schema: z.object({
         prefix: z.string(),
         keys: z.array(MemoryKeySummarySchema),
@@ -478,6 +497,7 @@ const memoryHealth = route({
   auth: { apiKey: true },
   responses: {
     200: { description: "Memory vector index health", schema: MemoryHealthSchema },
+    403: { description: "Swarm-wide health is restricted in project visibility mode" },
   },
 });
 
@@ -553,6 +573,7 @@ const memoryUsefulness = route({
   }),
   responses: {
     200: { description: "Usefulness stats for the window", schema: UsefulnessStatsSchema },
+    403: { description: "Swarm-wide usefulness is restricted in project visibility mode" },
     400: { description: "Validation error" },
   },
 });
@@ -572,6 +593,31 @@ const deleteMemoryById = route({
     200: { description: "Memory deleted", schema: z.object({ deleted: z.boolean() }) },
     403: { description: "Caller may not delete this memory" },
     404: { description: "Memory not found" },
+  },
+});
+
+const classifyMemoryVisibility = route({
+  method: "post",
+  path: "/api/memory/{id}/visibility",
+  pattern: ["api", "memory", null, "visibility"],
+  operationId: "memory_classifyVisibility",
+  summary: "Classify a memory document's visibility",
+  description:
+    "Apply visibility to the memory and any chunks with the same document key. Operators can classify legacy records before enabling project memory visibility.",
+  tags: ["Memory"],
+  auth: { apiKey: true },
+  rbac: { permission: "memory.visibility.admin" },
+  params: z.object({ id: z.string().uuid() }),
+  body: z.discriminatedUnion("visibility", [
+    z.object({ visibility: z.literal("shared") }),
+    z.object({ visibility: z.literal("project"), projectId: MemoryProjectIdSchema }),
+  ]),
+  responses: {
+    200: { description: "Memory classified", schema: z.object({ classified: z.literal(true) }) },
+    400: { description: "Validation error" },
+    403: { description: "Caller may not classify memory visibility" },
+    404: { description: "Memory not found" },
+    409: { description: "A document with this key already exists in the target visibility" },
   },
 });
 
@@ -718,6 +764,7 @@ const rateMemory = route({
       }),
     },
     400: { description: "Validation error or explicit-self R6 spam-guard rejection" },
+    404: { description: "Memory not found in project context" },
     409: { description: "Duplicate explicit-self rating for (taskId, memoryId)" },
   },
   rbac: { ungated: "worker-only: needs X-Agent-ID, which a user token cannot send" },
@@ -808,10 +855,43 @@ async function ingestPrincipal(
   return agentFirstPrincipal(req, agentIdHeader, { unauthenticatedFallback: "anonymous-agent" });
 }
 
+async function memoryProjectPrincipal(req: IncomingMessage, agentId: string | undefined) {
+  const auth = getRequestAuth(req);
+  return auth?.page ? writePrincipal(auth, agentId) : ingestPrincipal(req, agentId);
+}
+
+function memoryTaskHeader(req: IncomingMessage): string | undefined {
+  const header = req.headers["x-source-task-id"];
+  return Array.isArray(header) ? header[0] : header;
+}
+
+async function resolveHttpMemoryProject(
+  req: IncomingMessage,
+  agentId: string | undefined,
+  taskId = memoryTaskHeader(req),
+) {
+  if (!memoryProjectVisibilityEnabled()) return undefined;
+  return resolveMemoryProjectContext(
+    await memoryProjectPrincipal(req, agentId),
+    getRequestAuth(req),
+    taskId,
+  );
+}
+
 /** Whose rows a memory list may show. `seesAll` lifts the own-or-swarm filter. */
-function memoryListViewer(principal: RbacPrincipal): { agentId: string; seesAll: boolean } {
-  const seesAll = can({ principal, verb: "memory.read.any", source: "http" }).allow;
-  return { agentId: principal.kind === "agent" ? principal.agentId : "", seesAll };
+async function memoryListViewer(req: IncomingMessage, agentId: string | undefined) {
+  const projectMode = memoryProjectVisibilityEnabled();
+  const principal = projectMode
+    ? await memoryProjectPrincipal(req, agentId)
+    : await ingestPrincipal(req, agentId);
+  const project = projectMode
+    ? await resolveMemoryProjectContext(principal, getRequestAuth(req), memoryTaskHeader(req))
+    : undefined;
+  return {
+    agentId: principal.kind === "agent" ? principal.agentId : "",
+    seesAll: can({ principal, verb: "memory.read.any", source: "http" }).allow,
+    allowedVisibilities: project?.allowedVisibilities,
+  };
 }
 
 export async function handleMemory(
@@ -835,14 +915,45 @@ export async function handleMemory(
       name,
       scope,
       source,
-      sourceTaskId,
+      sourceTaskId: bodyTaskId,
       sourcePath,
       tags,
       persistMemory,
+      visibility: requestedVisibility,
       contextKey,
     } = parsed.body;
-    const memoryAgentId = agentId ?? (scope === "agent" ? myAgentId : undefined);
+    if (requestedVisibility === "shared" && scope === "agent") {
+      jsonError(res, "Shared visibility requires swarm scope", 400);
+      return true;
+    }
     const auth = getRequestAuth(req);
+    const projectVisibilityEnabled = memoryProjectVisibilityEnabled();
+    const headerTaskId = projectVisibilityEnabled ? memoryTaskHeader(req) : undefined;
+    if (headerTaskId && bodyTaskId && headerTaskId !== bodyTaskId) {
+      jsonError(res, "The memory source task must match X-Source-Task-ID", 403);
+      return true;
+    }
+
+    let visibility: string | null | undefined;
+    let sourceTaskId = bodyTaskId;
+    if (projectVisibilityEnabled || requestedVisibility) {
+      try {
+        ({ visibility, taskId: sourceTaskId } = await resolveMemoryWriteVisibility({
+          principal: await memoryProjectPrincipal(req, myAgentId),
+          auth,
+          taskId: headerTaskId ?? bodyTaskId,
+          visibility: requestedVisibility,
+          allowFinishedTask: source === "session_summary" && scope === "agent",
+          source: "http",
+        }));
+      } catch (err) {
+        if (!(err instanceof MemoryVisibilityError)) throw err;
+        jsonError(res, err.message, err.status);
+        return true;
+      }
+    }
+    const memoryAgentId =
+      agentId ?? (scope === "agent" || visibility?.startsWith("project:") ? myAgentId : undefined);
     // Set only when RESTRICT_WORKER_WRITES is on. The default mode resolves the writer as before.
     let restrictedWriter: RbacPrincipal | undefined;
     if (workerWritesRestricted()) {
@@ -915,6 +1026,7 @@ export async function handleMemory(
         sourceTaskId,
         sourcePath,
         tags,
+        visibility,
         contextKey: resolvedContextKey,
         // The caller, not the memory's owner (`agentId` in the body can name another agent).
         writer: {
@@ -966,10 +1078,10 @@ export async function handleMemory(
       const store = getMemoryStore();
       const queryEmbedding = await provider.embed(query, { kind: "query" });
 
-      const sourceTaskIdHeader = req.headers["x-source-task-id"];
-      const sourceTaskId = Array.isArray(sourceTaskIdHeader)
-        ? sourceTaskIdHeader[0]
-        : sourceTaskIdHeader;
+      const requestedTaskId = memoryTaskHeader(req);
+      const project = await resolveHttpMemoryProject(req, myAgentId, requestedTaskId);
+      const sourceTaskId = project ? project.taskId : requestedTaskId;
+      const allowedVisibilities = project?.allowedVisibilities;
       // A review task never recalls other review tasks' task_completion rows.
       const excludeReviewTaskCompletions = await isReviewTaskId(sourceTaskId);
 
@@ -986,6 +1098,7 @@ export async function handleMemory(
           queryText: query,
           keyPrefix,
           excludeReviewTaskCompletions,
+          allowedVisibilities,
         },
       );
       // Default-on 1-hop memory_link neighbor expansion (disable with
@@ -995,6 +1108,7 @@ export async function handleMemory(
         source,
         keyPrefix,
         isLead: false,
+        allowedVisibilities,
       });
       const expanded = await attachDemotionEvidence(
         excludeReviewTaskCompletions
@@ -1094,7 +1208,8 @@ export async function handleMemory(
     const store = getMemoryStore();
     // Humans and the lead see every agent's rows; any other agent sees its own
     // rows plus swarm-scope rows (the store's non-lead scope conditions).
-    const viewer = memoryListViewer(await ingestPrincipal(req, myAgentId));
+    const viewer = await memoryListViewer(req, myAgentId);
+    const { allowedVisibilities } = viewer;
     const pageLimit = Math.min(limit, 100);
     const pathNeedle = sourcePath?.trim().toLowerCase();
     const matchesPath = (p: string | null) =>
@@ -1119,6 +1234,7 @@ export async function handleMemory(
             isLead: viewer.seesAll,
             source,
             queryText: query.trim(),
+            allowedVisibilities,
           },
         );
         if (agentId) {
@@ -1174,6 +1290,7 @@ export async function handleMemory(
         ownerAgentId: agentId,
         source,
         sourcePath: pathNeedle,
+        allowedVisibilities,
       };
       const rows = await store.list(viewer.agentId, listOptions);
       const total = await store.count(viewer.agentId, listOptions);
@@ -1227,11 +1344,12 @@ export async function handleMemory(
     );
     if (!parsed) return true;
     const { prefix, limit } = parsed.query;
-    const viewer = memoryListViewer(await ingestPrincipal(req, myAgentId));
+    const viewer = await memoryListViewer(req, myAgentId);
     const { keys, truncated } = await listMemoryKeys({
       prefix,
       limit,
       visibleToAgentId: viewer.seesAll ? undefined : viewer.agentId,
+      allowedVisibilities: viewer.allowedVisibilities,
     });
     listMemoryKeysRoute.respond(res, 200, {
       prefix,
@@ -1255,8 +1373,11 @@ export async function handleMemory(
     if (!parsed) return true;
     const { memoryId, key, scope, agentId } = parsed.query;
     // Same visibility as the list: a hidden memory reads as not found.
-    const viewer = memoryListViewer(await ingestPrincipal(req, myAgentId));
-    const visibility = { visibleToAgentId: viewer.seesAll ? undefined : viewer.agentId };
+    const viewer = await memoryListViewer(req, myAgentId);
+    const visibility = {
+      visibleToAgentId: viewer.seesAll ? undefined : viewer.agentId,
+      allowedVisibilities: viewer.allowedVisibilities,
+    };
     const doc = memoryId
       ? await getMemoryChunks({ memoryId }, visibility)
       : await getMemoryChunks({ key: key as string, scope, agentId }, visibility);
@@ -1318,10 +1439,17 @@ export async function handleMemory(
 
     try {
       const store = getMemoryStore();
+      const project = await resolveHttpMemoryProject(req, myAgentId);
+      const auth = getRequestAuth(req);
+      const allowedVisibilities =
+        project &&
+        !(await mayPublishSharedMemory(await memoryProjectPrincipal(req, myAgentId), auth, "http"))
+          ? project.allowedVisibilities.filter((visibility) => visibility !== "shared")
+          : project?.allowedVisibilities;
       // Key+scope edits already constrain the owner in store.edit(). IDs do not.
       // Internal indexing and re-embedding intentionally bypass this entrypoint.
       if (memoryId) {
-        const memory = await store.peek(memoryId);
+        const memory = await store.peek(memoryId, allowedVisibilities);
         if (!memory) {
           jsonError(res, "Memory not found", 404);
           return true;
@@ -1354,6 +1482,7 @@ export async function handleMemory(
         intent,
         expectedVersion,
         changedByAgentId: myAgentId,
+        allowedVisibilities,
       });
       if (result.changed) {
         const provider = getEmbeddingProvider();
@@ -1365,6 +1494,7 @@ export async function handleMemory(
             result.memory.id,
             result.memory.agentId ?? myAgentId,
             result.memory.content,
+            project?.allowedVisibilities,
           );
         } catch (err) {
           console.error(
@@ -1387,6 +1517,10 @@ export async function handleMemory(
     const parsed = await memoryHealth.parse(req, res, pathSegments, new URLSearchParams());
     if (!parsed) return true;
 
+    if (await resolveHttpMemoryProject(req, myAgentId)) {
+      jsonError(res, "Swarm-wide memory health requires privileged access", 403);
+      return true;
+    }
     memoryHealth.respond(res, 200, await getMemoryStore().getHealth());
     return true;
   }
@@ -1396,8 +1530,50 @@ export async function handleMemory(
     const parsed = await memoryUsefulness.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
 
+    if (await resolveHttpMemoryProject(req, myAgentId)) {
+      jsonError(res, "Swarm-wide memory usefulness requires privileged access", 403);
+      return true;
+    }
     const { days, threshold } = parsed.query;
     memoryUsefulness.respond(res, 200, await getUsefulnessStats({ days, threshold }));
+    return true;
+  }
+
+  if (classifyMemoryVisibility.match(req.method, pathSegments)) {
+    const parsed = await classifyMemoryVisibility.parse(
+      req,
+      res,
+      pathSegments,
+      new URLSearchParams(),
+    );
+    if (!parsed) return true;
+    if (
+      !(await mayAdministerMemoryVisibility(
+        await memoryProjectPrincipal(req, myAgentId),
+        getRequestAuth(req),
+        "http",
+      ))
+    ) {
+      jsonError(res, "Memory classification requires operator access", 403);
+      return true;
+    }
+    const visibility =
+      parsed.body.visibility === "shared"
+        ? "shared"
+        : projectMemoryVisibility(parsed.body.projectId);
+    try {
+      if (!(await getMemoryStore().classifyVisibility(parsed.params.id, visibility))) {
+        jsonError(res, "Memory not found", 404);
+        return true;
+      }
+    } catch (err) {
+      if (!(err instanceof Error) || !/unique constraint|already exists/i.test(err.message)) {
+        throw err;
+      }
+      jsonError(res, "A document with this key already exists in the target visibility", 409);
+      return true;
+    }
+    classifyMemoryVisibility.respond(res, 200, { classified: true });
     return true;
   }
 
@@ -1406,7 +1582,9 @@ export async function handleMemory(
     if (!parsed) return true;
 
     const store = getMemoryStore();
-    const memory = await store.peek(parsed.params.id);
+    const project = await resolveHttpMemoryProject(req, myAgentId);
+    const allowedVisibilities = project?.allowedVisibilities;
+    const memory = await store.peek(parsed.params.id, allowedVisibilities);
     if (!memory) {
       jsonError(res, "Memory not found", 404);
       return true;
@@ -1421,7 +1599,7 @@ export async function handleMemory(
       jsonError(res, `Forbidden: ${decision.reason}`, 403);
       return true;
     }
-    const deleted = await store.delete(parsed.params.id);
+    const deleted = await store.delete(parsed.params.id, allowedVisibilities);
     if (!deleted) {
       jsonError(res, "Memory not found", 404);
       return true;
@@ -1494,6 +1672,34 @@ export async function handleMemory(
     if (!parsed) return true;
 
     const { events } = parsed.body;
+    const projects = new Map<
+      string | undefined,
+      Awaited<ReturnType<typeof resolveHttpMemoryProject>>
+    >();
+    const headerTaskId = memoryTaskHeader(req);
+    if (memoryProjectVisibilityEnabled()) {
+      const store = getMemoryStore();
+      for (const event of events) {
+        const requestedTaskId = headerTaskId ?? event.taskId;
+        if (!projects.has(requestedTaskId)) {
+          projects.set(
+            requestedTaskId,
+            await resolveHttpMemoryProject(req, myAgentId, requestedTaskId),
+          );
+        }
+        const project = projects.get(requestedTaskId);
+        if (!project) continue;
+        const memory = await store.peek(event.memoryId, project.allowedVisibilities);
+        if (
+          !memory ||
+          !canReadMemory(memory, myAgentId) ||
+          (event.taskId && event.taskId !== project.taskId)
+        ) {
+          jsonError(res, "Memory not found", 404);
+          return true;
+        }
+      }
+    }
 
     // R6 spam guard: explicit-self requires a matching memory_retrieval row.
     // Reject the whole batch on first offender so the worker sees a clear 400.
@@ -1539,7 +1745,14 @@ export async function handleMemory(
         const rateContextKey = Array.isArray(rateContextKeyHeader)
           ? rateContextKeyHeader[0]
           : rateContextKeyHeader;
-        const result = await applyRating(ratingEvents, { taskId, contextKey: rateContextKey });
+        const project = projects.get(headerTaskId ?? taskId);
+        const result = await applyRating(ratingEvents, {
+          taskId,
+          contextKey: rateContextKey,
+          viewer: project
+            ? { agentId: myAgentId, allowedVisibilities: project.allowedVisibilities }
+            : undefined,
+        });
         applied += result.applied;
         for (const r of result.rejected) {
           rejected.push({ memoryId: r.event.memoryId, reason: r.reason });
@@ -1568,7 +1781,16 @@ export async function handleMemory(
     if (!parsed) return true;
 
     const { taskId, sessionId } = parsed.query;
-    const rows = await getRetrievalsForAgent(myAgentId, { taskId, sessionId });
+    const project = await resolveHttpMemoryProject(req, myAgentId, memoryTaskHeader(req) ?? taskId);
+    if (project && (!project.taskId || (taskId && taskId !== project.taskId))) {
+      getRetrievals.respond(res, 200, { results: [] });
+      return true;
+    }
+    const rows = await getRetrievalsForAgent(myAgentId, {
+      taskId: project?.taskId ?? taskId,
+      sessionId,
+      allowedVisibilities: project?.allowedVisibilities,
+    });
     getRetrievals.respond(res, 200, { results: rows });
     return true;
   }
@@ -1584,7 +1806,8 @@ export async function handleMemory(
     if (!parsed) return true;
 
     const { memoryId } = parsed.query;
-    const edges = await listEdgesForAgent(myAgentId, memoryId);
+    const project = await resolveHttpMemoryProject(req, myAgentId);
+    const edges = await listEdgesForAgent(myAgentId, memoryId, project?.allowedVisibilities);
     getMemoryEdges.respond(res, 200, { edges });
     return true;
   }
@@ -1595,7 +1818,10 @@ export async function handleMemory(
     if (!parsed) return true;
 
     const store = getMemoryStore();
-    const memoryForAuth = await store.peek(parsed.params.id);
+    const requestedTaskId = memoryTaskHeader(req);
+    const project = await resolveHttpMemoryProject(req, myAgentId, requestedTaskId);
+    const allowedVisibilities = project?.allowedVisibilities;
+    const memoryForAuth = await store.peek(parsed.params.id, allowedVisibilities);
     if (!memoryForAuth) {
       jsonError(res, "Memory not found", 404);
       return true;
@@ -1606,13 +1832,18 @@ export async function handleMemory(
       return true;
     }
 
-    const memory = (await store.get(parsed.params.id))!;
+    const memory = await store.get(parsed.params.id, allowedVisibilities);
+    if (
+      !memory ||
+      !memoryVisible(memory, allowedVisibilities) ||
+      !canReadMemory(memory, myAgentId)
+    ) {
+      jsonError(res, "Memory not found", 404);
+      return true;
+    }
 
     const { intent } = parsed.query;
-    const sourceTaskIdHeader = req.headers["x-source-task-id"];
-    const sourceTaskId = Array.isArray(sourceTaskIdHeader)
-      ? sourceTaskIdHeader[0]
-      : sourceTaskIdHeader;
+    const sourceTaskId = project ? project.taskId : requestedTaskId;
     const contextKeyHeader = req.headers["x-context-key"];
     const contextKey = Array.isArray(contextKeyHeader) ? contextKeyHeader[0] : contextKeyHeader;
     if (sourceTaskId && myAgentId && intent) {
@@ -1634,7 +1865,10 @@ export async function handleMemory(
     // surface has no lead special-casing (same as POST /api/memory/search).
     let linkBlocks: MemoryLinksResult = { links: [], backlinks: [] };
     try {
-      linkBlocks = await getLinksForMemory(memory.id, { viewerAgentId: myAgentId });
+      linkBlocks = await getLinksForMemory(memory.id, {
+        viewerAgentId: myAgentId,
+        allowedVisibilities,
+      });
     } catch (err) {
       console.error("[memory-get] link traversal failed:", (err as Error).message);
     }

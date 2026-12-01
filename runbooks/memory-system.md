@@ -86,6 +86,25 @@ because they are read from the key on every call.
   `/longterm/` doc written through `memory-store` has no `sourcePath`, so a re-sync
   cannot delete or overwrite it. `manual` rows carry no TTL, so GC skips them.
 
+## Project visibility
+
+`MEMORY_PROJECT_VISIBILITY` defaults to false. When enabled, the API derives
+project scope from the authenticated task and its stored grant. An operator or
+admin grants a project to the explicitly pinned assignee on task creation.
+Project IDs may span repositories. A task's current assignee must match the
+stored grant. The project is never inferred from the task's repo, tags or key.
+
+Persist `project:<id>` for notes from a granted task and `shared` for explicit
+publication. NULL is unclassified. An ordinary worker sees its authorized
+project plus shared records, subject to the existing owner/scope rule. Filter
+before selecting candidates and apply the same rule to adjacent memory reads and
+graph neighbors. The admin classification endpoint updates same-key document chunks
+together. Protected mode expects agent-bound worker credentials and reserves
+arbitrary SQL and metric execution for operators and admins.
+
+See [project visibility](../docs-site/content/docs/(documentation)/architecture/memory.mdx#project-visibility)
+for rollout and classification instructions.
+
 ## Edit authorization
 
 The `memory-edit` MCP tool and `POST /api/memory/edit` require the memory owner

@@ -180,6 +180,8 @@ export const PERMISSION_AREA_MAP = {
   "task.parent.attach": { excluded: "no effect for a user" },
   "task.requester.assign": { excluded: "no effect for a user" },
   "memory.read.any": { excluded: "no effect for a user" },
+  "memory.visibility.admin": { excluded: "grant-all only" },
+  "memory.publish.shared": { excluded: "grant-all only" },
 
   // POST /api/models-catalog/refresh requires a lead or operator.
   "models.catalog.write": { excluded: "handler denies users" },

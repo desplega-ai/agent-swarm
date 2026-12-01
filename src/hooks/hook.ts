@@ -1425,6 +1425,7 @@ export async function handleHook(): Promise<void> {
             const fileContent = await Bun.file(editedPath).text();
             const isShared = editedPath.startsWith("/workspace/shared/");
             const fileName = editedPath.split("/").pop() ?? "unnamed";
+            const { taskId } = await resolveStopHookTaskContext();
 
             await fetch(`${apiUrl}/api/memory/index`, {
               method: "POST",
@@ -1432,6 +1433,7 @@ export async function handleHook(): Promise<void> {
                 "Content-Type": "application/json",
                 ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
                 "X-Agent-ID": agentInfo.id,
+                ...(taskId ? { "X-Source-Task-ID": taskId } : {}),
               },
               body: JSON.stringify({
                 agentId: agentInfo.id,

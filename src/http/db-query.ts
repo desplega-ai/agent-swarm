@@ -6,7 +6,9 @@ import {
   QueryReaderTimeoutError,
 } from "@desplega/storage";
 import { z } from "zod";
+import { mayRunUnscopedMemoryQueries } from "../be/memory/project-visibility";
 import { getStorage } from "../be/storage";
+import { getRequestAuth } from "../utils/request-auth-context";
 import { createSweepScrubber, scrubObject } from "../utils/secret-scrubber";
 import {
   acquireBoundedQuerySlot,
@@ -190,6 +192,9 @@ const dbQueryRoute = route({
     400: {
       description: "Invalid or disallowed SQL, including queries that read credential tables",
     },
+    403: {
+      description: "Project memory visibility reserves unscoped SQL for operators and admins",
+    },
     408: { description: "Query exceeded its wall-clock budget and was terminated" },
     429: { description: "Too many concurrent bounded db-query executions; retry shortly" },
   },
@@ -211,6 +216,17 @@ export async function handleDbQuery(
 
   const parsed = await dbQueryRoute.parse(req, res, pathSegments, queryParams);
   if (!parsed) return true;
+
+  const agentHeader = req.headers["x-agent-id"];
+  const agentId = Array.isArray(agentHeader) ? agentHeader[0] : agentHeader;
+  if (!(await mayRunUnscopedMemoryQueries(getRequestAuth(req), agentId))) {
+    jsonError(
+      res,
+      "Project memory visibility reserves unscoped SQL for operators and admins.",
+      403,
+    );
+    return true;
+  }
 
   try {
     const result = await executeReadOnlyQueryGated(

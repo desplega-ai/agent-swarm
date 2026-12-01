@@ -228,6 +228,15 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
     icon: Brain,
     entries: [
       {
+        key: "MEMORY_PROJECT_VISIBILITY",
+        label: "Project memory visibility",
+        description:
+          "Limit agent recall to memories for the assigned task's project and explicitly shared memories.",
+        kind: "boolean",
+        defaultValue: "false",
+        docsUrl: `${DOCS}architecture/memory#project-visibility`,
+      },
+      {
         key: "MEMORY_HYBRID_SEARCH",
         label: "Hybrid search",
         description:

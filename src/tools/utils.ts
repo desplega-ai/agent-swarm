@@ -23,6 +23,7 @@ import { bindLoopPath } from "../be/event-loop-lag";
 import { getStorage } from "../be/storage";
 import { MCP_OVERFLOW_NAMESPACE, mcpOverflowNamespace } from "../kv-overflow";
 import { joinKvPath, type KvShapeEntry, splitKvPath, summarizeKvShape } from "../kv-view";
+import { memoryProjectVisibilityEnabled } from "../memory/project-visibility-flag";
 import { withSpan } from "../otel";
 import { COLOR_LITERAL_THRESHOLD } from "../pages/color-literals";
 import type { PermissionVerb } from "../rbac/permissions";
@@ -944,6 +945,14 @@ function truncateArraysInPlace(
   return finish();
 }
 
+const PROJECT_MEMORY_SPILL_TOOLS = new Set([
+  "memory-get",
+  "memory-search",
+  "memory-edit",
+  "store-progress",
+  "db-query",
+]);
+
 const ctxControlMiddleware: FinalizeMiddleware = async (result, ctx) => {
   // Calls made through ctx.swarm.* execute inside a script sandbox, so their
   // response never enters the model's context. The script SDK has a separate,
@@ -970,7 +979,11 @@ const ctxControlMiddleware: FinalizeMiddleware = async (result, ctx) => {
   const shape = summarizeKvShape(JSON.parse(storedValue));
   let fullValueAt: string;
   let retrieval: string;
-  if (ctx.agentId) {
+  if (memoryProjectVisibilityEnabled() && PROJECT_MEMORY_SPILL_TOOLS.has(ctx.toolName)) {
+    // A task-authorized result must not outlive that request in agent-wide KV.
+    fullValueAt = "unavailable: project memory visibility";
+    retrieval = "Narrow the query or use the scoped HTTP memory API for the full result.";
+  } else if (ctx.agentId) {
     const key = overflowKey(ctx.toolName, storedValue);
     const namespace = mcpOverflowNamespace(ctx.agentId);
     fullValueAt = `kv://${namespace}/${key}`;

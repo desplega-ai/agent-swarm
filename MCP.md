@@ -323,7 +323,7 @@ Returns lightweight swarm-wide counts in a single object — tasks (total + by s
 
 **Send a task**
 
-Sends a task to a specific agent, creates an unassigned task for the pool, or offers a task for acceptance.
+Sends a task to a specific agent, creates an unassigned task for the pool, or offers a task for acceptance. Leads can use startSession to open a new thread in a dashboard use case.
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
@@ -340,6 +340,7 @@ Sends a task to a specific agent, creates an unassigned task for the pool, or of
 | `priority` | `number` | No | - | Priority 0-100 (default: 50). |
 | `dependsOn` | `array` | No | - | Task IDs this task depends on. |
 | `parentTaskId` | `uuid` | No | - | Parent task ID for session continuity. Child task will resume the parent's Claude session. Auto-routes to the same worker unless agentId is explicitly provided. |
+| `startSession` | `boolean` | No | - | For Leads: start a new dashboard session for the current task's requester. Supply a use-case group key. The root queues for the calling Lead. Omit agentId, offerMode, parentTaskId, taskType, and Slack routing fields. |
 | `dir` | `string` | No | - | Working directory (absolute path) for the agent to start in. If the directory doesn't exist, falls back to the default working directory. |
 | `vcsRepo` | `string` | No | - | VCS repo identifier (e.g., 'desplega-ai/agent-swarm' for GitHub or 'group/project' for GitLab). Links the task to a registered repo for workspace context. |
 | `model` | `string` | No | - | Concrete model override for this task, interpreted by the assignee's harness/provider. This does not switch providers. Prefer `profile` for a named harness + model + effort. The model must run on the assignee's harness (an Anthropic model on a Claude agent, an OpenAI model on a Codex agent); a mismatch is rejected. |
@@ -1333,13 +1334,14 @@ Search your accumulated memories using natural language. Returns summaries with 
 
 **Store a memory**
 
-Store a learning as a searchable memory: a fix, a pattern, a gotcha, a fact about a repo or a person. Use it when you solve something that will come back. Scope 'agent' is visible only to you. Scope 'swarm' is visible to every agent. Long content is split into chunks and embedded in the background. Search first with memory-search when a similar memory may exist, then edit it with memory-edit instead of storing a duplicate.
+Store a learning as a searchable memory: a fix, a pattern, a gotcha, a fact about a repo or a person. When project memory is enabled, an authorized project task defaults to sharing within that project. Long content is split into chunks and embedded in the background. Search first with memory-search when a similar memory may exist, then edit it with memory-edit instead of storing a duplicate.
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
 | `content` | `string` | Yes | - | The memory body. Markdown is fine. State the fact, the context it applies to, and the evidence. |
 | `name` | `string` | No | - | Short title used in search results and the UI. Defaults to the first non-empty content line (up to 200 characters). A name that starts with /longterm/ is also used as the key when no key is given. |
-| `scope` | `agent \| swarm` | No | "agent" | 'agent' (default): only you can recall it. 'swarm': every agent can recall it. |
+| `scope` | `agent \| swarm` | No | - | 'agent': only you can recall it within your visibility context. 'swarm': other agents with access can recall it. Defaults to 'swarm' for project memory and 'agent' otherwise. |
+| `visibility` | `unknown` | No | - | With project memory enabled, 'project' uses the project granted on your task and 'shared' publishes swarm-wide with permission. Omit to use the task's project by default. |
 | `tags` | `unknown` | No | - | Free-form tags as an array or a comma-separated string, for example a repo name or a topic. |
 | `taskId` | `uuid` | No | - | The task this learning came from, when there is one. |
 | `intent` | `string` | No | - | Why this is worth remembering. Kept in the audit trail. |
@@ -1411,6 +1413,7 @@ Allows the lead agent to push learnings into a worker's memory. The learning wil
 | `agentId` | `string` | Yes | - | Target worker agent ID |
 | `learning` | `string` | Yes | - | The learning content to inject |
 | `category` | `mistake-pattern \| best-practice \| codebase-knowledge \| preference` | Yes | - | Category of the learning: mistake-pattern, best-practice, codebase-knowledge, or preference |
+| `visibility` | `unknown` | No | - | With project memory enabled, 'project' uses the calling task's project and 'shared' publishes swarm-wide with permission. |
 
 ## Tracker Tools
 

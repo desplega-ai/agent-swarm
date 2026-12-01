@@ -10,6 +10,7 @@ import {
   sql,
   sqlJoin,
   sqlList,
+  sqlWhere,
 } from "@desplega/storage";
 
 // memory_fts.memory_id is UNINDEXED (FTS5 cannot index it), so a CORRELATED
@@ -92,6 +93,16 @@ export class SqliteMemoryRepository extends BaseMemoryRepository {
   ): Promise<(AgentMemoryRow & { distance: number })[]> {
     const conditions = this.searchConditions([sql`v.embedding MATCH ${embedding}`], filter, "m");
     conditions.push(sql`v.k = ${knn}`);
+    if (filter.allowedVisibilities !== undefined) {
+      // vec0 applies a primary-key IN constraint before selecting its nearest
+      // neighbours. Use existing index IDs: vec0 rejects a text ID it lacks.
+      const eligible = sqlWhere(this.searchConditions([], filter, "eligible"));
+      conditions.push(sql`v.memory_id IN (
+        SELECT idx.memory_id FROM agent_memory eligible
+        CROSS JOIN memory_vec idx ON idx.memory_id = eligible.id
+        ${eligible}
+      )`);
+    }
     return this.via(reader).query<AgentMemoryRow & { distance: number }>(sql`
       SELECT m.*, v.distance
         FROM memory_vec v
