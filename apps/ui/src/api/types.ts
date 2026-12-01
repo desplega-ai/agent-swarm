@@ -702,6 +702,8 @@ export interface User {
   metadata?: Record<string, unknown>;
   /** Custom avatar, same shapes as an agent's. Null/missing = initials. */
   avatar?: MediaIcon | null;
+  /** RBAC role names. Only on `GET /api/users`, from API 2.16.4. */
+  roles?: string[];
   createdAt: string;
   lastUpdatedAt: string;
 }
@@ -751,14 +753,12 @@ export interface ConnectorCodeResponse {
   connectUrl: string;
 }
 
-/** The roles `POST /api/invites` accepts. */
-export type InviteRole = "requester" | "viewer" | "admin";
-
 /** `POST /api/invites` body. */
 export interface CreateInviteInput {
   email: string;
   name?: string;
-  role: InviteRole;
+  /** A main role by name. APIs before 2.16.4 accept admin, requester and viewer only. */
+  role: string;
 }
 
 /** `POST /api/invites` 201. `inviteUrl` carries the one-time code: never log it. */
@@ -778,7 +778,13 @@ export interface InviteExchangeResponse {
   userId: string;
 }
 
-/** One role of `GET /api/rbac/roles`. */
+export type RbacLevel = "none" | "view" | "manage";
+
+/**
+ * One role of `GET /api/rbac/roles`. An API older than `RBAC_ROLES_MIN_VERSION`
+ * omits `sections`, `areas` and `holders`: read them only behind `useRolesGate`,
+ * on a response that carries the area catalog.
+ */
 export interface RbacRole {
   id: string;
   name: string;
@@ -786,10 +792,54 @@ export interface RbacRole {
   isBuiltin: boolean;
   grantsAll: boolean;
   primary: boolean;
+  createdAt: string;
   verbs: string[];
+  /** Dashboard page ids the role shows. */
+  sections: string[];
+  /** Level per area id. Custom roles only. */
+  areas?: Record<string, RbacLevel>;
+  /** How many people hold the role. */
+  holders: number;
+}
+
+/** One product area a custom role can grant a level on. */
+export interface RbacArea {
+  id: string;
+  label: string;
+  /** Dashboard page ids. */
+  pages: string[];
+  levels: RbacLevel[];
+  /** The label of the view level, when it is not "View". */
+  viewLabel?: string;
 }
 
 export interface RbacRolesResponse {
+  roles: RbacRole[];
+  areas: RbacArea[];
+  /** The role of people created outside invites. `effective` is what they get. */
+  defaultRole: { configured: string; effective: string; source: "config" | "env" | "builtin" };
+}
+
+/** Body of `POST /api/rbac/roles`. The name cannot change later. */
+export interface RbacRoleCreateInput {
+  name: string;
+  description: string | null;
+  areas: Record<string, RbacLevel>;
+  sections: string[];
+}
+
+/**
+ * Body of `PATCH /api/rbac/roles/{id}`. `areas` replaces every level. Without
+ * `areas` and `sections` the stored access stays as it is.
+ */
+export type RbacRoleInput = Partial<Omit<RbacRoleCreateInput, "name">> & {
+  /** The access the editor started from. Other stored access fails with `role_changed`. */
+  expected?: Pick<RbacRoleCreateInput, "areas" | "sections">;
+};
+
+/** `GET` and `PUT /api/users/{id}/roles`. */
+export interface UserRbacRoles {
+  userId: string;
   roles: RbacRole[];
 }
 

@@ -74,6 +74,15 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
+                /** @description Agent token names another agent or its task */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
             };
         };
         delete?: never;
@@ -113,6 +122,15 @@ export interface paths {
                         "application/json": {
                             deleted: boolean;
                         };
+                    };
+                };
+                /** @description Session belongs to another agent */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
             };
@@ -155,6 +173,15 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Session belongs to another agent */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
             };
         };
         options?: never;
@@ -191,6 +218,15 @@ export interface paths {
                         "application/json": {
                             updated: boolean;
                         };
+                    };
+                };
+                /** @description Session belongs to another agent */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
             };
@@ -239,6 +275,15 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Session belongs to another agent */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
             };
         };
         post?: never;
@@ -283,6 +328,15 @@ export interface paths {
                         "application/json": {
                             cleaned: number;
                         };
+                    };
+                };
+                /** @description Agent token cleans up beyond its own sessions */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
             };
@@ -1398,6 +1452,263 @@ export interface paths {
                 };
                 /** @description App or app version not found */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/apps/{id}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export an app as a bundle
+         * @description The definition, every row of every model (no list cap) and the scripts the definition references. POST the response body to /api/apps/import to copy the app.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description App bundle */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {string} */
+                            format: "swarm-app-bundle/v1";
+                            exportedAt?: string;
+                            app: {
+                                id: string;
+                                name: string;
+                                description?: string;
+                                definition: {
+                                    [key: string]: unknown;
+                                };
+                            };
+                            rows: {
+                                [key: string]: ({
+                                    id: string;
+                                    createdAt: string;
+                                    updatedAt: string;
+                                    createdBy?: string;
+                                    updatedBy?: string;
+                                } & {
+                                    [key: string]: unknown;
+                                })[];
+                            };
+                            scripts: {
+                                id: string;
+                                name: string;
+                                description: string;
+                                intent: string;
+                                source: string;
+                                argsSchema?: unknown;
+                                /** @enum {string} */
+                                fsMode?: "none" | "workspace-rw";
+                                /** @enum {string|null} */
+                                executor?: "native" | "quickjs" | null;
+                            }[];
+                            warnings?: string[];
+                        };
+                    };
+                };
+                /** @description Permission denied */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description App not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description App definition needs repair */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description App has more rows than one export carries */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/apps/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import an app bundle
+         * @description Creates a new app from a bundle that GET /api/apps/{id}/export produced: scripts first (reused by id or by name and source, created in the caller's scope otherwise), then the definition with script ids rewritten, then the rows with their ids. A warning names each script action or sync source that needs a connection, credential binding or config key this swarm lacks.
+         */
+        post: {
+            parameters: {
+                query?: {
+                    /** @description Keep the bundle's app id instead of minting a new one (409 when it exists) */
+                    keepId?: "0" | "1" | "true" | "false";
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        format: "swarm-app-bundle/v1";
+                        exportedAt?: string;
+                        app: {
+                            id: string;
+                            name: string;
+                            description?: string;
+                            definition: {
+                                [key: string]: unknown;
+                            };
+                        };
+                        rows: {
+                            [key: string]: {
+                                [key: string]: unknown;
+                            }[];
+                        };
+                        scripts: {
+                            id: string;
+                            name: string;
+                            description: string;
+                            intent: string;
+                            source: string;
+                            argsSchema?: unknown;
+                            /** @enum {string} */
+                            fsMode?: "none" | "workspace-rw";
+                            /** @enum {string|null} */
+                            executor?: "native" | "quickjs" | null;
+                        }[];
+                    };
+                };
+            };
+            responses: {
+                /** @description Imported app */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            app: {
+                                id: string;
+                                name: string;
+                                description?: string;
+                                definition: {
+                                    [key: string]: unknown;
+                                } | unknown[] | string | number | boolean | null;
+                                definitionError?: {
+                                    path: string;
+                                    message: string;
+                                }[];
+                                createdAt: string;
+                                updatedAt: string;
+                            };
+                            /** @description Bundle script id to the local script id */
+                            scriptIds: {
+                                [key: string]: string;
+                            };
+                            /** @description Rows written per model */
+                            rows: {
+                                [key: string]: number;
+                            };
+                            warnings: string[];
+                        };
+                    };
+                };
+                /** @description Invalid bundle, definition, scripts or rows */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Permission denied */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description App id or script name conflict */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Bundle too large */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description This caller already has an import in flight */
+                429: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -5960,6 +6271,15 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
+                /** @description Agent token without the budget.write permission */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
             };
         };
         post?: never;
@@ -5983,6 +6303,15 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content?: never;
+                };
+                /** @description Agent token without the budget.write permission */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
                 };
                 /** @description Budget not configured */
                 404: {
@@ -6674,6 +7003,15 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
+                /** @description An agent token reported a key of a pool it does not hold */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
             };
         };
         delete?: never;
@@ -6743,6 +7081,15 @@ export interface paths {
                 };
                 /** @description Unauthorized */
                 401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description An agent token reported a key of a pool it does not hold */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -6822,6 +7169,15 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
+                /** @description An agent token reported a key of a pool it does not hold */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
             };
         };
         delete?: never;
@@ -6887,6 +7243,15 @@ export interface paths {
                 };
                 /** @description Unauthorized */
                 401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description An agent token reported a key of a pool it does not hold */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -7060,6 +7425,15 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
+                /** @description An agent token reported a key of a pool it does not hold */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
                 /** @description Telemetry report exceeds 256 KiB */
                 413: {
                     headers: {
@@ -7132,6 +7506,15 @@ export interface paths {
                 };
                 /** @description Unauthorized */
                 401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description An agent token reported a key of a pool it does not hold */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -7859,6 +8242,15 @@ export interface paths {
                 };
                 /** @description Unauthorized */
                 401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description An agent token reported a key of a pool it does not hold */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -12949,6 +13341,18 @@ export interface paths {
                                 members: string[];
                                 createdAt: string;
                                 lastUpdatedAt: string;
+                                seed?: {
+                                    /** @enum {string} */
+                                    source: "tier";
+                                    /** @enum {string} */
+                                    tier: "smol" | "regular" | "smart" | "ultra";
+                                    /** @enum {string} */
+                                    state: "default" | "edited";
+                                    defaults: {
+                                        description: string;
+                                        members: string[];
+                                    };
+                                } | null;
                             }[];
                         };
                     };
@@ -12992,6 +13396,18 @@ export interface paths {
                             members: string[];
                             createdAt: string;
                             lastUpdatedAt: string;
+                            seed?: {
+                                /** @enum {string} */
+                                source: "tier";
+                                /** @enum {string} */
+                                tier: "smol" | "regular" | "smart" | "ultra";
+                                /** @enum {string} */
+                                state: "default" | "edited";
+                                defaults: {
+                                    description: string;
+                                    members: string[];
+                                };
+                            } | null;
                         };
                     };
                 };
@@ -13063,6 +13479,18 @@ export interface paths {
                             members: string[];
                             createdAt: string;
                             lastUpdatedAt: string;
+                            seed?: {
+                                /** @enum {string} */
+                                source: "tier";
+                                /** @enum {string} */
+                                tier: "smol" | "regular" | "smart" | "ultra";
+                                /** @enum {string} */
+                                state: "default" | "edited";
+                                defaults: {
+                                    description: string;
+                                    members: string[];
+                                };
+                            } | null;
                         };
                     };
                 };
@@ -13172,6 +13600,18 @@ export interface paths {
                             members: string[];
                             createdAt: string;
                             lastUpdatedAt: string;
+                            seed?: {
+                                /** @enum {string} */
+                                source: "tier";
+                                /** @enum {string} */
+                                tier: "smol" | "regular" | "smart" | "ultra";
+                                /** @enum {string} */
+                                state: "default" | "edited";
+                                defaults: {
+                                    description: string;
+                                    members: string[];
+                                };
+                            } | null;
                         };
                     };
                 };
@@ -13250,6 +13690,18 @@ export interface paths {
                             members: string[];
                             createdAt: string;
                             lastUpdatedAt: string;
+                            seed?: {
+                                /** @enum {string} */
+                                source: "tier";
+                                /** @enum {string} */
+                                tier: "smol" | "regular" | "smart" | "ultra";
+                                /** @enum {string} */
+                                state: "default" | "edited";
+                                defaults: {
+                                    description: string;
+                                    members: string[];
+                                };
+                            } | null;
                         };
                     };
                 };
@@ -13335,6 +13787,22 @@ export interface paths {
                                 fallbacks: string[];
                                 createdAt: string;
                                 lastUpdatedAt: string;
+                                seed?: {
+                                    /** @enum {string} */
+                                    source: "tier" | "agent-config";
+                                    /** @enum {string} */
+                                    tier?: "smol" | "regular" | "smart" | "ultra";
+                                    /** @enum {string} */
+                                    state?: "default" | "refresh-pending" | "edited";
+                                    defaults?: {
+                                        model: string;
+                                        effort: null;
+                                        allowCustomModel: boolean;
+                                        description: string;
+                                        fallbacks: string[];
+                                        credentials: null;
+                                    };
+                                } | null;
                             }[];
                         };
                     };
@@ -13396,6 +13864,22 @@ export interface paths {
                             fallbacks: string[];
                             createdAt: string;
                             lastUpdatedAt: string;
+                            seed?: {
+                                /** @enum {string} */
+                                source: "tier" | "agent-config";
+                                /** @enum {string} */
+                                tier?: "smol" | "regular" | "smart" | "ultra";
+                                /** @enum {string} */
+                                state?: "default" | "refresh-pending" | "edited";
+                                defaults?: {
+                                    model: string;
+                                    effort: null;
+                                    allowCustomModel: boolean;
+                                    description: string;
+                                    fallbacks: string[];
+                                    credentials: null;
+                                };
+                            } | null;
                         };
                     };
                 };
@@ -13476,6 +13960,22 @@ export interface paths {
                             fallbacks: string[];
                             createdAt: string;
                             lastUpdatedAt: string;
+                            seed?: {
+                                /** @enum {string} */
+                                source: "tier" | "agent-config";
+                                /** @enum {string} */
+                                tier?: "smol" | "regular" | "smart" | "ultra";
+                                /** @enum {string} */
+                                state?: "default" | "refresh-pending" | "edited";
+                                defaults?: {
+                                    model: string;
+                                    effort: null;
+                                    allowCustomModel: boolean;
+                                    description: string;
+                                    fallbacks: string[];
+                                    credentials: null;
+                                };
+                            } | null;
                         };
                     };
                 };
@@ -13602,6 +14102,22 @@ export interface paths {
                             fallbacks: string[];
                             createdAt: string;
                             lastUpdatedAt: string;
+                            seed?: {
+                                /** @enum {string} */
+                                source: "tier" | "agent-config";
+                                /** @enum {string} */
+                                tier?: "smol" | "regular" | "smart" | "ultra";
+                                /** @enum {string} */
+                                state?: "default" | "refresh-pending" | "edited";
+                                defaults?: {
+                                    model: string;
+                                    effort: null;
+                                    allowCustomModel: boolean;
+                                    description: string;
+                                    fallbacks: string[];
+                                    credentials: null;
+                                };
+                            } | null;
                         };
                     };
                 };
@@ -19874,6 +20390,8 @@ export interface paths {
                                         comms?: components["schemas"]["UserCommsPrefs"];
                                     };
                                 };
+                                /** @enum {boolean} */
+                                workflowSuggest?: true;
                             } | components["schemas"]["BudgetRefusedTrigger"] | {
                                 /** @enum {string} */
                                 type: "unread_mentions";
@@ -20629,7 +21147,7 @@ export interface paths {
         put?: never;
         /**
          * Issue a one-shot dashboard realtime ticket
-         * @description The ticket authorizes one dashboard socket for presence rooms: Comb drives (`comb.presence`), sessions (`session.presence`) and app pages plus app event channels (`app.use`). An operator-key tab's picked user (`X-Swarm-User-Id`) rides on the ticket so session presence can check that user's access.
+         * @description The ticket authorizes one dashboard socket for presence rooms: Comb drives (`comb.presence`), sessions (`session.presence`) and app pages plus app event channels (`app.read` or `app.use`). An operator-key tab's picked user (`X-Swarm-User-Id`) rides on the ticket so session presence can check that user's access.
          */
         post: {
             parameters: {
@@ -22745,6 +23263,15 @@ export interface paths {
                 };
                 /** @description Validation error */
                 400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description The task's active session belongs to another agent */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -28911,14 +29438,39 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List RBAC roles with their verbs */
+        /** List RBAC roles with their verbs and dashboard sections */
         get: operations["rbac_listRoles"];
         put?: never;
-        post?: never;
+        /**
+         * Create a custom RBAC role
+         * @description Creates a main role with grants derived from area levels. Missing areas default to none. Missing sections default to all pages from enabled areas. When sections are supplied, each enabled area must retain at least one page.
+         */
+        post: operations["rbac_createRole"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/rbac/roles/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete a custom RBAC role */
+        delete: operations["rbac_deleteRole"];
+        options?: never;
+        head?: never;
+        /**
+         * Edit a custom RBAC role
+         * @description An areas object replaces every level. When only sections is set, the server derives the current levels and expands their verbs again. When both are omitted, the stored verbs and sections stay unchanged. When only areas is set, the role uses all pages from the enabled areas. The role name is immutable.
+         */
+        patch: operations["rbac_updateRole"];
         trace?: never;
     };
     "/api/users/{id}/roles": {
@@ -28932,7 +29484,7 @@ export interface paths {
         get: operations["users_getRbacRoles"];
         /**
          * Set a user's RBAC roles
-         * @description Replaces the user's roles. The set holds exactly one of admin, requester, viewer plus any extra roles. Demoting a user below admin removes the ability to answer approval requests, even when the user is listed as an approver. Fails with 409 when it would leave no active admin. Adding a role that grants session.read.all (the built-in auditor role) requires the operator key: every new user is a grant-all admin, so a user token could grant it to itself. Adding such a role revokes the user's MCP tokens and spends its unused connector and invite codes.
+         * @description Replaces the user's roles. The set holds exactly one main role (admin, requester, viewer or a custom role) plus any built-in extra roles. A user can answer an approval request when the request lists them as an approver and they hold approval.respond through admin or a custom role with Approvals Manage. Fails with 409 when it would leave no active admin. Adding a role that grants session.read.all (the built-in auditor role) requires the operator key. Adding such a role revokes the user's MCP tokens and spends its unused connector and invite codes.
          */
         put: operations["users_setRbacRoles"];
         post?: never;
@@ -28973,6 +29525,7 @@ export interface paths {
                                 grantsAll: boolean;
                                 verbs: string[];
                                 roles: string[];
+                                sections: string[];
                             };
                             sessionReadAll?: boolean;
                         };
@@ -29004,7 +29557,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List all users with identities, token summaries and recent events */
+        /** List all users with identities, token summaries, recent events and RBAC role names */
         get: {
             parameters: {
                 query?: {
@@ -29046,6 +29599,7 @@ export interface paths {
                                     after?: unknown;
                                     createdAt: string;
                                 }[];
+                                roles: string[];
                             }) | null)[];
                         };
                     };
@@ -30060,7 +30614,7 @@ export interface paths {
         put?: never;
         /**
          * Invite a teammate with a one-time API link
-         * @description Creates an invited user with the given role (requester by default) and returns a 7-day single-use API link. The API redirects to the current APP_URL dashboard with the code in the URL fragment. The browser exchanges the code at POST /api/invites/exchange for a personal MCP token. Re-inviting an invited user replaces the role and link. Active or suspended users return 409 user_exists. No email is sent.
+         * @description Creates an invited user with the given main role (requester by default) and returns a 7-day single-use API link. The API redirects to the current APP_URL dashboard with the code in the URL fragment. The browser exchanges the code at POST /api/invites/exchange for a personal MCP token. Re-inviting an invited user replaces the role and link. Active or suspended users return 409 user_exists. No email is sent.
          */
         post: {
             parameters: {
@@ -30075,11 +30629,7 @@ export interface paths {
                         /** Format: email */
                         email: string;
                         name?: string;
-                        /**
-                         * @default requester
-                         * @enum {string}
-                         */
-                        role?: "requester" | "viewer" | "admin";
+                        role?: string;
                     };
                 };
             };
@@ -30123,6 +30673,15 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Invalid request or the role is not a main role */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
                 /** @description Unauthorized */
                 401: {
                     headers: {
@@ -30132,7 +30691,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description Not allowed to manage roles */
+                /** @description Not allowed to manage roles, or assigning an operator-only role with a user token */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -31603,6 +32162,7 @@ export interface paths {
                         requires?: ("slack" | "github" | "linear" | "jira" | "gsc" | "agentmail" | "agentfs")[];
                         dir?: string;
                         vcsRepo?: string;
+                        enabled?: boolean;
                     };
                 };
             };
@@ -34457,7 +35017,13 @@ export interface components {
             isBuiltin: boolean;
             grantsAll: boolean;
             primary: boolean;
+            createdAt: string;
             verbs: string[];
+            sections: string[];
+            areas?: {
+                [key: string]: "none" | "view" | "manage";
+            };
+            holders: number;
         };
         UserRbacRoles: {
             userId: string;
@@ -35215,6 +35781,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description The ext:<name> agent name is held by an agent that is not an extension identity */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
         };
     };
     extensions_catalog: {
@@ -35558,6 +36133,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description The ext:<name> agent name is held by an agent that is not an extension identity */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
         };
     };
     extensions_disable: {
@@ -35650,6 +36234,15 @@ export interface operations {
             };
             /** @description Extension or version not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The ext:<name> agent name is held by an agent that is not an extension identity */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -37664,7 +38257,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description A scoped user may cancel only the runs it launched */
+            /** @description A scoped user may cancel only the runs it launched, and an agent only its own runs */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -37712,7 +38305,16 @@ export interface operations {
                     };
                 };
             };
-            /** @description Journal step not found */
+            /** @description Script run belongs to another agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Script run or journal step not found */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -37759,6 +38361,15 @@ export interface operations {
                     };
                 };
             };
+            /** @description Script run belongs to another agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description Script run not found */
             404: {
                 headers: {
@@ -37787,6 +38398,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Script run belongs to another agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
             };
             /** @description Script run not found */
             404: {
@@ -37831,6 +38451,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Script run belongs to another agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
             };
             /** @description Script run not found */
             404: {
@@ -38967,7 +39596,283 @@ export interface operations {
                 content: {
                     "application/json": {
                         roles: components["schemas"]["RbacRole"][];
+                        areas: {
+                            id: string;
+                            label: string;
+                            pages: string[];
+                            levels: ("none" | "view" | "manage")[];
+                            viewLabel?: string;
+                        }[];
+                        /** @description The role of people created outside invites. `effective` is admin when the configured role does not exist or cannot be a default. A person still gets admin while no other active admin exists. */
+                        defaultRole: {
+                            configured: string;
+                            effective: string;
+                            /** @enum {string} */
+                            source: "config" | "env" | "builtin";
+                        };
                     };
+                };
+            };
+        };
+    };
+    rbac_createRole: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    description?: string | null;
+                    areas?: {
+                        /** @enum {string} */
+                        "sessions-tasks"?: "none" | "view" | "manage";
+                        /** @enum {string} */
+                        files?: "none" | "view" | "manage";
+                        /** @enum {string} */
+                        pages?: "none" | "view" | "manage";
+                        /** @enum {string} */
+                        apps?: "none" | "view" | "manage";
+                        /** @enum {string} */
+                        automations?: "none" | "view" | "manage";
+                        /** @enum {string} */
+                        approvals?: "none" | "view" | "manage";
+                        /** @enum {string} */
+                        integrations?: "none" | "view" | "manage";
+                        /** @enum {string} */
+                        "agents-runtime"?: "none" | "view" | "manage";
+                        /** @enum {string} */
+                        skills?: "none" | "view" | "manage";
+                        /** @enum {string} */
+                        scripts?: "none" | "view" | "manage";
+                        /** @enum {string} */
+                        memory?: "none" | "view" | "manage";
+                        /** @enum {string} */
+                        configuration?: "none" | "view" | "manage";
+                        /** @enum {string} */
+                        "usage-budgets"?: "none" | "view" | "manage";
+                    };
+                    sections?: ("home" | "sessions" | "files" | "pages" | "apps" | "schedules" | "workflows" | "approvals" | "channels" | "tools" | "ai-providers" | "agents" | "tasks" | "skills" | "memory" | "scripts" | "usage" | "people" | "roles" | "configuration" | "extensions" | "runtime-pools" | "repos" | "debug" | "secrets" | "templates" | "playground" | "fetch-credentials")[];
+                    name: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The created role */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RbacRole"];
+                };
+            };
+            /** @description Invalid or reserved role name, area level or dashboard sections */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Role management requires the operator key or a grant-all user */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Role name already exists */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    rbac_deleteRole: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The role was deleted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                    };
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Built-in role or insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Role not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The role has a holder or is configured as the default role */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    rbac_updateRole: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    description?: string | null;
+                    areas?: {
+                        /** @enum {string} */
+                        "sessions-tasks"?: "none" | "view" | "manage";
+                        /** @enum {string} */
+                        files?: "none" | "view" | "manage";
+                        /** @enum {string} */
+                        pages?: "none" | "view" | "manage";
+                        /** @enum {string} */
+                        apps?: "none" | "view" | "manage";
+                        /** @enum {string} */
+                        automations?: "none" | "view" | "manage";
+                        /** @enum {string} */
+                        approvals?: "none" | "view" | "manage";
+                        /** @enum {string} */
+                        integrations?: "none" | "view" | "manage";
+                        /** @enum {string} */
+                        "agents-runtime"?: "none" | "view" | "manage";
+                        /** @enum {string} */
+                        skills?: "none" | "view" | "manage";
+                        /** @enum {string} */
+                        scripts?: "none" | "view" | "manage";
+                        /** @enum {string} */
+                        memory?: "none" | "view" | "manage";
+                        /** @enum {string} */
+                        configuration?: "none" | "view" | "manage";
+                        /** @enum {string} */
+                        "usage-budgets"?: "none" | "view" | "manage";
+                    };
+                    sections?: ("home" | "sessions" | "files" | "pages" | "apps" | "schedules" | "workflows" | "approvals" | "channels" | "tools" | "ai-providers" | "agents" | "tasks" | "skills" | "memory" | "scripts" | "usage" | "people" | "roles" | "configuration" | "extensions" | "runtime-pools" | "repos" | "debug" | "secrets" | "templates" | "playground" | "fetch-credentials")[];
+                    /** @description The access the caller read. Other stored access fails with 409. */
+                    expected?: {
+                        areas: {
+                            [key: string]: "none" | "view" | "manage";
+                        };
+                        sections: string[];
+                    };
+                };
+            };
+        };
+        responses: {
+            /** @description The updated role */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RbacRole"];
+                };
+            };
+            /** @description Invalid area level or dashboard sections */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Built-in role or insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Role not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `role_changed`: the stored access is not `expected` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -39016,6 +39921,8 @@ export interface operations {
             content: {
                 "application/json": {
                     roles: string[];
+                    /** @description The role names the caller read. Other current roles fail with 409. */
+                    expected?: string[];
                 };
             };
         };
@@ -39056,7 +39963,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Would leave no active admin */
+            /** @description `last_admin`: would leave no active admin. `roles_changed`: the roles are not `expected` */
             409: {
                 headers: {
                     [name: string]: unknown;

@@ -22,7 +22,7 @@ Workers learn the server's enabled capabilities at registration (`POST /api/agen
 
 All MCP tools have structured annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) to improve Claude Code's Tool Search discoverability. Tools are split into two tiers:
 
-- **Core tools** — 25 tools classified for immediate availability when their capabilities are enabled. These cover task lifecycle, memory, swarm awareness, and recurring operations: `script-run`, `db-query`, `kv-get`, `script-query-types`, `get-repos`, `accept-steer`, `memory-edit`, `script-search`, `steer-task`, `kv-list`, and `get-config`.
+- **Core tools** — 25 tools classified for immediate availability when their capabilities are enabled. These cover task lifecycle, memory, swarm awareness, and recurring operations: `script-run`, `db-query`, `kv-get`, `script-query-types`, `get-repos`, `accept-steer`, `memory-edit`, `script-search`, `steer-task`, `kv-list`, and `get-config`. With `TASK_TOOL_PRELOAD_ENABLED=true` (the default), each new Claude Code agent MCP session preloads the available core tools, plus any task-specific tools from `TASK_TOOL_MANIFESTS`.
 - **Deferred tools** — Discovered on demand via Claude Code's Tool Search, including scheduling, configuration writes, skills, workflows, MCP servers, Slack, and user identity.
 
 Loading recurring operations upfront avoids repeated discovery while leaving less frequent tools out of the initial context.
@@ -169,6 +169,7 @@ The authenticated user MCP exposes only task content and model controls. It assi
 | `requiredCapabilities` | array | No | Capabilities required for task routing |
 | `leadOnly` | boolean | No | Structured authorization constraint for privileged work. Only Lead agents may be assigned, offered, or claim the task; the platform never infers this from task text. |
 | `parentTaskId` | uuid | No | Parent task for session continuity |
+| `startSession` | boolean | No | Lead only. Queues a separate Sessions thread for the calling Lead on behalf of the current task's requester. Supply a writable use-case `key` and omit `agentId`, `offerMode`, `parentTaskId`, `taskType`, and the Slack routing fields. The requester can open the thread and reply in Sessions. |
 | `key` | string | No | Logical asset namespace. Child tasks inherit their parent's namespace when provided |
 | `dir` | string | No | Working directory (absolute path) for the agent to start in |
 | `model` | string | No | Concrete model override for this task. Interpreted by the assignee's harness/provider and wins over `modelTier` when both are present. |
@@ -189,7 +190,7 @@ Slack metadata and `requestedByUserId` are auto-inherited from the creator's cur
 
 ### list-model-profiles
 
-List model profiles: named harness + model + effort combinations. Pass a profile's name as `profile` on `send-task` (or `task-action` `create`) to run that task on it, or set it as an agent's default through `PATCH /api/agents/{id}/runtime`. A profile runs only on its own harness. `fallbacks` are the same-harness profiles a task hops to, in order, when a provider error (rate limit, seat, overload, auth, empty key pool) ends it; with no fallback left the task fails as before. Profile writes are operator-only.
+List model profiles: named harness + model + effort combinations. Pass a profile's name as `profile` on `send-task` (or `task-action` `create`) to run that task on it, or set it as an agent's default through `PATCH /api/agents/{id}/runtime`. A profile runs only on its own harness. `fallbacks` are the same-harness profiles a task hops to, in order, when a provider error (rate limit, seat, overload, auth, empty key pool) ends it; with no fallback left the task fails as before. Profile writes are operator-only. Each profile carries `seed`, the same seed status `GET /api/model-profiles` returns: `null` for a custom profile, else its source and, for a tier seed, its tier, state (`default`, `refresh-pending`, `edited`) and defaults.
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
@@ -673,7 +674,7 @@ Compare two versions of a context file. Shows a unified diff.
 
 ### create-schedule / list-schedules / update-schedule / patch-schedule / delete-schedule / run-schedule-now
 
-Manage recurring and one-time task automation. Any registered agent can update or delete schedules. Schedules now support native `targetType` routing: create an agent task (`agent-task`), trigger a workflow directly, or launch a saved catalog script. Agent-task schedules also support a concrete `model` override, a portable `modelTier` (`smol`, `regular`, `smart`, `ultra`), a `profile` and a `modelGroup`, passed through to the tasks they create. A `model` the model catalog does not list is rejected unless `allowCustomModel: true` is set.
+Manage recurring and one-time task automation. Workers can manage schedules by default. With `RESTRICT_WORKER_WRITES=true`, workers can only edit or delete their own deferrals. Schedules now support native `targetType` routing: create an agent task (`agent-task`), trigger a workflow directly, or launch a saved catalog script. Agent-task schedules also support a concrete `model` override, a portable `modelTier` (`smol`, `regular`, `smart`, `ultra`), a `profile` and a `modelGroup`, passed through to the tasks they create. A `model` the model catalog does not list is rejected unless `allowCustomModel: true` is set.
 
 Schedules accept a logical asset `key`; tasks they create inherit that namespace. `list-schedules` supports exact `key` and subtree `keyPrefix` filters, while `update-schedule` and `patch-schedule` can move a schedule by updating its key.
 
@@ -719,6 +720,8 @@ Workflow triggers can use `webhook`, `schedule`, `manual`, or the internal event
 | `cooldown` | object | No | Cooldown period: `{ hours, minutes, seconds, from? }`; `from: "start"` counts only from run starts |
 | `input` | object | No | Workflow-level input values (env vars, secrets, or literals). Env var and secret references require `config.read.secrets` (the lead agent). |
 | `key` | string | No | Logical asset namespace inherited by tasks created from this workflow |
+| `requires` | array | No | Integrations the workflow needs (`slack`, `github`, `linear`, `jira`, `gsc`, `agentmail`, `agentfs`). Preflight marks it `needs_setup` when one is not connected |
+| `enabled` | boolean | No | Default `true`. `false` saves a draft that refuses every trigger until someone enables it |
 
 ### get-workflow
 
@@ -851,6 +854,8 @@ Partially update a single node in a workflow definition. Merges the provided fie
 ### request-human-input
 
 Create an approval request and return at once with the request ID and URL. The answer arrives later as a `hitl-follow-up` task. Supports multiple question types: approval (yes/no), text, single-select, multi-select, boolean, and config.
+
+The dashboard renders each label and description as markdown. A linked image or video shows inline when its URL path ends in `.png`, `.jpg`, `.gif`, `.webp`, `.mp4`, `.webm` or `.mov`. For a URL without an extension, such as an agent-fs share `/raw` link, make the label the file name: `![demo.mp4](url)`. A media file that fails to load falls back to the link.
 
 A `config` question asks a person to set one swarm config key on the dashboard, such as an integration token: `{ "id": "bb", "type": "config", "config": { "key": "BITBUCKET_TOKEN", "scope": "global" } }`. Secrets are stored encrypted, and the follow-up task carries only `{ key, scope, isSecret, status, updatedAt }`, never the value. `isSecret` defaults to `true`; `options` and `defaultValue` are for non-secret keys. See [Config questions](/docs/concepts/workflows#config-questions) for every field and rule.
 
@@ -1150,7 +1155,7 @@ Delete a skill. Only the owning agent or lead can delete. System-managed default
 
 ### skill-install-remote
 
-Fetch and install a remote skill from a GitHub repository.
+Fetch and install a remote skill from a GitHub repository. SKILL.md is read with the server's GitHub token when one is configured (GitHub App installation token, else `GITHUB_TOKEN`), so private-repo skills install; without a token it falls back to an unauthenticated read for public repos. `skill-sync-remote` reads the same way.
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
@@ -1280,6 +1285,7 @@ with `script-upsert`.
 | `fsMode` | string | No | Filesystem mode (`none` only in v1) |
 | `executor` | `native` \| `quickjs` | No | Executor override for this run. When omitted, named scripts use their saved executor, else `SCRIPT_EXECUTOR` |
 | `object` | object | No | `{ id, method }`: call this object ID and method on the named global `DurableObject` script. See [Durable objects](/docs/guides/scripts-runtime#durable-objects) |
+| `idempotencyKey` | string | No | Run key. A successful run saves its output to KV `script:executions/{key}` (a re-run overwrites it). Every `ctx.swarm` call in the run derives its own key from it, so a re-run under the same key (same agent, within 7 days) replays the first run's tool-bridge writes (`task_send`, `slack_post`, ...) and `workflow_trigger` calls instead of repeating them. A nested `script_run` inherits a derived key. Reads and REST-routed writes (`kv_*`, `schedule_*`) run again. |
 
 ### script-upsert
 
@@ -1449,6 +1455,10 @@ Run read-only DuckDB SQL over tabular files on your agent-fs drive (csv, tsv, pa
 | `driveId` | string | No | Another readable drive in your org. Default: your default drive |
 | `card` | boolean | No | Also return a uiSpec-ready card table (first 100 rows, 20 columns) |
 | `sheet` | object | No | Save the result as a new `.sheet.json` at this path (create-only) |
+
+### integration-status
+
+Read which integrations this swarm has connected: `slack`, `github`, `linear`, `jira`, `gsc`, `agentmail` and `agentfs`, each as `unverified`, `configured` or `verified` (the same states the dashboard status page shows), plus the slugs of the enabled script connections this agent can call. Read-only, no parameters.
 
 ### get-oauth-access-token
 

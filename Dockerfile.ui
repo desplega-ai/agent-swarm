@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1
 # Agent Swarm dashboard (apps/ui) served by nginx
 
 FROM --platform=$BUILDPLATFORM oven/bun:1.4.4 AS builder
@@ -13,7 +14,9 @@ COPY packages/model-routing/package.json ./packages/model-routing/package.json
 COPY packages/storage/package.json ./packages/storage/package.json
 COPY packages/storage-sqlite/package.json ./packages/storage-sqlite/package.json
 COPY packages/storage-postgres/package.json ./packages/storage-postgres/package.json
-RUN bun install --frozen-lockfile
+# The cache mount keeps downloaded packages across local rebuilds and never lands in a layer.
+RUN --mount=type=cache,id=bun-install-cache,target=/bun-install-cache,sharing=locked \
+    BUN_INSTALL_CACHE_DIR=/bun-install-cache bun install --frozen-lockfile
 
 # apps/ui imports shared modules from the root src/.
 COPY packages/model-catalog/ ./packages/model-catalog/

@@ -327,6 +327,7 @@ import {
   wakeParentsOfDeletedRuns,
 } from "./db/workflow-runs";
 import { rowToWorkflow, type WorkflowRow } from "./db/workflows/read";
+import { applyDefaultRole, findEligibleDefaultRole } from "./rbac-roles";
 import { invalidateScriptConnectionCatalog } from "./script-connection-catalog";
 import { scrubJsonValue } from "./scrub-json";
 import { openSealedJson, sealedJsonForDisplay, sealJson } from "./sealed-json";
@@ -339,12 +340,16 @@ import {
   storeEncryptedSecretConfigs,
 } from "./storage-root";
 import {
+  DefaultRoleConfigError,
   invalidConfigKeyError,
   isApiProcessControlEnvKey,
   isInternalConfigKey,
   isReservedConfigKey,
+  normalizeConfigKey,
+  RBAC_DEFAULT_ROLE_KEY,
   reservedKeyError,
   TEAMS_SDK_ENV_KEYS,
+  validateConfigEntry,
 } from "./swarm-config-guard";
 import { emitTaskStarted } from "./task-lifecycle-events";
 import { publishWorkerConfigNudge, publishWorkerNudge } from "./worker-nudges";
@@ -656,6 +661,10 @@ export async function getSlackRenderV2ActivatedAt(): Promise<string | null> {
 }
 
 export async function ensureSlackRenderV2Activation(): Promise<string> {
+  // The row is written once and never changes. Every render pass calls this, so read first (the
+  // repository caches the read) and insert only when it is missing: an insert drops that cache.
+  const existing = await getSlackRenderV2ActivatedAt();
+  if (existing) return existing;
   const activatedAt = new Date().toISOString();
   await getStorage().repos.slack.ensureRenderV2Activation(activatedAt);
   const persisted = await getSlackRenderV2ActivatedAt();
@@ -669,6 +678,9 @@ export async function getSlackDelegationActivatedAt(): Promise<string | null> {
 }
 
 export async function ensureSlackDelegationActivation(): Promise<string> {
+  // Same as ensureSlackRenderV2Activation: set once, so a present value needs no write.
+  const existing = await getSlackDelegationActivatedAt();
+  if (existing) return existing;
   const activatedAt = new Date().toISOString();
   await getStorage().repos.slack.ensureDelegationActivation(activatedAt);
   const persisted = await getSlackDelegationActivatedAt();
@@ -5258,6 +5270,7 @@ export async function getSwarmConfigs(filters?: {
 export async function getInjectableGlobalConfigs(): Promise<SwarmConfig[]> {
   const rows = await getStorage().repos.config.listGlobalConfigsExcept([
     "API_KEY",
+    "AGENT_SWARM_API_KEY",
     "SECRETS_ENCRYPTION_KEY",
     "CORS_ALLOW_ANY_ORIGIN",
     "EXTENSION_ALLOW_LEAD_ACTIVATION",
@@ -5320,15 +5333,20 @@ export async function upsertSwarmConfig(data: {
   /** Omitted: an update keeps the stored flag; an insert uses `defaultExportToEnv`. */
   exportToEnv?: boolean;
 }): Promise<SwarmConfig> {
-  const keyError = invalidConfigKeyError(data.key);
+  const key = normalizeConfigKey(data.key);
+  const keyError = invalidConfigKeyError(key);
   if (keyError) throw new Error(keyError);
-  if (isReservedConfigKey(data.key)) {
-    throw reservedKeyError(data.key);
+  if (isReservedConfigKey(key)) {
+    throw reservedKeyError(key);
   }
-  if (data.exportToEnv === true && isEnvExportRestrictedKey(data.key)) {
-    throw new Error(envExportRestrictedError(data.key));
+  if (data.exportToEnv === true && isEnvExportRestrictedKey(key)) {
+    throw new Error(envExportRestrictedError(key));
   }
-  const restricted = isEnvExportRestrictedKey(data.key);
+  const restricted = isEnvExportRestrictedKey(key);
+  if (key === RBAC_DEFAULT_ROLE_KEY) {
+    const error = validateConfigEntry({ ...data, key });
+    if (error) throw new DefaultRoleConfigError(error);
+  }
 
   const now = new Date().toISOString();
   const scopeId = data.scope === "global" ? null : (data.scopeId ?? null);
@@ -5352,7 +5370,12 @@ export async function upsertSwarmConfig(data: {
   const storage = getStorage();
   const configs = storage.repos.config;
   const row = await storage.transaction(async () => {
-    const existing = await configs.findConfigByScopeKey(data.scope, scopeId, data.key);
+    if (key === RBAC_DEFAULT_ROLE_KEY && !(await findEligibleDefaultRole(data.value))) {
+      throw new DefaultRoleConfigError(
+        "RBAC_DEFAULT_ROLE must name an existing main role without operator-granted permissions",
+      );
+    }
+    const existing = await configs.findConfigByScopeKey(data.scope, scopeId, key);
 
     // COALESCE keeps the stored flag when the caller did not send one.
     const written = existing
@@ -5370,17 +5393,17 @@ export async function upsertSwarmConfig(data: {
           id: crypto.randomUUID(),
           scope: data.scope,
           scopeId,
-          key: data.key,
+          key,
           value: storedValue,
           isSecret,
           envPath,
           description,
           encrypted: encryptedFlag,
-          exportToEnv: restricted ? false : (data.exportToEnv ?? defaultExportToEnv(data.key)),
+          exportToEnv: restricted ? false : (data.exportToEnv ?? defaultExportToEnv(key)),
           now,
         });
     if (data.scope === "agent" && scopeId) {
-      await clearAgentModelProfileOnOverrideChange(scopeId, data.key, existing, written);
+      await clearAgentModelProfileOnOverrideChange(scopeId, key, existing, written);
     }
     return written;
   });
@@ -5698,12 +5721,14 @@ export async function insertActiveSession(session: {
   return row;
 }
 
-export async function deleteActiveSession(taskId: string): Promise<boolean> {
-  return (await getStorage().repos.agents.deleteActiveSessionByTask(taskId)) > 0;
+/** With `agentId`, deletes only that agent's rows. */
+export async function deleteActiveSession(taskId: string, agentId?: string): Promise<boolean> {
+  return (await getStorage().repos.agents.deleteActiveSessionByTask(taskId, agentId)) > 0;
 }
 
-export async function deleteActiveSessionById(id: string): Promise<boolean> {
-  return (await getStorage().repos.agents.deleteActiveSessionById(id)) > 0;
+/** With `agentId`, deletes only that agent's row. */
+export async function deleteActiveSessionById(id: string, agentId?: string): Promise<boolean> {
+  return (await getStorage().repos.agents.deleteActiveSessionById(id, agentId)) > 0;
 }
 
 export async function getActiveSessions(
@@ -5716,9 +5741,12 @@ export async function getActiveSessions(
   )) as ActiveSession[];
 }
 
-export async function heartbeatActiveSession(taskId: string): Promise<boolean> {
+/** With `agentId`, touches only that agent's rows. */
+export async function heartbeatActiveSession(taskId: string, agentId?: string): Promise<boolean> {
   const now = new Date().toISOString();
-  return (await getStorage().repos.agents.heartbeatActiveSession(taskId, now)) > 0;
+  return (
+    (await getStorage().repos.agents.heartbeatActiveSession(taskId, now, undefined, agentId)) > 0
+  );
 }
 
 export async function cleanupStaleSessions(maxAgeMinutes = 30): Promise<number> {
@@ -5730,14 +5758,18 @@ export async function cleanupAgentSessions(agentId: string): Promise<number> {
   return await getStorage().repos.agents.deleteActiveSessionsByAgent(agentId);
 }
 
-/** Update providerSessionId on an active session identified by taskId */
+/** Update providerSessionId on an active session identified by taskId; with `agentId`, only that agent's rows. */
 export async function updateActiveSessionProviderSessionId(
   taskId: string,
   providerSessionId: string,
+  agentId?: string,
 ): Promise<boolean> {
   return (
-    (await getStorage().repos.agents.setActiveSessionProviderSessionId(taskId, providerSessionId)) >
-    0
+    (await getStorage().repos.agents.setActiveSessionProviderSessionId(
+      taskId,
+      providerSessionId,
+      agentId,
+    )) > 0
   );
 }
 
@@ -9399,41 +9431,47 @@ export async function getAllUsers(): Promise<User[]> {
   return rows.map(rowToUser);
 }
 
-export async function createUser(data: {
-  name: string;
-  email?: string;
-  role?: string;
-  notes?: string;
-  emailAliases?: string[];
-  preferredChannel?: string;
-  timezone?: string;
-  metadata?: Record<string, unknown>;
-  dailyBudgetUsd?: number | null;
-  status?: "invited" | "active" | "suspended";
-  avatar?: UserAvatar | null;
-}): Promise<User> {
+export async function createUser(
+  data: {
+    name: string;
+    email?: string;
+    role?: string;
+    notes?: string;
+    emailAliases?: string[];
+    preferredChannel?: string;
+    timezone?: string;
+    metadata?: Record<string, unknown>;
+    dailyBudgetUsd?: number | null;
+    status?: "invited" | "active" | "suspended";
+    avatar?: UserAvatar | null;
+  },
+  options?: { skipDefaultRole?: boolean },
+): Promise<User> {
   const id = crypto.randomUUID().replace(/-/g, "");
   const now = new Date().toISOString();
   const storage = getStorage();
-  const row = await storage.repos.users.insertUser({
-    id,
-    name: data.name,
-    email: data.email ?? null,
-    role: data.role ?? null,
-    notes: data.notes ?? null,
-    emailAliases: JSON.stringify(data.emailAliases ?? []),
-    preferredChannel: data.preferredChannel ?? "slack",
-    timezone: data.timezone ?? null,
-    metadata: data.metadata !== undefined ? JSON.stringify(data.metadata) : null,
-    dailyBudgetUsd: data.dailyBudgetUsd ?? null,
-    status: data.status ?? "active",
-    avatar: data.avatar ? JSON.stringify(data.avatar) : null,
-    now,
+  return storage.transaction(async () => {
+    const row = await storage.repos.users.insertUser({
+      id,
+      name: data.name,
+      email: data.email ?? null,
+      role: data.role ?? null,
+      notes: data.notes ?? null,
+      emailAliases: JSON.stringify(data.emailAliases ?? []),
+      preferredChannel: data.preferredChannel ?? "slack",
+      timezone: data.timezone ?? null,
+      metadata: data.metadata !== undefined ? JSON.stringify(data.metadata) : null,
+      dailyBudgetUsd: data.dailyBudgetUsd ?? null,
+      status: data.status ?? "active",
+      avatar: data.avatar ? JSON.stringify(data.avatar) : null,
+      now,
+    });
+    if (!row) throw new Error("Failed to create user");
+    if (!options?.skipDefaultRole) await applyDefaultRole(id);
+    // The org's email domain may come from this user (debounced, post-commit).
+    storage.afterCommit(scheduleOrgDomainRecompute);
+    return rowToUser(row);
   });
-  if (!row) throw new Error("Failed to create user");
-  // The org's email domain may come from this user (debounced, post-commit).
-  storage.afterCommit(scheduleOrgDomainRecompute);
-  return rowToUser(row);
 }
 
 export async function updateUser(

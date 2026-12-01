@@ -87,3 +87,23 @@ apps/ui/**/.env.*
 # The npm SDK (@desplega.ai/agent-swarm-sdk) is published by publish-sdk.yml and
 # never ships in an image. No Dockerfile copies it; this keeps a future COPY packages/ honest.
 packages/agent-swarm-sdk/
+
+# Repo content no Dockerfile copies. Keeping it out of the build context makes
+# the context upload smaller; image layers are unaffected.
+.github/
+thoughts/
+docs-site/
+specs/
+mockups/
+assets/
+talks/
+charts/
+examples/
+kinoko/
+skills/
+claude-mod/
+designs/
+experiments/
+tools/
+runbooks/
+*.mp4

@@ -241,9 +241,30 @@ async function sessionCosts(
     [{ agentId: workerId, totalCostUsd: 1 }, "no sessionId"],
     [{ sessionId: "s", totalCostUsd: 1 }, "no agentId"],
     [{ sessionId: "s", agentId: workerId, totalCostUsd: 1, inputTokens: -5 }, "negative tokens"],
+    // A negative cost would lower the daily spend that budget admission sums.
+    [{ sessionId: "s", agentId: workerId, taskId, totalCostUsd: -6 }, "negative cost"],
+    [
+      {
+        sessionId: "s",
+        agentId: workerId,
+        taskId,
+        totalCostUsd: -6,
+        provider: "codex",
+        model: `core-unpriced-${ctx.nonce}`,
+        inputTokens: 10,
+        outputTokens: 10,
+      },
+      "negative cost on an unpriced model",
+    ],
   ] as const) {
     expectStatus(await ctx.api("POST", "/api/session-costs", { body }), [400], `cost: ${label}`);
   }
+  expect(
+    ctx.db.query<{ n: number }>(
+      sql`SELECT COUNT(*) AS n FROM session_costs WHERE "taskId" = ${taskId} AND "totalCostUsd" < 0`,
+    )[0]?.n === 0,
+    "A rejected negative cost still wrote a session_costs row",
+  );
 
   // GET /api/session-costs
   response = await ctx.api("GET", `/api/session-costs?taskId=${taskId}`);

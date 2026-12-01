@@ -8,12 +8,15 @@ import {
   Send,
   ShieldCheck,
   SquarePen,
+  UserRound,
 } from "lucide-react";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import { InviteApiError } from "@/api/client";
 import { useUpsertConfig } from "@/api/hooks/use-config-api";
-import { useCreateInvite, useRbacRoles } from "@/api/hooks/use-users";
-import type { CreateInviteResponse, InviteRole } from "@/api/types";
+import { useRbacRoles } from "@/api/hooks/use-rbac-roles";
+import { useCreateInvite } from "@/api/hooks/use-users";
+import type { CreateInviteResponse } from "@/api/types";
+import { RoleSelect } from "@/components/shared/role-select";
 import { AlertCallout } from "@/components/ui/alert-callout";
 import { Button } from "@/components/ui/button";
 import {
@@ -27,31 +30,24 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SegmentedControl } from "@/components/ui/segmented-control";
+import { Skeleton } from "@/components/ui/skeleton";
 import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard";
+import { useRolesGate } from "@/hooks/use-roles-gate";
+import { inviteRoleChoice } from "@/lib/rbac-roles";
 import { inviteDestination } from "./invite-destination";
 
-/** The three primary roles `POST /api/invites` accepts, from the most access to the least. */
-const INVITE_ROLES: ReadonlyArray<{
-  value: InviteRole;
-  label: string;
-  help: string;
-  icon: LucideIcon;
-}> = [
-  { value: "admin", label: "Admin", help: "full control", icon: ShieldCheck },
-  {
-    value: "requester",
-    label: "Requester",
-    help: "creates and follows own tasks",
-    icon: SquarePen,
-  },
-  { value: "viewer", label: "Viewer", help: "reads only", icon: Eye },
-];
+/** The built-in main roles, from the most access to the least. */
+const BUILTIN_ROLES: Record<string, { label: string; help: string; icon: LucideIcon }> = {
+  admin: { label: "Admin", help: "full control.", icon: ShieldCheck },
+  requester: { label: "Requester", help: "creates and follows own tasks.", icon: SquarePen },
+  viewer: { label: "Viewer", help: "reads only.", icon: Eye },
+};
 
-/** The role the form opens with. The API default stays Requester. */
-const DEFAULT_ROLE: InviteRole = "admin";
+/** More roles than this do not fit in one row. */
+const MAX_SEGMENTS = 4;
 
-function roleLabel(role: InviteRole): string {
-  return INVITE_ROLES.find((r) => r.value === role)?.label ?? role;
+function roleLabel(role: string): string {
+  return BUILTIN_ROLES[role]?.label ?? role;
 }
 
 /**
@@ -76,7 +72,7 @@ function formatExpiry(iso: string): string {
 
 interface InviteResult {
   invite: CreateInviteResponse;
-  role: InviteRole;
+  role: string;
 }
 
 /** Other words for the form stage, for a dialog that opens on its own (the first-task pop-up). */
@@ -85,6 +81,86 @@ export interface InviteDialogIntro {
   description: string;
   /** The label of the button that closes the form. Default "Cancel". */
   cancelLabel?: string;
+}
+
+/**
+ * The role picker. Each time the form opens it reads the roles and the default
+ * role, then preselects one. A later poll never changes it. When the read
+ * fails, the admin picks a built-in role.
+ */
+function InviteRoleField({
+  value,
+  onChange,
+}: {
+  /** Null until the preselected role is known. */
+  value: string | null;
+  onChange: (role: string | null) => void;
+}) {
+  const gate = useRolesGate();
+  const roles = useRbacRoles();
+  const { preselected, pick, listed } = inviteRoleChoice({ gate, roles });
+  const catalog = roles.data?.roles ?? [];
+  const names = listed.length > 0 ? listed.map((role) => role.name) : Object.keys(BUILTIN_ROLES);
+
+  useEffect(() => {
+    if (value === null && preselected !== null) onChange(preselected);
+  }, [value, preselected, onChange]);
+  // Closing the form forgets the role, so the next one preselects again.
+  useEffect(() => () => onChange(null), [onChange]);
+
+  const describe = (name: string) =>
+    catalog.find((role) => role.name === name)?.description ?? undefined;
+  const asSelect = names.length > MAX_SEGMENTS;
+
+  return (
+    <div className="space-y-1.5">
+      <Label id="invite-role-label" htmlFor={asSelect ? "invite-role" : undefined}>
+        Role
+      </Label>
+      {value === null && !pick ? (
+        <Skeleton className="h-9" />
+      ) : asSelect ? (
+        <RoleSelect
+          id="invite-role"
+          value={value ?? undefined}
+          roles={listed}
+          label={roleLabel}
+          onValueChange={onChange}
+        />
+      ) : (
+        <SegmentedControl
+          aria-labelledby="invite-role-label"
+          // Built-in roles keep their width, so a long custom name truncates.
+          className="max-w-full [&>button:nth-child(-n+3)]:shrink-0"
+          value={value ?? ""}
+          onValueChange={onChange}
+          options={names.map((name) => {
+            const Icon = BUILTIN_ROLES[name]?.icon ?? UserRound;
+            return {
+              value: name,
+              label: (
+                <>
+                  <Icon
+                    aria-hidden="true"
+                    className={names.length === MAX_SEGMENTS ? "max-sm:hidden" : undefined}
+                  />
+                  <span className="truncate">{roleLabel(name)}</span>
+                </>
+              ),
+              tooltip: describe(name),
+            };
+          })}
+        />
+      )}
+      <p className="text-xs text-muted-foreground">
+        {value === null
+          ? pick
+            ? "The roles could not be loaded. Pick one."
+            : "Loading roles…"
+          : `${roleLabel(value)}: ${BUILTIN_ROLES[value]?.help ?? describe(value) ?? "custom role."}`}
+      </p>
+    </div>
+  );
 }
 
 /**
@@ -101,23 +177,24 @@ export function InviteDialog({
   intro?: InviteDialogIntro;
 }) {
   const createInvite = useCreateInvite();
-  const roles = useRbacRoles({ enabled: open });
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
-  const [role, setRole] = useState<InviteRole>(DEFAULT_ROLE);
+  // `InviteRoleField` sets and clears it.
+  const [role, setRole] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<InviteResult | null>(null);
 
   function reset() {
     setEmail("");
     setName("");
-    setRole(DEFAULT_ROLE);
     setError(null);
     setResult(null);
     createInvite.reset();
   }
 
   function close(next: boolean) {
+    // The running request answers with a one-time link: show it in this form.
+    if (createInvite.isPending) return;
     onOpenChange(next);
     // The link is shown once: closing forgets it.
     if (!next) reset();
@@ -126,7 +203,7 @@ export function InviteDialog({
   async function submit(event: FormEvent) {
     event.preventDefault();
     const address = email.trim();
-    if (!address || createInvite.isPending) return;
+    if (!address || role === null || createInvite.isPending) return;
     setError(null);
     try {
       const invite = await createInvite.mutateAsync({
@@ -143,10 +220,6 @@ export function InviteDialog({
       }
     }
   }
-
-  const description = (value: InviteRole) =>
-    roles.data?.roles.find((r) => r.name === value)?.description ?? undefined;
-  const selected = INVITE_ROLES.find((r) => r.value === role) ?? INVITE_ROLES[0];
 
   return (
     <Dialog open={open} onOpenChange={close}>
@@ -166,7 +239,7 @@ export function InviteDialog({
         {result ? (
           <InviteLink result={result} />
         ) : (
-          <form id="invite-form" className="space-y-4 py-1" onSubmit={submit}>
+          <form id="invite-form" className="min-w-0 space-y-4 py-1" onSubmit={submit}>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
                 <Label htmlFor="invite-email">Email</Label>
@@ -192,27 +265,7 @@ export function InviteDialog({
                 />
               </div>
             </div>
-            <div className="space-y-1.5">
-              <Label id="invite-role-label">Role</Label>
-              <SegmentedControl
-                aria-labelledby="invite-role-label"
-                value={role}
-                onValueChange={setRole}
-                options={INVITE_ROLES.map((r) => ({
-                  value: r.value,
-                  label: (
-                    <>
-                      <r.icon aria-hidden="true" />
-                      {r.label}
-                    </>
-                  ),
-                  tooltip: description(r.value),
-                }))}
-              />
-              <p className="text-xs text-muted-foreground">
-                {selected.label}: {selected.help}.
-              </p>
-            </div>
+            <InviteRoleField value={role} onChange={setRole} />
             {error ? (
               <AlertCallout tone="error" icon={AlertCircle}>
                 {error}
@@ -238,7 +291,7 @@ export function InviteDialog({
                 type="submit"
                 form="invite-form"
                 status={createInvite.isPending ? "loading" : "idle"}
-                disabled={!email.trim()}
+                disabled={!email.trim() || role === null}
               >
                 <Send />
                 Create invite link

@@ -2953,7 +2953,7 @@ export function SessionLogViewer({
       onClick={() => stickToBottom("smooth")}
       aria-label="Scroll to latest"
       className={cn(
-        "absolute bottom-4 left-1/2 z-10 inline-flex -translate-x-1/2 cursor-pointer items-center gap-2 rounded-full bg-primary px-3.5 py-[7px] text-xs font-semibold text-primary-foreground shadow-lg transition-[translate,opacity]",
+        "absolute bottom-4 left-1/2 z-10 inline-flex -translate-x-1/2 cursor-pointer items-center gap-2 rounded-full bg-primary px-3.5 py-[7px] text-xs font-semibold text-primary-foreground shadow-lg transition-[translate,opacity,scale] active:scale-[0.97] motion-reduce:active:scale-100",
         pageMode && "bottom-0",
         touchTargets && "min-h-11 px-4",
         showJumpPill ? "translate-y-0 opacity-100" : "pointer-events-none translate-y-3 opacity-0",

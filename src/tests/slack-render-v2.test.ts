@@ -384,6 +384,15 @@ afterAll(async () => {
   await removeDbFiles();
 });
 
+/**
+ * Raw SQL edits of slack_render_v2_state bypass the repository's 30 s read cache, and a
+ * render pass no longer writes the row, so nothing else drops it. The ensure call does
+ * (its INSERT is a no-op when the row exists).
+ */
+async function dropRenderV2StateCache(): Promise<void> {
+  await getStorage().repos.slack.ensureRenderV2Activation(new Date().toISOString());
+}
+
 describe("Slack error classification", () => {
   test.each([
     "msg_too_long",
@@ -755,6 +764,7 @@ describe("Slack renderer v2", () => {
              reconcile_cursors = '{}' WHERE id = 1`,
           ["2000-01-01T00:00:00.000Z", "2000-01-01T00:00:00.000Z"],
         );
+        await dropRenderV2StateCache();
         const insert = getDb().query(`INSERT INTO agent_tasks
           (id, task, status, source, agentId, taskType, parentTaskId, slackChannelId, slackThreadTs,
            output, createdAt, lastUpdatedAt, finishedAt)
@@ -953,6 +963,7 @@ describe("Slack renderer v2", () => {
       ["2025-01-01T00:00:00.000Z", "2025-01-01T00:01:00.000Z", ask.id],
     );
     await getDbClient().run(`DELETE FROM slack_render_v2_state`);
+    await dropRenderV2StateCache();
     calls.length = 0;
 
     await processSlackRenderV2();
@@ -1027,6 +1038,7 @@ describe("Slack renderer v2", () => {
     await getDbClient().run(`UPDATE slack_render_v2_state SET activated_at = ? WHERE id = 1`, [
       "2026-01-01T00:00:00.000Z",
     ]);
+    await dropRenderV2StateCache();
     const newAsk = await createTaskExtended("new ask in the existing thread", {
       agentId: lead.id,
       source: "slack",
@@ -1072,6 +1084,7 @@ describe("Slack renderer v2", () => {
     await getDbClient().run(`UPDATE slack_render_v2_state SET activated_at = ? WHERE id = 1`, [
       "2026-01-01T00:00:00.000Z",
     ]);
+    await dropRenderV2StateCache();
     const activeAsk = await createTaskExtended("new active ask in the old thread", {
       agentId: lead.id,
       source: "slack",
@@ -4026,6 +4039,36 @@ describe("Slack renderer v2 delegation (SLACK_RENDER_V2_DELEGATION)", () => {
     }
   });
 
+  test("a repeat pass on a quiet thread writes no activation row and reads its tree once", async () => {
+    const lead = await createAgent({ name: "Quiet Lead", isLead: true, status: "idle" });
+    const { channelId, threadTs } = uniqueSlackAddress("C_QUIET_PASS");
+    const ask = await createTaskExtended("ask that keeps running", {
+      agentId: lead.id,
+      source: "slack",
+      slackChannelId: channelId,
+      slackThreadTs: threadTs,
+      contextKey: slackContextKey({ channelId, threadTs }),
+    });
+    await startTask(ask.id);
+    await processSlackRenderV2();
+    expect(await getSlackTreeMessageByThread(channelId, threadTs)).not.toBeNull();
+
+    const repos = getStorage().repos;
+    const activationWrites = spyOn(repos.slack, "ensureRenderV2Activation");
+    const treeReads = spyOn(repos.slack, "findSlackTreeByThread");
+    try {
+      markSlackThreadDirty(channelId, threadTs);
+      await flushSlackRenderV2DirtyThreads();
+      // Before: one INSERT ... ON CONFLICT DO NOTHING per pass (it also dropped the state
+      // cache, so the activation read after it hit the database), and the tree row read twice.
+      expect(activationWrites).not.toHaveBeenCalled();
+      expect(treeReads).toHaveBeenCalledTimes(1);
+    } finally {
+      activationWrites.mockRestore();
+      treeReads.mockRestore();
+    }
+  });
+
   test("re-reads slackReplySent inside streamOutcomeCard so a child card doesn't duplicate a late Slack reply", async () => {
     const lead = await createAgent({
       name: "Child Stale Snapshot Lead",
@@ -4210,6 +4253,7 @@ describe("Slack renderer v2 delegation (SLACK_RENDER_V2_DELEGATION)", () => {
       `UPDATE slack_render_v2_state SET delegation_activated_at = ? WHERE id = 1`,
       ["2099-01-01T00:00:00.000Z"],
     );
+    await dropRenderV2StateCache();
 
     await processSlackRenderV2();
     expect((await getSlackOutcomeMessage(ask.id))?.finalizedAt).toBeDefined();

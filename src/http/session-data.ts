@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   createSessionLogs,
   getActivePricingRow,
+  getActiveSessionForTask,
   getAllSessionCosts,
   getAttributionByPerson,
   getDashboardCostSummary,
@@ -170,6 +171,7 @@ const createSessionLogsRoute = route({
     },
     400: { description: "Validation error" },
     413: { description: "Request body exceeds the session-log body limit" },
+    403: { description: "The task's active session belongs to another agent" },
   },
   rbac: { ungated: "worker telemetry ingest; no user flow writes it" },
 });
@@ -216,7 +218,9 @@ const createSessionCostRoute = route({
       .optional(),
     credentialKeySuffix: z.string().min(1).max(10).nullable().optional(),
     harness: ProviderNameSchema.nullable().optional(),
-    totalCostUsd: z.number(),
+    // Non-negative: the harness-trusted and unpriced paths store this figure as
+    // the row total, and budget admission sums it into the daily spend.
+    totalCostUsd: z.number().nonnegative(),
     // The adapter's totalCostUsd is the provider's bill (e.g. OpenRouter's
     // `usage.cost`), so it wins over the pricing table.
     harnessCostBilled: z.boolean().optional(),
@@ -358,6 +362,16 @@ export async function handleSessionData(
   if (createSessionLogsRoute.match(req.method, pathSegments)) {
     const parsed = await createSessionLogsRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
+    // An agent token streams logs only into a task whose active session it owns.
+    const auth = getRequestAuth(req);
+    const caller = auth?.kind === "agent" ? auth.agentId : undefined;
+    if (caller && parsed.body.taskId) {
+      const session = await getActiveSessionForTask(parsed.body.taskId);
+      if (session && session.agentId !== caller) {
+        jsonError(res, "Agent tokens can only write logs for their own agent's session", 403);
+        return true;
+      }
+    }
 
     try {
       const auth = getRequestAuth(req);
@@ -397,7 +411,7 @@ export async function handleSessionData(
       // provider. Best-effort: a liveness write must never fail log storage.
       if (parsed.body.taskId) {
         try {
-          await refreshActiveSessionOnActivity(parsed.body.taskId);
+          await refreshActiveSessionOnActivity(parsed.body.taskId, undefined, caller);
         } catch (error) {
           console.warn("[HTTP] Failed to refresh session liveness from session logs:", error);
         }

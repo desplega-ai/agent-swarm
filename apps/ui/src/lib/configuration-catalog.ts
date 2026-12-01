@@ -61,6 +61,8 @@ export interface ConfigCatalogEntry {
   docsUrl?: string;
   /** Read once at boot — saving is not enough, the server must restart. */
   restartRequired?: boolean;
+  /** The server reads the stored value directly on use. */
+  appliesOnSave?: boolean;
   placeholder?: string;
   /** `"image"`: the value is an image URL, previewed live next to the field. */
   preview?: "image";
@@ -1370,7 +1372,7 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
         key: "SLACK_TASK_WATCHER_INTERVAL_MS",
         label: "Task watcher interval",
         description:
-          "Time between Slack task watcher ticks. Under the v2 renderer each tick is the full reconcile; task events render their own thread in between. Inbound mentions do not wait on it.",
+          "Time between Slack task watcher ticks. Under the v2 renderer every third tick is the full reconcile; task events render their own thread in between. Inbound mentions do not wait on it.",
         kind: "number",
         unit: "ms",
         defaultValue: "10000",
@@ -1776,6 +1778,15 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
     icon: Shield,
     entries: [
       {
+        key: "RESTRICT_WORKER_WRITES",
+        label: "Restrict worker writes",
+        description:
+          "When on, non-lead workers cannot create, change or delete workflows or schedules, index memory for another agent, or change skills they do not own. They can still trigger workflows, run schedules and manage their own deferrals. Leads, the operator and users keep their existing permissions.",
+        kind: "boolean",
+        defaultValue: "false",
+        docsUrl: `${DOCS}ui/configuration#restrict-worker-writes`,
+      },
+      {
         key: "RUNTIME_TOKEN_TTL_HOURS",
         label: "Runtime token lifetime",
         description:
@@ -1803,6 +1814,16 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
         kind: "string",
         defaultValue: "",
         docsUrl: `${DOCS}ui/configuration#company-email-domains`,
+      },
+      {
+        key: "RBAC_DEFAULT_ROLE",
+        label: "Default role for new users",
+        description:
+          "Main role for users created outside invites. The saved value takes precedence over the deployment environment. The fallback is admin.",
+        kind: "string",
+        defaultValue: "admin",
+        appliesOnSave: true,
+        docsUrl: `${DOCS}ui/configuration#default-role-for-new-users`,
       },
       {
         key: "RBAC_ENABLED",

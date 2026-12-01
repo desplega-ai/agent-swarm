@@ -21,6 +21,7 @@ import {
   updateModelProfile,
 } from "../be/db/model-profiles";
 import { explicitModelError } from "../be/model-validation";
+import { withProfileSeeds } from "../be/seed-model-profiles";
 import { getStorage } from "../be/storage";
 import { supportedReasoningLevels } from "../providers/reasoning-effort";
 import { can } from "../rbac";
@@ -237,7 +238,7 @@ export async function handleModelProfiles(
     const parsed = await listProfiles.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
     listProfiles.respond(res, 200, {
-      profiles: await listModelProfiles({ harness: parsed.query.harness }),
+      profiles: await withProfileSeeds(await listModelProfiles({ harness: parsed.query.harness })),
     });
     return true;
   }
@@ -250,7 +251,7 @@ export async function handleModelProfiles(
       jsonError(res, "Model profile not found", 404);
       return true;
     }
-    getProfile.respond(res, 200, profile);
+    getProfile.respond(res, 200, (await withProfileSeeds([profile]))[0]!);
     return true;
   }
 
@@ -297,7 +298,7 @@ export async function handleModelProfiles(
       jsonError(res, `Model profile "${body.name}" already exists`, 409);
       return true;
     }
-    createProfile.respond(res, 201, created);
+    createProfile.respond(res, 201, (await withProfileSeeds([created]))[0]!);
     return true;
   }
 
@@ -339,7 +340,7 @@ export async function handleModelProfiles(
       jsonError(res, "Model profile not found", 404);
       return true;
     }
-    updateProfile.respond(res, 200, updated);
+    updateProfile.respond(res, 200, (await withProfileSeeds([updated]))[0]!);
     return true;
   }
 

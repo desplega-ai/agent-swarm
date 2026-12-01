@@ -3,6 +3,7 @@ import { normalizeAssetKey, sessionGroupKey } from "./key";
 
 export const SESSION_SOURCES = ["slack", "telegram", "discord"] as const;
 export type SessionSource = (typeof SESSION_SOURCES)[number];
+export const LEAD_SESSION_TASK_TYPE = "lead-session";
 
 /**
  * The source asset key of a root session, or null when the task has no Slack
@@ -75,9 +76,11 @@ export function sessionThreadGroupKey(key: string, threadRoots: number): string 
 
 export const SOURCE_GROUPS_READ_ONLY = "Source groups are read-only.";
 
-/** The source a filter matches: the source of the key prefix, else the raw task source. */
-export function effectiveSource(key: string, source: string): string {
-  return sourceOfKey(key) ?? source;
+/** The source a filter matches, including dashboard sessions started through MCP. */
+export function effectiveSource(key: string, source: string, taskType?: string | null): string {
+  return (
+    sourceOfKey(key) ?? (source === "mcp" && taskType === LEAD_SESSION_TASK_TYPE ? "ui" : source)
+  );
 }
 
 /**
