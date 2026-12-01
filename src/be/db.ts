@@ -9344,6 +9344,7 @@ function rowToUser(row: UserRow): User {
     id: row.id,
     name: row.name,
     email: row.email ?? undefined,
+    title: row.role ?? undefined,
     role: row.role ?? undefined,
     notes: row.notes ?? undefined,
     emailAliases: row.emailAliases ? JSON.parse(row.emailAliases) : [],

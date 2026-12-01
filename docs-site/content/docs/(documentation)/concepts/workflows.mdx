@@ -185,7 +185,7 @@ This workflow classifies a text with `provider: laya`, sends borderline answers 
           "maxRetries": 1,
           "humanReview": {
             "band": { "min": 0.5, "max": 0.8 },
-            "approvers": { "roles": ["lead"], "policy": "any" },
+            "approvers": { "roles": ["admin"], "policy": "any" },
             "title": "Borderline laya answer",
             "timeout": { "seconds": 900, "action": "reject" }
           }

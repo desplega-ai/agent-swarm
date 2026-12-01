@@ -17,7 +17,7 @@ A swarm keeps several kinds of state, with visibility depending on the kind.
 
 **Task history.** Every task lives in one table with a parent task, a requester and a context key. Follow-up tasks inherit the parent's context: a bounded preamble from the parent chain is injected into the child, and sibling tasks sharing a context key show up in the worker's prompt. Any agent can read another agent's work with `get-tasks` and `get-task-details`, including outputs, failure reasons and logs. See [Task lifecycle](/docs/concepts/task-lifecycle).
 
-**People.** The swarm keeps a user registry where one person maps to many external identities — Slack, Linear, GitHub and GitLab IDs all resolve to a single user. When someone requests a task, their requester profile (role, notes and communication preferences) is injected into the agent's prompt, so agents adapt to who is asking. Per-user cost shows up on the dashboard's Usage page as "Cost by User", with background work listed as unattributed. See [Personalization](/docs/guides/personalization) and the [dashboard](/docs/ui).
+**People.** The swarm keeps a user registry where one person maps to many external identities. Slack, Linear, GitHub and GitLab IDs all resolve to a single user. When someone requests a task, their requester profile (title, notes and communication preferences) is injected into the agent's prompt, so agents adapt to who is asking. Per-user cost shows up on the dashboard's Usage page as "Cost by User", with background work listed as unattributed. See [Personalization](/docs/guides/personalization) and the [dashboard](/docs/ui).
 
 **Agent identity.** Each agent has persistent `soulMd`, `identityMd`, `toolsMd` and `claudeMd` files, edited with `update-profile` and versioned with `context-history` and `context-diff`, so an agent's persona and working notes survive across sessions. See [Agents](/docs/architecture/agents).
 
@@ -104,9 +104,10 @@ To revoke it, send the primary role alone (`{"roles": ["admin"]}`); any role man
 
 State plainly what does not exist today:
 
-- There is no UI to assign roles yet. An operator or admin sets them with `PUT /api/users/{id}/roles`; every user is an admin until then. A user below `admin` cannot answer approval requests, even when listed as an approver. The People page "Role" field is still a free-text label. Agents are governed by the fixed lead and owner rules, not roles.
+- The People profile has a free-text Title. User APIs accept `title` and the deprecated `role` alias. If a request includes both, they must match. User responses return the same value in both fields.
+- Run `agent-swarm rbac match-titles` against an existing database to audit stored approval roles and user Titles. The command defaults to a dry run. With `--apply`, it maps a `viewer` Title to RBAC `viewer` and an `editor` Title to RBAC `requester`. The last active admin keeps their role. Stop the API before applying on Postgres.
 - There is no SSO group-to-role mapping and no per-user identity behind SSO; SSO users share the operator key. There is no built-in login, native OIDC or SAML.
-- Responding to approval requests requires `approval.respond` permission. When `approvers` lists users or roles, the caller must match a listed user or role; the shared operator key can always respond. With no users or roles listed, any caller with that permission can respond.
+- Responding to approval requests requires `approval.respond`. When `approvers` lists users or roles, the caller must match a listed user or RBAC role. The shared operator key can always respond. With both lists empty, any person with that permission can respond.
 - There are no per-agent long-lived API keys, no multi-tenant workspaces inside one swarm (one deployment is one swarm), no Slack per-channel allowlist, and no read privacy for `personal/` asset keys.
 
 **Audit.** Every permission decision — allow and deny, with principal, verb, resource and reason — is recorded in an audit log with a default 30-day retention that can be disabled. Identity changes are kept in a separate append-only log, and rows carry created-by and updated-by user columns.

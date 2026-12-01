@@ -35,14 +35,19 @@ function userMatches(user: User, listed: string): boolean {
  * - under `all` with listed users, only a listed user answers inline, since
  *   any other vote never counts toward the quorum.
  */
-function mayAnswer(approvers: ApprovalRequest["approvers"], viewer: NonNullable<InlineViewer>) {
+function mayAnswer(
+  approvers: ApprovalRequest["approvers"],
+  viewer: NonNullable<InlineViewer>,
+  viewerCanRespond?: boolean,
+) {
   const users = approvers.users ?? [];
   const roles = approvers.roles ?? [];
   if (users.length === 0 && roles.length === 0) return true;
   if (viewer.kind === "operator") return false;
   const listed = users.some((entry) => userMatches(viewer.user, entry));
-  if (approvers.policy === "all" && users.length > 0) return listed;
-  return listed || (!!viewer.user.role && roles.includes(viewer.user.role));
+  if (roles.length === 0) return listed;
+  if (approvers.policy === "all" && users.length > 0) return listed && viewerCanRespond !== false;
+  return viewerCanRespond ?? (listed || (!!viewer.user.role && roles.includes(viewer.user.role)));
 }
 
 /** The responder id the server records for this viewer. */
@@ -57,7 +62,10 @@ export function viewerResponder(viewer: InlineViewer): string | null {
  * an approver and has not answered yet, and every question renders inline.
  */
 export function canAnswerInline(
-  request: Pick<ApprovalRequest, "status" | "questions" | "approvers" | "approvals" | "expiresAt">,
+  request: Pick<
+    ApprovalRequest,
+    "status" | "questions" | "approvers" | "approvals" | "expiresAt"
+  > & { viewerCanRespond?: boolean },
   viewer: InlineViewer,
   canRespond: boolean,
   now: number = Date.now(),
@@ -67,5 +75,5 @@ export function canAnswerInline(
   if (request.questions.length === 0) return false;
   if (!request.questions.every((question) => INLINE_TYPES.has(question.type))) return false;
   if (hasAnswered(request, viewerResponder(viewer))) return false;
-  return mayAnswer(request.approvers, viewer);
+  return mayAnswer(request.approvers, viewer, request.viewerCanRespond);
 }

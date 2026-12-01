@@ -17,6 +17,7 @@ export const TaskRequestedBySchema = UserSchema.pick({
   id: true,
   name: true,
   email: true,
+  title: true,
   role: true,
   notes: true,
 }).extend({
@@ -55,6 +56,7 @@ export async function buildTaskRequestedBy(task: {
       id: user.id,
       name: user.name,
       email: user.email,
+      title: user.title,
       role: user.role,
       notes: getRequesterNotes(user.notes),
       comms: getUserCommsPrefs(user),
@@ -117,7 +119,7 @@ export async function buildTaskThreadParticipants(task: {
       const tags = [
         identity.status === "resolved" ? undefined : "unknown user",
         untrusted && identity.status === "resolved" ? person.trust : undefined,
-        !untrusted ? user?.role : undefined,
+        !untrusted ? user?.title : undefined,
         untrusted ? "untrusted" : undefined,
       ].filter(Boolean);
       const mention =
@@ -129,6 +131,7 @@ export async function buildTaskThreadParticipants(task: {
         starterProfile = {
           id: user.id,
           name: user.name,
+          title: user.title,
           role: user.role,
           notes: getRequesterNotes(user.notes),
           comms,

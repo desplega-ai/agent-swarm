@@ -702,6 +702,7 @@ export interface WorkflowsRepository {
   listExpiredPendingApprovals(now: string): Promise<ApprovalRequestRow[]>;
   /** Pending requests without a deadline created before `cutoff`, oldest first, ties in insertion order. */
   listStalePendingApprovals(cutoff: string): Promise<ApprovalRequestRow[]>;
+  listPendingApprovalApprovers(): Promise<{ id: string; approvers: string }[]>;
   /** Approvers and votes of the given pending requests, ordered by id. */
   listPendingApprovalVotes(
     ids: readonly string[],
@@ -1591,6 +1592,11 @@ export abstract class BaseWorkflowsRepository implements WorkflowsRepository {
       SELECT * FROM approval_requests
        WHERE status = 'pending' AND "expiresAt" IS NULL AND "createdAt" < ${cutoff}
        ORDER BY "createdAt" ASC, ${this.insertionOrder()} ASC`);
+  }
+
+  listPendingApprovalApprovers(): Promise<{ id: string; approvers: string }[]> {
+    return this.db.query(sql`
+      SELECT id, approvers FROM approval_requests WHERE status = 'pending' ORDER BY id`);
   }
 
   listPendingApprovalVotes(
