@@ -38516,6 +38516,9 @@
                         "name": {
                           "type": "string"
                         },
+                        "website": {
+                          "type": "string"
+                        },
                         "logo_url": {
                           "type": [
                             "string",
@@ -73951,6 +73954,12 @@
                     },
                     "sessionReadAll": {
                       "type": "boolean"
+                    },
+                    "selfAvatar": {
+                      "type": "boolean"
+                    },
+                    "tokenExpiresAt": {
+                      "type": "string"
                     }
                   },
                   "required": [
@@ -73963,6 +73972,105 @@
           },
           "401": {
             "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/me/avatar": {
+      "patch": {
+        "summary": "Set the avatar of the authenticated Swarm user",
+        "tags": [
+          "Users"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "avatar": {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "enum": [
+                          "url"
+                        ]
+                      },
+                      "url": {
+                        "type": "string",
+                        "maxLength": 2048,
+                        "format": "uri"
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "url"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "avatar"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Avatar saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid avatar",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A user token is required",
             "content": {
               "application/json": {
                 "schema": {
@@ -76092,8 +76200,122 @@
                   "label": {
                     "type": "string",
                     "minLength": 1
+                  },
+                  "client": {
+                    "type": "string",
+                    "enum": [
+                      "hexy"
+                    ]
                   }
                 }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Connect code, its expiry and the connector URL",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "expiresAt": {
+                      "type": "string"
+                    },
+                    "connectUrl": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "expiresAt",
+                    "connectUrl"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The public API origin or CONNECTOR_CONNECT_URL is not HTTPS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Target holds an operator-granted role (auditor) and the caller is not the operator key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "User not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/me/connector-codes": {
+      "post": {
+        "summary": "Authorize a first-party app as the authenticated user",
+        "description": "Returns a 10-minute single-use code and the callback URL of the app. The app trades the code at POST /api/connector/exchange for a user token that expires. Apps: hexy (Hexy Studio).",
+        "tags": [
+          "Users"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "client": {
+                    "type": "string",
+                    "enum": [
+                      "hexy"
+                    ]
+                  },
+                  "label": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 150
+                  }
+                },
+                "required": [
+                  "client"
+                ],
+                "additionalProperties": false
               }
             }
           }
@@ -76635,11 +76857,18 @@
                         "string",
                         "null"
                       ]
+                    },
+                    "appConnectUrls": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string"
+                      }
                     }
                   },
                   "required": [
                     "apiUrl",
-                    "connectUrl"
+                    "connectUrl",
+                    "appConnectUrls"
                   ]
                 }
               }

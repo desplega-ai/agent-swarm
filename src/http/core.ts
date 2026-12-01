@@ -619,6 +619,12 @@ export async function handleCore(
     }
   }
 
+  // Before RBAC, so full grants and RBAC_ENABLED=false do not lift it.
+  if (routeDef?.issuesCredential && auth?.kind === "user" && auth.tokenExpiresAt) {
+    jsonError(res, "Forbidden: a session that expires cannot issue credentials", 403);
+    return true;
+  }
+
   const userId = authUserId(auth);
   if (userId && isRbacEnabled()) {
     const grant = await getUserGrant(userId);
@@ -628,6 +634,7 @@ export async function handleCore(
         method: req.method ?? "",
         rbac: def?.rbac,
         routeKnown: def !== undefined,
+        userToken: auth?.kind === "user" && !!auth.tokenId && !auth.page,
         grant,
       });
       enqueueAdmissionRow({

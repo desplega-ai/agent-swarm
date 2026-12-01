@@ -106,7 +106,14 @@ export interface RouteDef<
    */
   rbac?:
     | { permission: PermissionVerb; alsoAdmits?: readonly PermissionVerb[] }
-    | { ungated: string };
+    | { ungated: string; userTokenSelf?: true };
+  /**
+   * The route returns a credential that can outlive the caller: a token, a
+   * connect code or an invite. A user token that expires (an app session, a
+   * script run) is refused before the handler, also when RBAC is off, so a
+   * time-limited session cannot give itself a longer one.
+   */
+  issuesCredential?: true;
 }
 
 /**

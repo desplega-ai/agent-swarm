@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import {
+  appCallback,
   buildConnectorRedirect,
+  connectionsForApp,
   connectionsForCustomReturnTo,
   defaultConnectorLabel,
   parseClient,
@@ -194,4 +196,57 @@ describe("parseClient", () => {
     expect(parseClient(null)).toBe("chatgpt");
     expect(defaultConnectorLabel("claude")).toBe("Claude connector");
   });
+});
+
+test("Hexy Studio binds state and callback to the consenting swarm", () => {
+  const callback = new URL("https://studio.example/studio/callback");
+  const issued = `${callback.href}?swarm=https%3A%2F%2Fswarm.example&code=sample`;
+  const state = "b".repeat(43);
+  expect(parseClient("hexy")).toBe("hexy");
+  const redirect = new URL(buildConnectorRedirect(callback, issued, "hexy", state));
+  expect(redirect.searchParams.get("state")).toBe(state);
+  expect(redirect.searchParams.get("client")).toBe("hexy");
+  expect(appCallback(callback.href, null)).toBeNull();
+  expect(appCallback(`${callback.href}?next=elsewhere`, issued)).toBeNull();
+  expect(() => buildConnectorRedirect(callback, issued, "hexy", "short")).toThrow();
+  expect(() =>
+    buildConnectorRedirect(new URL("https://other.example/studio/callback"), issued, "hexy", state),
+  ).toThrow();
+  expect(
+    new URL(buildConnectorRedirect(callback, issued, "chatgpt", state)).searchParams.has("state"),
+  ).toBe(false);
+});
+
+test("an app sign-in offers only the swarm the app asked for", () => {
+  const callback = "https://hexy.example/studio/callback";
+  const entries = [
+    { connection: "a", apiUrl: "https://api.a.example", callback },
+    { connection: "b", apiUrl: "https://api.b.example/", callback },
+    { connection: "old", apiUrl: "https://api.old.example", callback: undefined },
+    {
+      connection: "other",
+      apiUrl: "https://api.c.example",
+      callback: "https://other.example/studio/callback",
+    },
+  ];
+  // No hint: every swarm that reports this callback.
+  expect(connectionsForApp(callback, null, entries)).toEqual(["a", "b"]);
+  expect(connectionsForApp(callback, "https://api.b.example", entries)).toEqual(["b"]);
+  // The asked swarm is connected but does not report the callback, or is not connected.
+  expect(connectionsForApp(callback, "https://api.old.example", entries)).toEqual([]);
+  expect(connectionsForApp(callback, "https://api.unknown.example", entries)).toEqual([]);
+  expect(
+    connectionsForApp("https://evil.example/studio/callback", "https://api.a.example", entries),
+  ).toEqual([]);
+});
+
+test("a swarm hint that is not a URL offers no swarm", () => {
+  const callback = "https://hexy.example/studio/callback";
+  const entries = [
+    { connection: "a", apiUrl: "https://api.a.example", callback },
+    { connection: "bare", apiUrl: undefined, callback },
+  ];
+  expect(connectionsForApp(callback, "not-a-url", entries)).toEqual([]);
+  expect(connectionsForApp(callback, "", entries)).toEqual([]);
+  expect(connectionsForApp(callback, null, entries)).toEqual(["a", "bare"]);
 });

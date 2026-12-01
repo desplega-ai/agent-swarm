@@ -14,7 +14,7 @@ export type AdmissionGrant = {
  */
 export type AdmissionRbac =
   | { permission: PermissionVerb; alsoAdmits?: readonly PermissionVerb[] }
-  | { ungated: string };
+  | { ungated: string; userTokenSelf?: true };
 
 function grantedVerb(
   rbac: { permission: PermissionVerb; alsoAdmits?: readonly PermissionVerb[] },
@@ -35,6 +35,7 @@ export function decideAdmission(input: {
   method: string;
   rbac: AdmissionRbac | undefined;
   routeKnown: boolean;
+  userToken?: boolean;
   grant: AdmissionGrant;
 }): AdmissionDecision {
   if (input.grant.grantsAll) {
@@ -50,6 +51,15 @@ export function decideAdmission(input: {
     return { allow: false, reason: `admission: missing permission '${verb}'`, verb };
   }
 
+  if (
+    input.routeKnown &&
+    input.userToken &&
+    input.rbac &&
+    "ungated" in input.rbac &&
+    input.rbac.userTokenSelf
+  ) {
+    return { allow: true };
+  }
   const method = input.method.toUpperCase();
   if (method === "GET" || method === "HEAD") {
     return { allow: true };

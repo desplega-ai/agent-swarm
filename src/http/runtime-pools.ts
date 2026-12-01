@@ -291,6 +291,7 @@ const controllerTokenRoute = route({
   method: "post",
   path: "/api/runtime-controllers/{id}/token",
   pattern: ["api", "runtime-controllers", null, "token"],
+  issuesCredential: true,
   operationId: "runtime_mintControllerToken",
   summary: "Mint a remote controller token",
   description: "Returns the token once. Revokes the previous token and disconnects its session.",

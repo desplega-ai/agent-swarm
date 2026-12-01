@@ -232,6 +232,7 @@ const mintSessionTokenRoute = route({
   method: "post",
   path: "/api/sessions/tokens",
   pattern: ["api", "sessions", "tokens"],
+  issuesCredential: true,
   session: {
     none: "user tokens cannot mint: the handler admits only the operator key or the task's own runtime",
   },
@@ -313,6 +314,7 @@ const mintAgentTokenRoute = route({
   method: "post",
   path: "/api/agents/{id}/token",
   pattern: ["api", "agents", null, "token"],
+  issuesCredential: true,
   operationId: "agents_mintWorkerToken",
   summary: "Mint an agent-bound worker token",
   description:
@@ -340,6 +342,7 @@ const rotateAgentTokenRoute = route({
   method: "post",
   path: "/api/agents/{id}/token/rotate",
   pattern: ["api", "agents", null, "token", "rotate"],
+  issuesCredential: true,
   operationId: "agents_rotateWorkerToken",
   summary: "Rotate an agent-bound worker token",
   description:

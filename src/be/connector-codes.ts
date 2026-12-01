@@ -26,6 +26,27 @@ const usersRepo = () => getStorage().repos.users;
 
 export type ConnectorCodeKind = "connector" | "invite";
 
+/**
+ * First-party apps that a user can authorize for their own account
+ * (`POST /api/me/connector-codes`). A code for an app carries the app id as a
+ * prefix, and the stored hash covers the prefix. The exchange of such a code
+ * always mints an expiring token, regardless of the request fields.
+ *
+ * To add an app: add an entry here, and its callback URL to `APP_CONNECT_URLS`
+ * in `src/http/users.ts`.
+ */
+export const APP_CLIENTS = {
+  hexy: { label: "Hexy Studio", tokenSource: "hexy_studio", tokenTtlMs: 8 * 60 * 60_000 },
+} as const;
+export type AppClient = keyof typeof APP_CLIENTS;
+export const APP_CLIENT_IDS = Object.keys(APP_CLIENTS) as [AppClient, ...AppClient[]];
+
+/** The app that a code belongs to, or null for a plain connector code. */
+export function appClientOfCode(code: string): AppClient | null {
+  const id = code.slice(0, Math.max(0, code.indexOf(".")));
+  return Object.hasOwn(APP_CLIENTS, id) ? (id as AppClient) : null;
+}
+
 export const CONNECTOR_CODE_TTL_MS = 10 * 60 * 1000;
 export const INVITE_CODE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 /** Expired rows stay this long before the heartbeat sweep deletes them. */
@@ -43,11 +64,11 @@ export async function createConnectorCode(
   label: string,
   actor: IdentityActor,
   now = new Date(),
-  opts: { kind?: ConnectorCodeKind; ttlMs?: number } = {},
+  opts: { kind?: ConnectorCodeKind; ttlMs?: number; client?: AppClient } = {},
 ): Promise<{ code: string; expiresAt: string }> {
   const kind = opts.kind ?? "connector";
   const ttlMs = opts.ttlMs ?? CONNECTOR_CODE_TTL_MS;
-  const code = randomBytes(32).toString("base64url");
+  const code = (opts.client ? `${opts.client}.` : "") + randomBytes(32).toString("base64url");
   const expiresAt = new Date(now.getTime() + ttlMs).toISOString();
   // Check and insert under one write lock, so an operator grant cannot land
   // between them (OperatorGrantedTargetError for another user's auditor).
@@ -109,8 +130,16 @@ export async function exchangeConnectorCode(
       );
     }
 
+    const app = kind === "connector" ? appClientOfCode(code) : null;
     const { plaintext } = await mintToken(row.user_id, row.label, actor, {
-      source: kind === "invite" ? "invite_exchange" : "connector_exchange",
+      source: app
+        ? APP_CLIENTS[app].tokenSource
+        : kind === "invite"
+          ? "invite_exchange"
+          : "connector_exchange",
+      ...(app && {
+        expiresAt: new Date(Date.parse(nowIso) + APP_CLIENTS[app].tokenTtlMs).toISOString(),
+      }),
     });
     return { token: plaintext, userId: row.user_id };
   });

@@ -107,3 +107,6 @@ src/tests/tool-call-idempotency.test.ts  # lease ownership of keyed bridge calls
 src/be/seed-scripts/catalog/workflow-suggest-scan.ts  # repeat grouping needs a requester's asks spread over several days; the black-box API stamps createdAt at insert, so a scenario cannot create that history
 src/tests/script-runs-scrub.test.ts  # an executor that throws on start needs setScriptRunExecutor injected in-process; the black-box API always runs the real local executor, so a scenario cannot make a durable run fail to spawn and then check its run token was revoked
 src/tests/pretty-print-error-label.test.ts  # the worker pretty printer runs only inside the harness CLI, which the black-box e2e suite never starts; the result label never crosses an HTTP boundary
+
+# Pure address formatting. The e2e SUT binds one address, so the contract suite cannot reach the IPv6 and wildcard branches.
+src/http/loopback-url.ts  # pure formatting of the bound address, unreachable from one e2e bind

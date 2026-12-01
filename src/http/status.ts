@@ -49,6 +49,7 @@ import {
   internalProviderOrder,
   MEMORY_RATER_MODEL_ENV,
 } from "../utils/internal-ai/models";
+import { normalizeOrgWebsite } from "../utils/org-website";
 import { isRuntimePoolsEnabled } from "../utils/runtime-pools-flag";
 import { resolveAppUrl } from "./config-values";
 import { route } from "./route-def";
@@ -110,6 +111,7 @@ export type SetupMilestone = z.infer<typeof SetupMilestoneSchema>;
 
 export const StatusIdentitySchema = z.object({
   name: z.string(),
+  website: z.string().optional(),
   logo_url: z.string().nullable(),
   brand_color: z.string().nullable(),
   is_cloud: z.boolean(),
@@ -379,8 +381,10 @@ export async function rollupCredStatusForProvider(provider: string): Promise<Cre
 function buildIdentity(dashboardUrl: string | null): StatusIdentity {
   const cloudRaw = process.env.SWARM_CLOUD;
   const hideRaw = process.env.SWARM_HIDE_CLOUD_PROMO;
+  const website = normalizeOrgWebsite(process.env.SWARM_ORG_WEBSITE);
   return {
     name: process.env.SWARM_ORG_NAME?.trim() || "Swarm",
+    ...(website ? { website } : {}),
     logo_url: process.env.SWARM_ORG_LOGO_URL?.trim() || null,
     brand_color: process.env.SWARM_BRAND_COLOR?.trim() || null,
     is_cloud: cloudRaw === "true" || cloudRaw === "1",

@@ -731,6 +731,7 @@ export interface WhoamiResponse {
    * key it answers for the picked user (`X-Swarm-User-Id`). Absent on older APIs.
    */
   sessionReadAll?: boolean;
+  selfAvatar?: boolean;
 }
 
 /** RBAC grants from whoami. `grantsAll` is also true when RBAC is off. */
