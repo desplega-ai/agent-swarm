@@ -21,9 +21,8 @@ Config:
 
 Rules:
 
-- Only messages addressed to the bot (a mention, or a DM) are routed.
-- A channel default applies to new asks only. A reply in a thread keeps the built-in follow-up routing, so the agent already working the thread keeps it. Routes apply in threads too, since a keyword is an explicit choice.
+- Only root asks addressed to the bot (a mention, or a DM) are routed. Unaddressed channel chatter never creates a task.
+- Thread replies are out of scope: routes and channel defaults both skip them, so the agent that owns the thread keeps every reply, even one that names another agent's keyword.
+- An explicit `swarm#<agent-uuid>` pin or a `swarm#all` broadcast skips the table and keeps its built-in meaning.
 - An unknown agent id, or an extension identity, falls back to the built-in router. The routed task is pinned to the agent (`routingReason: human_pinned`), and each reroute is logged in the extension runs.
 - The message text is not changed: the agent sees `pm: ...` as written.
-
-The built-in `swarm#<agent-uuid>` syntax in a message still pins one ask to an agent without this extension.

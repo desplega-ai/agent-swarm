@@ -36,6 +36,10 @@ const extension: SwarmExtension<typeof manifest> = (api) => {
   api.on("pre.slack.route", (event, ctx) => {
     // Unaddressed messages never become tasks; routing them would start one.
     if (!event.botMentioned) return;
+    // Root asks only: a thread reply stays with the agent that owns the thread.
+    if (event.threadTs) return;
+    // An explicit swarm#<agent-id> pin or swarm#all broadcast wins over the table.
+    if (/swarm#(?:[a-f0-9-]{36}|all)/i.test(event.text)) return;
 
     // Slack user mentions (the bot's included) are not part of the ask.
     const text = event.text.replace(/<@[A-Z0-9]+>/g, "").trim();
@@ -43,9 +47,7 @@ const extension: SwarmExtension<typeof manifest> = (api) => {
       (r) =>
         (!r.channelId || r.channelId === event.channelId) && new RegExp(r.match, "i").test(text),
     );
-    // A channel default covers new asks only: a thread reply keeps the built-in follow-up routing.
-    const agentId =
-      route?.agentId ?? (event.threadTs ? undefined : ctx.config.channelDefaults[event.channelId]);
+    const agentId = route?.agentId ?? ctx.config.channelDefaults[event.channelId];
     if (!agentId) return;
 
     ctx.log.info("Routing Slack message", {

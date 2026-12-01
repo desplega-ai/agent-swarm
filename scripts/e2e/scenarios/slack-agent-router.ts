@@ -1,12 +1,56 @@
-import { asRecord, expect, expectStatus } from "../http";
+import { asRecord, asRecords, expect, expectStatus, pollUntil } from "../http";
 import type { Scenario, ScenarioContext } from "../run";
-import { ask, findSlackTask, registerLead, registerWorker } from "./slack-helpers";
+import { findSlackTask, registerLead, registerWorker, slackAbsenceWindowMs } from "./slack-helpers";
 
 const GENERAL = "C0GENERAL0";
 
-async function routedAgent(ctx: ScenarioContext, text: string): Promise<string> {
-  const message = await ask(ctx, `${text} ${ctx.nonce}`);
+// The handler takes 10 asks per user per minute, so the control pass asks as bob.
+type Asker = "alice" | "bob";
+
+function askAs(ctx: ScenarioContext, user: Asker, text: string, threadTs?: string) {
+  return ctx.slack.postMessage({
+    channel: "general",
+    user,
+    text: `<@${ctx.slack.bot.userId}> ${text} ${ctx.nonce}`,
+    ...(threadTs ? { thread_ts: threadTs } : {}),
+  });
+}
+
+async function routedAgent(
+  ctx: ScenarioContext,
+  text: string,
+  threadTs?: string,
+  user: Asker = "alice",
+): Promise<string> {
+  const message = await askAs(ctx, user, text, threadTs);
   return String((await findSlackTask(ctx, message.ts)).agentId);
+}
+
+async function slackTasksFor(ctx: ScenarioContext, triggerTs: string) {
+  const response = await ctx.api("GET", "/api/tasks?source=slack&fields=full&limit=100");
+  expectStatus(response, [200], `list Slack tasks for general ts ${triggerTs}`);
+  return asRecords(response.json, "tasks").filter((t) => t.slackTriggerMessageTs === triggerTs);
+}
+
+/** swarm#all reaches both workers (not only the channel default); cancels the broadcast tasks. */
+async function broadcastReaches(
+  ctx: ScenarioContext,
+  agentIds: string[],
+  user: Asker,
+): Promise<boolean> {
+  const message = await askAs(ctx, user, "swarm#all status check");
+  let ids: string[] = [];
+  let taskIds: string[] = [];
+  const reached = await pollUntil(async () => {
+    const tasks = await slackTasksFor(ctx, message.ts);
+    ids = tasks.map((t) => String(t.agentId));
+    taskIds = tasks.map((t) => String(t.id));
+    return agentIds.every((id) => ids.includes(id));
+  }, 30_000);
+  for (const id of taskIds) {
+    await ctx.api("POST", `/api/tasks/${id}/cancel`, { body: { reason: "e2e cleanup" } });
+  }
+  return reached;
 }
 
 export const slackAgentRouter: Scenario = {
@@ -69,11 +113,55 @@ export const slackAgentRouter: Scenario = {
         "re-enable router",
       );
 
+      // Unaddressed chatter in a mapped channel creates no task.
+      const chatter = await ctx.slack.postMessage({
+        channel: "general",
+        user: "alice",
+        text: `pm: just chatting with the team ${ctx.nonce}`,
+      });
+      const ownedRoot = await askAs(ctx, "alice", "summarize the week again");
       expect(
-        (await routedAgent(ctx, "summarize the week again")) === opsId,
+        String((await findSlackTask(ctx, ownedRoot.ts)).agentId) === opsId,
         "Channel default not applied",
       );
+      const leaked = await pollUntil(
+        async () => (await slackTasksFor(ctx, chatter.ts)).length > 0,
+        slackAbsenceWindowMs(ctx),
+      );
+      expect(!leaked, "Unmentioned chatter in a mapped channel created a task");
       expect((await routedAgent(ctx, "pm: route still wins")) === pmId, "Route lost to default");
+
+      // Explicit pins and broadcasts beat the table; thread replies stay with the thread owner.
+      // Each check runs with the router on, then again off as the control.
+      for (const [state, user] of [
+        ["enabled", "alice"],
+        ["disabled", "bob"],
+      ] as const) {
+        expect(
+          (await routedAgent(ctx, `swarm#${pmId} pin wins (${state})`, undefined, user)) === pmId,
+          `swarm#<pm> pin did not reach the pinned agent with the router ${state}`,
+        );
+        expect(
+          await broadcastReaches(ctx, [pmId, opsId], user),
+          `swarm#all did not reach every worker with the router ${state}`,
+        );
+        expect(
+          (await routedAgent(
+            ctx,
+            `Did the Project Manager reply? (${state})`,
+            ownedRoot.ts,
+            user,
+          )) === opsId,
+          `A thread reply left the thread owner with the router ${state}`,
+        );
+        if (state === "enabled") {
+          expectStatus(
+            await ctx.api("POST", `/api/extensions/${id}/disable`),
+            [200],
+            "disable router for the control",
+          );
+        }
+      }
     } finally {
       if (extensionId) {
         await ctx.api("POST", `/api/extensions/${extensionId}/disable`);
