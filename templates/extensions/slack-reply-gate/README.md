@@ -98,3 +98,7 @@ No key is written to config, KV, logs, or a description.
 - When Lead already has an active task in the thread, the buffer steers that task instead of creating one, so `pre.task.create` does not fire and the gate does not run.
 - A blocked flush makes the thread buffer log a `TaskCreationBlockedError`. Nothing is lost: the next follow-up's `<thread_context>` carries the earlier messages.
 - A flush of several messages mutes only the triggering (last) message. The others keep their acceptance reaction.
+
+## OpenAI Decisions gateway
+
+Set `OPENAI_DECISIONS_BASE_URL` in **Settings → Configuration** to a versioned base such as `https://gateway.example.com/team/v1`. The server appends `/decisions` and uses the global secret `OPENAI_DECISIONS_API_KEY` for bearer authentication. The setting applies to workflows and the Slack reply gate when they select the OpenAI provider. To evaluate the gate, use `{"provider":"openai","mode":"shadow"}`. A global setting overrides the deployment environment. The default is `https://api.openai.com/v1`.
