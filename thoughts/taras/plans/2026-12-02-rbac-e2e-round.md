@@ -290,15 +290,18 @@ CI checks every HTTP operation against every role, races role writes, and change
 ### Success Criteria:
 
 #### Automated Verification:
-- [ ] Scenarios pass: `bun run e2e --only rbac-route-sweep,rbac-races,rbac-open-transports,rbac-default-role`
-- [ ] Sweep reports 0 mismatches and lists its skips: `bun run e2e --only rbac-route-sweep 2>&1 | grep -E "mismatches: 0|skipped:"`
-- [ ] Postgres run of the race scenario (CI "E2E Contract on Postgres"; locally `bun run e2e --engine postgres --only rbac-races` when `E2E_POSTGRES_URL` is set)
-- [ ] OpenAPI freshness: `bun run docs:openapi && git diff --exit-code openapi.json docs-site/public/openapi.d.ts`
-- [ ] Coverage gate: `bun run e2e --strict`
-- [ ] Full gate before opening PR 1: `bun run check:local && bun run lint && bun run lint:slop && bun run tsc:check:tsc && bun run test:root -- --parallel=4 && bun run e2e && bun run e2e:ui && bash scripts/check-db-boundary.sh && bash scripts/check-e2e-boundary.sh && bun run check:dep-graph`
+- [x] Scenarios pass: `bun run e2e --only rbac-route-sweep,rbac-races,rbac-open-transports,rbac-default-role`
+- [x] Sweep reports 0 mismatches and lists its skips: `bun run e2e --only rbac-route-sweep 2>&1 | grep -E "mismatches: 0|skipped:"`
+- [x] Postgres run of the race scenario (CI "E2E Contract on Postgres"; locally `bun run e2e --engine postgres --only rbac-races` when `E2E_POSTGRES_URL` is set)
+  - Result (2026-12-03): Codex ran it with a local Postgres 18: 4/4 pass, races 10/10 rounds overlapped.
+- [x] OpenAPI freshness: `bun run docs:openapi && git diff --exit-code openapi.json docs-site/public/openapi.d.ts`
+- [x] Coverage gate: `bun run e2e --strict`
+  - Result: local gaps are only the Postgres-only scenarios (no `E2E_POSTGRES_URL`) and the known divergence-vector-search failure; Codex six-shard strict merge with Postgres passed 521/521 routes.
+- [x] Full gate before opening PR 1: `bun run check:local && bun run lint && bun run lint:slop && bun run tsc:check:tsc && bun run test:root -- --parallel=4 && bun run e2e && bun run e2e:ui && bash scripts/check-db-boundary.sh && bash scripts/check-e2e-boundary.sh && bun run check:dep-graph`
+  - Result: all green except known Mac failures (unit: credential-check + 3 docker-entrypoint; e2e: divergence-vector-search) and two UI specs: sessions-sidebar (flaky, passed on rerun) and models-settings "create, edit and delete a profile" (also fails on origin/main@3539f3fab1).
 
 #### Automated QA:
-- [ ] The agent temporarily drops `permission` from one write route in a WIP commit, runs `bun run e2e --only rbac-route-sweep`, confirms that the sweep names that route, then removes the WIP commit.
+- [x] The agent temporarily drops `permission` from one write route in a WIP commit, runs `bun run e2e --only rbac-route-sweep`, confirms that the sweep names that route, then removes the WIP commit.
 
 #### Manual Verification:
 - [ ] None.
