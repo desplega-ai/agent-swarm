@@ -161,6 +161,22 @@ describe("ACPAdapter", () => {
     expect(resolveAcpTarget(config).env(config)).toMatchObject(proxyEnv);
   });
 
+  // A target's allowlisted env must keep bun on the configured install cache:
+  // without it, `bun install` inside the session falls back to ~/.bun and
+  // copies every package instead of hardlinking from the workspace cache.
+  test.each(ACP_TARGET_IDS)("forwards BUN_INSTALL_CACHE_DIR to the %s target", (target) => {
+    const cacheDir = "/workspace/personal/.bun-cache";
+    const config = baseConfig({
+      env: {
+        ACP_TARGET: target,
+        ACP_TARGET_COMMAND: "custom-acp --stdio",
+        BUN_INSTALL_CACHE_DIR: cacheDir,
+      },
+    });
+
+    expect(resolveAcpTarget(config).env(config).BUN_INSTALL_CACHE_DIR).toBe(cacheDir);
+  });
+
   test.each<{ name: string; usage?: Usage | null }>([
     { name: "absent", usage: undefined },
     { name: "null", usage: null },

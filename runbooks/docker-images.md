@@ -131,7 +131,7 @@ Caches to redirect or clean for common tools:
 | npm | `~/.npm` | `NPM_CONFIG_CACHE=/tmp/npm-cache` + `rm -rf /tmp/npm-cache` |
 | pnpm | `~/.local/share/pnpm/store` | `PNPM_HOME=/tmp/pnpm` + clean |
 | Playwright | `~/.cache/ms-playwright` | `PLAYWRIGHT_BROWSERS_PATH=/opt/playwright` (persistent — runtime reads it too) |
-| Bun | `~/.bun/install/cache` | `BUN_INSTALL_CACHE_DIR=/tmp/bun-cache` + clean |
+| Bun | `~/.bun/install/cache` (runtime: `BUN_INSTALL_CACHE_DIR=/workspace/personal/.bun-cache`, same mount as worktrees so installs hardlink) | `BUN_INSTALL_CACHE_DIR=/tmp/bun-cache` + clean |
 | pip | `~/.cache/pip` | `--no-cache-dir` flag, or `PIP_NO_CACHE_DIR=1` |
 | Hugging Face / chonkie / transformers | `~/.cache/huggingface` | clean after install |
 | Generic | `~/.cache/*` | `rm -rf /root/.cache` in the same RUN |
