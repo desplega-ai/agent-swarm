@@ -294,6 +294,105 @@ test.describe("people roles @local", () => {
     expect(await storedTitle(api, person.id)).toEqual({ title: "", role: "" });
   });
 
+  test("a reload right after a save first shows the saved Title, not the cached one", async ({
+    page,
+  }) => {
+    // Keeps the Title the field holds when it mounts, before a refetch can correct it.
+    await page.addInitScript(() => {
+      new MutationObserver((_, observer) => {
+        const field = document.getElementById("f-title");
+        if (!(field instanceof HTMLInputElement)) return;
+        (window as { firstTitle?: string }).firstTitle = field.value;
+        observer.disconnect();
+      }).observe(document, { childList: true, subtree: true });
+    });
+    const firstTitle = () => page.evaluate(() => (window as { firstTitle?: string }).firstTitle);
+    // Waits for a query cache write made after the person loaded, so a reload could restore it.
+    const cacheWritten = async () => {
+      const after = await page.evaluate(() => Date.now());
+      await page.waitForFunction(
+        (since) =>
+          (JSON.parse(localStorage.getItem("agent-swarm-query-cache-v1") ?? "{}").timestamp ?? 0) >
+          since,
+        after,
+      );
+    };
+
+    await page.goto(`/people/${person.id}`);
+    await expect(titleField(page)).toHaveValue("");
+    await cacheWritten();
+    await titleField(page).fill("Support lead");
+    expect(await saveProfile(page, person.id)).toEqual({ title: "Support lead" });
+    await page.reload();
+    await titleField(page).waitFor();
+    expect(await firstTitle()).toBe("Support lead");
+
+    await cacheWritten();
+    await titleField(page).fill("");
+    expect(await saveProfile(page, person.id)).toEqual({ title: "" });
+    await page.reload();
+    await titleField(page).waitFor();
+    expect(await firstTitle()).toBe("");
+  });
+
+  test("a reload after a save drops the person an older build left in the cache", async ({
+    page,
+    api,
+  }) => {
+    // On the next load, before the app restores the cache, adds the person as an older build
+    // with the same buster saved it, then keeps the Title the field holds when it mounts.
+    await page.addInitScript(() => {
+      const w = window as { firstTitle?: string };
+      const seeded = sessionStorage.getItem("e2e-old-person");
+      if (seeded) {
+        sessionStorage.removeItem("e2e-old-person");
+        const cache = JSON.parse(localStorage.getItem("agent-swarm-query-cache-v1") ?? "{}");
+        cache.clientState.queries.push(JSON.parse(seeded));
+        localStorage.setItem("agent-swarm-query-cache-v1", JSON.stringify(cache));
+      }
+      new MutationObserver((_, observer) => {
+        const field = document.getElementById("f-title");
+        if (!(field instanceof HTMLInputElement)) return;
+        w.firstTitle = field.value;
+        observer.disconnect();
+      }).observe(document, { childList: true, subtree: true });
+    });
+    const firstTitle = () => page.evaluate(() => (window as { firstTitle?: string }).firstTitle);
+    const { user: before } = await api.get<{ user: unknown }>(`/api/users/${person.id}`);
+    const queryKey = ["user", person.id, { recentEvents: null }];
+
+    await page.goto(`/people/${person.id}`);
+    await expect(titleField(page)).toHaveValue("");
+    await page.waitForFunction(() => localStorage.getItem("agent-swarm-query-cache-v1"));
+    await titleField(page).fill("Support lead");
+    expect(await saveProfile(page, person.id)).toEqual({ title: "Support lead" });
+    await page.evaluate(
+      (query) => sessionStorage.setItem("e2e-old-person", JSON.stringify(query)),
+      {
+        queryKey,
+        queryHash: JSON.stringify(queryKey),
+        dehydratedAt: Date.now(),
+        state: {
+          data: before,
+          dataUpdateCount: 1,
+          dataUpdatedAt: Date.now(),
+          error: null,
+          errorUpdateCount: 0,
+          errorUpdatedAt: 0,
+          fetchFailureCount: 0,
+          fetchFailureReason: null,
+          fetchMeta: null,
+          isInvalidated: false,
+          status: "success",
+          fetchStatus: "idle",
+        },
+      },
+    );
+    await page.reload();
+    await titleField(page).waitFor();
+    expect(await firstTitle()).toBe("Support lead");
+  });
+
   test("an older API keeps the person page, the list and the invite dialog as they were", async ({
     page,
     api,
