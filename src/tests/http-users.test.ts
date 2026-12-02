@@ -374,6 +374,8 @@ describe("PATCH /api/users/:id", () => {
       dailyBudgetUsd: 10,
       status: "active",
     });
+    // A second active admin, so suspending Patcher does not hit the last-admin guard.
+    await createUser({ name: "Other admin", email: "other-admin@x.com", status: "active" });
 
     const r = await authedFetch(`/api/users/${u.id}`, {
       method: "PATCH",

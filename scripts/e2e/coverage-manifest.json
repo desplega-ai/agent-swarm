@@ -640,6 +640,10 @@
       "description": "Create, edit and delete custom roles. Validate level and page tuning, assign and invite a holder, and verify changes on the holder's next HTTP and MCP requests.",
       "scenarios": ["rbac-role-management", "rbac-default-role"]
     },
+    "rbac-last-admin": {
+      "description": "HTTP and MCP status changes and MCP deletion preserve the last active admin.",
+      "scenarios": ["rbac-last-admin"]
+    },
     "script-sandbox-identity": {
       "description": "Durable script runs and argsSchema extraction at upsert run user code under the native executor's sandbox identity, and both still complete.",
       "scenarios": ["script-sandbox-identity"]

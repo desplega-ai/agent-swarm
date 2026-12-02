@@ -494,6 +494,7 @@ const updateUserRoute = route({
         "Target holds an operator-granted role (auditor) and the caller is not the operator key",
     },
     404: { description: "User not found" },
+    409: { description: "last_admin: the last active admin must stay active" },
   },
   auth: { apiKey: true },
   rbac: { ungated: USER_ADMIN_UNGATED },
@@ -1846,6 +1847,9 @@ export async function handleUsers(
       // and alias changes, then every write, so a grant cannot land between.
       const found = await getStorage().transaction(async () => {
         if (bindsIdentity) await assertMayActOnOperatorGrantedTarget(actor, parsed.params.id);
+        if (update.status !== undefined && update.status !== "active") {
+          await assertNotLastAdmin(parsed.params.id);
+        }
         const updated = await updateUser(parsed.params.id, update);
         if (!updated) return false;
         await syncUserBudgetMirror(parsed.params.id, parsed.body.dailyBudgetUsd);
@@ -1954,6 +1958,10 @@ export async function handleUsers(
       updateUserRoute.respond(res, 200, { user: composed });
     } catch (err) {
       if (respondOperatorGrantedRefusal(res, err)) return true;
+      if (err instanceof LastAdminError) {
+        jsonError(res, "last_admin", 409);
+        return true;
+      }
       jsonError(res, err instanceof Error ? err.message : "Failed to update user", 500);
     }
     return true;

@@ -75707,6 +75707,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "last_admin: the last active admin must stay active",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }

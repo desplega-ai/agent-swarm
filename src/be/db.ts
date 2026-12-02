@@ -321,7 +321,7 @@ import {
   wakeParentsOfDeletedRuns,
 } from "./db/workflow-runs";
 import { rowToWorkflow, type WorkflowRow } from "./db/workflows/read";
-import { applyDefaultRole, findEligibleDefaultRole } from "./rbac-roles";
+import { applyDefaultRole, assertNotLastAdmin, findEligibleDefaultRole } from "./rbac-roles";
 import { invalidateScriptConnectionCatalog } from "./script-connection-catalog";
 import { jsonbStorable, scrubJsonValue } from "./scrub-json";
 import { openSealedJson, sealedJsonForDisplay, sealJson } from "./sealed-json";
@@ -9481,6 +9481,7 @@ export async function deleteUser(id: string, replacementUserId?: string): Promis
   return await getStorage().transaction(async () => {
     const users = getStorage().repos.users;
     if (!(await users.userExists(id))) return false;
+    await assertNotLastAdmin(id);
 
     if (replacementUserId) {
       if (!(await users.userExists(replacementUserId))) {
