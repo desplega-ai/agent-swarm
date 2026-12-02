@@ -189,6 +189,7 @@ Same for `apt-get clean`, `rm -rf /usr/share/{doc,man}`, `npm cache clean --forc
 
 - `RUN chown -R ... /home/worker` standalone
 - `RUN npm install` without `--no-audit --no-fund` and without cache cleanup
+- `npm install` under `USER root` without `--ignore-scripts` (a needed top-level install step runs by path after it; `src/tests/dockerfile-npm-install-scripts.test.ts` checks `Dockerfile.worker`)
 - `curl ... | bash` as root with `HOME` unset (writes to `/home/worker` because of the global `ENV HOME=`)
 - A new top-level dep being added to `/opt/global-deps/package.json` that pulls a vector DB / ML runtime — check `npm view <pkg> dependencies` and the transitive `optionalDependencies` chain before merging
 - New `apt-get install` line without `&& rm -rf /var/lib/apt/lists/*` at the end of the SAME RUN

@@ -154,10 +154,18 @@ RUN if ! gh extension install github/gh-stack; then \
     fi
 
 # Install Claude CLI (pinned version — bump ARG to update)
+# Every npm install that runs as root in this file passes --ignore-scripts, so
+# no dependency's lifecycle script runs as root (enforced by
+# src/tests/dockerfile-npm-install-scripts.test.ts). A pinned top-level package
+# whose own install step is needed runs it by path afterwards: claude-code's
+# install.cjs copies its platform binary over the bin/claude.exe placeholder.
+# The path is literal (as in PI_PACKAGE_DIR): a bare `npm root -g` here runs as
+# root without HOME=/root and leaves root-owned logs in /home/worker/.npm.
 ARG CLAUDE_CODE_VERSION=2.1.334
 USER root
 RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache \
-    npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} \
+    npm install -g --ignore-scripts @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} \
+    && cd /usr/lib/node_modules/@anthropic-ai/claude-code && node install.cjs \
     && rm -rf /tmp/npm-cache /root/.npm
 USER worker
 # Verify claude binary is findable after install
@@ -171,7 +179,7 @@ ENV PATH="/home/worker/.local/bin:$PATH"
 ARG PI_CODING_AGENT_VERSION=1.7.0
 USER root
 RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache \
-    npm install -g @earendil-works/pi-coding-agent@${PI_CODING_AGENT_VERSION} \
+    npm install -g --ignore-scripts @earendil-works/pi-coding-agent@${PI_CODING_AGENT_VERSION} \
     && rm -rf /tmp/npm-cache /root/.npm
 USER worker
 RUN mkdir -p /home/worker/.pi/agent
@@ -183,7 +191,7 @@ ENV PI_PACKAGE_DIR=/usr/lib/node_modules/@earendil-works/pi-coding-agent
 ARG CODEX_VERSION=0.173.0
 USER root
 RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache \
-    npm install -g @openai/codex@${CODEX_VERSION} \
+    npm install -g --ignore-scripts @openai/codex@${CODEX_VERSION} \
     && rm -rf /tmp/npm-cache /root/.npm
 USER worker
 RUN which codex && codex --version
@@ -377,7 +385,7 @@ EOF
 # without the inline override npm would dump ~/.npm into /home/worker as
 # root-owned files (see runbook rule 2). Caches cleaned in the SAME RUN.
 RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache \
-    sh -c 'cd /opt/global-deps && npm install --no-audit --no-fund \
+    sh -c 'cd /opt/global-deps && npm install --ignore-scripts --no-audit --no-fund \
       && for bin in /opt/global-deps/node_modules/.bin/*; do \
            ln -sf "$bin" "/usr/local/bin/$(basename "$bin")"; \
          done' \
@@ -631,10 +639,13 @@ EOF
 # which previously required a `chown -R worker:worker /home/worker` step that
 # re-wrote the entire HOME as a 5+ GB duplicate layer. By keeping HOME=/root
 # and the npm cache in /tmp, then cleaning them in the same RUN, the chown
-# becomes unnecessary.
+# becomes unnecessary. The install skips lifecycle scripts (see the Claude CLI
+# install); agent-browser's own postinstall, which links its platform binary
+# into bin/ (the `test -x` below), runs by path instead.
 RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache \
     sh -c 'mkdir -p /opt/playwright \
-      && cd /opt/global-deps-full && npm install --no-audit --no-fund \
+      && cd /opt/global-deps-full && npm install --ignore-scripts --no-audit --no-fund \
+      && node node_modules/agent-browser/scripts/postinstall.js \
       && for bin in /opt/global-deps-full/node_modules/.bin/*; do \
            ln -sf "$bin" "/usr/local/bin/$(basename "$bin")"; \
          done \
@@ -821,7 +832,7 @@ RUN case "$TARGETARCH" in \
 # sets COPILOT_AUTO_UPDATE=false, so the pinned binary is the one that runs.
 ARG COPILOT_CLI_VERSION=1.0.119
 RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
-      --prefix /opt/copilot-cli --no-audit --no-fund "@github/copilot@${COPILOT_CLI_VERSION}" \
+      --prefix /opt/copilot-cli --ignore-scripts --no-audit --no-fund "@github/copilot@${COPILOT_CLI_VERSION}" \
     && ln -sf /opt/copilot-cli/node_modules/.bin/copilot /usr/local/bin/copilot \
     && mkdir -p /usr/share/doc/github-copilot-cli \
     && cp /opt/copilot-cli/node_modules/@github/copilot/LICENSE.md /usr/share/doc/github-copilot-cli/LICENSE.md \
