@@ -321,17 +321,19 @@ export const rbacAreaLevels: Scenario = {
         "X-Agent-ID required for scripts API",
       ],
     ];
-    // Admin only: no area grants it. A fixture role holds it alone to exercise alsoAdmits.
+    // Admin only now: no area grants it. A role stored with it before migration 406 loses it
+    // on upgrade, so the route (which also admits it) refuses that role at admission.
     const repoExec: Probe = [
       "repo.exec-config.write",
       "PUT",
       `/api/repos/${missing}`,
-      404,
+      403,
       { clonePath: "/repo" },
+      "missing permission 'repo.merge-policy.write'",
     ];
     const specialRoles: [string, AreaProbe[], string[]?][] = [
-      // Exercise alsoAdmits with a role that lacks the route's primary permission.
-      ["repo-exec-config", [repoExec]],
+      // Stored before the upgrade with only the now admin-only verb.
+      ["repo-exec-config-upgraded", [repoExec]],
       ["handler-denials", deniedProbes],
       ["task-creator", [], ["task.create.own"]],
     ];
@@ -702,11 +704,8 @@ export const rbacAreaLevels: Scenario = {
             : { apiKey: viewerToken };
           const denied = await api(method, path, { ...viewerCaller, body });
           expectStatus(denied, [403], `viewer control for ${label}`);
-          const admissionVerb =
-            verb === "repo.exec-config.write" ? "repo.merge-policy.write" : verb;
           expect(
-            asRecord(denied.json).error ===
-              `Forbidden: admission: missing permission '${admissionVerb}'`,
+            asRecord(denied.json).error === `Forbidden: admission: missing permission '${verb}'`,
             `viewer control for ${label} must fail at admission`,
           );
           if (verb === "page.delete.any") {
