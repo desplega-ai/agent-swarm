@@ -865,7 +865,7 @@ describe("on the real system-one-decide tool", () => {
   };
 
   test("the OpenAI provider classifies through a configured gateway", async () => {
-    const base = "https://gateway.example.com/team/v1";
+    const base = "https://gateway.example.com/v1";
     const token = "example-gateway-token";
     await upsertSwarmConfig({ scope: "global", key: "OPENAI_DECISIONS_BASE_URL", value: base });
     await upsertSwarmConfig({

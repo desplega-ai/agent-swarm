@@ -1967,7 +1967,7 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
           "Versioned API base for OpenAI Decisions requests from workflows and extensions.",
         kind: "string",
         defaultValue: "https://api.openai.com/v1",
-        placeholder: "https://gateway.example.com/team/v1",
+        placeholder: "https://gateway.example.com/v1",
         docsUrl: `${DOCS}concepts/workflows`,
       },
       {

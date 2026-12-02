@@ -101,4 +101,4 @@ No key is written to config, KV, logs, or a description.
 
 ## OpenAI Decisions gateway
 
-Set `OPENAI_DECISIONS_BASE_URL` in **Settings → Configuration** to a versioned base such as `https://gateway.example.com/team/v1`. The server appends `/decisions` and uses the global secret `OPENAI_DECISIONS_API_KEY` for bearer authentication. The setting applies to workflows and the Slack reply gate when they select the OpenAI provider. To evaluate the gate, use `{"provider":"openai","mode":"shadow"}`. A global setting overrides the deployment environment. The default is `https://api.openai.com/v1`.
+Set `OPENAI_DECISIONS_BASE_URL` in **Settings → Configuration** to a versioned base such as `https://gateway.example.com/v1`. The server appends `/decisions` and uses the global secret `OPENAI_DECISIONS_API_KEY` for bearer authentication. The setting applies to workflows and the Slack reply gate when they select the OpenAI provider. To evaluate the gate, use `{"provider":"openai","mode":"shadow"}`. A global setting overrides the deployment environment. The default is `https://api.openai.com/v1`.
