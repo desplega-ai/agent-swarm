@@ -16,6 +16,8 @@ import type { PermissionVerb } from "../rbac";
 const TEST_DB_PATH = "./test-rbac-roles.sqlite";
 const REQUESTER_ROLE_ID = "rbac-role-requester";
 const REQUESTER_VERBS = [
+  "app.read",
+  "app.use",
   "checklist.write.own",
   "comb.presence",
   "favorite.write.own",
@@ -202,6 +204,7 @@ describe("ensureRbacSeedsSynced", () => {
 
     const viewerVerbs = await roleVerbs("rbac-role-viewer");
     expect(viewerVerbs).toEqual([
+      "app.read",
       "checklist.write.own",
       "comb.presence",
       "favorite.write.own",

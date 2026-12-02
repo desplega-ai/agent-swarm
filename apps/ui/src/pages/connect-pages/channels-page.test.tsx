@@ -42,7 +42,7 @@ mock.module("@/api/hooks/use-integrations-meta", () => ({
 mock.module("@/api/hooks/use-feature-gate", () => ({
   useFeatureGate: () => ({ supported: true }),
 }));
-mock.module("@/lib/use-can", () => ({ useCan: () => true }));
+mock.module("@/lib/use-can", () => ({ ...require("../../lib/use-can"), useCan: () => true }));
 mock.module("@/api/hooks/use-chat-sdk", () => ({
   useChatSdkStatus: () => ({ data: chatStatus, isLoading: false, error: null }),
   useInvalidateChatSdkStatus: () => () => Promise.resolve(),

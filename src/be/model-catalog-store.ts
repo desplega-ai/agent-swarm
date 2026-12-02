@@ -212,20 +212,21 @@ export async function replaceModelCatalog(entries: ModelCatalogEntry[]): Promise
     const before = await models.listCatalogKeys();
     const known = new Set(before.map((r) => `${r.provider}/${r.modelId}`));
     await models.deleteAllCatalog();
-    const added: string[] = [];
-    for (const entry of entries) {
-      await models.insertCatalogRow({
+    // One multi-row INSERT per batch: a per-row INSERT made a forced refresh ~1,100 statements.
+    await models.insertCatalogRows(
+      entries.map((entry) => ({
         provider: entry.provider,
         modelId: entry.modelId,
         ...factValues(entry),
         providerName: entry.providerName ?? null,
         checkedAt: entry.checkedAt,
-      });
-      const key = `${entry.provider}/${entry.modelId}`;
-      // An empty table before means first population, not "new models".
-      if (known.size > 0 && !known.has(key)) added.push(key);
-    }
-    return added;
+      })),
+    );
+    // An empty table before means first population, not "new models".
+    if (known.size === 0) return [];
+    return entries
+      .map((entry) => `${entry.provider}/${entry.modelId}`)
+      .filter((key) => !known.has(key));
   });
 }
 

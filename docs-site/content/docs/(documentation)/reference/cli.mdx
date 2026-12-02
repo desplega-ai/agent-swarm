@@ -176,8 +176,31 @@ npx @desplega.ai/agent-swarm rbac bootstrap
 agent-swarm rbac bootstrap
 ```
 
-The command accepts exactly the `bootstrap` subcommand. Anything else prints
-help and exits non-zero.
+### rbac match-titles
+
+Report approval roles that do not resolve, and users whose profile title maps
+to an RBAC role they do not hold yet. Without `--apply` it is a dry run and
+changes nothing.
+
+```bash
+agent-swarm rbac match-titles           # dry run: findings + planned role changes
+agent-swarm rbac match-titles --apply   # write the planned role changes
+```
+
+The report has two parts:
+
+- **Approval role findings**: each workflow approval node and pending approval
+  request that names a role which does not exist or lacks `approval.respond`.
+  Templated role names (`{{...}}`) are listed as unchecked.
+- **Users with matching titles**: each titled user's current roles and the
+  roles the title maps to. Merge sources and a change that would remove the
+  last active admin are skipped.
+
+`--apply` re-reads every user before writing and skips any user whose roles
+changed since the report. It needs migration 399.
+
+`rbac` accepts only `bootstrap`, `match-titles` and `match-titles --apply`.
+Anything else prints help and exits non-zero.
 
 ### db-copy
 

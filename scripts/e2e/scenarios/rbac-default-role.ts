@@ -30,6 +30,16 @@ async function expectRole(api: ApiClient, id: string, role: string): Promise<voi
   expect(Bun.deepEquals(names, [role]), `expected exactly ${role}, got ${response.text}`);
 }
 
+async function expectDefaultRole(
+  api: ApiClient,
+  defaultRole: { configured: string; effective: string; source: string },
+): Promise<void> {
+  const response = await api("GET", "/api/rbac/roles");
+  expectStatus(response, [200], "read the default role");
+  const found = asRecord(response.json).defaultRole;
+  expect(Bun.deepEquals(found, defaultRole), `default role: ${JSON.stringify(found)}`);
+}
+
 async function createUser(
   api: ApiClient,
   name: string,
@@ -78,7 +88,10 @@ async function checkStoredDefault(ctx: ScenarioContext, role: "requester" | "aud
     }
     const admin = await createUser(api, "First active user", "admin");
     await createUser(api, "Second active user", role === "requester" ? "requester" : "admin");
-    if (role === "auditor") return;
+    if (role === "auditor") {
+      await expectDefaultRole(api, { configured: role, effective: "admin", source: "config" });
+      return;
+    }
 
     const email = `sender-${ctx.nonce}@example.test`;
     const id = `msg_${ctx.nonce}`;
@@ -147,6 +160,7 @@ async function checkEnvAndLockout(ctx: ScenarioContext) {
       sut.db.get(sql`SELECT id FROM swarm_config WHERE key = ${key}`) === null,
       "the deployment default has no stored override",
     );
+    await expectDefaultRole(api, { configured: "viewer", effective: "viewer", source: "env" });
     const admin = await createUser(api, "First user", "admin");
     const viewer = await createUser(api, "Second user gets deployment default", "viewer");
     await Promise.all(
@@ -194,6 +208,7 @@ async function checkEnvDefaultDelete(ctx: ScenarioContext) {
       body: { ...globalDefault, value: "viewer" },
     });
     expectStatus(stored, [200], "store another default");
+    await expectDefaultRole(api, { configured: "viewer", effective: "viewer", source: "config" });
     expectStatus(await api("DELETE", path), [200], "a stored default overrides the env value");
   } finally {
     await sut.stop();

@@ -75,7 +75,7 @@ export interface SearchProvider {
   /** The type-filter chip it belongs to. */
   scope: PaletteScopeId;
   /** Same gates as a route: the provider hides with its page. */
-  gate?: Pick<PaletteNav, "adminOnly" | "minVersion" | "requires">;
+  gate?: Pick<PaletteNav, "section" | "minVersion" | "requires">;
   /** Shortest query it runs. 0: an empty query lists recent items (only when scoped). */
   minQuery: number;
   /** Results are filtered and ranked by the client matcher. False for content hits. */
@@ -165,6 +165,7 @@ export const SEARCH_PROVIDERS: Record<SearchProviderId, SearchProvider> = {
     label: "Tasks",
     icon: ListTodo,
     scope: "tasks",
+    gate: { section: "tasks" },
     minQuery: 0,
     clientMatch: true,
     useSearch: apiSearch(
@@ -184,6 +185,7 @@ export const SEARCH_PROVIDERS: Record<SearchProviderId, SearchProvider> = {
     label: "Agents",
     icon: Users,
     scope: "agents",
+    gate: { section: "agents" },
     minQuery: 0,
     clientMatch: true,
     useSearch: apiSearch(
@@ -204,7 +206,7 @@ export const SEARCH_PROVIDERS: Record<SearchProviderId, SearchProvider> = {
     label: "Workflows",
     icon: Workflow,
     scope: "workflows",
-    gate: { adminOnly: true },
+    gate: { section: "workflows" },
     minQuery: 0,
     clientMatch: true,
     useSearch: apiSearch(
@@ -223,7 +225,7 @@ export const SEARCH_PROVIDERS: Record<SearchProviderId, SearchProvider> = {
     label: "Schedules",
     icon: Clock,
     scope: "schedules",
-    gate: { adminOnly: true },
+    gate: { section: "schedules" },
     minQuery: 0,
     clientMatch: true,
     useSearch: apiSearch(
@@ -249,7 +251,7 @@ export const SEARCH_PROVIDERS: Record<SearchProviderId, SearchProvider> = {
     label: "Pages",
     icon: Globe,
     scope: "pages",
-    gate: { minVersion: "1.79.0" },
+    gate: { section: "pages", minVersion: "1.79.0" },
     minQuery: 0,
     clientMatch: true,
     useSearch: apiSearch(
@@ -269,7 +271,7 @@ export const SEARCH_PROVIDERS: Record<SearchProviderId, SearchProvider> = {
     label: "Apps",
     icon: LayoutGrid,
     scope: "apps",
-    gate: { adminOnly: true },
+    gate: { section: "apps" },
     minQuery: 0,
     clientMatch: true,
     useSearch: apiSearch(
@@ -288,7 +290,7 @@ export const SEARCH_PROVIDERS: Record<SearchProviderId, SearchProvider> = {
     label: "Files",
     icon: FileText,
     scope: "files",
-    gate: { requires: "comb" },
+    gate: { section: "files", requires: "comb" },
     minQuery: 2,
     clientMatch: false,
     useSearch: fileSearch("name"),
@@ -297,7 +299,7 @@ export const SEARCH_PROVIDERS: Record<SearchProviderId, SearchProvider> = {
     label: "In file contents",
     icon: FileSearch,
     scope: "files",
-    gate: { requires: "comb" },
+    gate: { section: "files", requires: "comb" },
     minQuery: 2,
     clientMatch: false,
     useSearch: fileSearch("text"),
@@ -306,7 +308,7 @@ export const SEARCH_PROVIDERS: Record<SearchProviderId, SearchProvider> = {
     label: "Skills",
     icon: BookOpen,
     scope: "skills",
-    gate: { adminOnly: true },
+    gate: { section: "skills" },
     minQuery: 1,
     clientMatch: true,
     useSearch: apiSearch(
@@ -326,7 +328,7 @@ export const SEARCH_PROVIDERS: Record<SearchProviderId, SearchProvider> = {
     label: "MCP servers",
     icon: Cable,
     scope: "mcp",
-    gate: { adminOnly: true },
+    gate: { section: "tools" },
     minQuery: 1,
     clientMatch: true,
     useSearch: apiSearch(

@@ -428,12 +428,12 @@ async function authorizeRead(
     privateNamespaceError(namespace, { isLead: ctx.isLead }) ??
     mcpOverflowAuthError(namespace, ctx.callerAgentId);
   if (readErr) return { status: 403, message: readErr };
-  // `apps:<appId>` holds app rows: apply the app row routes' app.use admission and check.
+  // `apps:<appId>` holds app rows: apply the app row GET routes' admission and check.
   if (namespace === "apps" || namespace.startsWith("apps:")) {
     const userId = authUserId(getRequestAuth(req));
     if (userId && isRbacEnabled()) {
       const grant = await getUserGrant(userId);
-      if (!grant.grantsAll && !grant.verbs.has("app.use")) {
+      if (!grant.grantsAll && !grant.verbs.has("app.use") && !grant.verbs.has("app.read")) {
         return { status: 403, message: "Forbidden: admission: missing permission 'app.use'" };
       }
     }

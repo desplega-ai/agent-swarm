@@ -70,6 +70,8 @@ export function teamsSdkEnvKeysSql(): string {
 
 const RESERVED_KEYS = new Set([
   "API_KEY",
+  // getApiKey() reads this name before API_KEY, so it is just as env-only.
+  "AGENT_SWARM_API_KEY",
   "SECRETS_ENCRYPTION_KEY",
   "CORS_ALLOW_ANY_ORIGIN",
   "EXTENSION_ALLOW_LEAD_ACTIVATION",
@@ -166,6 +168,14 @@ export const INTERNAL_CONFIG_KEYS = new Set([
 
 export function isInternalConfigKey(key: string): boolean {
   return INTERNAL_CONFIG_KEYS.has(key.toLowerCase());
+}
+
+/**
+ * Keys every generic config read (HTTP list, resolved and by-id routes, and the
+ * get-config / list-config MCP tools) leaves out, whatever the caller's role.
+ */
+export function isHiddenFromConfigReads(key: string): boolean {
+  return isApiOnlyConfigKey(key) || isInternalConfigKey(key);
 }
 
 export function internalConfigKeyError(key: string): Error {
@@ -900,6 +910,7 @@ const VALIDATED_KEYS: Record<string, ConfigValidator> = {
   ),
   // 0 is meaningful here: "auto-assign nothing this sweep".
   ...integerValidators(["HEARTBEAT_MAX_AUTO_ASSIGN"], 0),
+  ...integerValidators(["RUNNER_PREP_CONCURRENCY"], 1),
   // 0 disables the `latest:...@stable` soak window.
   ...integerValidators(["MODEL_LATEST_SOAK_DAYS"], 0),
   // 0 turns approval auto-cancellation off.

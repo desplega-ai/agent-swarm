@@ -1,5 +1,5 @@
 import { describe, expect, mock, test } from "bun:test";
-import type { ReactElement } from "react";
+import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { type Location, matchRoutes } from "react-router-dom";
 
 // `bun test` cannot resolve ui's `@/` alias. Stub the modules `routes.tsx`
@@ -8,7 +8,8 @@ const Stub = () => null;
 mock.module("@/components/layout/root-layout", () => ({ RootLayout: Stub }));
 mock.module("@/components/shared/app-update-prompt", () => ({ lazyRoute: () => Stub }));
 mock.module("@/components/shared/hive-loading-screen", () => ({ HiveLoadingScreen: Stub }));
-mock.module("@/pages/settings/settings-layout", () => ({ AdminRoute: Stub, SettingsLayout: Stub }));
+mock.module("@/pages/settings/settings-layout", () => ({ SettingsLayout: Stub }));
+mock.module("@/components/layout/section-route", () => ({ SectionRoute: Stub }));
 mock.module("@/pages/usage/usage-layout", () => ({ UsageLayout: Stub }));
 mock.module("@/components/link-preview/link-preview-state", () => ({ LinkPreviewScope: Stub }));
 
@@ -22,7 +23,13 @@ function resolve(url: string): string | null {
   const parsed = new URL(url, "http://ui.test");
   const matches = matchRoutes(appRoutes, parsed.pathname);
   const leaf = matches?.at(-1);
-  const element = leaf?.route.element as ReactElement<RedirectProps> | undefined;
+  // A page that a role can hide wraps its element in `SectionRoute`.
+  const route = leaf?.route.element;
+  const element = (
+    isValidElement<{ section?: unknown; children?: ReactNode }>(route) && route.props.section
+      ? route.props.children
+      : route
+  ) as ReactElement<RedirectProps> | undefined;
   if (!leaf || element?.type !== RouteRedirect) return null;
   const location = {
     pathname: parsed.pathname,

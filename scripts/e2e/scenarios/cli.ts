@@ -1,5 +1,13 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { type CliResult, runCli } from "../cli";
+import {
+  createMigratedPostgresDatabase,
+  type DbTarget,
+  dropPostgresDatabase,
+  openReadOnlyDb,
+  seedOfflineDb,
+  sql,
+} from "../db";
 import { asRecord, expect, expectStatus, pollUntil } from "../http";
 import type { Scenario } from "../run";
 import { repoRoot } from "../sut";
@@ -353,12 +361,145 @@ export const cliProviderSetup: Scenario = {
   },
 };
 
-/** rbac bootstrap and scripts reembed open a database file directly: a fresh one here. */
+async function checkTitleMatches(target: DbTarget, env: Record<string, string>): Promise<void> {
+  // Use an offline fixture so apply can take the Postgres writer lock. The two
+  // main roles represent legacy data that the role assignment API would reject.
+  const users = [
+    { id: "editor", name: "A editor", title: "editor", held: ["viewer"], wanted: ["requester"] },
+    {
+      id: "viewer",
+      name: "B viewer",
+      title: "viewer",
+      held: ["auditor", "requester"],
+      wanted: ["auditor", "viewer"],
+    },
+    {
+      id: "dual",
+      name: "C dual",
+      title: "editor",
+      held: ["admin", "requester"],
+      wanted: ["requester"],
+    },
+    { id: "admin", name: "D admin", title: "viewer", held: ["admin"], skip: "last admin" },
+    { id: "merge", name: "E merge", title: "viewer", held: ["requester"], skip: "merge source" },
+  ];
+  const definition = JSON.stringify({
+    nodes: [
+      { id: "title", type: "human-in-the-loop", config: { approvers: { roles: ["editor"] } } },
+      { id: "viewer", type: "human-in-the-loop", config: { approvers: { roles: ["viewer"] } } },
+      { id: "admin", type: "human-in-the-loop", config: { approvers: { roles: ["admin"] } } },
+      {
+        id: "review",
+        type: "system-one-decision",
+        config: { humanReview: { approvers: { roles: ["{{context.role}}"] } } },
+      },
+    ],
+  });
+  await seedOfflineDb(target, [
+    ...["requester", "viewer", "auditor"].map(
+      (name) => sql`
+      INSERT INTO roles (id, name, "isBuiltin") VALUES (${`rbac-role-${name}`}, ${name}, TRUE)
+      ON CONFLICT DO NOTHING`,
+    ),
+    ...users.flatMap(({ id, name, title, held }) => [
+      sql`INSERT INTO users (id, name, role, status) VALUES (${id}, ${name}, ${title}, 'active')`,
+      sql`DELETE FROM principal_roles WHERE "principalType" = 'user' AND "principalId" = ${id}`,
+      ...held.map(
+        (role) => sql`
+        INSERT INTO principal_roles ("principalType", "principalId", "roleId")
+        VALUES ('user', ${id}, ${`rbac-role-${role}`})`,
+      ),
+    ]),
+    sql`UPDATE users SET "mergedIntoUserId" = 'admin' WHERE id = 'merge'`,
+    sql`INSERT INTO workflows (id, "key", name, definition) VALUES ('title-workflow', 'shared/title-test/', 'Title test', ${definition})`,
+    sql`INSERT INTO approval_requests (id, title, questions, approvers)
+      VALUES ('title-approval', 'Review', '[]', '{"roles":["editor"],"policy":"any"}')`,
+  ]);
+
+  const db = openReadOnlyDb(target);
+  try {
+    const checkRows = (applied: boolean) => {
+      for (const user of users) {
+        const roles = db.query<{ name: string }>(sql`
+          SELECT r.name FROM principal_roles pr JOIN roles r ON r.id = pr."roleId"
+          WHERE pr."principalType" = 'user' AND pr."principalId" = ${user.id} ORDER BY r.name`);
+        const wanted = (applied && user.wanted) || user.held;
+        expect(
+          roles.map(({ name }) => name).join() === wanted.join(),
+          `${user.id}: expected ${wanted.join(", ")} after ${applied ? "apply" : "dry run"}, got ${JSON.stringify(roles)}`,
+        );
+        expect(
+          db.get<{ role: string }>(sql`SELECT role FROM users WHERE id = ${user.id}`)?.role ===
+            user.title,
+          `${user.id}: profile title changed`,
+        );
+      }
+      expect(
+        db.get<{ definition: string }>(
+          "SELECT definition FROM workflows WHERE id = 'title-workflow'",
+        )?.definition === definition,
+        "workflow definition changed",
+      );
+      const pending = db.get<{ status: string; approvers: string }>(
+        "SELECT status, CAST(approvers AS TEXT) AS approvers FROM approval_requests WHERE id = 'title-approval'",
+      );
+      expect(
+        pending?.status === "pending" && JSON.parse(pending.approvers).roles.join() === "editor",
+        "pending approval changed",
+      );
+    };
+    const report = await runCli(["rbac", "match-titles"], { env });
+    expectExit(report, 0, "rbac match-titles");
+    for (const line of [
+      "Approval role findings",
+      'Workflow title-workflow node "title": "editor" is not an RBAC role',
+      'Workflow title-workflow node "viewer": "viewer" lacks approval.respond',
+      'Workflow title-workflow node "review": "{{context.role}}" is dynamic and cannot be checked',
+      'Pending approval title-approval: "editor" is not an RBAC role',
+      "Users with matching titles",
+      "Dry run. No changes applied.",
+    ]) {
+      expectOutput(report, line, "rbac match-titles");
+    }
+    expect(!report.stdout.includes('node "admin"'), "admin can answer approvals");
+    for (const user of users) {
+      const outcome = user.wanted ? ` -> ${user.wanted.join(", ")}` : ` (skip: ${user.skip})`;
+      expectOutput(
+        report,
+        `${user.id} "${user.name}": title=${user.title}, roles=${user.held.join(", ")}${outcome}`,
+        "rbac match-titles",
+      );
+    }
+    checkRows(false);
+
+    const applied = await runCli(["rbac", "match-titles", "--apply"], { env });
+    expectExit(applied, 0, "rbac match-titles --apply");
+    for (const user of users) {
+      if (user.wanted)
+        expectOutput(
+          applied,
+          `Applied ${user.id}: ${user.wanted.join(", ")}`,
+          "rbac match-titles --apply",
+        );
+      else expectOutput(applied, `(skip: ${user.skip})`, "rbac match-titles --apply");
+    }
+    checkRows(true);
+
+    const repeated = await runCli(["rbac", "match-titles", "--apply"], { env });
+    expectExit(repeated, 0, "rbac match-titles second apply");
+    expect(!repeated.stdout.includes("Applied "), "second apply must not change role assignments");
+    checkRows(true);
+  } finally {
+    db.close();
+  }
+}
+
+/** Database maintenance commands on private databases. */
 export const cliDatabaseCommands: Scenario = {
   name: "cli-database-commands",
   order: 19,
   groups: ["cli"],
-  async run() {
+  async run(ctx) {
     const dir = `/tmp/e2e-cli-db-${randomBytes(4).toString("hex")}`;
     await Bun.$`mkdir -p ${dir}`.quiet();
     await Bun.write(`${dir}/key`, randomBytes(32).toString("base64"));
@@ -381,6 +522,27 @@ export const cliDatabaseCommands: Scenario = {
         );
       }
       expect(await Bun.file(env.DATABASE_PATH).exists(), "rbac bootstrap wrote no database");
+
+      const malformed = await runCli(["rbac", "match-titles"], {
+        env: {
+          ...env,
+          DATABASE_URL: "postgres://user:cli-synthetic-password@localhost:bad-port/db",
+        },
+      });
+      expectExit(malformed, 1, "rbac match-titles with malformed DATABASE_URL");
+      expectOutput(malformed, "DATABASE_URL is not a valid Postgres URL.", "invalid Postgres URL");
+      expect(!malformed.stderr.includes("cli-synthetic-password"), "CLI exposed the URL password");
+
+      if (ctx.db.engine === "postgres") {
+        const url = await createMigratedPostgresDatabase(`titles_${randomUUID()}`);
+        try {
+          await checkTitleMatches({ engine: "postgres", url }, { ...env, DATABASE_URL: url });
+        } finally {
+          await dropPostgresDatabase(url);
+        }
+      } else {
+        await checkTitleMatches({ engine: "sqlite", path: env.DATABASE_PATH }, env);
+      }
 
       const scripts = await runCli(["scripts", "reembed"], { env });
       expectExit(scripts, 0, "scripts reembed");

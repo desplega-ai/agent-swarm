@@ -43,7 +43,7 @@ import {
   followUpQuestion,
   parseFeedbackPopupState,
 } from "@/lib/feedback-popup";
-import { isAdminLike } from "@/lib/user-role";
+import { useCan, useCanPrompt } from "@/lib/use-can";
 import { cn } from "@/lib/utils";
 import { randomUUID } from "../../lib/uuid";
 
@@ -127,6 +127,9 @@ function CheckboxRow({
 export function FeedbackDialog() {
   const status = useStatusContext();
   const currentUser = useCurrentUser();
+  // Fresh grants from this page load that hold the verb: a demoted admin with a
+  // warm cache gets no card, and neither does a user on an older API without grants.
+  const isAdmin = useCanPrompt("config.write.any");
   const { config } = useConfig();
   const { data: globalConfigs } = useConfigs({ scope: "global" });
   const otherDialogOpen = useOtherDialogOpen();
@@ -187,7 +190,7 @@ export function FeedbackDialog() {
       ? feedbackPopupTrigger({
           isCloud: status.data?.identity.is_cloud === true,
           currentUserState: currentUser.state,
-          user: currentUser.user,
+          isAdmin,
           state: popupState,
           installedAt: installedAt ?? instance?.first_seen_at ?? null,
           tasksCompleted: instance?.tasks_completed ?? 0,
@@ -255,6 +258,11 @@ export function FeedbackDialog() {
     savePopupState({ lastShownAt: new Date().toISOString() });
     sendEvent({ event: "popup.shown", properties: { popup: "feedback", trigger } });
   }, [trigger]);
+
+  // A role change that takes the permission away closes the card.
+  useEffect(() => {
+    if (active && !isAdmin) setActive(null);
+  }, [active, isAdmin]);
 
   function buildInput(nps: number, extra: Partial<FeedbackInput> = {}): FeedbackInput | null {
     if (!currentUser.userId || !active) return null;
@@ -511,7 +519,7 @@ function FeedbackFollowUp({
 }) {
   const currentUser = useCurrentUser();
   const profile = useCompanyProfile();
-  const canSave = isAdminLike(currentUser.user);
+  const canSave = useCan("config.write.any");
   // Pinned on mount: a later config poll does not add or drop a card mid-flow.
   const [asked] = useState(() =>
     PROFILE_QUESTIONS.filter((question) => {

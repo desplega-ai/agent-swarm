@@ -53,7 +53,7 @@ export async function checkpointStep(
     await updateWorkflowRunStep(stepId, {
       status: "completed",
       output: result.output,
-      nextPort: result.nextPort || undefined,
+      nextPort: result.nextPort,
       finishedAt: new Date().toISOString(),
     });
 

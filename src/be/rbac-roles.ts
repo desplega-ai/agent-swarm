@@ -1,4 +1,4 @@
-import type { RoleRow, RoleSummaryRow } from "@desplega/storage";
+import type { RoleRow, RoleSummaryRow, Storage } from "@desplega/storage";
 import type { PermissionVerb } from "../rbac";
 import { PermissionVerbSchema } from "../rbac";
 import { type AreaId, deriveLevels, type Level } from "../rbac/permission-areas";
@@ -9,11 +9,14 @@ import {
   LEGACY_OPEN_SECTIONS,
 } from "../rbac/sections";
 import { invalidateTelemetryUserRole } from "../telemetry-identity";
+import type { WorkflowDefinition } from "../types";
 import { isEnvFlagEnabled } from "../utils/env-flag";
+import { scrubSecrets } from "../utils/secret-scrubber";
 import { getSwarmConfigs } from "./db";
 import { getStorage } from "./storage";
+import { openTitleReportStorage } from "./storage-root";
 import { RBAC_DEFAULT_ROLE_KEY } from "./swarm-config-guard";
-import { findUserById, isLiveUserToken, revokeAllUserCredentials } from "./users";
+import { isLiveUserToken, revokeAllUserCredentials } from "./users";
 
 const rbacRepo = () => getStorage().repos.rbac;
 
@@ -61,12 +64,14 @@ export const BUILTIN_ROLES = [
       "objects.read",
       "objects.write",
       "page.launch",
+      "app.read",
+      "app.use",
     ],
   },
   {
     id: "rbac-role-viewer",
     name: "viewer",
-    description: "Read-only: no task, approval or script writes.",
+    description: "Read-only: no task, approval, app or script writes.",
     isBuiltin: true,
     grantsAll: false,
     sections: LEGACY_OPEN_SECTIONS,
@@ -79,6 +84,7 @@ export const BUILTIN_ROLES = [
       "objects.read",
       "page.launch",
       "task.read.own",
+      "app.read",
     ],
   },
   {
@@ -125,9 +131,11 @@ export const OPERATOR_GRANTED_VERBS: readonly PermissionVerb[] = ["session.read.
 
 const BUILTIN_PRIMARY_NAMES = ["admin", "requester", "viewer"];
 
-function isPrimaryRole(row: RoleRow): boolean {
+function isPrimaryRole(row: Pick<RoleRow, "isBuiltin" | "name">): boolean {
   return row.isBuiltin === 0 || BUILTIN_PRIMARY_NAMES.includes(row.name);
 }
+
+type DefaultRoleSource = "config" | "env" | "builtin";
 
 export async function findEligibleDefaultRole(name: string): Promise<RoleRow | null> {
   const repo = rbacRepo();
@@ -138,12 +146,28 @@ export async function findEligibleDefaultRole(name: string): Promise<RoleRow | n
 }
 
 /** The stored global row, then the deployment env value, then admin. */
-export async function getDefaultRoleName(): Promise<string> {
+async function readDefaultRole(): Promise<{ name: string; source: DefaultRoleSource }> {
   const configs = await getSwarmConfigs({ scope: "global", key: RBAC_DEFAULT_ROLE_KEY });
   const stored = configs.find((config) => config.scopeId === null);
-  if (stored) return stored.value;
+  if (stored) return { name: stored.value, source: "config" };
   const { getDeploymentEnvValue } = await import("../http/core");
-  return getDeploymentEnvValue(RBAC_DEFAULT_ROLE_KEY) ?? "admin";
+  const env = getDeploymentEnvValue(RBAC_DEFAULT_ROLE_KEY);
+  return env === undefined ? { name: "admin", source: "builtin" } : { name: env, source: "env" };
+}
+
+export async function getDefaultRoleName(): Promise<string> {
+  return (await readDefaultRole()).name;
+}
+
+/** `effective` is admin when the configured role does not exist or cannot be a default. */
+export async function describeDefaultRole(): Promise<{
+  configured: string;
+  effective: string;
+  source: DefaultRoleSource;
+}> {
+  const { name, source } = await readDefaultRole();
+  const eligible = (await findEligibleDefaultRole(name)) !== null;
+  return { configured: name, effective: eligible ? name : "admin", source };
 }
 
 /** Apply inside the transaction that attaches the user's initial admin role. */
@@ -425,6 +449,9 @@ export async function invalidateRoleHoldersAfterCommit(roleId: string): Promise<
 
 export class InvalidRoleSetError extends Error {}
 
+/** The user's roles are not the ones the caller read. */
+export class RolesChangedError extends Error {}
+
 /** A user actor tried to add a role that lists an operator-granted verb. */
 export class OperatorGrantedRoleError extends Error {
   constructor(readonly roles: string[]) {
@@ -454,19 +481,22 @@ export async function assertNotLastAdmin(userId: string): Promise<void> {
  * (admin, requester, viewer or a custom role) plus any extra roles. Refuses to leave the
  * swarm without an active grant-all user. `actorUserId` is the acting user,
  * or null for the operator key: a user actor gets OperatorGrantedRoleError
- * when the set adds a role with an operator-granted verb.
+ * when the set adds a role with an operator-granted verb. With `expected`, a
+ * user whose roles changed since the caller read them is left as is.
  */
 export async function setUserRoles(
   userId: string,
   roleNames: string[],
   actorUserId: string | null,
+  expected?: string[],
+  storage = getStorage(),
 ): Promise<{ before: string[]; after: string[] }> {
   const names = [...new Set(roleNames)];
-  const storage = getStorage();
+  const repo = storage.repos.rbac;
   return storage.transaction(async () => {
     const wanted: RoleRow[] = [];
     for (const name of names) {
-      const row = await rbacRepo().findRoleByName(name);
+      const row = await repo.findRoleByName(name);
       if (!row) throw new InvalidRoleSetError(`Unknown role: ${name}`);
       wanted.push(row);
     }
@@ -475,7 +505,13 @@ export async function setUserRoles(
         "Pick exactly one primary role: admin, requester, viewer or a custom role",
       );
     }
-    const current = await rbacRepo().listUserRoles(userId);
+    const current = await repo.listUserRoles(userId);
+    if (expected) {
+      const read = new Set(expected);
+      if (read.size !== current.length || current.some((row) => !read.has(row.name))) {
+        throw new RolesChangedError();
+      }
+    }
     // A user actor may keep or drop a role with an operator-granted verb but
     // never add one. Checked against `current` inside this transaction, so a
     // concurrent revoke cannot slip between the check and the write.
@@ -484,7 +520,7 @@ export async function setUserRoles(
     const gated =
       added.length === 0
         ? []
-        : await rbacRepo().listRoleNamesWithVerbs(
+        : await repo.listRoleNamesWithVerbs(
             added.map((r) => r.id),
             OPERATOR_GRANTED_VERBS,
           );
@@ -493,20 +529,20 @@ export async function setUserRoles(
     }
     const wantsAll = wanted.some((r) => r.grantsAll === 1);
     if (current.some((r) => r.grantsAll === 1) && !wantsAll) {
-      const user = await findUserById(userId);
+      const user = await storage.repos.users.findUserById(userId);
       if (user?.status === "active") {
-        const others = await rbacRepo().countOtherActiveGrantAllUsers(userId);
+        const others = await repo.countOtherActiveGrantAllUsers(userId);
         if (others === 0) throw new LastAdminError();
       }
     }
     const wantedIds = new Set(wanted.map((r) => r.id));
     for (const row of current) {
       if (!wantedIds.has(row.id)) {
-        await rbacRepo().detachUserRole(userId, row.id);
+        await repo.detachUserRole(userId, row.id);
       }
     }
     for (const row of wanted) {
-      await rbacRepo().attachUserRole(userId, row.id, actorUserId);
+      await repo.attachUserRole(userId, row.id, actorUserId);
     }
     // Any credential issued before the grant may sit with someone other than
     // the user (an admin could mint a token or code for any user), so adding
@@ -633,8 +669,180 @@ async function getRbacRoleSummary(): Promise<RbacRoleSummaryRow[]> {
   return rbacRepo().listRoleSummaries();
 }
 
+function titleTargetRole(title: string | null): string | null {
+  if (title === "viewer") return "viewer";
+  if (title === "editor") return "requester";
+  return null;
+}
+
+type TitleRole = Pick<RoleRow, "id" | "name" | "isBuiltin" | "grantsAll">;
+
+async function planTitleMatches(storage: Storage, roles: Map<string, TitleRole>) {
+  const { rbac, users } = storage.repos;
+  const titled = (await users.listUsers()).filter(
+    ({ role }) => role === "admin" || titleTargetRole(role),
+  );
+  const namesByUser = new Map<string, string[]>();
+  for (const { userId, name } of await rbac.listUserRoleNames(titled.map(({ id }) => id))) {
+    const names = namesByUser.get(userId) ?? [];
+    names.push(name);
+    namesByUser.set(userId, names);
+  }
+
+  let activeAdmins = await rbac.countOtherActiveGrantAllUsers();
+  const holdsGrantAll = (names: string[]) => names.some((name) => roles.get(name)?.grantsAll === 1);
+  return titled.map(({ id, name, role: title, status, mergedIntoUserId }) => {
+    const held = (namesByUser.get(id) ?? []).sort();
+    const target = titleTargetRole(title);
+    let wanted: string[] | null = null;
+    let skip: string | null = null;
+    if (target) {
+      const next = [
+        target,
+        ...held.filter((name) => {
+          const role = roles.get(name);
+          return role && !isPrimaryRole(role);
+        }),
+      ].sort();
+      if (held.length !== next.length || held.some((name, index) => name !== next[index])) {
+        const dropsAdmin = status === "active" && holdsGrantAll(held) && !holdsGrantAll(next);
+        if (mergedIntoUserId) skip = "merge source";
+        else if (dropsAdmin && activeAdmins === 1) skip = "last admin";
+        else {
+          wanted = next;
+          if (dropsAdmin) activeAdmins--;
+        }
+      }
+    }
+    return { id, name, title, status, mergedIntoUserId, held, wanted, skip };
+  });
+}
+
+async function reportTitleMatches(storage: Storage, apply: boolean): Promise<void> {
+  const { rbac, workflows } = storage.repos;
+  const report = await storage.transaction(
+    async () => {
+      const roles = await rbac.listRoleHeads();
+      const canRespond = new Set(
+        (await rbac.listRolePermissions())
+          .filter(({ verb }) => verb === "approval.respond")
+          .map(({ roleId }) => roleId),
+      );
+      const roleByName = new Map(roles.map((role) => [role.name, role]));
+      const findings: string[] = [];
+      function inspectApprovers(location: string, approvers: unknown, definition = false) {
+        const names = (approvers as { roles?: unknown } | undefined)?.roles;
+        if (!Array.isArray(names)) return;
+        for (const name of names) {
+          if (typeof name !== "string") continue;
+          if (definition && /\{\{[\s\S]*?\}\}/.test(name)) {
+            findings.push(`${location}: ${JSON.stringify(name)} is dynamic and cannot be checked`);
+            continue;
+          }
+          const role = roleByName.get(name);
+          if (!role || (role.grantsAll !== 1 && !canRespond.has(role.id))) {
+            findings.push(
+              `${location}: ${JSON.stringify(name)} ${role ? "lacks approval.respond" : "is not an RBAC role"}`,
+            );
+          }
+        }
+      }
+      function inspectNode(
+        location: string,
+        node: { type: string; config?: Record<string, unknown> },
+      ) {
+        if (node.type === "human-in-the-loop")
+          inspectApprovers(location, node.config?.approvers, true);
+        if (node.type === "system-one-decision") {
+          const review = node.config?.humanReview as { approvers?: unknown } | undefined;
+          inspectApprovers(location, review?.approvers, true);
+        }
+        if (node.type === "foreach") {
+          const body = node.config?.body as Parameters<typeof inspectNode>[1] | undefined;
+          if (body) inspectNode(`${location} body`, body);
+        }
+      }
+      for (const workflow of await workflows.listWorkflows({})) {
+        const definition: WorkflowDefinition = JSON.parse(workflow.definition);
+        for (const node of definition.nodes) {
+          inspectNode(`Workflow ${workflow.id} node ${JSON.stringify(node.id)}`, node);
+        }
+      }
+      for (const request of await workflows.listPendingApprovalApprovers()) {
+        inspectApprovers(`Pending approval ${request.id}`, JSON.parse(request.approvers));
+      }
+
+      return { findings, users: await planTitleMatches(storage, roleByName) };
+    },
+    { readOnly: true },
+  );
+
+  console.log("Approval role findings");
+  for (const finding of report.findings) console.log(scrubSecrets(finding));
+  console.log("Users with matching titles");
+  for (const user of report.users) {
+    const held = user.held.join(", ") || "(none)";
+    const change = user.wanted ? ` -> ${user.wanted.join(", ")}` : "";
+    const skip = user.skip ? ` (skip: ${user.skip})` : "";
+    console.log(
+      scrubSecrets(
+        `${user.id} ${JSON.stringify(user.name)}: title=${user.title}, roles=${held}${change}${skip}`,
+      ),
+    );
+  }
+  if (!apply) {
+    console.log("Dry run. No changes applied.");
+    return;
+  }
+
+  const applied = await storage.transaction(async () => {
+    const roles = new Map((await rbac.listRoleHeads()).map((role) => [role.name, role]));
+    const current = new Map(
+      (await planTitleMatches(storage, roles)).map((user) => [user.id, user]),
+    );
+    const lines: string[] = [];
+    for (const user of report.users) {
+      if (!user.wanted && !user.skip) continue;
+      if (JSON.stringify(current.get(user.id)) !== JSON.stringify(user)) {
+        lines.push(`Changed since report: ${user.id}`);
+        continue;
+      }
+      if (!user.wanted) continue;
+      try {
+        await setUserRoles(user.id, user.wanted, null, undefined, storage);
+        lines.push(`Applied ${user.id}: ${user.wanted.join(", ")}`);
+      } catch (error) {
+        if (error instanceof LastAdminError) {
+          lines.push(`Changed since report: ${user.id} (last admin)`);
+        } else if (error instanceof Error && /\bsections\b/.test(error.message)) {
+          throw new Error(
+            "Applying Title matches requires migration 399. Run without --apply to preview.",
+          );
+        } else {
+          throw error;
+        }
+      }
+    }
+    return lines;
+  });
+  for (const line of applied) console.log(scrubSecrets(line));
+}
+
 export async function runRbacCliCommand(args: string[]): Promise<void> {
   const subcommand = args[0];
+  if (
+    subcommand === "match-titles" &&
+    (args.length === 1 || (args.length === 2 && args[1] === "--apply"))
+  ) {
+    const apply = args[1] === "--apply";
+    const { storage, close } = await openTitleReportStorage(!apply);
+    try {
+      await reportTitleMatches(storage, apply);
+    } finally {
+      await close();
+    }
+    return;
+  }
   if (args.length !== 1 || subcommand !== "bootstrap") {
     throw new Error(`Unknown RBAC command: ${args.join(" ") || "(none)"}`);
   }
