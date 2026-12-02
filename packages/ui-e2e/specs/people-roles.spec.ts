@@ -294,6 +294,47 @@ test.describe("people roles @local", () => {
     expect(await storedTitle(api, person.id)).toEqual({ title: "", role: "" });
   });
 
+  test("a reload right after a save first shows the saved Title, not the cached one", async ({
+    page,
+  }) => {
+    // Keeps the Title the field holds when it mounts, before a refetch can correct it.
+    await page.addInitScript(() => {
+      new MutationObserver((_, observer) => {
+        const field = document.getElementById("f-title");
+        if (!(field instanceof HTMLInputElement)) return;
+        (window as { firstTitle?: string }).firstTitle = field.value;
+        observer.disconnect();
+      }).observe(document, { childList: true, subtree: true });
+    });
+    const firstTitle = () => page.evaluate(() => (window as { firstTitle?: string }).firstTitle);
+    // Waits for a query cache write made after the person loaded, so a reload could restore it.
+    const cacheWritten = async () => {
+      const after = await page.evaluate(() => Date.now());
+      await page.waitForFunction(
+        (since) =>
+          (JSON.parse(localStorage.getItem("agent-swarm-query-cache-v1") ?? "{}").timestamp ?? 0) >
+          since,
+        after,
+      );
+    };
+
+    await page.goto(`/people/${person.id}`);
+    await expect(titleField(page)).toHaveValue("");
+    await cacheWritten();
+    await titleField(page).fill("Support lead");
+    expect(await saveProfile(page, person.id)).toEqual({ title: "Support lead" });
+    await page.reload();
+    await titleField(page).waitFor();
+    expect(await firstTitle()).toBe("Support lead");
+
+    await cacheWritten();
+    await titleField(page).fill("");
+    expect(await saveProfile(page, person.id)).toEqual({ title: "" });
+    await page.reload();
+    await titleField(page).waitFor();
+    expect(await firstTitle()).toBe("");
+  });
+
   test("an older API keeps the person page, the list and the invite dialog as they were", async ({
     page,
     api,

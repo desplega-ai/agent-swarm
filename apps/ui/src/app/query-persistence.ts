@@ -13,6 +13,9 @@ const MEMORY_ONLY = new Set<unknown>([
   // Page bodies. The page view never treats them as stale, so a restored copy would hide
   // an update made through the API until the persisted cache expires.
   "page-metadata",
+  // Person detail. The persister writes at most once a second, so a reload right after a
+  // profile save restored the pre-save copy, and the form showed the old Title first.
+  "user",
 ]);
 
 /**
