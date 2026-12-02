@@ -12,7 +12,8 @@ import { refreshSecretScrubberCache } from "../utils/secret-scrubber";
 
 // PR #149 review B4: the over-limit journal step and `aborted_limit` commit
 // together, and the process stop runs after COMMIT. A stop that fails cannot
-// leave the run `running` with its over-limit step replayable.
+// leave the run `running` with its over-limit step replayable, and the stop
+// still reaches the PID the abort cleared.
 
 const TEST_DB_PATH = "./test-script-runs-limit-stop.sqlite";
 const API_KEY = "example-test-script-runs-limit-stop-key-12345";
@@ -103,10 +104,16 @@ test("a failed process stop still leaves an over-limit run aborted_limit", async
   });
   const { id } = created.json() as { id: string };
   await updateScriptRun(id, { pid: 424242 });
+  // No managed entry in this process: the stop must use the PID the limit
+  // transaction captured before it cleared the row's `pid`.
+  const stopped: number[] = [];
   setScriptRunExecutor({
     start: () => Promise.reject(new Error("not started in this test")),
     isRunning: () => true,
-    terminatePid: () => Promise.reject(new Error("stop failed")),
+    terminatePid: (pid: number) => {
+      stopped.push(pid);
+      return Promise.reject(new Error("stop failed"));
+    },
   });
 
   const postStep = (stepKey: string) =>
@@ -117,6 +124,7 @@ test("a failed process stop still leaves an over-limit run aborted_limit", async
     }).catch((err: unknown) => err);
   expect(((await postStep("one")) as { status: number }).status).toBe(201);
   expect(((await postStep("two")) as { status: number }).status).toBe(429);
+  expect(stopped).toEqual([424242]);
 
   const detail = (await dispatch(`/api/script-runs/${id}`)).json() as {
     run: { status: string; error?: string };

@@ -121,7 +121,14 @@ export async function startScriptRunProcess(
     });
 }
 
-export async function terminateScriptRunProcess(runId: string): Promise<boolean> {
+/**
+ * Stops the run's process. `knownPid` is the PID a caller captured before it
+ * cleared the row's `pid` (a limit abort commits `pid: null` first).
+ */
+export async function terminateScriptRunProcess(
+  runId: string,
+  knownPid?: number | null,
+): Promise<boolean> {
   const managedRun = managed.get(runId);
   const run = await getScriptRun(runId);
   if (managedRun) {
@@ -129,8 +136,9 @@ export async function terminateScriptRunProcess(runId: string): Promise<boolean>
     managed.delete(runId);
     return true;
   }
-  if (run?.pid && scriptExecutor.isRunning(run.pid)) {
-    await scriptExecutor.terminatePid(run.pid, "SIGTERM");
+  const pid = knownPid ?? run?.pid;
+  if (pid && scriptExecutor.isRunning(pid)) {
+    await scriptExecutor.terminatePid(pid, "SIGTERM");
     return true;
   }
   return false;
@@ -148,16 +156,22 @@ export async function abortScriptRunLimit(runId: string, reason: string): Promis
 
 /**
  * The database half of a limit abort, with no process work: it can join the
- * transaction that wrote the over-limit journal step. Stop the process after
- * COMMIT with `terminateScriptRunProcess`.
+ * transaction that wrote the over-limit journal step. It clears `pid` and
+ * returns the PID it cleared: pass that to `terminateScriptRunProcess` after
+ * COMMIT, which can no longer read it from the row.
  */
-export async function markScriptRunAbortedLimit(runId: string, reason: string): Promise<void> {
+export async function markScriptRunAbortedLimit(
+  runId: string,
+  reason: string,
+): Promise<number | null> {
+  const pid = (await getScriptRun(runId))?.pid ?? null;
   await updateScriptRun(runId, {
     status: "aborted_limit",
     pid: null,
     finishedAt: new Date().toISOString(),
     error: reason,
   });
+  return pid;
 }
 
 export async function reconcileScriptRuns(baseUrl: string): Promise<void> {

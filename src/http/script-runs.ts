@@ -841,13 +841,14 @@ export async function handleScriptRuns(
       });
       const checked = await checkRunWithinLimits(run.id);
       // The over-limit step and the terminal status commit together: a
-      // failed process stop below cannot leave the run running.
-      if (!checked.ok) await markScriptRunAbortedLimit(run.id, checked.error);
-      return checked;
+      // failed process stop below cannot leave the run running. The commit
+      // clears `pid`, so the stop below takes the PID captured here.
+      if (checked.ok) return { ...checked, pid: null };
+      return { ...checked, pid: await markScriptRunAbortedLimit(run.id, checked.error) };
     });
     if (!limit.ok) {
       // After COMMIT: the process stop waits on signals, not on the database.
-      await terminateScriptRunProcess(run.id).catch((err: unknown) => {
+      await terminateScriptRunProcess(run.id, limit.pid).catch((err: unknown) => {
         console.error(
           `[script-runs] could not stop over-limit run ${run.id}:`,
           scrubSecrets(err instanceof Error ? err.message : String(err)),
