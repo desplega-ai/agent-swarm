@@ -1,5 +1,6 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
+import { DbTransactionAbortedError } from "@desplega/storage";
 import { createBunSqliteClient } from "../src";
 
 // `onCommit` on the SQLite client: synchronous after COMMIT, before
@@ -30,5 +31,63 @@ test("onCommit runs before transaction() resolves; savepoint and outer rollbacks
   ).rejects.toThrow("boom");
   client.onCommit(() => seen.push("no transaction"));
   expect(seen).toEqual(["outer", "released savepoint", "no transaction"]);
+  db.close();
+});
+
+// The SQLite side of research test T9: a callback whose transaction rolled
+// back while it still had detached work must not write outside it.
+test("a detached continuation of a rolled-back transaction cannot write or register hooks", async () => {
+  const db = new Database(":memory:");
+  const client = createBunSqliteClient(() => db);
+  await client.run(`CREATE TABLE t9 (id integer PRIMARY KEY)`);
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let detached!: Promise<unknown[]>;
+  const hooks: string[] = [];
+  await expect(
+    client.transaction(async () => {
+      await client.run(`INSERT INTO t9 VALUES (1)`);
+      detached = gate.then(async () => {
+        const write = await client.run(`INSERT INTO t9 VALUES (2)`).catch((err) => err);
+        let hook: unknown;
+        try {
+          client.afterCommit(() => {
+            hooks.push("afterCommit");
+          });
+        } catch (err) {
+          hook = err;
+        }
+        const nested = await client
+          .transaction(async () => client.run(`INSERT INTO t9 VALUES (3)`))
+          .catch((err) => err);
+        return [write, hook, nested];
+      });
+      throw new Error("boom");
+    }),
+  ).rejects.toThrow("boom");
+  release();
+  const [write, hook, nested] = await detached;
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(write).toBeInstanceOf(DbTransactionAbortedError);
+  expect(hook).toBeInstanceOf(DbTransactionAbortedError);
+  expect(nested).toBeInstanceOf(DbTransactionAbortedError);
+  expect(hooks).toEqual([]);
+  expect(await client.query(`SELECT id FROM t9`)).toEqual([]);
+
+  // A committed context keeps the fallback: its detached statement still runs.
+  let releaseCommitted!: () => void;
+  const committedGate = new Promise<void>((resolve) => {
+    releaseCommitted = resolve;
+  });
+  let afterCommitWrite!: Promise<unknown>;
+  await client.transaction(async () => {
+    await client.run(`INSERT INTO t9 VALUES (4)`);
+    afterCommitWrite = committedGate.then(() => client.run(`INSERT INTO t9 VALUES (5)`));
+  });
+  releaseCommitted();
+  await afterCommitWrite;
+  expect(await client.query(`SELECT id FROM t9 ORDER BY id`)).toEqual([{ id: 4 }, { id: 5 }]);
   db.close();
 });

@@ -4,6 +4,7 @@ import {
   type DbClient,
   type DbExecutor,
   type DbParam,
+  DbTransactionAbortedError,
   DbTransactionDeadlineError,
   type StatementObserver,
   type TransactionOptions,
@@ -67,6 +68,13 @@ class FifoLock {
 type TxContext = {
   /** Set once the outermost transaction commits or rolls back. */
   closed: boolean;
+  /**
+   * Set when the attempt rolls back. A detached continuation of its callback
+   * must not run its statements outside the transaction: they throw
+   * `DbTransactionAbortedError`, as on Postgres. A committed context is not
+   * aborted and keeps the lock-serialized fallback.
+   */
+  aborted: boolean;
   /** Hooks to run after COMMIT; dropped on ROLLBACK. */
   afterCommit: (() => void | Promise<void>)[];
   /** Hooks to run synchronously after COMMIT, before `transaction()` resolves; dropped on ROLLBACK. */
@@ -97,6 +105,11 @@ function runOnCommitHooks(ctx: Pick<TxContext, "onCommit">): void {
       console.error("[db-client] onCommit hook threw:", hookErr);
     }
   }
+}
+
+/** Throws when the caller runs on the async context of a rolled-back attempt. */
+function assertNotAborted(): void {
+  if (txContext.getStore()?.aborted) throw new DbTransactionAbortedError();
 }
 
 export function isInTransaction(): boolean {
@@ -381,6 +394,7 @@ class BunSqliteClient implements DbClient {
   }
 
   async transaction<T>(fn: (tx: DbExecutor) => Promise<T>, opts?: TransactionOptions): Promise<T> {
+    assertNotAborted();
     const existing = txContext.getStore();
     if (existing && !existing.closed) {
       return this.savepoint(existing, fn);
@@ -423,6 +437,7 @@ class BunSqliteClient implements DbClient {
     const release = await this.lock.acquire();
     const ctx: TxContext = {
       closed: false,
+      aborted: false,
       afterCommit: [],
       onCommit: [],
       afterRollback: [],
@@ -459,6 +474,7 @@ class BunSqliteClient implements DbClient {
         // whole transaction too.
         const replayCtx: TxContext = {
           closed: false,
+          aborted: false,
           afterCommit: [],
           onCommit: [],
           afterRollback: [],
@@ -470,12 +486,15 @@ class BunSqliteClient implements DbClient {
           // The replayed attempt failed for good: its hooks are the last attempt's.
           ctx.attemptRollback.push(...replayCtx.attemptRollback);
           ctx.afterRollback.push(...replayCtx.afterRollback);
+          // The catch below rolls back before any await.
+          replayCtx.aborted = true;
           throw err;
         } finally {
           replayCtx.closed = true;
         }
         began = false;
         db.run("ROLLBACK");
+        replayCtx.aborted = true;
         runAttemptRollbackHooks(replayCtx);
         db.run(readOnly ? "BEGIN" : "BEGIN IMMEDIATE");
         began = true;
@@ -508,6 +527,7 @@ class BunSqliteClient implements DbClient {
         } catch {
           // Connection-level failure while rolling back; surface the original error.
         }
+        ctx.aborted = true;
         runAttemptRollbackHooks(ctx);
         for (const hook of ctx.afterRollback) {
           try {
@@ -525,6 +545,7 @@ class BunSqliteClient implements DbClient {
   }
 
   afterCommit(fn: () => void | Promise<void>): void {
+    assertNotAborted();
     const ctx = txContext.getStore();
     if (ctx && !ctx.closed) {
       // Inside a transaction: run only if it commits; dropped on rollback.
@@ -535,6 +556,7 @@ class BunSqliteClient implements DbClient {
   }
 
   onCommit(fn: () => void): void {
+    assertNotAborted();
     const ctx = txContext.getStore();
     if (ctx && !ctx.closed) ctx.onCommit.push(fn);
     else runOnCommitHooks({ onCommit: [fn] });
@@ -600,6 +622,12 @@ class BunSqliteClient implements DbClient {
       set closed(value: boolean) {
         ctx.closed = value;
       },
+      get aborted() {
+        return ctx.aborted;
+      },
+      set aborted(value: boolean) {
+        ctx.aborted = value;
+      },
       afterCommit: [],
       onCommit: [],
       afterRollback: ctx.afterRollback,
@@ -657,6 +685,7 @@ class BunSqliteClient implements DbClient {
     // before the timer, so boot work is not logged as this statement's cost.
     // Outside a transaction it resolves inside the retry loop, so a boot that
     // hits SQLITE_BUSY boots again.
+    assertNotAborted();
     const ctx = txContext.getStore();
     if (ctx && !ctx.closed) {
       const db = this.getDatabase();
