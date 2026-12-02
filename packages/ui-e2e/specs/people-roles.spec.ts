@@ -9,11 +9,7 @@ interface UserSummary {
 
 const ROLE = "e2e-people-support";
 const EXTRA = "obs-lite-integration";
-/**
- * The people list, the person and their roles poll every 5 s. A reload right after a save can
- * restore the pre-save person from the localStorage query cache, fresh enough to skip the mount
- * fetch, so the next poll brings the saved value.
- */
+/** The people list, profile and access roles poll every 5 s. */
 const POLL_TIMEOUT = 15_000;
 const PERSON = "Roles person";
 
@@ -349,6 +345,7 @@ test.describe("people roles @local", () => {
     await titleField(page).fill("Support lead");
     expect(await saveProfile(page, person.id)).toEqual({ role: "Support lead" });
     await page.reload();
+    // Reload can restore the cached profile before the next poll sees the save.
     await expect(titleField(page)).toHaveValue("Support lead", { timeout: POLL_TIMEOUT });
     await titleField(page).fill("");
     expect(await saveProfile(page, person.id)).toEqual({ role: "" });
