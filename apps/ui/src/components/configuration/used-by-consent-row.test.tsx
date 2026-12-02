@@ -12,7 +12,6 @@ let consentCalls: UsedByConsentInput[] = [];
 let slackCalls: Array<{ email: string; details: unknown }> = [];
 let tracked: Array<{ key: string; action: string; properties: unknown }> = [];
 let inbox: Array<{ itemId: string; status: string }> = [];
-let role: string | undefined;
 /** What the stub flow submits when its Submit is clicked. */
 let answers: Record<string, unknown> = {};
 let flowError: string | null = null;
@@ -36,10 +35,10 @@ mock.module("@/app/status-context", () => ({
 mock.module("@/contexts/current-user-context", () => ({
   useCurrentUser: () => ({
     userId: "u1",
-    user: { email: "dana@acme.com", role, metadata: { jobFunction: "founder" } },
+    user: { email: "dana@acme.com", metadata: { jobFunction: "founder" } },
   }),
 }));
-mock.module("@/lib/user-role", () => require("../../lib/user-role"));
+mock.module("@/lib/use-can", () => require("../../lib/use-can"));
 mock.module("@/api/hooks/use-inbox-state", () => ({
   useInboxState: () => ({ data: inbox }),
   useUpdateInboxItem: () => ({ mutate: () => {} }),
@@ -150,6 +149,23 @@ mock.module("@/components/shared/question-flow", () => ({
 }));
 
 const { UsedByConsentRow } = await import("./used-by-consent-row");
+const { GrantsContext } = await import("../../lib/use-can");
+type GrantsState = import("../../lib/use-can").GrantsState;
+/** An operator tab: every check passes. */
+const OPERATOR_TAB: GrantsState = {
+  operatorTab: true,
+  pending: false,
+  grants: undefined,
+  fresh: true,
+};
+/** A user-token tab whose role cannot write config. */
+const NO_CONFIG_WRITE: GrantsState = {
+  operatorTab: false,
+  pending: false,
+  fresh: true,
+  grants: { grantsAll: false, roles: ["viewer"], verbs: [] },
+};
+let grants = OPERATOR_TAB;
 
 let container: HTMLDivElement;
 let cleanup: (() => Promise<void>) | undefined;
@@ -157,7 +173,13 @@ async function mount() {
   container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
-  await act(async () => root.render(<UsedByConsentRow />));
+  await act(async () =>
+    root.render(
+      <GrantsContext.Provider value={grants}>
+        <UsedByConsentRow />
+      </GrantsContext.Provider>,
+    ),
+  );
   cleanup = async () => {
     await act(async () => root.unmount());
     container.remove();
@@ -177,7 +199,7 @@ beforeEach(() => {
   slackCalls = [];
   tracked = [];
   inbox = [];
-  role = undefined;
+  grants = OPERATOR_TAB;
   answers = {};
   flowError = null;
 });
@@ -236,8 +258,8 @@ test("an invite this user already requested is not sent again, and the copy says
   expect(container.textContent).toContain("Your Slack channel request was already in.");
 });
 
-test("a non-admin sees the offer read-only and cannot revoke", async () => {
-  role = "member";
+test("a role without config writes sees the offer read-only and cannot revoke", async () => {
+  grants = NO_CONFIG_WRITE;
   await mount();
   expect(container.textContent).toContain("Feature Acme on agent-swarm.dev");
   expect(container.textContent).toContain("Ask an admin to get Acme featured.");

@@ -23,7 +23,10 @@ mock.module("@/api/hooks/use-onboarding", () => ({
   useOnboarding: () => ({ data: null, isPending: false }),
   useVisibleOnboardingSteps: () => [],
 }));
-mock.module("@/lib/use-can", () => ({ useCan: () => true }));
+mock.module("@/lib/use-can", () => ({ ...require("../../lib/use-can"), useCan: () => true }));
+mock.module("@/lib/command-palette/routes-context", () =>
+  require("../../lib/command-palette/routes-context"),
+);
 mock.module("@/app/status-context", () => ({ useOptionalStatusContext: () => null }));
 mock.module("@/lib/setup-checks", () => require("../../lib/setup-checks"));
 mock.module("@/components/home/favorites", () => ({ NEW_USE_CASE_HREF: "/sessions?seed=x" }));

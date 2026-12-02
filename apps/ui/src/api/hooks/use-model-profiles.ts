@@ -1,4 +1,5 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { ModelProfileCreateInput, ModelProfileUpdateInput } from "@/api/types";
 import { api } from "../client";
 
 /**
@@ -25,5 +26,42 @@ export function useModelProfileCheck(agentId: string, profile: string | null | u
     queryFn: () => api.fetchModelProfileCheck(agentId, profile as string),
     enabled: Boolean(profile),
     staleTime: 5 * 1000,
+  });
+}
+
+/**
+ * Refresh every profile read after a write, plus the model groups: a group
+ * lists profile names, so a delete can change one.
+ */
+function useModelProfileInvalidator() {
+  const queryClient = useQueryClient();
+  return () => {
+    void queryClient.invalidateQueries({ queryKey: ["model-profiles"] });
+    void queryClient.invalidateQueries({ queryKey: ["model-groups"] });
+  };
+}
+
+export function useCreateModelProfile() {
+  const invalidate = useModelProfileInvalidator();
+  return useMutation({
+    mutationFn: (input: ModelProfileCreateInput) => api.createModelProfile(input),
+    onSuccess: () => invalidate(),
+  });
+}
+
+export function useUpdateModelProfile() {
+  const invalidate = useModelProfileInvalidator();
+  return useMutation({
+    mutationFn: ({ name, input }: { name: string; input: ModelProfileUpdateInput }) =>
+      api.updateModelProfile(name, input),
+    onSuccess: () => invalidate(),
+  });
+}
+
+export function useDeleteModelProfile() {
+  const invalidate = useModelProfileInvalidator();
+  return useMutation({
+    mutationFn: (name: string) => api.deleteModelProfile(name),
+    onSuccess: () => invalidate(),
   });
 }

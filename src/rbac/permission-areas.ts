@@ -62,6 +62,7 @@ export const PERMISSION_AREA_MAP = {
   "page.delete.any": { area: "pages", level: "manage" },
   "design-system.write": { area: "pages", level: "manage" },
 
+  "app.read": { area: "apps", level: "view" },
   "app.use": { area: "apps", level: "view" },
   "app.manage": { area: "apps", level: "manage" },
 
@@ -120,10 +121,7 @@ export const PERMISSION_AREA_MAP = {
   "heartbeat.trigger": { area: "configuration", level: "manage" },
   "prompt-template.write": { area: "configuration", level: "manage" },
   "repo.merge-policy.write": { area: "configuration", level: "manage" },
-  "repo.exec-config.write": { area: "configuration", level: "manage" },
   "repo.delete": { area: "configuration", level: "manage" },
-  "extension.write": { area: "configuration", level: "manage" },
-  "extension.activate": { area: "configuration", level: "manage" },
 
   "budget.write": { area: "usage-budgets", level: "manage" },
 
@@ -133,6 +131,14 @@ export const PERMISSION_AREA_MAP = {
   "session.read.all": { excluded: "operator-granted" },
 
   "user.role.manage": { excluded: "grant-all only" },
+  // A worker runs its agent's setup script as bash at boot, with the swarm credentials, so a
+  // writer gets operator power. Admin only, like config writes.
+  "agent.setup-script.write": { excluded: "grant-all only" },
+  // Same reason: workers clone a repo's url and run its hook install, and an extension runs
+  // inside the API process.
+  "repo.exec-config.write": { excluded: "grant-all only" },
+  "extension.write": { excluded: "grant-all only" },
+  "extension.activate": { excluded: "grant-all only" },
   // Swarm config holds security switches (RBAC_ENABLED, budget admission, SSRF guards) that the
   // server applies, so a config writer can lift every limit. Admin only.
   "config.write.any": { excluded: "grant-all only" },
@@ -252,12 +258,13 @@ export function deriveLevels(
   const visible = new Set(sections);
   return Object.fromEntries(
     AREAS.map(({ id, manageVerbs, pages }) => {
-      const level: Level =
-        manageVerbs.length > 0 && manageVerbs.every((verb) => held.has(verb))
-          ? "manage"
-          : pages.some((page) => visible.has(page))
-            ? "view"
-            : "none";
+      // One Manage verb is enough: a release that adds a verb must not turn a stored
+      // Manage into View. Moving a verb from View to Manage needs a migration.
+      const level: Level = manageVerbs.some((verb) => held.has(verb))
+        ? "manage"
+        : pages.some((page) => visible.has(page))
+          ? "view"
+          : "none";
       return [id, level];
     }),
   ) as Record<AreaId, Level>;

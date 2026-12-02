@@ -256,8 +256,11 @@ Who may answer (`POST /api/approval-requests/{id}/respond`, permission `approval
   `aseph_` session token, the shared key with `X-Agent-ID`, or a page session with no signed-in
   user. The body's `respondedBy` is stored as an unverified `claimedRespondedBy`, never as
   `resolvedBy`.
-- `approvers.users` entries match a user's id or email; `approvers.roles` entries match the user's
-  `role`. With neither set, any person may answer. The operator may answer any request.
+- `approvers.users` entries match a user's ID or email. `approvers.roles` entries match assigned RBAC role names.
+  The user must hold `approval.respond`. Built-in `requester` and `viewer` lack that permission.
+  With neither list set, any person with permission may answer. The operator may answer any request.
+- Run `agent-swarm rbac match-titles` to find stored approval entries that name unknown roles or roles
+  without `approval.respond`. The report covers workflow nodes and pending approval requests.
 - `policy`: a rejection resolves the request at once. `any` resolves on the first approval,
   `{ min: N }` on N distinct responders, `all` when every listed user has approved (one approval
   when no users are listed). Until then the request stays `pending` and each answer is kept in

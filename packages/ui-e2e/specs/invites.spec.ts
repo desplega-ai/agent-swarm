@@ -6,6 +6,17 @@ import { expect, test } from "../fixtures";
 // the teammate's own token, saves it as a connection and lands on Home.
 // Reusing the link shows the expired copy.
 const EMAIL = "e2e-ada@example.com";
+const ROLE = "e2e-invite-a";
+const SECOND_ROLE = "e2e-invite-b";
+/** The role list polls every 5 s. */
+const POLL_TIMEOUT = 15_000;
+
+interface InvitedUser {
+  id: string;
+  email?: string;
+  roles: string[];
+}
+
 // `browser.newContext()` inherits the fixture's storageState (the admin's
 // connection): a teammate's browser starts empty.
 const FRESH_BROWSER = { storageState: { cookies: [], origins: [] } };
@@ -20,10 +31,9 @@ test.describe("invites", () => {
     await expect(dialog.getByRole("heading", { name: "Invite a teammate" })).toBeVisible();
     await dialog.getByLabel("Email").fill(EMAIL);
     await dialog.getByLabel("Name (optional)").fill("Ada E2E");
-    // Admin is preselected: pick Requester.
-    await expect(dialog.getByRole("radio", { name: "Admin" })).toBeChecked();
-    await dialog.getByRole("radio", { name: "Requester" }).click();
+    // Without a configured default role, Requester is preselected.
     await expect(dialog.getByRole("radio", { name: "Requester" })).toBeChecked();
+    await expect(dialog.getByRole("radio")).toHaveCount(3);
     await dialog.getByRole("button", { name: "Create invite link" }).click();
 
     await expect(dialog.getByRole("heading", { name: "Invite link ready" })).toBeVisible();
@@ -95,6 +105,100 @@ test.describe("invites", () => {
     await dialog.getByLabel("Email").fill(EMAIL);
     await dialog.getByRole("button", { name: "Create invite link" }).click();
     await expect(dialog).toContainText(`${EMAIL} already has access.`);
+  });
+
+  test("the default role is preselected, and a pick survives polls @local", async ({
+    page,
+    api,
+    asUser,
+    seed,
+  }) => {
+    test.skip(!seed, "remote run without seed");
+    const admin = await asUser(seed!.user.id);
+    const setDefault = (value: string) =>
+      admin.api.put<{ id: string }>("/api/config", {
+        scope: "global",
+        key: "RBAC_DEFAULT_ROLE",
+        value,
+      });
+    const createRole = (name: string) =>
+      api.post("/api/rbac/roles", {
+        name,
+        areas: { "sessions-tasks": "manage" },
+        sections: ["sessions"],
+      });
+    const email = `e2e-custom-${Date.now()}@example.com`;
+    const userRoles = async () => {
+      const { users } = await api.get<{ users: InvitedUser[] }>("/api/users");
+      return users.find((user) => user.email === email)?.roles;
+    };
+    await createRole(ROLE);
+    const config = await setDefault(ROLE);
+    try {
+      await page.goto("/people");
+      await page.getByRole("button", { name: "Invite", exact: true }).click();
+      const dialog = page.getByRole("dialog");
+      await expect(dialog.getByRole("radio")).toHaveCount(4);
+      await expect(dialog.getByRole("radio", { name: ROLE })).toBeChecked();
+      await dialog.getByLabel("Email").fill(email);
+      await dialog.getByRole("radio", { name: "Viewer" }).click();
+      await setDefault("requester");
+      // The next poll carries the new default.
+      await page.waitForResponse(
+        async (response) =>
+          response.url().endsWith("/api/rbac/roles") &&
+          (await response.json()).defaultRole.effective === "requester",
+        { timeout: POLL_TIMEOUT },
+      );
+      await expect(dialog.getByRole("radio", { name: "Viewer" })).toBeChecked();
+      await dialog.getByRole("radio", { name: ROLE }).click();
+      await dialog.getByRole("button", { name: "Create invite link" }).click();
+      await expect(dialog).toContainText(`Anyone with this link joins as ${ROLE}.`);
+      expect(await userRoles()).toEqual([ROLE]);
+
+      // A fifth main role turns the row into a select, with the new default.
+      await createRole(SECOND_ROLE);
+      await setDefault(SECOND_ROLE);
+      await dialog.getByRole("button", { name: "Invite another" }).click();
+      const select = dialog.getByRole("combobox", { name: "Role" });
+      await expect(select).toHaveText(SECOND_ROLE);
+      await dialog.getByLabel("Email").fill(email);
+      await select.click();
+      await expect(page.getByRole("option")).toHaveText([
+        "Admin",
+        "Requester",
+        "Viewer",
+        ROLE,
+        SECOND_ROLE,
+      ]);
+      await page.getByRole("option", { name: "Viewer" }).click();
+      await dialog.getByRole("button", { name: "Create invite link" }).click();
+      await expect(dialog).toContainText("Anyone with this link joins as Viewer.");
+      expect(await userRoles()).toEqual(["viewer"]);
+
+      // Without the roles, the admin picks: nothing is preselected.
+      await page.route("**/api/rbac/roles", (route) => route.fulfill({ status: 500, json: {} }));
+      await dialog.getByRole("button", { name: "Invite another" }).click();
+      await expect(dialog.getByText("The roles could not be loaded. Pick one.")).toBeVisible({
+        timeout: POLL_TIMEOUT,
+      });
+      await dialog.getByLabel("Email").fill(email);
+      await expect(dialog.getByRole("button", { name: "Create invite link" })).toBeDisabled();
+      await dialog.getByRole("radio", { name: "Viewer" }).click();
+      await expect(dialog.getByRole("button", { name: "Create invite link" })).toBeEnabled();
+    } finally {
+      await admin.api.delete(`/api/config/${config.id}`);
+      const { users } = await api.get<{ users: InvitedUser[] }>("/api/users");
+      for (const user of users.filter((candidate) => candidate.email === email)) {
+        await api.put(`/api/users/${user.id}/roles`, { roles: ["viewer"] });
+      }
+      const { roles } = await api.get<{ roles: { id: string; name: string }[] }>("/api/rbac/roles");
+      for (const role of roles) {
+        if (role.name === ROLE || role.name === SECOND_ROLE) {
+          await api.delete(`/api/rbac/roles/${role.id}`);
+        }
+      }
+    }
   });
 
   test("an admin changes the destination for an existing link", async ({ page, api }) => {

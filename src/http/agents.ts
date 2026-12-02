@@ -51,11 +51,13 @@ import {
   setRuntimeCredentialReady,
   upsertRuntimeInstance,
 } from "../be/multi-runtime";
+import { getUserGrant } from "../be/rbac-roles";
 import { getPoolForAgent, resolvePoolDelivery } from "../be/runtime-pools/db";
 import { isAgentOnDemand, listOnDemandAgentIds } from "../be/runtime-pools/reachability";
 import { getStorage } from "../be/storage";
 import { ACP_TARGET_IDS } from "../providers/acp-target-catalog";
 import { reasoningCapability } from "../providers/reasoning-effort";
+import { isRbacEnabled } from "../rbac";
 import { ALL_CAPABILITIES, getEnabledCapabilities } from "../server";
 import { telemetry } from "../telemetry";
 import {
@@ -96,6 +98,7 @@ import { isMultiRuntimeEnabled } from "../utils/multi-runtime";
 import { getRequestAuth } from "../utils/request-auth-context";
 import { isRuntimePoolsEnabled } from "../utils/runtime-pools-flag";
 import { scrubSecrets } from "../utils/secret-scrubber";
+import { authUserId } from "./request-principal";
 import { route, runtimeInstanceHeader } from "./route-def";
 import { readableByFor, resolveSessionActor } from "./session-access";
 import { agentWithCapacity, json, jsonError, withCapacity } from "./utils";
@@ -588,6 +591,7 @@ const updateAgentProfileRoute = route({
         profileSyncRejection: ProfileSyncRejectionSchema.optional(),
       }),
     },
+    403: { description: "A person without 'agent.setup-script.write' changed the setup script" },
     404: { description: "Agent not found, or changedByAgentId names no agent" },
   },
   rbac: { permission: "agent.profile.update.any" },
@@ -1058,6 +1062,24 @@ export async function handleAgentsRest(
       return true;
     }
 
+    // A worker runs the setup script as bash at boot, with the swarm credentials. A person
+    // who may edit agent profiles may still not change it: that needs an admin-only verb.
+    // An unchanged value passes, so a client that resends the whole profile keeps working,
+    // but it is not written: the write must not undo an admin's edit made since the read.
+    let setupScript = body.setupScript;
+    const setupScriptWriter = authUserId(getRequestAuth(req));
+    if (setupScript !== undefined && setupScriptWriter && isRbacEnabled()) {
+      const grant = await getUserGrant(setupScriptWriter);
+      if (!grant.grantsAll && !grant.verbs.has("agent.setup-script.write")) {
+        const current = await getAgentById(parsed.params.id);
+        if (current && (current.setupScript ?? "") !== setupScript) {
+          jsonError(res, "Forbidden: writing a setup script needs 'agent.setup-script.write'", 403);
+          return true;
+        }
+        setupScript = undefined;
+      }
+    }
+
     // context_versions.changed_by_agent_id is a foreign key: answer 404 instead of a bare 500.
     if (body.changedByAgentId && !(await getAgentById(body.changedByAgentId))) {
       jsonError(res, "changed_by_agent_not_found", 404);
@@ -1089,7 +1111,7 @@ export async function handleAgentsRest(
           claudeMd: body.claudeMd,
           soulMd: body.soulMd,
           identityMd: body.identityMd,
-          setupScript: body.setupScript,
+          setupScript,
           toolsMd: body.toolsMd,
           heartbeatMd: body.heartbeatMd,
           // Only include the key when the client sent it, so `null` (reset)

@@ -95,6 +95,8 @@ export const slackApprovalButtons: Scenario = {
     const strangerSlackId = `U0STR${tag}`;
     ctx.slack.addUser({ id: approverSlackId, name: `approver-${tag.toLowerCase()}` });
     ctx.slack.addUser({ id: strangerSlackId, name: `stranger-${tag.toLowerCase()}` });
+    const titleOnlySlackId = `U0TIT${tag}`;
+    ctx.slack.addUser({ id: titleOnlySlackId, name: `title-only-${tag.toLowerCase()}` });
     const suspendedSlackId = `U0SUS${tag}`;
     ctx.slack.addUser({ id: suspendedSlackId, name: `suspended-${tag.toLowerCase()}` });
     ctx.slack.invite(CHANNEL, [approverSlackId, strangerSlackId, suspendedSlackId]);
@@ -102,7 +104,7 @@ export const slackApprovalButtons: Scenario = {
     const approveChannel = ctx.slack.addChannel({
       id: `C0APR${tag}`,
       name: `approvals-${tag.toLowerCase()}`,
-      members: [approverSlackId, strangerSlackId, suspendedSlackId],
+      members: [approverSlackId, strangerSlackId, suspendedSlackId, titleOnlySlackId],
     }).id;
 
     const created = await ctx.api("POST", "/api/users", {
@@ -114,6 +116,35 @@ export const slackApprovalButtons: Scenario = {
     });
     expectStatus(created, [200, 201], "create the linked approver");
     const approverUserId = asString(asRecord(asRecord(created.json).user).id, "approver id");
+    const approverRole = `inline-approver-${ctx.nonce}`;
+    expectStatus(
+      await ctx.api("POST", "/api/rbac/roles", {
+        body: { name: approverRole, areas: { approvals: "manage" }, sections: ["approvals"] },
+      }),
+      [201],
+      "create custom approval role",
+    );
+    const titleOnly = await ctx.api("POST", "/api/users", {
+      body: {
+        name: `Title Only ${ctx.nonce}`,
+        title: approverRole,
+        identities: [{ kind: "slack", externalId: titleOnlySlackId }],
+      },
+    });
+    expectStatus(titleOnly, [200], "create linked user with only the matching title");
+    const titleOnlyId = asString(asRecord(asRecord(titleOnly.json).user).id, "title-only id");
+    expectStatus(
+      await ctx.api("PUT", `/api/users/${titleOnlyId}/roles`, { body: { roles: ["admin"] } }),
+      [200],
+      "give the title-only user approval.respond through admin",
+    );
+    expectStatus(
+      await ctx.api("PUT", `/api/users/${approverUserId}/roles`, {
+        body: { roles: [approverRole] },
+      }),
+      [200],
+      "assign the custom approval role",
+    );
     const suspended = await ctx.api("POST", "/api/users", {
       body: {
         name: `Suspended Approver ${ctx.nonce}`,
@@ -133,7 +164,10 @@ export const slackApprovalButtons: Scenario = {
           config: {
             title,
             questions,
-            approvers: { policy: "any" },
+            approvers: {
+              policy: "any",
+              ...(target === approveChannel && { roles: [approverRole] }),
+            },
             notifications: [{ channel: "slack", target }],
           },
           next: { approved: "yes", rejected: "no", timeout: "no" },
@@ -206,6 +240,27 @@ export const slackApprovalButtons: Scenario = {
     expect(
       (await getApproval(ctx, approvalId)).status === "pending",
       "a suspended user's click changes nothing",
+    );
+
+    const seenTitleOnly = ctx.slack.ephemeralMessages(approveChannel).length;
+    await ctx.slack.clickButton({
+      channel: approveChannel,
+      ts: card.ts,
+      action_id: "hitl_answer:y",
+      value: approvalId,
+      user: titleOnlySlackId,
+    });
+    await waitForEphemeral(
+      ctx,
+      titleOnlySlackId,
+      /not one of/,
+      "matching title only",
+      seenTitleOnly,
+      approveChannel,
+    );
+    expect(
+      (await getApproval(ctx, approvalId)).status === "pending",
+      "the title-only click changes nothing",
     );
 
     await ctx.slack.clickButton({

@@ -3705,6 +3705,15 @@ export interface paths {
                         };
                     };
                 };
+                /** @description A person without 'agent.setup-script.write' changed the setup script */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
                 /** @description Agent not found, or changedByAgentId names no agent */
                 404: {
                     headers: {
@@ -4778,6 +4787,7 @@ export interface paths {
                                 sourceTaskId: string | null;
                                 approvers: {
                                     users?: string[];
+                                    /** @description RBAC role names. Users also need approval.respond. */
                                     roles?: string[];
                                     policy: "any" | "all" | {
                                         min: number;
@@ -4812,6 +4822,8 @@ export interface paths {
                                     /** @description Approvals the policy needs before the request resolves. */
                                     required: number;
                                 } | null;
+                                /** @description Whether the caller is eligible to answer a pending request. */
+                                viewerCanRespond?: boolean;
                                 /** @description Who resolved the request, from the credential: a user id, `operator` for the shared key, or an agent id for a cancellation. */
                                 resolvedBy: string | null;
                                 resolvedAt: string | null;
@@ -5014,6 +5026,7 @@ export interface paths {
                                 sourceTaskId: string | null;
                                 approvers: {
                                     users?: string[];
+                                    /** @description RBAC role names. Users also need approval.respond. */
                                     roles?: string[];
                                     policy: "any" | "all" | {
                                         min: number;
@@ -5048,6 +5061,8 @@ export interface paths {
                                     /** @description Approvals the policy needs before the request resolves. */
                                     required: number;
                                 } | null;
+                                /** @description Whether the caller is eligible to answer a pending request. */
+                                viewerCanRespond?: boolean;
                                 /** @description Who resolved the request, from the credential: a user id, `operator` for the shared key, or an agent id for a cancellation. */
                                 resolvedBy: string | null;
                                 resolvedAt: string | null;
@@ -5185,6 +5200,7 @@ export interface paths {
                                 sourceTaskId: string | null;
                                 approvers: {
                                     users?: string[];
+                                    /** @description RBAC role names. Users also need approval.respond. */
                                     roles?: string[];
                                     policy: "any" | "all" | {
                                         min: number;
@@ -5219,6 +5235,8 @@ export interface paths {
                                     /** @description Approvals the policy needs before the request resolves. */
                                     required: number;
                                 } | null;
+                                /** @description Whether the caller is eligible to answer a pending request. */
+                                viewerCanRespond?: boolean;
                                 /** @description Who resolved the request, from the credential: a user id, `operator` for the shared key, or an agent id for a cancellation. */
                                 resolvedBy: string | null;
                                 resolvedAt: string | null;
@@ -5278,7 +5296,7 @@ export interface paths {
         put?: never;
         /**
          * Submit a response to an approval request
-         * @description Only a person may answer: a user token, a page session signed for a user, or the shared key with no agent identity (recorded as `operator`). The responder is taken from the credential. When the request lists `approvers.users` or `approvers.roles`, a user must match one of them. A rejection resolves the request at once; approvals resolve it when the `any`, `all` or `{ min: N }` policy is met, and until then it stays pending with the answer recorded in `approvals`. A `config` question takes `{ action: "set", value }`, `{ action: "keep" }` (key must exist) or `{ action: "skip" }` (optional questions only); `set` also needs the config write permission. The value is written only when the request is approved, and the stored answer is the result, never a secret value.
+         * @description Only a person may answer: a user token, a page session signed for a user, or the shared key with no agent identity (recorded as `operator`). The responder is taken from the credential. When the request lists `approvers.users` or `approvers.roles`, a user must match a listed user or RBAC role and hold the approval.respond permission. A rejection resolves the request at once; approvals resolve it when the `any`, `all` or `{ min: N }` policy is met, and until then it stays pending with the answer recorded in `approvals`. A `config` question takes `{ action: "set", value }`, `{ action: "keep" }` (key must exist) or `{ action: "skip" }` (optional questions only); `set` also needs the config write permission. The value is written only when the request is approved, and the stored answer is the result, never a secret value.
          */
         post: {
             parameters: {
@@ -5361,6 +5379,7 @@ export interface paths {
                                 sourceTaskId: string | null;
                                 approvers: {
                                     users?: string[];
+                                    /** @description RBAC role names. Users also need approval.respond. */
                                     roles?: string[];
                                     policy: "any" | "all" | {
                                         min: number;
@@ -5395,6 +5414,8 @@ export interface paths {
                                     /** @description Approvals the policy needs before the request resolves. */
                                     required: number;
                                 } | null;
+                                /** @description Whether the caller is eligible to answer a pending request. */
+                                viewerCanRespond?: boolean;
                                 /** @description Who resolved the request, from the credential: a user id, `operator` for the shared key, or an agent id for a cancellation. */
                                 resolvedBy: string | null;
                                 resolvedAt: string | null;
@@ -5555,6 +5576,7 @@ export interface paths {
                                 sourceTaskId: string | null;
                                 approvers: {
                                     users?: string[];
+                                    /** @description RBAC role names. Users also need approval.respond. */
                                     roles?: string[];
                                     policy: "any" | "all" | {
                                         min: number;
@@ -5589,6 +5611,8 @@ export interface paths {
                                     /** @description Approvals the policy needs before the request resolves. */
                                     required: number;
                                 } | null;
+                                /** @description Whether the caller is eligible to answer a pending request. */
+                                viewerCanRespond?: boolean;
                                 /** @description Who resolved the request, from the credential: a user id, `operator` for the shared key, or an agent id for a cancellation. */
                                 resolvedBy: string | null;
                                 resolvedAt: string | null;
@@ -7003,6 +7027,15 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
+                /** @description An agent token reported a key of a pool it does not hold */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
             };
         };
         delete?: never;
@@ -7072,6 +7105,15 @@ export interface paths {
                 };
                 /** @description Unauthorized */
                 401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description An agent token reported a key of a pool it does not hold */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -7151,6 +7193,15 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
+                /** @description An agent token reported a key of a pool it does not hold */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
             };
         };
         delete?: never;
@@ -7216,6 +7267,15 @@ export interface paths {
                 };
                 /** @description Unauthorized */
                 401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description An agent token reported a key of a pool it does not hold */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -7389,6 +7449,15 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
+                /** @description An agent token reported a key of a pool it does not hold */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
                 /** @description Telemetry report exceeds 256 KiB */
                 413: {
                     headers: {
@@ -7461,6 +7530,15 @@ export interface paths {
                 };
                 /** @description Unauthorized */
                 401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description An agent token reported a key of a pool it does not hold */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -8188,6 +8266,15 @@ export interface paths {
                 };
                 /** @description Unauthorized */
                 401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description An agent token reported a key of a pool it does not hold */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -15056,6 +15143,7 @@ export interface paths {
                             revocationUrl: string | null;
                             registrationEndpoint: string | null;
                             scopes: string[];
+                            availableScopes: string[];
                             /** @enum {boolean} */
                             requiresOAuth: true;
                             dcrSupported: boolean;
@@ -18123,7 +18211,7 @@ export interface paths {
         put?: never;
         /**
          * Mark task as completed, failed, or skipped (runner endpoint)
-         * @description `skipped` ends a task that is not the caller's to handle. It needs a one-line reason in `failureReason` (or `output`), keeps `output` empty, posts nothing, and creates no follow-up.
+         * @description `skipped` ends a task that is not the caller's to handle. It needs a one-line reason in `failureReason` (or `output`), keeps `output` empty, posts nothing, and creates no follow-up. `failed` on an offer the caller holds in review hands it back to the pool as `unassigned`.
          */
         post: {
             parameters: {
@@ -18249,6 +18337,12 @@ export interface paths {
                                     id?: string;
                                     name: string;
                                     email?: string;
+                                    /** @description Free-form profile title. */
+                                    title?: string;
+                                    /**
+                                     * @deprecated
+                                     * @description Deprecated alias for title.
+                                     */
                                     role?: string;
                                     notes?: string;
                                     comms?: components["schemas"]["UserCommsPrefs"];
@@ -18270,6 +18364,12 @@ export interface paths {
                                         id?: string;
                                         name: string;
                                         email?: string;
+                                        /** @description Free-form profile title. */
+                                        title?: string;
+                                        /**
+                                         * @deprecated
+                                         * @description Deprecated alias for title.
+                                         */
                                         role?: string;
                                         notes?: string;
                                         comms?: components["schemas"]["UserCommsPrefs"];
@@ -20249,6 +20349,12 @@ export interface paths {
                                     id?: string;
                                     name: string;
                                     email?: string;
+                                    /** @description Free-form profile title. */
+                                    title?: string;
+                                    /**
+                                     * @deprecated
+                                     * @description Deprecated alias for title.
+                                     */
                                     role?: string;
                                     notes?: string;
                                     comms?: components["schemas"]["UserCommsPrefs"];
@@ -20270,6 +20376,12 @@ export interface paths {
                                         id?: string;
                                         name: string;
                                         email?: string;
+                                        /** @description Free-form profile title. */
+                                        title?: string;
+                                        /**
+                                         * @deprecated
+                                         * @description Deprecated alias for title.
+                                         */
                                         role?: string;
                                         notes?: string;
                                         comms?: components["schemas"]["UserCommsPrefs"];
@@ -20296,6 +20408,12 @@ export interface paths {
                                     id?: string;
                                     name: string;
                                     email?: string;
+                                    /** @description Free-form profile title. */
+                                    title?: string;
+                                    /**
+                                     * @deprecated
+                                     * @description Deprecated alias for title.
+                                     */
                                     role?: string;
                                     notes?: string;
                                     comms?: components["schemas"]["UserCommsPrefs"];
@@ -20323,6 +20441,12 @@ export interface paths {
                                         id?: string;
                                         name: string;
                                         email?: string;
+                                        /** @description Free-form profile title. */
+                                        title?: string;
+                                        /**
+                                         * @deprecated
+                                         * @description Deprecated alias for title.
+                                         */
                                         role?: string;
                                         notes?: string;
                                         comms?: components["schemas"]["UserCommsPrefs"];
@@ -20740,7 +20864,7 @@ export interface paths {
                         "application/json": components["schemas"]["SwarmRepo"];
                     };
                 };
-                /** @description Only the lead, the operator or a user can change allowMerge, mergePolicy, url, clonePath or hooks */
+                /** @description Only the lead, the operator or a user can change allowMerge or mergePolicy. A url, clonePath or hooks change needs the lead, the operator or an admin */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -20893,7 +21017,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Only the lead, the operator or a user can turn allowMerge on, set a mergePolicy or enable hooks */
+                /** @description Only the lead, the operator or a user can turn allowMerge on or set a mergePolicy. A person needs admin to create a repo, and an agent needs the lead to enable hooks */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -21085,7 +21209,7 @@ export interface paths {
         put?: never;
         /**
          * Issue a one-shot dashboard realtime ticket
-         * @description The ticket authorizes one dashboard socket for presence rooms: Comb drives (`comb.presence`), sessions (`session.presence`) and app pages plus app event channels (`app.use`). An operator-key tab's picked user (`X-Swarm-User-Id`) rides on the ticket so session presence can check that user's access.
+         * @description The ticket authorizes one dashboard socket for presence rooms: Comb drives (`comb.presence`), sessions (`session.presence`) and app pages plus app event channels (`app.read` or `app.use`). An operator-key tab's picked user (`X-Swarm-User-Id`) rides on the ticket so session presence can check that user's access.
          */
         post: {
             parameters: {
@@ -29559,6 +29683,12 @@ export interface paths {
                         name: string;
                         /** Format: email */
                         email?: string;
+                        /** @description Free-form profile title. */
+                        title?: string;
+                        /**
+                         * @deprecated
+                         * @description Deprecated alias for title.
+                         */
                         role?: string;
                         notes?: string;
                         emailAliases?: string[];
@@ -30062,6 +30192,12 @@ export interface paths {
                         name?: string;
                         /** Format: email */
                         email?: string | null;
+                        /** @description Free-form profile title. */
+                        title?: string;
+                        /**
+                         * @deprecated
+                         * @description Deprecated alias for title.
+                         */
                         role?: string;
                         notes?: string;
                         emailAliases?: string[];
@@ -34971,6 +35107,12 @@ export interface components {
             id: string;
             name: string;
             email?: string;
+            /** @description Free-form profile title. */
+            title?: string;
+            /**
+             * @deprecated
+             * @description Deprecated alias for title.
+             */
             role?: string;
             notes?: string;
             /** @default [] */
@@ -39541,6 +39683,13 @@ export interface operations {
                             levels: ("none" | "view" | "manage")[];
                             viewLabel?: string;
                         }[];
+                        /** @description The role of people created outside invites. `effective` is admin when the configured role does not exist or cannot be a default. A person still gets admin while no other active admin exists. */
+                        defaultRole: {
+                            configured: string;
+                            effective: string;
+                            /** @enum {string} */
+                            source: "config" | "env" | "builtin";
+                        };
                     };
                 };
             };
@@ -39741,6 +39890,13 @@ export interface operations {
                         "usage-budgets"?: "none" | "view" | "manage";
                     };
                     sections?: ("home" | "sessions" | "files" | "pages" | "apps" | "schedules" | "workflows" | "approvals" | "channels" | "tools" | "ai-providers" | "agents" | "tasks" | "skills" | "memory" | "scripts" | "usage" | "people" | "roles" | "configuration" | "extensions" | "runtime-pools" | "repos" | "debug" | "secrets" | "templates" | "playground" | "fetch-credentials")[];
+                    /** @description The access the caller read. Other stored access fails with 409. */
+                    expected?: {
+                        areas: {
+                            [key: string]: "none" | "view" | "manage";
+                        };
+                        sections: string[];
+                    };
                 };
             };
         };
@@ -39783,6 +39939,15 @@ export interface operations {
             };
             /** @description Role not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `role_changed`: the stored access is not `expected` */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -39836,6 +40001,8 @@ export interface operations {
             content: {
                 "application/json": {
                     roles: string[];
+                    /** @description The role names the caller read. Other current roles fail with 409. */
+                    expected?: string[];
                 };
             };
         };
@@ -39876,7 +40043,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Would leave no active admin */
+            /** @description `last_admin`: would leave no active admin. `roles_changed`: the roles are not `expected` */
             409: {
                 headers: {
                     [name: string]: unknown;

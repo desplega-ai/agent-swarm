@@ -20,8 +20,13 @@ SUDO=""
 if ! grep -rqs "apt.postgresql.org" /etc/apt/sources.list /etc/apt/sources.list.d/; then
   KEY=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc
   CODENAME="$(. /etc/os-release && echo "$VERSION_CODENAME")"
+  # curl can discard a partial download on retry when it writes to a file.
+  KEY_DOWNLOAD="$(mktemp)"
+  trap 'rm -f "$KEY_DOWNLOAD"' EXIT
+  curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 --connect-timeout 20 \
+    --output "$KEY_DOWNLOAD" https://www.postgresql.org/media/keys/ACCC4CF8.asc
   $SUDO install -d "$(dirname "$KEY")"
-  curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | $SUDO tee "$KEY" > /dev/null
+  $SUDO install -m 0644 "$KEY_DOWNLOAD" "$KEY"
   echo "deb [signed-by=$KEY] https://apt.postgresql.org/pub/repos/apt ${CODENAME}-pgdg main" \
     | $SUDO tee /etc/apt/sources.list.d/pgdg.list > /dev/null
 fi
@@ -31,16 +36,16 @@ fi
 SRC="$(grep -rls "apt.postgresql.org" /etc/apt/sources.list.d/ | head -1)"
 install_client() {
   $SUDO env DEBIAN_FRONTEND=noninteractive \
-    apt-get install -y -qq --no-install-recommends "postgresql-client-${MAJOR}"
+    apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends "postgresql-client-${MAJOR}"
 }
 if [ -n "$SRC" ]; then
-  $SUDO apt-get update -qq -o Dir::Etc::sourcelist="$SRC" -o Dir::Etc::sourceparts="-" \
+  $SUDO apt-get -o Acquire::Retries=5 update -qq -o Dir::Etc::sourcelist="$SRC" -o Dir::Etc::sourceparts="-" \
     -o APT::Get::List-Cleanup="0" >&2 || echo "warning: the PGDG source did not update" >&2
 fi
 if [ -z "$SRC" ] || ! install_client >&2; then
   # A dependency from another source is not in the package lists (a bare image): refresh
   # every source. One broken source must not stop the install.
-  $SUDO apt-get update -qq >&2 || echo "warning: one apt source did not update" >&2
+  $SUDO apt-get -o Acquire::Retries=5 update -qq >&2 || echo "warning: one apt source did not update" >&2
   install_client >&2
 fi
 

@@ -66,6 +66,7 @@ import { realtimeBus } from "../realtime/bus";
 import { TaskRoutingAuthorizationError } from "../tasks/errors";
 import { slackChannelFromContextKey } from "../tasks/slack-routing";
 import { _resolveIntegrationType, emitIntegrationConnected, telemetry } from "../telemetry";
+import { recordHitlCreated, recordHitlSettled, recordWorkflowStep } from "../telemetry-activity";
 import { invalidateTelemetryUserRole, scheduleOrgDomainRecompute } from "../telemetry-identity";
 import {
   emitTaskTelemetry,
@@ -322,7 +323,7 @@ import {
 import { rowToWorkflow, type WorkflowRow } from "./db/workflows/read";
 import { applyDefaultRole, findEligibleDefaultRole } from "./rbac-roles";
 import { invalidateScriptConnectionCatalog } from "./script-connection-catalog";
-import { scrubJsonValue } from "./scrub-json";
+import { jsonbStorable, scrubJsonValue } from "./scrub-json";
 import { openSealedJson, sealedJsonForDisplay, sealJson } from "./sealed-json";
 import { configSecretName, registerStoredSecret } from "./secret-registry";
 import { promotePendingSteeringForTask } from "./steering";
@@ -5207,6 +5208,7 @@ export async function getSwarmConfigs(filters?: {
 export async function getInjectableGlobalConfigs(): Promise<SwarmConfig[]> {
   const rows = await getStorage().repos.config.listGlobalConfigsExcept([
     "API_KEY",
+    "AGENT_SWARM_API_KEY",
     "SECRETS_ENCRYPTION_KEY",
     "CORS_ALLOW_ANY_ORIGIN",
     "EXTENSION_ALLOW_LEAD_ACTIVATION",
@@ -6228,8 +6230,9 @@ export async function updateWorkflowRun(
   if (data.context !== undefined) {
     // Resume/retry/recovery rebuild the live ctx (resolved `secret.*` inputs
     // included, which are never re-resolved) from the sealed exact copy; the
-    // scrubbed column serves display and SQL filters.
-    columns.context = scrubJsonValue(data.context);
+    // scrubbed column serves display and SQL filters. Postgres stores it as
+    // jsonb, which refuses a NUL or a lone surrogate in a node's output.
+    columns.context = scrubJsonValue(jsonbStorable(data.context));
     columns.context_replay = sealJson(data.context);
   }
   if (data.error !== undefined) {
@@ -6351,6 +6354,7 @@ export async function createWorkflowRunStep(data: {
     idempotencyKey: data.idempotencyKey ?? null,
   });
   if (!row) throw new Error("Failed to create workflow run step");
+  getStorage().afterCommit(() => recordWorkflowStep(data.nodeType));
   return rowToWorkflowRunStep(row);
 }
 
@@ -7510,7 +7514,9 @@ export async function createApprovalRequest(data: {
     });
   });
 
-  return rowToApprovalRequest(row!);
+  const created = rowToApprovalRequest(row!);
+  getStorage().afterCommit(() => recordHitlCreated(created));
+  return created;
 }
 
 export async function getApprovalRequestById(id: string): Promise<ApprovalRequest | null> {
@@ -7547,6 +7553,7 @@ export async function resolveApprovalRequest(
   if (!row) return null;
   const resolved = rowToApprovalRequest(row);
   scheduleApprovalCardUpdates([resolved]);
+  getStorage().afterCommit(() => recordHitlSettled([resolved]));
   return resolved;
 }
 
@@ -7566,6 +7573,7 @@ export async function cancelApprovalRequestById(
   if (!row) return null;
   const cancelled = rowToApprovalRequest(row);
   scheduleApprovalCardUpdates([cancelled]);
+  getStorage().afterCommit(() => recordHitlSettled([cancelled]));
   return cancelled;
 }
 
@@ -7581,6 +7589,7 @@ export async function cancelPendingApprovalRequestsForRun(
   );
   const cancelled = rows.map(rowToApprovalRequest);
   scheduleApprovalCardUpdates(cancelled);
+  getStorage().afterCommit(() => recordHitlSettled(cancelled));
   return cancelled;
 }
 
@@ -9356,6 +9365,7 @@ function rowToUser(row: UserRow): User {
     id: row.id,
     name: row.name,
     email: row.email ?? undefined,
+    title: row.role ?? undefined,
     role: row.role ?? undefined,
     notes: row.notes ?? undefined,
     emailAliases: row.emailAliases ? JSON.parse(row.emailAliases) : [],

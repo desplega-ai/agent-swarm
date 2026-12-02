@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Agent Swarm API",
-    "version": "2.16.3",
+    "version": "2.16.5",
     "description": "Multi-agent orchestration API for Claude Code, Codex, and Gemini CLI. Enables task distribution, agent communication, and service discovery.\n\nMCP tools are documented separately in [MCP.md](./MCP.md)."
   },
   "servers": [
@@ -5776,8 +5776,14 @@
           "email": {
             "type": "string"
           },
+          "title": {
+            "type": "string",
+            "description": "Free-form profile title."
+          },
           "role": {
-            "type": "string"
+            "type": "string",
+            "deprecated": true,
+            "description": "Deprecated alias for title."
           },
           "notes": {
             "type": "string"
@@ -15025,6 +15031,16 @@
               }
             }
           },
+          "403": {
+            "description": "A person without 'agent.setup-script.write' changed the setup script",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Agent not found, or changedByAgentId names no agent",
             "content": {
@@ -17097,7 +17113,8 @@
                               "type": "array",
                               "items": {
                                 "type": "string"
-                              }
+                              },
+                              "description": "RBAC role names. Users also need approval.respond."
                             },
                             "policy": {
                               "anyOf": [
@@ -17221,6 +17238,10 @@
                             "required"
                           ],
                           "description": "Quorum progress while the request is pending; null once it is resolved."
+                        },
+                        "viewerCanRespond": {
+                          "type": "boolean",
+                          "description": "Whether the caller is eligible to answer a pending request."
                         },
                         "resolvedBy": {
                           "type": [
@@ -17617,7 +17638,8 @@
                                     "type": "array",
                                     "items": {
                                       "type": "string"
-                                    }
+                                    },
+                                    "description": "RBAC role names. Users also need approval.respond."
                                   },
                                   "policy": {
                                     "anyOf": [
@@ -17741,6 +17763,10 @@
                                   "required"
                                 ],
                                 "description": "Quorum progress while the request is pending; null once it is resolved."
+                              },
+                              "viewerCanRespond": {
+                                "type": "boolean",
+                                "description": "Whether the caller is eligible to answer a pending request."
                               },
                               "resolvedBy": {
                                 "type": [
@@ -18208,7 +18234,8 @@
                               "type": "array",
                               "items": {
                                 "type": "string"
-                              }
+                              },
+                              "description": "RBAC role names. Users also need approval.respond."
                             },
                             "policy": {
                               "anyOf": [
@@ -18332,6 +18359,10 @@
                             "required"
                           ],
                           "description": "Quorum progress while the request is pending; null once it is resolved."
+                        },
+                        "viewerCanRespond": {
+                          "type": "boolean",
+                          "description": "Whether the caller is eligible to answer a pending request."
                         },
                         "resolvedBy": {
                           "type": [
@@ -18478,7 +18509,7 @@
     "/api/approval-requests/{id}/respond": {
       "post": {
         "summary": "Submit a response to an approval request",
-        "description": "Only a person may answer: a user token, a page session signed for a user, or the shared key with no agent identity (recorded as `operator`). The responder is taken from the credential. When the request lists `approvers.users` or `approvers.roles`, a user must match one of them. A rejection resolves the request at once; approvals resolve it when the `any`, `all` or `{ min: N }` policy is met, and until then it stays pending with the answer recorded in `approvals`. A `config` question takes `{ action: \"set\", value }`, `{ action: \"keep\" }` (key must exist) or `{ action: \"skip\" }` (optional questions only); `set` also needs the config write permission. The value is written only when the request is approved, and the stored answer is the result, never a secret value.",
+        "description": "Only a person may answer: a user token, a page session signed for a user, or the shared key with no agent identity (recorded as `operator`). The responder is taken from the credential. When the request lists `approvers.users` or `approvers.roles`, a user must match a listed user or RBAC role and hold the approval.respond permission. A rejection resolves the request at once; approvals resolve it when the `any`, `all` or `{ min: N }` policy is met, and until then it stays pending with the answer recorded in `approvals`. A `config` question takes `{ action: \"set\", value }`, `{ action: \"keep\" }` (key must exist) or `{ action: \"skip\" }` (optional questions only); `set` also needs the config write permission. The value is written only when the request is approved, and the stored answer is the result, never a secret value.",
         "tags": [
           "ApprovalRequests"
         ],
@@ -18708,7 +18739,8 @@
                               "type": "array",
                               "items": {
                                 "type": "string"
-                              }
+                              },
+                              "description": "RBAC role names. Users also need approval.respond."
                             },
                             "policy": {
                               "anyOf": [
@@ -18832,6 +18864,10 @@
                             "required"
                           ],
                           "description": "Quorum progress while the request is pending; null once it is resolved."
+                        },
+                        "viewerCanRespond": {
+                          "type": "boolean",
+                          "description": "Whether the caller is eligible to answer a pending request."
                         },
                         "resolvedBy": {
                           "type": [
@@ -19230,7 +19266,8 @@
                               "type": "array",
                               "items": {
                                 "type": "string"
-                              }
+                              },
+                              "description": "RBAC role names. Users also need approval.respond."
                             },
                             "policy": {
                               "anyOf": [
@@ -19354,6 +19391,10 @@
                             "required"
                           ],
                           "description": "Quorum progress while the request is pending; null once it is resolved."
+                        },
+                        "viewerCanRespond": {
+                          "type": "boolean",
+                          "description": "Whether the caller is eligible to answer a pending request."
                         },
                         "resolvedBy": {
                           "type": [
@@ -21717,6 +21758,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "An agent token reported a key of a pool it does not hold",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -21845,6 +21896,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "An agent token reported a key of a pool it does not hold",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -21959,6 +22020,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "An agent token reported a key of a pool it does not hold",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -22061,6 +22132,16 @@
           },
           "401": {
             "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "An agent token reported a key of a pool it does not hold",
             "content": {
               "application/json": {
                 "schema": {
@@ -22497,6 +22578,16 @@
               }
             }
           },
+          "403": {
+            "description": "An agent token reported a key of a pool it does not hold",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "413": {
             "description": "Telemetry report exceeds 256 KiB",
             "content": {
@@ -22603,6 +22694,16 @@
           },
           "401": {
             "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "An agent token reported a key of a pool it does not hold",
             "content": {
               "application/json": {
                 "schema": {
@@ -24272,6 +24373,16 @@
           },
           "401": {
             "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "An agent token reported a key of a pool it does not hold",
             "content": {
               "application/json": {
                 "schema": {
@@ -37500,6 +37611,12 @@
                             "type": "string"
                           }
                         },
+                        "availableScopes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
                         "requiresOAuth": {
                           "type": "boolean",
                           "enum": [
@@ -37536,6 +37653,7 @@
                         "revocationUrl",
                         "registrationEndpoint",
                         "scopes",
+                        "availableScopes",
                         "requiresOAuth",
                         "dcrSupported",
                         "bearerMethodsSupported",
@@ -44030,7 +44148,7 @@
     "/api/tasks/{id}/finish": {
       "post": {
         "summary": "Mark task as completed, failed, or skipped (runner endpoint)",
-        "description": "`skipped` ends a task that is not the caller's to handle. It needs a one-line reason in `failureReason` (or `output`), keeps `output` empty, posts nothing, and creates no follow-up.",
+        "description": "`skipped` ends a task that is not the caller's to handle. It needs a one-line reason in `failureReason` (or `output`), keeps `output` empty, posts nothing, and creates no follow-up. `failed` on an offer the caller holds in review hands it back to the pool as `unassigned`.",
         "tags": [
           "Tasks"
         ],
@@ -44263,8 +44381,14 @@
                                   "email": {
                                     "type": "string"
                                   },
+                                  "title": {
+                                    "type": "string",
+                                    "description": "Free-form profile title."
+                                  },
                                   "role": {
-                                    "type": "string"
+                                    "type": "string",
+                                    "deprecated": true,
+                                    "description": "Deprecated alias for title."
                                   },
                                   "notes": {
                                     "type": "string"
@@ -44337,8 +44461,14 @@
                                       "email": {
                                         "type": "string"
                                       },
+                                      "title": {
+                                        "type": "string",
+                                        "description": "Free-form profile title."
+                                      },
                                       "role": {
-                                        "type": "string"
+                                        "type": "string",
+                                        "deprecated": true,
+                                        "description": "Deprecated alias for title."
                                       },
                                       "notes": {
                                         "type": "string"
@@ -47476,8 +47606,14 @@
                                 "email": {
                                   "type": "string"
                                 },
+                                "title": {
+                                  "type": "string",
+                                  "description": "Free-form profile title."
+                                },
                                 "role": {
-                                  "type": "string"
+                                  "type": "string",
+                                  "deprecated": true,
+                                  "description": "Deprecated alias for title."
                                 },
                                 "notes": {
                                   "type": "string"
@@ -47550,8 +47686,14 @@
                                     "email": {
                                       "type": "string"
                                     },
+                                    "title": {
+                                      "type": "string",
+                                      "description": "Free-form profile title."
+                                    },
                                     "role": {
-                                      "type": "string"
+                                      "type": "string",
+                                      "deprecated": true,
+                                      "description": "Deprecated alias for title."
                                     },
                                     "notes": {
                                       "type": "string"
@@ -47659,8 +47801,14 @@
                                 "email": {
                                   "type": "string"
                                 },
+                                "title": {
+                                  "type": "string",
+                                  "description": "Free-form profile title."
+                                },
                                 "role": {
-                                  "type": "string"
+                                  "type": "string",
+                                  "deprecated": true,
+                                  "description": "Deprecated alias for title."
                                 },
                                 "notes": {
                                   "type": "string"
@@ -47755,8 +47903,14 @@
                                     "email": {
                                       "type": "string"
                                     },
+                                    "title": {
+                                      "type": "string",
+                                      "description": "Free-form profile title."
+                                    },
                                     "role": {
-                                      "type": "string"
+                                      "type": "string",
+                                      "deprecated": true,
+                                      "description": "Deprecated alias for title."
                                     },
                                     "notes": {
                                       "type": "string"
@@ -48549,7 +48703,7 @@
             }
           },
           "403": {
-            "description": "Only the lead, the operator or a user can change allowMerge, mergePolicy, url, clonePath or hooks",
+            "description": "Only the lead, the operator or a user can change allowMerge or mergePolicy. A url, clonePath or hooks change needs the lead, the operator or an admin",
             "content": {
               "application/json": {
                 "schema": {
@@ -48800,7 +48954,7 @@
             }
           },
           "403": {
-            "description": "Only the lead, the operator or a user can turn allowMerge on, set a mergePolicy or enable hooks",
+            "description": "Only the lead, the operator or a user can turn allowMerge on or set a mergePolicy. A person needs admin to create a repo, and an agent needs the lead to enable hooks",
             "content": {
               "application/json": {
                 "schema": {
@@ -49124,7 +49278,7 @@
     "/api/realtime/ticket": {
       "post": {
         "summary": "Issue a one-shot dashboard realtime ticket",
-        "description": "The ticket authorizes one dashboard socket for presence rooms: Comb drives (`comb.presence`), sessions (`session.presence`) and app pages plus app event channels (`app.use`). An operator-key tab's picked user (`X-Swarm-User-Id`) rides on the ticket so session presence can check that user's access.",
+        "description": "The ticket authorizes one dashboard socket for presence rooms: Comb drives (`comb.presence`), sessions (`session.presence`) and app pages plus app event channels (`app.read` or `app.use`). An operator-key tab's picked user (`X-Swarm-User-Id`) rides on the ticket so session presence can check that user's access.",
         "tags": [
           "Rooms"
         ],
@@ -73050,11 +73204,37 @@
                           "levels"
                         ]
                       }
+                    },
+                    "defaultRole": {
+                      "type": "object",
+                      "properties": {
+                        "configured": {
+                          "type": "string"
+                        },
+                        "effective": {
+                          "type": "string"
+                        },
+                        "source": {
+                          "type": "string",
+                          "enum": [
+                            "config",
+                            "env",
+                            "builtin"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "configured",
+                        "effective",
+                        "source"
+                      ],
+                      "description": "The role of people created outside invites. `effective` is admin when the configured role does not exist or cannot be a default. A person still gets admin while no other active admin exists."
                     }
                   },
                   "required": [
                     "roles",
-                    "areas"
+                    "areas",
+                    "defaultRole"
                   ]
                 }
               }
@@ -73481,6 +73661,34 @@
                         "fetch-credentials"
                       ]
                     }
+                  },
+                  "expected": {
+                    "type": "object",
+                    "properties": {
+                      "areas": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "string",
+                          "enum": [
+                            "none",
+                            "view",
+                            "manage"
+                          ]
+                        }
+                      },
+                      "sections": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "areas",
+                      "sections"
+                    ],
+                    "additionalProperties": false,
+                    "description": "The access the caller read. Other stored access fails with 409."
                   }
                 },
                 "additionalProperties": false
@@ -73531,6 +73739,16 @@
           },
           "404": {
             "description": "Role not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`role_changed`: the stored access is not `expected`",
             "content": {
               "application/json": {
                 "schema": {
@@ -73710,6 +73928,13 @@
                       "minLength": 1
                     },
                     "minItems": 1
+                  },
+                  "expected": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "The role names the caller read. Other current roles fail with 409."
                   }
                 },
                 "required": [
@@ -73762,7 +73987,7 @@
             }
           },
           "409": {
-            "description": "Would leave no active admin",
+            "description": "`last_admin`: would leave no active admin. `roles_changed`: the roles are not `expected`",
             "content": {
               "application/json": {
                 "schema": {
@@ -74076,8 +74301,14 @@
                     "type": "string",
                     "format": "email"
                   },
+                  "title": {
+                    "type": "string",
+                    "description": "Free-form profile title."
+                  },
                   "role": {
-                    "type": "string"
+                    "type": "string",
+                    "deprecated": true,
+                    "description": "Deprecated alias for title."
                   },
                   "notes": {
                     "type": "string"
@@ -75167,8 +75398,14 @@
                     ],
                     "format": "email"
                   },
+                  "title": {
+                    "type": "string",
+                    "description": "Free-form profile title."
+                  },
                   "role": {
-                    "type": "string"
+                    "type": "string",
+                    "deprecated": true,
+                    "description": "Deprecated alias for title."
                   },
                   "notes": {
                     "type": "string"

@@ -95,6 +95,7 @@ function rowToUser(row: UserRow): User {
     id: row.id,
     name: row.name,
     email: row.email ?? undefined,
+    title: row.role ?? undefined,
     role: row.role ?? undefined,
     notes: row.notes ?? undefined,
     emailAliases: row.emailAliases ? (JSON.parse(row.emailAliases) as string[]) : [],
@@ -215,14 +216,29 @@ export type IdentityEvent = {
   createdAt: string;
 };
 
+function storedIdentityTitle(eventType: string, value: unknown): unknown {
+  if (
+    (eventType === "profile_changed" || eventType === "manual_merge") &&
+    value &&
+    typeof value === "object" &&
+    "title" in value
+  ) {
+    const { title, ...fields } = value;
+    return "role" in fields ? fields : { ...fields, role: title };
+  }
+  return value;
+}
+
 function rowToEvent(row: IdentityEventRow): IdentityEvent {
+  const decode = (json: string | null): unknown =>
+    json === null ? null : storedIdentityTitle(row.eventType, JSON.parse(json));
   return {
     id: row.id,
     userId: row.userId,
     eventType: row.eventType,
     actor: row.actor,
-    before: row.beforeJson == null ? null : (JSON.parse(row.beforeJson) as unknown),
-    after: row.afterJson == null ? null : (JSON.parse(row.afterJson) as unknown),
+    before: decode(row.beforeJson),
+    after: decode(row.afterJson),
     createdAt: row.createdAt,
   };
 }
@@ -342,8 +358,8 @@ export async function recordIdentityEvent(
     userId,
     eventType,
     actor: actorString(actor),
-    beforeJson: before == null ? null : JSON.stringify(before),
-    afterJson: after == null ? null : JSON.stringify(after),
+    beforeJson: before == null ? null : JSON.stringify(storedIdentityTitle(eventType, before)),
+    afterJson: after == null ? null : JSON.stringify(storedIdentityTitle(eventType, after)),
     createdAt: new Date().toISOString(),
   });
 }

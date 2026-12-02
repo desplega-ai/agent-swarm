@@ -84,6 +84,13 @@ export const patchScheduleInputSchema = z.object({
   targetAgentId: z.string().nullable().optional().describe("New target agent ID"),
   timezone: z.string().optional().describe("New timezone"),
   enabled: z.boolean().optional().describe("Enable or disable the schedule"),
+  nextRunAt: z
+    .string()
+    .datetime({ offset: true })
+    .optional()
+    .describe(
+      "Replacement deadline for a pending one-time schedule. May be set while enabling it.",
+    ),
   model: z
     .string()
     .trim()
@@ -190,6 +197,7 @@ export const registerPatchScheduleTool = (server: McpServer) => {
         targetAgentId,
         timezone,
         enabled,
+        nextRunAt,
         model,
         modelTier,
         profile,
@@ -401,11 +409,12 @@ export const registerPatchScheduleTool = (server: McpServer) => {
 
         // Recalculate nextRunAt based on schedule type
         if (schedule.scheduleType === "one_time") {
-          // One-time schedules: no recalculation of nextRunAt via cron/interval
-          if (enabled === false) {
-            updateData.nextRunAt = null;
+          if (enabled === true && !(nextRunAt ?? schedule.nextRunAt)) {
+            return toolErr("Set nextRunAt to enable a one-time schedule without a deadline.");
           }
+          if (nextRunAt !== undefined) updateData.nextRunAt = nextRunAt;
         } else {
+          if (nextRunAt !== undefined) return toolErr("nextRunAt is only for one-time schedules.");
           // Validate merged timing before recalc — runs BEFORE the enabled===false
           // skip-recalc branch so disabling cannot bypass the invariant.
           const timing = mergeScheduleTiming(

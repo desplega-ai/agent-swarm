@@ -1,6 +1,7 @@
 import { ChevronRight } from "lucide-react";
 import { type ReactNode, useCallback, useId, useState } from "react";
 import { Link } from "react-router-dom";
+import { useCanSeeHref } from "@/lib/command-palette/routes-context";
 import { cn } from "@/lib/utils";
 
 const COLLAPSE_KEY = "agent-swarm:home:collapsed:";
@@ -123,6 +124,8 @@ export function HomeWidget({
 
 /** The header action of a widget: a quiet text link. */
 export function HomeWidgetLink({ to, children }: { to: string; children: ReactNode }) {
+  // An action that only opens a page the caller's role hides is left out.
+  if (!useCanSeeHref()(to)) return null;
   return (
     <Link
       to={to}

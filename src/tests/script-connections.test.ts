@@ -746,8 +746,10 @@ describe("script connections", () => {
       markMigrationApplied(database, "388_workflow_runs_retention_order.sql");
       // 399 alters roles, which this fixture does not create.
       markMigrationApplied(database, "399_role_sections.sql");
-      // 402 alters pages, which this fixture does not create (see 269).
-      markMigrationApplied(database, "402_page_kit.sql");
+      // 406 deletes from role_permissions, which this fixture does not create.
+      markMigrationApplied(database, "406_custom_roles_drop_code_running_verbs.sql");
+      // 409 alters pages, which this fixture does not create (see 269).
+      markMigrationApplied(database, "409_page_kit.sql");
 
       const id = crypto.randomUUID();
       const now = new Date().toISOString();

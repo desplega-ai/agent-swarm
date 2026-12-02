@@ -169,6 +169,7 @@ The authenticated user MCP exposes only task content and model controls. It assi
 | `requiredCapabilities` | array | No | Capabilities required for task routing |
 | `leadOnly` | boolean | No | Structured authorization constraint for privileged work. Only Lead agents may be assigned, offered, or claim the task; the platform never infers this from task text. |
 | `parentTaskId` | uuid | No | Parent task for session continuity |
+| `startSession` | boolean | No | Lead only. Queues a separate Sessions thread for the calling Lead on behalf of the current task's requester. Supply a writable use-case `key` and omit `agentId`, `offerMode`, `parentTaskId`, `taskType`, and the Slack routing fields. The requester can open the thread and reply in Sessions. |
 | `key` | string | No | Logical asset namespace. Child tasks inherit their parent's namespace when provided |
 | `dir` | string | No | Working directory (absolute path) for the agent to start in |
 | `model` | string | No | Concrete model override for this task. Interpreted by the assignee's harness/provider and wins over `modelTier` when both are present. |
@@ -189,7 +190,7 @@ Slack metadata and `requestedByUserId` are auto-inherited from the creator's cur
 
 ### list-model-profiles
 
-List model profiles: named harness + model + effort combinations. Pass a profile's name as `profile` on `send-task` (or `task-action` `create`) to run that task on it, or set it as an agent's default through `PATCH /api/agents/{id}/runtime`. A profile runs only on its own harness. `fallbacks` are the same-harness profiles a task hops to, in order, when a provider error (rate limit, seat, overload, auth, empty key pool) ends it; with no fallback left the task fails as before. Profile writes are operator-only.
+List model profiles: named harness + model + effort combinations. Pass a profile's name as `profile` on `send-task` (or `task-action` `create`) to run that task on it, or set it as an agent's default through `PATCH /api/agents/{id}/runtime`. A profile runs only on its own harness. `fallbacks` are the same-harness profiles a task hops to, in order, when a provider error (rate limit, seat, overload, auth, empty key pool) ends it; with no fallback left the task fails as before. Profile writes are operator-only. Each profile carries `seed`, the same seed status `GET /api/model-profiles` returns: `null` for a custom profile, else its source and, for a tier seed, its tier, state (`default`, `refresh-pending`, `edited`) and defaults.
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
@@ -678,6 +679,8 @@ Manage recurring and one-time task automation. Workers can manage schedules by d
 Schedules accept a logical asset `key`; tasks they create inherit that namespace. `list-schedules` supports exact `key` and subtree `keyPrefix` filters, while `update-schedule` and `patch-schedule` can move a schedule by updating its key.
 
 **One-time schedules** (v1.36.0): Set `scheduleType: "one_time"` with either `delayMs` (relative delay) or `runAt` (absolute ISO datetime). One-time schedules auto-disable after execution. `list-schedules` hides completed one-time schedules by default (`hideCompleted: true`).
+
+To resume an unfired one-time schedule whose deadline is missing, pass `enabled: true` and an ISO 8601 `nextRunAt` timestamp together to `update-schedule` or `patch-schedule`.
 
 `patch-schedule` is the shallow-update variant: provide only the fields you want
 to overwrite and leave the rest of the stored row untouched.
@@ -1588,7 +1591,8 @@ Create, update, delete, or list user profiles in the user registry. Lead-only. I
 | `userId` | string | No | User ID (required for update/delete/get) |
 | `name` | string | No | Display name (required for create) |
 | `email` | string | No | Primary email address |
-| `role` | string | No | Role (e.g., "founder", "engineer") |
+| `title` | string | No | Profile title (for example, "founder" or "engineer"). |
+| `role` | string | No | Deprecated alias for `title`. If both fields differ, the request fails. |
 | `notes` | string | No | Free-form notes |
 | `identities` | array\<\{kind, externalId}\> | No | Declarative list of platform identities. On `create` every entry is linked; on `update` the diff is applied. |
 | `emailAliases` | array\<string\> | No | Additional email addresses. Diff vs current emits `email_added` / `email_removed` events on update. |

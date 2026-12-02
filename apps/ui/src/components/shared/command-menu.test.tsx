@@ -44,6 +44,7 @@ const REAL = [
   "lib/command-palette/match",
   "lib/command-palette/recents",
   "lib/command-palette/route-meta",
+  "lib/command-palette/routes-context",
   "lib/command-palette/task-result",
   "lib/command-palette/use-palette-identity",
   "lib/config",
@@ -52,8 +53,9 @@ const REAL = [
 ];
 for (const path of REAL) mock.module(`@/${path}`, () => require(join(UI_SRC, path)));
 
-// Data the palette reads besides search: none. Admin-only and gated
-// providers hide, so only tasks, agents and pages search.
+// Data the palette reads besides search: none. A Requester on an API that
+// sends no page list sees the legacy pages, so only tasks, agents, pages and
+// apps search (files need Comb).
 const noData = () => ({ data: undefined });
 const noop = () => ({ mutate: () => {} });
 mock.module("@/api/hooks/use-tasks", () => ({
@@ -67,7 +69,15 @@ mock.module("@/api/hooks/use-agents", () => ({ useAgents: noData }));
 mock.module("@/api/hooks/use-feature-gate", () => ({ useVersionGate: () => () => true }));
 mock.module("@/app/status-context", () => ({ useStatusContext: noData }));
 mock.module("@/lib/runtime-pools", () => ({ useRuntimePoolsGate: () => ({ open: false }) }));
-mock.module("@/lib/use-can", () => ({ useIsAdmin: () => false }));
+mock.module("@/lib/use-can", () => ({
+  ...require("../../lib/use-can"),
+  useGrantsState: () => ({
+    operatorTab: false,
+    pending: false,
+    fresh: true,
+    grants: { grantsAll: false, verbs: [], roles: ["requester"] },
+  }),
+}));
 mock.module("@/api/hooks/use-agent-fs", () => ({ useCombSearch: noData }));
 mock.module("@/contexts/agent-fs-context", () => ({
   useAgentFs: () => ({ orgId: null, driveId: null }),
@@ -102,7 +112,7 @@ let asked: string[] = [];
 const realFetch = globalThis.fetch;
 globalThis.fetch = (async (input: string | URL | Request) => {
   const url = new URL(String(input));
-  if (url.pathname !== "/api/tasks") return BunResponse.json({ agents: [], pages: [] });
+  if (url.pathname !== "/api/tasks") return BunResponse.json({ agents: [], pages: [], apps: [] });
   const key = `${localStorage.getItem(USER_KEY)}:${url.searchParams.get("search")}`;
   asked.push(key);
   const rows = answers[key];
