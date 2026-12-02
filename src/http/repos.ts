@@ -68,7 +68,7 @@ const createRepo = route({
     400: { description: "Validation error", schema: z.object({ error: z.string() }) },
     403: {
       description:
-        "Only the lead, the operator or a user can turn allowMerge on, set a mergePolicy or enable hooks",
+        "Only the lead, the operator or a user can turn allowMerge on or set a mergePolicy. Enabling hooks also needs the lead, the operator or an admin",
       schema: z.object({ error: z.string() }),
     },
     409: { description: "Duplicate repo", schema: z.object({ error: z.string() }) },
@@ -96,7 +96,7 @@ const updateRepo = route({
     200: { description: "Repo updated", schema: SwarmRepoSchema },
     403: {
       description:
-        "Only the lead, the operator or a user can change allowMerge, mergePolicy, url, clonePath or hooks",
+        "Only the lead, the operator or a user can change allowMerge or mergePolicy. A url, clonePath or hooks change needs the lead, the operator or an admin",
       schema: z.object({ error: z.string() }),
     },
     404: { description: "Repo not found", schema: z.object({ error: z.string() }) },

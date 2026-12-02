@@ -225,16 +225,7 @@ function areaProbes(missing: string, agentId: string, nonce: string): Record<str
       ["heartbeat.trigger", "POST", "/api/heartbeat/checklist", 200],
       ["prompt-template.write", "PUT", "/api/prompt-templates", 400, {}],
       ["repo.merge-policy.write", "POST", "/api/repos", 400, {}],
-      ["repo.exec-config.write", "PUT", `/api/repos/${missing}`, 404, { clonePath: "/repo" }],
       ["repo.delete", "DELETE", `/api/repos/${missing}`, 404],
-      [
-        "extension.write",
-        "POST",
-        "/api/extensions/install",
-        404,
-        { template: "rbac-area-missing-template" },
-      ],
-      ["extension.activate", "POST", `/api/extensions/${missing}/disable`, 404],
     ],
     "usage-budgets": [["budget.write", "DELETE", `/api/budgets/user/${missing}`, 404]],
   };
@@ -330,10 +321,14 @@ export const rbacAreaLevels: Scenario = {
         "X-Agent-ID required for scripts API",
       ],
     ];
-    const repoExec = probesByArea.configuration?.find(
-      ([verb]) => verb === "repo.exec-config.write",
-    );
-    expect(repoExec, "expected a repo exec-config admission probe");
+    // Admin only: no area grants it. A fixture role holds it alone to exercise alsoAdmits.
+    const repoExec: Probe = [
+      "repo.exec-config.write",
+      "PUT",
+      `/api/repos/${missing}`,
+      404,
+      { clonePath: "/repo" },
+    ];
     const specialRoles: [string, AreaProbe[], string[]?][] = [
       // Exercise alsoAdmits with a role that lacks the route's primary permission.
       ["repo-exec-config", [repoExec]],
@@ -435,6 +430,18 @@ export const rbacAreaLevels: Scenario = {
               !verbs.includes("config.delete.any"),
             "Configuration Manage excludes both swarm config write verbs",
           );
+          for (const verb of ["repo.exec-config.write", "extension.write", "extension.activate"]) {
+            expect(
+              Array.isArray(verbs) && !verbs.includes(verb),
+              `Configuration Manage excludes ${verb}: it runs code on workers or in the API`,
+            );
+          }
+        }
+        if (area === "agents-runtime") {
+          expect(
+            Array.isArray(verbs) && !verbs.includes("agent.setup-script.write"),
+            "Agents Manage excludes the setup script write verb",
+          );
         }
         expect(
           Array.isArray(verbs) &&
@@ -486,6 +493,117 @@ export const rbacAreaLevels: Scenario = {
             asRecord(scoped.json).error ===
               "Forbidden: admission: missing permission 'task.create.own'",
             "task creation still fails at RBAC admission",
+          );
+
+          // The merge policy admits the repo routes, but a url, clonePath or hooks change
+          // needs the admin-only verb: workers clone the url and run the hook install.
+          const repo = await api("POST", "/api/repos", {
+            body: {
+              url: `https://github.com/rbac-area/${ctx.nonce}`,
+              name: `rbac-area-${ctx.nonce}`,
+            },
+          });
+          expectStatus(repo, [201], "the operator creates a repo");
+          const repoPath = `/api/repos/${asString(asRecord(repo.json).id, "repo id")}`;
+          // An unchanged value passes: flip the stored hooks setting.
+          const hooksOn = asRecord(asRecord(repo.json).hooks).enabled === true;
+          const execMessage =
+            "Forbidden: changing a repo's url, clonePath or hooks needs 'repo.exec-config.write'.";
+          for (const [label, change] of [
+            ["url", { url: `https://github.com/rbac-area/${ctx.nonce}-other` }],
+            ["clonePath", { clonePath: `/tmp/rbac-area-${ctx.nonce}` }],
+            ["hooks", { hooks: { enabled: !hooksOn } }],
+          ] as const) {
+            const refused = await api("PUT", repoPath, { apiKey, body: change });
+            expectStatus(refused, [403], `Configuration Manage cannot change the repo ${label}`);
+            expect(asRecord(refused.json).error === execMessage, `repo ${label}: ${refused.text}`);
+          }
+          const hooked = await api("POST", "/api/repos", {
+            apiKey,
+            body: {
+              url: `https://github.com/rbac-area/${ctx.nonce}-hooked`,
+              name: `rbac-area-${ctx.nonce}-hooked`,
+              hooks: { enabled: true },
+            },
+          });
+          expectStatus(hooked, [403], "Configuration Manage cannot create a repo with hooks");
+          expectStatus(await api("DELETE", repoPath), [200], "remove the test repo");
+
+          for (const [verb, method, path, body] of [
+            ["extension.write", "POST", "/api/extensions/install", { template: "rbac-area" }],
+            ["extension.activate", "POST", `/api/extensions/${missing}/disable`, undefined],
+          ] as const) {
+            const refused = await api(method, path, { apiKey, body });
+            expectStatus(refused, [403], `Configuration Manage cannot use ${verb}`);
+            expect(
+              asRecord(refused.json).error === `Forbidden: admission: missing permission '${verb}'`,
+              `${verb} fails at admission: ${refused.text}`,
+            );
+          }
+        }
+        if (area === "agents-runtime") {
+          // A worker runs the setup script as bash at boot: Agents Manage edits the
+          // profile, but only an admin changes the script.
+          const profile = `/api/agents/${agentId}/profile`;
+          const setupScript = async () => {
+            const agent = await api("GET", `/api/agents/${agentId}`);
+            expectStatus(agent, [200], "read the agent setup script");
+            return asRecord(agent.json).setupScript ?? null;
+          };
+          const original = await setupScript();
+          const stored = `echo rbac-stored-${ctx.nonce}`;
+          expectStatus(
+            await api("PUT", profile, { body: { setupScript: stored } }),
+            [200],
+            "the operator writes a setup script",
+          );
+          const denied = await api("PUT", profile, {
+            apiKey,
+            body: { setupScript: `echo rbac-denied-${ctx.nonce}` },
+          });
+          expectStatus(denied, [403], "Agents Manage cannot change the setup script");
+          expect(
+            asRecord(denied.json).error ===
+              "Forbidden: writing a setup script needs 'agent.setup-script.write'",
+            `setup script refusal names the verb: ${denied.text}`,
+          );
+          const unchanged = await api("PUT", profile, {
+            apiKey,
+            body: { setupScript: stored, description: `RBAC area test ${ctx.nonce}` },
+          });
+          expectStatus(unchanged, [200], "Agents Manage resends the same setup script");
+          expect((await setupScript()) === stored, "the refused write left the script as it was");
+
+          const admin = await api("POST", "/api/users", {
+            body: { name: `Setup script admin ${ctx.nonce}` },
+          });
+          expectStatus(admin, [200], "create an admin for the setup script write");
+          const adminId = String(asRecord(asRecord(admin.json).user).id);
+          expectStatus(
+            await api("PUT", `/api/users/${adminId}/roles`, { body: { roles: ["admin"] } }),
+            [200],
+            "assign the admin role",
+          );
+          const adminToken = await api("POST", `/api/users/${adminId}/mcp-tokens`, { body: {} });
+          expectStatus(adminToken, [200], "mint an admin token");
+          const adminKey = asString(asRecord(adminToken.json).plaintext, "admin token");
+          const byAdmin = `echo rbac-admin-${ctx.nonce}`;
+          expectStatus(
+            await api("PUT", profile, { apiKey: adminKey, body: { setupScript: byAdmin } }),
+            [200],
+            "an admin changes the setup script",
+          );
+          expect((await setupScript()) === byAdmin, "the admin write landed");
+          expectStatus(
+            await api("PUT", profile, { body: { setupScript: original ?? "" } }),
+            [200],
+            "restore the setup script",
+          );
+          // People cannot be deleted: leave the extra admin without admin rights.
+          expectStatus(
+            await api("PUT", `/api/users/${adminId}/roles`, { body: { roles: ["viewer"] } }),
+            [200],
+            "demote the setup script admin",
           );
         }
         let taskId: string = missing;
