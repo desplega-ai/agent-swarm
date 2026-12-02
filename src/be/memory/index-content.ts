@@ -9,6 +9,7 @@ import { chunkContent } from "@/be/chunking";
 import { getEmbeddingProvider, getMemoryStore } from "@/be/memory";
 import { assertKeyWritable, type MemoryKeyWriter } from "@/be/memory/key-guard";
 import { refreshLinks, storeLinks } from "@/be/memory/link-resolver";
+import { getStorage } from "@/be/storage";
 import type { AgentMemoryScope, AgentMemorySource } from "@/types";
 import { scrubSecrets } from "@/utils/secret-scrubber";
 
@@ -159,25 +160,29 @@ export async function indexMemoryContent(
     }
   }
 
-  // Async batch embed (fire and forget)
-  (async () => {
-    try {
-      const embeddings = await provider.embedBatch(
-        memories.map((m) => m.content),
-        { kind: "document" },
-      );
-      for (let i = 0; i < embeddings.length; i++) {
-        if (embeddings[i]) {
-          await store.updateEmbedding(memories[i]!.id, embeddings[i]!, provider.name);
+  // Async batch embed (fire and forget), after COMMIT: a caller inside a
+  // transaction (task-learning) must not start the HTTP call for rows that a
+  // retry or a rollback drops. With no transaction open it runs on the next turn.
+  getStorage().afterCommit(() =>
+    (async () => {
+      try {
+        const embeddings = await provider.embedBatch(
+          memories.map((m) => m.content),
+          { kind: "document" },
+        );
+        for (let i = 0; i < embeddings.length; i++) {
+          if (embeddings[i]) {
+            await store.updateEmbedding(memories[i]!.id, embeddings[i]!, provider.name);
+          }
         }
+      } catch (err) {
+        console.error("[memory] Batch embedding failed:", (err as Error).message);
       }
-    } catch (err) {
-      console.error("[memory] Batch embedding failed:", (err as Error).message);
-    }
-  })().catch((err) =>
-    console.error(
-      "[memory] batch embed failed:",
-      scrubSecrets(err instanceof Error ? err.message : String(err)),
+    })().catch((err) =>
+      console.error(
+        "[memory] batch embed failed:",
+        scrubSecrets(err instanceof Error ? err.message : String(err)),
+      ),
     ),
   );
 
