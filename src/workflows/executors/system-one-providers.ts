@@ -1,5 +1,5 @@
 import { DEFAULT_OPENROUTER_BASE_URL, getOpenRouterBaseUrl } from "../../utils/openrouter-base-url";
-import { systemOneEndpointFromBase } from "../../utils/system-one-url";
+import { LOOPBACK_HOSTS, systemOneEndpointFromBase } from "../../utils/system-one-url";
 import type { ExecutorDependencies } from "./base";
 import { CLOUDFLARE_EXTRACT_WIRE, type SystemOneExtractWire } from "./system-one-extract-wire";
 import { OPENAI_DECISIONS_WIRE } from "./system-one-openai-wire";
