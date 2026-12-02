@@ -346,7 +346,7 @@ export async function fetchProfileSyncRejectionBanner(
 
 export async function prependProfileSyncRejectionBanner(
   prompt: string,
-  config: Pick<ProfileSyncOptions, "agentId" | "apiUrl" | "apiKey" | "claudeMdPath">,
+  config: Parameters<typeof fetchProfileSyncRejectionBanner>[0],
   fetchImpl: typeof fetch = fetch,
   readFile: FileReader = readFileIfExists,
 ): Promise<{ prompt: string; injected: boolean }> {

@@ -59,8 +59,8 @@ directory for the profile mirrors, pre-boot backups, `identity-baselines.json`
 and its lock. With the variable unset, workers use the container's `/workspace`
 and keep the baseline file in `/tmp`.
 
-Ordinary local OpenCode tasks build the prompt and private `CLAUDE.md` and
-`TOOLS.md` copies from one `/me` snapshot. The worker keeps the last valid
+New and resumed local OpenCode tasks build the prompt and private `CLAUDE.md`
+and `TOOLS.md` copies from one `/me` snapshot. The worker keeps the last valid
 snapshot if refresh fails and preserves explicit empty fields. OpenCode reads
 the copies from the paths in the prompt while keeping the task's working
 directory and repository instructions. Changes to the copies are not synced;

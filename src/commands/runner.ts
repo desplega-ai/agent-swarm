@@ -3931,9 +3931,8 @@ export type TaskSessionContext = Omit<TaskContextPromptArgs, keyof BasePromptArg
 
 /**
  * The two prompts of one task session. The system prompt depends only on the
- * agent (profile, harness, deployment), so it is byte-identical across that
- * agent's sessions and the provider reads it from cache instead of re-writing
- * it. Everything that varies per task (repository block, scripts-only Slack
+ * agent (profile, harness, deployment) and, for OpenCode, the private
+ * instruction paths. Other task context (repository block, scripts-only Slack
  * note, use-case key, requester profile, checklist nudge, cwd warning) is appended to the task prompt.
  */
 export async function buildTaskSessionPrompts(input: {
@@ -3992,6 +3991,32 @@ export async function buildTaskSessionPrompts(input: {
   });
 
   return { systemPrompt, prompt, parts };
+}
+
+function usesSessionInstructions(adapter: Awaited<ReturnType<typeof createProviderAdapter>>) {
+  return adapter.name === "opencode" && adapter.traits.hasLocalEnvironment;
+}
+
+/** Prepare both forms of the same snapshot before the provider can start. */
+async function prepareTaskSession(
+  input: Parameters<typeof buildTaskSessionPrompts>[0],
+  profile?: IdentityProfileFields,
+) {
+  const instructions = profile ? await stageSessionInstructions(profile) : undefined;
+  try {
+    const prompts = await buildTaskSessionPrompts({
+      ...input,
+      basePromptArgs: { ...input.basePromptArgs, instructionFiles: instructions?.files },
+    });
+    return {
+      ...prompts,
+      instructionFiles: instructions?.files,
+      cleanupInstructions: instructions?.cleanup,
+    };
+  } catch (error) {
+    await instructions?.cleanup();
+    throw error;
+  }
 }
 
 /** A non-2xx answer from `POST /api/agents`; carries the status for retry triage. */
@@ -5647,8 +5672,19 @@ export async function spawnProviderProcess(
   }
 
   // Create promise that handles completion
-  const promise: Promise<ProviderResult> = session
-    .waitForCompletion()
+  let completion: Promise<ProviderResult>;
+  try {
+    completion = session.waitForCompletion();
+  } catch (error) {
+    clearInterval(eventFlushTimer);
+    closeActiveToolSpans("error");
+    sessionSpan.end();
+    Promise.resolve()
+      .then(() => session.abort())
+      .catch(() => {});
+    throw error;
+  }
+  const promise: Promise<ProviderResult> = completion
     .finally(opts.cleanupInstructions)
     .then((result) =>
       withSpanContext(sessionSpan, async () => {
@@ -7622,6 +7658,33 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
   // helper per task to hot-reload skills mid-flight. Skipped for
   // `claude-managed` (cloud sandbox owns skill delivery).
   const lastSkillHash: { current: string | null } = { current: null };
+  const refreshTaskIdentity = async (): Promise<IdentityProfileFields> => {
+    const { fields, changed, changedFields } = await refreshIdentityIfChanged(
+      { apiUrl, apiKey, agentId, role },
+      {
+        soulMd: agentSoulMd,
+        identityMd: agentIdentityMd,
+        toolsMd: agentToolsMd,
+        claudeMd: agentClaudeMd,
+        heartbeatMd: agentHeartbeatMd,
+        name: agentProfileName,
+        description: agentDescription,
+      },
+    );
+    if (changed) {
+      agentSoulMd = fields.soulMd;
+      agentIdentityMd = fields.identityMd;
+      agentToolsMd = fields.toolsMd;
+      agentClaudeMd = fields.claudeMd;
+      agentHeartbeatMd = fields.heartbeatMd;
+      agentProfileName = fields.name;
+      agentDescription = fields.description;
+      console.log(
+        `[${role}] Identity changed — refreshing system prompt (${changedFields.join(", ")})`,
+      );
+    }
+    return fields;
+  };
   if (state.harnessProvider !== "claude-managed") {
     console.log(`[${role}] Syncing skills to filesystem...`);
     const skillResult = await refreshSkillsIfChanged(
@@ -7725,6 +7788,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
         const resumeWithSyncWarning = await prependProfileSyncRejectionBanner(resumePrompt, {
           ...apiConfig,
           claudeMdPath: resolveClaudeMdPath([state.harnessProvider]),
+          skipInstructionMirrors: usesSessionInstructions(adapter),
         });
         resumePrompt = resumeWithSyncWarning.prompt;
         if (resumeWithSyncWarning.injected) {
@@ -7756,7 +7820,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
         const resumeResolution = resolveResumeSession(state.harnessProvider, resumeCandidates);
         logResumeResolution(role, resumeResolution);
 
-        // Spawn Claude process for resumed task
+        // Spawn a fresh provider session for the resumed task.
         iteration++;
         const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
         const logFile = `${logDir}/${timestamp}-resume-${task.id.slice(0, 8)}.jsonl`;
@@ -7812,31 +7876,6 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
           }
         }
 
-        // Same split as the main task path: stable system prompt, per-task
-        // context (repository, scripts-only Slack note, requester profile,
-        // cwd warning) in the task prompt.
-        const resumeSlackChannelId = (task as { slackChannelId?: string }).slackChannelId;
-        const resumeSession = await buildTaskSessionPrompts({
-          basePromptArgs: basePromptArgs(),
-          additionalSystemPrompt,
-          taskPrompt: resumePrompt,
-          memoryChars: resumeMemoryChars,
-          context: {
-            repoContext: resumeRepoContext,
-            slackContext: resumeSlackChannelId
-              ? {
-                  channelId: resumeSlackChannelId,
-                  threadTs: (task as { slackThreadTs?: string }).slackThreadTs,
-                }
-              : undefined,
-            requestedBy: task.requestedBy,
-            taskKey: task.key,
-            threadParticipants: task.threadParticipants,
-            cwdWarning: missingTaskDirWarning(task.dir, resumeCwd),
-          },
-        });
-        resumePrompt = resumeSession.prompt;
-
         // Per-task runner session ID so session logs are scoped to this task
         const resumeRunnerSessionId = crypto.randomUUID();
 
@@ -7851,13 +7890,43 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
         });
 
         let runningTask: RunningTask;
+        let cleanupInstructions: (() => Promise<void>) | undefined;
         try {
+          const profile = usesSessionInstructions(adapter)
+            ? await refreshTaskIdentity()
+            : undefined;
+          const resumeSlackChannelId = (task as { slackChannelId?: string }).slackChannelId;
+          const resumeSession = await prepareTaskSession(
+            {
+              basePromptArgs: basePromptArgs(adapter, profile),
+              additionalSystemPrompt,
+              taskPrompt: resumePrompt,
+              memoryChars: resumeMemoryChars,
+              context: {
+                repoContext: resumeRepoContext,
+                slackContext: resumeSlackChannelId
+                  ? {
+                      channelId: resumeSlackChannelId,
+                      threadTs: (task as { slackThreadTs?: string }).slackThreadTs,
+                    }
+                  : undefined,
+                requestedBy: task.requestedBy,
+                taskKey: task.key,
+                threadParticipants: task.threadParticipants,
+                cwdWarning: missingTaskDirWarning(task.dir, resumeCwd),
+              },
+            },
+            profile,
+          );
+          cleanupInstructions = resumeSession.cleanupInstructions;
           runningTask = await spawnProviderProcess(
             adapter,
             {
-              prompt: resumePrompt,
+              prompt: resumeSession.prompt,
               logFile,
               systemPrompt: resumeSession.systemPrompt,
+              instructionFiles: resumeSession.instructionFiles,
+              cleanupInstructions: resumeSession.cleanupInstructions,
               additionalArgs: opts.additionalArgs,
               // Native resume deprecated: always undefined. Follow-up continuity flows through
               // the context preamble injected above (see context-preamble.ts).
@@ -7889,6 +7958,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
             logDir,
           );
         } catch (spawnErr) {
+          await cleanupInstructions?.();
           const errMsg = spawnErr instanceof Error ? spawnErr.message : String(spawnErr);
           console.error(
             `[${role}] Failed to spawn process for resumed task ${task.id.slice(0, 8)}: ${errMsg}`,
@@ -8249,8 +8319,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
           { adapter, provider, iteration, taskRunnerSessionId }: Claimed,
           serializeStart: SerializeStart,
         ): Promise<void> => {
-          const useSessionInstructions =
-            provider === "opencode" && adapter.traits.hasLocalEnvironment;
+          const useSessionInstructions = usesSessionInstructions(adapter);
           // Build prompt based on trigger
           let taskMemoryChars = 0;
           let triggerPrompt = await buildPromptForTrigger(
@@ -8457,22 +8526,11 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
           // Refresh the cache under the same lock as the read. Keep the returned
           // snapshot for this task even if another prep refreshes it again.
           const profile = await prepLocks("profile-refresh", async () => {
-            const [skillResult, identityResult] = await Promise.all([
+            const [skillResult, fields] = await Promise.all([
               provider !== "claude-managed"
                 ? refreshSkillsIfChanged({ apiUrl, swarmUrl, apiKey, agentId, role }, lastSkillHash)
                 : null,
-              refreshIdentityIfChanged(
-                { apiUrl, apiKey, agentId, role },
-                {
-                  soulMd: agentSoulMd,
-                  identityMd: agentIdentityMd,
-                  toolsMd: agentToolsMd,
-                  claudeMd: agentClaudeMd,
-                  heartbeatMd: agentHeartbeatMd,
-                  name: agentProfileName,
-                  description: agentDescription,
-                },
-              ),
+              refreshTaskIdentity(),
             ]);
             if (skillResult?.changed && skillResult.summary) {
               agentSkillsSummary = skillResult.summary;
@@ -8480,19 +8538,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
                 `[${role}] Skills changed — refreshing system prompt (${agentSkillsSummary.length} skills)`,
               );
             }
-            if (identityResult.changed) {
-              agentSoulMd = identityResult.fields.soulMd;
-              agentIdentityMd = identityResult.fields.identityMd;
-              agentToolsMd = identityResult.fields.toolsMd;
-              agentClaudeMd = identityResult.fields.claudeMd;
-              agentHeartbeatMd = identityResult.fields.heartbeatMd;
-              agentProfileName = identityResult.fields.name;
-              agentDescription = identityResult.fields.description;
-              console.log(
-                `[${role}] Identity changed — refreshing system prompt (${identityResult.changedFields.join(", ")})`,
-              );
-            }
-            return identityResult.fields;
+            return fields;
           });
 
           // The server refused the task's explicit model for this worker's CLI
@@ -8510,31 +8556,29 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
           const taskIdSlice = trigger.taskId?.slice(0, 8) || "notask";
           const logFile = `${logDir}/${timestamp}-${taskIdSlice}.jsonl`;
 
-          let instructions: Awaited<ReturnType<typeof stageSessionInstructions>> | undefined;
           let runningTask: RunningTask;
+          let cleanupInstructions: (() => Promise<void>) | undefined;
           try {
-            if (useSessionInstructions) {
-              instructions = await stageSessionInstructions(profile);
-            }
-            const taskSession = await buildTaskSessionPrompts({
-              basePromptArgs: {
-                ...basePromptArgs(adapter, profile),
-                instructionFiles: instructions?.files,
+            const taskSession = await prepareTaskSession(
+              {
+                basePromptArgs: basePromptArgs(adapter, profile),
+                additionalSystemPrompt,
+                taskPrompt: triggerPrompt,
+                memoryChars: taskMemoryChars,
+                context: {
+                  repoContext: currentRepoContext,
+                  slackContext: taskSlackContext,
+                  requestedBy: trigger.requestedBy,
+                  checklistNudge: trigger.checklistNudge,
+                  workflowSuggest: trigger.workflowSuggest,
+                  taskKey: (trigger.task as { key?: string } | undefined)?.key,
+                  threadParticipants: trigger.threadParticipants,
+                  cwdWarning,
+                },
               },
-              additionalSystemPrompt,
-              taskPrompt: triggerPrompt,
-              memoryChars: taskMemoryChars,
-              context: {
-                repoContext: currentRepoContext,
-                slackContext: taskSlackContext,
-                requestedBy: trigger.requestedBy,
-                checklistNudge: trigger.checklistNudge,
-                workflowSuggest: trigger.workflowSuggest,
-                taskKey: (trigger.task as { key?: string } | undefined)?.key,
-                threadParticipants: trigger.threadParticipants,
-                cwdWarning,
-              },
-            });
+              useSessionInstructions ? profile : undefined,
+            );
+            cleanupInstructions = taskSession.cleanupInstructions;
             triggerPrompt = taskSession.prompt;
 
             console.log(`\n[${role}] === Iteration ${iteration} ===`);
@@ -8561,8 +8605,8 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
                   prompt: triggerPrompt,
                   logFile,
                   systemPrompt: taskSession.systemPrompt,
-                  instructionFiles: instructions?.files,
-                  cleanupInstructions: instructions?.cleanup,
+                  instructionFiles: taskSession.instructionFiles,
+                  cleanupInstructions: taskSession.cleanupInstructions,
                   additionalArgs: opts.additionalArgs,
                   resumeSessionId,
                   role,
@@ -8599,7 +8643,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
               ),
             );
           } catch (spawnErr) {
-            await instructions?.cleanup();
+            await cleanupInstructions?.();
             const errMsg = spawnErr instanceof Error ? spawnErr.message : String(spawnErr);
             console.error(
               `[${role}] Failed to spawn process for task ${trigger.taskId?.slice(0, 8) || "unknown"}: ${errMsg}`,

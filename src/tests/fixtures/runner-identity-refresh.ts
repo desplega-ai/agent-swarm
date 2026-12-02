@@ -8,6 +8,8 @@ import type { ProviderSessionConfig } from "../../providers/types";
 const scenario = process.argv[2];
 const directory = process.argv[3]!;
 const concurrent = scenario === "concurrent";
+const resumed = scenario.startsWith("resume-");
+const resumeFailure = scenario === "resume-start-failure" || scenario === "resume-wait-failure";
 const toolsPath = join(directory, "TOOLS.md");
 const claudePath = join(directory, "CLAUDE.md");
 const baselinesPath = join(directory, "identity-baselines.json");
@@ -29,6 +31,8 @@ let baselineAtFirstSpawn = "";
 let workspaceClaudeMdAtFirstSpawn = "";
 let firstFilesAfterRefresh: (typeof instructionFiles)[number] | undefined;
 let finishStatus: string | undefined;
+let resumeSessionRemoved = false;
+let resumeSessionAborted = false;
 let releaseFirst!: () => void;
 const finishFirst = new Promise<void>((resolve) => {
   releaseFirst = resolve;
@@ -85,6 +89,8 @@ function finishFixture() {
       baselineAtSecondSpawn: readFileSync(baselinesPath, "utf8"),
       firstFilesAfterRefresh,
       finishStatus,
+      resumeSessionRemoved,
+      resumeSessionAborted,
       firstCleanedUp,
       profile,
       profileWrites,
@@ -159,6 +165,7 @@ mock.module("../../providers/index", () => ({
           baselineAtFirstSpawn = readFileSync(baselinesPath, "utf8");
           workspaceClaudeMdAtFirstSpawn = readFileSync(claudePath, "utf8");
           if (taskCount === 1) finishFixture();
+          if (scenario === "resume-start-failure") throw new Error("Fixture startup failed");
         } else if (concurrent) {
           firstFilesAfterRefresh = readInstructions(readPaths[0]!);
           releaseFirst();
@@ -170,12 +177,18 @@ mock.module("../../providers/index", () => ({
         return {
           sessionId: `session-${captures.length}`,
           onEvent() {},
-          async abort() {},
-          async waitForCompletion() {
-            if (concurrent && !first) return new Promise(() => {});
-            if (concurrent) await finishFirst;
-            firstCompleted = true;
-            return { exitCode: 0, isError: false, output: "Fixture completed" };
+          async abort() {
+            if (first && resumed) resumeSessionAborted = true;
+          },
+          waitForCompletion() {
+            if (first && scenario === "resume-wait-failure")
+              throw new Error("Fixture wait setup failed");
+            return (async () => {
+              if (concurrent && !first) return new Promise<never>(() => {});
+              if (concurrent) await finishFirst;
+              firstCompleted = true;
+              return { exitCode: 0, isError: false, output: "Fixture completed" };
+            })();
           },
         };
       },
@@ -184,7 +197,7 @@ mock.module("../../providers/index", () => ({
 }));
 
 // All requests terminate here, including config/telemetry. No live API or DB
-// is used. The profile changes only after the first provider was spawned.
+// is used. Change the profile after boot for resume, or between ordinary tasks.
 globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
   const url = new URL(input instanceof Request ? input.url : input.toString());
   if (url.pathname === "/me") {
@@ -228,7 +241,7 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
     return Response.json(profile);
   }
   if (url.pathname === "/api/poll") {
-    if (claims === taskCount) {
+    if (resumeFailure || claims === taskCount) {
       firstCleanedUp = !existsSync(readPaths[0]!.claudeMdPath);
       finishFixture();
     }
@@ -265,9 +278,17 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
     });
   }
   if (url.pathname === "/api/agents") return Response.json({ enabledCapabilities: [] });
-  if (url.pathname === "/api/paused-tasks") return Response.json({ tasks: [] });
+  if (url.pathname === "/api/paused-tasks") {
+    if (resumed) profile = changedProfile;
+    return Response.json({
+      tasks: resumed ? [{ id: taskIds[0], task: "Resume identity fixture" }] : [],
+    });
+  }
   if (url.pathname === "/cancelled-tasks") return Response.json({ cancelled: [] });
-  if (url.pathname === `/api/tasks/${taskIds[1]}/finish`) {
+  if (url.pathname === `/api/active-sessions/by-task/${taskIds[0]}` && init?.method === "DELETE") {
+    if (resumed && finishStatus === "failed") resumeSessionRemoved = true;
+  }
+  if (url.pathname === `/api/tasks/${taskIds[resumed ? 0 : 1]}/finish`) {
     finishStatus = JSON.parse(String(init?.body)).status;
   }
   if (url.pathname.startsWith("/api/tasks/")) {

@@ -21,6 +21,8 @@ interface FixtureResult {
   firstFilesAfterRefresh?: FixtureResult["instructionFiles"][number];
   firstCleanedUp: boolean;
   finishStatus?: string;
+  resumeSessionRemoved: boolean;
+  resumeSessionAborted: boolean;
   snapshotDirs: string[];
   profile: FixtureResult["instructionFiles"][number];
   profileWrites: unknown[];
@@ -67,6 +69,39 @@ async function runFixture(scenario: string): Promise<FixtureResult> {
 }
 
 describe("runner per-task identity refresh", () => {
+  test(
+    "a paused OpenCode task resumes with the profile read after boot and two private copies",
+    async () => {
+      const result = await runFixture("resume-success");
+      expect(result.taskPrompts[0]).toContain("Resume identity fixture");
+      expect(result.captures[0]?.includes("Notes changed after task A")).toBe(true);
+      expect(result.instructionFiles[0]).toEqual({
+        claudeMd: notesB,
+        toolsMd: "Tools changed after task A",
+      });
+      expect(result.workspaceClaudeMdAtFirstSpawn).toBe(notesA);
+      expect(result.firstCleanedUp).toBe(true);
+    },
+    CHILD_PROCESS_TEST_BUDGET_MS,
+  );
+
+  for (const scenario of ["resume-start-failure", "resume-wait-failure"]) {
+    test(
+      `${scenario}: failed resume removes the snapshot and finishes the task`,
+      async () => {
+        const result = await runFixture(scenario);
+        expect(result.instructionFiles[0]).toEqual({
+          claudeMd: notesB,
+          toolsMd: "Tools changed after task A",
+        });
+        expect(result.finishStatus).toBe("failed");
+        expect(result.resumeSessionRemoved).toBe(true);
+        expect(result.resumeSessionAborted).toBe(scenario === "resume-wait-failure");
+        expect(result.snapshotDirs).toEqual([]);
+      },
+      CHILD_PROCESS_TEST_BUDGET_MS,
+    );
+  }
   test(
     "two sequential claimed tasks spawn with the latest post-boot identity",
     async () => {
