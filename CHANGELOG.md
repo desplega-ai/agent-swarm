@@ -6,6 +6,51 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.16.5] - 2026-12-02
+
+### Added
+- Runner: `RUNNER_PREP_CONCURRENCY` (default `1`) lets a worker prepare several claimed tasks in parallel before their sessions start (#3867).
+- RBAC: workflow approvals match RBAC roles, and the profile title replaces the profile role; new `rbac match-titles [--apply]` CLI command (#3843). The dashboard shows each role only the pages it lists (#3850), and the people page shows the title (#3873).
+- UI: Settings > Models page with model profile editing (#3817).
+- Telemetry: hourly `org.activity` rollup of script runs, HITL requests and workflow steps (#3659).
+- Extensions: `slack-agent-router` template (#3866).
+
+### Changed
+- agent-fs pins bumped 0.18.43 -> 0.18.44.
+- Worker image: claude-code, claude-managed, cursor, amp, grok, kiro and copilot bumped (#3854, #3870); the glab package is verified against a pinned SHA-256 (#3852).
+- Dependencies: 38 minor and patch updates (#3877).
+- Docs: Portless prerequisite for the HTTP inspector (#3861); TLA+ specs synced with main (#3855).
+
+### Fixed
+- Config: API-owned keys are hidden from config by-id reads and the config MCP tools (#3845).
+- MCP OAuth: `offline_access` is requested by default and the dashboard can pick scopes (#3860).
+- Workflows: a step whose checkpoint throws settles instead of re-running every sweep (#3851); fan-out survives a portless retry (#3857); the predicate deadline starts after sandbox setup (#3878).
+- Schedules: pending one-time deadlines survive a pause (#3871).
+- Poll: workers keep claiming pool work after a requester hits their budget (#3859).
+- Models: the catalog refresh writes multi-row INSERTs (#3863).
+- Amp: Amp's own error is kept when stdin breaks on a dying process (#3876).
+- UI: `.html` attachments are allowed in the session composer (#3875); Slack code stays inside its thread message in Sessions prompts (#3874).
+- CI and tests: Postgres client downloads retry (#3862); flaky UI e2e, migration fixture and orphan-PID tests fixed (#3864, #3865, #3886).
+
+## [2.16.4] - 2026-12-01
+
+### Added
+- RBAC: custom roles with per-area levels and a page list, plus a configurable default role for new users (`RBAC_DEFAULT_ROLE`) (#3818); the dashboard gets a Roles page and a role select on People and in invites (#3842).
+- Models: model profile and group reads (REST and `list-model-profiles`) report seed status and defaults (#3816).
+
+### Changed
+- agent-fs pins bumped 0.18.42 -> 0.18.43.
+- Worker image: Docker layers reordered so small changes rebuild less (#3836); opencode, amp and qwen bumped (#3824, #3837).
+- Docs: TLA+ specs synced with main (#3823).
+
+### Fixed
+- Security: agent-token key-status reports are accepted only for pools the agent holds (#3840); agent-token session writes are scoped to the caller in SQL (#3820); the task owner check covers task files and follow-ups (#3819); realtime sockets close when their user token is revoked (#3833); `AGENT_SWARM_API_KEY` stays out of `swarm_config` like `API_KEY` (#3844).
+- RBAC: viewers can open apps and requesters can use them (#3835).
+- HTTP: keep-alive sockets close so the API exits on SIGTERM (#3839); the task list route bounds `limit` and `offset` (#3825).
+- Sessions: threads started by the Lead show up (#3838); Slack renders Sessions follow-up replies as markdown so tables show (#3846).
+- ACP: proxy variables are forwarded to OpenCode and Gemini CLI (#3829).
+- UI: the composer mention list is wider and tells similar rows apart (#3831).
+
 ## [2.16.3] - 2026-11-30
 
 ### Added

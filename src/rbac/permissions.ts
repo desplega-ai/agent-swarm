@@ -25,6 +25,10 @@ export const PERMISSIONS = {
     description: "Update another agent's profile.",
     namespace: "agent",
   },
+  "agent.setup-script.write": {
+    description: "Write an agent's setup script, which its worker runs as bash at boot.",
+    namespace: "agent",
+  },
   "agent.act.any": {
     description: "Act on another agent's scope over HTTP.",
     namespace: "agent",
@@ -418,6 +422,11 @@ export const PERMISSIONS = {
   },
   "app.manage": {
     description: "Create, update, delete, or roll back apps, and inspect app version history.",
+    namespace: "app",
+  },
+  "app.read": {
+    description:
+      "View an app: definition, rows, queries and live updates. No writes, sync or actions.",
     namespace: "app",
   },
   "app.use": {

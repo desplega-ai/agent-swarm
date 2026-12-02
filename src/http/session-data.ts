@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   createSessionLogs,
   getActivePricingRow,
+  getActiveSessionForTask,
   getAllSessionCosts,
   getAttributionByPerson,
   getDashboardCostSummary,
@@ -153,6 +154,7 @@ const createSessionLogsRoute = route({
       schema: z.object({ success: z.literal(true), count: z.number().int().nonnegative() }),
     },
     400: { description: "Validation error" },
+    403: { description: "The task's active session belongs to another agent" },
   },
   rbac: { ungated: "worker telemetry ingest; no user flow writes it" },
 });
@@ -343,6 +345,16 @@ export async function handleSessionData(
   if (createSessionLogsRoute.match(req.method, pathSegments)) {
     const parsed = await createSessionLogsRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
+    // An agent token streams logs only into a task whose active session it owns.
+    const auth = getRequestAuth(req);
+    const caller = auth?.kind === "agent" ? auth.agentId : undefined;
+    if (caller && parsed.body.taskId) {
+      const session = await getActiveSessionForTask(parsed.body.taskId);
+      if (session && session.agentId !== caller) {
+        jsonError(res, "Agent tokens can only write logs for their own agent's session", 403);
+        return true;
+      }
+    }
 
     try {
       await createSessionLogs({
@@ -357,7 +369,7 @@ export async function handleSessionData(
       // provider. Best-effort: a liveness write must never fail log storage.
       if (parsed.body.taskId) {
         try {
-          await refreshActiveSessionOnActivity(parsed.body.taskId);
+          await refreshActiveSessionOnActivity(parsed.body.taskId, undefined, caller);
         } catch (error) {
           console.warn("[HTTP] Failed to refresh session liveness from session logs:", error);
         }

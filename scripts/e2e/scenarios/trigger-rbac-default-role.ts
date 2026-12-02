@@ -21,6 +21,33 @@ export const triggerRbacDefaultRole: Scenario = {
   name: "trigger-rbac-default-role",
   order: 9_370,
   async run(ctx) {
+    const catalog = await ctx.api("GET", "/api/rbac/roles");
+    expectStatus(catalog, [200], "list seeded RBAC roles");
+    const legacySections = [
+      "home",
+      "sessions",
+      "files",
+      "pages",
+      "apps",
+      "approvals",
+      "agents",
+      "tasks",
+    ];
+    const builtins = asRecords(catalog.json, "roles");
+    const expectedSections: [string, string[]][] = [
+      ["requester", legacySections],
+      ["viewer", legacySections],
+      ["auditor", []],
+      ["obs-lite-integration", []],
+    ];
+    for (const [name, expected] of expectedSections) {
+      const sections = builtins.find((role) => role.name === name)?.sections;
+      expect(
+        JSON.stringify(sections) === JSON.stringify(expected),
+        `${name} has the dashboard sections ${JSON.stringify(expected)}, got ${JSON.stringify(sections)}`,
+      );
+    }
+
     const created = await ctx.api("POST", "/api/users", {
       body: { name: `Trigger rbac ${ctx.nonce}`, status: "active" },
     });

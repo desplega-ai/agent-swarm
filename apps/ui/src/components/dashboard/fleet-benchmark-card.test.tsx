@@ -17,7 +17,6 @@ let inbox: InboxItemState[] = [];
 let workflowRunsCompleted = 0;
 let telemetryEnabled = true;
 let cardDismissed = false;
-let role: string | undefined = "admin";
 let tracked: Array<{ event: string; properties: unknown }> = [];
 let inviteCalls: string[] = [];
 let enabled: string[] = [];
@@ -27,7 +26,7 @@ const Box = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
 // The root runner maps "@/" to the API's src/, so point the aliases at the real files.
 const fleetLib = await import("../../lib/fleet-benchmark");
 mock.module("@/lib/fleet-benchmark", () => fleetLib);
-mock.module("@/lib/user-role", () => require("../../lib/user-role"));
+mock.module("@/lib/use-can", () => require("../../lib/use-can"));
 mock.module("@/lib/utils", () => require("../../lib/utils"));
 mock.module("@/hooks/use-dismissible-card-key", () =>
   require("../../hooks/use-dismissible-card-key"),
@@ -70,7 +69,7 @@ mock.module("@/app/status-context", () => ({
   }),
 }));
 mock.module("@/contexts/current-user-context", () => ({
-  useCurrentUser: () => ({ userId: "u1", user: { role } }),
+  useCurrentUser: () => ({ userId: "u1", user: {} }),
 }));
 mock.module("@/hooks/use-config", () => ({
   useConfig: () => ({ config: { apiUrl } }),
@@ -114,6 +113,23 @@ mock.module("@/components/ui/button", () => ({
 mock.module("@/components/ui/input", () => ({ Input: () => <input /> }));
 
 const { FleetBenchmarkCard } = await import("./fleet-benchmark-card");
+const { GrantsContext } = await import("../../lib/use-can");
+type GrantsState = import("../../lib/use-can").GrantsState;
+/** An operator tab: every check passes. */
+const OPERATOR_TAB: GrantsState = {
+  operatorTab: true,
+  pending: false,
+  grants: undefined,
+  fresh: true,
+};
+/** A user-token tab whose role cannot write config. */
+const NO_CONFIG_WRITE: GrantsState = {
+  operatorTab: false,
+  pending: false,
+  fresh: true,
+  grants: { grantsAll: false, roles: ["viewer"], verbs: [] },
+};
+let grants = OPERATOR_TAB;
 
 afterAll(async () => {
   await GlobalRegistrator.unregister();
@@ -129,7 +145,7 @@ beforeEach(() => {
   workflowRunsCompleted = 0;
   cardDismissed = false;
   telemetryEnabled = true;
-  role = "admin";
+  grants = OPERATOR_TAB;
   tracked = [];
   inviteCalls = [];
   enabled = [];
@@ -146,7 +162,12 @@ async function render(): Promise<{
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
-  await act(async () => root.render(<FleetBenchmarkCard />));
+  const view = () => (
+    <GrantsContext.Provider value={grants}>
+      <FleetBenchmarkCard />
+    </GrantsContext.Provider>
+  );
+  await act(async () => root.render(view()));
   return {
     text: () => container.textContent ?? "",
     buttons: [...container.querySelectorAll("button")].map((b) => b.textContent ?? ""),
@@ -155,7 +176,7 @@ async function render(): Promise<{
       await act(async () => button?.click());
     },
     rerender: async () => {
-      await act(async () => root.render(<FleetBenchmarkCard />));
+      await act(async () => root.render(view()));
     },
     cleanup: async () => {
       await act(async () => root.unmount());
@@ -216,7 +237,7 @@ test("basic level: the peer rows are locked, and an admin opens the unlock flow"
 
 test("basic level for a non-admin: no unlock button, a pointer to an admin", async () => {
   benchmark = READY;
-  role = "member";
+  grants = NO_CONFIG_WRITE;
   const view = await render();
   expect(view.buttons).not.toContain("Compare with teams like yours");
   expect(view.text()).toContain("An admin can unlock these");
@@ -292,7 +313,7 @@ test("dismissed benchmark with telemetry off: the perk alone once a workflow com
 test("telemetry off for a non-admin: what it unlocks, no button", async () => {
   benchmark = OFF;
   telemetryEnabled = false;
-  role = "member";
+  grants = NO_CONFIG_WRITE;
   const view = await render();
   expect(view.text()).toContain("An admin can turn it on in Settings.");
   expect(view.buttons).not.toContain("Turn on telemetry");

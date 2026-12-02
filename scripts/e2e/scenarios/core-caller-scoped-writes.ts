@@ -151,6 +151,15 @@ async function activeSessionWrites(ctx: ScenarioContext): Promise<void> {
     expectStatus(response, [201], `offer a task to ${agentId}`);
     return String(asRecord(response.json).id);
   };
+  const postLogs = (taskId: string, apiKey?: string) =>
+    ctx.api("POST", "/api/session-logs", {
+      ...(apiKey ? { apiKey } : {}),
+      body: { sessionId: `logs-${ctx.nonce}`, iteration: 1, taskId, lines: ["line"] },
+    });
+  const logCount = (taskId: string) =>
+    ctx.db.get<{ n: number }>(
+      sql`SELECT COUNT(*) AS n FROM session_logs WHERE "taskId" = ${taskId}`,
+    )?.n ?? 0;
   const offeredToA = await offer(workerA);
   const offeredToB = await offer(workerB);
   const poolId = crypto.randomUUID();
@@ -173,6 +182,8 @@ async function activeSessionWrites(ctx: ScenarioContext): Promise<void> {
       const response = await ctx.api(method, path, { apiKey: tokenA, body });
       expectStatus(response, [403], `agent token ${method} ${path} on another agent's session`);
     }
+    expectStatus(await postLogs(taskB, tokenA), [403], "agent token logs into another's session");
+    expect(Number(logCount(taskB)) === 0, "A refused session-log write was stored");
     expect(beatOf(taskB) === beatB, "A refused write changed the other agent's session row");
     const providerB = ctx.db.get<{ providerSessionId: string | null }>(
       sql`SELECT "providerSessionId" FROM active_sessions WHERE id = ${rowB}`,
@@ -181,6 +192,8 @@ async function activeSessionWrites(ctx: ScenarioContext): Promise<void> {
 
     // Allowed: the agent token on its own session.
     await open(workerA, taskA, tokenA);
+    expectStatus(await postLogs(taskA, tokenA), [201], "agent token logs into its own session");
+    expect(Number(logCount(taskA)) === 1, "The own-session log write was not stored");
     // A task offered to the token's agent has no assignee yet; a pool trigger's synthetic id names no task.
     await open(workerA, offeredToA, tokenA);
     await open(workerA, poolId, tokenA);
@@ -208,6 +221,8 @@ async function activeSessionWrites(ctx: ScenarioContext): Promise<void> {
     );
 
     // Unchanged: the shared key changes any agent's session.
+    expectStatus(await postLogs(taskB), [201], "shared key logs into another agent's session");
+    expect(Number(logCount(taskB)) === 1, "The shared-key log write was not stored");
     const response = await ctx.api("DELETE", `/api/active-sessions/by-task/${taskB}`);
     expectStatus(response, [200], "shared key deletes another agent's session");
     expect(asRecord(response.json).deleted === true, "Shared-key delete removed nothing");

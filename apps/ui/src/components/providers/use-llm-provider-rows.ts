@@ -14,6 +14,7 @@ import {
   type ProviderRow,
   unhealthyCredentialCount,
 } from "@/lib/ai-providers";
+import { useCanRequest } from "@/lib/use-can";
 
 /** The pool vars plus the keys that mark a provider without its own pool as set up. */
 const PRESENCE_KEYS = [
@@ -56,12 +57,14 @@ export interface LlmProviderRows {
 export function useLlmProviderRows(): LlmProviderRows {
   const presenceQuery = useEnvPresence(PRESENCE_KEYS);
   const presence = presenceQuery.data ?? NO_PRESENCE;
-  // Same query keys as `usePoolKeys`, so the side panel shares the cache.
+  // Same query keys as `usePoolKeys`, so the side panel shares the cache. Pool
+  // reads need `config.read.secrets`, as in `usePoolKeys`.
+  const readsSecrets = useCanRequest("config.read.secrets");
   const poolQueries = useQueries({
     queries: LIST_POOL_VARS.map((envVar) => ({
       queryKey: poolKeysQueryKey(envVar),
       queryFn: () => api.fetchPoolKeys(envVar),
-      enabled: presence[envVar] === true,
+      enabled: readsSecrets && presence[envVar] === true,
     })),
     combine: combinePools,
   });
@@ -77,7 +80,7 @@ export function useLlmProviderRows(): LlmProviderRows {
       buildProviderRows({
         pools: Object.fromEntries(
           LIST_POOL_VARS.map((envVar, i) => {
-            const pool = poolQueries.pools[i];
+            const pool = readsSecrets ? poolQueries.pools[i] : undefined;
             // A var that is not set has no keys, even when an old answer is cached.
             return [envVar, presence[envVar] && pool ? pool : undefined];
           }),
@@ -89,6 +92,7 @@ export function useLlmProviderRows(): LlmProviderRows {
         presence,
       }),
     [
+      readsSecrets,
       poolQueries.pools,
       presence,
       codex.data,

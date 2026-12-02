@@ -93,7 +93,7 @@ export function resolveValidationPort(
 ): string | undefined {
   if (validationPassed === undefined) return executorPort;
   if (!next || typeof next !== "object" || Array.isArray(next)) return executorPort;
-  if (executorPort && Object.hasOwn(next, executorPort)) return executorPort;
+  if (executorPort !== undefined && Object.hasOwn(next, executorPort)) return executorPort;
   return validationPassed ? "pass" : "fail";
 }
 
@@ -116,7 +116,7 @@ export function getSuccessors(
     // Fan-out — all targets are parallel successors (port is ignored)
     targetIds.push(...node.next);
   } else {
-    if (port) {
+    if (port !== undefined) {
       // Port-based — look up the specific port
       const targetId = node.next[port];
       if (targetId) targetIds.push(targetId);

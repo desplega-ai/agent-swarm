@@ -19,9 +19,7 @@ export async function loadCompletedStepRouting(
     const step = await getLatestStepForNode(runId, nodeId);
     if (step) stepsByNodeId.set(nodeId, step);
 
-    const successors = step?.nextPort
-      ? getSuccessors(def, nodeId, step.nextPort)
-      : getSuccessors(def, nodeId);
+    const successors = getSuccessors(def, nodeId, step?.nextPort);
     for (const successor of successors) {
       activeEdges.add(`${nodeId}→${successor.id}`);
     }

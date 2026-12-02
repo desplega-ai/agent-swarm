@@ -37,6 +37,7 @@ Placement rules:
 - **Code-dependent COPYs (the "leaf block") live ONLY in the two leaf stages**, duplicated verbatim and marked `KEEP IN SYNC`. Putting them in `worker-base` would invalidate every heavy `worker-full-base` layer on each `src/` edit.
 - New heavy tool? Decide slim-vs-full deliberately: `worker-base` if the entrypoint or a harness needs it to boot, `worker-full-base` otherwise. If a tool is full-only and the entrypoint references it, guard the entrypoint with `command -v` (see the glab / postgres / redis guards in `docker-entrypoint.sh`).
 - Full-only npm globals go in `/opt/global-deps-full` (separate staging dir) — never extend the base `/opt/global-deps` from `worker-full-base`, that rewrites its node_modules into a duplicate layer.
+- **Order layers by how often they change.** A changed layer rebuilds every layer under it in its stage and in every stage built on it. In `worker-full-base`, the pinned standalone CLIs (amp, qwen, copilot, kiro, …; amp moves almost daily) sit below the Playwright/Chromium layers, in ascending bump frequency. In the leaf block and the API runtime stage, the `src/`-derived COPYs (compiled binary, entrypoint helpers, script bundles) come last. A new pinned CLI goes in that tail by its expected bump rate, never above Playwright.
 
 ### Worker boot helpers
 
@@ -130,7 +131,7 @@ Caches to redirect or clean for common tools:
 | npm | `~/.npm` | `NPM_CONFIG_CACHE=/tmp/npm-cache` + `rm -rf /tmp/npm-cache` |
 | pnpm | `~/.local/share/pnpm/store` | `PNPM_HOME=/tmp/pnpm` + clean |
 | Playwright | `~/.cache/ms-playwright` | `PLAYWRIGHT_BROWSERS_PATH=/opt/playwright` (persistent — runtime reads it too) |
-| Bun | `~/.bun/install/cache` | `BUN_INSTALL_CACHE_DIR=/tmp/bun-cache` + clean |
+| Bun | `~/.bun/install/cache` (runtime: `BUN_INSTALL_CACHE_DIR=/workspace/personal/.bun-cache`, same mount as worktrees so installs hardlink) | `BUN_INSTALL_CACHE_DIR=/tmp/bun-cache` + clean |
 | pip | `~/.cache/pip` | `--no-cache-dir` flag, or `PIP_NO_CACHE_DIR=1` |
 | Hugging Face / chonkie / transformers | `~/.cache/huggingface` | clean after install |
 | Generic | `~/.cache/*` | `rm -rf /root/.cache` in the same RUN |

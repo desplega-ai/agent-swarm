@@ -16,17 +16,20 @@ export const SESSION_ACTIVITY_REFRESH_MIN_INTERVAL_MS = 30_000;
  *
  * Scoped to the one session row for this task. The `lastHeartbeatAt < cutoff`
  * guard throttles the write across API processes with no in-memory state and
- * never moves the timestamp backwards. Returns whether the row was written.
+ * never moves the timestamp backwards. With `agentId`, only that agent's row
+ * is written. Returns whether the row was written.
  */
 export async function refreshActiveSessionOnActivity(
   taskId: string,
   minIntervalMs: number = SESSION_ACTIVITY_REFRESH_MIN_INTERVAL_MS,
+  agentId?: string,
 ): Promise<boolean> {
   const nowMs = Date.now();
   const changes = await getStorage().repos.agents.heartbeatActiveSession(
     taskId,
     new Date(nowMs).toISOString(),
     new Date(nowMs - minIntervalMs).toISOString(),
+    agentId,
   );
   return changes > 0;
 }

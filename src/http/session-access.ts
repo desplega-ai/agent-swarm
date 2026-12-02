@@ -171,7 +171,8 @@ export async function deniesNonOwnerTaskWrite(
  * The parent gate shared by `POST /api/tasks` and `POST /api/apps/{id}/actions/{name}`.
  * The child inherits the parent's thread context, so an agent caller must own or
  * have created the parent (`task.parent.attach`; operator and user callers keep
- * their access), and a follow-up in someone else's session needs a write share.
+ * their access), a follow-up in someone else's session needs a write share, and a
+ * non-admin user cannot follow up an ownerless session (`deniesNonOwnerTaskWrite`).
  * Writes the 403 and returns true when denied.
  */
 export async function denyParentAttach(
@@ -199,6 +200,10 @@ export async function denyParentAttach(
   }
   if (!(await hasSessionWrite(req, myAgentId, parentTask.id))) {
     jsonError(res, SESSION_WRITE_DENIED, 403);
+    return true;
+  }
+  if (await deniesNonOwnerTaskWrite(req, parentTask)) {
+    jsonError(res, NOT_YOUR_TASK_DENIED, 403);
     return true;
   }
   return false;

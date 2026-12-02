@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { unlink } from "node:fs/promises";
-import { closeDb, createUser, getDbClient, initDb } from "../be/db";
+import { closeDb, createUser, getDbClient, initDb, upsertSwarmConfig } from "../be/db";
 import {
   attachRole,
   BUILTIN_ROLES,
@@ -16,6 +16,8 @@ import type { PermissionVerb } from "../rbac";
 const TEST_DB_PATH = "./test-rbac-roles.sqlite";
 const REQUESTER_ROLE_ID = "rbac-role-requester";
 const REQUESTER_VERBS = [
+  "app.read",
+  "app.use",
   "checklist.write.own",
   "comb.presence",
   "favorite.write.own",
@@ -202,6 +204,7 @@ describe("ensureRbacSeedsSynced", () => {
 
     const viewerVerbs = await roleVerbs("rbac-role-viewer");
     expect(viewerVerbs).toEqual([
+      "app.read",
       "checklist.write.own",
       "comb.presence",
       "favorite.write.own",
@@ -209,6 +212,7 @@ describe("ensureRbacSeedsSynced", () => {
       "objects.read",
       "page.launch",
       "session.presence",
+      "task.read.own",
     ]);
     for (const verb of viewerVerbs) expect(REQUESTER_VERBS).toContain(verb);
   });
@@ -293,6 +297,17 @@ describe("ensureRbacSeedsSynced", () => {
 
     expect(stats.usersBackfilled).toBe(1);
     expect((await listUserRoles(user.id)).map((role) => role.id)).toEqual([DEFAULT_ROLE_ID]);
+
+    const another = await createUser({ name: "Second Backfilled User" });
+    await detachRole(user.id, "admin");
+    await detachRole(another.id, "admin");
+    await upsertSwarmConfig({ scope: "global", key: "RBAC_DEFAULT_ROLE", value: "viewer" });
+
+    expect((await ensureRbacSeedsSynced({ quiet: true })).usersBackfilled).toBe(2);
+    expect([...(await roleNames(user.id)), ...(await roleNames(another.id))].sort()).toEqual([
+      "admin",
+      "viewer",
+    ]);
   });
 
   test("does not touch users deliberately narrowed to requester-only", async () => {

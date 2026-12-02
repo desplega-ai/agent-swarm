@@ -61,6 +61,8 @@ export interface ConfigCatalogEntry {
   docsUrl?: string;
   /** Read once at boot — saving is not enough, the server must restart. */
   restartRequired?: boolean;
+  /** The server reads the stored value directly on use. */
+  appliesOnSave?: boolean;
   placeholder?: string;
   /** `"image"`: the value is an image URL, previewed live next to the field. */
   preview?: "image";
@@ -216,6 +218,16 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
         ],
         defaultValue: "auto",
         docsUrl: `${DOCS}ui/configuration#task-titles`,
+      },
+      {
+        key: "RUNNER_PREP_CONCURRENCY",
+        label: "Task prep concurrency",
+        description:
+          "Claimed tasks each worker prepares at once (memories, parent context, repo refresh, skills, prompt) before their sessions start. 1 keeps prep sequential. Tasks in prep count toward the worker's task limit. Workers read it live; an agent-scope value overrides this one.",
+        kind: "number",
+        defaultValue: "1",
+        placeholder: "1",
+        docsUrl: `${DOCS}ui/configuration#task-prep-concurrency`,
       },
     ],
   },
@@ -1802,6 +1814,16 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
         kind: "string",
         defaultValue: "",
         docsUrl: `${DOCS}ui/configuration#company-email-domains`,
+      },
+      {
+        key: "RBAC_DEFAULT_ROLE",
+        label: "Default role for new users",
+        description:
+          "Main role for users created outside invites. The saved value takes precedence over the deployment environment. The fallback is admin.",
+        kind: "string",
+        defaultValue: "admin",
+        appliesOnSave: true,
+        docsUrl: `${DOCS}ui/configuration#default-role-for-new-users`,
       },
       {
         key: "RBAC_ENABLED",

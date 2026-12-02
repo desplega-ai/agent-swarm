@@ -57,6 +57,7 @@ Two tsconfigs cover the two runtimes: `tsconfig.json` (Node, `specs`, `fixtures`
 | `swarm` | worker | `{ apiUrl, apiKey, manifest }`. Remote mode returns the env target and skips the spawn. |
 | `seed` | test | The manifest, or `null` in a remote run without `E2E_REMOTE_SEED=1`. Guard with `test.skip(!seed, ...)`. |
 | `api` | test | `get`, `post`, `put`, `delete` against the worker API with the bearer. |
+| `asUser` | test | `asUser(userId)` mints a token for the user. It gives `api` with that token, and `open()`: a tab in its own context whose connection holds the token. The teardown revokes the token. |
 | `clean` | test, auto | Collects console errors and `/api` responses with status 400 or higher. `assertClean()` fails with both lists. |
 | `storageState` | test | Pre-writes `agent-swarm-connections` (the active connection), `swarm:v1:<apiUrl>:current-user` (the identity), a freshly dismissed `swarm:feedback-popup:v1:<apiUrl>:<userId>`, a dismissed GitHub star nudge (`swarm:v1:<apiUrl>:github-star-nudge:<userId>:done`, a persistent toast over the phone composer), and `agent-swarm-sessions-v2-guide=off` (the sessions v2 first-run guide) so no dialog blocks the dashboard. |
 
@@ -98,7 +99,7 @@ The escape hatch backdates the in-progress task by 45 minutes (stalled) and `e2e
 | `E2E_UI_URL` | Deployed dashboard to drive. Without it the static build serves the UI. |
 | `E2E_REMOTE_SEED=1` | Seed once per run (idempotent). Without it seeded specs and id routes are skipped. |
 
-Specs tagged `@local` run only in local mode. None exist yet; the tag is for assertions on escape-hatch state.
+Specs tagged `@local` run only in local mode: assertions on escape-hatch state, and tests that edit or reset shared target state such as the tier seed profiles.
 
 The target API must be 2.5.1 or later, or run with `SWARM_DEV_MODE=true`, for `sessions-v2.spec.ts` and the phone test in `composer-enter-key.spec.ts`. An older API renders the Legacy sessions view, and those tests fail.
 

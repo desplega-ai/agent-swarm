@@ -1,5 +1,6 @@
 import { validateChatSdkAdaptersValue } from "../integrations/chat-sdk/schema";
 import { parseTelemetryRanking, TELEMETRY_RANKING_KEY } from "../ranking/telemetry-ranking";
+import { RoleNameSchema } from "../rbac/role-name";
 import { validateQuickJSPoolSize } from "../scripts-runtime/executors/quickjs-pool-config";
 import { normalizeSlackReactionShortcode } from "../slack/reaction-shortcode";
 import { SLACK_WORKFLOW_BOT_IDS_KEY, validateSlackWorkflowBotIds } from "../slack/workflow-bots";
@@ -69,6 +70,8 @@ export function teamsSdkEnvKeysSql(): string {
 
 const RESERVED_KEYS = new Set([
   "API_KEY",
+  // getApiKey() reads this name before API_KEY, so it is just as env-only.
+  "AGENT_SWARM_API_KEY",
   "SECRETS_ENCRYPTION_KEY",
   "CORS_ALLOW_ANY_ORIGIN",
   "EXTENSION_ALLOW_LEAD_ACTIVATION",
@@ -167,6 +170,14 @@ export function isInternalConfigKey(key: string): boolean {
   return INTERNAL_CONFIG_KEYS.has(key.toLowerCase());
 }
 
+/**
+ * Keys every generic config read (HTTP list, resolved and by-id routes, and the
+ * get-config / list-config MCP tools) leaves out, whatever the caller's role.
+ */
+export function isHiddenFromConfigReads(key: string): boolean {
+  return isApiOnlyConfigKey(key) || isInternalConfigKey(key);
+}
+
 export function internalConfigKeyError(key: string): Error {
   const lower = key.toLowerCase();
   const owner =
@@ -182,7 +193,7 @@ export function internalConfigKeyError(key: string): Error {
  * Keys only a user (a user token or dashboard session) may write or delete.
  * With RBAC enabled, that user must be an admin. Agents, including the lead,
  * guests and the shared operator key cannot change them. The deployment env
- * can still seed them.
+ * can still supply defaults.
  * `UI_SPEC_SCRIPT_ACTIONS` decides which scripts a card button may run.
  *
  * shortcut: this stops direct writes, not a determined holder of the
@@ -200,10 +211,19 @@ export function internalConfigKeyError(key: string): Error {
  */
 // WORKFLOW_INPUT_ENV_ALLOWLIST limits which server env vars a workflow can read, so an agent
 // (the lead included) must not widen it.
+export const RBAC_DEFAULT_ROLE_KEY = "RBAC_DEFAULT_ROLE";
+
+export function normalizeConfigKey(key: string): string {
+  return key.toUpperCase() === RBAC_DEFAULT_ROLE_KEY ? RBAC_DEFAULT_ROLE_KEY : key;
+}
+
+export class DefaultRoleConfigError extends Error {}
+
 const HUMAN_ONLY_CONFIG_KEYS = new Set([
   UI_SPEC_SCRIPT_ACTIONS_KEY,
   "WORKFLOW_INPUT_ENV_ALLOWLIST",
   "RESTRICT_WORKER_WRITES",
+  RBAC_DEFAULT_ROLE_KEY,
 ]);
 
 export function isHumanOnlyConfigKey(key: string): boolean {
@@ -211,6 +231,9 @@ export function isHumanOnlyConfigKey(key: string): boolean {
 }
 
 export function humanOnlyConfigKeyError(key: string): string {
+  if (key.toUpperCase() === RBAC_DEFAULT_ROLE_KEY) {
+    return "Changing RBAC_DEFAULT_ROLE requires a user token or dashboard session with full access.";
+  }
   return `Changing key '${key}' requires a user token or dashboard user session. With RBAC enabled, the user must be an admin. Agents and the shared API key cannot change it.`;
 }
 
@@ -530,6 +553,10 @@ function validateWorkflowInputEnvAllowlist(value: unknown): string | null {
 }
 
 const VALIDATED_KEYS: Record<string, ConfigValidator> = {
+  [RBAC_DEFAULT_ROLE_KEY]: (value) =>
+    RoleNameSchema.safeParse(value).success
+      ? null
+      : "RBAC_DEFAULT_ROLE must be a lowercase role name of at most 40 characters",
   SLACK_DEFAULT_TIMEZONE: (value) =>
     isValidTimezone(value) ? null : "SLACK_DEFAULT_TIMEZONE must be a valid IANA timezone",
   ...booleanValidators(["RESTRICT_WORKER_WRITES"]),
@@ -883,6 +910,7 @@ const VALIDATED_KEYS: Record<string, ConfigValidator> = {
   ),
   // 0 is meaningful here: "auto-assign nothing this sweep".
   ...integerValidators(["HEARTBEAT_MAX_AUTO_ASSIGN"], 0),
+  ...integerValidators(["RUNNER_PREP_CONCURRENCY"], 1),
   // 0 disables the `latest:...@stable` soak window.
   ...integerValidators(["MODEL_LATEST_SOAK_DAYS"], 0),
   // 0 turns approval auto-cancellation off.
@@ -940,6 +968,9 @@ export function validateConfigEntry(entry: {
   if (keyError) return keyError;
   if (isReservedConfigKey(entry.key)) return reservedKeyError(entry.key).message;
   if (isInternalConfigKey(entry.key)) return internalConfigKeyError(entry.key).message;
+  if (entry.key.toUpperCase() === RBAC_DEFAULT_ROLE_KEY && entry.scope !== "global") {
+    return "RBAC_DEFAULT_ROLE requires global scope";
+  }
   return (
     validateConfigValue(entry.key, entry.value) ?? validateExportToEnv(entry.key, entry.exportToEnv)
   );
