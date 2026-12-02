@@ -57,8 +57,9 @@ export class DbTransactionDeadlineError extends Error {
  * error the late statement would run on the pool and commit alone.
  */
 export class DbTransactionAbortedError extends Error {
-  constructor() {
-    super("db-client: statement from a transaction that already rolled back");
+  /** `cause`: the statement error that made the engine roll the transaction back, when known. */
+  constructor(options?: { cause?: unknown }) {
+    super("db-client: statement from a transaction that already rolled back", options);
     this.name = "DbTransactionAbortedError";
   }
 }

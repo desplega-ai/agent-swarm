@@ -254,6 +254,109 @@ describe("postgres client", () => {
     expect(await client.query(`SELECT id FROM t9c ORDER BY id`)).toEqual([{ id: 1 }, { id: 2 }]);
   });
 
+  // Review B1: the callback returned, so the context is closed, but COMMIT is
+  // still in flight. A deferred constraint trigger holds it, then fails it. A
+  // detached write and hook in that window must wait for the outcome and fail.
+  test("a detached write during a COMMIT that fails never reaches the pool", async () => {
+    await client.run(`CREATE TABLE b1 (id integer PRIMARY KEY)`);
+    await client.run(`CREATE TABLE b1_side (id integer PRIMARY KEY)`);
+    await client.run(`CREATE FUNCTION b1_fail() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN PERFORM pg_sleep(0.4); RAISE EXCEPTION 'b1 deferred failure'; END $$`);
+    await client.run(`CREATE CONSTRAINT TRIGGER b1_commit AFTER INSERT ON b1
+      DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION b1_fail()`);
+    const hooks: string[] = [];
+    let detached!: Promise<unknown>;
+    const outcome = await client
+      .transaction(async () => {
+        await client.run(`INSERT INTO b1 VALUES (1)`);
+        detached = Bun.sleep(100).then(async () => {
+          try {
+            client.afterCommit(() => {
+              hooks.push("afterCommit");
+            });
+            client.onCommit(() => {
+              hooks.push("onCommit");
+            });
+            return await client.run(`INSERT INTO b1_side VALUES (1)`);
+          } catch (err) {
+            return err;
+          }
+        });
+      })
+      .then(
+        () => null,
+        (err) => err,
+      );
+    expect(outcome).toBeInstanceOf(Error);
+    expect(await detached).toBeInstanceOf(DbTransactionAbortedError);
+    await tick();
+    expect(hooks).toEqual([]);
+    expect(await client.query(`SELECT id FROM b1_side`)).toEqual([]);
+    expect(await client.query(`SELECT id FROM b1`)).toEqual([]);
+  });
+
+  test("a detached write during a COMMIT that succeeds runs after it", async () => {
+    await client.run(`CREATE TABLE b1ok (id integer PRIMARY KEY)`);
+    await client.run(`CREATE TABLE b1ok_side (id integer PRIMARY KEY)`);
+    await client.run(`CREATE FUNCTION b1ok_slow() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN PERFORM pg_sleep(0.4); RETURN NULL; END $$`);
+    await client.run(`CREATE CONSTRAINT TRIGGER b1ok_commit AFTER INSERT ON b1ok
+      DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION b1ok_slow()`);
+    const hooks: string[] = [];
+    let detached!: Promise<unknown>;
+    await client.transaction(async () => {
+      await client.run(`INSERT INTO b1ok VALUES (1)`);
+      detached = Bun.sleep(100).then(async () => {
+        client.afterCommit(() => {
+          hooks.push("afterCommit");
+        });
+        return client.run(`INSERT INTO b1ok_side VALUES (1)`);
+      });
+    });
+    await detached;
+    await tick();
+    expect(hooks).toEqual(["afterCommit"]);
+    expect(await client.query(`SELECT id FROM b1ok_side`)).toEqual([{ id: 1 }]);
+  });
+
+  // Review B2: the caller catches a savepoint error and the outer transaction
+  // commits. A detached continuation of the rolled-back savepoint must not
+  // write or register hooks; the outer transaction stays usable.
+  test("a detached continuation of a rolled-back savepoint cannot write", async () => {
+    await client.run(`CREATE TABLE b2 (id integer PRIMARY KEY)`);
+    const hooks: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let detached!: Promise<unknown>;
+    await client.transaction(async () => {
+      await client.run(`INSERT INTO b2 VALUES (1)`);
+      await client
+        .transaction(async () => {
+          detached = gate.then(async () => {
+            try {
+              client.afterCommit(() => {
+                hooks.push("afterCommit");
+              });
+              return await client.run(`INSERT INTO b2 VALUES (2)`);
+            } catch (err) {
+              return err;
+            }
+          });
+          throw new Error("savepoint fails");
+        })
+        .catch(() => {});
+      release();
+      expect(await detached).toBeInstanceOf(DbTransactionAbortedError);
+      // The outer transaction is still usable.
+      await client.run(`INSERT INTO b2 VALUES (3)`);
+    });
+    await tick();
+    expect(hooks).toEqual([]);
+    expect(await client.query(`SELECT id FROM b2 ORDER BY id`)).toEqual([{ id: 1 }, { id: 3 }]);
+  });
+
   // A pooled read that runs between an UPDATE and its COMMIT sees the old row.
   // A cache keyed on a write epoch must bump it again at COMMIT, before the
   // writer's caller continues: `onCommit` runs then, `afterCommit` a turn later.
