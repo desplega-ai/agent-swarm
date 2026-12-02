@@ -395,6 +395,9 @@ ENV LEAD_SYSTEM_PROMPT=""
 ENV LEAD_SYSTEM_PROMPT_FILE=""
 ENV STARTUP_SCRIPT_STRICT=false
 ENV TEMPLATE_REGISTRY_URL=https://templates.agent-swarm.dev
+# Bun hardlinks node_modules from its cache only when both sit on one mount;
+# agent worktrees live under /workspace/personal, so the cache must too.
+ENV BUN_INSTALL_CACHE_DIR=/workspace/personal/.bun-cache
 ENV PATH="/home/worker/.local/bin:/home/worker/.bun/bin:$PATH"
 
 VOLUME ["/logs"]
