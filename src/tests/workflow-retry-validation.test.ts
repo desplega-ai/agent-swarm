@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { unlink } from "node:fs/promises";
 import { z } from "zod";
 import {
@@ -16,10 +16,11 @@ import {
   type ExecutorDependencies,
   type ExecutorResult,
 } from "../workflows/executors/base";
+import { PropertyMatchExecutor } from "../workflows/executors/property-match";
 import { ExecutorRegistry } from "../workflows/executors/registry";
 import { startRetryPoller, stopRetryPoller } from "../workflows/retry-poller";
 import { interpolate } from "../workflows/template";
-import { waitForRunStatus } from "./workflow-wait";
+import { waitForRunStatus, waitUntil } from "./workflow-wait";
 
 const TEST_DB_PATH = "./test-workflow-retry-validation.sqlite";
 
@@ -171,6 +172,55 @@ afterAll(async () => {
 // ─── Tests ───────────────────────────────────────────────────
 
 describe("Workflow validation and retries", () => {
+  test("a retried node and its validator both resolve declared input aliases", async () => {
+    const retryRegistry = createTestRegistry();
+    const matcher = new PropertyMatchExecutor(mockDeps);
+    retryRegistry.register(matcher);
+    const verdict = { field: "review.verdict", op: "eq", value: "continue" };
+    const workflow = await makeWorkflow({
+      nodes: [
+        {
+          id: "check",
+          type: "property-match",
+          inputs: { review: "trigger.review" },
+          config: { conditions: [verdict] },
+          retry: { strategy: "static", maxRetries: 1, baseDelayMs: 1, maxDelayMs: 1 },
+          validation: {
+            executor: "property-match",
+            config: { conditions: [verdict, { field: "check.passed", op: "eq", value: true }] },
+            mustPass: true,
+          },
+          next: { true: "successor" },
+        },
+        { id: "successor", type: "number-gen", config: { value: 1 } },
+      ],
+    });
+    const firstAttempt = spyOn(matcher, "run").mockRejectedValueOnce(new Error("transient"));
+    try {
+      const runId = await startWorkflowExecution(
+        workflow,
+        { review: { verdict: "continue" } },
+        retryRegistry,
+      );
+      expect((await getWorkflowRunStepsByRunId(runId))[0]?.nextRetryAt).toBeTruthy();
+      startRetryPoller(retryRegistry, 5);
+      await waitUntil(
+        async () => {
+          const run = await getWorkflowRun(runId);
+          return run?.status === "completed" || run?.status === "failed";
+        },
+        () => "The retry did not settle",
+      );
+      expect((await getWorkflowRun(runId))?.status).toBe("completed");
+      expect((await getWorkflowRunStepsByRunId(runId)).map((step) => step.nodeId)).toContain(
+        "successor",
+      );
+    } finally {
+      stopRetryPoller();
+      firstAttempt.mockRestore();
+    }
+  });
+
   test("validation failure on retry exhausts the retry policy", async () => {
     validateCallCount = 0;
     validateAlwaysPass = false;
