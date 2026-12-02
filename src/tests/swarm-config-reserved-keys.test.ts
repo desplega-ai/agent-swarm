@@ -159,6 +159,8 @@ describe("swarm-config reserved keys guard", () => {
     "DESPLEGA_TELEMETRY_ENDPOINT",
     "CLOUDFLARE_API_BASE_URL",
     "GITHUB_APP_INSTALLATION_ID",
+    "AGENT_SWARM_API_KEY",
+    "agent_swarm_api_key",
   ]) {
     test(`rejects deployment-only ${key} through DB, HTTP, and MCP`, async () => {
       const config = { scope: "global" as const, key, value: "true" };
@@ -269,11 +271,16 @@ describe("swarm-config reserved keys guard", () => {
   // ─── DB helper: deleteSwarmConfig ─────────────────────────────────────────
   describe("deleteSwarmConfig", () => {
     test("allows deleting a legacy reserved-key row for cleanup", async () => {
-      const id = await insertLegacyReservedRow("API_KEY", "legacy-value");
+      // Both names getApiKey() reads: a legacy row is never injected into env.
+      for (const key of ["API_KEY", "AGENT_SWARM_API_KEY"]) {
+        const id = await insertLegacyReservedRow(key, "legacy-value");
+        const injectable = await getInjectableGlobalConfigs();
+        expect(injectable.some((config) => config.key === key)).toBe(false);
 
-      expect(await deleteSwarmConfig(id)).toBe(true);
-      const remaining = await getSwarmConfigs({ scope: "global", key: "API_KEY" });
-      expect(remaining).toHaveLength(0);
+        expect(await deleteSwarmConfig(id)).toBe(true);
+        const remaining = await getSwarmConfigs({ scope: "global", key });
+        expect(remaining).toHaveLength(0);
+      }
     });
 
     test("still deletes non-reserved rows", async () => {

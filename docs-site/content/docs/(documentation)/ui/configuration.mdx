@@ -25,6 +25,7 @@ Each row shows a source chip when the underlying environment variable is set on 
 ### Default role for new users
 
 Set `RBAC_DEFAULT_ROLE` in **Security & access** to assign a main role to new users.
+**Settings > Roles** has the same setting as a list, under **Default for new people**.
 Use `admin`, `requester`, `viewer`, or an existing custom role without operator-granted permissions.
 Saving or resetting the setting requires a user session with full access.
 
@@ -569,6 +570,12 @@ still seed normally. Once an external target exists, its schedule can seed on th
 `CHAT_SDK_OWNER_WINDOW_MIN` (number, default `15`, 0 to 1440) applies to Telegram groups only. It is how long after a chat task ends the group keeps the same owner, and the requester's plain messages count only inside this window; everyone else has to mention the bot or reply to it. `0` keeps the owner only while the task is open. DMs and other adapters' threads keep their owner with no time limit. A new value applies to the next message.
 
 Voice-note transcription is configured on the **Transcription** card under **Connect → AI providers**, not on this page. See [Voice notes](/docs/integrations/chat-sdk#voice-notes).
+
+## Task prep concurrency
+
+`RUNNER_PREP_CONCURRENCY` (integer, at least `1`, default `1`) sets how many claimed tasks a worker prepares at once: memories, parent context, repo refresh, skills and prompt, before each session starts. At `1` the worker prepares one task, starts it, then claims the next. Above `1` it claims the next task while earlier ones prepare. Tasks in prep count toward `MAX_CONCURRENT_TASKS`, one git operation runs at a time per clone, follow-ups of one parent start in claim order, and provider sessions start one at a time.
+
+Workers read the value live, so a saved change needs no restart. The row here sets every worker. To raise it for one agent, such as the lead, store an agent-scope value with `set-config`: it overrides the global one.
 
 ## Task titles
 

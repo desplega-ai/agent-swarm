@@ -134,7 +134,7 @@ describe("Phase 3 — /api/poll budget admission gate", () => {
     expect((await getAgentById(worker.id))?.status).toBe("busy");
   });
 
-  test("pending task trigger includes requester role and notes", async () => {
+  test("pending task trigger includes both requester title aliases and notes", async () => {
     const worker = await createAgent({
       name: "w-requester",
       isLead: false,
@@ -160,6 +160,7 @@ describe("Phase 3 — /api/poll budget admission gate", () => {
       id: requester.id,
       name: "Requester One",
       email: "requester@example.com",
+      title: "engineering manager",
       role: "engineering manager",
       notes: "Include implementation detail and test coverage.",
     });

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
   type NewSessionCost,
   type NewSessionLog,
+  PRICING_BATCH_ROWS,
   SESSION_LOG_BATCH_ROWS,
   type SessionSummarySpec,
   type SessionsRepository,
@@ -433,6 +434,15 @@ export function sessionsContract(engine: ContractEngine): void {
         lastUpdatedAt: 500,
         createdAt: 1,
       });
+      // More rows than one multi-row INSERT holds: every batch lands, a collision throws.
+      const many = Array.from({ length: PRICING_BATCH_ROWS * 2 + 1 }, (_, i) =>
+        row(`batch${i}`, "input", 100, i),
+      );
+      await repo.insertPricingRows(many);
+      expect(
+        (await repo.listPricingRows()).filter((r) => r.model.startsWith("batch")).length,
+      ).toBe(many.length);
+      await expect(repo.insertPricingRows([row("batch0", "input", 100, 1)])).rejects.toThrow();
     });
 
     test("findActiveSessionIdentity reads the active session by runner or row id", async () => {
@@ -684,6 +694,7 @@ export function sessionsContract(engine: ContractEngine): void {
       agentTaskSources: ["mcp", "system", "schedule", "workflow"],
       machineSources: ["workflow", "schedule", "system"],
       humanSystemTaskTypes: ["kapso-inbound"],
+      leadSessionTaskType: "lead-session",
     };
     const NOW = "2026-11-21T12:00:00.000Z";
     const insertRoot = (

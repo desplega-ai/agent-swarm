@@ -9,6 +9,7 @@ import {
   resetModelsSnapshotForTests,
   subscribeModelsSnapshot,
 } from "../../lib/models-snapshot";
+import type { GrantsState } from "../../lib/use-can";
 
 // The UI loads the models.dev snapshot lazily; these assertions read it.
 await loadModelsSnapshot();
@@ -20,6 +21,7 @@ GlobalRegistrator.register();
 // react-dom reads the DOM when it first loads: import it after the DOM exists
 // (a static import would load it first and leave later files without events).
 const { createRoot } = await import("react-dom/client");
+const { MemoryRouter } = await import("react-router-dom");
 // Radix picks a no-op layout effect when it first loads with no document.
 mock.module("@radix-ui/react-use-layout-effect", () => ({ useLayoutEffect }));
 afterAll(async () => {
@@ -133,9 +135,11 @@ mock.module("@/lib/acp-target-catalog", () => require("../../lib/acp-target-cata
 mock.module("@/lib/agent-runtime-models", () => require("../../lib/agent-runtime-models"));
 mock.module("@/lib/cost-format", () => require("../../lib/cost-format"));
 mock.module("@/lib/model-vendor", () => require("../../lib/model-vendor"));
+mock.module("@/lib/use-can", () => require("../../lib/use-can"));
 mock.module("@/lib/utils", () => require("../../lib/utils"));
 
 const { TooltipProvider } = await import("../ui/tooltip");
+const { GrantsContext } = await import("../../lib/use-can");
 const { AgentRuntimeSettings, configuredAcpCommand, configuredAcpInvocation } = await import(
   "./agent-runtime-settings"
 );
@@ -462,28 +466,38 @@ const ALL_KEYS = {
   DEEPSEEK_API_KEY: true,
 };
 
+/** A non-admin's grants; `undefined` mounts outside the provider (operator tab, admin). */
+let viewerGrants: GrantsState | undefined;
+
 async function mountSettings(harness: string, credStatus?: Agent["credStatus"]) {
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
   await act(async () => {
     root.render(
-      <TooltipProvider>
-        <AgentRuntimeSettings
-          agent={
-            {
-              id: "agent-1",
-              name: "Worker",
-              isLead: false,
-              status: "idle",
-              harnessProvider: harness,
-              credStatus,
-              createdAt: "",
-              lastUpdatedAt: "",
-            } as Agent
-          }
-        />
-      </TooltipProvider>,
+      // The profile select links to Settings > Models.
+      <MemoryRouter>
+        <GrantsContext.Provider
+          value={viewerGrants ?? { operatorTab: true, pending: false, grants: undefined }}
+        >
+          <TooltipProvider>
+            <AgentRuntimeSettings
+              agent={
+                {
+                  id: "agent-1",
+                  name: "Worker",
+                  isLead: false,
+                  status: "idle",
+                  harnessProvider: harness,
+                  credStatus,
+                  createdAt: "",
+                  lastUpdatedAt: "",
+                } as Agent
+              }
+            />
+          </TooltipProvider>
+        </GrantsContext.Provider>
+      </MemoryRouter>,
     );
   });
   return {
@@ -950,6 +964,28 @@ describe("AgentRuntimeSettings model profile", () => {
     );
     expect(saveButton(view.container)?.disabled).toBe(false);
     await view.unmount();
+  });
+
+  test("Manage profiles links to Settings > Models for an admin only", async () => {
+    const manageLink = (container: HTMLElement) =>
+      [...container.querySelectorAll("a")].find((a) => a.textContent === "Manage profiles");
+    const admin = await mountSettings("claude");
+    expect(manageLink(admin.container)?.getAttribute("href")).toBe("/settings/models");
+    await admin.unmount();
+    // The route is admin-only: a non-admin would be sent to Appearance.
+    viewerGrants = {
+      operatorTab: false,
+      pending: false,
+      grants: { grantsAll: false, verbs: ["agents:update"], roles: ["requester"] },
+    };
+    try {
+      const viewer = await mountSettings("claude");
+      expect(viewer.container.textContent).toContain("Model profile");
+      expect(manageLink(viewer.container)).toBeUndefined();
+      await viewer.unmount();
+    } finally {
+      viewerGrants = undefined;
+    }
   });
 
   test("save sends the profile with no model, custom flag or effort", async () => {

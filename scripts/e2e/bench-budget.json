@@ -5,6 +5,14 @@
     "minimum": 10
   },
   "scenarios": {
+    "apps-export-import": {
+      "commits": 16,
+      "writeStatements": 72,
+      "measured": {
+        "commits": 6,
+        "writeStatements": 60
+      }
+    },
     "audit-attribution-schedules": {
       "commits": 14,
       "writeStatements": 70,
@@ -221,6 +229,14 @@
         "writeStatements": 58
       }
     },
+    "core-lead-started-session": {
+      "commits": 14,
+      "writeStatements": 72,
+      "measured": {
+        "commits": 4,
+        "writeStatements": 60
+      }
+    },
     "core-messaging": {
       "commits": 13,
       "writeStatements": 70,
@@ -349,6 +365,22 @@
         "writeStatements": 0
       }
     },
+    "data-query": {
+      "commits": 15,
+      "writeStatements": 72,
+      "measured": {
+        "commits": 5,
+        "writeStatements": 60
+      }
+    },
+    "data-query-otel": {
+      "commits": 11,
+      "writeStatements": 72,
+      "measured": {
+        "commits": 1,
+        "writeStatements": 60
+      }
+    },
     "defer-wake-pr-checks-done": {
       "commits": 13,
       "writeStatements": 70,
@@ -387,6 +419,14 @@
       "measured": {
         "commits": 2,
         "writeStatements": 58
+      }
+    },
+    "divergence-db-query-json-params": {
+      "commits": 11,
+      "writeStatements": 72,
+      "measured": {
+        "commits": 1,
+        "writeStatements": 60
       }
     },
     "divergence-error-mapping": {
@@ -549,12 +589,36 @@
         "writeStatements": 58
       }
     },
+    "knowledge-apps-action-runs": {
+      "commits": 16,
+      "writeStatements": 72,
+      "measured": {
+        "commits": 6,
+        "writeStatements": 60
+      }
+    },
     "knowledge-apps-app-context": {
       "commits": 13,
       "writeStatements": 70,
       "measured": {
         "commits": 3,
         "writeStatements": 58
+      }
+    },
+    "knowledge-apps-catalog": {
+      "commits": 13,
+      "writeStatements": 72,
+      "measured": {
+        "commits": 3,
+        "writeStatements": 60
+      }
+    },
+    "knowledge-apps-closest-bounds": {
+      "commits": 13,
+      "writeStatements": 72,
+      "measured": {
+        "commits": 3,
+        "writeStatements": 60
       }
     },
     "knowledge-apps-large-model": {
@@ -581,6 +645,14 @@
         "writeStatements": 4
       }
     },
+    "knowledge-apps-patch-node": {
+      "commits": 13,
+      "writeStatements": 72,
+      "measured": {
+        "commits": 3,
+        "writeStatements": 60
+      }
+    },
     "knowledge-apps-primitives": {
       "commits": 13,
       "writeStatements": 14,
@@ -590,6 +662,30 @@
       }
     },
     "knowledge-apps-session-thread-files": {
+      "commits": 13,
+      "writeStatements": 14,
+      "measured": {
+        "commits": 3,
+        "writeStatements": 4
+      }
+    },
+    "knowledge-apps-sync-batched-writes": {
+      "commits": 16,
+      "writeStatements": 305,
+      "measured": {
+        "commits": 6,
+        "writeStatements": 254
+      }
+    },
+    "knowledge-apps-sync-schedule-in-process": {
+      "commits": 42,
+      "writeStatements": 72,
+      "measured": {
+        "commits": 32,
+        "writeStatements": 60
+      }
+    },
+    "knowledge-apps-template-refs": {
       "commits": 13,
       "writeStatements": 14,
       "measured": {
@@ -741,12 +837,28 @@
         "writeStatements": 58
       }
     },
+    "kv-app-namespace-read": {
+      "commits": 14,
+      "writeStatements": 16,
+      "measured": {
+        "commits": 4,
+        "writeStatements": 6
+      }
+    },
     "linear-emulate-flows": {
       "commits": 13,
       "writeStatements": 70,
       "measured": {
         "commits": 3,
         "writeStatements": 58
+      }
+    },
+    "link-preview": {
+      "commits": 10,
+      "writeStatements": 10,
+      "measured": {
+        "commits": 0,
+        "writeStatements": 0
       }
     },
     "llm-emulate-ai": {
@@ -827,6 +939,14 @@
       "measured": {
         "commits": 2,
         "writeStatements": 58
+      }
+    },
+    "ping-serialization-retry": {
+      "commits": 10,
+      "writeStatements": 10,
+      "measured": {
+        "commits": 0,
+        "writeStatements": 0
       }
     },
     "platform-agent-token-permissions": {
@@ -1003,6 +1123,14 @@
       "measured": {
         "commits": 6,
         "writeStatements": 60
+      }
+    },
+    "platform-otel-detached-timers": {
+      "commits": 11,
+      "writeStatements": 11,
+      "measured": {
+        "commits": 1,
+        "writeStatements": 1
       }
     },
     "platform-otel-log-export": {
@@ -1205,6 +1333,38 @@
         "writeStatements": 0
       }
     },
+    "rbac-area-levels": {
+      "commits": 14,
+      "writeStatements": 33,
+      "measured": {
+        "commits": 4,
+        "writeStatements": 23
+      }
+    },
+    "rbac-default-role": {
+      "commits": 15,
+      "writeStatements": 72,
+      "measured": {
+        "commits": 5,
+        "writeStatements": 60
+      }
+    },
+    "rbac-integration-role": {
+      "commits": 17,
+      "writeStatements": 72,
+      "measured": {
+        "commits": 7,
+        "writeStatements": 60
+      }
+    },
+    "rbac-role-management": {
+      "commits": 12,
+      "writeStatements": 149,
+      "measured": {
+        "commits": 2,
+        "writeStatements": 124
+      }
+    },
     "realtime-apps": {
       "commits": 15,
       "writeStatements": 16,
@@ -1283,6 +1443,14 @@
       "measured": {
         "commits": 5,
         "writeStatements": 58
+      }
+    },
+    "script-background-run-tree": {
+      "commits": 16,
+      "writeStatements": 72,
+      "measured": {
+        "commits": 6,
+        "writeStatements": 60
       }
     },
     "script-connections": {
@@ -1445,6 +1613,22 @@
         "writeStatements": 58
       }
     },
+    "script-tool-errors": {
+      "commits": 15,
+      "writeStatements": 72,
+      "measured": {
+        "commits": 5,
+        "writeStatements": 60
+      }
+    },
+    "script-tool-idempotency": {
+      "commits": 16,
+      "writeStatements": 72,
+      "measured": {
+        "commits": 6,
+        "writeStatements": 60
+      }
+    },
     "script-tool-usage": {
       "commits": 14,
       "writeStatements": 70,
@@ -1453,12 +1637,36 @@
         "writeStatements": 58
       }
     },
+    "script-typecheck-host-fs": {
+      "commits": 12,
+      "writeStatements": 72,
+      "measured": {
+        "commits": 2,
+        "writeStatements": 60
+      }
+    },
+    "script-workflow-suggest-scan": {
+      "commits": 14,
+      "writeStatements": 72,
+      "measured": {
+        "commits": 4,
+        "writeStatements": 60
+      }
+    },
     "secrets-backup-data-dir": {
       "commits": 10,
       "writeStatements": 10,
       "measured": {
         "commits": 0,
         "writeStatements": 0
+      }
+    },
+    "skill-install-remote-private": {
+      "commits": 16,
+      "writeStatements": 72,
+      "measured": {
+        "commits": 6,
+        "writeStatements": 60
       }
     },
     "slack-approval-buttons": {
@@ -1613,6 +1821,14 @@
         "writeStatements": 58
       }
     },
+    "slack-feedback-buttons": {
+      "commits": 11,
+      "writeStatements": 72,
+      "measured": {
+        "commits": 1,
+        "writeStatements": 60
+      }
+    },
     "slack-file-download-bounds": {
       "commits": 11,
       "writeStatements": 70,
@@ -1731,6 +1947,14 @@
       "measured": {
         "commits": 1,
         "writeStatements": 58
+      }
+    },
+    "slack-reaction-rate-limit": {
+      "commits": 12,
+      "writeStatements": 72,
+      "measured": {
+        "commits": 2,
+        "writeStatements": 60
       }
     },
     "slack-redefer": {
@@ -2037,6 +2261,22 @@
         "writeStatements": 58
       }
     },
+    "ui-dev-local": {
+      "commits": 15,
+      "writeStatements": 72,
+      "measured": {
+        "commits": 5,
+        "writeStatements": 60
+      }
+    },
+    "ui-dev-remote": {
+      "commits": 13,
+      "writeStatements": 72,
+      "measured": {
+        "commits": 3,
+        "writeStatements": 60
+      }
+    },
     "upgrade-base-db": {
       "commits": 12,
       "writeStatements": 13,
@@ -2045,12 +2285,36 @@
         "writeStatements": 3
       }
     },
+    "upgrade-seeded-model-profiles": {
+      "commits": 11,
+      "writeStatements": 11,
+      "measured": {
+        "commits": 1,
+        "writeStatements": 1
+      }
+    },
+    "upgrade-seeded-schedule-operator-fields": {
+      "commits": 10,
+      "writeStatements": 10,
+      "measured": {
+        "commits": 0,
+        "writeStatements": 0
+      }
+    },
     "webhook-body-limit": {
       "commits": 11,
       "writeStatements": 11,
       "measured": {
         "commits": 1,
         "writeStatements": 1
+      }
+    },
+    "worker-write-gates": {
+      "commits": 12,
+      "writeStatements": 72,
+      "measured": {
+        "commits": 2,
+        "writeStatements": 60
       }
     },
     "workflow-agent-task-crash-window": {

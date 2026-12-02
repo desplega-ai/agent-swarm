@@ -62,6 +62,7 @@ export const PERMISSION_AREA_MAP = {
   "page.delete.any": { area: "pages", level: "manage" },
   "design-system.write": { area: "pages", level: "manage" },
 
+  "app.read": { area: "apps", level: "view" },
   "app.use": { area: "apps", level: "view" },
   "app.manage": { area: "apps", level: "manage" },
 
@@ -252,12 +253,13 @@ export function deriveLevels(
   const visible = new Set(sections);
   return Object.fromEntries(
     AREAS.map(({ id, manageVerbs, pages }) => {
-      const level: Level =
-        manageVerbs.length > 0 && manageVerbs.every((verb) => held.has(verb))
-          ? "manage"
-          : pages.some((page) => visible.has(page))
-            ? "view"
-            : "none";
+      // One Manage verb is enough: a release that adds a verb must not turn a stored
+      // Manage into View. Moving a verb from View to Manage needs a migration.
+      const level: Level = manageVerbs.some((verb) => held.has(verb))
+        ? "manage"
+        : pages.some((page) => visible.has(page))
+          ? "view"
+          : "none";
       return [id, level];
     }),
   ) as Record<AreaId, Level>;

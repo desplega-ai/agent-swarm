@@ -11,7 +11,6 @@ Object.assign(globalThis, {
 const { createRoot } = await import("react-dom/client");
 
 let telemetryEnabled = false;
-let role = "admin";
 let apiVersion: string | null = null;
 let agentFsVersion: string | null = null;
 const started: string[] = [];
@@ -77,9 +76,6 @@ mock.module("@/components/ui/button", () => ({
 mock.module("@/contexts/agent-fs-context", () => ({
   useOptionalAgentFs: () => ({ serverVersion: agentFsVersion }),
 }));
-mock.module("@/contexts/current-user-context", () => ({
-  useCurrentUser: () => ({ user: { role } }),
-}));
 mock.module("@/hooks/use-config", () => ({
   useConfig: () => ({ config: { apiUrl: "https://nudges.example" } }),
 }));
@@ -91,10 +87,27 @@ mock.module("@/hooks/use-dismissible-card-key", () =>
 );
 mock.module("@/lib/telemetry-banner", () => require("../../lib/telemetry-banner"));
 mock.module("@/lib/semver", () => require("../../lib/semver"));
-mock.module("@/lib/user-role", () => require("../../lib/user-role"));
+mock.module("@/lib/use-can", () => require("../../lib/use-can"));
 mock.module("@/lib/utils", () => require("../../lib/utils"));
 
 const { DashboardNudges } = await import("./dashboard-nudges");
+const { GrantsContext } = await import("../../lib/use-can");
+type GrantsState = import("../../lib/use-can").GrantsState;
+/** An operator tab: every check passes. */
+const OPERATOR_TAB: GrantsState = {
+  operatorTab: true,
+  pending: false,
+  grants: undefined,
+  fresh: true,
+};
+/** A user-token tab whose role cannot write config. */
+const NO_CONFIG_WRITE: GrantsState = {
+  operatorTab: false,
+  pending: false,
+  fresh: true,
+  grants: { grantsAll: false, roles: ["viewer"], verbs: [] },
+};
+let grants = OPERATOR_TAB;
 
 const TITLE = "See how your swarm compares";
 let rerender: (() => Promise<void>) | undefined;
@@ -103,9 +116,14 @@ async function mount() {
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
-  await act(async () => root.render(<DashboardNudges />));
+  const view = () => (
+    <GrantsContext.Provider value={grants}>
+      <DashboardNudges />
+    </GrantsContext.Provider>
+  );
+  await act(async () => root.render(view()));
   rerender = async () => {
-    await act(async () => root.render(<DashboardNudges />));
+    await act(async () => root.render(view()));
   };
   cleanup = async () => {
     await act(async () => root.unmount());
@@ -116,7 +134,7 @@ async function mount() {
 
 beforeEach(() => {
   telemetryEnabled = false;
-  role = "admin";
+  grants = OPERATOR_TAB;
   apiVersion = null;
   agentFsVersion = null;
   started.length = 0;
@@ -134,11 +152,11 @@ test("admins with telemetry off see the benchmark banner", async () => {
   expect((await mount()).textContent).toContain(TITLE);
 });
 
-test("members and installs with telemetry on see no banner", async () => {
-  role = "member";
+test("roles without config writes and installs with telemetry on see no banner", async () => {
+  grants = NO_CONFIG_WRITE;
   expect((await mount()).textContent).not.toContain(TITLE);
   await cleanup?.();
-  role = "admin";
+  grants = OPERATOR_TAB;
   telemetryEnabled = true;
   expect((await mount()).textContent).not.toContain(TITLE);
 });

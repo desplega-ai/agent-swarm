@@ -1392,12 +1392,23 @@ export type TaskAttachment = z.infer<typeof TaskAttachmentSchema>;
 // User Identity Types
 // ============================================================================
 
+export const UserTitleFields = {
+  title: z.string().optional().describe("Free-form profile title."),
+  role: z.string().optional().openapi({ deprecated: true }).describe("Deprecated alias for title."),
+};
+
+export function userTitleFieldsAgree({ title, role }: { title?: string; role?: string }): boolean {
+  return title === undefined || role === undefined || title === role;
+}
+
+export const USER_TITLE_CONFLICT = "title and role must match when both are provided";
+
 export const UserSchema = z
   .object({
     id: z.string(),
     name: z.string().min(1),
     email: z.string().optional(),
-    role: z.string().optional(),
+    ...UserTitleFields,
     notes: z.string().optional(),
     emailAliases: z.array(z.string()).default([]),
     preferredChannel: z.string().default("slack"),

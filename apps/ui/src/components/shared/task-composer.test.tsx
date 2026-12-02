@@ -1237,6 +1237,7 @@ describe("TaskComposer on the task page", () => {
     const viewer = {
       operatorTab: false,
       pending: false,
+      fresh: true,
       grants: { grantsAll: false, verbs: ["session.presence"], roles: ["viewer"] },
     };
     const { container, unmount } = await mount(
@@ -1269,6 +1270,14 @@ describe("composer attachment types", () => {
     expect(partitionAttachmentFiles([binary]).error).toContain(
       '"tool.exe" isn\'t an allowed file type',
     );
+  });
+
+  test("HTML files are accepted in any extension case", async () => {
+    const { partitionAttachmentFiles } = await import("../sessions/composer-dock");
+    const files = ["report.html", "page.htm", "INDEX.HTML"].map(
+      (name) => new File([new Uint8Array([1])], name, { type: "text/html" }),
+    );
+    expect(partitionAttachmentFiles(files)).toEqual({ valid: files, error: null });
   });
   test("custom limits: extensions and MIME types, the size cap and the count per message", async () => {
     const { partitionAttachmentFiles } = await import("../sessions/composer-dock");
