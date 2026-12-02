@@ -69,12 +69,18 @@ type TxContext = {
   /** Set once the outermost transaction commits or rolls back. */
   closed: boolean;
   /**
-   * Set when the attempt rolls back. A detached continuation of its callback
-   * must not run its statements outside the transaction: they throw
-   * `DbTransactionAbortedError`, as on Postgres. A committed context is not
+   * Set when this attempt or savepoint rolls back, or when the engine rolled
+   * the transaction back on its own (`INSERT OR ROLLBACK`, some I/O errors).
+   * A late call on the context must not write: its statements, transactions
+   * and commit hooks throw `DbTransactionAbortedError`, as on Postgres. A
+   * context inherits the abort of every ancestor. A committed context is not
    * aborted and keeps the lock-serialized fallback.
    */
   aborted: boolean;
+  /** The statement error that made the engine roll back, when known. */
+  abortCause?: unknown;
+  /** The enclosing transaction; undefined for the outermost attempt. */
+  parent?: TxContext;
   /** Hooks to run after COMMIT; dropped on ROLLBACK. */
   afterCommit: (() => void | Promise<void>)[];
   /** Hooks to run synchronously after COMMIT, before `transaction()` resolves; dropped on ROLLBACK. */
@@ -107,9 +113,53 @@ function runOnCommitHooks(ctx: Pick<TxContext, "onCommit">): void {
   }
 }
 
-/** Throws when the caller runs on the async context of a rolled-back attempt. */
+function abortedAncestor(ctx: TxContext | undefined): TxContext | undefined {
+  for (let c = ctx; c; c = c.parent) if (c.aborted) return c;
+  return undefined;
+}
+
+function abortError(ctx: TxContext): DbTransactionAbortedError {
+  return new DbTransactionAbortedError(
+    ctx.abortCause === undefined ? undefined : { cause: ctx.abortCause },
+  );
+}
+
+/** Throws when the caller runs on the async context of a rolled-back attempt or savepoint. */
 function assertNotAborted(): void {
-  if (txContext.getStore()?.aborted) throw new DbTransactionAbortedError();
+  const aborted = abortedAncestor(txContext.getStore());
+  if (aborted) throw abortError(aborted);
+}
+
+function rootOf(ctx: TxContext): TxContext {
+  let c = ctx;
+  while (c.parent) c = c.parent;
+  return c;
+}
+
+/**
+ * Runs one statement inside the open transaction of `ctx`. When the engine
+ * has rolled the transaction back on its own, SQLite is in autocommit mode:
+ * a later statement would commit alone. The attempt is marked aborted
+ * instead, with the failed statement's error as the cause, and every later
+ * statement throws.
+ */
+function inTransactionStatement<T>(ctx: TxContext, db: Database, op: () => T): T {
+  const aborted = abortedAncestor(ctx);
+  if (aborted) throw abortError(aborted);
+  if (!db.inTransaction) {
+    rootOf(ctx).aborted = true;
+    throw abortError(rootOf(ctx));
+  }
+  try {
+    return op();
+  } catch (err) {
+    if (!db.inTransaction) {
+      const root = rootOf(ctx);
+      root.aborted = true;
+      root.abortCause ??= err;
+    }
+    throw err;
+  }
 }
 
 export function isInTransaction(): boolean {
@@ -486,21 +536,26 @@ class BunSqliteClient implements DbClient {
           // The replayed attempt failed for good: its hooks are the last attempt's.
           ctx.attemptRollback.push(...replayCtx.attemptRollback);
           ctx.afterRollback.push(...replayCtx.afterRollback);
-          // The catch below rolls back before any await.
+          // Marked before the catch below rolls back.
           replayCtx.aborted = true;
           throw err;
         } finally {
           replayCtx.closed = true;
         }
         began = false;
-        db.run("ROLLBACK");
         replayCtx.aborted = true;
+        db.run("ROLLBACK");
         runAttemptRollbackHooks(replayCtx);
         db.run(readOnly ? "BEGIN" : "BEGIN IMMEDIATE");
         began = true;
         this.replayedTransactions += 1;
       }
       const result = await txContext.run(ctx, () => fn(tx));
+      // The engine rolled back while the callback ran (it caught the error):
+      // COMMIT would fail with "no transaction is active". Surface the cause.
+      if (ctx.aborted || !db.inTransaction) {
+        throw ctx.abortCause ?? new DbTransactionAbortedError();
+      }
       // Last point a deadline can stop the write: the throw rolls back in the catch below.
       assertBeforeDeadline(deadlineAt);
       if (readOnly) {
@@ -522,12 +577,14 @@ class BunSqliteClient implements DbClient {
       return { ok: true, value: result };
     } catch (err) {
       if (began) {
+        ctx.aborted = true;
         try {
-          this.getDatabase().run("ROLLBACK");
+          const db = this.getDatabase();
+          // After an engine rollback there is nothing to roll back.
+          if (db.inTransaction) db.run("ROLLBACK");
         } catch {
           // Connection-level failure while rolling back; surface the original error.
         }
-        ctx.aborted = true;
         runAttemptRollbackHooks(ctx);
         for (const hook of ctx.afterRollback) {
           try {
@@ -622,12 +679,8 @@ class BunSqliteClient implements DbClient {
       set closed(value: boolean) {
         ctx.closed = value;
       },
-      get aborted() {
-        return ctx.aborted;
-      },
-      set aborted(value: boolean) {
-        ctx.aborted = value;
-      },
+      aborted: false,
+      parent: ctx,
       afterCommit: [],
       onCommit: [],
       afterRollback: ctx.afterRollback,
@@ -641,8 +694,14 @@ class BunSqliteClient implements DbClient {
       ctx.onCommit.push(...inner.onCommit);
       return result;
     } catch (err) {
-      db.run(`ROLLBACK TO SAVEPOINT ${name}`);
-      db.run(`RELEASE SAVEPOINT ${name}`);
+      // A detached continuation of this callback must not write into the
+      // outer transaction once ROLLBACK TO dropped the savepoint's writes.
+      inner.aborted = true;
+      // After an engine rollback the savepoint is gone with the transaction.
+      if (db.inTransaction) {
+        db.run(`ROLLBACK TO SAVEPOINT ${name}`);
+        db.run(`RELEASE SAVEPOINT ${name}`);
+      }
       throw err;
     } finally {
       ended = true;
@@ -690,7 +749,7 @@ class BunSqliteClient implements DbClient {
     if (ctx && !ctx.closed) {
       const db = this.getDatabase();
       // The transaction holds the lock: the yield after the statement lets only timers and sockets run.
-      return runThenYield(() => timed(() => op(db)));
+      return runThenYield(() => timed(() => inTransactionStatement(ctx, db, () => op(db))));
     }
     let sleptMs = 0;
     let sawBusy = false;
@@ -782,38 +841,33 @@ class BunSqliteClient implements DbClient {
   }
 
   private boundExecutor(ctx: TxContext, savepointEnded?: () => boolean): DbExecutor {
-    const guard = (): Database => {
+    const guarded = <R>(op: (db: Database) => R): R => {
       if (ctx.closed) {
         throw new Error("db-client: transaction executor used after the transaction closed");
       }
       if (savepointEnded?.()) {
         throw new Error("db-client: transaction executor used after its savepoint ended");
       }
-      return this.getDatabase();
+      const db = this.getDatabase();
+      return inTransactionStatement(ctx, db, () => op(db));
     };
     return {
       query: <T>(sql: string, params: DbParam[] = []): Promise<T[]> =>
         runThenYield(() =>
           timedStatement(this.observer, sql, () =>
-            guard()
-              .query<T, DbParam[]>(sql)
-              .all(...params),
+            guarded((db) => db.query<T, DbParam[]>(sql).all(...params)),
           ),
         ),
       get: <T>(sql: string, params: DbParam[] = []): Promise<T | null> =>
         runThenYield(() =>
           timedStatement(this.observer, sql, () =>
-            guard()
-              .query<T, DbParam[]>(sql)
-              .get(...params),
+            guarded((db) => db.query<T, DbParam[]>(sql).get(...params)),
           ),
         ),
       run: (sql: string, params: DbParam[] = []): Promise<{ changes: number }> =>
         runThenYield(() => {
           const result = timedStatement(this.observer, sql, () =>
-            guard()
-              .query(sql)
-              .run(...params),
+            guarded((db) => db.query(sql).run(...params)),
           );
           return { changes: result.changes };
         }),

@@ -91,3 +91,86 @@ test("a detached continuation of a rolled-back transaction cannot write or regis
   expect(await client.query(`SELECT id FROM t9 ORDER BY id`)).toEqual([{ id: 4 }, { id: 5 }]);
   db.close();
 });
+
+// Review B2, SQLite side: the caller catches a savepoint error and the outer
+// transaction commits. A detached continuation of the rolled-back savepoint
+// must not write into the outer transaction or register hooks.
+test("a detached continuation of a rolled-back savepoint cannot write", async () => {
+  const db = new Database(":memory:");
+  const client = createBunSqliteClient(() => db);
+  await client.run(`CREATE TABLE b2 (id integer PRIMARY KEY)`);
+  const hooks: string[] = [];
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let detached!: Promise<unknown>;
+  await client.transaction(async () => {
+    await client.run(`INSERT INTO b2 VALUES (1)`);
+    await client
+      .transaction(async () => {
+        detached = gate.then(async () => {
+          try {
+            client.afterCommit(() => {
+              hooks.push("afterCommit");
+            });
+            return await client.run(`INSERT INTO b2 VALUES (2)`);
+          } catch (err) {
+            return err;
+          }
+        });
+        throw new Error("savepoint fails");
+      })
+      .catch(() => {});
+    release();
+    expect(await detached).toBeInstanceOf(DbTransactionAbortedError);
+    // The outer transaction is still usable.
+    await client.run(`INSERT INTO b2 VALUES (3)`);
+  });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(hooks).toEqual([]);
+  expect(await client.query(`SELECT id FROM b2 ORDER BY id`)).toEqual([{ id: 1 }, { id: 3 }]);
+  db.close();
+});
+
+// Review B3: `INSERT OR ROLLBACK` rolls the whole transaction back inside the
+// engine and leaves SQLite in autocommit mode. A caller that catches the
+// conflict must not commit its next statement alone; the transaction fails
+// with the conflict as its cause.
+test("statements after an engine rollback throw instead of autocommitting", async () => {
+  const db = new Database(":memory:");
+  const client = createBunSqliteClient(() => db);
+  await client.run(`CREATE TABLE b3 (id integer PRIMARY KEY)`);
+  await client.run(`INSERT INTO b3 VALUES (1)`);
+  let conflict: unknown;
+  let later: unknown;
+  const outcome = await client
+    .transaction(async () => {
+      await client.run(`INSERT INTO b3 VALUES (2)`);
+      conflict = await client.run(`INSERT OR ROLLBACK INTO b3 VALUES (1)`).catch((err) => err);
+      later = await client.run(`INSERT INTO b3 VALUES (3)`).catch((err) => err);
+    })
+    .then(
+      () => null,
+      (err) => err,
+    );
+  expect(conflict).toBeInstanceOf(Error);
+  expect(later).toBeInstanceOf(DbTransactionAbortedError);
+  expect((later as Error).cause).toBe(conflict);
+  expect(outcome).toBe(conflict);
+  expect(await client.query(`SELECT id FROM b3 ORDER BY id`)).toEqual([{ id: 1 }]);
+
+  // The bound executor sees the same engine rollback.
+  const boundOutcome = await client
+    .transaction(async (tx) => {
+      await tx.run(`INSERT OR ROLLBACK INTO b3 VALUES (1)`).catch(() => {});
+      return tx.run(`INSERT INTO b3 VALUES (4)`);
+    })
+    .then(
+      () => null,
+      (err) => err,
+    );
+  expect(boundOutcome).toBeInstanceOf(DbTransactionAbortedError);
+  expect(await client.query(`SELECT id FROM b3 ORDER BY id`)).toEqual([{ id: 1 }]);
+  db.close();
+});
