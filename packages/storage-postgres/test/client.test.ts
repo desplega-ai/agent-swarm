@@ -385,6 +385,27 @@ describe("postgres client", () => {
     expect(await client.query(`SELECT id FROM b2w ORDER BY id`)).toEqual([{ id: 1 }]);
   });
 
+  test("a detached write during an outermost rollback is rejected as aborted", async () => {
+    await client.run(`CREATE TABLE b2o (id integer PRIMARY KEY)`);
+    let detached!: Promise<unknown>;
+    await client
+      .transaction(async () => {
+        await client.run(`INSERT INTO b2o VALUES (1)`);
+        detached = (async () => {
+          for (let i = 0; i < 10; i++) await null;
+          try {
+            return await client.run(`INSERT INTO b2o VALUES (2)`);
+          } catch (err) {
+            return err;
+          }
+        })();
+        throw new Error("transaction fails");
+      })
+      .catch(() => {});
+    expect(await detached).toBeInstanceOf(DbTransactionAbortedError);
+    expect(await client.query(`SELECT id FROM b2o`)).toEqual([]);
+  });
+
   // A pooled read that runs between an UPDATE and its COMMIT sees the old row.
   // A cache keyed on a write epoch must bump it again at COMMIT, before the
   // writer's caller continues: `onCommit` runs then, `afterCommit` a turn later.

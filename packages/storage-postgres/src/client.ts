@@ -385,7 +385,15 @@ export class PostgresClient implements DbClient {
             if (this.options.fence && !opts.readOnly) {
               await checkOwnerFence(handle, this.options.fence);
             }
-            const result = await txContext.run(active, () => fn(this.boundExecutor(active)));
+            let result: T;
+            try {
+              result = await txContext.run(active, () => fn(this.boundExecutor(active)));
+            } catch (err) {
+              // Marked before ROLLBACK starts, as for a savepoint: a detached
+              // call during the rollback gets the typed abort error.
+              active.aborted = true;
+              throw err;
+            }
             // A serialization failure inside a savepoint that the callback caught
             // leaves the outer transaction usable, but its reads are no longer
             // serializable: roll back and run the whole callback again.
