@@ -55,6 +55,78 @@ test("Retry does not submit an agent-default execution model as a pin", async ({
   await clean.assertClean();
 });
 
+test("Retry of a group fallback retains the current member and group history", async ({
+  page,
+  seed,
+  api,
+  swarm,
+  clean,
+}) => {
+  test.skip(!seed, "remote run without seed");
+  const worker = await api.post<{ id: string }>("/api/agents", {
+    name: `e2e-retry-group-${crypto.randomUUID()}`,
+    harness_provider: "codex",
+    isLead: false,
+  });
+  const group = `e2e-retry-group-${crypto.randomUUID()}`;
+  await api.post("/api/model-groups", {
+    name: group,
+    members: ["codex-smol", "codex-regular", "codex-smart"],
+  });
+  const root = await api.post<{ id: string }>("/api/tasks", {
+    task: "Retry the synthetic group task.",
+    agentId: worker.id,
+    routingReason: "human_pinned",
+    modelGroup: group,
+    requestedByUserId: seed!.user.id,
+  });
+  const agentCall = async (method: string, path: string, body?: unknown) => {
+    const response = await fetch(`${swarm.apiUrl}${path}`, {
+      method,
+      headers: {
+        Authorization: `Bearer ${swarm.apiKey}`,
+        "X-Agent-ID": worker.id,
+        "Content-Type": "application/json",
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    expect(response.ok).toBe(true);
+    return response.json();
+  };
+  await agentCall("GET", "/api/poll");
+  const hop = await agentCall("POST", `/api/tasks/${root.id}/supersede`, {
+    reason: "provider_fallback",
+    errorClass: "model_window",
+  });
+  const parentId = hop.resumeTaskId as string;
+  await agentCall("GET", "/api/poll");
+  await agentCall("POST", `/api/tasks/${parentId}/finish`, {
+    status: "failed",
+    failureReason: "Synthetic task failure",
+  });
+  await page.goto(`/tasks/${parentId}`);
+  const created = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === "/api/tasks" && response.request().method() === "POST",
+  );
+  await page.getByRole("button", { name: "Retry", exact: true }).filter({ visible: true }).click();
+  const response = await created;
+  expect(response.status()).toBe(201);
+  expect(response.request().postDataJSON()).toMatchObject({
+    parentTaskId: parentId,
+    profile: "codex-regular",
+    continueModelGroup: true,
+  });
+  expect(response.request().postDataJSON()).not.toHaveProperty("modelGroup");
+  expect(response.request().postDataJSON()).not.toHaveProperty("fallbackHops");
+  const child = await response.json();
+  expect(child.profile).toBe("codex-regular");
+  expect(child.modelGroup).toBe(group);
+  expect(child.fallbackHops).toHaveLength(1);
+  await expect(page).toHaveURL(`/tasks/${child.id}`);
+  await clean.assertClean();
+});
+
 test("Home Retry loads full task provenance before copying a worker-default model", async ({
   page,
   seed,

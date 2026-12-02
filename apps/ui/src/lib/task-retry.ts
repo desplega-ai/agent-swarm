@@ -14,6 +14,7 @@ interface RetryTaskInput {
   modelTier?: string;
   profile?: string;
   modelGroup?: string;
+  continueModelGroup?: true;
   effort?: string;
   requestedByUserId?: string;
   source: "ui";
@@ -47,10 +48,10 @@ export function buildRetryInput(
   userId: string | null | undefined,
 ): RetryTaskInput {
   const agentId = task.agentId ?? undefined;
-  // Internal fallback rows can hold both profile and group. Match claim-time
-  // precedence while satisfying the create API's mutually exclusive fields.
+  // A fallback row's group/history comes from the authorized parent on the
+  // server, separately from the mutually exclusive create-time selector.
   const selection = task.profile
-    ? { profile: task.profile }
+    ? { profile: task.profile, ...(task.modelGroup ? { continueModelGroup: true as const } : {}) }
     : task.modelGroup
       ? { modelGroup: task.modelGroup }
       : { model: taskModelPin(task), modelTier: task.modelTier };

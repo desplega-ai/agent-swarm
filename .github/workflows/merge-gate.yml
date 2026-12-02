@@ -175,7 +175,7 @@ jobs:
             DOCKER=$(match "$DOCKER_INPUTS" "$(echo "$CHANGED" | grep -vE '^(src/|scripts/e2e/)' || true)")
             UI_IMAGE=$(match "$UI_IMAGE_INPUTS" "$(echo "$CHANGED" | grep -vE '^src/' || true)")
             if [ "$UI_IMAGE" = "false" ]; then
-              UI_IMAGE=$(match '^src/(utils|themes|telemetry-contract|commands/onboard|rbac)/')
+              UI_IMAGE=$(match '^src/((utils|themes|telemetry-contract|commands/onboard|rbac)/|tasks/model-pin(\.ts)?$)')
             fi
           fi
 

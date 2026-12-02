@@ -79,7 +79,7 @@ describe("serialized Retry model selection", () => {
   const cases: {
     name: string;
     selection: Partial<AgentTask>;
-    expected: Record<string, string>;
+    expected: Record<string, string | boolean>;
   }[] = [
     {
       name: "an agent-default custom profile resolves current defaults again",
@@ -174,7 +174,7 @@ describe("serialized Retry model selection", () => {
       expected: { modelGroup: "example-group" },
     },
     {
-      name: "an internal group fallback row replays the winning task profile exclusively",
+      name: "a group fallback replays its profile and opts into server-owned continuation state",
       selection: {
         profile: "example-fallback-profile",
         modelGroup: "example-group",
@@ -182,7 +182,7 @@ describe("serialized Retry model selection", () => {
         model: reportedModel,
         modelSource: "profile:task",
       },
-      expected: { profile: "example-fallback-profile" },
+      expected: { profile: "example-fallback-profile", continueModelGroup: true },
     },
     {
       name: "a group excludes stale tier and model fields on create",
