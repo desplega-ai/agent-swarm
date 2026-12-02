@@ -1,9 +1,10 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { Readable } from "node:stream";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { closeDb, createAgent, getDbClient, initDb } from "../be/db";
+import { getEmbeddingProvider } from "../be/memory";
 import { expandCandidatesWithGraph } from "../be/memory/graph-expansion";
 import { indexMemoryContent } from "../be/memory/index-content";
 import { MemoryKeyError } from "../be/memory/key-guard";
@@ -1118,5 +1119,50 @@ describe("POST /api/memory/index: sourcePath cannot confer a /longterm tier", ()
     await expect(attempt({ sourcePath: path })).rejects.toBeInstanceOf(MemoryKeyError);
     await expect(attempt({ key: path })).rejects.toThrow(/lead-only/);
     expect(await rowsAt(path)).toEqual([]);
+  });
+});
+
+// PR #149 review B5: the multi-chunk path starts its batch embedding (an HTTP
+// call) in `afterCommit`. A batch from a rolled-back attempt makes no
+// provider call; the committed attempt makes exactly one. A replayed or
+// retried attempt drops its hooks the same way (storage client tests).
+describe("batch embedding runs only after COMMIT", () => {
+  const body = "A long file body that splits into chunks for the batch path. ".repeat(120);
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
+  const indexInside = (sourcePath: string) =>
+    indexMemoryContent({
+      agentId: worker,
+      content: body,
+      name: "batch-embed-probe",
+      scope: "agent",
+      source: "file_index",
+      sourcePath,
+    });
+
+  test("a rolled-back batch makes no provider call; a committed one makes one", async () => {
+    const embedBatch = spyOn(getEmbeddingProvider(), "embedBatch").mockImplementation(
+      async (texts: string[]) => texts.map(() => null),
+    );
+    try {
+      await expect(
+        getDbClient().transaction(async () => {
+          await indexInside("/workspace/personal/memory/rolled-back.md");
+          throw new Error("roll back");
+        }),
+      ).rejects.toThrow("roll back");
+      await settle();
+      expect(embedBatch).toHaveBeenCalledTimes(0);
+
+      await getDbClient().transaction(async () => {
+        await indexInside("/workspace/personal/memory/committed.md");
+        await settle();
+        // Inside the open transaction: the call waits for COMMIT.
+        expect(embedBatch).toHaveBeenCalledTimes(0);
+      });
+      await settle();
+      expect(embedBatch).toHaveBeenCalledTimes(1);
+    } finally {
+      embedBatch.mockRestore();
+    }
   });
 });
