@@ -68,7 +68,7 @@ const createRepo = route({
     400: { description: "Validation error", schema: z.object({ error: z.string() }) },
     403: {
       description:
-        "Only the lead, the operator or a user can turn allowMerge on, set a mergePolicy or enable hooks",
+        "Only the lead, the operator or a user can turn allowMerge on or set a mergePolicy. A person needs admin to create a repo, and an agent needs the lead to enable hooks",
       schema: z.object({ error: z.string() }),
     },
     409: { description: "Duplicate repo", schema: z.object({ error: z.string() }) },
@@ -96,7 +96,7 @@ const updateRepo = route({
     200: { description: "Repo updated", schema: SwarmRepoSchema },
     403: {
       description:
-        "Only the lead, the operator or a user can change allowMerge, mergePolicy, url, clonePath or hooks",
+        "Only the lead, the operator or a user can change allowMerge or mergePolicy. A url, clonePath or hooks change needs the lead, the operator or an admin",
       schema: z.object({ error: z.string() }),
     },
     404: { description: "Repo not found", schema: z.object({ error: z.string() }) },
@@ -178,9 +178,11 @@ export async function handleRepos(
       }
     }
     // A non-lead agent token may create a repo, but not one with hooks enabled: an explicit
-    // `hooks: { enabled: true }` is refused and an omitted `hooks` stores it disabled.
-    const execRefusal = await execConfigRefusal(getRequestAuth(req), "http");
-    if (execRefusal && parsed.body.hooks?.enabled === true) {
+    // `hooks: { enabled: true }` is refused and an omitted `hooks` stores it disabled. A
+    // person always sets the url and the clone path here, so a person needs the exec verb.
+    const auth = getRequestAuth(req);
+    const execRefusal = await execConfigRefusal(auth, "http");
+    if (execRefusal && (parsed.body.hooks?.enabled === true || auth?.kind === "user")) {
       jsonError(res, execRefusal, 403);
       return true;
     }

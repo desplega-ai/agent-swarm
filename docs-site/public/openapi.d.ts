@@ -3705,6 +3705,15 @@ export interface paths {
                         };
                     };
                 };
+                /** @description A person without 'agent.setup-script.write' changed the setup script */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
                 /** @description Agent not found, or changedByAgentId names no agent */
                 404: {
                     headers: {
@@ -20854,7 +20863,7 @@ export interface paths {
                         "application/json": components["schemas"]["SwarmRepo"];
                     };
                 };
-                /** @description Only the lead, the operator or a user can change allowMerge, mergePolicy, url, clonePath or hooks */
+                /** @description Only the lead, the operator or a user can change allowMerge or mergePolicy. A url, clonePath or hooks change needs the lead, the operator or an admin */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -21007,7 +21016,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Only the lead, the operator or a user can turn allowMerge on, set a mergePolicy or enable hooks */
+                /** @description Only the lead, the operator or a user can turn allowMerge on or set a mergePolicy. A person needs admin to create a repo, and an agent needs the lead to enable hooks */
                 403: {
                     headers: {
                         [name: string]: unknown;
