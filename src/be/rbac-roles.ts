@@ -1,6 +1,6 @@
 import type { RoleRow, RoleSummaryRow, Storage } from "@desplega/storage";
 import type { PermissionVerb } from "../rbac";
-import { PermissionVerbSchema } from "../rbac";
+import { isRbacEnabled, PermissionVerbSchema } from "../rbac";
 import { type AreaId, deriveLevels, type Level } from "../rbac/permission-areas";
 import {
   DASHBOARD_SECTION_IDS,
@@ -21,6 +21,7 @@ import { isLiveUserToken, revokeAllUserCredentials } from "./users";
 const rbacRepo = () => getStorage().repos.rbac;
 
 export const DEFAULT_ROLE_ID = "rbac-role-admin";
+const VIEWER_ROLE_ID = "rbac-role-viewer";
 
 type BuiltinRoleDefinition = {
   id: string;
@@ -69,7 +70,7 @@ export const BUILTIN_ROLES = [
     ],
   },
   {
-    id: "rbac-role-viewer",
+    id: VIEWER_ROLE_ID,
     name: "viewer",
     description: "Read-only: no task, approval, app or script writes.",
     isBuiltin: true,
@@ -159,28 +160,28 @@ export async function getDefaultRoleName(): Promise<string> {
   return (await readDefaultRole()).name;
 }
 
-/** `effective` is admin when the configured role does not exist or cannot be a default. */
+/** `effective` is viewer when the configured role does not exist or cannot be a default. */
 export async function describeDefaultRole(): Promise<{
   configured: string;
   effective: string;
   source: DefaultRoleSource;
 }> {
   const { name, source } = await readDefaultRole();
-  const eligible = (await findEligibleDefaultRole(name)) !== null;
-  return { configured: name, effective: eligible ? name : "admin", source };
+  const eligible = name === "admin" || (await findEligibleDefaultRole(name)) !== null;
+  return { configured: name, effective: eligible ? name : "viewer", source };
 }
 
 /** Apply inside the transaction that attaches the user's initial admin role. */
 export async function applyDefaultRole(userId: string): Promise<void> {
   const name = await getDefaultRoleName();
-  if (!name || name === "admin") return;
+  if (name === "admin") return;
 
-  const role = await findEligibleDefaultRole(name);
   const repo = rbacRepo();
-  if (!role || (await repo.countOtherActiveGrantAllUsers(userId)) === 0) return;
+  if ((await repo.countOtherActiveGrantAllUsers(userId)) === 0) return;
+  const role = await findEligibleDefaultRole(name);
 
   await repo.detachUserRole(userId, DEFAULT_ROLE_ID);
-  await repo.attachUserRole(userId, role.id, null);
+  await repo.attachUserRole(userId, role?.id ?? VIEWER_ROLE_ID, null);
 }
 
 export type EffectiveGrant = {
@@ -465,6 +466,26 @@ export class LastAdminError extends Error {
   }
 }
 
+export class RoleManagerChangedError extends Error {
+  constructor() {
+    super("role_manager_changed");
+  }
+}
+
+/**
+ * Recheck the actor inside the role write transaction, with the rule
+ * ensureRoleManager applies at admission: with RBAC on, an active grant-all user.
+ */
+export async function assertActorManagesRoles(
+  actorUserId: string,
+  storage = getStorage(),
+): Promise<void> {
+  if (!isRbacEnabled()) return;
+  if (!(await storage.repos.rbac.isActiveGrantAllUser(actorUserId))) {
+    throw new RoleManagerChangedError();
+  }
+}
+
 /**
  * Throw LastAdminError when removing this user would leave the swarm without
  * an active grant-all user. A merge source (users.mergedIntoUserId set) can no
@@ -479,9 +500,9 @@ export async function assertNotLastAdmin(userId: string): Promise<void> {
 /**
  * Replace a user's RBAC roles. The set holds exactly one primary role
  * (admin, requester, viewer or a custom role) plus any extra roles. Refuses to leave the
- * swarm without an active grant-all user. `actorUserId` is the acting user,
- * or null for the operator key: a user actor gets OperatorGrantedRoleError
- * when the set adds a role with an operator-granted verb. With `expected`, a
+ * swarm without an active grant-all user. `actorUserId` is an active grant-all
+ * user or null for the operator key. A user actor gets OperatorGrantedRoleError
+ * when adding a role with an operator-granted verb. With `expected`, a
  * user whose roles changed since the caller read them is left as is.
  */
 export async function setUserRoles(
@@ -494,6 +515,7 @@ export async function setUserRoles(
   const names = [...new Set(roleNames)];
   const repo = storage.repos.rbac;
   return storage.transaction(async () => {
+    if (actorUserId !== null) await assertActorManagesRoles(actorUserId, storage);
     const wanted: RoleRow[] = [];
     for (const name of names) {
       const row = await repo.findRoleByName(name);

@@ -11,6 +11,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
 import { getUserById } from "../be/db";
 import {
+  assertActorManagesRoles,
   BUILTIN_ROLES,
   describeDefaultRole,
   describeRbacRole,
@@ -22,6 +23,7 @@ import {
   listRbacRoles,
   OperatorGrantedRoleError,
   type RbacRoleCatalogEntry,
+  RoleManagerChangedError,
   RolesChangedError,
   setUserRoles,
 } from "../be/rbac-roles";
@@ -92,7 +94,7 @@ const listRolesRoute = route({
             source: z.enum(["config", "env", "builtin"]),
           })
           .describe(
-            "The role of people created outside invites. `effective` is admin when the configured role does not exist or cannot be a default. A person still gets admin while no other active admin exists.",
+            "The role of people created outside invites. `effective` is viewer when the configured role does not exist or cannot be a default. A person still gets admin while no other active admin exists.",
           ),
       }),
     },
@@ -290,6 +292,21 @@ export async function handleUserRoles(
   pathSegments: string[],
   queryParams: URLSearchParams,
 ): Promise<boolean> {
+  try {
+    return await handleRoleRoutes(req, res, pathSegments, queryParams);
+  } catch (err) {
+    if (!(err instanceof RoleManagerChangedError)) throw err;
+    jsonError(res, err.message, 403);
+    return true;
+  }
+}
+
+async function handleRoleRoutes(
+  req: IncomingMessage,
+  res: ServerResponse,
+  pathSegments: string[],
+  queryParams: URLSearchParams,
+): Promise<boolean> {
   if (listRolesRoute.match(req.method, pathSegments)) {
     if (rejectGuest(req, res)) return true;
     listRolesRoute.respond(res, 200, {
@@ -320,6 +337,7 @@ export async function handleUserRoles(
     const id = crypto.randomUUID();
     try {
       const role = await storage.transaction(async () => {
+        if (actorUserId !== null) await assertActorManagesRoles(actorUserId, storage);
         await repo.insertCustomRole({
           id,
           name,
@@ -355,6 +373,7 @@ export async function handleUserRoles(
     const storage = getStorage();
     const repo = storage.repos.rbac;
     const result = await storage.transaction(async () => {
+      if (actorUserId !== null) await assertActorManagesRoles(actorUserId, storage);
       const row = await repo.findRoleById(id);
       if (!row) return { status: 404, error: "Role not found" };
       if (row.isBuiltin) return { status: 403, error: "Built-in roles are read-only" };
@@ -390,9 +409,11 @@ export async function handleUserRoles(
     const parsed = await deleteRoleRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
     const { id } = parsed.params;
+    const actorUserId = authUserId(getRequestAuth(req)) ?? null;
     const storage = getStorage();
     const repo = storage.repos.rbac;
     const conflict = await storage.transaction(async () => {
+      if (actorUserId !== null) await assertActorManagesRoles(actorUserId, storage);
       const row = await repo.findRoleById(id);
       if (!row) return { status: 404, error: "Role not found" };
       if (row.isBuiltin) return { status: 403, error: "Built-in roles are read-only" };

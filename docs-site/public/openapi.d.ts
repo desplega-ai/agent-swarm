@@ -39682,7 +39682,7 @@ export interface operations {
                             levels: ("none" | "view" | "manage")[];
                             viewLabel?: string;
                         }[];
-                        /** @description The role of people created outside invites. `effective` is admin when the configured role does not exist or cannot be a default. A person still gets admin while no other active admin exists. */
+                        /** @description The role of people created outside invites. `effective` is viewer when the configured role does not exist or cannot be a default. A person still gets admin while no other active admin exists. */
                         defaultRole: {
                             configured: string;
                             effective: string;

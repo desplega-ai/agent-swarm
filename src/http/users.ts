@@ -63,6 +63,7 @@ import {
   listUserRoles,
   OperatorGrantedRoleError,
   OperatorGrantedTargetError,
+  RoleManagerChangedError,
   setUserRoles,
 } from "../be/rbac-roles";
 import { getStorage } from "../be/storage";
@@ -626,11 +627,13 @@ const createInviteRoute = route({
   description:
     "Creates an invited user with the given main role (requester by default) and returns a 7-day single-use API link. The API redirects to the current APP_URL dashboard with the code in the URL fragment. The browser exchanges the code at POST /api/invites/exchange for a personal MCP token. Re-inviting an invited user replaces the role and link. Active or suspended users return 409 user_exists. No email is sent.",
   tags: ["Users"],
-  body: z.object({
-    email: z.email(),
-    name: z.string().trim().min(1).max(200).optional(),
-    role: z.string().min(1).optional(),
-  }),
+  body: z
+    .object({
+      email: z.email(),
+      name: z.string().trim().min(1).max(200).optional(),
+      role: z.string().min(1).optional(),
+    })
+    .strict(),
   responses: {
     201: {
       description: "The invited user, API link, dashboard URL, expiry and API reachability",
@@ -1466,7 +1469,7 @@ export async function handleUsers(
         jsonError(res, err.message, 400);
         return true;
       }
-      if (err instanceof OperatorGrantedRoleError) {
+      if (err instanceof OperatorGrantedRoleError || err instanceof RoleManagerChangedError) {
         jsonError(res, err.message, 403);
         return true;
       }

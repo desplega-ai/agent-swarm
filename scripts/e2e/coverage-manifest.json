@@ -644,6 +644,10 @@
       "description": "HTTP and MCP status changes and MCP deletion preserve the last active admin.",
       "scenarios": ["rbac-last-admin"]
     },
+    "rbac-write-rechecks": {
+      "description": "Role writes and approval votes recheck permissions, REST and MCP refuse merge sources, invalid defaults grant viewer, and invites refuse unknown keys.",
+      "scenarios": ["rbac-write-rechecks"]
+    },
     "script-sandbox-identity": {
       "description": "Durable script runs and argsSchema extraction at upsert run user code under the native executor's sandbox identity, and both still complete.",
       "scenarios": ["script-sandbox-identity"]

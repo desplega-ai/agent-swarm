@@ -87,9 +87,9 @@ async function checkStoredDefault(ctx: ScenarioContext, role: "requester" | "aud
       await createUser(api, "Suspended admin", "admin", "suspended");
     }
     const admin = await createUser(api, "First active user", "admin");
-    await createUser(api, "Second active user", role === "requester" ? "requester" : "admin");
+    await createUser(api, "Second active user", role === "requester" ? "requester" : "viewer");
     if (role === "auditor") {
-      await expectDefaultRole(api, { configured: role, effective: "admin", source: "config" });
+      await expectDefaultRole(api, { configured: role, effective: "viewer", source: "config" });
       return;
     }
 
@@ -266,14 +266,35 @@ async function checkBootHeal(ctx: ScenarioContext) {
 }
 
 async function checkProtectedDefault(ctx: ScenarioContext) {
+  // Postgres fixture staging boots SQLite first, which would heal the roleless
+  // users before the copy. Seed them after the copy, as checkBootHeal does.
+  const now = new Date().toISOString();
+  const seed = `
+    INSERT INTO users (id, name, "createdAt", "lastUpdatedAt") VALUES
+      ('protected-a', 'Roleless A', '${now}', '${now}'),
+      ('protected-b', 'Roleless B', '${now}', '${now}');
+    DELETE FROM principal_roles WHERE "principalType" = 'user'
+      AND "principalId" IN ('protected-a', 'protected-b');
+  `;
+  const dir =
+    ctx.db.engine === "postgres" ? await mkdtemp(join(tmpdir(), "rbac-protected-default-")) : null;
+  const env: Record<string, string> = {};
+  if (dir) {
+    env.E2E_POSTGRES_SEED_SQL = join(dir, "roleless.sql");
+    await Bun.write(env.E2E_POSTGRES_SEED_SQL, seed);
+  }
   const { fixture } = editDbFixture(
     await storedDefaultFixture(protectedRole),
     "default-operator-granted",
     (db) => {
-      db.run(`INSERT INTO users (id, name, "createdAt", "lastUpdatedAt") VALUES
-        ('protected-a', 'Roleless A', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
-        ('protected-b', 'Roleless B', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`);
-      db.run(`DELETE FROM principal_roles WHERE "principalId" IN ('protected-a', 'protected-b')`);
+      if (!dir) {
+        for (const statement of seed
+          .split(";")
+          .map((part) => part.trim())
+          .filter(Boolean)) {
+          db.run(statement);
+        }
+      }
       // A custom role the API cannot create: it holds an operator-granted verb.
       db.run('INSERT INTO roles (id, name, "isBuiltin", "grantsAll") VALUES (?, ?, 0, 0)', [
         protectedRole,
@@ -286,20 +307,35 @@ async function checkProtectedDefault(ctx: ScenarioContext) {
     },
     { migrate: true },
   );
-  const sut = await ctx.startFixtureSut(fixture);
-  const { api } = sut;
   try {
-    await expectRole(api, "protected-a", "admin");
-    await expectRole(api, "protected-b", "admin");
-    const admin = await createUser(api, "Invalid stored default keeps admin", "admin");
-    const apiKey = await mintToken(api, admin);
-    const denied = await api("PUT", "/api/config", {
-      apiKey,
-      body: { ...globalDefault, value: protectedRole },
-    });
-    expectStatus(denied, [400], "an operator-granted role is rejected as a default");
+    const sut = await ctx.startFixtureSut(fixture, env);
+    const { api } = sut;
+    try {
+      const roles = sut.db.query<{ id: string; name: string }>(sql`
+        SELECT pr."principalId" AS id, r.name
+        FROM principal_roles pr JOIN roles r ON r.id = pr."roleId"
+        WHERE pr."principalType" = 'user' AND pr."principalId" IN ('protected-a', 'protected-b')
+        ORDER BY r.name`);
+      const [admin, viewer] = roles;
+      expect(
+        roles.length === 2 &&
+          admin?.name === "admin" &&
+          viewer?.name === "viewer" &&
+          admin.id !== viewer.id,
+        `boot heal on ${sut.db.engine} leaves one admin and gives the other user viewer: ${JSON.stringify(roles)}`,
+      );
+      await createUser(api, "Invalid stored default assigns viewer", "viewer");
+      const apiKey = await mintToken(api, admin.id);
+      const denied = await api("PUT", "/api/config", {
+        apiKey,
+        body: { ...globalDefault, value: protectedRole },
+      });
+      expectStatus(denied, [400], "an operator-granted role is rejected as a default");
+    } finally {
+      await sut.stop();
+    }
   } finally {
-    await sut.stop();
+    if (dir) await rm(dir, { recursive: true, force: true });
   }
 }
 

@@ -6,6 +6,7 @@ import { resolveUserToken } from "@/be/users";
 import { createUserServer } from "@/server-user";
 import type { User } from "@/types";
 import { setRequestAuth } from "@/utils/request-auth-context";
+import { isActiveUser } from "./auth";
 import {
   closeIdleMcpTransports,
   type McpTransportActivity,
@@ -33,7 +34,7 @@ async function resolveActiveUser(
   const token = extractBearer(req);
   if (!token) return null;
   const resolved = await resolveUserToken(token);
-  if (!resolved?.user || resolved.user.status !== "active") return null;
+  if (!resolved || !isActiveUser(resolved.user)) return null;
   return { user: resolved.user, tokenId: resolved.tokenId };
 }
 

@@ -181,17 +181,19 @@ Role writes, votes and `/mcp-user` use the person's current state at commit time
 - F19: `RBAC_DEFAULT_ROLE=does-not-exist` in env: a new person gets `viewer`, `GET /api/rbac/roles` shows `effective: "viewer"`.
 - F12: `POST /api/invites` with `roles: [...]`: 400.
 
+**Done (2026-12-02), deviation from the plan (Taras decided):** the F13 and F14 in-transaction rechecks follow `RBAC_ENABLED`, as admission does (`ensureRoleManager`, `approvalResponder`). With RBAC on, main already refuses a demoted admin or a revoked voter at admission; the fix closes the short window between admission and the transaction, which a black-box test cannot hit on demand. So no scenario fails on main for F13 and F14: the cases pin the refusal, and Phase 4 races stress the window. On Postgres (SERIALIZABLE), a write that read the grant before a revocation serializes before it. F12, F19 and F22 each fail on their own revert.
+
 ### Success Criteria:
 
 #### Automated Verification:
-- [ ] Scenario passes: `bun run e2e --only rbac-write-rechecks`
-- [ ] Postgres contract: `bun run test:storage:postgres` (needs `STORAGE_TEST_POSTGRES_URL`; CI job "Storage Engine Checks" when not available locally)
-- [ ] Related scenarios pass: `bun run e2e --only rbac-default-role,trigger-rbac-default-role,workflow-approvals,slack-approval-buttons,invites,mcp-user-code-mode`
-- [ ] OpenAPI is fresh: `bun run docs:openapi && git diff --exit-code openapi.json`
-- [ ] Checks pass: `bun run check:local`
+- [x] Scenario passes: `bun run e2e --only rbac-write-rechecks`
+- [ ] Postgres contract: `bun run test:storage:postgres` (needs `STORAGE_TEST_POSTGRES_URL`; CI job "Storage Engine Checks" when not available locally). Not run locally (no Docker); CI covers it.
+- [x] Related scenarios pass: `bun run e2e --only rbac-default-role,trigger-rbac-default-role,workflow-approvals,slack-approval-buttons,invites,mcp-user-code-mode,mcp-user-events`
+- [x] OpenAPI is fresh: `bun run docs:openapi && git diff --exit-code openapi.json`
+- [x] Checks pass: `bun run check:local`
 
 #### Automated QA:
-- [ ] On the throwaway stack, the agent sends `POST /api/invites` with `{ "email": "...", "roles": ["viewer"] }` and sees 400 that names the unknown key.
+- [x] On the throwaway stack, the agent sends `POST /api/invites` with `{ "email": "...", "roles": ["viewer"] }` and sees 400 that names the unknown key.
 
 #### Manual Verification:
 - [ ] None.
