@@ -16,11 +16,12 @@ export const workflowRetryFanout: Scenario = {
   async run(ctx) {
     const prompt = `retry-fanout-${ctx.nonce}`;
     const validationPrompt = `check-empty-port-${ctx.nonce}`;
+    const branchTrigger = { decision: { port: "", verdict: "approved" } };
     const chosenPrompt = `chosen-empty-port-${ctx.nonce}`;
     const heldResponse = Promise.withResolvers<string>();
     let holdNextChosen = false;
     let attempts = 0;
-    let validations = 0;
+    const validationInputs: string[] = [];
     ctx.llm.setChatResponder((request) => {
       const input = JSON.stringify(request.input ?? request.messages);
       if (input.includes(chosenPrompt)) {
@@ -31,7 +32,8 @@ export const workflowRetryFanout: Scenario = {
         return "ready";
       }
       if (input.includes(validationPrompt)) {
-        return { pass: ++validations > 1, reasoning: "retry once", confidence: 1 };
+        validationInputs.push(input);
+        return { pass: validationInputs.length > 1, reasoning: "retry once", confidence: 1 };
       }
       if (!input.includes(prompt)) return;
       if (++attempts === 1) throw new MockLlmHttpError(400, "first attempt failed");
@@ -71,11 +73,15 @@ export const workflowRetryFanout: Scenario = {
           {
             id: "branch",
             type: "code-match",
-            config: { code: '() => ""', outputPorts: ["", "right"] },
+            inputs: { review: "trigger.decision" },
+            config: {
+              code: '(input) => input.review?.port ?? "right"',
+              outputPorts: ["", "right"],
+            },
             next: { "": "chosen", right: "unintended" },
             validation: {
               executor: "validate",
-              config: { prompt: validationPrompt },
+              config: { prompt: `${validationPrompt} {{review.verdict}}` },
               mustPass: true,
               retry: { strategy: "static", maxRetries: 1, baseDelayMs: 1 },
             },
@@ -88,10 +94,14 @@ export const workflowRetryFanout: Scenario = {
           },
         ],
       });
-      const branchRun = await triggerWorkflow(ctx, branchId);
+      const branchRun = await triggerWorkflow(ctx, branchId, branchTrigger);
       const run = await waitForRun(ctx, branchRun.runId, "completed");
       const branch = stepOf(run, "branch");
-      expect(validations === 2 && branch.retryCount === 1, "code-match retried once");
+      expect(validationInputs.length === 2 && branch.retryCount === 1, "code-match retried once");
+      expect(
+        validationInputs.every((input) => input.includes(`${validationPrompt} approved`)),
+        "the validator received the input alias on both attempts",
+      );
       expect(
         stepOf(run, "chosen").status === "completed" && !hasStep(run, "unintended"),
         `empty port should run only chosen, got ${run.steps.map((step) => step.nodeId)}`,
@@ -101,7 +111,9 @@ export const workflowRetryFanout: Scenario = {
       // Validation now passes on the first attempt. Restart with the chosen request in flight
       // so boot recovery must rediscover its edge from the completed branch's checkpoint.
       holdNextChosen = true;
-      const { runId: interruptedId } = await triggerWorkflow(ctx, branchId, {}, { wait: false });
+      const { runId: interruptedId } = await triggerWorkflow(ctx, branchId, branchTrigger, {
+        wait: false,
+      });
       expect(await pollUntil(() => !holdNextChosen, 30_000), "chosen request reached the mock");
       const before = await getRunDetail(ctx, interruptedId);
       const checkpoint = stepOf(before, "branch");
