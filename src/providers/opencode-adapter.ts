@@ -7,7 +7,8 @@
  * is a plain object (`opencode-swarm-plugin.ts`) passed to `OpenCode.create`.
  */
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import {
   baseUrlOverride,
@@ -833,8 +834,7 @@ export class OpencodeSession implements ProviderSession {
     if (
       path === SOUL_MD_PATH ||
       path === IDENTITY_MD_PATH ||
-      path === TOOLS_MD_PATH ||
-      path === WORKSPACE_CLAUDE_MD_PATH
+      (!this.swarm.skipToolsMirror && (path === TOOLS_MD_PATH || path === WORKSPACE_CLAUDE_MD_PATH))
     ) {
       void syncIdentityFilesToServer(this.swarm, "self_edit");
     }
@@ -1070,8 +1070,22 @@ export class OpencodeAdapter implements ProviderAdapter {
       taskId,
       isLead: config.role === "lead",
       env: config.env,
+      skipToolsMirror: !!config.instructionFiles,
     };
     const { sdk, version: opencodeVersion } = await loadOpencodeSdkImpl();
+    const ignoredInstructionPaths = config.instructionFiles
+      ? [
+          WORKSPACE_CLAUDE_MD_PATH,
+          TOOLS_MD_PATH,
+          join(process.env.OPENCODE_TEST_HOME ?? homedir(), ".claude", "CLAUDE.md"),
+        ].flatMap((path) => {
+          try {
+            return [path, realpathSync(path)];
+          } catch {
+            return [path];
+          }
+        })
+      : undefined;
     let listTools: OpencodeToolLister | undefined;
     let onContext: ((event: OpencodeRequestContext) => void) | undefined;
     const billing = config.model.startsWith("openrouter/") ? new OpenRouterBilling() : undefined;
@@ -1091,6 +1105,7 @@ export class OpencodeAdapter implements ProviderAdapter {
             ...(billing ? { onOpenRouterResponse: (response) => billing.observe(response) } : {}),
             onContext: (event) => onContext?.(event),
             mcpServers: Object.keys(mcp),
+            ignoredInstructionPaths,
           }),
         ],
         log: {

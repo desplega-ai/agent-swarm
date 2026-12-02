@@ -38,6 +38,7 @@ const SYSTEM_TEMPLATES = [
   "system.agent.scripts_only_mode",
   "system.agent.scripts_only_mode.slack",
   "system.agent.secrets",
+  "system.agent.session_instruction_files",
   "system.agent.slack",
   "system.agent.steering",
   "system.agent.steering.delivery",
@@ -126,11 +127,11 @@ describe("Session templates: registration", () => {
     expect(sessionSystemEventTypes("session")).toEqual([...SESSION_TEMPLATES].sort());
   });
 
-  test("registers 40 system and session templates in total", () => {
+  test("registers 41 system and session templates in total", () => {
     const all = getAllTemplateDefinitions();
     const sessionSystem = all.filter((d) => d.category === "system" || d.category === "session");
-    // 34 system blocks + 5 session composites.
-    expect(sessionSystem.length).toBe(40);
+    // 36 system blocks + 5 session composites.
+    expect(sessionSystem.length).toBe(41);
   });
 
   test("drops the v1 blocks that prompt v2 deleted", () => {

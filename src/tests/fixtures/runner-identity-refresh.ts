@@ -1,6 +1,7 @@
 /** Runs the real runner loop in a child process so module mocks cannot leak. */
 import { mock } from "bun:test";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import * as fs from "node:fs/promises";
 import { join } from "node:path";
 import type { ProviderSessionConfig } from "../../providers/types";
 
@@ -8,24 +9,103 @@ const scenario = process.argv[2];
 const directory = process.argv[3]!;
 const concurrent = scenario === "concurrent";
 const toolsPath = join(directory, "TOOLS.md");
+const claudePath = join(directory, "CLAUDE.md");
 const baselinesPath = join(directory, "identity-baselines.json");
-const taskIds = ["22222222-2222-4222-8222-222222222222", "33333333-3333-4333-8333-333333333333"];
+const taskIds = [
+  "22222222-2222-4222-8222-222222222222",
+  "33333333-3333-4333-8333-333333333333",
+  "44444444-4444-4444-8444-444444444444",
+];
+const taskCount = scenario === "timeout" ? 3 : scenario === "empty-at-boot" ? 1 : 2;
 const captures: string[] = [];
+const taskPrompts: string[] = [];
+const instructionFiles: { claudeMd: string; toolsMd: string }[] = [];
+const readPaths: { claudeMdPath: string; toolsMdPath: string }[] = [];
 let profileReads = 0;
 let claims = 0;
 let firstCompleted = false;
 let editDuringRefresh = false;
 let baselineAtFirstSpawn = "";
 let workspaceClaudeMdAtFirstSpawn = "";
+let firstFilesAfterRefresh: (typeof instructionFiles)[number] | undefined;
+let finishStatus: string | undefined;
+let releaseFirst!: () => void;
+const finishFirst = new Promise<void>((resolve) => {
+  releaseFirst = resolve;
+});
 const bootProfile = {
   name: "Fixture agent",
   description: "Runner integration fixture",
   soulMd: "Soul before boot refresh",
   identityMd: "Identity before boot refresh",
   toolsMd: "Tools before boot refresh",
-  claudeMd: "Notes before boot refresh",
+  claudeMd: `Notes before boot refresh\n${"a".repeat(22_000)}\nEnd of CLAUDE A`,
   heartbeatMd: "Heartbeat before boot refresh",
 };
+const changedProfile = {
+  ...bootProfile,
+  soulMd: "Soul changed after task A",
+  identityMd: "Identity changed after task A",
+  claudeMd: `Notes changed after task A\n${"b".repeat(22_000)}\nEnd of CLAUDE B`,
+  toolsMd: "Tools changed after task A",
+  heartbeatMd: "",
+};
+let profile =
+  scenario === "empty-at-boot" ? { ...bootProfile, claudeMd: "", toolsMd: "" } : bootProfile;
+const profileWrites: unknown[] = [];
+if (scenario === "empty-at-boot") {
+  writeFileSync(claudePath, bootProfile.claudeMd);
+  writeFileSync(toolsPath, bootProfile.toolsMd);
+}
+
+function readInstructions({ claudeMdPath, toolsMdPath }: (typeof readPaths)[number]) {
+  return {
+    claudeMd: readFileSync(claudeMdPath, "utf8"),
+    toolsMd: readFileSync(toolsMdPath, "utf8"),
+  };
+}
+
+let firstCleanedUp = false;
+function finishFixture() {
+  writeFileSync(
+    join(directory, "result.json"),
+    JSON.stringify({
+      captures,
+      taskPrompts,
+      instructionFiles,
+      readPaths,
+      profileReads,
+      claims,
+      firstCompleted,
+      editDuringRefresh,
+      tools: readFileSync(toolsPath, "utf8"),
+      workspaceClaudeMd: readFileSync(claudePath, "utf8"),
+      baselineAtFirstSpawn,
+      workspaceClaudeMdAtFirstSpawn,
+      baselineAtSecondSpawn: readFileSync(baselinesPath, "utf8"),
+      firstFilesAfterRefresh,
+      finishStatus,
+      firstCleanedUp,
+      profile,
+      profileWrites,
+      snapshotDirs: readdirSync(directory).filter((name) => name.startsWith("swarm-instructions-")),
+    }),
+  );
+  process.exit(0);
+}
+
+if (scenario === "write-failure") {
+  const writeFile = fs.writeFile;
+  mock.module("node:fs/promises", () => ({
+    ...fs,
+    async writeFile(...args: Parameters<typeof writeFile>) {
+      if (claims === 2 && String(args[0]).endsWith("/TOOLS.md") && String(args[0]) !== toolsPath) {
+        throw new Error("Fixture cannot write session TOOLS.md");
+      }
+      await writeFile(...args);
+    },
+  }));
+}
 
 // Preserve the real prompt builder and registered default templates. Only
 // disable HTTP template overrides, which are unrelated to identity refresh.
@@ -35,16 +115,6 @@ mock.module("../../prompts/resolver", () => ({
   configureHttpResolver() {},
 }));
 const profileSync = await import("../../commands/profile-sync");
-mock.module("../../commands/profile-sync", () => ({
-  ...profileSync,
-  async syncProfileFilesToServer() {},
-  async prependProfileSyncRejectionBanner(prompt: string) {
-    return { prompt, injected: false };
-  },
-  async fetchProfileSyncRejectionBanner() {
-    return "";
-  },
-}));
 mock.module("../../utils/skills-refresh", () => ({
   async refreshSkillsIfChanged() {
     return { changed: false };
@@ -61,41 +131,49 @@ mock.module("../../utils/credentials", () => ({
 mock.module("../../providers/index", () => ({
   async createProviderAdapter() {
     return {
-      name: "pi",
+      name: "opencode",
       traits: { hasMcp: true, hasLocalEnvironment: true, nativeSkillDiscovery: false },
       formatCommand(name: string, args: string) {
         return `/${name} ${args}`;
       },
       async createSession(config: ProviderSessionConfig) {
         captures.push(config.systemPrompt);
+        taskPrompts.push(config.prompt);
+        const notesReference = config.systemPrompt.match(
+          /\[\.\.\.truncated, see (.*?) for full content\]/,
+        )?.[1];
+        const toolsReference = config.systemPrompt.match(
+          /`([^`]*\/TOOLS\.md)` holds your environment notes/,
+        )?.[1];
+        const paths = {
+          claudeMdPath: notesReference ?? config.instructionFiles?.claudeMdPath ?? claudePath,
+          // SWARM_WORKSPACE_DIR stands in for the stock container mount.
+          toolsMdPath:
+            !toolsReference || toolsReference === "/workspace/TOOLS.md"
+              ? toolsPath
+              : toolsReference,
+        };
+        readPaths.push(paths);
+        instructionFiles.push(readInstructions(paths));
         if (captures.length === 1) {
           baselineAtFirstSpawn = readFileSync(baselinesPath, "utf8");
-          workspaceClaudeMdAtFirstSpawn = readFileSync(join(directory, "CLAUDE.md"), "utf8");
-        } else {
-          writeFileSync(
-            join(directory, "result.json"),
-            JSON.stringify({
-              captures,
-              profileReads,
-              claims,
-              firstCompleted,
-              editDuringRefresh,
-              tools: readFileSync(toolsPath, "utf8"),
-              baselineAtFirstSpawn,
-              workspaceClaudeMdAtFirstSpawn,
-              baselineAtSecondSpawn: readFileSync(baselinesPath, "utf8"),
-            }),
-          );
-          // runAgent deliberately runs forever. The child owns all timers and
-          // fake sessions, so exiting here is the fixture's bounded stop.
-          process.exit(0);
+          workspaceClaudeMdAtFirstSpawn = readFileSync(claudePath, "utf8");
+          if (taskCount === 1) finishFixture();
+        } else if (concurrent) {
+          firstFilesAfterRefresh = readInstructions(readPaths[0]!);
+          releaseFirst();
+        } else if (captures.length === taskCount) {
+          firstCleanedUp = !existsSync(readPaths[0]!.claudeMdPath);
+          finishFixture();
         }
+        const first = captures.length === 1;
         return {
           sessionId: `session-${captures.length}`,
           onEvent() {},
           async abort() {},
           async waitForCompletion() {
-            if (concurrent) return new Promise(() => {});
+            if (concurrent && !first) return new Promise(() => {});
+            if (concurrent) await finishFirst;
             firstCompleted = true;
             return { exitCode: 0, isError: false, output: "Fixture completed" };
           },
@@ -107,13 +185,13 @@ mock.module("../../providers/index", () => ({
 
 // All requests terminate here, including config/telemetry. No live API or DB
 // is used. The profile changes only after the first provider was spawned.
-globalThis.fetch = (async (input: string | URL | Request) => {
+globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
   const url = new URL(input instanceof Request ? input.url : input.toString());
   if (url.pathname === "/me") {
     profileReads++;
-    if (captures.length === 0) return Response.json(bootProfile);
+    if (captures.length === 0) return Response.json(profile);
     if (scenario === "null") return Response.json(null);
-    if (scenario === "timeout") return new Promise(() => {});
+    if (scenario === "timeout" && captures.length === 2) return new Promise(() => {});
     if (concurrent) {
       // Task A's session is still running when task B starts its refresh.
       // Release B's response only after A edits the shared workspace on a
@@ -121,21 +199,39 @@ globalThis.fetch = (async (input: string | URL | Request) => {
       await new Promise<void>((resolve) => {
         setTimeout(() => {
           writeFileSync(toolsPath, "Task A local edit");
+          writeFileSync(claudePath, "Task A workspace notes edit");
+          if (readPaths[0]!.toolsMdPath !== toolsPath) {
+            writeFileSync(readPaths[0]!.toolsMdPath, `${bootProfile.toolsMd}\nTask A session edit`);
+          }
           editDuringRefresh = captures.length === 1 && claims === 2 && !firstCompleted;
           resolve();
         }, 0);
       });
     }
-    return Response.json({
-      ...bootProfile,
-      soulMd: "Soul changed after task A",
-      identityMd: "Identity changed after task A",
-      claudeMd: "",
-      toolsMd: "",
-      heartbeatMd: "",
-    });
+    profile =
+      scenario === "empty" ? { ...changedProfile, claudeMd: "", toolsMd: "" } : changedProfile;
+    return Response.json(profile);
+  }
+  if (url.pathname.endsWith("/profile") && init?.method === "PUT") {
+    const { changeSource: _, expectedHashes = {}, ...updates } = JSON.parse(String(init.body));
+    profileWrites.push(updates);
+    profile = { ...profile };
+    for (const field of ["claudeMd", "toolsMd"] as const) {
+      const base = expectedHashes[field];
+      if (
+        typeof updates[field] === "string" &&
+        (!base || base === profileSync.contentSha256(profile[field]))
+      ) {
+        profile[field] = updates[field];
+      }
+    }
+    return Response.json(profile);
   }
   if (url.pathname === "/api/poll") {
+    if (claims === taskCount) {
+      firstCleanedUp = !existsSync(readPaths[0]!.claudeMdPath);
+      finishFixture();
+    }
     claims++;
     return Response.json({
       trigger: {
@@ -146,9 +242,34 @@ globalThis.fetch = (async (input: string | URL | Request) => {
     });
   }
   if (url.pathname === "/api/config/resolved") return Response.json({ configs: [] });
+  if (url.pathname === "/api/events") {
+    return Response.json({
+      latestPerDataField: true,
+      events:
+        scenario === "empty" && claims === 2
+          ? [
+              {
+                id: "55555555-5555-4555-8555-555555555555",
+                event: "system.profile_sync_rejected",
+                createdAt: "2026-01-01T00:00:00Z",
+                data: {
+                  field: "toolsMd",
+                  dbSize: 25_000,
+                  diskSize: 26_000,
+                  budget: 20_000,
+                  delta: 1_000,
+                },
+              },
+            ]
+          : [],
+    });
+  }
   if (url.pathname === "/api/agents") return Response.json({ enabledCapabilities: [] });
   if (url.pathname === "/api/paused-tasks") return Response.json({ tasks: [] });
   if (url.pathname === "/cancelled-tasks") return Response.json({ cancelled: [] });
+  if (url.pathname === `/api/tasks/${taskIds[1]}/finish`) {
+    finishStatus = JSON.parse(String(init?.body)).status;
+  }
   if (url.pathname.startsWith("/api/tasks/")) {
     return Response.json({ task: { status: "completed", output: "Fixture completed" } });
   }
