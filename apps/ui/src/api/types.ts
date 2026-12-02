@@ -46,6 +46,7 @@ export type ModelSource =
   | "fallback:cli-unsupported:model"
   | "profile:task"
   | "profile:agent-default"
+  | "profile:group"
   | "profile:tier-alias";
 /**
  * One row of `GET /api/model-profiles`: a named harness, model and effort.
@@ -582,6 +583,8 @@ export interface AgentTask {
   modelAlias?: string;
   /** Model profile the creator asked for. */
   profile?: string;
+  /** Model group the creator asked for, resolved per agent at claim. */
+  modelGroup?: string;
   /** Model profile the server applied at claim (the ask, the agent default, or a tier alias). */
   resolvedProfile?: string;
   /** Provider-error fallback hops the work took, oldest first. */

@@ -42498,6 +42498,10 @@
                     "type": "string",
                     "minLength": 1
                   },
+                  "continueModelGroup": {
+                    "type": "boolean",
+                    "description": "Retry a terminal parent's current profile on the same agent, preserving its model group and fallback history. Requires parentTaskId, profile and agentId matching that parent; exclusive with model, modelTier, modelGroup and offeredTo. Continuation state is read from the authorized parent, never supplied by the caller."
+                  },
                   "draft": {
                     "type": "boolean"
                   },

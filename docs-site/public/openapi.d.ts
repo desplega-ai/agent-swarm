@@ -17186,6 +17186,8 @@ export interface paths {
                         effort?: "off" | "low" | "medium" | "high" | "xhigh" | "max";
                         profile?: string;
                         modelGroup?: string;
+                        /** @description Retry a terminal parent's current profile on the same agent, preserving its model group and fallback history. Requires parentTaskId, profile and agentId matching that parent; exclusive with model, modelTier, modelGroup and offeredTo. Continuation state is read from the authorized parent, never supplied by the caller. */
+                        continueModelGroup?: boolean;
                         draft?: boolean;
                         /** @description Slack channel the task's progress and outcome post to. Set together with `slackThreadTs`. Needs `task.slack.thread.bind`. */
                         slackChannelId?: string;
