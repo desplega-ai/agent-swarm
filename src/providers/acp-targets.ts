@@ -132,6 +132,9 @@ const BASE_ENV_KEYS = [
   "LANG",
   "LC_ALL",
   "BUN_INSTALL",
+  // Keeps `bun install` in the session on the workspace-volume cache, so
+  // worktree node_modules hardlink instead of copying (Dockerfile.worker).
+  "BUN_INSTALL_CACHE_DIR",
   "NODE_PATH",
 ] as const;
 
