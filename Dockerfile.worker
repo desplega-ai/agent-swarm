@@ -154,7 +154,7 @@ RUN if ! gh extension install github/gh-stack; then \
     fi
 
 # Install Claude CLI (pinned version — bump ARG to update)
-ARG CLAUDE_CODE_VERSION=2.1.333
+ARG CLAUDE_CODE_VERSION=2.1.334
 USER root
 RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache \
     npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} \
@@ -180,7 +180,7 @@ ENV PI_PACKAGE_DIR=/usr/lib/node_modules/@earendil-works/pi-coding-agent
 # Install Codex CLI (alternative harness, selected via HARNESS_PROVIDER=codex)
 # Pinned version must match direct @openai/codex in package.json. Enforced by
 # scripts/check-codex-default-model.sh and the CI merge gate.
-ARG CODEX_VERSION=0.172.0
+ARG CODEX_VERSION=0.173.0
 USER root
 RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache \
     npm install -g @openai/codex@${CODEX_VERSION} \
@@ -713,9 +713,9 @@ RUN case "$TARGETARCH" in \
 # pinned SHA-512 and unpack it with node's zlib instead. The adapter disables
 # the auto-updater per session (GROK_DISABLE_AUTOUPDATER). Bump GROK_VERSION
 # and both pins together.
-ARG GROK_VERSION=1.0.97
-ARG GROK_SHA512_AMD64=4f60beddb0bb62af7a8a1fc3f0788b9384a5743c41dd4f3cd4d621d04464234080b5edc1a7e2b204188ddd431603a62490a3ec46bf6226ac85d58fe0ba0d77af
-ARG GROK_SHA512_ARM64=701db48b59e621fa1728b2b636058edb0a584b2f3a9f38ef3d6a35a20a340c667b4ee9c19476161fe03a8c395de97703300529ba5ec855c36df1d824cd41fdda
+ARG GROK_VERSION=1.0.98
+ARG GROK_SHA512_AMD64=a205e444dc80b8800c3d59141c61b8451a24eb48906e662ee07ee4a97ae56220f6e90bde8ac80787e22605e8911b01cff5e586aa526042cd843e18550f528d52
+ARG GROK_SHA512_ARM64=b1ed5448fe726029bc9daeb610f042841d2be3f71a880e6bd80cc56a9a548998535edb117f5f599e4c27015429ef89487efeea38cc626bd0b824a486a2320c43
 RUN case "$TARGETARCH" in \
       amd64) grok_platform=linux-x64; grok_sha512="$GROK_SHA512_AMD64" ;; \
       arm64) grok_platform=linux-arm64; grok_sha512="$GROK_SHA512_ARM64" ;; \
@@ -731,7 +731,7 @@ RUN case "$TARGETARCH" in \
 # Gemini CLI (Apache-2.0) for HARNESS_PROVIDER=acp with ACP_TARGET=gemini; the
 # adapter launches `gemini --acp`. Its own prefix keeps the ~100 MB install out
 # of the shared global-deps layer. Lifecycle scripts are not needed for ACP.
-ARG GEMINI_CLI_VERSION=0.71.1
+ARG GEMINI_CLI_VERSION=0.72.0
 RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
       --prefix /opt/gemini-cli --ignore-scripts --no-audit --no-fund \
       "@google/gemini-cli@${GEMINI_CLI_VERSION}" \
@@ -796,9 +796,9 @@ RUN case "$TARGETARCH" in \
 # (`kiro-cli-chat` is gone), and only that binary is extracted. Bump
 # KIRO_CLI_VERSION and both pins together. Proprietary (AWS): confirm its
 # licence before publishing.
-ARG KIRO_CLI_VERSION=3.8.0
-ARG KIRO_CLI_SHA256_AMD64=cc29d30feb327c05b87f92abdc71396125936e97a00c36f734e26252a3a5178c
-ARG KIRO_CLI_SHA256_ARM64=550f7c1558a2c07746e77d2a979434431c3e63cf1240e69efd6a22251503301b
+ARG KIRO_CLI_VERSION=3.8.1
+ARG KIRO_CLI_SHA256_AMD64=1c7eaf812f8dc2bdb69bc514292a6b2ed6f5b42ccb70d9062fcf8c41df44e2c1
+ARG KIRO_CLI_SHA256_ARM64=5ab151c4733758073b50ff9a5081d4af82cd1d975257c9105fafad463a21d8b3
 RUN case "$TARGETARCH" in \
       amd64) kiro_arch=x86_64; kiro_sha256="$KIRO_CLI_SHA256_AMD64" ;; \
       arm64) kiro_arch=aarch64; kiro_sha256="$KIRO_CLI_SHA256_ARM64" ;; \
@@ -827,8 +827,8 @@ RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
 
 # Qwen Code (Apache-2.0), the `qwen` ACP target (`qwen --acp`). Its own prefix
 # keeps the ~120 MB bundle out of the shared global-deps layer. Lifecycle
-# scripts are not needed for ACP (verified on 0.29.1), so none run as root.
-ARG QWEN_CODE_VERSION=0.29.1
+# scripts are not needed for ACP (verified on 0.29.2), so none run as root.
+ARG QWEN_CODE_VERSION=0.29.2
 RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
       --prefix /opt/qwen-code --ignore-scripts --no-audit --no-fund \
       "@qwen-code/qwen-code@${QWEN_CODE_VERSION}" \
@@ -842,9 +842,9 @@ RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
 # "disabled". Bump AMP_VERSION, both SHA-512 pins and AMP_PACKAGE in
 # src/providers/amp-adapter.ts together. The vendor licence is proprietary
 # (https://ampcode.com/terms): confirm it before publishing this image.
-ARG AMP_VERSION=0.0.1796126448-gd31b65
-ARG AMP_SHA512_AMD64=2092cf3bda37cb50f2bc65ce62922d1ab802a58fab9ff6651e9324583b054c5d0b991c4c382ac0b93d493ff6794e5265b908e832a90b12d6f3176a98666e1fb3
-ARG AMP_SHA512_ARM64=8985ab57db8c863f185353567e9da1926522be91444ace2a4bda1b61b68fd12b99a753c2d08018c37822731ccfa2761a421db0d543ce4d2bcac0a62e2e1301fb
+ARG AMP_VERSION=0.0.1796184056-g2f9fa2
+ARG AMP_SHA512_AMD64=1d6d6991eddd0cd8aab0e8b40cd728276fcb37ee5bfa6231361650037a6c64a2b5ef84fe8ae9ba31e9706c7c018e7bd2a2e7d5f4d36cc9704e4d207f94a4680d
+ARG AMP_SHA512_ARM64=a578566e390b498553308c51a991ee0418a9e4075f3aee0b6f453d2ad431a60f5d96e3c5320868a55a21020ac6f0cfd900eb2f62896cd71e1aa05e0af9c2d9be
 RUN case "$TARGETARCH" in \
       amd64) amp_platform=linux-x64; amp_sha512="$AMP_SHA512_AMD64" ;; \
       arm64) amp_platform=linux-arm64; amp_sha512="$AMP_SHA512_ARM64" ;; \
