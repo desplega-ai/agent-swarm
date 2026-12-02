@@ -3,6 +3,7 @@ import {
   type DbClient,
   type DbExecutor,
   type DbParam,
+  DbTransactionAbortedError,
   DbTransactionDeadlineError,
   type StatementObserver,
   type TransactionOptions,
@@ -111,6 +112,14 @@ export type TransactionEndInfo = {
 
 type TxContext = {
   closed: boolean;
+  /**
+   * Shared by the outermost attempt and its savepoints. Set when the attempt
+   * rolls back. A callback that still runs after that (the server closed the
+   * connection while it awaited non-DB work) must not reach the pool: its
+   * statements and commit hooks throw `DbTransactionAbortedError`. A context
+   * that committed is not aborted and keeps the pool fallback.
+   */
+  attempt: { aborted: boolean };
   handle: TxHandle;
   /**
    * Shared by the outermost transaction and its savepoints: the SQLSTATE of a
@@ -146,6 +155,11 @@ class ReplayRollback extends Error {
   constructor(readonly value: unknown) {
     super("tx-replay: first attempt rolled back");
   }
+}
+
+/** Throws when the caller runs on the async context of a rolled-back attempt. */
+function assertNotAborted(): void {
+  if (txContext.getStore()?.attempt.aborted) throw new DbTransactionAbortedError();
 }
 
 function runHooks(hooks: (() => void)[], label: string): void {
@@ -198,6 +212,7 @@ export class PostgresClient implements DbClient {
   }
 
   private async execute(text: string, params: DbParam[] | undefined): Promise<PgResult> {
+    assertNotAborted();
     const ctx = txContext.getStore();
     const inTransaction = ctx !== undefined && !ctx.closed;
     if (!inTransaction && this.options.fence && mayWrite(text)) {
@@ -261,6 +276,7 @@ export class PostgresClient implements DbClient {
     fn: (tx: DbExecutor) => Promise<T>,
     opts: TransactionOptions = {},
   ): Promise<T> {
+    assertNotAborted();
     const outer = txContext.getStore();
     if (outer && !outer.closed) return this.savepoint(outer, fn);
 
@@ -296,6 +312,7 @@ export class PostgresClient implements DbClient {
           async (handle) => {
             ctx = {
               closed: false,
+              attempt: { aborted: false },
               handle,
               failure: { retryable: null },
               afterCommit: [],
@@ -333,7 +350,10 @@ export class PostgresClient implements DbClient {
         return value;
       } catch (rawErr) {
         const failed = ctx as TxContext | undefined;
-        if (failed) failed.closed = true;
+        if (failed) {
+          failed.closed = true;
+          failed.attempt.aborted = true;
+        }
         if (rawErr instanceof ReplayRollback) {
           this.replayedTransactions += 1;
           if (failed) runHooks(failed.attemptRollback, "onAttemptRollback");
@@ -377,6 +397,7 @@ export class PostgresClient implements DbClient {
       result = await outer.handle.savepoint(async (sp) => {
         const inner: TxContext = {
           closed: false,
+          attempt: outer.attempt,
           handle: sp,
           failure: outer.failure,
           afterCommit: savepointHooks,
@@ -422,6 +443,7 @@ export class PostgresClient implements DbClient {
   }
 
   afterCommit(fn: () => void | Promise<void>): void {
+    assertNotAborted();
     const ctx = txContext.getStore();
     if (ctx && !ctx.closed) {
       ctx.afterCommit.push(fn);
@@ -431,6 +453,7 @@ export class PostgresClient implements DbClient {
   }
 
   onCommit(fn: () => void): void {
+    assertNotAborted();
     const ctx = txContext.getStore();
     if (ctx && !ctx.closed) ctx.onCommit.push(fn);
     else runHooks([fn], "onCommit");

@@ -1,5 +1,9 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { isConstraintViolation, type TransactionObservation } from "@desplega/storage";
+import {
+  DbTransactionAbortedError,
+  isConstraintViolation,
+  type TransactionObservation,
+} from "@desplega/storage";
 import { acquireProcessLock, createPostgresClient, type PostgresClient } from "../src";
 import { createScratchDatabase, type ScratchDatabase } from "./scratch";
 
@@ -167,6 +171,87 @@ describe("postgres client", () => {
     ).rejects.toThrow("boom");
     await tick();
     expect(seen).toEqual(["attempt", "rollback"]);
+  });
+
+  // Research test T9: the server closes the connection (idle-in-transaction
+  // timeout, network drop) while the callback awaits non-DB work.
+  // `transaction()` rejects at once, but the callback keeps running. Its later
+  // ambient statements and hooks must fail, not commit alone on the pool.
+  test("T9: a callback that outlives its killed connection cannot write or register hooks", async () => {
+    await client.run(`CREATE TABLE t9 (id integer PRIMARY KEY)`);
+    let killed!: () => void;
+    const afterKill = new Promise<void>((resolve) => {
+      killed = resolve;
+    });
+    let pinned!: (pid: number) => void;
+    const pidReady = new Promise<number>((resolve) => {
+      pinned = resolve;
+    });
+    let lateWrite: unknown;
+    let lateHook: unknown;
+    let lateTransaction: unknown;
+    const hooks: string[] = [];
+    let callbackDone!: () => void;
+    const callbackFinished = new Promise<void>((resolve) => {
+      callbackDone = resolve;
+    });
+
+    const tx = client.transaction(async () => {
+      await client.run(`INSERT INTO t9 VALUES (1)`);
+      const row = await client.get<{ p: number }>(`SELECT pg_backend_pid() AS p`);
+      pinned(Number(row?.p));
+      // The non-DB await: the connection dies while the callback waits here.
+      await afterKill;
+      lateWrite = await client.run(`INSERT INTO t9 VALUES (2)`).catch((err) => err);
+      try {
+        client.afterCommit(() => {
+          hooks.push("afterCommit");
+        });
+      } catch (err) {
+        lateHook = err;
+      }
+      lateTransaction = await client
+        .transaction(async () => client.run(`INSERT INTO t9 VALUES (3)`))
+        .catch((err) => err);
+      callbackDone();
+    });
+    const txOutcome = tx.then(
+      () => null,
+      (err) => err,
+    );
+
+    const admin = new Bun.SQL(scratch.url);
+    try {
+      await admin.unsafe(`SELECT pg_terminate_backend($1)`, [await pidReady]);
+    } finally {
+      await admin.close();
+    }
+    expect(await txOutcome).toBeInstanceOf(Error);
+    killed();
+    await callbackFinished;
+    await tick();
+
+    expect(lateWrite).toBeInstanceOf(DbTransactionAbortedError);
+    expect(lateHook).toBeInstanceOf(DbTransactionAbortedError);
+    expect(lateTransaction).toBeInstanceOf(DbTransactionAbortedError);
+    expect(hooks).toEqual([]);
+    expect(await client.query(`SELECT id FROM t9 ORDER BY id`)).toEqual([]);
+  });
+
+  test("a detached statement after COMMIT still runs on the pool", async () => {
+    await client.run(`CREATE TABLE t9c (id integer PRIMARY KEY)`);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let detached!: Promise<unknown>;
+    await client.transaction(async () => {
+      await client.run(`INSERT INTO t9c VALUES (1)`);
+      detached = gate.then(() => client.run(`INSERT INTO t9c VALUES (2)`));
+    });
+    release();
+    await detached;
+    expect(await client.query(`SELECT id FROM t9c ORDER BY id`)).toEqual([{ id: 1 }, { id: 2 }]);
   });
 
   // A pooled read that runs between an UPDATE and its COMMIT sees the old row.
