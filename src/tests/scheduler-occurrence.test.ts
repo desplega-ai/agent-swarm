@@ -184,13 +184,6 @@ test("a manual one-time fire consumes the occurrence before a timer can dispatch
   expect((await db.getScheduledTaskById(schedule.id))?.enabled).toBe(false);
 });
 
-test("a second manual run of a one-time schedule is rejected without dispatching again", async () => {
-  const schedule = await dueSchedule("one_time", true);
-  await runScheduleNow(schedule.id);
-  await expect(runScheduleNow(schedule.id)).rejects.toThrow("Schedule is disabled or rescheduled");
-  expect(scriptDispatch).toHaveBeenCalledTimes(1);
-});
-
 test("a failed manual one-time fire records its error and stays consumed", async () => {
   const schedule = await dueSchedule("one_time", true);
   scriptDispatch.mockRejectedValueOnce(new Error("script failed after starting"));

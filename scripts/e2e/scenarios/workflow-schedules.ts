@@ -919,6 +919,10 @@ export const workflowSchedules: Scenario = {
         "run-schedule-now by id runs a one-time schedule",
       );
       await callToolErr(connection, "run-schedule-now", { scheduleId: toolOnceId }, "disabled");
+      const oneTimeTasks = ctx.db.query<{ id: string }>(
+        sql`SELECT id FROM agent_tasks WHERE "scheduleId" = ${toolOnceId}`,
+      );
+      expect(oneTimeTasks.length === 1, "two manual runs of a one-time schedule create one task");
       await callToolErr(
         connection,
         "update-schedule",
