@@ -121,10 +121,7 @@ export const PERMISSION_AREA_MAP = {
   "heartbeat.trigger": { area: "configuration", level: "manage" },
   "prompt-template.write": { area: "configuration", level: "manage" },
   "repo.merge-policy.write": { area: "configuration", level: "manage" },
-  "repo.exec-config.write": { area: "configuration", level: "manage" },
   "repo.delete": { area: "configuration", level: "manage" },
-  "extension.write": { area: "configuration", level: "manage" },
-  "extension.activate": { area: "configuration", level: "manage" },
 
   "budget.write": { area: "usage-budgets", level: "manage" },
 
@@ -134,6 +131,14 @@ export const PERMISSION_AREA_MAP = {
   "session.read.all": { excluded: "operator-granted" },
 
   "user.role.manage": { excluded: "grant-all only" },
+  // A worker runs its agent's setup script as bash at boot, with the swarm credentials, so a
+  // writer gets operator power. Admin only, like config writes.
+  "agent.setup-script.write": { excluded: "grant-all only" },
+  // Same reason: workers clone a repo's url and run its hook install, and an extension runs
+  // inside the API process.
+  "repo.exec-config.write": { excluded: "grant-all only" },
+  "extension.write": { excluded: "grant-all only" },
+  "extension.activate": { excluded: "grant-all only" },
   // Swarm config holds security switches (RBAC_ENABLED, budget admission, SSRF guards) that the
   // server applies, so a config writer can lift every limit. Admin only.
   "config.write.any": { excluded: "grant-all only" },

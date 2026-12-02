@@ -1,7 +1,8 @@
-import { can } from "@/rbac";
+import { can, isRbacEnabled } from "@/rbac";
 import type { SwarmRepo } from "@/types";
 import type { HttpRequestAuth } from "@/utils/request-auth-context";
 import { getAgentById, getSwarmRepoById, updateSwarmRepo } from "./db";
+import { getUserGrant } from "./rbac-roles";
 import { changesMergePolicy } from "./repo-merge-policy";
 import { getStorage } from "./storage";
 
@@ -41,6 +42,14 @@ export async function execConfigRefusal(
   if (auth?.page) {
     return "Forbidden: a page session cannot change a repo's url, clonePath or hooks.";
   }
+  // Workers clone the url into clonePath and run the hook install: a person needs the
+  // admin-only verb, even when the route admitted them for the merge policy.
+  if (auth?.kind === "user") {
+    if (!isRbacEnabled()) return null;
+    const grant = await getUserGrant(auth.userId);
+    if (grant.grantsAll || grant.verbs.has("repo.exec-config.write")) return null;
+    return "Forbidden: changing a repo's url, clonePath or hooks needs 'repo.exec-config.write'.";
+  }
   if (auth?.kind !== "agent") return null;
   const agent = await getAgentById(auth.agentId);
   const decision = can({
@@ -50,7 +59,7 @@ export async function execConfigRefusal(
     source,
   });
   if (decision.allow) return null;
-  return `Forbidden: ${decision.reason}. Only the lead, the operator or a user can change a repo's url, clonePath or hooks.`;
+  return `Forbidden: ${decision.reason}. Only the lead, the operator or an admin can change a repo's url, clonePath or hooks.`;
 }
 
 /**

@@ -25,6 +25,10 @@ export const PERMISSIONS = {
     description: "Update another agent's profile.",
     namespace: "agent",
   },
+  "agent.setup-script.write": {
+    description: "Write an agent's setup script, which its worker runs as bash at boot.",
+    namespace: "agent",
+  },
   "agent.act.any": {
     description: "Act on another agent's scope over HTTP.",
     namespace: "agent",
