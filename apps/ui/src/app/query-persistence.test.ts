@@ -1,7 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { dehydrate, QueryClient } from "@tanstack/react-query";
 import { paletteSearchKey } from "../lib/command-palette/identity";
-import { MAX_PERSISTED_SESSION_TASKS, shouldPersistQuery } from "./query-persistence";
+import {
+  MAX_PERSISTED_SESSION_TASKS,
+  restorePersistedCache,
+  shouldPersistQuery,
+} from "./query-persistence";
 
 const connection = { apiUrl: "http://swarm.test", apiKey: "operator-key" };
 
@@ -44,5 +48,21 @@ describe("shouldPersistQuery", () => {
     );
     expect(keys.sort()).toEqual(["session/short/", "task/t1"]);
     client.clear();
+  });
+
+  test("a restored snapshot from an older build drops queries this build keeps in memory", () => {
+    const old = new QueryClient();
+    old.setQueryData(["user", "user-1", { recentEvents: null }], { id: "user-1", title: "" });
+    old.setQueryData(["tasks"], []);
+    const snapshot = JSON.stringify({
+      buster: "ui-test",
+      timestamp: Date.now(),
+      clientState: dehydrate(old),
+    });
+
+    const restored = restorePersistedCache(snapshot);
+    expect(restored.buster).toBe("ui-test");
+    expect(restored.clientState.queries.map((query) => query.queryKey[0])).toEqual(["tasks"]);
+    old.clear();
   });
 });
