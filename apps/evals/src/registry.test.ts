@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { modelFamilyKey } from "@desplega/model-catalog";
+import snapshot from "../../../src/be/modelsdev-cache.json";
 import { configs } from "../configs/index.ts";
 import {
   CONFIG_PRESETS,
@@ -16,6 +18,7 @@ import {
   type CheckResult,
   type DeterministicCheck,
   type DimensionSpec,
+  type HarnessConfig,
   type Scenario,
   scenarioWorkerCount,
 } from "./types.ts";
@@ -238,13 +241,13 @@ describe("CONFIG_PRESETS (v7.7 item 1 — frozen contract)", () => {
     expect(weekly?.configIds).toEqual([
       "claude-opus-5.5",
       "claude-sonnet-5.5",
-      "codex-6.1-sol",
-      "codex-6.1-terra",
+      "codex-6.2-sol",
+      "codex-6.2-astra",
       "codex-6-luna",
       "pi-deepseek-v4.1-flash",
     ]);
     expect(nightly?.runDefaults).toEqual({ attemptsPerCell: 3, maxMeteredUsd: 4.5 });
-    expect(weekly?.runDefaults).toEqual({ attemptsPerCell: 5, maxMeteredUsd: 25 });
+    expect(weekly?.runDefaults).toEqual({ attemptsPerCell: 5, maxMeteredUsd: 32 });
     const helmcode = CONFIG_PRESETS.find((p) => p.id === "helmcode");
     expect(helmcode?.configIds.length).toBe(5);
     expect(helmcode?.runDefaults).toEqual({ attemptsPerCell: 3, maxMeteredUsd: 20 });
@@ -295,7 +298,7 @@ describe("CONFIG_PRESETS (v7.7 item 1 — frozen contract)", () => {
     });
     expect(presetRunDefaults(["budget", "weekly-matrix"])).toEqual({
       attemptsPerCell: 5,
-      maxMeteredUsd: 25,
+      maxMeteredUsd: 32,
     });
     expect(presetRunDefaults(["nightly-canary", "weekly-matrix"])).toEqual({
       attemptsPerCell: 3,
@@ -314,6 +317,49 @@ describe("CONFIG_PRESETS (v7.7 item 1 — frozen contract)", () => {
       expect(preset.label.trim().length).toBeGreaterThan(0);
       expect(preset.description.trim().length).toBeGreaterThan(0);
     }
+  });
+
+  test("scheduled presets pin the newest catalog config of each model family", () => {
+    // A catalog refresh that adds a newer model of a pinned family (codex-6.2-sol
+    // after codex-6.1-sol) fails here until the scheduled preset moves to it.
+    const sections = snapshot as unknown as Record<
+      string,
+      { models?: Record<string, { release_date?: string }> } | undefined
+    >;
+    const released = (c: HarnessConfig): string | null => {
+      const model = c.model ?? "";
+      const [section, id] = model.startsWith("openrouter/")
+        ? ["openrouter", model.slice("openrouter/".length)]
+        : [c.provider === "codex" ? "openai" : c.provider === "claude" ? "anthropic" : "", model];
+      return sections[section]?.models?.[id]?.release_date ?? null;
+    };
+    // `deepseek-v4.1-flash` -> `deepseek-flash`, like `gpt-6.2-sol` -> `gpt-sol`.
+    const family = (c: HarnessConfig) =>
+      `${c.provider}:${modelFamilyKey((c.model ?? "").replace(/-v(?=\d)/g, "-"))}`;
+    const stalePins = (presets: { id: string; configIds: string[] }[]) =>
+      presets.flatMap((preset) =>
+        preset.configIds.flatMap((id) => {
+          const pinned = configs.find((c) => c.id === id);
+          const date = pinned ? released(pinned) : null;
+          if (!pinned || !date) return [`${preset.id}: ${id} has no release date in the snapshot`];
+          const newest = configs
+            .filter((c) => c.model && family(c) === family(pinned) && (released(c) ?? "") > date)
+            .sort((a, b) => ((released(b) ?? "") > (released(a) ?? "") ? 1 : -1))[0];
+          return newest ? [`${preset.id}: ${id} -> ${newest.id}`] : [];
+        }),
+      );
+    const scheduled = CONFIG_PRESETS.filter((p) => SCHEDULED_PRESET_IDS.includes(p.id));
+    expect(stalePins(scheduled)).toEqual([]);
+    // Positive control: the lineups this check replaced are flagged.
+    expect(
+      stalePins([
+        { id: "old", configIds: ["codex-6.1-sol", "claude-opus-5", "pi-deepseek-flash"] },
+      ]),
+    ).toEqual([
+      "old: codex-6.1-sol -> codex-6.2-sol",
+      "old: claude-opus-5 -> claude-opus-5.5",
+      "old: pi-deepseek-flash -> pi-deepseek-v4.1-flash",
+    ]);
   });
 
   test("every preset config id resolves in the catalog", () => {
