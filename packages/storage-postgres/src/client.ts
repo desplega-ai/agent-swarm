@@ -478,6 +478,11 @@ export class PostgresClient implements DbClient {
         const active = inner;
         try {
           return await txContext.run(active, () => fn(this.boundExecutor(active)));
+        } catch (err) {
+          // Marked before ROLLBACK TO SAVEPOINT starts: once `closed` is set, a
+          // detached call that saw no abort would fall back to the open parent.
+          active.aborted = true;
+          throw err;
         } finally {
           active.closed = true;
         }
@@ -485,6 +490,7 @@ export class PostgresClient implements DbClient {
     } catch (err) {
       // ROLLBACK TO SAVEPOINT dropped its writes: a detached continuation of
       // the savepoint callback must not write into the outer transaction.
+      // Also covers a failed RELEASE, after the callback returned.
       if (inner) inner.aborted = true;
       if (isRetryable(err)) outer.failure.retryable ??= sqlstateOf(err) ?? "";
       throw mapPostgresError(err, this.options.checkMessages);

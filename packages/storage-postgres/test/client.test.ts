@@ -357,6 +357,34 @@ describe("postgres client", () => {
     expect(await client.query(`SELECT id FROM b2 ORDER BY id`)).toEqual([{ id: 1 }, { id: 3 }]);
   });
 
+  // Re-review B2: the savepoint callback has thrown and its context is
+  // closed, but ROLLBACK TO SAVEPOINT is still in flight. A detached write in
+  // that window must not fall back to the open outer transaction.
+  test("a detached write during a savepoint rollback is rejected", async () => {
+    await client.run(`CREATE TABLE b2w (id integer PRIMARY KEY)`);
+    let detached!: Promise<unknown>;
+    await client.transaction(async () => {
+      await client.run(`INSERT INTO b2w VALUES (1)`);
+      await client
+        .transaction(async () => {
+          // A few microtask hops: past the callback's exit, before the
+          // ROLLBACK TO SAVEPOINT round trip can finish.
+          detached = (async () => {
+            for (let i = 0; i < 10; i++) await null;
+            try {
+              return await client.run(`INSERT INTO b2w VALUES (2)`);
+            } catch (err) {
+              return err;
+            }
+          })();
+          throw new Error("savepoint fails");
+        })
+        .catch(() => {});
+      expect(await detached).toBeInstanceOf(DbTransactionAbortedError);
+    });
+    expect(await client.query(`SELECT id FROM b2w ORDER BY id`)).toEqual([{ id: 1 }]);
+  });
+
   // A pooled read that runs between an UPDATE and its COMMIT sees the old row.
   // A cache keyed on a write epoch must bump it again at COMMIT, before the
   // writer's caller continues: `onCommit` runs then, `afterCommit` a turn later.
