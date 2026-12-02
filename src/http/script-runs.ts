@@ -497,23 +497,27 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function assertRunWithinLimits(
+/**
+ * Reads the run's counts and returns the limit decision. No side effect: it
+ * runs inside the journal transaction, so the caller stops the process after
+ * COMMIT (the stop waits 250 ms between SIGTERM and SIGKILL).
+ */
+async function checkRunWithinLimits(
   runId: string,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const maxSteps = scriptRunMaxSteps();
   const stepCount = await countScriptRunJournalSteps(runId);
   if (stepCount > maxSteps) {
-    const error = `SCRIPT_RUN_MAX_STEPS exceeded (${stepCount}/${maxSteps})`;
-    await abortScriptRunLimit(runId, error);
-    return { ok: false, error };
+    return { ok: false, error: `SCRIPT_RUN_MAX_STEPS exceeded (${stepCount}/${maxSteps})` };
   }
 
   const maxAgentTasks = scriptRunMaxAgentTasks();
   const agentTaskCount = await countScriptRunJournalAgentTaskSteps(runId);
   if (agentTaskCount > maxAgentTasks) {
-    const error = `SCRIPT_RUN_MAX_AGENT_TASKS exceeded (${agentTaskCount}/${maxAgentTasks})`;
-    await abortScriptRunLimit(runId, error);
-    return { ok: false, error };
+    return {
+      ok: false,
+      error: `SCRIPT_RUN_MAX_AGENT_TASKS exceeded (${agentTaskCount}/${maxAgentTasks})`,
+    };
   }
 
   return { ok: true };
@@ -835,9 +839,11 @@ export async function handleScriptRuns(
         error: parsed.body.error === undefined ? undefined : scrubSecrets(parsed.body.error),
         durationMs: parsed.body.durationMs,
       });
-      return assertRunWithinLimits(run.id);
+      return checkRunWithinLimits(run.id);
     });
     if (!limit.ok) {
+      // After COMMIT: the process stop waits on signals, not on the database.
+      await abortScriptRunLimit(run.id, limit.error);
       json(res, { error: "script_run_limit", message: limit.error }, 429);
       return true;
     }
