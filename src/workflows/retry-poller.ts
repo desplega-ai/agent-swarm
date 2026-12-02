@@ -118,6 +118,9 @@ export function startRetryPoller(registry: ExecutorRegistry, intervalMs = 5000):
 
           // Get executor and re-run
           const executor = registry.get(node.type);
+          // As on the first attempt, aliases shadow run-context keys for this
+          // node and its validator. Only the run context is checkpointed.
+          const executionCtx = { ...ctx, ...inputCtx };
           const meta = {
             runId: run.id,
             stepId: step.id,
@@ -131,7 +134,7 @@ export function startRetryPoller(registry: ExecutorRegistry, intervalMs = 5000):
           try {
             const result = await runWithNodeDeadline(node, executor, {
               config: interpolatedConfig,
-              context: ctx,
+              context: executionCtx,
               meta,
             });
 
@@ -216,7 +219,7 @@ export function startRetryPoller(registry: ExecutorRegistry, intervalMs = 5000):
                   registry,
                   node,
                   result.output,
-                  ctx,
+                  executionCtx,
                   meta,
                 );
 
