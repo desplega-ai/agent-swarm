@@ -579,22 +579,33 @@ Workers read the value live, so a saved change needs no restart. The row here se
 
 ### Sizing prep slots
 
-Size it from how long one task takes to prepare and how fast a burst claims tasks:
+A prep slot helps only while the task it prepares can start soon after. Size the slots from prep time and the rate at which the worker can actually start tasks, then round:
 
 ```text
-prep slots ≈ seconds to prepare one task × tasks claimed per second in a burst
-cap: MAX_CONCURRENT_TASKS / 3, and 8
+start rate = lower of: tasks claimed per second in a burst, provider sessions started per second
+estimate   = ceil(seconds to prepare one task × start rate)
+guide cap  = max(1, min(8, floor(MAX_CONCURRENT_TASKS / 3)))
+prep slots = max(1, min(estimate, guide cap))
 ```
 
-More slots than that buy nothing. Provider sessions start one at a time, so once prep outpaces session starts, extra slots only wait. A burst therefore claims no faster than sessions start, which bounds the second factor even when many tasks arrive at once.
+Use the lower of the two rates because claims can run ahead of starts. Provider sessions start one at a time, so a burst can claim and prepare several tasks while the first session is still starting. Prepared tasks beyond what the starter can take only wait, holding places under `MAX_CONCURRENT_TASKS`.
 
-Sandbox numbers: one worker with `MAX_CONCURRENT_TASKS=20`, 150 ms added to every worker-to-API call, 24 tasks created at once, best of 2 runs. One task took 3.0 s to prepare and a session start took 0.63 s, so the formula gives 3.0 × 1.6 ≈ 5 slots. The measured knee is 6, which is also `20 / 3`:
+The two caps are tuning guidance, not limits: the runner accepts any integer of 1 or more. Tasks in prep count toward `MAX_CONCURRENT_TASKS`, so at `MAX_CONCURRENT_TASKS` of 1 or 2 the rule gives 1, which keeps prep sequential. The cap of 8 is untested above `MAX_CONCURRENT_TASKS=20`.
+
+Sandbox sweep: one worker with `MAX_CONCURRENT_TASKS=20`, 150 ms added to every worker-to-API call, 24 tasks created at once, best of 2 runs. Observed start time of the 20th task:
 
 | `RUNNER_PREP_CONCURRENCY` | 1 | 2 | 4 | 6 | 8 | 10 | 12 |
 |---|---|---|---|---|---|---|---|
 | 20th task starts after | 59.5 s | 28.2 s | 18.1 s | 14.6 s | 14.6 s | 14.7 s | 14.6 s |
 
 Every run kept 20 tasks in progress at most and started each task once.
+
+The sweep timed gaps between successive task starts. It did not time prep or a session start on their own, so the two intervals below are throughput figures:
+
+- At 1 slot, tasks started 3.0 s apart. That interval covers claim, prep and session start in series, so it is an upper bound on prep time.
+- At 6 slots or more, tasks started 0.63 s apart: the saturated start cadence, about 1.6 starts per second.
+
+With 24 tasks waiting, claims outran starts, so the start rate is 1.6 per second. The rule then estimates `ceil(3.0 × 1.6) = 5` slots, against `floor(20 / 3) = 6` for the guide cap. Treat 5 as a rough estimate: the observed knee was 6.
 
 ## Task titles
 
