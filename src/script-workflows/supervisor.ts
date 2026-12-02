@@ -143,6 +143,15 @@ export async function pauseScriptRunProcess(runId: string): Promise<void> {
 
 export async function abortScriptRunLimit(runId: string, reason: string): Promise<void> {
   await terminateScriptRunProcess(runId);
+  await markScriptRunAbortedLimit(runId, reason);
+}
+
+/**
+ * The database half of a limit abort, with no process work: it can join the
+ * transaction that wrote the over-limit journal step. Stop the process after
+ * COMMIT with `terminateScriptRunProcess`.
+ */
+export async function markScriptRunAbortedLimit(runId: string, reason: string): Promise<void> {
   await updateScriptRun(runId, {
     status: "aborted_limit",
     pid: null,

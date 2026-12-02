@@ -32,9 +32,9 @@ import { can, isRbacEnabled } from "../rbac";
 import { lintWorkflowLabels } from "../script-workflows/label-lint";
 import { scriptRunMaxAgentTasks, scriptRunMaxSteps } from "../script-workflows/limits";
 import {
-  abortScriptRunLimit,
   DURABLE_RUNS_NATIVE_REFUSED,
   durableScriptRunsAllowed,
+  markScriptRunAbortedLimit,
   startScriptRunProcess,
   terminateScriptRunProcess,
 } from "../script-workflows/supervisor";
@@ -839,11 +839,20 @@ export async function handleScriptRuns(
         error: parsed.body.error === undefined ? undefined : scrubSecrets(parsed.body.error),
         durationMs: parsed.body.durationMs,
       });
-      return checkRunWithinLimits(run.id);
+      const checked = await checkRunWithinLimits(run.id);
+      // The over-limit step and the terminal status commit together: a
+      // failed process stop below cannot leave the run running.
+      if (!checked.ok) await markScriptRunAbortedLimit(run.id, checked.error);
+      return checked;
     });
     if (!limit.ok) {
       // After COMMIT: the process stop waits on signals, not on the database.
-      await abortScriptRunLimit(run.id, limit.error);
+      await terminateScriptRunProcess(run.id).catch((err: unknown) => {
+        console.error(
+          `[script-runs] could not stop over-limit run ${run.id}:`,
+          scrubSecrets(err instanceof Error ? err.message : String(err)),
+        );
+      });
       json(res, { error: "script_run_limit", message: limit.error }, 429);
       return true;
     }

@@ -422,6 +422,42 @@ describe("/api/script-runs HTTP", () => {
     expect(body.run.error).toContain("SCRIPT_RUN_MAX_STEPS");
   });
 
+  // Review B4 on PR #149: the over-limit step and `aborted_limit` commit
+  // together. A process stop that fails afterwards cannot leave the run
+  // `running` with its over-limit step replayable.
+  test("a failed process stop still leaves an over-limit run aborted_limit", async () => {
+    process.env.SCRIPT_RUN_MAX_STEPS = "1";
+    const created = await dispatch("/api/script-runs", {
+      method: "POST",
+      agentId,
+      body: createBody(),
+    });
+    const { id } = (await created.json()) as { id: string };
+    await updateScriptRun(id, { pid: 424242 });
+    setScriptRunExecutor({
+      start: () => Promise.reject(new Error("not started in this test")),
+      isRunning: () => true,
+      terminatePid: () => Promise.reject(new Error("stop failed")),
+    });
+    try {
+      const postStep = (stepKey: string) =>
+        dispatch(`/api/internal/script-runs/${id}/steps`, {
+          method: "POST",
+          agentId,
+          body: JSON.stringify({ stepKey, stepType: "swarm-script", status: "completed" }),
+        }).catch((err: unknown) => err);
+      expect(((await postStep("one")) as TestResponse).status).toBe(201);
+      expect(((await postStep("two")) as TestResponse).status).toBe(429);
+    } finally {
+      setScriptRunExecutor(localProcessScriptExecutor);
+    }
+
+    const detail = await dispatch(`/api/script-runs/${id}`, { agentId });
+    const body = (await detail.json()) as { run: { status: string; error?: string } };
+    expect(body.run.status).toBe("aborted_limit");
+    expect(body.run.error).toContain("SCRIPT_RUN_MAX_STEPS");
+  });
+
   test("SCRIPT_RUN_MAX_AGENT_TASKS is enforced across concurrent dispatches, not just sequential ones", async () => {
     // Simulates N ctx.step.agentTask calls journaling near-simultaneously
     // via Promise.all inside a workflow. The cap check re-reads the DB
