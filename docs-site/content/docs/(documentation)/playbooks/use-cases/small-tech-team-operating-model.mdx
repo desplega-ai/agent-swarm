@@ -13,7 +13,7 @@ Not every workflow should run unattended. Anything irreversible, which here mean
 
 - This page promises no headcount savings. What a shared layer changes is how much work one person can carry and how little routing sits between a request and its answer. You measure that yourself.
 - There is no built-in login, no native OIDC and no SAML. The documented path puts oauth2-proxy in front of the dashboard and API. In gate mode every authenticated user shares the operator key, so the API cannot tell two people apart. Trusted-header mode forwards user headers that nothing reads yet.
-- There is no role-assignment UI. Outside invites, new users receive the configured default role, with `admin` as the fallback when no other active user has full access. Only a person holding `admin` can answer an approval request: the built-in `requester` role has no `approval.respond` verb, and no endpoint adds one.
+- Outside invites, new users receive the configured default role. The fallback is `admin` when no other active user has full access. Give reviewers a custom role with Approvals set to Manage. If a workflow lists approver roles, add that custom role name to the list.
 - One deployment is one swarm. There are no multi-tenant workspaces inside it, which means one company per deployment.
 - `personal/` asset keys record write ownership. They are not a privacy boundary, so sensitive material needs a different control.
 - Microsoft Graph is outbound only through scripts, Composio is a prototype, and Apps are beta.
@@ -38,14 +38,14 @@ The table is the part worth printing. A small team fails at this boundary more o
 | --- | --- | --- |
 | Deployment, upgrades and backups | The request itself, phrased in their own terms | The skill text for their domain: business writes the procedure, technology publishes it as a swarm skill |
 | Secrets, integrations and script connections | The inputs and source data the work runs on | The review cadence for what the layer produces |
-| Swarm-scoped skills and workflow definitions | The approval on every irreversible step, held by a named person on `admin` | Which workflows are still worth running |
+| Swarm-scoped skills and workflow definitions | The approval on every irreversible step, held by a named reviewer with Approvals Manage | Which workflows are still worth running |
 | Budgets, roles and access | The quality bar for outputs, and the call that a workflow is no longer needed | The order in which new teams are added |
 
 ## Staged rollout
 
 Each stage has an entry condition and an exit check. There are no durations here, because the pace depends on how many requests a team already handles by hand.
 
-**Stage 1, foundation.** Entry: someone in technology can run Compose and hold the secrets. Do the deploy, invite the requesters as `requester` and name the one or two people who will answer gates as `admin`, restrict Slack to your company domain, and set a daily budget per user before the first task runs. Exit: an invited requester creates a task and follows it from Slack or the task list, and technology sees that requester's spend under Cost by User.
+**Stage 1, foundation.** Entry: someone in technology can run Compose and hold the secrets. Do the deploy, invite the requesters as `requester` and give one or two reviewers a custom role with Approvals Manage. Restrict Slack to your company domain and set a daily budget per user before the first task runs. Exit: an invited requester creates a task and follows it from Slack or the task list, and technology sees that requester's spend under Cost by User.
 
 **Stage 2, one team and one recurring workflow.** Entry: one team has a report or a follow-up it produces by hand every week. Pick it from the playbooks, such as reports from multiple sources, proactive customer support or lead prospecting drafts, and put a human gate on the step that leaves the building. Exit: the workflow has run twice, a person approved each irreversible step, and the team still uses the output. If they stopped using it, fix the workflow or retire it before adding a second.
 

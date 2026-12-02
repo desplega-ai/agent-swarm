@@ -39,7 +39,7 @@ import {
   formatFleetMedian,
   formatFleetValue,
 } from "@/lib/fleet-benchmark";
-import { isAdminLike } from "@/lib/user-role";
+import { useCan } from "@/lib/use-can";
 import { FleetReportForm, FleetUnlockFlow } from "./fleet-benchmark-forms";
 import { HomeCard, HomeCardDivider, HomeCardNote } from "./home-card";
 
@@ -68,7 +68,7 @@ export function FleetBenchmarkCard() {
   const inbox = useInboxState({ userId: currentUser.userId, itemType: "notification" });
   const track = useUiTelemetry();
   const { config } = useConfig();
-  const isAdmin = isAdminLike(currentUser.user);
+  const isAdmin = useCan("config.write.any");
   const telemetryOff = status?.telemetry?.enabled === false;
 
   const invite = inbox.data?.find((row) => row.itemId === SLACK_CONNECT_INVITE_KEY);

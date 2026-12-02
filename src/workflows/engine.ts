@@ -30,6 +30,7 @@ import { getStorage } from "../be/storage";
 import { WorkflowReplayStateError } from "../be/workflow-replay";
 import { telemetry } from "../telemetry";
 import type { Workflow, WorkflowDefinition, WorkflowNode, WorkflowRunStep } from "../types";
+import { scrubSecrets } from "../utils/secret-scrubber";
 import {
   adoptStoredContext,
   checkpointStep,
@@ -1005,8 +1006,7 @@ async function executeStep(
     if (dedup.existingStep.status === "completed") {
       // Inject stored output into context
       ctx[node.id] = dedup.existingStep.output;
-      // For memoized steps, return all successors (no port — use default)
-      const successors = getSuccessors(def, node.id);
+      const successors = getSuccessors(def, node.id, dedup.existingStep.nextPort);
       return { outcome: "completed", successors };
     }
     // Step already exists and is waiting for async completion (e.g., agent-task).
@@ -1029,6 +1029,17 @@ async function executeStep(
   } catch (err) {
     if (await failRunOnUnreadableReplay(runId, err, dedup.stepId)) {
       return { outcome: "failed", successors: [] };
+    }
+    // A write that threw (a checkpoint the database refused) left the step
+    // `running`. Recovery reads that as a crash orphan and runs the node again
+    // in a new step, every sweep, so settle it here. The fence makes this a
+    // no-op for a step the throwing path already settled.
+    const errorMsg = err instanceof Error ? err.message : String(err);
+    const settled = await checkpointStepFailure(runId, dedup.stepId, errorMsg, 0, undefined, {
+      fence: dedup.fence,
+    }).catch(() => undefined);
+    if (settled && !settled.stale) {
+      console.error(`[workflow] Step ${node.id} of run ${runId} threw: ${scrubSecrets(errorMsg)}`);
     }
     throw err;
   } finally {
@@ -1283,9 +1294,7 @@ async function runClaimedStep(
   // 10. Determine successors based on nextPort
   // If executor returned a specific port, use it. Otherwise, get all successors
   // (fan-out behavior for non-branching nodes with record-based `next`).
-  const successors = result.nextPort
-    ? getSuccessors(def, node.id, result.nextPort)
-    : getSuccessors(def, node.id);
+  const successors = getSuccessors(def, node.id, result.nextPort);
   return { outcome: "completed", successors };
 }
 

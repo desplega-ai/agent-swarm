@@ -29,6 +29,7 @@ import {
   pauseTask,
   promoteDraftTask,
   recordTaskProviderIfUnset,
+  rejectTask,
   resumeTask,
   settleSupersededTaskDependents,
   skipTask,
@@ -769,7 +770,7 @@ const finishTask = route({
   session: { taskParam: "id" },
   summary: "Mark task as completed, failed, or skipped (runner endpoint)",
   description:
-    "`skipped` ends a task that is not the caller's to handle. It needs a one-line reason in `failureReason` (or `output`), keeps `output` empty, posts nothing, and creates no follow-up.",
+    "`skipped` ends a task that is not the caller's to handle. It needs a one-line reason in `failureReason` (or `output`), keeps `output` empty, posts nothing, and creates no follow-up. `failed` on an offer the caller holds in review hands it back to the pool as `unassigned`.",
   tags: ["Tasks"],
   params: z.object({ id: z.string() }),
   body: z.object({
@@ -2153,6 +2154,19 @@ export async function handleTasks(
         if (terminalResultGuard.handled) {
           const { handled: _handled, ...guardResult } = terminalResultGuard;
           return { ...guardResult, alreadyFinished: true };
+        }
+
+        // A runner that took an offer into review and could not start it
+        // (prep or spawn failed) hands it back to the pool: `failed` is not a
+        // transition out of `reviewing`, and the offer would hold capacity.
+        if (
+          task.status === "reviewing" &&
+          task.offeredTo === myAgentId &&
+          parsed.body.status === "failed"
+        ) {
+          const released = await rejectTask(task.id, myAgentId, parsed.body.failureReason);
+          await updateAgentStatusFromCapacity(myAgentId);
+          return { success: true, task: released ?? task, alreadyFinished: true };
         }
 
         if (task.status !== "in_progress") {

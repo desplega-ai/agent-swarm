@@ -35,6 +35,9 @@ export type SessionLogRow = {
  */
 export const SESSION_LOG_BATCH_ROWS = 100;
 
+/** Rows per multi-row `pricing` insert (7 bound parameters each): 700 stays under 999. */
+export const PRICING_BATCH_ROWS = 100;
+
 export type NewSessionLog = {
   id: string;
   taskId: string | null;
@@ -325,6 +328,8 @@ export type SessionTreeRules = {
   machineSources: readonly string[];
   /** `system` task types a person starts. */
   humanSystemTaskTypes: readonly string[];
+  /** The `mcp` root task type a Lead starts for the dashboard. */
+  leadSessionTaskType: string;
 };
 
 /** One group's roots: the group key itself and its direct resource leaves. */
@@ -426,6 +431,7 @@ export type SessionTreeRow = {
   root_id: string;
   key: string;
   source: string;
+  taskType: string | null;
   slackChannelId: string | null;
   lastActivityAt: string;
   latestStatus: string;
@@ -666,6 +672,8 @@ export interface SessionsRepository {
   ): Promise<PricingRowDb | null>;
   /** Plain insert: a primary key collision throws. */
   insertPricingRow(row: PricingRowDb): Promise<void>;
+  /** Plain multi-row insert, `PRICING_BATCH_ROWS` rows per statement: a primary key collision throws. */
+  insertPricingRows(rows: readonly PricingRowDb[]): Promise<void>;
   /**
    * Inserts one boot-seed rate at `effective_from` 0 (createdAt and
    * lastUpdatedAt 0); a row already there is kept. Returns true when inserted.
@@ -1235,10 +1243,21 @@ export abstract class BaseSessionsRepository implements SessionsRepository {
   }
 
   async insertPricingRow(row: PricingRowDb): Promise<void> {
-    await this.db.run(sql`
-      INSERT INTO pricing (${PRICING_COLUMNS})
-      VALUES (${row.provider}, ${row.model}, ${row.token_class}, ${row.effective_from},
-        ${row.price_per_million_usd}, ${row.createdAt}, ${row.lastUpdatedAt})`);
+    await this.insertPricingRows([row]);
+  }
+
+  async insertPricingRows(rows: readonly PricingRowDb[]): Promise<void> {
+    for (let start = 0; start < rows.length; start += PRICING_BATCH_ROWS) {
+      const values = rows
+        .slice(start, start + PRICING_BATCH_ROWS)
+        .map(
+          (row) =>
+            sql`(${row.provider}, ${row.model}, ${row.token_class}, ${row.effective_from},
+              ${row.price_per_million_usd}, ${row.createdAt}, ${row.lastUpdatedAt})`,
+        );
+      await this.db.run(sql`
+        INSERT INTO pricing (${PRICING_COLUMNS}) VALUES ${sqlJoin(values, sql`, `)}`);
+    }
   }
 
   async prunePricingHistory(keepLatest: number): Promise<number> {

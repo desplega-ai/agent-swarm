@@ -4,6 +4,7 @@ import {
   Bug,
   ChevronDown,
   ChevronRight,
+  Info,
   PanelLeftClose,
   PanelLeftOpen,
   Play,
@@ -20,6 +21,7 @@ import {
 } from "@/api/hooks";
 import { Spinner } from "@/components/kibo-ui/spinner";
 import { DataGrid } from "@/components/shared/data-grid";
+import { AlertCallout } from "@/components/ui/alert-callout";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -31,6 +33,7 @@ import { useLocalToggle } from "@/hooks/use-local-toggle";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useTheme } from "@/hooks/use-theme";
 import { readStringParam, useUrlSearchState } from "@/hooks/use-url-search-state";
+import { useCanRequest, useIsAdmin } from "@/lib/use-can";
 import { cn } from "@/lib/utils";
 import { filterTables } from "./filter-tables";
 import { formatDebugCell } from "./format-cell";
@@ -181,6 +184,26 @@ function TableItem({
 // ── Main Debug Page ────────────────────────────────────────────────────────
 
 export default function DebugPage() {
+  // The server runs SQL only for a role with full access. A role can list this
+  // page without it, so it gets a note in place of the explorer. Until a fresh
+  // whoami answers, a role that may have full access sees nothing yet.
+  const canQuery = useCanRequest();
+  const mayHaveFullAccess = useIsAdmin();
+  if (!canQuery) {
+    if (mayHaveFullAccess) return null;
+    return (
+      <div className="flex flex-col gap-4">
+        <PageHeader icon={Bug} title="Debug" />
+        <AlertCallout tone="neutral" icon={Info} role="note">
+          Running SQL needs a role with full access.
+        </AlertCallout>
+      </div>
+    );
+  }
+  return <DatabaseExplorer />;
+}
+
+function DatabaseExplorer() {
   const { theme } = useTheme();
   const { searchParams, setParam, setParams } = useUrlSearchState();
   const dbQuery = useDbQuery();

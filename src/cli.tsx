@@ -9,6 +9,7 @@ import pkg from "../package.json";
 import { dbCopyHelp } from "./commands/db-copy-help.ts";
 import { getApiKey, setApiKey } from "./utils/api-key.ts";
 import { installConsoleScrub } from "./utils/console-scrub.ts";
+import { scrubSecrets } from "./utils/secret-scrubber.ts";
 
 // Get CLI name from bin field (assumes single key)
 const binName = Object.keys(pkg.bin)[0];
@@ -324,11 +325,11 @@ const COMMAND_HELP: Record<
     examples: `  ${binName} scripts reembed`,
   },
   rbac: {
-    usage: `${binName} rbac bootstrap`,
+    usage: `${binName} rbac bootstrap | match-titles [--apply]`,
     description:
-      "RBAC role management.\nBootstraps built-in RBAC roles and attaches the default role to users with zero roles.",
+      "RBAC role management.\nbootstrap seeds built-in roles and assigns the default role where missing.\nmatch-titles reports approval roles and profile titles. Use --apply to update user roles.",
     options: "  -h, --help             Show this help",
-    examples: `  ${binName} rbac bootstrap`,
+    examples: `  ${binName} rbac bootstrap\n  ${binName} rbac match-titles`,
   },
   "db-copy": dbCopyHelp(binName ?? "agent-swarm"),
   "codex-login": {
@@ -481,7 +482,7 @@ function printHelp(command?: string) {
     ["session-summary-stdin", "Generate a Claude session summary (internal, stdin)"],
     ["x", "Execute external command routes"],
     ["scripts", "Reusable scripts maintenance"],
-    ["rbac", "RBAC role management (bootstrap)"],
+    ["rbac", "RBAC role management (bootstrap, match-titles)"],
     ["db-copy", "Copy a SQLite database into an empty Postgres database"],
     ["docs", "Open documentation (--open to launch in browser)"],
     ["codex-login", "Authenticate Codex via ChatGPT OAuth"],
@@ -819,13 +820,22 @@ if (args.showHelp || args.command === "help" || args.command === undefined) {
   console.log("Scripts re-embedded.");
 } else if (args.command === "rbac") {
   const rbacArgs = process.argv.slice(process.argv.indexOf("rbac") + 1);
-  const isValidRbacCommand = rbacArgs.length === 1 && rbacArgs[0] === "bootstrap";
+  const isValidRbacCommand =
+    (rbacArgs.length === 1 && ["bootstrap", "match-titles"].includes(rbacArgs[0] ?? "")) ||
+    (rbacArgs.length === 2 && rbacArgs[0] === "match-titles" && rbacArgs[1] === "--apply");
   if (args.showHelp || !isValidRbacCommand) {
     printHelp("rbac");
     process.exit(args.showHelp ? 0 : 1);
   }
-  const { runRbacCliCommand } = await import("./be/rbac-roles");
-  await runRbacCliCommand(rbacArgs);
+  try {
+    const { runRbacCliCommand } = await import("./be/rbac-roles");
+    await runRbacCliCommand(rbacArgs);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    const url = process.env.DATABASE_URL?.trim();
+    console.error(scrubSecrets(url ? message.replaceAll(url, "[REDACTED:DATABASE_URL]") : message));
+    process.exitCode = 1;
+  }
 } else if (args.command === "db-copy") {
   const copyArgs = process.argv.slice(process.argv.indexOf("db-copy") + 1);
   const { runDataCopyCommand } = await import("./be/data-copy-command");

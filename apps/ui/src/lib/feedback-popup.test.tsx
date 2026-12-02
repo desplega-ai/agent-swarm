@@ -7,7 +7,6 @@ import {
   followUpQuestion,
   parseFeedbackPopupState,
 } from "./feedback-popup";
-import { isAdminLike } from "./user-role";
 
 const NOW = Date.parse("2026-09-03T12:00:00.000Z");
 const daysAgo = (days: number) => new Date(NOW - days * 24 * 60 * 60 * 1000).toISOString();
@@ -16,7 +15,7 @@ const daysAgo = (days: number) => new Date(NOW - days * 24 * 60 * 60 * 1000).toI
 const base = {
   isCloud: false,
   currentUserState: "ready" as const,
-  user: { role: "admin" },
+  isAdmin: true,
   state: EMPTY_FEEDBACK_POPUP_STATE,
   installedAt: daysAgo(8),
   tasksCompleted: 0,
@@ -28,18 +27,6 @@ const base = {
 };
 /** Eligible with the workflow trigger. */
 const eligible = { ...base, workflowRunsCompleted: 1 };
-
-describe("isAdminLike", () => {
-  test("treats missing and empty roles as admin during onboarding", () => {
-    expect(isAdminLike({})).toBe(true);
-    expect(isAdminLike({ role: "  " })).toBe(true);
-    expect(isAdminLike({ role: "admin" })).toBe(true);
-  });
-
-  test("rejects an explicit non-admin role", () => {
-    expect(isAdminLike({ role: "member" })).toBe(false);
-  });
-});
 
 describe("feedbackPopupTrigger", () => {
   test("no trigger, no card", () => {
@@ -102,9 +89,9 @@ describe("feedbackPopupTrigger", () => {
     expect(feedbackPopupTrigger({ ...eligible, otherDialogOpen: true })).toBeNull();
   });
 
-  test("never shows on cloud or to an explicit non-admin", () => {
+  test("never shows on cloud or to a caller that cannot write config", () => {
     expect(feedbackPopupTrigger({ ...eligible, isCloud: true })).toBeNull();
-    expect(feedbackPopupTrigger({ ...eligible, user: { role: "viewer" } })).toBeNull();
+    expect(feedbackPopupTrigger({ ...eligible, isAdmin: false })).toBeNull();
   });
 
   test("never prompts twice inside the submission cooldown", () => {

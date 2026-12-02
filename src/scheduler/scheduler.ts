@@ -192,6 +192,7 @@ export async function executeScheduleScript(schedule: ScheduledTask): Promise<vo
         timeoutMs: SCHEDULE_SCRIPT_TIMEOUT_MS,
       },
       { sourceScriptRunId: record.id },
+      "schedule",
     );
   } catch (err) {
     await recordScheduleScriptRun({

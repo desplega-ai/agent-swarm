@@ -1,5 +1,4 @@
 import type { CurrentUserState } from "@/contexts/current-user-context";
-import { isAdminLike } from "./user-role";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const STORAGE_VERSION = 1;
@@ -74,7 +73,8 @@ export function parseFeedbackPopupState(raw: string | null): FeedbackPopupState 
 export interface FeedbackEligibility {
   isCloud: boolean;
   currentUserState: CurrentUserState;
-  user: { role?: string } | null;
+  /** The caller may write config (`useCan("config.write.any")`). */
+  isAdmin: boolean;
   state: FeedbackPopupState;
   /** `telemetry_installed_at`, else `/status` `instance.first_seen_at` (telemetry off). */
   installedAt: string | null;
@@ -111,7 +111,7 @@ export function feedbackPopupTrigger(input: FeedbackEligibility): FeedbackTrigge
   if (
     input.isCloud ||
     input.currentUserState !== "ready" ||
-    !isAdminLike(input.user) ||
+    !input.isAdmin ||
     input.otherDialogOpen
   ) {
     return null;

@@ -128,7 +128,7 @@ export type ScheduledTaskFilter = {
   keyPattern?: string;
   consecutiveErrorsMin?: number;
   lastRunStatus?: "failed" | "succeeded";
-  /** Leave out disabled one-time schedules. */
+  /** Leave out disabled one-time schedules without a pending deadline. */
   hideCompleted: boolean;
   limit?: number;
 };
@@ -242,7 +242,8 @@ export abstract class BaseSchedulesRepository implements SchedulesRepository {
     else if (f.lastRunStatus === "succeeded") {
       c.push(sql`"lastRunAt" IS NOT NULL AND "consecutiveErrors" = 0`);
     }
-    if (f.hideCompleted) c.push(sql`NOT ("scheduleType" = 'one_time' AND enabled = ${false})`);
+    if (f.hideCompleted)
+      c.push(sql`NOT ("scheduleType" = 'one_time' AND enabled = ${false} AND "nextRunAt" IS NULL)`);
     const limit = f.limit !== undefined ? sql` LIMIT ${f.limit}` : EMPTY;
     return this.db.query<ScheduledTaskRow>(sql`
       SELECT * FROM scheduled_tasks WHERE ${sqlJoin(c, sql` AND `)}

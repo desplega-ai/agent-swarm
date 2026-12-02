@@ -84,6 +84,7 @@ bun run check:bun-version
 bash scripts/check-db-boundary.sh
 bash scripts/check-test-spawn-sync.sh
 bash scripts/check-audit-columns.sh
+bash scripts/check-e2e-boundary.sh
 bun run check:dep-graph
 ```
 
