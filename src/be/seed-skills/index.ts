@@ -78,6 +78,8 @@ import composioGoogleDocsConfig from "../../../templates/skills/composio-google-
 import composioGoogleDocsContent from "../../../templates/skills/composio-google-docs/content.md" with {
   type: "text",
 };
+import dataConfig from "../../../templates/skills/data/config.json" with { type: "text" };
+import dataContent from "../../../templates/skills/data/content.md" with { type: "text" };
 import dbQueryGuidanceConfig from "../../../templates/skills/db-query-guidance/config.json" with {
   type: "text",
 };
@@ -290,6 +292,12 @@ import workflowStructuredOutputConfig from "../../../templates/skills/workflow-s
 import workflowStructuredOutputContent from "../../../templates/skills/workflow-structured-output/content.md" with {
   type: "text",
 };
+import workflowSuggestionConfig from "../../../templates/skills/workflow-suggestion/config.json" with {
+  type: "text",
+};
+import workflowSuggestionContent from "../../../templates/skills/workflow-suggestion/content.md" with {
+  type: "text",
+};
 import wtsExpertConfig from "../../../templates/skills/wts-expert/config.json" with {
   type: "text",
 };
@@ -364,6 +372,7 @@ const BUILT_IN_SKILL_SOURCES = [
   { config: composioGmailConfig, body: composioGmailContent },
   { config: composioGoogleCalendarConfig, body: composioGoogleCalendarContent },
   { config: composioGoogleDocsConfig, body: composioGoogleDocsContent },
+  { config: dataConfig, body: dataContent },
   { config: dbQueryGuidanceConfig, body: dbQueryGuidanceContent },
   { config: delegateWorkConfig, body: delegateWorkContent },
   { config: designDocsConfig, body: designDocsContent },
@@ -405,6 +414,7 @@ const BUILT_IN_SKILL_SOURCES = [
   { config: verifyingConfig, body: verifyingContent },
   { config: workOnTaskConfig, body: workOnTaskContent },
   { config: workflowIterateConfig, body: workflowIterateContent },
+  { config: workflowSuggestionConfig, body: workflowSuggestionContent },
   { config: workflowStructuredOutputConfig, body: workflowStructuredOutputContent },
   { config: wtsExpertConfig, body: wtsExpertContent },
 ];

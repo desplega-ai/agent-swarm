@@ -8,6 +8,8 @@ export const platformChecklist: Scenario = {
   name: "platform-checklist",
   order: 652,
   async run(ctx) {
+    // Keep an active admin when the checklist user becomes a requester on a fresh stack.
+    await createUser(ctx, "checklist-admin");
     const userId = await createUser(ctx, "checklist");
     expectStatus(
       await ctx.api("PUT", `/api/users/${userId}/roles`, {
@@ -171,6 +173,18 @@ export const platformChecklist: Scenario = {
       expect(
         triggers.get(secondTaskId)?.checklistNudge === undefined,
         "The member's only editable item is never nudged twice",
+      );
+      expect(
+        triggers.get(firstTaskId)?.workflowSuggest === true,
+        "A person's ask to the lead carries the workflow-suggestion pointer",
+      );
+      const apiTaskId = await createAssignedTask(ctx, lead.agentId, "API checklist request", {
+        requestedByUserId: userId,
+      });
+      await lead.waitForTask(apiTaskId);
+      expect(
+        triggers.get(apiTaskId)?.workflowSuggest === undefined,
+        "An API-sourced task carries no workflow-suggestion pointer",
       );
     } finally {
       await lead.stop();

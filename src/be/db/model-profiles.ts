@@ -46,6 +46,18 @@ export function hasUnreadableCredentialAllowlist(profile: ModelProfile): boolean
   return unreadableAllowlists.has(profile);
 }
 
+/**
+ * The stored row each profile was read from. Parsing drops a malformed effort
+ * or fallback list, so a check on what was stored (the tier seed state) reads
+ * the raw columns from here.
+ */
+const storedRows = new WeakMap<ModelProfile, ModelProfileRow>();
+
+/** The raw row `profile` was read from, or undefined when it was not read from storage. */
+export function storedModelProfileRow(profile: ModelProfile): ModelProfileRow | undefined {
+  return storedRows.get(profile);
+}
+
 /** The stored allowlist JSON as a map; `unreadable` when set but not a valid allowlist. */
 function parseCredentialAllowlist(value: string | null): {
   credentials: ModelProfileCredentials | null;
@@ -102,6 +114,7 @@ function rowToModelProfile(row: ModelProfileRow): ModelProfile {
     lastUpdatedAt: row.lastUpdatedAt,
   };
   if (allowlist.unreadable) unreadableAllowlists.add(profile);
+  storedRows.set(profile, row);
   return profile;
 }
 

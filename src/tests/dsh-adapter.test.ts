@@ -330,7 +330,7 @@ describe("dsh harness", () => {
     const { patch } = await Bun.file(join(config.cwd, "invocation.json")).json();
     expect(patch[0].config).toEqual({
       provider: "openrouter",
-      model: "deepseek/deepseek-v4.1-flash",
+      model: "deepseek/deepseek-v4.1-flash-1017",
     });
     expect(patch[2].config.providers.openrouter.baseURL).toBe("https://gateway.example/proxy/v1");
     // A gateway gets no OpenRouter app attribution.
@@ -389,7 +389,7 @@ describe("dsh harness", () => {
     await rename(join(config.cwd, "dsh"), join(config.cwd, "npx"));
     config.env = { ...config.env, DSH_BINARY: "", PATH: config.cwd };
     await expect(new DshAdapter().createSession(config)).rejects.toThrow(
-      "dsh CLI not found. Install @deepseek-ai/dsh@0.2.3-alpha.2",
+      "dsh CLI not found. Install @deepseek-ai/dsh@0.2.3-alpha.3",
     );
     expect(await Bun.file(join(config.cwd, "invocation.json")).exists()).toBe(false);
   });

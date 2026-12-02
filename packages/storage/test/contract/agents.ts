@@ -173,9 +173,14 @@ export function agentsContract(engine: ContractEngine): void {
       expect(await repo.incrementEmptyPollCount("missing")).toBeNull();
       await repo.resetEmptyPollCount("a1");
       await repo.touchAgentActivity("a1");
+      const touchedAt = await repo.touchAgentUpdatedAt("a1");
+      expect(touchedAt).toMatch(ISO_MS);
+      expect(await repo.touchAgentUpdatedAt("missing")).toBeNull();
       const row = await repo.findAgentById("a1");
       expect(row?.emptyPollCount).toBe(0);
       expect(row?.lastActivityAt).toMatch(ISO_MS);
+      expect(row?.lastUpdatedAt).toBe(touchedAt);
+      expect(row?.status).toBe("idle");
       expect(await repo.deleteAgent("a1")).toBe(1);
       expect(await repo.deleteAgent("a1")).toBe(0);
     });
@@ -317,6 +322,46 @@ export function agentsContract(engine: ContractEngine): void {
       expect(await repo.deleteActiveSessionsByAgent("a1")).toBe(1);
     });
 
+    test("an agent-scoped active-session write touches only that agent's rows", async () => {
+      await repo.insertAgent(newAgent({ id: "a1" }));
+      await repo.insertAgent(newAgent({ id: "a2" }));
+      for (const [id, agentId, taskId] of [
+        ["s1", "a1", "t1"],
+        ["s2", "a2", "t2"],
+      ]) {
+        await repo.insertActiveSession({
+          id,
+          agentId,
+          taskId,
+          triggerType: "task_assigned",
+          inboxMessageId: null,
+          taskDescription: null,
+          runnerSessionId: null,
+          runtimeInstanceId: null,
+          now: T0,
+        });
+      }
+      // a1 writing a2's row changes nothing.
+      expect(await repo.heartbeatActiveSession("t2", T1, undefined, "a1")).toBe(0);
+      expect(await repo.heartbeatActiveSession("t2", T1, T1, "a1")).toBe(0);
+      expect(await repo.setActiveSessionProviderSessionId("t2", "p1", "a1")).toBe(0);
+      expect(await repo.deleteActiveSessionByTask("t2", "a1")).toBe(0);
+      expect(await repo.deleteActiveSessionById("s2", "a1")).toBe(0);
+      expect(await repo.findActiveSessionById("s2")).toMatchObject({
+        lastHeartbeatAt: T0,
+        providerSessionId: null,
+      });
+      // The owner still writes its own row.
+      expect(await repo.heartbeatActiveSession("t1", T1, T1, "a1")).toBe(1);
+      expect(await repo.setActiveSessionProviderSessionId("t1", "p1", "a1")).toBe(1);
+      expect(await repo.findActiveSessionById("s1")).toMatchObject({
+        lastHeartbeatAt: T1,
+        providerSessionId: "p1",
+      });
+      expect(await repo.deleteActiveSessionByTask("t1", "a1")).toBe(1);
+      expect(await repo.deleteActiveSessionById("s2", "a2")).toBe(1);
+    });
+
     test("capacity counts in-progress tasks and reviewed offers; daily counts by UTC day", async () => {
       await repo.insertAgent(newAgent({ id: "a1" }));
       const task = (
@@ -345,6 +390,21 @@ export function agentsContract(engine: ContractEngine): void {
         { date: "2026-11-20", count: 1 },
         { date: "2026-11-21", count: 1 },
       ]);
+      await repo.insertAgent(newAgent({ id: "a2" }));
+      await task("t6", "reviewing", "2026-11-21T12:00:00.000Z", "a1", "a2");
+      await task("t7", "in_progress", "2026-11-21T13:00:00.000Z", "a2", "a1");
+      // The grouped read agrees with the per-agent count, offers counted only via offeredTo.
+      const counts = await repo.countActiveTasksByAgent(["a1", "a2", "nobody"]);
+      expect([...counts].sort()).toEqual([
+        ["a1", await repo.countActiveTasks("a1")],
+        ["a2", await repo.countActiveTasks("a2")],
+      ]);
+      expect([...counts].sort()).toEqual([
+        ["a1", 2],
+        ["a2", 2],
+      ]);
+      expect((await repo.countActiveTasksByAgent(["a2"])).get("a1")).toBeUndefined();
+      expect((await repo.countActiveTasksByAgent([])).size).toBe(0);
     });
 
     test("worker-reported model columns write only on change (NULL-safe)", async () => {

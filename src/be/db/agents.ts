@@ -14,6 +14,7 @@ import type {
 } from "../../types";
 import { AgentAvatarSchema, AgentSlackIconSchema } from "../../types";
 import { isEnvFlagEnabled } from "../../utils/env-flag";
+import { memoizedRead } from "../request-memo";
 import { getStorage } from "../storage";
 
 const agentsRepo = () => getStorage().repos.agents;
@@ -219,8 +220,10 @@ export async function createAgent(
 }
 
 export async function getAgentById(id: string): Promise<Agent | null> {
-  const row = await agentsRepo().findAgentById(id);
-  return row ? rowToAgent(row) : null;
+  return memoizedRead("agent", id, async () => {
+    const row = await agentsRepo().findAgentById(id);
+    return row ? rowToAgent(row) : null;
+  });
 }
 
 /**
@@ -325,8 +328,22 @@ export async function getLeadAgent(): Promise<Agent | null> {
   return leads.find((a) => a.status !== "offline") ?? leads[0] ?? null;
 }
 
-export async function updateAgentStatus(id: string, status: AgentStatus): Promise<Agent | null> {
-  const oldAgent = await getAgentById(id);
+/**
+ * `previous` is the agent row the caller read in the same transaction. Passing it
+ * skips the re-read, and an unchanged status then only bumps `lastUpdatedAt`
+ * (liveness readers such as `listLiveInFlightTaskIds` rely on it) and logs nothing.
+ */
+export async function updateAgentStatus(
+  id: string,
+  status: AgentStatus,
+  opts?: { previous?: Agent },
+): Promise<Agent | null> {
+  const previous = opts?.previous;
+  if (previous && previous.status === status) {
+    const lastUpdatedAt = await agentsRepo().touchAgentUpdatedAt(id);
+    return lastUpdatedAt ? { ...previous, lastUpdatedAt } : null;
+  }
+  const oldAgent = previous ?? (await getAgentById(id));
   const row = await agentsRepo().setAgentColumns(id, { status });
   if (row && oldAgent) {
     try {
@@ -485,6 +502,13 @@ export async function deleteAgent(id: string): Promise<boolean> {
  */
 export async function getActiveTaskCount(agentId: string): Promise<number> {
   return agentsRepo().countActiveTasks(agentId);
+}
+
+/** `getActiveTaskCount` for many agents in one query. An agent with no active task maps to absent. */
+export async function getActiveTaskCounts(
+  agentIds: readonly string[],
+): Promise<Map<string, number>> {
+  return agentsRepo().countActiveTasksByAgent(agentIds);
 }
 
 /**

@@ -5,7 +5,6 @@ import { useFeatureGate } from "@/api/hooks/use-feature-gate";
 import { useStatusContext } from "@/app/status-context";
 import { Button } from "@/components/ui/button";
 import { useOptionalAgentFs } from "@/contexts/agent-fs-context";
-import { useCurrentUser } from "@/contexts/current-user-context";
 import { useConfig } from "@/hooks/use-config";
 import { useDismissibleCard } from "@/hooks/use-dismissible-card";
 import { deriveStorageKey } from "@/hooks/use-dismissible-card-key";
@@ -15,7 +14,7 @@ import {
   showTelemetryBanner,
   TELEMETRY_BANNER_CARD_KEY,
 } from "@/lib/telemetry-banner";
-import { isAdminLike } from "@/lib/user-role";
+import { useCan } from "@/lib/use-can";
 import { cn } from "@/lib/utils";
 import { AutomationSetupRows } from "./automation-setup-rows";
 import { TelemetryBenchmarkBanner } from "./telemetry-benchmark-banner";
@@ -43,7 +42,7 @@ function ReleaseNotesLink({ href }: { href: string }) {
 }
 
 export function DashboardNudges() {
-  const { user } = useCurrentUser();
+  const isAdmin = useCan("config.write.any");
   const { data: status } = useStatusContext();
   const upgradeGate = useFeatureGate(CURRENT_VERSION);
   const upgradeCard = useDismissibleCard(`dashboard-upgrade:${CURRENT_VERSION}`);
@@ -59,7 +58,7 @@ export function DashboardNudges() {
   // Set by Turn on: keeps the banner up for its profile step once telemetry is on.
   const [telemetryFlowOpen, setTelemetryFlowOpen] = useState(false);
 
-  if (!isAdminLike(user)) return null;
+  if (!isAdmin) return null;
 
   const showTelemetry =
     telemetryFlowOpen ||

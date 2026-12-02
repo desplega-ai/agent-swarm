@@ -17,6 +17,28 @@ async function taskMetadata(ctx: ScenarioContext, agentId: string, otherId: stri
   const taskId = await createAssignedTask(ctx, agentId, `metadata task ${ctx.nonce}`);
   await claimTask(ctx, agentId, taskId);
 
+  for (const [index, model] of ["claude-sonnet-5-5", "claude-opus-5-5", "default"].entries()) {
+    const stored = await ctx.api("POST", "/api/session-costs", {
+      body: {
+        agentId,
+        taskId,
+        sessionId: `model-${index}-${ctx.nonce}`,
+        model,
+        totalCostUsd: 0.25,
+        createdAt: Date.now() + index,
+      },
+    });
+    expectStatus(stored, [201], "store the session model");
+  }
+  const listed = await ctx.api("GET", `/api/tasks?search=${taskId}`);
+  expectStatus(listed, [200], "list the task with recorded session costs");
+  const listedTask = asRecords(listed.json, "tasks").find((task) => task.id === taskId);
+  expect(listedTask, "task missing from the list");
+  expect(
+    listedTask.runModel === "claude-opus-5-5" && listedTask.model === undefined,
+    `expected the latest named session model on an unpinned task, got ${String(listedTask.runModel)}`,
+  );
+
   // PUT /api/tasks/{id}/session
   let response = await ctx.api("PUT", `/api/tasks/${taskId}/session`, {
     body: {
@@ -587,6 +609,45 @@ async function drafts(ctx: ScenarioContext, agentId: string) {
 }
 
 /**
+ * A runner that polled an offer (now `reviewing`) and failed to prepare or spawn it posts
+ * `failed` to /finish. The offer goes back to the pool instead of holding the worker's capacity.
+ */
+async function offerStartFailure(ctx: ScenarioContext) {
+  const workerId = await registerWorker(ctx, "offer-start");
+  const offered = await ctx.api("POST", "/api/tasks", {
+    body: {
+      task: `offer start failure ${ctx.nonce}`,
+      offeredTo: workerId,
+      routingReason: "human_pinned",
+      source: "api",
+    },
+  });
+  expectStatus(offered, [201], "offer a task");
+  const taskId = String(asRecord(offered.json).id);
+  const poll = await ctx.api("GET", "/api/poll", { agentId: workerId });
+  expectStatus(poll, [200], "poll the offer");
+  const trigger = asRecord(asRecord(poll.json).trigger ?? {});
+  expect(
+    trigger.type === "task_offered" && trigger.taskId === taskId,
+    `The offer was not dispatched: ${JSON.stringify(trigger)}`,
+  );
+  expect((await readTask(ctx, taskId)).status === "reviewing", "A polled offer is not reviewing");
+
+  const finished = await ctx.api("POST", `/api/tasks/${taskId}/finish`, {
+    agentId: workerId,
+    body: { status: "failed", failureReason: "Prep failed: boom" },
+  });
+  expectStatus(finished, [200], "fail the offer the runner could not start");
+  const task = await readTask(ctx, taskId);
+  expect(
+    task.status === "unassigned" && task.offeredTo == null,
+    `A failed start left the offer ${String(task.status)}, offered to ${String(task.offeredTo)}`,
+  );
+  expect(task.rejectionReason === "Prep failed: boom", "The failure reason was not kept");
+  await cancelQuietly(ctx, taskId);
+}
+
+/**
  * Parked tail: leave one `offered` and one `paused` task behind. The strict state-surface gate
  * reads agent_tasks.status after every scenario and expects both values to still exist.
  */
@@ -628,6 +689,7 @@ export const coreTaskControls: Scenario = {
     await pauseAndResume(ctx, agentId, otherId);
     await supersede(ctx, agentId, otherId);
     await drafts(ctx, agentId);
+    await offerStartFailure(ctx);
     await parkForStateGate(ctx, agentId);
   },
 };

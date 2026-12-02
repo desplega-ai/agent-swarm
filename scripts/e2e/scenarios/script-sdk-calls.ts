@@ -36,6 +36,9 @@ const SDK_SCRIPT = `export default async function (args: { marker: string; taskI
   fs.stdin = await ctx.sh("cat", { stdin: "from-stdin" });
   fs.env = await ctx.sh("echo $E2E_VAR", { env: { E2E_VAR: "from-env" } });
   fs.fail = await ctx.sh("exit 3");
+  // Concurrent calls of one run take turns, so the run holds one call's buffers at a time.
+  await Promise.all([1, 2, 3].map(() => ctx.sh("echo start >> /scratch/log; sleep 0.05; echo end >> /scratch/log")));
+  fs.turns = await ctx.fs.readFile("/scratch/log");
   await ctx.fs.rm("/scratch/deep", { recursive: true });
   fs.afterRm = await ctx.fs.exists("/scratch/deep/moved.txt");
   try {
@@ -165,6 +168,10 @@ function expectSdkResults(
   expect(asRecord(fs.env).stdout === "from-env\n", `${label}: sh env mismatch`);
   const failed = asRecord(fs.fail);
   expect(failed.exitCode === 3, `${label}: sh must surface a non-zero exit code`);
+  expect(
+    fs.turns === "start\nend\n".repeat(3),
+    `${label}: concurrent ctx.sh calls overlapped: ${JSON.stringify(fs.turns)}`,
+  );
   expect(fs.afterRm === false, `${label}: ctx.fs.rm -r left the file behind`);
   // /afs mounts only with an agent-scoped agent-fs key; none exists in this environment.
   expect(

@@ -1275,3 +1275,59 @@ its distinct-state count (distinct states at a violation vary with worker schedu
 | `Probe-orphan-sweep.cfg` | CX15 found | 7,186 | 36 |
 | `Probe-join-retry-sweep.cfg` | CX18 found | 17,844,527 | 42 |
 | other `Probe-*` | same verdicts; the holding ones keep their counts | - | - |
+
+## Sync with #3679 (`main` @ `680ee6320`)
+
+#3679 memoizes `getTaskById` and `getAgentById` per HTTP request. The memo is skipped inside a
+transaction, and every write to `agent_tasks` or `agents` bumps a process-wide epoch that
+invalidates it, so the reads the model encodes (the claim-time task binding check in
+`task-step-routing.ts`, which runs inside the claim transaction, and the scans that read SQL
+directly) see the same rows as before. The SQLite client gains `onCommit` hooks that run
+synchronously after COMMIT; their only caller bumps that epoch, so a committed attempt is still one
+atomic action. No guard, ordering or write path changes, and the `.tla` and `.cfg` files are
+unchanged. ACTIONS.md re-pins `runTransactionAttempt` (`client.ts:417`, +12) and notes the hook.
+
+Every config keeps its verdict and distinct-state count from the #3485 / #3494 / #3562 table above
+(tla2tools 2026.11.19, BFS, `-workers 4 -deadlock`, `-workers 8` for
+`Probe-join-retry-sweep.cfg`). The same ten test files: 168 pass / 0 fail / 0 `test.failing`.
+
+## Sync with #3690, #3705, #3715, #3725, #3727, #3729 and #3732 (`main` @ `0f0276701`)
+
+None of these PRs changes a modelled guard, ordering or write path, so the `.tla` and `.cfg` files
+are unchanged. The `src/be/db.ts` edits are outside the workflow functions the model encodes:
+cheaper Postgres reads for retention, budgets, mentions and connections (#3690), constant-statement
+inbox counts (#3705), steering-message attachments (#3715), multi-row session-log inserts (#3725),
+a Slack message epoch in the request memo (#3727) and batched per-agent reads (#3729). #3732 adds
+a read-only `pendingApprovalStats` count over `approval_requests`, a node kind the model does not
+have. ACTIONS.md re-pins every `db.ts` line (-16 around `getStepExecutionBlock`, -40 for the
+workflow helpers) and every `storage/workflows.ts` line (+7); the cited code is byte-identical.
+
+Every config keeps its verdict and distinct-state count from the #3485 / #3494 / #3562 table above
+(tla2tools 2026.11.19, BFS, `-workers 4 -deadlock`, `-workers 8` for
+`Probe-join-retry-sweep.cfg`). The same ten test files: 168 pass / 0 fail / 0 `test.failing`.
+
+## Sync with #3809 (`main` @ `e9745fcaf`)
+
+#3809 makes the two Slack activation helpers in `src/be/db.ts` read before they insert, and keys
+the process storage on a SQLite handle generation so repository read caches drop when the database
+reopens. Neither touches a workflow guard, ordering or write path, so the `.tla` and `.cfg` files
+are unchanged. ACTIONS.md re-pins every `db.ts` line: +7 from #3809, plus +2 the last re-pin
+missed on the workflow helpers; `getStepExecutionBlock` now points at its guard (`:2374-2376`).
+
+Every config keeps its verdict and distinct-state count from the #3485 / #3494 / #3562 table above
+(tla2tools 2026.11.19, BFS, `-workers 4 -deadlock`, `-workers 8` for
+`Probe-join-retry-sweep.cfg`). The same ten test files: 168 pass / 0 fail / 0 `test.failing`.
+
+## Sync with #3818, #3820 and #3844 (`main` @ `56e08f16d`)
+
+The three PRs edit `src/be/db.ts` outside the workflow functions the model encodes: custom RBAC
+roles and a configurable default role in the swarm-config upsert and the user reads (#3818),
+agent-token active-session writes scoped to the caller in SQL (#3820), and `AGENT_SWARM_API_KEY`
+reserved like `API_KEY` in the config reads (#3844). None touches a workflow guard, ordering or
+write path, so the `.tla` and `.cfg` files are unchanged. ACTIONS.md re-pins every `db.ts` line:
++5 for `getStepExecutionBlock` (imports), +25 for the workflow helpers; the cited code is
+byte-identical.
+
+Every config keeps its verdict and distinct-state count from the #3485 / #3494 / #3562 table above
+(tla2tools 2026.11.19, BFS, `-workers 4 -deadlock`, `-workers 8` for
+`Probe-join-retry-sweep.cfg`). The same ten test files: 168 pass / 0 fail / 0 `test.failing`.

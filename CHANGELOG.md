@@ -6,6 +6,171 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.16.4] - 2026-12-01
+
+### Added
+- RBAC: custom roles with per-area levels and a page list, plus a configurable default role for new users (`RBAC_DEFAULT_ROLE`) (#3818); the dashboard gets a Roles page and a role select on People and in invites (#3842).
+- Models: model profile and group reads (REST and `list-model-profiles`) report seed status and defaults (#3816).
+
+### Changed
+- agent-fs pins bumped 0.18.42 -> 0.18.43.
+- Worker image: Docker layers reordered so small changes rebuild less (#3836); opencode, amp and qwen bumped (#3824, #3837).
+- Docs: TLA+ specs synced with main (#3823).
+
+### Fixed
+- Security: agent-token key-status reports are accepted only for pools the agent holds (#3840); agent-token session writes are scoped to the caller in SQL (#3820); the task owner check covers task files and follow-ups (#3819); realtime sockets close when their user token is revoked (#3833); `AGENT_SWARM_API_KEY` stays out of `swarm_config` like `API_KEY` (#3844).
+- RBAC: viewers can open apps and requesters can use them (#3835).
+- HTTP: keep-alive sockets close so the API exits on SIGTERM (#3839); the task list route bounds `limit` and `offset` (#3825).
+- Sessions: threads started by the Lead show up (#3838); Slack renders Sessions follow-up replies as markdown so tables show (#3846).
+- ACP: proxy variables are forwarded to OpenCode and Gemini CLI (#3829).
+- UI: the composer mention list is wider and tells similar rows apart (#3831).
+
+## [2.16.3] - 2026-11-30
+
+### Added
+- Authz: optional `RESTRICT_WORKER_WRITES` setting (default off) stops non-lead workers from writing workflows, schedules, other agents' memory and skills they do not own; workers keep their own deferrals (#3802).
+
+### Changed
+- agent-fs pins bumped 0.18.41 -> 0.18.42 (#3798).
+- Worker image: amp and kiro bumped (#3791, #3804).
+- Performance: unedited `app-sync-run` schedules run in-process instead of a sandbox subprocess (#3806); app-sync builds script credentials once per call (#3788); Slack renders drop three repeated statements per pass (#3809) and the watcher reconciles every third tick (#3811).
+- Models: untouched tier seeds move with the tier map, and the codex and claude-managed tiers are bumped (#3784).
+- Docs: PR timeline app playbook (#3810); heartbeat spec synced (#3792); benchmark 1.0 published from the weekly eval run (#3793); unused HTTP route handler types removed (#3787).
+
+### Fixed
+- Security: config reloads require config write permission (#3796); agent-token budget writes require `budget.write` (#3794); agent-token active-session writes stay on the caller's own rows (#3790).
+- Session costs: `POST /api/session-costs` rejects a negative `totalCostUsd` (#3785).
+- Pretty print: snake_case `is_error` results are labelled as errors (#3807).
+- UI: dashboard motion follows the motion rules (#3805).
+- Tests and e2e: the nightly contract job always leaves a result (#3799); shard-5 Postgres races in skill-install and Linear authorize are gone (#3808); the board canvas gets 15 s on a cold load (#3813); the 740px sidebar motion is pinned in a browser test (#3812); the orphan test's child writes its own PID (#3795).
+
+## [2.16.2] - 2026-11-29
+
+### Added
+- Lead: when a person repeats the same kind of ask, Lead offers a workflow in its reply; new `integration-status` MCP tool, and `create-workflow` accepts `requires` and `enabled: false` drafts (#3765).
+
+### Changed
+- agent-fs pins bumped 0.18.40 -> 0.18.41.
+- Worker image: pi, amp, kiro, qwen and dsh bumped (#3775, #3777).
+- Performance: each background Slack render pass gets its own request memo scope (#3779).
+- CI: Slack Visuals images publish to agent-fs share links (#3762); heartbeat spec synced with main (#3774).
+
+### Fixed
+- MCP: Claude Code agent sessions preload the core swarm tools when `TASK_TOOL_PRELOAD_ENABLED` is on (#3776).
+- Skills: remote SKILL.md reads use the server's GitHub token, so private-repo installs and syncs work (#3771).
+- Runner: registry templates are validated, and `TEMPLATE_SHA256` pins the exact template body (#3769).
+- Script runs: durable runs use their own agent token (#3770) and per-run harness routes bind to the run's agent (#3773).
+- Scripts: `ctx.fs` and `ctx.sh` calls run one at a time (#3780); quickjs caps the argument bytes held by pending host calls (#3781) and parses a host call's arguments only after a slot admits it (#3782); the upsert typecheck stays off host files (#3763).
+- Slack: an answered wake-up no longer re-removes reactions (#3767).
+- UI dev: copied app scripts run in the quickjs sandbox in local mode (#3761).
+- Tests and e2e: the gitleaks and retention-defaults tests no longer share a port (#3778); the PostgreSQL agent-registration budget is refreshed (#3783); leftover task fixtures retire before harness polling (#3786).
+
+## [2.16.1] - 2026-11-28
+
+### Added
+- Apps: export an app as a bundle (`GET /api/apps/{id}/export`) and import it on another swarm (`POST /api/apps/import`) (#3748); an app chat with no agent-fs key shows the connect steps (#3746).
+- CLI: `bun run ui:dev --api local` runs a throwaway loopback API with the app or page copied in, so dev clicks never write to prod (#3759).
+
+### Changed
+- Postgres: Postgres 18 is the default in Compose, CI, the worker image and the guides (#3743); CI also tests Postgres 16 (#3757).
+- Performance: app sync reconcile batches row patches into one upsert per chunk (#3737); Postgres task readability checks run per page row (#3760); an unchanged agent ping skips the re-read and the `agent_log` row (#3739).
+- Worker image: amp, copilot 1.0.117 and qwen 0.28.7 (#3756, #3766).
+- Specs and skills: TLA+ heartbeat and workflow specs synced with main (#3754); heartbeat-runbook skill seed patch (#3752).
+
+### Fixed
+- Profile sync: an agent editing a stale identity file keeps the DB edits (#3731); test workers keep their profile mirrors under `SWARM_WORKSPACE_DIR` (#3751).
+- Tasks: agent-fs attachments verify only with the agent's own agent-scoped `AGENT_FS_API_KEY` (#3745).
+- Security: Codex refresh-lock routes accept only pool slot keys (#3758); the `ext:<name>` identity binds only to extension-role agents (#3744); the chat channel routing KV namespace is reserved (#3755).
+- OTel: request-armed timers run outside the request's trace (#3742).
+- Tests: the drain test restarts its API when another test takes its port (#3768); the `/pages/:id` UI smoke no longer waits on networkidle (#3764).
+
+## [2.16.0] - 2026-11-27
+
+### Added
+- CLI: `agent-swarm ui-dev` opens a swarm app or page in a pre-connected dashboard with no repo checkout (#3724); `bun run ui:dev` does the same from a checkout with Vite (#3710).
+- Scripts: per-call idempotency keys for `ctx.swarm` tool calls, so a re-run under the same `idempotencyKey` replays its writes instead of repeating them (#3718); failed tool calls throw a typed `SwarmToolError`, and unknown `ctx.swarm` names suggest the closest tool (#3713).
+- Steering: a steering message can carry files (#3715).
+- Tasks: `POST /api/tasks` can bind a task to a Slack thread (#3733).
+- OTel: swarm state gauges for failed tasks, approvals and the queue (#3732), and Postgres `pg_stat_*` gauges from the API (#3712).
+- UI: approval question descriptions play linked videos and show linked images inline (#3738); approval answers stay as a browser draft until submit (#3717); magic link chips with hover previews replace repeated link cards (#3711).
+- Docs: SQLite to PostgreSQL migration guide (#3687) and Postgres server settings and cutover checks (#3689).
+
+### Changed
+- agent-fs pins bumped 0.18.39 -> 0.18.40 (worker image, chart, compose files, `@desplega.ai/agent-fs-just-bash`).
+- Config: eight soaked opt-in settings are on by default: Pace credential selection, rich result cards and their action buttons, the Slack Stop button, Slack answer feedback and additive Slack thread buffering; the worktree reaper and 30-day workflow run retention are new-install defaults only (#3708).
+- Performance: batched reads for `GET /api/agents` (#3729), users (#3726), `GET /me` inbox counts (#3705) and Slack thread renders (#3727); multi-row session-log inserts (#3725); stored full-text search for tasks (#3697) and memory (#3692) on Postgres; cheaper Postgres retention, budget, mention and connection reads (#3690); Postgres JIT off on the API pool (#3735).
+- Worker image: harness bumps (#3695), amp (#3734), agent-browser 0.45.0 (#3699); `@desplega.ai/slack-mock` 0.8.0 (#3722).
+- Specs: TLA+ heartbeat and workflow specs synced with main (#3696).
+
+### Fixed
+- Data: `data-query` refuses non-read statements (#3704) and its write guard matches DuckDB's lexer (#3707).
+- Slack: one message per ask, with feedback buttons only on the result (#3721); a slow Lead follow-up posts as a new reply so it notifies (#3714).
+- Tasks: a Slack `contextKey` on `POST /api/tasks` needs `task.slack.thread.bind` (#3736).
+- Scripts: credential-broker responses and failed brokered fetches report the caller's URL (#3700, #3701).
+- Defer: "tomorrow" uses local calendar dates (#3728).
+- Entrypoint: root boot writes stay inside the worker's own files (#3720).
+- UI: the Debug page works on Postgres (#3706); the attachment PDF preview is framed as `application/pdf` (#3693); a drive media file whose stat fails shows its link (#3741); searchable select options show their full label (#3716); the Apps favorite column keeps a fixed width (#3719); the app last-action response panel is removed (#3709).
+
+## [2.15.1] - 2026-11-26
+
+### Added
+- Data: `data-query` MCP tool, read-only DuckDB SQL over csv, tsv, parquet, json, ndjson and xlsx files on an agent-fs drive (#3676).
+- Apps: `app-patch-node` edits one page or element node with JSON-pointer ops, and `app-get` reads a subtree (`path`) or an outline (#3678); `app-catalog` lists valid components, props and bindings (#3681); `app-action-run` waits on action runs and `app-action-status` reads them (#3658).
+- Slack: opt-in 👍/👎 feedback buttons on final outcome cards, `SLACK_FEEDBACK_BUTTONS` (#3670).
+- RBAC: scoped user-token verbs for workflow triggers, events and durable script runs (#3654).
+- Telemetry: API events report the storage engine (#3684).
+- Extensions: handler execution is traced with OpenTelemetry (#3672).
+
+### Changed
+- agent-fs pins bumped 0.18.38 -> 0.18.39 (worker image, chart, compose files, `@desplega.ai/agent-fs-just-bash`).
+- Performance: `getTaskById` and `getAgentById` are memoized per HTTP request (#3679), Slack activation reads are cached (#3677), a script run loads the connection catalog once (#3680), and app row KV writes are batched into multi-row statements (#3682).
+- Worker harness bumps: claude-code, anthropic sdk, cursor, amp, goose and kiro (#3665), then pi and amp (#3674).
+- CI: e2e fails fast on scenario order collisions (#3671) and a nightly PostgreSQL commit budget runs (#3664).
+- Specs: heartbeat spec synced with main (#3666).
+
+### Fixed
+- KV: reading an app namespace over `/api/kv` requires `app.use` (#3685).
+- OTel: `POST /mcp` spans nest under `worker.session` in every harness (#3675).
+- Scripts: every run a background script run starts links back to it (#3673).
+- db-query: JSON-text string params read as JSON on Postgres (#3683).
+- Apps: `$template` reads are validated on ordinary pages (#3650).
+- Internal AI: internal LLM calls no longer route to OpenRouter unless opted in (#3669).
+- Models: the open-harness smart tier points at Kimi K3.1 Pro, and cursor smol is refreshed (#3668).
+- Seed: seeded schedule prompts keep updating after an operator toggle (#3652).
+- API: ping serialization conflicts return a retryable response (#3657).
+- UI: the task list shows the recorded model (#3686).
+
+## [2.15.0] - 2026-11-25
+
+### Added
+- Tasks: an `alert` task source and a `tags` filter on `GET /api/tasks` (#3653).
+- Apps: realtime row refresh and page presence over the existing socket (#3632), a `LogStream` log tail component (#3630), a `window.appContext` bridge between an app and its PageFrame pages (#3628), app-wide state with action-fed charts and interval refresh (#3627), and `OnEnter`, comparison expressions, form prefill and fuzzy Select search (#3625).
+- Scripts: `ctx.db.dialect` and `ctx.db.query` in script runs (#3642).
+- db-copy: `--repair` fixes the rows Postgres refuses (#3619).
+- Slack: an opt-in native Stop button for running asks, `SLACK_STOP_BUTTON_ENABLED` (#3613), and a quiet Lead threads setting, `SLACK_RENDER_V2_QUIET_LEAD_THREADS` (#3588).
+- Onboarding QA: run the stack on a git ref with overlays, plus a stress pack (#3603).
+- Docs: warranty claim evidence review guide (#3634) and a Café Helmcode talk deck on memory and dreaming (#3639).
+
+### Changed
+- agent-fs pins bumped 0.18.37 -> 0.18.38 (worker image, chart, compose files, `@desplega.ai/agent-fs-just-bash`).
+- Apps: a bulk row request writes in one transaction (#3655).
+- Dependencies: the minor-and-patch group (#3644), agent-browser 0.44.0 (#3618), and worker harness bumps for amp, copilot and acp sdk (#3643) and claude-code, codex, amp, gemini and anthropic-sdk (#3615).
+- CI: e2e clones a migrated Postgres template and runs six contract shards (#3648); nightly coverage skips storage-postgres tests (#3612).
+- Specs: TLA+ specs synced with main for heartbeat and workflows (#3620).
+
+### Fixed
+- Slack: a Lead follow-up card posts when the ask is on the dispatch edge (#3636), and the thread header says stopped when the work was cancelled (#3616).
+- Codex: task `outputSchema` is enforced natively, with one reprompt on a missing result (#3595).
+- Codex OAuth: a worker persists a slot it refreshed under the lock (#3635).
+- pi: the configured model is honored at session startup (#3609).
+- Docker: db-copy runs from the API image without booting the API (#3589).
+- Schedules: next run times are stored as UTC instants (#3367).
+- Scripts: report cutoffs use ISO timestamps (#3438), inline scratch autosave is concurrency-safe (#3608), and the delete and types routes decode the script name (#3623).
+- Seed: seeded SQL runs on both SQLite and Postgres (#3629).
+- VCS: task PR providers are detected from remote hosts (#3577).
+- UI: markdown tables grow to full height again (#3647), and page bodies are no longer persisted, so an API update shows on reload (#3638).
+- E2E: wait for the API running line before stopping cli-api (#3649), skip Postgres legs when `E2E_POSTGRES_URL` is unset (#3621), pick the SUT API port below the ephemeral range (#3624), and do not call a transient state exclusion stale (#3614).
+
 ## [2.14.5] - 2026-11-24
 
 ### Added

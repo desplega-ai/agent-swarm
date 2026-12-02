@@ -112,6 +112,9 @@ export type ModelCatalogOverlayRow = ModelCatalogFactRow & {
 };
 
 /** Fact values to write. JSON columns as text; `reasoning` as a JS boolean. */
+/** Rows per multi-row `model_catalog` insert (13 bound parameters each): 975 stays under 999, the oldest SQLite limit. */
+export const CATALOG_BATCH_ROWS = 75;
+
 export type ModelCatalogFactValues = {
   name: string | null;
   family: string | null;
@@ -167,11 +170,15 @@ export interface ModelsRepository {
   findProfileByName(name: string): Promise<ModelProfileRow | null>;
   /** Inserts the profile; null when the name is taken. */
   insertProfile(profile: NewModelProfile): Promise<ModelProfileRow | null>;
-  /** Sets the given columns plus the audit columns; null when no profile has the name. */
+  /**
+   * Sets the given columns plus the audit columns; null when no profile has the
+   * name, or when `ifLastUpdatedAt` is given and the row's `lastUpdatedAt` differs
+   * (an edit landed since the caller read it).
+   */
   updateProfile(
     name: string,
     update: ModelProfileColumnUpdate,
-    audit: { actor: string | null; now: string },
+    audit: { actor: string | null; now: string; ifLastUpdatedAt?: string },
   ): Promise<ModelProfileRow | null>;
   /** The names in `names` that are profiles, ordered by name. */
   listExistingProfileNames(names: readonly string[]): Promise<string[]>;
@@ -234,7 +241,8 @@ export interface ModelsRepository {
   /** Every catalog key, ordered by provider, then model id. */
   listCatalogKeys(): Promise<{ provider: string; modelId: string }[]>;
   deleteAllCatalog(): Promise<void>;
-  insertCatalogRow(row: NewModelCatalogRow): Promise<void>;
+  /** Multi-row insert, `CATALOG_BATCH_ROWS` rows per statement. */
+  insertCatalogRows(rows: readonly NewModelCatalogRow[]): Promise<void>;
   touchCatalogCheckedAt(now: number): Promise<void>;
   /** Ordered by provider, then model id. */
   listCatalog(): Promise<ModelCatalogRow[]>;
@@ -328,7 +336,7 @@ export abstract class BaseModelsRepository implements ModelsRepository {
   updateProfile(
     name: string,
     u: ModelProfileColumnUpdate,
-    audit: { actor: string | null; now: string },
+    audit: { actor: string | null; now: string; ifLastUpdatedAt?: string },
   ): Promise<ModelProfileRow | null> {
     const sets: SqlQuery[] = [];
     if (u.model !== undefined) sets.push(sql`model = ${u.model}`);
@@ -341,7 +349,10 @@ export abstract class BaseModelsRepository implements ModelsRepository {
     if (u.fallbacks !== undefined) sets.push(sql`fallbacks = ${jsonText(u.fallbacks)}`);
     sets.push(sql`"lastUpdatedAt" = ${audit.now}`, sql`updated_by = ${audit.actor}`);
     return this.db.get<ModelProfileRow>(
-      sql`UPDATE model_profiles SET ${sqlJoin(sets, sql`, `)} WHERE name = ${name} RETURNING *`,
+      audit.ifLastUpdatedAt === undefined
+        ? sql`UPDATE model_profiles SET ${sqlJoin(sets, sql`, `)} WHERE name = ${name} RETURNING *`
+        : sql`UPDATE model_profiles SET ${sqlJoin(sets, sql`, `)}
+              WHERE name = ${name} AND "lastUpdatedAt" = ${audit.ifLastUpdatedAt} RETURNING *`,
     );
   }
 
@@ -477,16 +488,21 @@ export abstract class BaseModelsRepository implements ModelsRepository {
     await this.db.run(sql`DELETE FROM model_catalog`);
   }
 
-  async insertCatalogRow(r: NewModelCatalogRow): Promise<void> {
-    await this.db.run(sql`
-      INSERT INTO model_catalog
-        (provider, "modelId", name, family, "releaseDate", "contextWindow", "maxOutput", reasoning,
-         "reasoningOptions", pricing, status, "providerName", "checkedAt")
-      VALUES (
-        ${r.provider}, ${r.modelId}, ${r.name}, ${r.family}, ${r.releaseDate}, ${r.contextWindow},
-        ${r.maxOutput}, ${r.reasoning}, ${jsonText(r.reasoningOptions)}, ${r.pricing}, ${r.status},
-        ${r.providerName}, ${r.checkedAt}
-      )`);
+  async insertCatalogRows(rows: readonly NewModelCatalogRow[]): Promise<void> {
+    for (let start = 0; start < rows.length; start += CATALOG_BATCH_ROWS) {
+      const values = rows.slice(start, start + CATALOG_BATCH_ROWS).map(
+        (r) => sql`(
+          ${r.provider}, ${r.modelId}, ${r.name}, ${r.family}, ${r.releaseDate}, ${r.contextWindow},
+          ${r.maxOutput}, ${r.reasoning}, ${jsonText(r.reasoningOptions)}, ${r.pricing}, ${r.status},
+          ${r.providerName}, ${r.checkedAt}
+        )`,
+      );
+      await this.db.run(sql`
+        INSERT INTO model_catalog
+          (provider, "modelId", name, family, "releaseDate", "contextWindow", "maxOutput", reasoning,
+           "reasoningOptions", pricing, status, "providerName", "checkedAt")
+        VALUES ${sqlJoin(values, sql`, `)}`);
+    }
   }
 
   async touchCatalogCheckedAt(now: number): Promise<void> {

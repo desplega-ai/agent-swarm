@@ -24,7 +24,7 @@ Before a page, component or style edit, read [docs/primitives.md](./docs/primiti
 |---|---|---|
 | Pages, layout, components, tags and chips, destructive buttons | [docs/primitives.md](./docs/primitives.md) | Compose from the primitives in `src/components/ui/` and `src/components/shared/` instead of a hand-rolled `<div>` layout. A detail page uses `DetailPageBody` with its rail. Logic that appears at 2 or more call sites moves to `src/lib/` or `src/hooks/`. Chips use `<Badge size="tag">`. Destructive actions use `variant="destructive-outline"` with an `AlertDialog`. `src/components/ui/` is canonical: read the parity section before you copy from the brand kit (`~/Downloads/swarm-design-system`). |
 | Tailwind classes, colors, tokens, theme presets | [docs/theming.md](./docs/theming.md) | Use semantic token classes (`bg-background`, `text-muted-foreground`, `bg-status-success`). Palette literals such as `bg-zinc-950` fail `bun run check:tokens`. |
-| Animation, transitions, animated icons | [docs/motion.md](./docs/motion.md) | Under 300ms (sheets and drawers: 400ms in, 250ms out), exits faster than enters, `ease-swift` / `ease-snappy`, transform and opacity only, no animation on keyboard-driven or high-frequency interactions. |
+| Animation, transitions, animated icons | [docs/motion.md](./docs/motion.md) | Under 300ms (sheets and drawers: 280ms in, 200ms out), exits faster than enters, `ease-swift` / `ease-snappy`, transform and opacity only, no animation on keyboard-driven or high-frequency interactions. |
 | Session log parsing, `SessionLogViewer`, `src/logs-parser` | [docs/session-log-parser.md](./docs/session-log-parser.md) | Harness-specific logic stays inside adapters. Order records by `(createdAt, lineNumber, fileIndex)` before the adapter runs: OpenCode delta reassembly depends on it. After a parser change run `bun run build:claude-mod` from the repo root and commit the bundle. |
 | In-page review notes, or a dev server that you start for a UI review (`DEV_NOTES=1 bun run dev`) | [docs/dev-notes.md](./docs/dev-notes.md) | Mark a note done only after the change is verified in the browser. |
 
@@ -102,6 +102,8 @@ Use `<Streamdown>{text}</Streamdown>` from `streamdown` for all markdown renderi
 ## PR evidence
 
 A PR that changes what the dashboard shows carries screenshots of the change running locally (static/layout changes included), as GitHub user attachments in the PR body's `## Before / after` section. Add a recording only for a new or changed interaction or flow. A new configuration-catalog entry that reuses an existing control shows its key and default as a table, not a screenshot. When nothing visible changes (a type-only refactor, a test fix), write `No visible change: <reason>` there. Capture with the `agent-browser` skill (`qa-use` only when asked). Recipe: [LOCAL_TESTING.md § When you need to verify a UI change](../../LOCAL_TESTING.md#when-you-need-to-verify-a-ui-change). Port conflicts: [LOCAL_TESTING.md § Dashboard UI](../../LOCAL_TESTING.md#dashboard-ui).
+
+To view, capture or record a swarm app or page, run `bun run ui:dev --app <id>` or `--page <id>` from the repo root: a pre-connected dashboard URL, no setup. [runbooks/app-and-page-dev.md](../../runbooks/app-and-page-dev.md).
 
 ## UI E2E
 

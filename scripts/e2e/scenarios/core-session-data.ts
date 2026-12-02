@@ -48,6 +48,31 @@ async function sessionLogs(ctx: ScenarioContext, taskId: string, owner: string, 
     "Logs without taskId must persist in order with a null taskId",
   );
 
+  // A batch above the 100-row multi-row INSERT chunk: lines keep their order
+  // and numbering across chunks, and the next POST continues the numbering.
+  const bulkSessionId = `core-sl-bulk-${ctx.nonce}`;
+  const bulkLines = Array.from({ length: 250 }, (_, i) => `bulk line ${i}`);
+  for (const lines of [bulkLines, ["bulk tail"]]) {
+    expectStatus(
+      await ctx.api("POST", "/api/session-logs", {
+        body: { sessionId: bulkSessionId, iteration: 1, cli: "claude", lines },
+      }),
+      [201],
+      "store a bulk log batch",
+    );
+  }
+  const bulkRows = ctx.db.query<{ content: string; lineNumber: number }>(
+    sql`SELECT content, "lineNumber" FROM session_logs WHERE "sessionId" = ${bulkSessionId} ORDER BY ${insertionOrder}`,
+  );
+  expect(
+    bulkRows.length === 251 &&
+      bulkRows.every(
+        (row, i) =>
+          row.lineNumber === i && row.content === (i < 250 ? `bulk line ${i}` : "bulk tail"),
+      ),
+    "A bulk log batch must keep its order and line numbers across insert chunks",
+  );
+
   const secret = `sk-ant-api03-${"A".repeat(90)}`;
   let response = await ctx.api("POST", "/api/session-logs", {
     body: {
@@ -216,9 +241,30 @@ async function sessionCosts(
     [{ agentId: workerId, totalCostUsd: 1 }, "no sessionId"],
     [{ sessionId: "s", totalCostUsd: 1 }, "no agentId"],
     [{ sessionId: "s", agentId: workerId, totalCostUsd: 1, inputTokens: -5 }, "negative tokens"],
+    // A negative cost would lower the daily spend that budget admission sums.
+    [{ sessionId: "s", agentId: workerId, taskId, totalCostUsd: -6 }, "negative cost"],
+    [
+      {
+        sessionId: "s",
+        agentId: workerId,
+        taskId,
+        totalCostUsd: -6,
+        provider: "codex",
+        model: `core-unpriced-${ctx.nonce}`,
+        inputTokens: 10,
+        outputTokens: 10,
+      },
+      "negative cost on an unpriced model",
+    ],
   ] as const) {
     expectStatus(await ctx.api("POST", "/api/session-costs", { body }), [400], `cost: ${label}`);
   }
+  expect(
+    ctx.db.query<{ n: number }>(
+      sql`SELECT COUNT(*) AS n FROM session_costs WHERE "taskId" = ${taskId} AND "totalCostUsd" < 0`,
+    )[0]?.n === 0,
+    "A rejected negative cost still wrote a session_costs row",
+  );
 
   // GET /api/session-costs
   response = await ctx.api("GET", `/api/session-costs?taskId=${taskId}`);

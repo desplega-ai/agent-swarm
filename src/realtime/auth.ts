@@ -264,7 +264,7 @@ async function authorizeAppRealtime(
   }
   if (info.userId && isRbacEnabled()) {
     const grant = await getUserGrant(info.userId);
-    if (!grant.grantsAll && !grant.verbs.has("app.use")) {
+    if (!grant.grantsAll && !grant.verbs.has("app.use") && !grant.verbs.has("app.read")) {
       return "App realtime requires the app.use permission";
     }
   }

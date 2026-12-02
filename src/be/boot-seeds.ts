@@ -18,7 +18,7 @@
 
 import { ensureRbacSeedsSynced } from "./rbac-roles";
 import { seedModelGroups } from "./seed-model-groups";
-import { seedModelProfiles } from "./seed-model-profiles";
+import { reconcileSeededModelProfiles, seedModelProfiles } from "./seed-model-profiles";
 import { seedPricingFromModelsDev } from "./seed-pricing";
 import { currentEngineHandle } from "./storage-root";
 
@@ -44,13 +44,15 @@ export async function ensureRbacSeeded(): Promise<void> {
 
 /**
  * Seed the shipped `<harness>-<tier>` model profiles (src/be/seed-model-profiles.ts),
- * then the four tier groups that list them (src/be/seed-model-groups.ts).
+ * move the untouched ones to today's tier map, then seed the four tier groups
+ * that list them (src/be/seed-model-groups.ts).
  */
 export async function ensureModelProfilesSeeded(): Promise<void> {
   const db = currentEngineHandle();
   if (modelProfilesSeededDbs.has(db)) return;
   const inserted = await seedModelProfiles();
   if (inserted > 0) console.log(`[startup] Seeded ${inserted} model profiles`);
+  await reconcileSeededModelProfiles();
   const groups = await seedModelGroups();
   if (groups > 0) console.log(`[startup] Seeded ${groups} model groups`);
   modelProfilesSeededDbs.add(db);

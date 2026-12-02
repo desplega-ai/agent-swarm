@@ -353,7 +353,7 @@ describe("StepAi: the switch on the first credential", () => {
     await view.saveKey("codex", "codex_device");
     expect(harnessCalls).toEqual([]);
     expect(runtimeCalls.map((c) => [c.id, c.harnessProvider, c.model])).toEqual(
-      fleet.map((a) => [a.id, "pi", "openai-codex/gpt-6.1-sol"]),
+      fleet.map((a) => [a.id, "pi", "openai-codex/gpt-6.2-sol"]),
     );
     // The pick is kept for this API across reloads.
     expect([...Object.values(localStorage)]).toContain("pi");

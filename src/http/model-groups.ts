@@ -18,6 +18,7 @@ import {
   modelGroupReferences,
   updateModelGroup,
 } from "../be/db/model-groups";
+import { withGroupSeeds } from "../be/seed-model-groups";
 import { can } from "../rbac";
 import { ModelGroupSchema, ModelProfileNameSchema } from "../types";
 import { agentFirstPrincipal } from "./request-principal";
@@ -174,7 +175,7 @@ export async function handleModelGroups(
   if (listGroups.match(req.method, pathSegments)) {
     const parsed = await listGroups.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
-    listGroups.respond(res, 200, { groups: await listModelGroups() });
+    listGroups.respond(res, 200, { groups: await withGroupSeeds(await listModelGroups()) });
     return true;
   }
 
@@ -186,7 +187,7 @@ export async function handleModelGroups(
       jsonError(res, "Model group not found", 404);
       return true;
     }
-    getGroup.respond(res, 200, group);
+    getGroup.respond(res, 200, (await withGroupSeeds([group]))[0]!);
     return true;
   }
 
@@ -197,7 +198,7 @@ export async function handleModelGroups(
     const userId = await resolveHttpAuditUserId(req, myAgentId);
     const result = await createModelGroup(parsed.body, { userId });
     if (writeFailed(res, result)) return true;
-    createGroup.respond(res, 201, result.group);
+    createGroup.respond(res, 201, (await withGroupSeeds([result.group]))[0]!);
     return true;
   }
 
@@ -212,7 +213,7 @@ export async function handleModelGroups(
       { userId },
     );
     if (writeFailed(res, result)) return true;
-    updateGroup.respond(res, 200, result.group);
+    updateGroup.respond(res, 200, (await withGroupSeeds([result.group]))[0]!);
     return true;
   }
 
@@ -227,7 +228,7 @@ export async function handleModelGroups(
       { userId },
     );
     if (writeFailed(res, result)) return true;
-    setMembers.respond(res, 200, result.group);
+    setMembers.respond(res, 200, (await withGroupSeeds([result.group]))[0]!);
     return true;
   }
 

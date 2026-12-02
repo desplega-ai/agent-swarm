@@ -42,6 +42,8 @@ const REPO_ROOT = join(import.meta.dir, "..");
  * file importing one of these counts as gated.
  */
 const GATE_HELPER_SPECIFIERS = [
+  "tools/write-gate", // denyUnless checks restricted writes.
+  "worker-write-restriction", // canWriteSchedule checks edits and deletes, including deferrals.
   "realtime/auth", // Room tools enforce namespace access through the shared guard.
   "kv-write-auth", // kv-set / kv-delete / kv-incr shared write guard
   "task-tool-ctx", // assertOwnsTask → task.read.own / task.cancel.own / task.action.own
@@ -66,10 +68,14 @@ const UNGATED_TOOL_FILES: Record<string, string> = {
   "src/tools/runtime-pool-bind-agent.ts": "proxies to HTTP routes enforcing runtime_pool.bind",
   "src/tools/runtime-pool-create-agent.ts": "proxies to HTTP routes enforcing runtime_pool.bind",
   "src/tools/app-list.ts": "app summaries are list-level; per-app filtering is future work",
+  "src/tools/app-catalog.ts":
+    "read-only static catalog of the app component/action vocabulary; takes no app id and returns no app data",
   "src/tools/objects.ts":
     "own-scoped: acts only on the caller's default agent-fs drive with the caller's own agent-scoped key, and agent-fs enforces drive permissions",
   "src/tools/sheets.ts":
     "own-scoped: acts only on the caller's default agent-fs drive with the caller's own agent-scoped key, and agent-fs enforces drive permissions",
+  "src/tools/data.ts":
+    "own-scoped: reads only through the caller's own agent-scoped agent-fs key (its default drive or a drive that key can read), and agent-fs enforces drive permissions",
   "src/tools/boards.ts":
     "own-scoped: acts only on the caller's default agent-fs drive with the caller's own agent-scoped key, and agent-fs enforces drive permissions",
   "src/tools/chat-reply.ts":
@@ -101,6 +107,8 @@ const UNGATED_TOOL_FILES: Record<string, string> = {
     "read-only, like the ungated GET /api/agents/{id}/profile-check",
   "src/tools/model-profiles/list-model-profiles.ts":
     "read-only, like the ungated GET /api/model-profiles",
+  "src/tools/integration-status.ts":
+    "read-only: the same integration setup states as the API-key GET /status, plus slugs of the script connections scoped to the caller",
   "src/tools/get-metrics.ts": PIN_REASON,
   "src/tools/get-swarm.ts": PIN_REASON,
   "src/tools/join-swarm.ts": PIN_REASON,
@@ -124,8 +132,6 @@ const UNGATED_TOOL_FILES: Record<string, string> = {
   "src/tools/repos/get-repos.ts": PIN_REASON,
   "src/tools/request-human-input.ts": PIN_REASON,
   "src/tools/resolve-user.ts": PIN_REASON,
-  "src/tools/schedules/create-schedule.ts": PIN_REASON,
-  "src/tools/schedules/delete-schedule.ts": PIN_REASON,
   "src/tools/schedules/list-schedules.ts": PIN_REASON,
   "src/tools/script-delete.ts": PIN_REASON,
   "src/tools/script-query-types.ts": PIN_REASON,
@@ -138,7 +144,6 @@ const UNGATED_TOOL_FILES: Record<string, string> = {
   "src/tools/skills/skill-list.ts": PIN_REASON,
   "src/tools/skills/skill-publish.ts": PIN_REASON,
   "src/tools/skills/skill-search.ts": PIN_REASON,
-  "src/tools/skills/skill-sync-remote.ts": PIN_REASON,
   "src/tools/slack-download-file.ts": PIN_REASON,
   "src/tools/slack-list-channels.ts": PIN_REASON,
   "src/tools/slack-reply.ts": PIN_REASON,
@@ -152,17 +157,12 @@ const UNGATED_TOOL_FILES: Record<string, string> = {
   "src/tools/tracker/tracker-unlink.ts": PIN_REASON,
   "src/tools/whatsapp-message.ts": PIN_REASON,
   "src/tools/workflows/cancel-workflow-run.ts": PIN_REASON,
-  "src/tools/workflows/create-workflow.ts": PIN_REASON,
-  "src/tools/workflows/delete-workflow.ts": PIN_REASON,
   "src/tools/workflows/get-workflow-run.ts": PIN_REASON,
   "src/tools/workflows/get-workflow.ts": PIN_REASON,
   "src/tools/workflows/list-workflow-runs.ts": PIN_REASON,
   "src/tools/workflows/list-workflows.ts": PIN_REASON,
-  "src/tools/workflows/patch-workflow-node.ts": PIN_REASON,
-  "src/tools/workflows/patch-workflow.ts": PIN_REASON,
   "src/tools/workflows/retry-workflow-run.ts": PIN_REASON,
   "src/tools/workflows/trigger-workflow.ts": PIN_REASON,
-  "src/tools/workflows/update-workflow.ts": PIN_REASON,
 };
 
 function walk(dir: string, out: string[] = []): string[] {

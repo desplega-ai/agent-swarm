@@ -51,6 +51,14 @@ The step injects its HTTP probe, clock, sleep and logger for unit tests.
 module against local HTTP servers. This is a per-step migration from Bash
 tracked in #2047. Other boot stages still run in the shell.
 
+## Testing worker profile sync
+
+When spawning a worker in a test, give it a temporary `HOME` and set
+`SWARM_WORKSPACE_DIR` to its own workspace. The runner and hooks use that
+directory for the profile mirrors, pre-boot backups, `identity-baselines.json`
+and its lock. With the variable unset, workers use the container's `/workspace`
+and keep the baseline file in `/tmp`.
+
 ## Worker MCP config
 
 Boot writes `/workspace/.mcp.json` with only the swarm HTTP server (plus the
@@ -369,8 +377,8 @@ estimate.
 
 Set `HARNESS_PROVIDER=dsh` and `OPENROUTER_API_KEY` in the worker environment or
 agent-scoped config. This runs DeepSeek's own harness with the same defaults as
-pi: smol/regular `openrouter/deepseek/deepseek-v4.1-flash`, smart
-`openrouter/deepseek/deepseek-v4-pro-0813`, ultra `openrouter/anthropic/claude-opus-5.5`.
+pi: smol/regular `openrouter/deepseek/deepseek-v4.1-flash-1017`, smart
+`openrouter/moonshotai/kimi-k3.1-pro`, ultra `openrouter/anthropic/claude-opus-5.5`.
 
 Routing follows the model prefix, even when both keys are available:
 `MODEL_OVERRIDE=openrouter/<model-id>` uses the bundled `llm-pi-ai` adapter with
@@ -382,7 +390,7 @@ this retains the native `llm-deepseek` route. The native Flash ID is
 `deepseek-flash` (V4.1 Flash); OpenRouter uses `deepseek/deepseek-v4.1-flash`.
 There is no fallback across providers when the selected route's key is missing.
 
-The full worker image installs `@deepseek-ai/dsh@0.2.3-alpha.2` at build time
+The full worker image installs `@deepseek-ai/dsh@0.2.3-alpha.3` at build time
 in `worker-full-base`, alongside the optional tools in `/opt/global-deps-full`.
 The slim image does not include dsh: use `worker-full` or provision the pinned
 package in your custom image before starting a dsh worker. Both the entrypoint
@@ -447,14 +455,14 @@ and the installed CLI's top-level and headless help.
 
 Set `HARNESS_PROVIDER=cursor` and `CURSOR_API_KEY` (a Cursor user or
 service-account key; Team Admin keys do not work). The adapter runs
-`@cursor/sdk` (pinned `1.4.2`) in-process: `Agent.create` with the local
+`@cursor/sdk` (pinned `1.5.3`) in-process: `Agent.create` with the local
 runtime on the task's cwd, then one `agent.send` per run. The agent loop and
 its file and shell tools run in the worker; inference always runs on Cursor's
 hosted models and bills the key's Cursor plan.
 
 - **Models.** `model` is a bare Cursor model id from `Cursor.models.list()`
   (account-specific, so the swarm does not validate it against the catalog).
-  Tiers: smol `gpt-5.4-mini`, regular `claude-sonnet-5-5`, smart
+  Tiers: smol `gpt-5.6-luna`, regular `claude-sonnet-5-5`, smart
   `claude-opus-5-5`, ultra `claude-fable-5-1`. Aliases (`sonnet-4.6`) resolve
   through the live model list.
 - **Reasoning effort.** Each Cursor model names its own effort parameter
@@ -571,9 +579,11 @@ Invalid `HARNESS_PROVIDER` values are rejected at write time (HTTP 400 from `PUT
 
 The dashboard runtime editor is the preferred configuration path. Selecting ACP on a non-ACP agent starts with the OpenCode preset; an older ACP agent with no `ACP_TARGET` row remains `custom` for backward compatibility. The editor writes the harness, model, and ACP target fields in one `PATCH /api/agents/{id}/runtime` transaction.
 
+Every built-in ACP target forwards `HTTP_PROXY`, `HTTPS_PROXY`, and `NO_PROXY` when set. To forward these variables to a custom target, list them in `ACP_TARGET_ENV_KEYS`.
+
 OpenCode runs `opencode acp`. Before the first prompt, the adapter applies `MODEL_OVERRIDE` through ACP's advertised `model` config option. It also injects the model into `OPENCODE_CONFIG_CONTENT` before spawn, because the process environment cannot be changed after `session/new`; that startup value is the fallback when the target omits or rejects the protocol option. Missing or rejected options are logged and do not fail the session.
 
-Gemini runs `gemini --acp`. Gemini CLI 0.65.0 advertises no ACP `model` option, so `MODEL_OVERRIDE` reaches it as `GEMINI_MODEL` at spawn. Before spawn, the adapter writes the system prompt to a fresh `mkdtemp` directory outside the task `cwd` and sets `GEMINI_SYSTEM_MD` to that file; an empty prompt keeps Gemini's built-in one. The preset sets `GEMINI_CLI_TRUST_WORKSPACE=true` and forwards only the Gemini API key, Vertex AI and base-URL keys listed in `src/providers/acp-target-catalog.ts`. The full worker image pins the CLI with `GEMINI_CLI_VERSION` in `Dockerfile.worker`.
+Gemini runs `gemini --acp`. Gemini CLI 0.65.0 advertises no ACP `model` option, so `MODEL_OVERRIDE` reaches it as `GEMINI_MODEL` at spawn. Before spawn, the adapter writes the system prompt to a fresh `mkdtemp` directory outside the task `cwd` and sets `GEMINI_SYSTEM_MD` to that file; an empty prompt keeps Gemini's built-in one. The preset sets `GEMINI_CLI_TRUST_WORKSPACE=true` and uses the environment allowlist in `src/providers/acp-target-catalog.ts`. The full worker image pins the CLI with `GEMINI_CLI_VERSION` in `Dockerfile.worker`.
 
 Copilot runs `copilot --acp` (GitHub Copilot CLI, baked pinned into `worker-full-base` via `COPILOT_CLI_VERSION`; the runner fails an affected task with an install hint when the binary is missing). Copilot advertises no `model` config option, so `MODEL_OVERRIDE` goes to `COPILOT_MODEL` before spawn. The env allowlist is `COPILOT_GITHUB_TOKEN`, the `COPILOT_PROVIDER_*` BYOK keys, `COPILOT_HOME`, `COPILOT_MODEL`, `GH_HOST`, and proxy vars; `GITHUB_TOKEN`/`GH_TOKEN` are deliberately not forwarded. `COPILOT_AUTO_UPDATE=false` is forced. BYOK with a model Copilot does not know needs `COPILOT_PROVIDER_MAX_PROMPT_TOKENS` set to the real window: the first turn is about 150k tokens of tool definitions, and the default budget rejects it. The CLI has no system-prompt flag: the adapter writes the prompt to `.github/instructions/agent-swarm.instructions.md` under a per-task tmp dir and prepends that dir to `COPILOT_CUSTOM_INSTRUCTIONS_DIRS` (verified on 1.0.97: extra dirs load `.github/instructions/*.instructions.md`, not `AGENTS.md`). No file in the task cwd is touched; `cleanupSystemPromptArtifact` removes the dir when the session ends or fails to start.
 

@@ -92,7 +92,7 @@ test("release additions preserve rollout-safe defaults and aliases", () => {
   expect(CODEX_DEFAULT_MODEL).toBe("gpt-6.1-terra");
   expect(resolveCodexModel("sonnet")).toBe("gpt-6.1-terra");
   expect(resolveCodexModel("haiku")).toBe("gpt-6-luna");
-  expect(resolveCodexModel("opus")).toBe("gpt-6.1-sol");
+  expect(resolveCodexModel("opus")).toBe("gpt-6.2-sol");
 });
 
 describe("gpt-6.1-sol", () => {

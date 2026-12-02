@@ -9,6 +9,7 @@ import pkg from "../package.json";
 import { dbCopyHelp } from "./commands/db-copy-help.ts";
 import { getApiKey, setApiKey } from "./utils/api-key.ts";
 import { installConsoleScrub } from "./utils/console-scrub.ts";
+import { scrubSecrets } from "./utils/secret-scrubber.ts";
 
 // Get CLI name from bin field (assumes single key)
 const binName = Object.keys(pkg.bin)[0];
@@ -324,11 +325,11 @@ const COMMAND_HELP: Record<
     examples: `  ${binName} scripts reembed`,
   },
   rbac: {
-    usage: `${binName} rbac bootstrap`,
+    usage: `${binName} rbac bootstrap | match-titles [--apply]`,
     description:
-      "RBAC role management.\nBootstraps built-in RBAC roles and attaches the default role to users with zero roles.",
+      "RBAC role management.\nbootstrap seeds built-in roles and assigns the default role where missing.\nmatch-titles reports approval roles and profile titles. Use --apply to update user roles.",
     options: "  -h, --help             Show this help",
-    examples: `  ${binName} rbac bootstrap`,
+    examples: `  ${binName} rbac bootstrap\n  ${binName} rbac match-titles`,
   },
   "db-copy": dbCopyHelp(binName ?? "agent-swarm"),
   "codex-login": {
@@ -360,6 +361,25 @@ const COMMAND_HELP: Record<
       `  ${binName} claude-managed-setup`,
       `  ${binName} claude-managed-setup --force`,
       `  ${binName} claude-managed-setup --api-url https://swarm.example.com`,
+    ].join("\n"),
+  },
+  "ui-dev": {
+    usage: `${binName} ui-dev (--app <id> | --page <id|slug> | --route <path>) [options]`,
+    description:
+      "Open a swarm app or page in the dashboard, already connected to the swarm API as a fixed user, with no repo checkout. Serves the dashboard of APP_URL (default https://app.agent-swarm.dev) on 127.0.0.1 and prints UI_DEV_READY {json} with the URL to open. Runs until SIGINT/SIGTERM. The UI acts with your swarm key: an action click or form submit writes to that API.",
+    options: [
+      "  --app <id>          Open /apps/<id>",
+      "  --page <id|slug>    Open /pages/<id> (a slug resolves to the newest matching page)",
+      "  --route <path>      Open any dashboard path",
+      "  --api-url <url>     Swarm API (default MCP_BASE_URL). Another URL must be loopback",
+      "  --as-email <email>  Dashboard user to view as (default: the first user with an email)",
+      "  --port <n>          Local port (default 5274)",
+      "  --json              Print only the ready JSON line",
+      "  -h, --help          Show this help",
+    ].join("\n"),
+    examples: [
+      `  ${binName} ui-dev --app <app-id>`,
+      `  ${binName} ui-dev --page my-report --json`,
     ].join("\n"),
   },
   "worker-token": {
@@ -462,12 +482,13 @@ function printHelp(command?: string) {
     ["session-summary-stdin", "Generate a Claude session summary (internal, stdin)"],
     ["x", "Execute external command routes"],
     ["scripts", "Reusable scripts maintenance"],
-    ["rbac", "RBAC role management (bootstrap)"],
+    ["rbac", "RBAC role management (bootstrap, match-titles)"],
     ["db-copy", "Copy a SQLite database into an empty Postgres database"],
     ["docs", "Open documentation (--open to launch in browser)"],
     ["codex-login", "Authenticate Codex via ChatGPT OAuth"],
     ["claude-managed-setup", "Bootstrap Anthropic Managed Agents (agent + env + skills)"],
     ["worker-token", "Mint, rotate, or revoke an agent-bound worker token"],
+    ["ui-dev", "Open a swarm app or page in a pre-connected dashboard"],
     ["e2b", "Build templates and start E2B API/worker sandboxes"],
     ["version", "Show version number"],
     ["help", "Show this help message"],
@@ -745,7 +766,10 @@ if (args.showHelp || args.command === "help" || args.command === undefined) {
   console.log(`${binName} v${pkg.version}`);
   process.exit(0);
 } else if (
-  (args.command === "onboard" || args.command === "controller" || args.command === "db-copy") &&
+  (args.command === "onboard" ||
+    args.command === "controller" ||
+    args.command === "db-copy" ||
+    args.command === "ui-dev") &&
   !process.versions.bun
 ) {
   // The published bin uses Node, but these commands require Bun APIs.
@@ -753,7 +777,7 @@ if (args.showHelp || args.command === "help" || args.command === undefined) {
   const result = spawnSync("bun", process.argv.slice(1), { stdio: "inherit" });
   if (result.error) {
     console.error(
-      `${args.command === "onboard" ? "Onboarding" : args.command === "controller" ? "Controller" : "db-copy"} requires Bun. Install Bun from https://bun.sh, then retry this command.`,
+      `${args.command === "onboard" ? "Onboarding" : args.command === "controller" ? "Controller" : args.command} requires Bun. Install Bun from https://bun.sh, then retry this command.`,
     );
   }
   process.exit(result.status ?? 1);
@@ -796,13 +820,22 @@ if (args.showHelp || args.command === "help" || args.command === undefined) {
   console.log("Scripts re-embedded.");
 } else if (args.command === "rbac") {
   const rbacArgs = process.argv.slice(process.argv.indexOf("rbac") + 1);
-  const isValidRbacCommand = rbacArgs.length === 1 && rbacArgs[0] === "bootstrap";
+  const isValidRbacCommand =
+    (rbacArgs.length === 1 && ["bootstrap", "match-titles"].includes(rbacArgs[0] ?? "")) ||
+    (rbacArgs.length === 2 && rbacArgs[0] === "match-titles" && rbacArgs[1] === "--apply");
   if (args.showHelp || !isValidRbacCommand) {
     printHelp("rbac");
     process.exit(args.showHelp ? 0 : 1);
   }
-  const { runRbacCliCommand } = await import("./be/rbac-roles");
-  await runRbacCliCommand(rbacArgs);
+  try {
+    const { runRbacCliCommand } = await import("./be/rbac-roles");
+    await runRbacCliCommand(rbacArgs);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    const url = process.env.DATABASE_URL?.trim();
+    console.error(scrubSecrets(url ? message.replaceAll(url, "[REDACTED:DATABASE_URL]") : message));
+    process.exitCode = 1;
+  }
 } else if (args.command === "db-copy") {
   const copyArgs = process.argv.slice(process.argv.indexOf("db-copy") + 1);
   const { runDataCopyCommand } = await import("./be/data-copy-command");
@@ -825,6 +858,9 @@ if (args.showHelp || args.command === "help" || args.command === undefined) {
   const { runWorkerToken } = await import("./commands/worker-token");
   const tokenArgs = process.argv.slice(process.argv.indexOf("worker-token") + 1);
   process.exit(await runWorkerToken(tokenArgs));
+} else if (args.command === "ui-dev") {
+  const { runUiDev } = await import("./commands/ui-dev");
+  process.exit(await runUiDev(process.argv.slice(process.argv.indexOf("ui-dev") + 1)));
 } else if (args.command === "e2b") {
   const { runE2BCommand } = await import("./commands/e2b");
   const e2bArgs = process.argv.slice(process.argv.indexOf("e2b") + 1);

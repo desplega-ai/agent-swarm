@@ -57,8 +57,11 @@ import {
   assertMayActOnOperatorGrantedTarget,
   assertNotLastAdmin,
   getUserGrant,
+  getUserSections,
+  InvalidRoleSetError,
   LastAdminError,
   listUserRoles,
+  OperatorGrantedRoleError,
   OperatorGrantedTargetError,
   setUserRoles,
 } from "../be/rbac-roles";
@@ -92,14 +95,19 @@ import {
   revokeAllUserCredentials,
   revokeToken,
   unlinkIdentity,
+  withUserListDetails,
 } from "../be/users";
 import { isRbacEnabled } from "../rbac";
+import { DASHBOARD_SECTION_IDS } from "../rbac/sections";
 import {
+  USER_TITLE_CONFLICT,
   UserAvatarSchema,
   UserCommsPrefsSchema,
   UserMergeJobSchema,
   UserMergeJobStatusSchema,
   UserSchema,
+  UserTitleFields,
+  userTitleFieldsAgree,
 } from "../types";
 import { DEFAULT_APP_URL } from "../utils/constants";
 import { assertUrlSafe } from "../utils/egress-guard";
@@ -237,6 +245,7 @@ const whoamiRoute = route({
             grantsAll: z.boolean(),
             verbs: z.array(z.string()),
             roles: z.array(z.string()),
+            sections: z.array(z.string()),
           })
           .optional(),
         // Whether this request may opt in to the all-users read scope
@@ -255,7 +264,7 @@ const listUsers = route({
   method: "get",
   path: "/api/users",
   pattern: ["api", "users"],
-  summary: "List all users with identities, token summaries and recent events",
+  summary: "List all users with identities, token summaries, recent events and RBAC role names",
   tags: ["Users"],
   query: z.object({
     recentEvents: z.coerce.number().int().min(0).max(50).optional(),
@@ -263,7 +272,9 @@ const listUsers = route({
   responses: {
     200: {
       description: "List of users",
-      schema: z.object({ users: z.array(ComposedUserSchema.nullable()) }),
+      schema: z.object({
+        users: z.array(ComposedUserSchema.extend({ roles: z.array(z.string()) }).nullable()),
+      }),
     },
     401: { description: "Unauthorized" },
   },
@@ -283,22 +294,24 @@ const createUserRoute = route({
   pattern: ["api", "users"],
   summary: "Create a new user (optionally with initial identity links)",
   tags: ["Users"],
-  body: z.object({
-    name: z.string().min(1),
-    email: z.string().email("Email must be a valid email address").optional(),
-    role: z.string().optional(),
-    notes: z.string().optional(),
-    emailAliases: z.array(z.string()).optional(),
-    preferredChannel: z.string().optional(),
-    timezone: z.string().optional(),
-    metadata: z.record(z.string(), z.unknown()).optional(),
-    dailyBudgetUsd: z.number().nullable().optional(),
-    status: z.enum(["invited", "active", "suspended"]).optional(),
-    avatar: UserAvatarSchema.nullable().optional(),
-    identities: z
-      .array(z.object({ kind: z.string().min(1), externalId: z.string().min(1) }))
-      .optional(),
-  }),
+  body: z
+    .object({
+      name: z.string().min(1),
+      email: z.string().email("Email must be a valid email address").optional(),
+      ...UserTitleFields,
+      notes: z.string().optional(),
+      emailAliases: z.array(z.string()).optional(),
+      preferredChannel: z.string().optional(),
+      timezone: z.string().optional(),
+      metadata: z.record(z.string(), z.unknown()).optional(),
+      dailyBudgetUsd: z.number().nullable().optional(),
+      status: z.enum(["invited", "active", "suspended"]).optional(),
+      avatar: UserAvatarSchema.nullable().optional(),
+      identities: z
+        .array(z.object({ kind: z.string().min(1), externalId: z.string().min(1) }))
+        .optional(),
+    })
+    .refine(userTitleFieldsAgree, { message: USER_TITLE_CONFLICT }),
   responses: {
     200: {
       description: "User created",
@@ -444,7 +457,7 @@ const updateUserRoute = route({
     .object({
       name: z.string().min(1).optional(),
       email: z.string().email("Email must be a valid email address").nullable().optional(),
-      role: z.string().optional(),
+      ...UserTitleFields,
       notes: z.string().optional(),
       emailAliases: z.array(z.string()).optional(),
       preferredChannel: z.string().optional(),
@@ -465,6 +478,7 @@ const updateUserRoute = route({
         .array(z.object({ kind: z.string().min(1), externalId: z.string().min(1) }))
         .optional(),
     })
+    .refine(userTitleFieldsAgree, { message: USER_TITLE_CONFLICT })
     .refine((v) => Object.keys(v).length > 0, {
       message: "At least one field must be provided",
     }),
@@ -603,20 +617,18 @@ const exchangeConnectorCodeRoute = route({
   },
 });
 
-const INVITE_ROLES = ["requester", "viewer", "admin"] as const;
-
 const createInviteRoute = route({
   method: "post",
   path: "/api/invites",
   pattern: ["api", "invites"],
   summary: "Invite a teammate with a one-time API link",
   description:
-    "Creates an invited user with the given role (requester by default) and returns a 7-day single-use API link. The API redirects to the current APP_URL dashboard with the code in the URL fragment. The browser exchanges the code at POST /api/invites/exchange for a personal MCP token. Re-inviting an invited user replaces the role and link. Active or suspended users return 409 user_exists. No email is sent.",
+    "Creates an invited user with the given main role (requester by default) and returns a 7-day single-use API link. The API redirects to the current APP_URL dashboard with the code in the URL fragment. The browser exchanges the code at POST /api/invites/exchange for a personal MCP token. Re-inviting an invited user replaces the role and link. Active or suspended users return 409 user_exists. No email is sent.",
   tags: ["Users"],
   body: z.object({
     email: z.email(),
     name: z.string().trim().min(1).max(200).optional(),
-    role: z.enum(INVITE_ROLES).default("requester"),
+    role: z.string().min(1).optional(),
   }),
   responses: {
     201: {
@@ -629,8 +641,12 @@ const createInviteRoute = route({
         apiReachable: z.enum(["public", "local"]),
       }),
     },
+    400: { description: "Invalid request or the role is not a main role" },
     401: { description: "Unauthorized" },
-    403: { description: "Not allowed to manage roles" },
+    403: {
+      description:
+        "Not allowed to manage roles, or assigning an operator-only role with a user token",
+    },
     409: { description: "The email belongs to an active or suspended user" },
   },
   auth: { apiKey: true },
@@ -1083,6 +1099,7 @@ export async function handleUsers(
           grantsAll,
           verbs: grantsAll ? [] : [...grant.verbs].sort(),
           roles: roles.map((role) => role.name),
+          sections: grantsAll ? [...DASHBOARD_SECTION_IDS] : await getUserSections(user.id),
         },
         sessionReadAll,
       });
@@ -1090,7 +1107,7 @@ export async function handleUsers(
       whoamiRoute.respond(res, 200, {
         kind: "operator",
         user: null,
-        grants: { grantsAll: true, verbs: [], roles: [] },
+        grants: { grantsAll: true, verbs: [], roles: [], sections: [...DASHBOARD_SECTION_IDS] },
         sessionReadAll,
       });
     }
@@ -1102,8 +1119,7 @@ export async function handleUsers(
     const parsed = await listUsers.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
     const recentLimit = parsed.query.recentEvents ?? 5;
-    const allUsers = await getAllUsers();
-    const users = await Promise.all(allUsers.map((u) => composeUser(u.id, recentLimit)));
+    const users = await withUserListDetails(await getAllUsers(), recentLimit);
     listUsers.respond(res, 200, { users });
     return true;
   }
@@ -1116,12 +1132,12 @@ export async function handleUsers(
     if (!actor) return true;
 
     try {
-      const { identities, ...userFields } = parsed.body;
+      const { identities, title, role, ...userFields } = parsed.body;
       // Create and link in one write transaction: an operator grant on the new
       // user cannot land before its identities, so the grant-time review sees
       // them all.
       const user = await getStorage().transaction(async () => {
-        const created = await createUser(userFields);
+        const created = await createUser({ ...userFields, role: title ?? role });
         await syncUserBudgetMirror(created.id, userFields.dailyBudgetUsd);
         for (const ident of identities ?? []) {
           await linkIdentity(created.id, ident.kind, ident.externalId, actor);
@@ -1411,18 +1427,17 @@ export async function handleUsers(
           userId = existing.id;
           await deleteUnusedInviteCodes(userId);
         } else {
-          const user = await createUser({
-            name: name ?? (email.split("@")[0] || email),
-            email,
-            status: "invited",
-          });
+          const user = await createUser(
+            { name: name ?? (email.split("@")[0] || email), email, status: "invited" },
+            { skipDefaultRole: true },
+          );
           userId = user.id;
           await recordIdentityEvent(userId, "identity_added", actor, null, {
             email,
             source: "invite",
           });
         }
-        const { before, after } = await setUserRoles(userId, [role], actorUserId);
+        const { before, after } = await setUserRoles(userId, [role ?? "requester"], actorUserId);
         if (before.join(",") !== after.join(",")) {
           await recordIdentityEvent(
             userId,
@@ -1444,6 +1459,14 @@ export async function handleUsers(
     } catch (err) {
       if (err instanceof InviteUserExistsError) {
         jsonError(res, "user_exists", 409);
+        return true;
+      }
+      if (role !== undefined && err instanceof InvalidRoleSetError) {
+        jsonError(res, err.message, 400);
+        return true;
+      }
+      if (err instanceof OperatorGrantedRoleError) {
+        jsonError(res, err.message, 403);
         return true;
       }
       // Never echo the error: it must not carry the code or the link.
@@ -1800,9 +1823,9 @@ export async function handleUsers(
       newIdentities !== undefined || newEmail !== undefined || newAliases !== undefined;
 
     try {
-      const { identities, metadata, comms, ...rest } = parsed.body;
+      const { identities, metadata, comms, title, role, ...rest } = parsed.body;
       // updateUser doesn't accept `metadata: null` directly — passthrough via cast.
-      const update: Parameters<typeof updateUser>[1] = { ...rest };
+      const update: Parameters<typeof updateUser>[1] = { ...rest, role: title ?? role };
       if (comms !== undefined) {
         // Merge-safe write: metadata (if provided) is applied first and
         // replaces the whole blob, then comms is merged into it so sibling
@@ -1888,9 +1911,10 @@ export async function handleUsers(
           "avatar",
         ] as const;
         for (const field of PROFILE_FIELDS) {
-          if (parsed.body[field] === undefined) continue;
+          const value = field === "role" ? update.role : parsed.body[field];
+          if (value === undefined) continue;
           const beforeVal = (before as Record<string, unknown>)[field] ?? null;
-          const afterVal = parsed.body[field] ?? null;
+          const afterVal = value ?? null;
           // Cheap deep-equal via JSON — fields are scalar strings or object/null.
           if (JSON.stringify(beforeVal) === JSON.stringify(afterVal)) continue;
           await recordIdentityEvent(

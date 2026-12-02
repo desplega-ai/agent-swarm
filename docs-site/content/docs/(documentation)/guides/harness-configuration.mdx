@@ -517,6 +517,8 @@ Because the target process owns its own model credentials, `acp` reports `ready:
 | `ACP_CONFIG_OPTIONS` | No | `{}` | JSON object of additional string or boolean ACP option values to apply when advertised |
 | `ACP_SYSTEM_PROMPT_PATH` | No | — | Where to write the composed system prompt before spawning, for targets that read their prompt from a file instead of an ACP field. Relative paths resolve against the task `cwd`; absolute paths are used as-is |
 
+All built-in ACP targets forward `HTTP_PROXY`, `HTTPS_PROXY`, and `NO_PROXY` when set. For a custom target, include the proxy variables you need in `ACP_TARGET_ENV_KEYS`.
+
 Use the dashboard runtime editor when possible. It updates the harness, `MODEL_OVERRIDE`, and ACP fields atomically. Selecting ACP from another harness defaults to OpenCode; existing ACP agents with no `ACP_TARGET` stay custom for backward compatibility.
 
 ### Example targets
@@ -588,7 +590,7 @@ Any ACP-speaking agent works. A few starting points:
     GEMINI_API_KEY=...
     ```
 
-    The preset forwards only Gemini's own auth and endpoint keys: `GEMINI_API_KEY`, `GOOGLE_API_KEY`, the Vertex AI set (`GOOGLE_GENAI_USE_VERTEXAI`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION`, `GOOGLE_APPLICATION_CREDENTIALS`), `GOOGLE_GEMINI_BASE_URL`, `GOOGLE_VERTEX_BASE_URL` and `GEMINI_CLI_HOME`. The adapter writes the composed system prompt to a private temp file outside the task `cwd` and points `GEMINI_SYSTEM_MD` at it, so it replaces Gemini CLI's built-in prompt. Gemini CLI does not advertise an ACP `model` option, so `MODEL_OVERRIDE` reaches it as `GEMINI_MODEL` at spawn. The preset also sets `GEMINI_CLI_TRUST_WORKSPACE=true`, because a worker cannot answer the folder-trust prompt.
+    The preset forwards `GEMINI_API_KEY`, `GOOGLE_API_KEY`, the Vertex AI set (`GOOGLE_GENAI_USE_VERTEXAI`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION`, `GOOGLE_APPLICATION_CREDENTIALS`), `GOOGLE_GEMINI_BASE_URL`, `GOOGLE_VERTEX_BASE_URL` and `GEMINI_CLI_HOME`. The adapter writes the composed system prompt to a private temp file outside the task `cwd` and points `GEMINI_SYSTEM_MD` at it, so it replaces Gemini CLI's built-in prompt. Gemini CLI does not advertise an ACP `model` option, so `MODEL_OVERRIDE` reaches it as `GEMINI_MODEL` at spawn. The preset also sets `GEMINI_CLI_TRUST_WORKSPACE=true`, because a worker cannot answer the folder-trust prompt.
   </Tab>
   <Tab value="Qwen Code">
     [Qwen Code](https://github.com/QwenLM/qwen-code) runs as `qwen --acp`. The full worker image ships it, pinned. Give it an OpenAI-compatible endpoint:
@@ -678,7 +680,7 @@ behavior, and cost tracking.
 ## Cursor
 
 Set `HARNESS_PROVIDER=cursor` and `CURSOR_API_KEY`. The defaults are
-`gpt-5.4-mini`, `claude-sonnet-5-5`, `claude-opus-5-5`, and
+`gpt-5.6-luna`, `claude-sonnet-5-5`, `claude-opus-5-5`, and
 `claude-fable-5-1` for `smol` through `ultra`; the SDK resolves them against
 the account's model list. Cursor passes supported reasoning effort through the
 model's own parameter, wires swarm MCP, and supports steer and queue. Sessions
@@ -700,8 +702,8 @@ details.
 Set `HARNESS_PROVIDER=fx` and one of `OPENROUTER_API_KEY` (for
 `openrouter/<vendor>/<id>`), `OPENAI_API_KEY` (for a bare id) or
 `AI_GATEWAY_API_KEY` (for `vercel/<vendor>/<id>`). Tier defaults are
-`openrouter/deepseek/deepseek-v4.1-flash` for `smol` and `regular`,
-`openrouter/deepseek/deepseek-v4-pro-0813` for `smart` and
+`openrouter/deepseek/deepseek-v4.1-flash-1017` for `smol` and `regular`,
+`openrouter/moonshotai/kimi-k3.1-pro` for `smart` and
 `openrouter/anthropic/claude-opus-5.5` for `ultra`. fx includes swarm MCP,
 steers natively and resumes sessions. Cost is a pricing-table estimate. fx
 ships only in `worker-full`. See [Provider Auth: fx](/docs/guides/provider-auth/fx)
@@ -773,8 +775,8 @@ ANTHROPIC_API_KEY=sk-ant-api-key1,sk-ant-api-key2
 
 Each session selects one available credential from the pool in three steps. First, it keeps the keys within 0.10 of the lowest score. Second, among those, it keeps the keys with the fewest running sessions (`in_progress` tasks on that key). Third, it breaks ties at random. `CREDENTIAL_SELECTION_STRATEGY` sets the score:
 
-- `usage` (default): the higher of the key's live 5-hour and 7-day utilization. A reset or unobserved window counts as 0.
-- `pace`: the key's pace delta. For each live window, it is the utilization minus the share of the window that has passed (the even-use point the dashboard Usage page draws). The key's score is its highest delta across the 5-hour and 7-day windows, plus the weekly window of the task's model family (Fable, Opus or Sonnet) when it has one. The most under-pace key wins, so a key with 39% used two days before its weekly reset goes before a key with 18% used five days before it. A key over pace on any of those windows ranks behind the keys under pace on all of them. A key with no live window scores 0.
+- `usage`: the higher of the key's live 5-hour and 7-day utilization. A reset or unobserved window counts as 0.
+- `pace` (default): the key's pace delta. For each live window, it is the utilization minus the share of the window that has passed (the even-use point the dashboard Usage page draws). The key's score is its highest delta across the 5-hour and 7-day windows, plus the weekly window of the task's model family (Fable, Opus or Sonnet) when it has one. The most under-pace key wins, so a key with 39% used two days before its weekly reset goes before a key with 18% used five days before it. A key over pace on any of those windows ranks behind the keys under pace on all of them. A key with no live window scores 0.
 
 The score only orders the pick: no score excludes a key. Codex OAuth slots still pick at random. A log line shows the selected index, its usage, its pace delta and the strategy (never the credential itself). Single values work unchanged.
 

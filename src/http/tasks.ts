@@ -29,6 +29,7 @@ import {
   pauseTask,
   promoteDraftTask,
   recordTaskProviderIfUnset,
+  rejectTask,
   resumeTask,
   settleSupersededTaskDependents,
   skipTask,
@@ -72,6 +73,7 @@ import { mirrorSessionPrompt } from "../slack/session-mirror";
 import { chatThreadOfContextKey } from "../tasks/context-key";
 import { TaskCreationBlockedError, TaskRoutingAuthorizationError } from "../tasks/errors";
 import { prepareTaskWithSiblingAwareness } from "../tasks/sibling-awareness";
+import { slackChannelFromContextKey } from "../tasks/slack-routing";
 import { finalizeSkippedTaskReaction, skipReasonFrom } from "../tasks/task-skip";
 import { guardTerminalTaskResultWrite } from "../tasks/terminal-result-guard";
 import {
@@ -90,6 +92,7 @@ import {
   AssetKeySchema,
   type FallbackHop,
   isTerminalTaskStatus,
+  MAX_STEERING_ATTACHMENTS,
   ModelProfileCredentialsSchema,
   ModelTierSchema,
   OnUnsupportedSchema,
@@ -191,6 +194,10 @@ const AgentTaskSummarySchema = AgentTaskSchema.pick({
   statusKind: true,
   peakContextPercent: true,
   totalCostUsd: true,
+});
+
+const TaskListItemSchema = AgentTaskSummarySchema.extend({
+  runModel: z.string().optional().describe("Latest named model reported by a harness session."),
 });
 
 /** `/api/tasks?fields=timeline` item — mirrors `AgentTaskTimelineItem` in ../types. */
@@ -323,8 +330,9 @@ const listTasks = route({
     requestedByUserId: z.string().min(1).optional(),
     /** `createdAt` enables stable time-axis paging; default preserves table freshness ordering. */
     orderBy: z.enum(["lastUpdatedAt", "createdAt"]).optional(),
-    limit: z.coerce.number().int().optional(),
-    offset: z.coerce.number().int().optional(),
+    // The dashboard activity timeline reads the newest 1200 tasks in one page.
+    limit: z.coerce.number().int().min(0).max(1200).optional(),
+    offset: z.coerce.number().int().min(0).optional(),
     /**
      * `full` restores the legacy shape (full `task` text + all fields);
      * `timeline` is the dashboard timeline's narrow shape; default is slim.
@@ -345,7 +353,7 @@ const listTasks = route({
       schema: z.object({
         tasks: z.union([
           z.array(AgentTaskSchema),
-          z.array(AgentTaskSummarySchema),
+          z.array(TaskListItemSchema),
           z.array(AgentTaskTimelineItemSchema),
         ]),
         /** Present only when the request passed `includeTotal=true`. */
@@ -416,8 +424,29 @@ const createTask = route({
        * once the upload batch settles (or it self-promotes on a timeout).
        */
       draft: z.boolean().optional(),
+      slackChannelId: z
+        .string()
+        .trim()
+        .min(1)
+        .optional()
+        .describe(
+          "Slack channel the task's progress and outcome post to. Set together with `slackThreadTs`. Needs `task.slack.thread.bind`.",
+        ),
+      slackThreadTs: z
+        .string()
+        .trim()
+        .min(1)
+        .optional()
+        .describe("Slack thread ts in `slackChannelId` the task posts into."),
     })
     .superRefine((body, ctx) => {
+      if ((body.slackChannelId === undefined) !== (body.slackThreadTs === undefined)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "slackChannelId and slackThreadTs must both be set, or both omitted.",
+          path: [body.slackChannelId === undefined ? "slackChannelId" : "slackThreadTs"],
+        });
+      }
       if ((body.agentId !== undefined || body.offeredTo !== undefined) && !body.routingReason) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
@@ -436,7 +465,7 @@ const createTask = route({
     410: { description: "The task created under this Idempotency-Key was deleted" },
     403: {
       description:
-        "Parent/session access denied, unauthorized chat-thread binding, routing requirements reject the assignment, or an Idempotency-Key replay of a task whose session the caller can no longer read",
+        "Parent/session access denied, unauthorized chat-thread or Slack-thread binding, routing requirements reject the assignment, or an Idempotency-Key replay of a task whose session the caller can no longer read",
     },
     422: {
       description: "Task creation blocked by an extension",
@@ -540,6 +569,9 @@ const steerTaskRoute = route({
     // feed can say where a steer originated.
     source: SteeringSourceSchema.optional(),
     requestedByUserId: z.string().optional(),
+    // Files uploaded to this task first (`POST /api/fs/tasks/{id}/files`).
+    // The worker receives a fetch command for each one.
+    attachmentIds: z.array(z.string().min(1)).max(MAX_STEERING_ATTACHMENTS).optional(),
   }),
   rbac: { permission: "task.steer.own" },
   responses: {
@@ -738,7 +770,7 @@ const finishTask = route({
   session: { taskParam: "id" },
   summary: "Mark task as completed, failed, or skipped (runner endpoint)",
   description:
-    "`skipped` ends a task that is not the caller's to handle. It needs a one-line reason in `failureReason` (or `output`), keeps `output` empty, posts nothing, and creates no follow-up.",
+    "`skipped` ends a task that is not the caller's to handle. It needs a one-line reason in `failureReason` (or `output`), keeps `output` empty, posts nothing, and creates no follow-up. `failed` on an offer the caller holds in review hands it back to the pool as `unassigned`.",
   tags: ["Tasks"],
   params: z.object({ id: z.string() }),
   body: z.object({
@@ -1066,6 +1098,25 @@ async function mayBindChatThread(principal: RbacPrincipal): Promise<boolean> {
 }
 
 /**
+ * May this caller bind a new task to a Slack thread? The task's agent then posts its progress
+ * and outcome there. The operator may; an agent uses `send-task`. A user needs admin, or a
+ * role with `task.slack.thread.bind`.
+ */
+async function mayBindSlackThread(principal: RbacPrincipal): Promise<boolean> {
+  if (principal.kind === "user") {
+    if (!isRbacEnabled()) return true;
+    const grant = await getUserGrant(principal.userId);
+    return grant.grantsAll || grant.verbs.has("task.slack.thread.bind");
+  }
+  return can({
+    principal,
+    verb: "task.slack.thread.bind",
+    resource: { kind: "none" },
+    source: "http",
+  }).allow;
+}
+
+/**
  * Sibling awareness copies the open tasks under a contextKey into the new task, and may pick
  * one as its parent. A non-admin user may name a context only when they may write each of
  * its open tasks.
@@ -1300,6 +1351,24 @@ export async function handleTasks(
       );
       return true;
     }
+    // createTaskExtended backfills the Slack fields from a slack-family contextKey, and its
+    // normalization keeps the contextKey's thread over explicit fields, so naming a Slack
+    // thread in the contextKey binds it as surely as the fields do. Only the parent's own
+    // thread is exempt: parent access is checked above.
+    const contextSlack = slackChannelFromContextKey(parsed.body.contextKey);
+    const bindsSlackThread =
+      Boolean(parsed.body.slackChannelId) ||
+      (contextSlack !== null &&
+        (contextSlack.channelId !== parentTask?.slackChannelId ||
+          contextSlack.threadTs !== parentTask?.slackThreadTs));
+    if (bindsSlackThread && !(await mayBindSlackThread(principal))) {
+      jsonError(
+        res,
+        "Permission denied: binding a task to a Slack thread needs task.slack.thread.bind.",
+        403,
+      );
+      return true;
+    }
     if (
       parsed.body.contextKey &&
       parsed.body.contextKey !== parentTask?.contextKey &&
@@ -1375,6 +1444,8 @@ export async function handleTasks(
           source: parsed.body.source || "api",
           outputSchema: parsed.body.outputSchema || undefined,
           contextKey: parsed.body.contextKey || undefined,
+          slackChannelId: parsed.body.slackChannelId,
+          slackThreadTs: parsed.body.slackThreadTs,
           requestedByUserId,
           status: parsed.body.draft ? "draft" : undefined,
           ...splitLegacyModelAlias({
@@ -1694,6 +1765,7 @@ export async function handleTasks(
           authUserId(auth) || requestedByUserId ? "user" : createdByAgentId ? "agent" : "system",
         createdByAgentId,
         createdByUserId: requestedByUserId,
+        attachmentIds: parsed.body.attachmentIds,
       });
       steerTaskRoute.respond(res, 200, result);
     } catch (error) {
@@ -2082,6 +2154,19 @@ export async function handleTasks(
         if (terminalResultGuard.handled) {
           const { handled: _handled, ...guardResult } = terminalResultGuard;
           return { ...guardResult, alreadyFinished: true };
+        }
+
+        // A runner that took an offer into review and could not start it
+        // (prep or spawn failed) hands it back to the pool: `failed` is not a
+        // transition out of `reviewing`, and the offer would hold capacity.
+        if (
+          task.status === "reviewing" &&
+          task.offeredTo === myAgentId &&
+          parsed.body.status === "failed"
+        ) {
+          const released = await rejectTask(task.id, myAgentId, parsed.body.failureReason);
+          await updateAgentStatusFromCapacity(myAgentId);
+          return { success: true, task: released ?? task, alreadyFinished: true };
         }
 
         if (task.status !== "in_progress") {

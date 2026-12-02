@@ -194,7 +194,7 @@ describe("agents list model display", () => {
       providerId: "anthropic",
     });
     expect(getAgentModelPresentation("fable")).toMatchObject({
-      label: "Claude Fable 5.1",
+      label: "Claude Fable 5.2",
       provider: "Anthropic",
       providerId: "anthropic",
     });

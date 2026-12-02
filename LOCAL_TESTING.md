@@ -65,7 +65,7 @@ It writes `./e2e-results.json` by default.
 `bun run e2e --only storage-recovery` recovers an acknowledged write from a historical SQLite database and its WAL after an API crash.
 `bun run e2e --engine postgres --only storage-recovery` also restores a live PostgreSQL backup into a fresh database.
 It checks decryption with the saved key and verifies that the API releases its original connections.
-Set `E2E_POSTGRES_URL` to a disposable PostgreSQL 16 server with pgvector. Put its matching `pg_dump` and `pg_restore` clients on `PATH`.
+Set `E2E_POSTGRES_URL` to a disposable PostgreSQL server with pgvector (CI runs 18; the API supports 16 or later). Put its matching `pg_dump` and `pg_restore` clients on `PATH`.
 With `--engine postgres`, the runner migrates one template database (`e2e_tpl_*`) per run and clones it for each API boot. Boots that run `db-copy` get an empty database. The runner drops the template at the end of the run.
 
 To verify a built API image, run `bash scripts/smoke-api-storage.sh <local-api-image>`.
@@ -76,7 +76,8 @@ workflow node type the server exposes is neither covered nor excluded with a rea
 `scripts/e2e/coverage-manifest.json`, when an exclusion is stale or dead, or when a pinned
 flow did not pass. Inference is mocked (`scripts/e2e/mocks/llm.ts`: OpenAI chat + Responses
 + embeddings, SystemOne) and the SUT boots with every capability on. Latency is recorded per
-call; `bun run e2e:bench before.json after.json` diffs two runs. Operator guide:
+call; `bun run e2e:bench before.json after.json` diffs two runs, and `bun run e2e:bench --check`
+checks the PostgreSQL commit budget (`scripts/e2e/bench-budget.json`). Operator guide:
 [runbooks/e2e-blackbox.md](./runbooks/e2e-blackbox.md). Authoring guide:
 [scripts/e2e/README.md](./scripts/e2e/README.md).
 
@@ -217,7 +218,7 @@ Grok needs `XAI_API_KEY` and a preinstalled `grok` executable (`GROK_BINARY`), a
 Fx needs a preinstalled `fx` executable (worker-full ships the pinned release) and defaults to `openrouter/openai/gpt-5-mini` on `OPENROUTER_API_KEY`. A bare `E2E_MODEL_FX=gpt-5-mini` needs `OPENAI_API_KEY`, and `vercel/<vendor>/<id>` needs `AI_GATEWAY_API_KEY`. Run `bun run e2e --only health --harness fx`.
 Acp runs `HARNESS_PROVIDER=acp` with `ACP_TARGET=opencode`, needs a preinstalled `opencode` executable plus the opencode credentials, defaults to `openrouter/deepseek/deepseek-v4-flash`, and requires a cost record with input and output tokens. The nightly workflow has no acp leg.
 Dsh defaults to `openrouter/deepseek/deepseek-v4.1-flash` and needs `OPENROUTER_API_KEY`.
-Provision `npm install --global @deepseek-ai/dsh@0.2.3-alpha.2` first, then run
+Provision `npm install --global @deepseek-ai/dsh@0.2.3-alpha.3` first, then run
 `DSH_BINARY=$(command -v dsh) bun run e2e --only health --harness dsh`.
 A native `E2E_MODEL_DSH=deepseek-flash` override instead requires `DEEPSEEK_API_KEY`.
 The nightly dsh leg installs that pin explicitly because its slim image omits dsh.

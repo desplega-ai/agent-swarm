@@ -232,6 +232,8 @@ export interface AgentsRepository {
   /** COALESCE profile update; see {@link AgentProfileUpdate}. */
   updateAgentProfile(id: string, update: AgentProfileUpdate): Promise<AgentRow | null>;
   touchAgentActivity(id: string): Promise<void>;
+  /** Sets only `lastUpdatedAt` to now; returns it, or null for an unknown agent. */
+  touchAgentUpdatedAt(id: string): Promise<string | null>;
   /** Returns the new count, or null for an unknown agent. */
   incrementEmptyPollCount(id: string): Promise<number | null>;
   resetEmptyPollCount(id: string): Promise<void>;
@@ -345,17 +347,29 @@ export interface AgentsRepository {
   insertActiveSession(row: NewActiveSession): Promise<ActiveSessionRow | null>;
   findActiveSessionById(id: string): Promise<ActiveSessionRow | null>;
   findActiveSessionByTask(taskId: string): Promise<ActiveSessionRow | null>;
-  deleteActiveSessionByTask(taskId: string): Promise<number>;
-  deleteActiveSessionById(id: string): Promise<number>;
+  /** With `agentId`, every active-session write below touches only that agent's rows. */
+  deleteActiveSessionByTask(taskId: string, agentId?: string): Promise<number>;
+  deleteActiveSessionById(id: string, agentId?: string): Promise<number>;
   deleteActiveSessionsByAgent(agentId: string): Promise<number>;
   deleteActiveSessionsBefore(cutoff: string): Promise<number>;
   /** Sets `lastHeartbeatAt`; with `onlyBefore`, only when the stored value is older. */
-  heartbeatActiveSession(taskId: string, now: string, onlyBefore?: string): Promise<number>;
-  setActiveSessionProviderSessionId(taskId: string, providerSessionId: string): Promise<number>;
+  heartbeatActiveSession(
+    taskId: string,
+    now: string,
+    onlyBefore?: string,
+    agentId?: string,
+  ): Promise<number>;
+  setActiveSessionProviderSessionId(
+    taskId: string,
+    providerSessionId: string,
+    agentId?: string,
+  ): Promise<number>;
 
   // ---- capacity and activity (reads of agent_tasks keyed by agent) ----
   /** Tasks in one of the agent's slots: its in-progress tasks and the offers it is reviewing. */
   countActiveTasks(agentId: string): Promise<number>;
+  /** `countActiveTasks` for many agents in one statement. Agents with no active task are absent. */
+  countActiveTasksByAgent(agentIds: readonly string[]): Promise<Map<string, number>>;
   /**
    * Locks the agent row for the rest of the transaction (Postgres `FOR UPDATE`).
    * Serializes the transactions that hold it for one agent. True when the row exists.
@@ -429,6 +443,11 @@ export interface AgentsRepository {
   countReadyAgents(): Promise<{ leads: number | null; workers: number | null } | null>;
 }
 
+/** Narrows an active-session write to one agent's rows; no agent leaves it unscoped. */
+function ownedBy(agentId: string | undefined): SqlQuery {
+  return agentId === undefined ? sql`` : sql` AND "agentId" = ${agentId}`;
+}
+
 export abstract class BaseAgentsRepository implements AgentsRepository {
   constructor(protected readonly db: SqlExecutor) {}
 
@@ -477,6 +496,20 @@ export abstract class BaseAgentsRepository implements AgentsRepository {
       WHERE ("agentId" = ${agentId} AND status = 'in_progress')
          OR ("offeredTo" = ${agentId} AND status = 'reviewing')`);
     return Number(row?.count ?? 0);
+  }
+
+  async countActiveTasksByAgent(agentIds: readonly string[]): Promise<Map<string, number>> {
+    if (agentIds.length === 0) return new Map();
+    // A task is either in_progress or reviewing, never both, so UNION ALL counts no row twice.
+    const rows = await this.db.query<{ agent_id: string; count: number | string }>(sql`
+      SELECT agent_id, COUNT(*) AS count FROM (
+        SELECT "agentId" AS agent_id FROM agent_tasks
+         WHERE status = 'in_progress' AND "agentId" IN (${sqlList(agentIds)})
+        UNION ALL
+        SELECT "offeredTo" AS agent_id FROM agent_tasks
+         WHERE status = 'reviewing' AND "offeredTo" IN (${sqlList(agentIds)})
+      ) slots GROUP BY agent_id`);
+    return new Map(rows.map((row) => [row.agent_id, Number(row.count)]));
   }
 
   /** The day of a timestamp column differs per engine (text on SQLite). */
@@ -557,6 +590,13 @@ export abstract class BaseAgentsRepository implements AgentsRepository {
 
   async touchAgentActivity(id: string): Promise<void> {
     await this.db.run(sql`UPDATE agents SET "lastActivityAt" = ${nowIso} WHERE id = ${id}`);
+  }
+
+  async touchAgentUpdatedAt(id: string): Promise<string | null> {
+    const row = await this.db.get<{ lastUpdatedAt: string }>(
+      sql`UPDATE agents SET "lastUpdatedAt" = ${nowIso} WHERE id = ${id} RETURNING "lastUpdatedAt"`,
+    );
+    return row?.lastUpdatedAt ?? null;
   }
 
   async incrementEmptyPollCount(id: string): Promise<number | null> {
@@ -853,12 +893,17 @@ export abstract class BaseAgentsRepository implements AgentsRepository {
     );
   }
 
-  async deleteActiveSessionByTask(taskId: string): Promise<number> {
-    return (await this.db.run(sql`DELETE FROM active_sessions WHERE "taskId" = ${taskId}`)).changes;
+  async deleteActiveSessionByTask(taskId: string, agentId?: string): Promise<number> {
+    return (
+      await this.db.run(
+        sql`DELETE FROM active_sessions WHERE "taskId" = ${taskId}${ownedBy(agentId)}`,
+      )
+    ).changes;
   }
 
-  async deleteActiveSessionById(id: string): Promise<number> {
-    return (await this.db.run(sql`DELETE FROM active_sessions WHERE id = ${id}`)).changes;
+  async deleteActiveSessionById(id: string, agentId?: string): Promise<number> {
+    return (await this.db.run(sql`DELETE FROM active_sessions WHERE id = ${id}${ownedBy(agentId)}`))
+      .changes;
   }
 
   async deleteActiveSessionsByAgent(agentId: string): Promise<number> {
@@ -871,11 +916,16 @@ export abstract class BaseAgentsRepository implements AgentsRepository {
       .changes;
   }
 
-  async heartbeatActiveSession(taskId: string, now: string, onlyBefore?: string): Promise<number> {
+  async heartbeatActiveSession(
+    taskId: string,
+    now: string,
+    onlyBefore?: string,
+    agentId?: string,
+  ): Promise<number> {
     const guard = onlyBefore === undefined ? sql`` : sql` AND "lastHeartbeatAt" < ${onlyBefore}`;
     return (
       await this.db.run(
-        sql`UPDATE active_sessions SET "lastHeartbeatAt" = ${now} WHERE "taskId" = ${taskId}${guard}`,
+        sql`UPDATE active_sessions SET "lastHeartbeatAt" = ${now} WHERE "taskId" = ${taskId}${guard}${ownedBy(agentId)}`,
       )
     ).changes;
   }
@@ -883,10 +933,11 @@ export abstract class BaseAgentsRepository implements AgentsRepository {
   async setActiveSessionProviderSessionId(
     taskId: string,
     providerSessionId: string,
+    agentId?: string,
   ): Promise<number> {
     return (
       await this.db.run(
-        sql`UPDATE active_sessions SET "providerSessionId" = ${providerSessionId} WHERE "taskId" = ${taskId}`,
+        sql`UPDATE active_sessions SET "providerSessionId" = ${providerSessionId} WHERE "taskId" = ${taskId}${ownedBy(agentId)}`,
       )
     ).changes;
   }

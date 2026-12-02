@@ -75,6 +75,7 @@ export const realtimeAppsGuards: Scenario = {
     expectStatus(response, [201], "create the app");
     const appId = String(asRecord(asRecord(response.json).app).id);
     const sockets: WebSocket[] = [];
+    let cleanUp = async () => {};
     try {
       // A worker (swarm key + X-Agent-ID) is not a dashboard viewer.
       const worker = await openSocket(ctx.baseUrl, "", {
@@ -92,34 +93,59 @@ export const realtimeAppsGuards: Scenario = {
       });
       expect(workerJoin?.type === "error", `a worker cannot join presence: ${JSON.stringify(workerJoin)}`);
 
-      // A user whose role lacks `app.use` (viewer) still gets a ticket (session presence) but no app realtime.
-      // The first user is the last admin: create one to keep, then the viewer.
+      // A user whose role lacks `app.use` still gets a ticket (session presence) but no app realtime.
+      // The first user is the last admin: create one to keep, then the app user.
       await ctx.api("POST", "/api/users", {
         body: { name: `guards admin ${ctx.nonce}`, status: "active" },
       });
       const created = await ctx.api("POST", "/api/users", {
-        body: { name: `guards viewer ${ctx.nonce}`, status: "active" },
+        body: { name: `guards app user ${ctx.nonce}`, status: "active" },
       });
-      expectStatus(created, [200], "create the viewer");
+      expectStatus(created, [200], "create the app user");
       const userId = asString(asRecord(asRecord(created.json).user).id, "user id");
-      response = await ctx.api("PUT", `/api/users/${userId}/roles`, { body: { roles: ["viewer"] } });
-      expectStatus(response, [200], "make the user a viewer");
-      response = await ctx.api("POST", `/api/users/${userId}/mcp-tokens`, { body: { label: "guards" } });
-      expectStatus(response, [200], "mint the viewer token");
-      const token = asString(asRecord(response.json).plaintext, "token");
-      response = await ctx.api("POST", "/api/realtime/ticket", { apiKey: token });
-      expectStatus(response, [200], "a viewer gets a ticket");
-      const viewer = await openSocket(ctx.baseUrl, `ticket=${asRecord(response.json).ticket}`);
-      sockets.push(viewer.ws);
-      const viewerSub = await viewer.request({ op: "subscribe", namespace: `app:${appId}`, name: "rows" });
-      expect(viewerSub?.type === "error", `a viewer cannot subscribe: ${JSON.stringify(viewerSub)}`);
-      const viewerJoin = await viewer.request({
-        op: "join",
-        namespace: `presence:app:${appId}:home`,
-        name: "default",
-        schemaVersion: 1,
+      const roleName = `guards-no-apps-${ctx.nonce}`.toLowerCase();
+      response = await ctx.api("POST", "/api/rbac/roles", {
+        body: { name: roleName, areas: { "sessions-tasks": "view" } },
       });
-      expect(viewerJoin?.type === "error", `a viewer cannot join presence: ${JSON.stringify(viewerJoin)}`);
+      expectStatus(response, [201], "create a role without apps");
+      const rolePath = `/api/rbac/roles/${asString(asRecord(response.json).id, "role id")}`;
+      const setRole = async (role: string) =>
+        expectStatus(
+          await ctx.api("PUT", `/api/users/${userId}/roles`, { body: { roles: [role] } }),
+          [200],
+          `give the user ${role}`,
+        );
+      cleanUp = async () => {
+        await setRole("viewer");
+        expectStatus(await ctx.api("DELETE", rolePath), [200], "delete the role without apps");
+      };
+      response = await ctx.api("POST", `/api/users/${userId}/mcp-tokens`, { body: { label: "guards" } });
+      expectStatus(response, [200], "mint the user token");
+      const token = asString(asRecord(response.json).plaintext, "token");
+      for (const [role, expected] of [
+        [roleName, "error"],
+        ["viewer", "result"],
+        ["requester", "result"],
+      ] as const) {
+        await setRole(role);
+        response = await ctx.api("POST", "/api/realtime/ticket", { apiKey: token });
+        expectStatus(response, [200], `${role} gets a ticket`);
+        const user = await openSocket(ctx.baseUrl, `ticket=${asRecord(response.json).ticket}`);
+        sockets.push(user.ws);
+        const userSub = await user.request({
+          op: "subscribe",
+          namespace: `app:${appId}`,
+          name: "rows",
+        });
+        expect(userSub?.type === expected, `${role} subscribes: ${JSON.stringify(userSub)}`);
+        const userJoin = await user.request({
+          op: "join",
+          namespace: `presence:app:${appId}:home`,
+          name: "default",
+          schemaVersion: 1,
+        });
+        expect(userJoin?.type === expected, `${role} joins presence: ${JSON.stringify(userJoin)}`);
+      }
 
       // Five quick writes reach an operator socket as one event.
       response = await ctx.api("POST", "/api/realtime/ticket");
@@ -139,6 +165,7 @@ export const realtimeAppsGuards: Scenario = {
       expect(second === null, `five quick writes make one event: ${JSON.stringify(second)}`);
     } finally {
       for (const ws of sockets) ws.close();
+      await cleanUp();
       await ctx.api("DELETE", `/api/apps/${appId}`);
     }
   },

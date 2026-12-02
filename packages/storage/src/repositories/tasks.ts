@@ -7,7 +7,7 @@ import {
   nowIso,
 } from "../dialect";
 import type { SqlExecutor } from "../executor";
-import { EMPTY, SqlQuery, sql, sqlIdent, sqlJoin, sqlList, sqlWhere } from "../sql";
+import { dialectFragment, EMPTY, SqlQuery, sql, sqlIdent, sqlJoin, sqlList, sqlWhere } from "../sql";
 
 /**
  * Domain: tasks (`agent_tasks`, `agent_tasks_fts*`, `task_attachments`,
@@ -227,21 +227,86 @@ export function readableSessionSql(
   const shareMatch = userId
     ? sql`(s."userId" IS NULL OR s."userId" = ${userId})`
     : sql`s."userId" IS NULL`;
-  const notHidden = sql`${taskIdColumn} NOT IN (
-      WITH RECURSIVE hidden(id) AS (
+  const hiddenRoots = sql`${otherOwner}
+          AND r."scheduleId" IS NULL
+          AND NOT EXISTS (SELECT 1 FROM session_shares s
+            WHERE s."rootTaskId" = r.id AND s."revokedAt" IS NULL AND ${shareMatch})`;
+  const hidden = dialectFragment((dialect) =>
+    dialect.name === "postgres"
+      ? // The same set, in a shape the Postgres planner reads by index. The
+        // planner guesses ten times the anchor's rows for each recursion step,
+        // so a plain join hashes all of agent_tasks; the LATERAL with OFFSET 0
+        // keeps it a parentTaskId lookup per hidden task. The two anchor arms
+        // keep the parent check off the hashed scan of every task id that an
+        // OR forces. DISTINCT keeps the NOT IN hashed: that same guess sizes
+        // the set past work_mem, and an unhashed NOT IN rescans the whole set
+        // for every outer row (a guest's COUNT ran past 60 s on 78k tasks).
+        sql`WITH RECURSIVE hidden(id) AS (
+        SELECT r.id FROM agent_tasks r
+        WHERE r."parentTaskId" IS NULL AND ${hiddenRoots}
+        UNION ALL
+        SELECT r.id FROM agent_tasks r
+        WHERE r."parentTaskId" IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM agent_tasks p WHERE p.id = r."parentTaskId")
+          AND ${hiddenRoots}
+        UNION ALL
+        SELECT c.id FROM hidden CROSS JOIN LATERAL (
+          SELECT c.id FROM agent_tasks c WHERE c."parentTaskId" = hidden.id OFFSET 0) c
+      )
+      SELECT DISTINCT id FROM hidden`
+      : sql`WITH RECURSIVE hidden(id) AS (
         SELECT r.id FROM agent_tasks r
         WHERE (r."parentTaskId" IS NULL
             OR NOT EXISTS (SELECT 1 FROM agent_tasks p WHERE p.id = r."parentTaskId"))
-          AND ${otherOwner}
-          AND r."scheduleId" IS NULL
-          AND NOT EXISTS (SELECT 1 FROM session_shares s
-            WHERE s."rootTaskId" = r.id AND s."revokedAt" IS NULL AND ${shareMatch})
+          AND ${hiddenRoots}
         UNION ALL
         SELECT c.id FROM agent_tasks c JOIN hidden ON c."parentTaskId" = hidden.id
       )
-      SELECT id FROM hidden
+      SELECT id FROM hidden`,
+  );
+  const notHidden = sql`${taskIdColumn} NOT IN (
+      ${hidden}
     )`;
   return opts.nullable ? sql`(${taskIdColumn} IS NULL OR ${notHidden})` : notHidden;
+}
+
+/** Parent hops the row-at-a-time readability walk takes before it falls back to the set form. */
+const READABLE_WALK_MAX_DEPTH = 64;
+
+/**
+ * The row-at-a-time form of `readableSessionSql` over `agent_tasks`, for a
+ * query that stops at a LIMIT. It walks up from each row it tests to the root,
+ * so a page costs a few key lookups per row instead of the set of every hidden
+ * task. A row whose walk finds no root within READABLE_WALK_MAX_DEPTH hops (a
+ * very deep chain, or a parent cycle written before migration 253) falls back
+ * to the set form, which the engine then builds once for the statement.
+ */
+export function readableSessionRowSql(userId: string | null): SqlQuery {
+  const otherOwner = userId
+    ? sql`up."requestedByUserId" IS NOT NULL AND up."requestedByUserId" != ${userId}`
+    : sql`up."requestedByUserId" IS NOT NULL`;
+  const shareMatch = userId
+    ? sql`(s."userId" IS NULL OR s."userId" = ${userId})`
+    : sql`s."userId" IS NULL`;
+  const set = readableSessionSql(userId, sql`agent_tasks.id`);
+  return sql`(CASE (
+      WITH RECURSIVE up(id, "parentTaskId", "requestedByUserId", "scheduleId", depth) AS (
+        SELECT u.id, u."parentTaskId", u."requestedByUserId", u."scheduleId", 0
+        FROM agent_tasks u WHERE u.id = agent_tasks.id
+        UNION ALL
+        SELECT p.id, p."parentTaskId", p."requestedByUserId", p."scheduleId", up.depth + 1
+        FROM up JOIN agent_tasks p ON p.id = up."parentTaskId"
+        WHERE up.depth < ${new SqlQuery([String(READABLE_WALK_MAX_DEPTH)], [])}
+      )
+      SELECT CASE WHEN ${otherOwner} AND up."scheduleId" IS NULL
+          AND NOT EXISTS (SELECT 1 FROM session_shares s
+            WHERE s."rootTaskId" = up.id AND s."revokedAt" IS NULL AND ${shareMatch})
+        THEN 1 ELSE 0 END
+      FROM up
+      WHERE up."parentTaskId" IS NULL
+        OR NOT EXISTS (SELECT 1 FROM agent_tasks p WHERE p.id = up."parentTaskId")
+      LIMIT 1
+    ) WHEN 0 THEN TRUE WHEN 1 THEN FALSE ELSE ${set} END)`;
 }
 
 /** A column reference chosen by code (`agent_tasks.id`, `events."taskId"`). Never input. */
@@ -308,6 +373,15 @@ export type TaskListFields = "full" | "slim" | "timeline";
 
 /** Every list row carries the summed session cost of its task. */
 type TaskListCost = { totalCostUsd: number | null };
+
+/** Same ordering as the session-cost list. Used only after selecting the task page. */
+export function taskRunModelColumn(rowId: "rowid" | "_rowid"): SqlQuery {
+  return sql`, (SELECT model FROM session_costs
+    WHERE "taskId" = agent_tasks.id
+      AND COALESCE(kind, 'harness') <> 'system-one'
+      AND model NOT IN ('', 'default')
+    ORDER BY "createdAt" DESC, ${sqlIdent(rowId)} ASC LIMIT 1) AS "runModel"`;
+}
 /** The slim and timeline `task`: the UTF-8 byte prefix the list projection cuts. */
 type TaskListPreview = Omit<TaskRow, "task" | "totalCostUsd"> & { task: Uint8Array };
 
@@ -369,7 +443,7 @@ export type TaskTimelineListRow = Pick<
 
 /** The row `listTasks` returns for a projection: only the selected columns. */
 export type TaskListRow<F extends TaskListFields> = F extends "slim"
-  ? TaskSlimListRow
+  ? TaskSlimListRow & { runModel: string | null }
   : F extends "timeline"
     ? TaskTimelineListRow
     : Omit<TaskRow, "totalCostUsd"> & TaskListCost;
@@ -568,6 +642,8 @@ export type TaskSteeringMessageRow = {
   delivered_at: string | null;
   handled_at: string | null;
   handled_note: string | null;
+  /** JSON array of attachment refs (migration 394); NULL for a text-only message. */
+  attachments?: string | null;
 };
 
 export type NewSteeringMessage = {
@@ -579,6 +655,7 @@ export type NewSteeringMessage = {
   created_by_kind: string;
   created_by_user_id: string | null;
   created_by_agent_id: string | null;
+  attachments: string | null;
 };
 
 /** The columns `createTaskExtended` writes on a new `agent_tasks` row (flags as JS booleans). */
@@ -1495,6 +1572,11 @@ export interface TasksRepository {
     oldestTaskId: string | null;
     oldestClaimableAt: string | null;
   } | null>;
+  /**
+   * Tasks that `failed` with `finishedAt` at or after `since`. Cascade
+   * failures are left out, so one root failure counts once.
+   */
+  countFailedSince(since: string): Promise<number>;
   /** True when a user exists or any task other than boot triage and the heartbeat checklist. */
   hasUserOrNonSystemTask(): Promise<boolean>;
   /**
@@ -1623,11 +1705,24 @@ export abstract class BaseTasksRepository implements TasksRepository {
 
   // ---- agent_tasks: drafts and Slack folds ----
 
+  /**
+   * `write` inserts or updates the `task` or `title` of agent_tasks rows and
+   * returns at least their `id`, `task` and `title` (`RETURNING`). The result
+   * is the statement to run, with the same rows. SQLite keeps agent_tasks_fts
+   * by triggers (migration 257), so the statement stays as it is. Every
+   * statement that writes `task` or `title` goes through here.
+   */
+  protected writeTaskText(write: SqlQuery): SqlQuery {
+    return write;
+  }
+
   async appendDraftTaskText(taskId: string, suffix: string, now: string): Promise<number> {
-    const result = await this.db.run(sql`
+    const rows = await this.db.query<{ id: string }>(
+      this.writeTaskText(sql`
       UPDATE agent_tasks SET task = task || ${suffix}, "lastUpdatedAt" = ${now}
-      WHERE id = ${taskId} AND status = 'draft'`);
-    return result.changes;
+      WHERE id = ${taskId} AND status = 'draft' RETURNING id, task, title`),
+    );
+    return rows.length;
   }
 
   async foldPendingTaskText(args: {
@@ -1638,14 +1733,17 @@ export abstract class BaseTasksRepository implements TasksRepository {
     slackParticipants: string | null;
     now: string;
   }): Promise<number> {
-    const result = await this.db.run(sql`
+    const rows = await this.db.query<{ id: string }>(
+      this.writeTaskText(sql`
       UPDATE agent_tasks
          SET task = ${args.nextTask},
              status = CASE WHEN ${args.toDraft} THEN 'draft' ELSE status END,
              "slackParticipants" = COALESCE(${jsonText(args.slackParticipants)}, "slackParticipants"),
              "lastUpdatedAt" = ${args.now}
-         WHERE id = ${args.taskId} AND status = 'pending' AND task = ${args.expectedTask}`);
-    return result.changes;
+         WHERE id = ${args.taskId} AND status = 'pending' AND task = ${args.expectedTask}
+         RETURNING id, task, title`),
+    );
+    return rows.length;
   }
 
   /** Reads a JSON field of `agent_log.metadata` (SQLite `json_extract`). */
@@ -2210,12 +2308,14 @@ export abstract class BaseTasksRepository implements TasksRepository {
   // ---- agent_tasks: lifecycle writes ----
 
   insertSimpleTask(t: NewSimpleTask): Promise<TaskRow | null> {
-    return this.db.get<TaskRow>(sql`
+    return this.db.get<TaskRow>(
+      this.writeTaskText(sql`
       INSERT INTO agent_tasks (id, "key", "agentId", task, status, source, "slackChannelId", "slackThreadTs",
         "slackUserId", "swarmVersion", "isHumanFree", "createdAt", "lastUpdatedAt")
       VALUES (${t.id}, ${t.key}, ${t.agentId}, ${t.task}, ${t.status}, ${t.source}, ${t.slackChannelId},
         ${t.slackThreadTs}, ${t.slackUserId}, ${t.swarmVersion}, ${t.isHumanFree}, ${nowIso}, ${nowIso})
-      RETURNING *`);
+      RETURNING *`),
+    );
   }
 
   listPendingTasksForAgent(agentId: string): Promise<TaskRow[]> {
@@ -2278,13 +2378,17 @@ export abstract class BaseTasksRepository implements TasksRepository {
 
   setTaskTitle(taskId: string, title: string | null): Promise<TaskRow | null> {
     return this.db.get<TaskRow>(
-      sql`UPDATE agent_tasks SET title = ${title} WHERE id = ${taskId} RETURNING *`,
+      this.writeTaskText(
+        sql`UPDATE agent_tasks SET title = ${title} WHERE id = ${taskId} RETURNING *`,
+      ),
     );
   }
 
   setTaskTitleIfUnset(taskId: string, title: string): Promise<TaskRow | null> {
     return this.db.get<TaskRow>(
-      sql`UPDATE agent_tasks SET title = ${title} WHERE id = ${taskId} AND title IS NULL RETURNING *`,
+      this.writeTaskText(
+        sql`UPDATE agent_tasks SET title = ${title} WHERE id = ${taskId} AND title IS NULL RETURNING *`,
+      ),
     );
   }
 
@@ -3082,9 +3186,10 @@ export abstract class BaseTasksRepository implements TasksRepository {
   insertSteeringMessage(r: NewSteeringMessage): Promise<TaskSteeringMessageRow | null> {
     return this.db.get<TaskSteeringMessageRow>(sql`
       INSERT INTO task_steering_messages
-        (id, task_id, body, mode, source, created_by_kind, created_by_user_id, created_by_agent_id)
+        (id, task_id, body, mode, source, created_by_kind, created_by_user_id, created_by_agent_id,
+          attachments)
       VALUES (${r.id}, ${r.task_id}, ${r.body}, ${r.mode}, ${r.source}, ${r.created_by_kind},
-        ${r.created_by_user_id}, ${r.created_by_agent_id})
+        ${r.created_by_user_id}, ${r.created_by_agent_id}, ${r.attachments})
       RETURNING *`);
   }
 
@@ -3204,7 +3309,8 @@ export abstract class BaseTasksRepository implements TasksRepository {
   }
 
   insertTask(r: NewTaskRow): Promise<TaskRow | null> {
-    return this.db.get<TaskRow>(sql`
+    return this.db.get<TaskRow>(
+      this.writeTaskText(sql`
       INSERT INTO agent_tasks (
         id, "key", "agentId", "creatorAgentId", task, status, source, routing_reason, routing_source,
         routing_note, "taskType", tags, priority, "dependsOn", "offeredTo", "offeredAt",
@@ -3233,7 +3339,8 @@ export abstract class BaseTasksRepository implements TasksRepository {
         ${r.requestedByUserId}, ${r.requestedByUserIdInherited}, ${r.contextKey},
         ${r.routingAffinity}, ${r.swarmVersion}, ${r.createdAt}, ${r.lastUpdatedAt},
         ${r.created_by}, ${r.updated_by}, ${r.isHumanFree}, ${r.sourceStepId}, ${r.sourceScriptRunId}
-      ) RETURNING *`);
+      ) RETURNING *`),
+    );
   }
 
   async insertRoutingDecision(r: RoutingDecisionRow): Promise<void> {
@@ -3694,6 +3801,14 @@ export abstract class BaseTasksRepository implements TasksRepository {
     oldestTaskId: string | null;
     oldestClaimableAt: string | null;
   } | null>;
+
+  async countFailedSince(since: string): Promise<number> {
+    const row = await this.db.get<{ n: number }>(sql`
+      SELECT count(*) AS n FROM agent_tasks
+       WHERE status = 'failed' AND "finishedAt" >= ${since}
+         AND COALESCE("statusKind", '') != 'cascade'`);
+    return Number(row?.n ?? 0);
+  }
 
   async hasUserOrNonSystemTask(): Promise<boolean> {
     const row = await this.db.get<{ existing: number }>(sql`

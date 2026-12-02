@@ -225,7 +225,7 @@
   ],
   "flows": {
     "storage-engine-parity": {
-      "description": "Behavior a second storage engine must match: upgrade from a base-commit database, tasks that hold a historical status or source, the SQLite-to-Postgres data copy, search, LIKE case, text and list order, timestamps, values, error mapping, triggers, concurrent claims, retention and db-query denial.",
+      "description": "Behavior a second storage engine must match: upgrade from a base-commit database, tasks that hold a historical status or source, the SQLite-to-Postgres data copy, search, LIKE case, text and list order, timestamps, values, error mapping, triggers, concurrent claims, retention, db-query denial and db-query JSON params.",
       "scenarios": [
         "upgrade-base-db",
         "tasks-historical-values",
@@ -237,15 +237,19 @@
         "divergence-vector-search",
         "divergence-like-case",
         "divergence-seeded-schedule-sql",
+        "upgrade-seeded-schedule-operator-fields",
+        "upgrade-seeded-model-profiles",
         "divergence-text-order",
         "divergence-concurrent-schedule-claim",
         "stress-poll-claim",
         "stress-task-finish",
         "stress-task-create",
         "stress-token-touch",
+        "ping-serialization-retry",
         "divergence-tracker-dedup",
         "divergence-retention",
         "divergence-db-query-denial",
+        "divergence-db-query-json-params",
         "divergence-list-order",
         "divergence-timestamps",
         "divergence-values",
@@ -308,15 +312,23 @@
       "scenarios": ["health", "auth"]
     },
     "app-engine": {
-      "description": "app definition write, rows, queries, actions, swarm-tasks sync, versions, lossy migration, rollback, delete",
+      "description": "app definition write, rows, queries, actions, swarm-tasks sync, versions, lossy migration, rollback, delete, bundle export and import",
       "scenarios": [
+        "apps-export-import",
         "knowledge-apps",
+        "knowledge-apps-action-runs",
         "knowledge-apps-app-context",
+        "knowledge-apps-catalog",
+        "knowledge-apps-closest-bounds",
         "knowledge-apps-large-model",
         "knowledge-apps-limits",
         "knowledge-apps-log-stream",
+        "knowledge-apps-patch-node",
         "knowledge-apps-primitives",
-        "knowledge-apps-session-thread-files"
+        "knowledge-apps-session-thread-files",
+        "knowledge-apps-sync-batched-writes",
+        "knowledge-apps-sync-schedule-in-process",
+        "knowledge-apps-template-refs"
       ]
     },
     "asset-namespaces": {
@@ -342,7 +354,7 @@
     },
     "budget-refusal": {
       "description": "A zero agent or user budget refuses claims and lifting it lets the task run; a fallback pool claim checks its own requester's budget",
-      "scenarios": ["core-budgets", "budget-pool-fallback"]
+      "scenarios": ["core-budgets", "budget-pool-fallback", "budget-pool-requester-order"]
     },
     "chat-sdk-tools": {
       "description": "Chat tool discovery, channel registration, task access, disabled adapters, input validation, Telegram messages through a loopback mock, and the Rocket.Chat webhook and REST round trip.",
@@ -418,6 +430,10 @@
       "description": "Against @emulators/github: a maintainer's mention in an issue comment and a PR body become tasks through signed App webhooks, an outsider's mention and a mention-free issue do not, the minted installation token writes as the App bot, and a real merge wakes a vcs.pr.merged waiter",
       "scenarios": ["github-emulate-flows"]
     },
+    "github-private-skill-install": {
+      "description": "A remote skill install from a private repo reads SKILL.md with the server's GitHub token (200), a missing file is a 404 error distinct from a revoked token's auth error, sync reports the auth failure, no token reads unauthenticated (404 with a token hint), and the token never reaches an error or the stored skill",
+      "scenarios": ["skill-install-remote-private"]
+    },
     "github-app-worker-tokens": {
       "description": "POST /api/github/installation-token with a repo: only an owner listed in the deployment-only GITHUB_APP_REPO_OWNERS gets its repo's own installation, and only for a repo registered on the configured GitHub host; a worker-registered repo of an unlisted owner gets the fixed installation, a spoofed host or unregistered repo is 403, an installation of an unlisted account is 502, and the owner list cannot be stored in swarm_config",
       "scenarios": ["github-installation-token-repos"]
@@ -436,7 +452,7 @@
     },
     "kv": {
       "description": "KV store over HTTP and MCP: namespaces, types, TTL, views, authorization, and the 24 hour MCP overflow spill.",
-      "scenarios": ["script-kv"]
+      "scenarios": ["script-kv", "kv-app-namespace-read"]
     },
     "linear-provider-emulated": {
       "description": "Against @emulators/linear: OAuth consent, actor=app install, code exchange, refresh and revoke; delegating a Todo issue creates a task and acknowledges the AgentSession, a Backlog issue is gated, completion ends the session with the output, and Canceled cancels the task; LINEAR_URL and LINEAR_API_URL cannot be stored in swarm_config",
@@ -487,7 +503,7 @@
       "scenarios": ["platform-oauth-apps"]
     },
     "oauth-refresh-locks": {
-      "description": "Refresh lock acquire, contention, wrong-owner release, expiry takeover",
+      "description": "Refresh lock acquire, codex_oauth_<slot>-only keys, contention, wrong-owner release, expiry takeover",
       "scenarios": ["platform-oauth-locks"]
     },
     "codex-oauth-slot-store": {
@@ -509,6 +525,10 @@
     "otel-db-statements": {
       "description": "The storage StatementObserver exports agentswarm.db.statement.duration with engine, operation and table labels, a statement span under its request span with no parameter values (OTEL_TRACE_DB_STATEMENTS), and the Postgres transaction outcome counter",
       "scenarios": ["platform-otel-db-statements"]
+    },
+    "otel-detached-timers": {
+      "description": "Timers and background work armed while serving a request run outside that request's trace, so the request span ends on time and background spans start their own root trace",
+      "scenarios": ["platform-otel-detached-timers"]
     },
     "primitive-boards": {
       "description": "board-create/get/list/add/update/remove round trip, refusals (unknown id, invalid elements, agent-fs 409s, stock save without swarm.id) and ctx.boards in both executors over an agent-fs stub",
@@ -600,8 +620,25 @@
       ]
     },
     "script-runs-durable": {
-      "description": "Durable background script run journals raw-llm, swarm-script and agent-task steps (simulated worker completes the task), internal journal routes, cancel, cap, MCP launch/get/list, and the refusal under SCRIPT_EXECUTOR=quickjs.",
-      "scenarios": ["script-runs-durable", "script-run-storage", "script-runs-executor-setting"]
+      "description": "Durable background script run journals raw-llm, swarm-script and agent-task steps (simulated worker completes the task), internal journal routes, cancel, cap, MCP launch/get/list, the refusal under SCRIPT_EXECUTOR=quickjs, and the parent link on every run a background run starts.",
+      "scenarios": [
+        "script-runs-durable",
+        "script-run-storage",
+        "script-runs-executor-setting",
+        "script-background-run-tree"
+      ]
+    },
+    "rbac-integration-role": {
+      "description": "A scoped user token (requester) is refused on workflow trigger, workflow events, durable script runs and Slack-thread-bound task creation, and admitted with the obs-lite-integration role: a named global script runs as its owning agent, idempotency keys are scoped by caller, and a scoped user cancels only its own runs. The operator key and agents are unchanged.",
+      "scenarios": ["rbac-integration-role"]
+    },
+    "rbac-area-levels": {
+      "description": "Every dashboard Manage verb has a scoped user proof over HTTP, a signed-in page session, or /mcp-user. A viewer fails admission, a task creator without thread binding grants fails the binding checks, and the memory manager still fails the lead-only key guard. Each handler-denied verb has a probe for its specific refusal.",
+      "scenarios": ["rbac-area-levels"]
+    },
+    "rbac-role-management": {
+      "description": "Create, edit and delete custom roles. Validate level and page tuning, assign and invite a holder, and verify changes on the holder's next HTTP and MCP requests.",
+      "scenarios": ["rbac-role-management", "rbac-default-role"]
     },
     "script-sandbox-identity": {
       "description": "Durable script runs and argsSchema extraction at upsert run user code under the native executor's sandbox identity, and both still complete.",
@@ -611,17 +648,33 @@
       "description": "Script upsert with typecheck, versioning, run by name, types, search, delete, agent vs global scope.",
       "scenarios": ["script-saved-lifecycle"]
     },
+    "script-typecheck-host-fs": {
+      "description": "The script upsert typecheck reads only the script source and the bundled SDK, lib and zod declarations: a reference path, import type query or relative import of a host file returns no content, and an existing host path gives the same diagnostics as a missing one.",
+      "scenarios": ["script-typecheck-host-fs"]
+    },
     "script-sdk-calls": {
-      "description": "A script drives ctx.swarm (kv, agent, tasks, memory rating aliases, read-only SQL), ctx.fs/ctx.sh scratch filesystem and ctx.stdlib on both executors, with effects visible through the API.",
-      "scenarios": ["script-sdk-calls", "script-memory-rate"]
+      "description": "A script drives ctx.swarm (kv, agent, tasks, memory rating aliases, read-only SQL), ctx.fs/ctx.sh scratch filesystem and ctx.stdlib on both executors, with effects visible through the API. Failed calls throw a typed SwarmToolError, and an unknown ctx.swarm method names the closest exposed ones.",
+      "scenarios": ["script-sdk-calls", "script-memory-rate", "script-tool-errors"]
+    },
+    "script-tool-idempotency": {
+      "description": "An Idempotency-Key on the scripts MCP bridge runs a write once and answers repeats from the first result; read-only tools, refusals and unkeyed calls run every time, and keys are scoped to the caller. One-off runs dedupe with an explicit per-call key, or with a run-level idempotencyKey on the script-run tool or API that keys every call, nested script_run included. A durable run re-executed after an API restart repeats none of its ctx.swarm writes.",
+      "scenarios": ["script-tool-idempotency"]
     },
     "session-sharing": {
       "description": "Owner, reader, writer and everyone access on a session, triage and moves",
       "scenarios": ["core-sessions", "core-use-case-group"]
     },
+    "lead-started-session": {
+      "description": "A Lead starts a private use-case session for the requester, who sees it in Sessions and can reply",
+      "scenarios": ["core-lead-started-session"]
+    },
     "session-followup-context": {
       "description": "The task and session reads a Lead's Sessions follow-up preamble and the composer's parent pick depend on: parentTaskId, isLeadTask, task text and attachments along a Lead / worker / review chain",
       "scenarios": ["core-session-followup-turns"]
+    },
+    "data": {
+      "description": "data-query and ctx.data.query as the agent's own key over an agent-fs stub: rows, a card table, a sheet with literal '=' text, sqlite/duckdb and missing-path refusals, agent-fs error text and code, the MCP and script row caps, one data.query event per call without the SQL text, and with OTLP on no SQL literal or result row in the exported tool span",
+      "scenarios": ["data-query", "data-query-otel"]
     },
     "sheets": {
       "description": "sheet-create/get/list/get-range/set-range/append-rows/clear-range/add-tab/import-xlsx/export-xlsx as the agent's own key over an agent-fs stub: formula round trip, every size limit, a 409 merge and the retry cap, an xlsx round trip with its refusals, ctx.sheets in both executors",
@@ -661,7 +714,7 @@
       ]
     },
     "slack-conversations": {
-      "description": "Mention to task, thread follow-up, failed outcome, file share, reaction override, exactly-once relay across an API restart, output citations, output card from a stored uiSpec, pre-task-create block, Sessions follow-ups mirrored into the thread, the native Stop button",
+      "description": "Mention to task, thread follow-up, failed outcome, file share, reaction override, exactly-once relay across an API restart, output citations, output card from a stored uiSpec, pre-task-create block, Sessions follow-ups mirrored into the thread, the native Stop button, 👍/👎 answer feedback",
       "scenarios": [
         "slack-mention",
         "slack-follow-up",
@@ -671,12 +724,15 @@
         "slack-failed-task",
         "slack-assistant-file-share",
         "slack-reaction-override",
+        "slack-reaction-rate-limit",
         "slack-relay-restart",
         "slack-task-output-citations",
         "slack-task-tree-toggle",
         "slack-stop-button",
+        "slack-feedback-buttons",
         "slack-task-output-ui-spec",
         "slack-pre-task-create-block",
+        "slack-agent-router",
         "slack-cancelled-task"
       ]
     },
@@ -825,6 +881,7 @@
       "description": "Idempotency keys, trigger schema, event subscriber isolation, GitHub and Jira event triggers with match filters and redelivery dedupe, cooldown, webhook trigger, signature verification and delivery filter, failure policies, node retries, run retry, cancel of waiting, task, approval, fan-out and sub-workflow runs, crash recovery of an agent-task step without a second task",
       "scenarios": [
         "workflow-engine-control",
+        "workflow-retry-fanout",
         "workflow-retry-deadline",
         "workflow-event-subscriber-isolation",
         "workflow-github-jira-event-triggers",
@@ -846,7 +903,8 @@
         "workflow-predicate-compat",
         "workflow-script-node-executor-setting",
         "workflow-executable-config-sources",
-        "workflow-edited-script-principal"
+        "workflow-edited-script-principal",
+        "workflow-jsonb-unsafe-output"
       ]
     },
     "workflow-savings": {
@@ -858,15 +916,15 @@
       "scenarios": ["workflow-schedules"]
     },
     "schedule-target-owner": {
-      "description": "Only a schedule's creator, a lead or a human changes what it runs, over MCP and HTTP; other agents keep the other edits",
-      "scenarios": ["schedule-target-owner"]
+      "description": "Worker workflow and schedule writes follow the human-only worker write setting. Existing schedule ownership checks apply when the restriction is off.",
+      "scenarios": ["schedule-target-owner", "worker-write-gates"]
     },
     "route-caller-identity": {
-      "description": "An agent-bound token acts only as its own agent for a script endpoint's run-as agent, a manual schedule run and indexed memory; the lead token and the shared key keep their access",
+      "description": "An agent-bound token acts only as its own agent for a script endpoint's run-as agent, a manual schedule run and indexed memory; a shared key with a registered agent ID enforces memory ownership",
       "scenarios": ["route-caller-identity"]
     },
     "llm-emulator-backend": {
-      "description": "With @emulators/ai as the inference backend, raw-llm returns text and a schema object and retries past an injected 429, and task auto-titling lands a title from a streamed set_title tool call",
+      "description": "With @emulators/ai as the inference backend, raw-llm returns text and a schema object and retries past an injected 429; task auto-titling uses the claude CLI when a Claude token and an OpenRouter key are both set, and lands a title from a streamed set_title tool call only after INTERNAL_LLM_PROVIDER=openrouter",
       "scenarios": ["llm-emulate-ai"]
     },
     "post-onboarding-checklist": {
@@ -874,8 +932,8 @@
       "scenarios": ["platform-checklist"]
     },
     "outbound-url-guards": {
-      "description": "Caller-supplied outbound URLs: every redirect hop of an OpenAPI import is resolved and checked, the onboarding embeddings probe resolves its endpoint name before it connects, memory embeddings refuse a private base URL stored through config but not the deployment env one, and discovered OAuth endpoints are validated",
-      "scenarios": ["platform-outbound-url-guards"]
+      "description": "Caller-supplied outbound URLs: every redirect hop of an OpenAPI import is resolved and checked, the onboarding embeddings probe resolves its endpoint name before it connects, memory embeddings refuse a private base URL stored through config but not the deployment env one, discovered OAuth endpoints are validated, and the link-preview route refuses private hosts",
+      "scenarios": ["platform-outbound-url-guards", "link-preview"]
     },
     "cli": {
       "description": "Operator CLI commands as a black box: exit code, output and written files",
@@ -891,6 +949,14 @@
         "cli-api",
         "cli-controller"
       ]
+    },
+    "ui-dev-tooling": {
+      "description": "`bun run ui:dev` and `agent-swarm ui-dev` as a black box, against a running swarm or a throwaway local API (`--api local`): ready line, same-origin proxy, injected connection, slug lookup, usage errors and teardown",
+      "scenarios": ["ui-dev-remote", "ui-dev-local"]
+    },
+    "workflow-suggestion": {
+      "description": "The seeded workflow-suggest-scan script on a person's ask: earlier asks as the signal, no signal without history, the Lead's workflow-suggest ledger (offered, pending in this thread, opt-out), maturity, integration states and the measured threshold defaults",
+      "scenarios": ["script-workflow-suggest-scan"]
     }
   }
 }

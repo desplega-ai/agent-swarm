@@ -1,3 +1,4 @@
+import { posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import {
@@ -6,6 +7,8 @@ import {
   scriptAppTypesWarnings,
 } from "@/apps/script-types";
 import { getScriptApiTypes, getScriptMcpTypes } from "@/be/script-connections";
+import { REST_ROUTED_SDK_METHODS } from "@/scripts-runtime/sdk-allowlist";
+import { SWARM_TOOL_ERROR_CODES } from "@/scripts-runtime/swarm-tool-error";
 import type { ScriptTypeContext } from "./type-contributors";
 
 /**
@@ -419,6 +422,46 @@ export interface BoardsNamespace {
   removeElements(args: BoardRemoveArgs): Promise<BoardResult & { removed: string[] }>;
 }
 
+export type DataQueryTable = string | { path: string; format?: string };
+
+export interface DataQueryArgs {
+  /** One read-only DuckDB query. Name a file in table position: \`FROM '/shared/x/sales.csv'\`. */
+  sql: string;
+  /** Table name -> drive path, or {path, format} to override format detection. */
+  tables?: Record<string, DataQueryTable>;
+  /** Default 1,000, at most 10,000. Aggregate in SQL rather than raising it. */
+  maxRows?: number;
+  /** Another drive your agent-fs key can read. Default: your default drive. */
+  driveId?: string;
+  /** Also return \`card\`: a uiSpec spec with the first 100 rows as a Table. */
+  card?: boolean;
+  /** Save the result as a new sheet (create-only). */
+  sheet?: { path: string; title?: string; tab?: string };
+  /** Label for the usage event (e.g. \`workflow\`, \`qa\`). */
+  origin?: string;
+}
+
+export interface DataQueryResult {
+  message: string;
+  columns: Array<{ name: string; type: string }>;
+  rows: Array<Record<string, unknown>>;
+  rowCount: number;
+  truncated: boolean;
+  files: Array<{ table: string; path: string; format: string }>;
+  elapsedMs: number;
+  output: "rows" | "card" | "sheet";
+  card?: { root: string; elements: Record<string, unknown> };
+  sheet?: { object: PrimitiveObject; link: string | null };
+}
+
+/**
+ * SQL over tabular files (csv, tsv, parquet, json, ndjson, xlsx) on your agent-fs drive, as your
+ * own agent-fs identity. Throws on a refusal. Big scans: raise the script \`timeout\` (agent-fs stops at 30 s).
+ */
+export interface DataNamespace {
+  query(args: DataQueryArgs): Promise<DataQueryResult>;
+}
+
 export interface SwarmSdk {
   // --- memory ---
   memory_search(args: { query: string; intent: string; scope?: "all" | "agent" | "swarm"; limit?: number; source?: string; keyPrefix?: string }): Promise<unknown>;
@@ -468,6 +511,8 @@ export interface SwarmSdk {
   sheets_addTab(args: SheetRef & { name: string; after?: string }): Promise<unknown>;
   sheets_importXlsx(args: SheetImportXlsxArgs): Promise<unknown>;
   sheets_exportXlsx(args: SheetExportXlsxArgs): Promise<unknown>;
+  // --- data (prefer ctx.data.*, which unwraps and throws) ---
+  data_query(args: DataQueryArgs): Promise<unknown>;
   // --- boards (prefer ctx.boards.*, which unwraps and throws) ---
   boards_create(args: BoardCreateArgs): Promise<unknown>;
   boards_get(args: BoardRef & { detail?: "summary" | "full" }): Promise<unknown>;
@@ -517,6 +562,8 @@ export interface SwarmSdk {
   // --- prompt templates ---
   prompt_list(args?: { eventType?: string; scope?: "global" | "agent" | "repo"; scopeId?: string; isDefault?: boolean }): Promise<unknown>;
   prompt_get(args: { id: string }): Promise<unknown>;
+  // --- integrations ---
+  integration_status(args?: Record<string, never>): Promise<unknown>;
   // --- tracker ---
   tracker_status(args?: Record<string, unknown>): Promise<unknown>;
   tracker_syncStatus(args?: Record<string, unknown>): Promise<unknown>;
@@ -673,7 +720,13 @@ export interface SwarmSdk {
   mcpServer_uninstall(args: Record<string, unknown>): Promise<unknown>;
 
   // --- pages & metrics ---
-  app_get(args: { appId: string }): Promise<unknown>;
+  app_catalog(args?: {
+    component?: string;
+    prop?: string;
+    action?: string;
+    topic?: "expressions";
+  }): Promise<unknown>;
+  app_get(args: { appId: string; path?: string; outline?: boolean }): Promise<unknown>;
   app_history(args: { appId: string; limit?: number }): Promise<unknown>;
   app_diff(args: { appId: string; from?: number; to?: number }): Promise<unknown>;
   app_list(args?: Record<string, never>): Promise<unknown>;
@@ -684,6 +737,21 @@ export interface SwarmSdk {
     definition?: Record<string, unknown>;
     migration?: Record<string, unknown>;
     forceElementBreak?: string[];
+    ops?: Array<{ op: "add" | "replace" | "remove" | "test"; path: string; value?: unknown }>;
+    dryRun?: boolean;
+    includeApp?: boolean;
+  }): Promise<unknown>;
+  app_patchNode(args: {
+    appId: string;
+    page?: string;
+    element?: string;
+    nodeId: string;
+    props?: Record<string, unknown>;
+    set?: Record<string, unknown>;
+    remove?: true;
+    create?: { parentId: string; index?: number; node: Record<string, unknown> };
+    dryRun?: boolean;
+    includeApp?: boolean;
   }): Promise<unknown>;
   app_query(args: {
     appId: string;
@@ -926,6 +994,49 @@ export type ScriptCaller =
   | { kind: "script"; agentId: string; scriptId?: string; objectId?: string }
   | null;
 
+export type SwarmToolErrorCode = ${SWARM_TOOL_ERROR_CODES.map((code) => JSON.stringify(code)).join(" | ")};
+
+/** The second argument of \`new SwarmToolError(message, init)\`. */
+export interface SwarmToolErrorInit {
+  code: SwarmToolErrorCode;
+  tool: string;
+  status?: number;
+  suggestions?: string[];
+  cause?: unknown;
+}
+
+/**
+ * What a failed \`ctx.swarm.*\`, \`ctx.<namespace>.*\` or \`ctx.db.query\` call throws.
+ * Branch on \`code\` instead of matching the message:
+ * \`unknown_tool\` (no such method; \`suggestions\` names the closest ones),
+ * \`not_exposed\` (a lifecycle or credential tool kept from scripts),
+ * \`invalid_args\`, \`permission\`, \`not_found\`, \`rate_limited\`, \`timeout\`,
+ * \`refused\` (the tool declined the call) and \`upstream\` (any other failure).
+ * Calls that return \`{ success, status, data }\` still return a failed status instead of throwing.
+ *
+ * @example
+ * import { SwarmToolError } from "swarm-sdk";
+ * try { await ctx.swarm.kv_getOrNull({ key }); }
+ * catch (err) { if (SwarmToolError.is(err) && err.code === "rate_limited") { ... } }
+ */
+export class SwarmToolError extends Error {
+  constructor(
+    message: string,
+    init: SwarmToolErrorInit,
+  );
+  readonly name: "SwarmToolError";
+  readonly code: SwarmToolErrorCode;
+  /** The SDK method called, e.g. \`kv_get\`. */
+  readonly tool: string;
+  /** HTTP status of the failed call, when there was one. */
+  readonly status?: number;
+  readonly suggestions?: string[];
+  /** True for a SwarmToolError; also works on one rebuilt across the sandbox boundary. */
+  static is(value: unknown): value is SwarmToolError;
+}
+
+export const SWARM_TOOL_ERROR_CODES: readonly SwarmToolErrorCode[];
+
 export abstract class DurableObject<S> {
   constructor(id: string);
   readonly id: string;
@@ -936,12 +1047,42 @@ export abstract class DurableObject<S> {
   static idleTtlSec?: number;
 }
 
+/**
+ * Second argument of any \`ctx.swarm.<tool>\` call.
+ *
+ * \`idempotencyKey\` runs a write at most once per key: a later call of the same tool with
+ * the same key returns the first call's result and does nothing (args are not compared).
+ * Keys are scoped to the calling agent and kept 7 days. Read-only tools ignore it. Only
+ * tools that go through the MCP bridge take it: a REST-routed method (kv_*, memory_search,
+ * task_get, schedule_*, workflow_*, script_run, ...) has no options argument, and throws
+ * \`invalid_args\` if one is passed anyway. Durable runs
+ * (\`launch-script-run\`) key every call from the run id, tool and call ordinal by
+ * themselves, so a respawned run does not repeat its sends; pass a key to override that.
+ * A one-off run started with an \`idempotencyKey\` (\`script-run\` tool or API) does the
+ * same from that key, and hands a derived key to each nested \`script_run\` and
+ * \`workflow_trigger\` that sets none.
+ */
+export interface SwarmCallOptions {
+  idempotencyKey?: string;
+}
+
+/** Adds the optional \`SwarmCallOptions\` argument to every method of \`T\`. */
+export type WithSwarmCallOptions<T> = {
+  [K in keyof T]: T[K] extends (...args: infer P) => infer R
+    ? (...args: [...P, options?: SwarmCallOptions]) => R
+    : T[K];
+};
+
+/** Methods routed to a REST endpoint, not the MCP bridge: they take no \`SwarmCallOptions\`. */
+type SwarmSdkRestRoutedMethods = ${REST_ROUTED_SDK_METHODS.map((name) => JSON.stringify(name)).join(" | ")};
+
 export interface ScriptContext {
   /** Frozen caller identity supplied by the host. */
   caller: ScriptCaller;
   run?: ScriptRunContext;
   step?: ScriptWorkflowSteps;
-  swarm: SwarmSdk & { config: SwarmConfig };
+  swarm: WithSwarmCallOptions<Omit<SwarmSdk, SwarmSdkRestRoutedMethods>> &
+    Pick<SwarmSdk, Extract<keyof SwarmSdk, SwarmSdkRestRoutedMethods>> & { config: SwarmConfig };
   api: ScriptApiRegistry;
   mcp: ScriptMcpRegistry;
   /** The run's virtual filesystem. Same files as \`ctx.sh\` sees. */
@@ -963,6 +1104,8 @@ export interface ScriptContext {
   sheets: SheetsNamespace;
   /** Excalidraw boards on your default agent-fs drive (board-* tools). */
   boards: BoardsNamespace;
+  /** SQL over tabular files on your agent-fs drive (data-query tool). */
+  data: DataNamespace;
 }
 
 /**
@@ -1435,6 +1578,47 @@ function sourceFileCacheKey(
   return `${fileName}\0${languageVersion.languageVersion}\0${languageVersion.impliedNodeFormat}\0${languageVersion.jsDocParsingMode}`;
 }
 
+/**
+ * The only host files a script typecheck may read: the TypeScript lib files and
+ * the zod declarations (the Dockerfile stages exactly these). The script source
+ * is untrusted, so `/// <reference path>`, `import("...")` type queries and
+ * module resolution must not reach any other host path. Everything else reads
+ * as missing, so diagnostics carry no host content and no existence signal.
+ */
+function createHostFileGate(libDir: string): {
+  allowsFile(fileName: string): boolean;
+  allowsDirectory(dirName: string): boolean;
+} {
+  const lib = posix.resolve(libDir);
+  // Bare imports resolve from `scriptTypesBase()` upward, one node_modules per ancestor.
+  const zodRoots: string[] = [];
+  for (let dir = posix.dirname(scriptTypesBase()); ; dir = posix.dirname(dir)) {
+    const root = posix.join(dir, "node_modules", "zod");
+    zodRoots.push(root);
+    // A linked install (bun's isolated linker) resolves zod files under the real path.
+    const real = ts.sys.directoryExists(root) ? ts.sys.realpath?.(root) : undefined;
+    if (real && real !== root) zodRoots.push(real);
+    if (dir === posix.dirname(dir)) break;
+  }
+  const roots = [lib, ...zodRoots];
+  const inside = (path: string, root: string) => path === root || path.startsWith(`${root}/`);
+  return {
+    allowsFile(fileName) {
+      const path = posix.resolve(fileName.replace(/\\/g, "/"));
+      if (posix.dirname(path) === lib) return /^lib\.[^/]*\.d\.ts$/.test(posix.basename(path));
+      return (
+        zodRoots.some((root) => inside(path, root)) &&
+        /(\.d\.ts|\.d\.cts|\/package\.json)$/.test(path)
+      );
+    },
+    allowsDirectory(dirName) {
+      const path = posix.resolve(dirName.replace(/\\/g, "/"));
+      // Ancestors of a root must exist for node_modules lookup; they are fixed, not probed.
+      return roots.some((root) => inside(path, root) || inside(root, path));
+    },
+  };
+}
+
 function createCompilerHost(
   files: Map<string, string>,
   options: ts.CompilerOptions,
@@ -1442,6 +1626,16 @@ function createCompilerHost(
 ): ts.CompilerHost {
   const host = ts.createCompilerHost(options, true);
   const originalGetSourceFile = host.getSourceFile.bind(host);
+  // In compiled binary mode, TypeScript's lib .d.ts files live alongside
+  // typescript.js in /$bunfs/ — but .d.ts files are not embedded in the binary.
+  // Redirect lib lookups to TS_LIB_DIR where the Dockerfile copies real copies.
+  const tsLibDir = process.env.TS_LIB_DIR;
+  if (tsLibDir) {
+    host.getDefaultLibLocation = () => tsLibDir;
+  }
+  const gate = createHostFileGate(host.getDefaultLibLocation?.() ?? "");
+  const readHostFile = (fileName: string) =>
+    gate.allowsFile(fileName) ? ts.sys.readFile(fileName) : undefined;
 
   host.getSourceFile = (fileName, languageVersion, onError, shouldCreateNewSourceFile) => {
     const normalized = fileName.replace(/\\/g, "/");
@@ -1451,7 +1645,8 @@ function createCompilerHost(
         return ts.createSourceFile(normalized, source, languageVersion, true, ts.ScriptKind.TS);
       }
     }
-    const text = source ?? ts.sys.readFile(fileName);
+    if (source === undefined && !gate.allowsFile(fileName)) return undefined;
+    const text = source ?? readHostFile(fileName);
     if (text === undefined || shouldCreateNewSourceFile) {
       if (source !== undefined) {
         return ts.createSourceFile(normalized, source, languageVersion, true, ts.ScriptKind.TS);
@@ -1471,13 +1666,20 @@ function createCompilerHost(
 
   host.fileExists = (fileName) => {
     const normalized = fileName.replace(/\\/g, "/");
-    return files.has(normalized) || ts.sys.fileExists(fileName);
+    return files.has(normalized) || (gate.allowsFile(fileName) && ts.sys.fileExists(fileName));
   };
 
   host.readFile = (fileName) => {
     const normalized = fileName.replace(/\\/g, "/");
-    return files.get(normalized) ?? ts.sys.readFile(fileName);
+    return files.get(normalized) ?? readHostFile(fileName);
   };
+
+  host.directoryExists = (dirName) =>
+    gate.allowsDirectory(dirName) && ts.sys.directoryExists(dirName);
+  host.getDirectories = (dirName) =>
+    gate.allowsDirectory(dirName) ? ts.sys.getDirectories(dirName) : [];
+  host.realpath = (path) =>
+    gate.allowsFile(path) || gate.allowsDirectory(path) ? (ts.sys.realpath?.(path) ?? path) : path;
 
   // Resolve external packages (e.g. "zod") from a real on-disk base rather than
   // the virtual path "/virtual/..." so TypeScript can find a real node_modules.
@@ -1496,14 +1698,6 @@ function createCompilerHost(
       const base = containingFile.startsWith("/virtual/") ? projectBase : containingFile;
       return ts.resolveModuleName(moduleName, base, options, host).resolvedModule;
     });
-
-  // In compiled binary mode, TypeScript's lib .d.ts files live alongside
-  // typescript.js in /$bunfs/ — but .d.ts files are not embedded in the binary.
-  // Redirect lib lookups to TS_LIB_DIR where the Dockerfile copies real copies.
-  const tsLibDir = process.env.TS_LIB_DIR;
-  if (tsLibDir) {
-    host.getDefaultLibLocation = () => tsLibDir;
-  }
 
   return host;
 }

@@ -175,7 +175,7 @@ jobs:
             DOCKER=$(match "$DOCKER_INPUTS" "$(echo "$CHANGED" | grep -vE '^(src/|scripts/e2e/)' || true)")
             UI_IMAGE=$(match "$UI_IMAGE_INPUTS" "$(echo "$CHANGED" | grep -vE '^src/' || true)")
             if [ "$UI_IMAGE" = "false" ]; then
-              UI_IMAGE=$(match '^src/(utils|themes|telemetry-contract|commands/onboard)/')
+              UI_IMAGE=$(match '^src/(utils|themes|telemetry-contract|commands/onboard|rbac)/')
             fi
           fi
 
@@ -754,10 +754,10 @@ jobs:
     # so the scenario list is the same on both engines (storage brief, check 3).
     env:
       E2E_POSTGRES_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
-    # Postgres 16 with pgvector (storage engine, decision D17): a real server, no PGlite.
+    # Postgres 18 with pgvector (storage engine, decision D17): a real server, no PGlite.
     services:
       postgres:
-        image: pgvector/pgvector:pg16
+        image: pgvector/pgvector:pg18
         env:
           POSTGRES_PASSWORD: postgres
         ports:
@@ -906,17 +906,17 @@ jobs:
     name: E2E Contract on Postgres (shard ${{ matrix.shard }}/6)
     needs: detect-changes
     if: github.event_name != 'pull_request' || needs.detect-changes.outputs.e2e == 'true'
-    # The recovery scenario needs pg_dump and pg_restore 16 for the pg16 service.
+    # The recovery scenario needs pg_dump and pg_restore 18 for the pg18 service (a step below).
     runs-on: ubuntu-24.04
     permissions:
       contents: read
     timeout-minutes: 40
     env:
       E2E_POSTGRES_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
-    # Postgres 16 with pgvector (storage engine, decision D17): a real server, no PGlite.
+    # Postgres 18 with pgvector (storage engine, decision D17): a real server, no PGlite.
     services:
       postgres:
-        image: pgvector/pgvector:pg16
+        image: pgvector/pgvector:pg18
         env:
           POSTGRES_PASSWORD: postgres
         ports:
@@ -942,6 +942,9 @@ jobs:
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
+
+      - name: Install the PostgreSQL 18 client
+        run: bash scripts/install-postgres-client.sh 18 >> "$GITHUB_PATH"
 
       - name: Run E2E contract shard on Postgres
         run: bun run e2e --engine postgres --shard ${{ matrix.shard }}/6 --json e2e-pg-shard-${{ matrix.shard }}.json --summary-md e2e-summary.md
@@ -1004,14 +1007,27 @@ jobs:
     timeout-minutes: 20
     env:
       STORAGE_TEST_POSTGRES_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
-    # Postgres 16 with pgvector (storage engine, decision D17): a real server, no PGlite.
+    # Postgres 18 with pgvector (storage engine, decision D17): a real server, no PGlite.
     services:
       postgres:
-        image: pgvector/pgvector:pg16
+        image: pgvector/pgvector:pg18
         env:
           POSTGRES_PASSWORD: postgres
         ports:
           - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+      # Postgres 16, the oldest version the API supports: the contract suite runs here too,
+      # so SQL that needs 17 or 18 fails in CI (runbooks/postgres.md, "Requirements").
+      postgres16:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5433:5432
         options: >-
           --health-cmd "pg_isready -U postgres"
           --health-interval 5s
@@ -1061,6 +1077,11 @@ jobs:
 
       - name: Repository contract suite (SQLite and Postgres)
         run: bun run test:storage
+
+      - name: Repository contract suite on Postgres 16 (oldest supported)
+        env:
+          STORAGE_TEST_POSTGRES_URL: postgres://postgres:postgres@127.0.0.1:5433/postgres
+        run: bun run test:storage:postgres
 
   # Reports the run to the results tracker (same secrets as ui-e2e.yml). Its own job so the
   # secrets never share a runner with code from the PR under test: a merge group can hold a
@@ -1191,7 +1212,7 @@ jobs:
     # Without SQL_CONNECTION_TEST_URL those tests skip, so read-only would go unverified.
     services:
       postgres:
-        image: postgres:16-alpine
+        image: postgres:18-alpine
         env:
           POSTGRES_PASSWORD: postgres
         ports:
@@ -1942,6 +1963,38 @@ jobs:
           MIGRATION_BASE_REF: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
         run: bash scripts/check-migration-conflicts.sh
 
+  # Run on every PR and merge queue group, so a scenario `order` that main or a
+  # queued PR already took fails here in about a minute, not as a queue kick.
+  scenario-order-check:
+    name: Scenario Order Check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The check diffs the base commit against HEAD and origin/main.
+          fetch-depth: 0
+          filter: blob:none
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Check e2e scenario orders
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          SCENARIO_ORDER_BASE: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
+        run: bun scripts/check-scenario-orders.ts ${{ github.event_name == 'pull_request' && '--open-prs' || '' }}
+
   # Run on every PR and merge queue group: any path can carry a secret, and the
   # scan takes seconds. Only commits the event adds are scanned, so
   # secret-shaped lines already on main never block anyone.
@@ -1997,7 +2050,7 @@ jobs:
 
   gate:
     name: Merge Gate
-    needs: [detect-changes, restore-timings, lint-and-typecheck, test, e2e-contract-shard, e2e-contract, e2e-postgres-shard, e2e-postgres, storage-checks, pi-skills-freshness, seed-skills, script-types-freshness, openapi-freshness, vendored-openapi, docker-build, ui-image, ui-e2e, ui-lint, template-workflow-validation, operator-skill, migration-conflict-check, secret-scan]
+    needs: [detect-changes, restore-timings, lint-and-typecheck, test, e2e-contract-shard, e2e-contract, e2e-postgres-shard, e2e-postgres, storage-checks, pi-skills-freshness, seed-skills, script-types-freshness, openapi-freshness, vendored-openapi, docker-build, ui-image, ui-e2e, ui-lint, template-workflow-validation, operator-skill, migration-conflict-check, scenario-order-check, secret-scan]
     if: always()
     runs-on: ubuntu-latest
     # No checkout. checks: read lets the last step read the PR Body check.

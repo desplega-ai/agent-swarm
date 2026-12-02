@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Agent Swarm API",
-    "version": "2.14.5",
+    "version": "2.16.4",
     "description": "Multi-agent orchestration API for Claude Code, Codex, and Gemini CLI. Enables task distribution, agent communication, and service discovery.\n\nMCP tools are documented separately in [MCP.md](./MCP.md)."
   },
   "servers": [
@@ -2139,7 +2139,8 @@
               "system.profile_sync_reconciled",
               "system.profile_sync_conflict",
               "script.global_upsert",
-              "schedule.deleted"
+              "schedule.deleted",
+              "data.query"
             ]
           },
           "status": {
@@ -3707,6 +3708,12 @@
           },
           "handledNote": {
             "type": "string"
+          },
+          "attachments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SteeringAttachment"
+            }
           }
         },
         "required": [
@@ -3718,6 +3725,32 @@
           "source",
           "createdByKind",
           "createdAt"
+        ]
+      },
+      "SteeringAttachment": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "taskId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "mimeType": {
+            "type": "string"
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "id",
+          "taskId",
+          "name"
         ]
       },
       "AgentLog": {
@@ -5638,11 +5671,34 @@
           "primary": {
             "type": "boolean"
           },
+          "createdAt": {
+            "type": "string"
+          },
           "verbs": {
             "type": "array",
             "items": {
               "type": "string"
             }
+          },
+          "sections": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "areas": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "enum": [
+                "none",
+                "view",
+                "manage"
+              ]
+            }
+          },
+          "holders": {
+            "type": "number"
           }
         },
         "required": [
@@ -5652,7 +5708,10 @@
           "isBuiltin",
           "grantsAll",
           "primary",
-          "verbs"
+          "createdAt",
+          "verbs",
+          "sections",
+          "holders"
         ]
       },
       "UserRbacRoles": {
@@ -5686,8 +5745,14 @@
           "email": {
             "type": "string"
           },
+          "title": {
+            "type": "string",
+            "description": "Free-form profile title."
+          },
           "role": {
-            "type": "string"
+            "type": "string",
+            "deprecated": true,
+            "description": "Deprecated alias for title."
           },
           "notes": {
             "type": "string"
@@ -7980,6 +8045,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "Agent token names another agent or its task",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -8020,6 +8095,16 @@
                   "required": [
                     "deleted"
                   ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Session belongs to another agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -8066,6 +8151,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "Session belongs to another agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -8106,6 +8201,16 @@
                   "required": [
                     "updated"
                   ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Session belongs to another agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -8170,6 +8275,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "Session belongs to another agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -8217,6 +8332,16 @@
                   "required": [
                     "cleaned"
                   ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Agent token cleans up beyond its own sessions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -8653,6 +8778,17 @@
             "description": "Identifies the concrete runtime instance (worker process) making the call, as generated at its boot. Required to acquire work through bridged tools when multi-runtime mode (MULTI_RUNTIME_ENABLED) is on; ignored otherwise.",
             "name": "X-Runtime-Instance-ID",
             "in": "header"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[\\x21-\\x7E]{1,255}$",
+              "description": "Optional key, 1-255 visible ASCII characters, scoped to the caller and the tool. The first successful call of a tool that is not read-only runs it and records its result; a later call with the same key and tool returns that result (with `Idempotent-Replayed: true`) and runs nothing, whatever its args. A call that fails or that the tool refuses records nothing. A second call while the first still runs waits for it, then gets a 409. Read-only tools ignore the key. Records expire after 7 days. Durable script runs send one on every ctx.swarm call."
+            },
+            "required": false,
+            "description": "Optional key, 1-255 visible ASCII characters, scoped to the caller and the tool. The first successful call of a tool that is not read-only runs it and records its result; a later call with the same key and tool returns that result (with `Idempotent-Replayed: true`) and runs nothing, whatever its args. A call that fails or that the tool refuses records nothing. A second call while the first still runs waits for it, then gets a 409. Read-only tools ignore the key. Records expire after 7 days. Durable script runs send one on every ctx.swarm call.",
+            "name": "Idempotency-Key",
+            "in": "header"
           }
         ],
         "requestBody": {
@@ -8670,6 +8806,10 @@
                     "type": "object",
                     "additionalProperties": {},
                     "default": {}
+                  },
+                  "parentScriptRunId": {
+                    "type": "string",
+                    "minLength": 1
                   }
                 },
                 "required": [
@@ -8705,6 +8845,16 @@
           },
           "404": {
             "description": "Tool not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A call with the same Idempotency-Key is still running",
             "content": {
               "application/json": {
                 "schema": {
@@ -8756,6 +8906,27 @@
           },
           "404": {
             "description": "Agent not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Liveness update conflicted after retries. Retry after the delay in `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Seconds to wait before retrying the ping."
+                },
+                "required": true,
+                "description": "Seconds to wait before retrying the ping."
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -9454,6 +9625,96 @@
         }
       }
     },
+    "/api/apps/catalog": {
+      "get": {
+        "summary": "Read the app component catalog",
+        "description": "No query: every component (one line, child slots) and action type. `component` returns its props schema (`prop` drills into one prop), `action` an action step's params, `topic=expressions` the binding reference.",
+        "tags": [
+          "Apps"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "required": false,
+            "name": "component",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "required": false,
+            "name": "prop",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "required": false,
+            "name": "action",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "expressions"
+              ]
+            },
+            "required": false,
+            "name": "topic",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Catalog entry",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": {}
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "More than one of component, action and topic, or prop without component",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown component, prop or action; names the closest",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/apps/{id}/versions": {
       "get": {
         "summary": "List app definition versions",
@@ -9999,6 +10260,519 @@
           },
           "404": {
             "description": "App or app version not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/apps/{id}/export": {
+      "get": {
+        "summary": "Export an app as a bundle",
+        "description": "The definition, every row of every model (no list cap) and the scripts the definition references. POST the response body to /api/apps/import to copy the app.",
+        "tags": [
+          "Apps"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "App bundle",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "format": {
+                      "type": "string",
+                      "enum": [
+                        "swarm-app-bundle/v1"
+                      ]
+                    },
+                    "exportedAt": {
+                      "type": "string"
+                    },
+                    "app": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "name": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "description": {
+                          "type": "string"
+                        },
+                        "definition": {
+                          "type": "object",
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "definition"
+                      ]
+                    },
+                    "rows": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "createdAt": {
+                              "type": "string"
+                            },
+                            "updatedAt": {
+                              "type": "string"
+                            },
+                            "createdBy": {
+                              "type": "string"
+                            },
+                            "updatedBy": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "createdAt",
+                            "updatedAt"
+                          ],
+                          "additionalProperties": {}
+                        }
+                      }
+                    },
+                    "scripts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "name": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "description": {
+                            "type": "string"
+                          },
+                          "intent": {
+                            "type": "string"
+                          },
+                          "source": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "argsSchema": {},
+                          "fsMode": {
+                            "type": "string",
+                            "enum": [
+                              "none",
+                              "workspace-rw"
+                            ]
+                          },
+                          "executor": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "enum": [
+                              "native",
+                              "quickjs",
+                              null
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "description",
+                          "intent",
+                          "source"
+                        ]
+                      }
+                    },
+                    "warnings": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "format",
+                    "app",
+                    "rows",
+                    "scripts"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "App not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "App definition needs repair",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "App has more rows than one export carries",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/apps/import": {
+      "post": {
+        "summary": "Import an app bundle",
+        "description": "Creates a new app from a bundle that GET /api/apps/{id}/export produced: scripts first (reused by id or by name and source, created in the caller's scope otherwise), then the definition with script ids rewritten, then the rows with their ids. A warning names each script action or sync source that needs a connection, credential binding or config key this swarm lacks.",
+        "tags": [
+          "Apps"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "0",
+                "1",
+                "true",
+                "false"
+              ],
+              "description": "Keep the bundle's app id instead of minting a new one (409 when it exists)"
+            },
+            "required": false,
+            "description": "Keep the bundle's app id instead of minting a new one (409 when it exists)",
+            "name": "keepId",
+            "in": "query"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "format": {
+                    "type": "string",
+                    "enum": [
+                      "swarm-app-bundle/v1"
+                    ]
+                  },
+                  "exportedAt": {
+                    "type": "string"
+                  },
+                  "app": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "description": {
+                        "type": "string"
+                      },
+                      "definition": {
+                        "type": "object",
+                        "additionalProperties": {}
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name",
+                      "definition"
+                    ]
+                  },
+                  "rows": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": {}
+                      }
+                    }
+                  },
+                  "scripts": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "name": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "description": {
+                          "type": "string"
+                        },
+                        "intent": {
+                          "type": "string"
+                        },
+                        "source": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "argsSchema": {},
+                        "fsMode": {
+                          "type": "string",
+                          "enum": [
+                            "none",
+                            "workspace-rw"
+                          ]
+                        },
+                        "executor": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "enum": [
+                            "native",
+                            "quickjs",
+                            null
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "description",
+                        "intent",
+                        "source"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "format",
+                  "app",
+                  "rows",
+                  "scripts"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Imported app",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "app": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "description": {
+                          "type": "string"
+                        },
+                        "definition": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "additionalProperties": {}
+                            },
+                            {
+                              "type": "array",
+                              "items": {}
+                            },
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "boolean"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "definitionError": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "path": {
+                                "type": "string"
+                              },
+                              "message": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "path",
+                              "message"
+                            ]
+                          }
+                        },
+                        "createdAt": {
+                          "type": "string"
+                        },
+                        "updatedAt": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "definition",
+                        "createdAt",
+                        "updatedAt"
+                      ]
+                    },
+                    "scriptIds": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string"
+                      },
+                      "description": "Bundle script id to the local script id"
+                    },
+                    "rows": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "number"
+                      },
+                      "description": "Rows written per model"
+                    },
+                    "warnings": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "app",
+                    "scriptIds",
+                    "rows",
+                    "warnings"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid bundle, definition, scripts or rows",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "App id or script name conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Bundle too large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "This caller already has an import in flight",
             "content": {
               "application/json": {
                 "schema": {
@@ -10568,7 +11342,7 @@
       },
       "patch": {
         "summary": "Patch an app",
-        "description": "Applies an RFC 7396 merge patch to the definition, with reusable elements, app actions, page elements, and model columns treated as atomic entries.",
+        "description": "Applies an RFC 7396 merge patch to the definition, with reusable elements, app actions, page elements, and model columns treated as atomic entries. `ops` applies JSON-pointer add/replace/remove/test ops instead; the first failing op stores nothing.",
         "tags": [
           "Apps"
         ],
@@ -10607,6 +11381,34 @@
                   "definition": {
                     "type": "object",
                     "additionalProperties": {}
+                  },
+                  "ops": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "op": {
+                          "type": "string",
+                          "enum": [
+                            "add",
+                            "replace",
+                            "remove",
+                            "test"
+                          ]
+                        },
+                        "path": {
+                          "type": "string"
+                        },
+                        "value": {}
+                      },
+                      "required": [
+                        "op",
+                        "path"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "minItems": 1,
+                    "maxItems": 200
                   },
                   "migration": {
                     "type": "object",
@@ -11954,6 +12756,17 @@
                         },
                         "durationMs": {
                           "type": "number"
+                        },
+                        "run": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id"
+                          ]
                         }
                       },
                       "required": [
@@ -11991,12 +12804,24 @@
                             "superseded",
                             "skipped"
                           ]
+                        },
+                        "run": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id"
+                          ]
                         }
                       },
                       "required": [
                         "ok",
                         "taskId",
-                        "status"
+                        "status",
+                        "run"
                       ]
                     },
                     {
@@ -12145,6 +12970,174 @@
           },
           "409": {
             "description": "App definition needs repair",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/apps/{id}/action-runs/{runId}": {
+      "get": {
+        "summary": "Read or wait on an app action run",
+        "description": "`runId` is the `run.id` an action returned. A script action's run settles when it and every run its script launched or called have finished; a task action's run settles with its task. `waitSeconds` (0-25) holds the request until the run settles or the wait ends.",
+        "tags": [
+          "Apps"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "runId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 25
+            },
+            "required": false,
+            "name": "waitSeconds",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Action run state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "taskId": {
+                      "type": "string"
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "running",
+                        "succeeded",
+                        "failed"
+                      ]
+                    },
+                    "settled": {
+                      "type": "boolean"
+                    },
+                    "runs": {
+                      "type": "object",
+                      "properties": {
+                        "total": {
+                          "type": "number"
+                        },
+                        "running": {
+                          "type": "number"
+                        },
+                        "completed": {
+                          "type": "number"
+                        },
+                        "failed": {
+                          "type": "number"
+                        },
+                        "truncated": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "total",
+                        "running",
+                        "completed",
+                        "failed",
+                        "truncated"
+                      ]
+                    },
+                    "failures": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "scriptName": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "error": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "scriptName",
+                          "error"
+                        ]
+                      }
+                    },
+                    "status": {
+                      "type": "string"
+                    },
+                    "elapsedMs": {
+                      "type": "number"
+                    },
+                    "next": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "state",
+                    "settled",
+                    "elapsedMs"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "App or action run not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -16079,7 +17072,8 @@
                               "type": "array",
                               "items": {
                                 "type": "string"
-                              }
+                              },
+                              "description": "RBAC role names. Users also need approval.respond."
                             },
                             "policy": {
                               "anyOf": [
@@ -16203,6 +17197,10 @@
                             "required"
                           ],
                           "description": "Quorum progress while the request is pending; null once it is resolved."
+                        },
+                        "viewerCanRespond": {
+                          "type": "boolean",
+                          "description": "Whether the caller is eligible to answer a pending request."
                         },
                         "resolvedBy": {
                           "type": [
@@ -16599,7 +17597,8 @@
                                     "type": "array",
                                     "items": {
                                       "type": "string"
-                                    }
+                                    },
+                                    "description": "RBAC role names. Users also need approval.respond."
                                   },
                                   "policy": {
                                     "anyOf": [
@@ -16723,6 +17722,10 @@
                                   "required"
                                 ],
                                 "description": "Quorum progress while the request is pending; null once it is resolved."
+                              },
+                              "viewerCanRespond": {
+                                "type": "boolean",
+                                "description": "Whether the caller is eligible to answer a pending request."
                               },
                               "resolvedBy": {
                                 "type": [
@@ -17190,7 +18193,8 @@
                               "type": "array",
                               "items": {
                                 "type": "string"
-                              }
+                              },
+                              "description": "RBAC role names. Users also need approval.respond."
                             },
                             "policy": {
                               "anyOf": [
@@ -17314,6 +18318,10 @@
                             "required"
                           ],
                           "description": "Quorum progress while the request is pending; null once it is resolved."
+                        },
+                        "viewerCanRespond": {
+                          "type": "boolean",
+                          "description": "Whether the caller is eligible to answer a pending request."
                         },
                         "resolvedBy": {
                           "type": [
@@ -17460,7 +18468,7 @@
     "/api/approval-requests/{id}/respond": {
       "post": {
         "summary": "Submit a response to an approval request",
-        "description": "Only a person may answer: a user token, a page session signed for a user, or the shared key with no agent identity (recorded as `operator`). The responder is taken from the credential. When the request lists `approvers.users` or `approvers.roles`, a user must match one of them. A rejection resolves the request at once; approvals resolve it when the `any`, `all` or `{ min: N }` policy is met, and until then it stays pending with the answer recorded in `approvals`. A `config` question takes `{ action: \"set\", value }`, `{ action: \"keep\" }` (key must exist) or `{ action: \"skip\" }` (optional questions only); `set` also needs the config write permission. The value is written only when the request is approved, and the stored answer is the result, never a secret value.",
+        "description": "Only a person may answer: a user token, a page session signed for a user, or the shared key with no agent identity (recorded as `operator`). The responder is taken from the credential. When the request lists `approvers.users` or `approvers.roles`, a user must match a listed user or RBAC role and hold the approval.respond permission. A rejection resolves the request at once; approvals resolve it when the `any`, `all` or `{ min: N }` policy is met, and until then it stays pending with the answer recorded in `approvals`. A `config` question takes `{ action: \"set\", value }`, `{ action: \"keep\" }` (key must exist) or `{ action: \"skip\" }` (optional questions only); `set` also needs the config write permission. The value is written only when the request is approved, and the stored answer is the result, never a secret value.",
         "tags": [
           "ApprovalRequests"
         ],
@@ -17690,7 +18698,8 @@
                               "type": "array",
                               "items": {
                                 "type": "string"
-                              }
+                              },
+                              "description": "RBAC role names. Users also need approval.respond."
                             },
                             "policy": {
                               "anyOf": [
@@ -17814,6 +18823,10 @@
                             "required"
                           ],
                           "description": "Quorum progress while the request is pending; null once it is resolved."
+                        },
+                        "viewerCanRespond": {
+                          "type": "boolean",
+                          "description": "Whether the caller is eligible to answer a pending request."
                         },
                         "resolvedBy": {
                           "type": [
@@ -18212,7 +19225,8 @@
                               "type": "array",
                               "items": {
                                 "type": "string"
-                              }
+                              },
+                              "description": "RBAC role names. Users also need approval.respond."
                             },
                             "policy": {
                               "anyOf": [
@@ -18336,6 +19350,10 @@
                             "required"
                           ],
                           "description": "Quorum progress while the request is pending; null once it is resolved."
+                        },
+                        "viewerCanRespond": {
+                          "type": "boolean",
+                          "description": "Whether the caller is eligible to answer a pending request."
                         },
                         "resolvedBy": {
                           "type": [
@@ -19417,6 +20435,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "Agent token without the budget.write permission",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       },
@@ -19459,6 +20487,16 @@
         "responses": {
           "204": {
             "description": "Budget deleted"
+          },
+          "403": {
+            "description": "Agent token without the budget.write permission",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "404": {
             "description": "Budget not configured",
@@ -20679,6 +21717,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "An agent token reported a key of a pool it does not hold",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -20807,6 +21855,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "An agent token reported a key of a pool it does not hold",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -20921,6 +21979,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "An agent token reported a key of a pool it does not hold",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -21023,6 +22091,16 @@
           },
           "401": {
             "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "An agent token reported a key of a pool it does not hold",
             "content": {
               "application/json": {
                 "schema": {
@@ -21459,6 +22537,16 @@
               }
             }
           },
+          "403": {
+            "description": "An agent token reported a key of a pool it does not hold",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "413": {
             "description": "Telemetry report exceeds 256 KiB",
             "content": {
@@ -21565,6 +22653,16 @@
           },
           "401": {
             "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "An agent token reported a key of a pool it does not hold",
             "content": {
               "application/json": {
                 "schema": {
@@ -23242,6 +24340,16 @@
               }
             }
           },
+          "403": {
+            "description": "An agent token reported a key of a pool it does not hold",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Key not found",
             "content": {
@@ -24367,6 +25475,94 @@
         }
       }
     },
+    "/api/link-preview": {
+      "get": {
+        "summary": "Get the Open Graph preview of an external link",
+        "description": "Fetches the page server-side (cached) and returns its title, description, image and site name. `ok: false` when the page could not be read. Loopback and private hosts are refused with 400.",
+        "tags": [
+          "Tasks"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048
+            },
+            "required": true,
+            "name": "url",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The preview, or `ok: false` with empty fields",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "url": {
+                      "type": "string"
+                    },
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "title": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "description": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "image": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "siteName": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "url",
+                    "ok",
+                    "title",
+                    "description",
+                    "image",
+                    "siteName"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Missing, malformed or refused URL",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/events": {
       "post": {
         "summary": "Store a single event",
@@ -24423,7 +25619,8 @@
                       "system.profile_sync_reconciled",
                       "system.profile_sync_conflict",
                       "script.global_upsert",
-                      "schedule.deleted"
+                      "schedule.deleted",
+                      "data.query"
                     ]
                   },
                   "status": {
@@ -24571,7 +25768,8 @@
                 "system.profile_sync_reconciled",
                 "system.profile_sync_conflict",
                 "script.global_upsert",
-                "schedule.deleted"
+                "schedule.deleted",
+                "data.query"
               ]
             },
             "required": false,
@@ -24803,7 +26001,8 @@
                             "system.profile_sync_reconciled",
                             "system.profile_sync_conflict",
                             "script.global_upsert",
-                            "schedule.deleted"
+                            "schedule.deleted",
+                            "data.query"
                           ]
                         },
                         "status": {
@@ -25234,6 +26433,16 @@
           },
           "404": {
             "description": "Template not found in the catalog",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The ext:<name> agent name is held by an agent that is not an extension identity",
             "content": {
               "application/json": {
                 "schema": {
@@ -25833,6 +27042,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "The ext:<name> agent name is held by an agent that is not an extension identity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -25987,6 +27206,16 @@
           },
           "404": {
             "description": "Extension or version not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The ext:<name> agent name is held by an agent that is not an extension identity",
             "content": {
               "application/json": {
                 "schema": {
@@ -32604,6 +33833,60 @@
                           },
                           "lastUpdatedAt": {
                             "type": "string"
+                          },
+                          "seed": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "properties": {
+                              "source": {
+                                "type": "string",
+                                "enum": [
+                                  "tier"
+                                ]
+                              },
+                              "tier": {
+                                "type": "string",
+                                "enum": [
+                                  "smol",
+                                  "regular",
+                                  "smart",
+                                  "ultra"
+                                ]
+                              },
+                              "state": {
+                                "type": "string",
+                                "enum": [
+                                  "default",
+                                  "edited"
+                                ]
+                              },
+                              "defaults": {
+                                "type": "object",
+                                "properties": {
+                                  "description": {
+                                    "type": "string"
+                                  },
+                                  "members": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  }
+                                },
+                                "required": [
+                                  "description",
+                                  "members"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "source",
+                              "tier",
+                              "state",
+                              "defaults"
+                            ]
                           }
                         },
                         "required": [
@@ -32711,6 +33994,60 @@
                     },
                     "lastUpdatedAt": {
                       "type": "string"
+                    },
+                    "seed": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "source": {
+                          "type": "string",
+                          "enum": [
+                            "tier"
+                          ]
+                        },
+                        "tier": {
+                          "type": "string",
+                          "enum": [
+                            "smol",
+                            "regular",
+                            "smart",
+                            "ultra"
+                          ]
+                        },
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "default",
+                            "edited"
+                          ]
+                        },
+                        "defaults": {
+                          "type": "object",
+                          "properties": {
+                            "description": {
+                              "type": "string"
+                            },
+                            "members": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": [
+                            "description",
+                            "members"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "source",
+                        "tier",
+                        "state",
+                        "defaults"
+                      ]
                     }
                   },
                   "required": [
@@ -32817,6 +34154,60 @@
                     },
                     "lastUpdatedAt": {
                       "type": "string"
+                    },
+                    "seed": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "source": {
+                          "type": "string",
+                          "enum": [
+                            "tier"
+                          ]
+                        },
+                        "tier": {
+                          "type": "string",
+                          "enum": [
+                            "smol",
+                            "regular",
+                            "smart",
+                            "ultra"
+                          ]
+                        },
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "default",
+                            "edited"
+                          ]
+                        },
+                        "defaults": {
+                          "type": "object",
+                          "properties": {
+                            "description": {
+                              "type": "string"
+                            },
+                            "members": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": [
+                            "description",
+                            "members"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "source",
+                        "tier",
+                        "state",
+                        "defaults"
+                      ]
                     }
                   },
                   "required": [
@@ -32923,6 +34314,60 @@
                     },
                     "lastUpdatedAt": {
                       "type": "string"
+                    },
+                    "seed": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "source": {
+                          "type": "string",
+                          "enum": [
+                            "tier"
+                          ]
+                        },
+                        "tier": {
+                          "type": "string",
+                          "enum": [
+                            "smol",
+                            "regular",
+                            "smart",
+                            "ultra"
+                          ]
+                        },
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "default",
+                            "edited"
+                          ]
+                        },
+                        "defaults": {
+                          "type": "object",
+                          "properties": {
+                            "description": {
+                              "type": "string"
+                            },
+                            "members": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": [
+                            "description",
+                            "members"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "source",
+                        "tier",
+                        "state",
+                        "defaults"
+                      ]
                     }
                   },
                   "required": [
@@ -33129,6 +34574,60 @@
                     },
                     "lastUpdatedAt": {
                       "type": "string"
+                    },
+                    "seed": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "source": {
+                          "type": "string",
+                          "enum": [
+                            "tier"
+                          ]
+                        },
+                        "tier": {
+                          "type": "string",
+                          "enum": [
+                            "smol",
+                            "regular",
+                            "smart",
+                            "ultra"
+                          ]
+                        },
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "default",
+                            "edited"
+                          ]
+                        },
+                        "defaults": {
+                          "type": "object",
+                          "properties": {
+                            "description": {
+                              "type": "string"
+                            },
+                            "members": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": [
+                            "description",
+                            "members"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "source",
+                        "tier",
+                        "state",
+                        "defaults"
+                      ]
                     }
                   },
                   "required": [
@@ -33308,6 +34807,75 @@
                           },
                           "lastUpdatedAt": {
                             "type": "string"
+                          },
+                          "seed": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "properties": {
+                              "source": {
+                                "type": "string",
+                                "enum": [
+                                  "tier",
+                                  "agent-config"
+                                ]
+                              },
+                              "tier": {
+                                "type": "string",
+                                "enum": [
+                                  "smol",
+                                  "regular",
+                                  "smart",
+                                  "ultra"
+                                ]
+                              },
+                              "state": {
+                                "type": "string",
+                                "enum": [
+                                  "default",
+                                  "refresh-pending",
+                                  "edited"
+                                ]
+                              },
+                              "defaults": {
+                                "type": "object",
+                                "properties": {
+                                  "model": {
+                                    "type": "string"
+                                  },
+                                  "effort": {
+                                    "type": "null"
+                                  },
+                                  "allowCustomModel": {
+                                    "type": "boolean"
+                                  },
+                                  "description": {
+                                    "type": "string"
+                                  },
+                                  "fallbacks": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "credentials": {
+                                    "type": "null"
+                                  }
+                                },
+                                "required": [
+                                  "model",
+                                  "effort",
+                                  "allowCustomModel",
+                                  "description",
+                                  "fallbacks",
+                                  "credentials"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "source"
+                            ]
                           }
                         },
                         "required": [
@@ -33527,6 +35095,75 @@
                     },
                     "lastUpdatedAt": {
                       "type": "string"
+                    },
+                    "seed": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "source": {
+                          "type": "string",
+                          "enum": [
+                            "tier",
+                            "agent-config"
+                          ]
+                        },
+                        "tier": {
+                          "type": "string",
+                          "enum": [
+                            "smol",
+                            "regular",
+                            "smart",
+                            "ultra"
+                          ]
+                        },
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "default",
+                            "refresh-pending",
+                            "edited"
+                          ]
+                        },
+                        "defaults": {
+                          "type": "object",
+                          "properties": {
+                            "model": {
+                              "type": "string"
+                            },
+                            "effort": {
+                              "type": "null"
+                            },
+                            "allowCustomModel": {
+                              "type": "boolean"
+                            },
+                            "description": {
+                              "type": "string"
+                            },
+                            "fallbacks": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "credentials": {
+                              "type": "null"
+                            }
+                          },
+                          "required": [
+                            "model",
+                            "effort",
+                            "allowCustomModel",
+                            "description",
+                            "fallbacks",
+                            "credentials"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "source"
+                      ]
                     }
                   },
                   "required": [
@@ -33691,6 +35328,75 @@
                     },
                     "lastUpdatedAt": {
                       "type": "string"
+                    },
+                    "seed": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "source": {
+                          "type": "string",
+                          "enum": [
+                            "tier",
+                            "agent-config"
+                          ]
+                        },
+                        "tier": {
+                          "type": "string",
+                          "enum": [
+                            "smol",
+                            "regular",
+                            "smart",
+                            "ultra"
+                          ]
+                        },
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "default",
+                            "refresh-pending",
+                            "edited"
+                          ]
+                        },
+                        "defaults": {
+                          "type": "object",
+                          "properties": {
+                            "model": {
+                              "type": "string"
+                            },
+                            "effort": {
+                              "type": "null"
+                            },
+                            "allowCustomModel": {
+                              "type": "boolean"
+                            },
+                            "description": {
+                              "type": "string"
+                            },
+                            "fallbacks": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "credentials": {
+                              "type": "null"
+                            }
+                          },
+                          "required": [
+                            "model",
+                            "effort",
+                            "allowCustomModel",
+                            "description",
+                            "fallbacks",
+                            "credentials"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "source"
+                      ]
                     }
                   },
                   "required": [
@@ -33897,6 +35603,75 @@
                     },
                     "lastUpdatedAt": {
                       "type": "string"
+                    },
+                    "seed": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "source": {
+                          "type": "string",
+                          "enum": [
+                            "tier",
+                            "agent-config"
+                          ]
+                        },
+                        "tier": {
+                          "type": "string",
+                          "enum": [
+                            "smol",
+                            "regular",
+                            "smart",
+                            "ultra"
+                          ]
+                        },
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "default",
+                            "refresh-pending",
+                            "edited"
+                          ]
+                        },
+                        "defaults": {
+                          "type": "object",
+                          "properties": {
+                            "model": {
+                              "type": "string"
+                            },
+                            "effort": {
+                              "type": "null"
+                            },
+                            "allowCustomModel": {
+                              "type": "boolean"
+                            },
+                            "description": {
+                              "type": "string"
+                            },
+                            "fallbacks": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "credentials": {
+                              "type": "null"
+                            }
+                          },
+                          "required": [
+                            "model",
+                            "effort",
+                            "allowCustomModel",
+                            "description",
+                            "fallbacks",
+                            "credentials"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "source"
+                      ]
                     }
                   },
                   "required": [
@@ -35597,7 +37372,7 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^[a-zA-Z0-9._:-]{1,200}$"
+              "pattern": "^codex_oauth_(0|[1-9]\\d?|100)$"
             },
             "required": true,
             "name": "key",
@@ -35678,7 +37453,7 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^[a-zA-Z0-9._:-]{1,200}$"
+              "pattern": "^codex_oauth_(0|[1-9]\\d?|100)$"
             },
             "required": true,
             "name": "key",
@@ -35795,6 +37570,12 @@
                             "type": "string"
                           }
                         },
+                        "availableScopes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
                         "requiresOAuth": {
                           "type": "boolean",
                           "enum": [
@@ -35831,6 +37612,7 @@
                         "revocationUrl",
                         "registrationEndpoint",
                         "scopes",
+                        "availableScopes",
                         "requiresOAuth",
                         "dcrSupported",
                         "bearerMethodsSupported",
@@ -36734,7 +38516,7 @@
     "/status": {
       "get": {
         "summary": "Identity + setup readiness + live activity for the swarm dashboard",
-        "description": "Single source of truth consumed by the UI home page. Identity comes from SWARM_* envs; setup milestones each emit `unverified | configured | verified`; automations report `running | needs_setup` from the same runtime preflight used at dispatch; activity counts agents alive in the last 5 min, leads that can take work (status idle or busy), and tasks created in the last 24h; agent_fs reports whether AGENT_FS_API_URL is set, plus the Comb settings (whether Files is on and, when off, what is missing; the browser-facing agent-fs URL, the shared org and drive ids, and the agent-fs user id of the swarm service account); telemetry reports the effective ANONYMIZED_TELEMETRY opt-out state; github reports the GitHub web base (GITHUB_URL) for PR and repo links.",
+        "description": "Single source of truth consumed by the UI home page. Identity comes from SWARM_* envs; setup milestones each emit `unverified | configured | verified`; automations report `running | needs_setup` from the same runtime preflight used at dispatch; activity counts agents alive in the last 5 min, leads that can take work (status idle or busy), and tasks created in the last 24h; agent_fs reports whether AGENT_FS_API_URL is set, plus the Comb settings (whether Files is on and, when off, what is missing; the browser-facing agent-fs URL, the shared org and drive ids, and the agent-fs user id of the swarm service account); telemetry reports the effective ANONYMIZED_TELEMETRY opt-out state; internal_ai reports the provider policy for task titles, session summaries and llm memory ratings (INTERNAL_LLM_PROVIDER, the credential kinds tried in order, and the TASK_AUTO_TITLE_MODEL and MEMORY_RATER_MODEL pins); github reports the GitHub web base (GITHUB_URL) for PR and repo links.",
         "tags": [
           "Status"
         ],
@@ -37224,6 +39006,38 @@
                       "required": [
                         "web_url",
                         "enterprise"
+                      ]
+                    },
+                    "internal_ai": {
+                      "type": "object",
+                      "properties": {
+                        "provider": {
+                          "type": "string"
+                        },
+                        "order": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "task_title_model": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "memory_rater_model": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "provider",
+                        "order",
+                        "task_title_model",
+                        "memory_rater_model"
                       ]
                     }
                   },
@@ -40101,7 +41915,9 @@
               "type": [
                 "integer",
                 "null"
-              ]
+              ],
+              "minimum": 0,
+              "maximum": 1200
             },
             "required": false,
             "name": "limit",
@@ -40112,7 +41928,8 @@
               "type": [
                 "integer",
                 "null"
-              ]
+              ],
+              "minimum": 0
             },
             "required": false,
             "name": "offset",
@@ -40398,6 +42215,10 @@
                               "totalCostUsd": {
                                 "type": "number",
                                 "minimum": 0
+                              },
+                              "runModel": {
+                                "type": "string",
+                                "description": "Latest named model reported by a harness session."
                               }
                             },
                             "required": [
@@ -40669,6 +42490,16 @@
                   },
                   "draft": {
                     "type": "boolean"
+                  },
+                  "slackChannelId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Slack channel the task's progress and outcome post to. Set together with `slackThreadTs`. Needs `task.slack.thread.bind`."
+                  },
+                  "slackThreadTs": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Slack thread ts in `slackChannelId` the task posts into."
                   }
                 },
                 "required": [
@@ -40700,7 +42531,7 @@
             }
           },
           "403": {
-            "description": "Parent/session access denied, unauthorized chat-thread binding, routing requirements reject the assignment, or an Idempotency-Key replay of a task whose session the caller can no longer read",
+            "description": "Parent/session access denied, unauthorized chat-thread or Slack-thread binding, routing requirements reject the assignment, or an Idempotency-Key replay of a task whose session the caller can no longer read",
             "content": {
               "application/json": {
                 "schema": {
@@ -41123,6 +42954,14 @@
                   },
                   "requestedByUserId": {
                     "type": "string"
+                  },
+                  "attachmentIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "maxItems": 20
                   }
                 },
                 "required": [
@@ -42268,7 +44107,7 @@
     "/api/tasks/{id}/finish": {
       "post": {
         "summary": "Mark task as completed, failed, or skipped (runner endpoint)",
-        "description": "`skipped` ends a task that is not the caller's to handle. It needs a one-line reason in `failureReason` (or `output`), keeps `output` empty, posts nothing, and creates no follow-up.",
+        "description": "`skipped` ends a task that is not the caller's to handle. It needs a one-line reason in `failureReason` (or `output`), keeps `output` empty, posts nothing, and creates no follow-up. `failed` on an offer the caller holds in review hands it back to the pool as `unassigned`.",
         "tags": [
           "Tasks"
         ],
@@ -42501,8 +44340,14 @@
                                   "email": {
                                     "type": "string"
                                   },
+                                  "title": {
+                                    "type": "string",
+                                    "description": "Free-form profile title."
+                                  },
                                   "role": {
-                                    "type": "string"
+                                    "type": "string",
+                                    "deprecated": true,
+                                    "description": "Deprecated alias for title."
                                   },
                                   "notes": {
                                     "type": "string"
@@ -42575,8 +44420,14 @@
                                       "email": {
                                         "type": "string"
                                       },
+                                      "title": {
+                                        "type": "string",
+                                        "description": "Free-form profile title."
+                                      },
                                       "role": {
-                                        "type": "string"
+                                        "type": "string",
+                                        "deprecated": true,
+                                        "description": "Deprecated alias for title."
                                       },
                                       "notes": {
                                         "type": "string"
@@ -45711,8 +47562,14 @@
                                 "email": {
                                   "type": "string"
                                 },
+                                "title": {
+                                  "type": "string",
+                                  "description": "Free-form profile title."
+                                },
                                 "role": {
-                                  "type": "string"
+                                  "type": "string",
+                                  "deprecated": true,
+                                  "description": "Deprecated alias for title."
                                 },
                                 "notes": {
                                   "type": "string"
@@ -45785,8 +47642,14 @@
                                     "email": {
                                       "type": "string"
                                     },
+                                    "title": {
+                                      "type": "string",
+                                      "description": "Free-form profile title."
+                                    },
                                     "role": {
-                                      "type": "string"
+                                      "type": "string",
+                                      "deprecated": true,
+                                      "description": "Deprecated alias for title."
                                     },
                                     "notes": {
                                       "type": "string"
@@ -45894,8 +47757,14 @@
                                 "email": {
                                   "type": "string"
                                 },
+                                "title": {
+                                  "type": "string",
+                                  "description": "Free-form profile title."
+                                },
                                 "role": {
-                                  "type": "string"
+                                  "type": "string",
+                                  "deprecated": true,
+                                  "description": "Deprecated alias for title."
                                 },
                                 "notes": {
                                   "type": "string"
@@ -45990,8 +47859,14 @@
                                     "email": {
                                       "type": "string"
                                     },
+                                    "title": {
+                                      "type": "string",
+                                      "description": "Free-form profile title."
+                                    },
                                     "role": {
-                                      "type": "string"
+                                      "type": "string",
+                                      "deprecated": true,
+                                      "description": "Deprecated alias for title."
                                     },
                                     "notes": {
                                       "type": "string"
@@ -46009,6 +47884,12 @@
                                 "total",
                                 "more",
                                 "people"
+                              ]
+                            },
+                            "workflowSuggest": {
+                              "type": "boolean",
+                              "enum": [
+                                true
                               ]
                             }
                           },
@@ -47353,7 +49234,7 @@
     "/api/realtime/ticket": {
       "post": {
         "summary": "Issue a one-shot dashboard realtime ticket",
-        "description": "The ticket authorizes one dashboard socket for presence rooms: Comb drives (`comb.presence`), sessions (`session.presence`) and app pages plus app event channels (`app.use`). An operator-key tab's picked user (`X-Swarm-User-Id`) rides on the ticket so session presence can check that user's access.",
+        "description": "The ticket authorizes one dashboard socket for presence rooms: Comb drives (`comb.presence`), sessions (`session.presence`) and app pages plus app event channels (`app.read` or `app.use`). An operator-key tab's picked user (`X-Swarm-User-Id`) rides on the ticket so session presence can check that user's access.",
         "tags": [
           "Rooms"
         ],
@@ -55832,7 +57713,14 @@
                 "properties": {
                   "source": {
                     "type": "string",
-                    "minLength": 1
+                    "minLength": 1,
+                    "description": "Inline TypeScript source. Pass this or `name`."
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200,
+                    "description": "A global script to run instead of `source`. A user token must pass it, and only names in SCRIPT_RUN_USER_ALLOWLIST: the run executes as the script's owning agent."
                   },
                   "args": {},
                   "background": {
@@ -55851,11 +57739,12 @@
                   },
                   "requestedByUserId": {
                     "type": "string"
+                  },
+                  "parentScriptRunId": {
+                    "type": "string",
+                    "minLength": 1
                   }
-                },
-                "required": [
-                  "source"
-                ]
+                }
               }
             }
           }
@@ -55906,8 +57795,28 @@
               }
             }
           },
+          "403": {
+            "description": "A user token named a script outside SCRIPT_RUN_USER_ALLOWLIST",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Global script not found, or parentScriptRunId names no running run of the calling agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "409": {
-            "description": "Existing idempotent run returned",
+            "description": "Existing idempotent run returned. A key another caller used answers 409 with an error and no run.",
             "content": {
               "application/json": {
                 "schema": {
@@ -56219,6 +58128,16 @@
           "204": {
             "description": "Script run cancelled, or already terminal"
           },
+          "403": {
+            "description": "A scoped user may cancel only the runs it launched, and an agent only its own runs",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Script run not found",
             "content": {
@@ -56299,8 +58218,18 @@
               }
             }
           },
+          "403": {
+            "description": "Script run belongs to another agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "404": {
-            "description": "Journal step not found",
+            "description": "Script run or journal step not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -56398,6 +58327,16 @@
               }
             }
           },
+          "403": {
+            "description": "Script run belongs to another agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Script run not found",
             "content": {
@@ -56437,6 +58376,16 @@
         "responses": {
           "204": {
             "description": "Heartbeat recorded"
+          },
+          "403": {
+            "description": "Script run belongs to another agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "404": {
             "description": "Script run not found",
@@ -56533,6 +58482,16 @@
         "responses": {
           "204": {
             "description": "Status updated"
+          },
+          "403": {
+            "description": "Script run belongs to another agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "404": {
             "description": "Script run not found",
@@ -57228,6 +59187,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "The task's active session belongs to another agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -57364,7 +59333,8 @@
                     ]
                   },
                   "totalCostUsd": {
-                    "type": "number"
+                    "type": "number",
+                    "minimum": 0
                   },
                   "harnessCostBilled": {
                     "type": "boolean"
@@ -64931,7 +66901,12 @@
                   },
                   "idempotencyKey": {
                     "type": "string",
-                    "maxLength": 200
+                    "maxLength": 200,
+                    "description": "Run key. A successful run saves its output to kv script:executions/{key} (a re-run overwrites it). Every ctx.swarm call in the run also derives its own key from it, so a re-run under the same key (same agent, within 7 days) replays the first run's tool-bridge writes (task_send, slack_post, ...) and workflow_trigger calls instead of repeating them, and a nested script_run inherits a derived key. Reads and REST-routed writes (kv_*, schedule_*) run again."
+                  },
+                  "parentScriptRunId": {
+                    "type": "string",
+                    "minLength": 1
                   }
                 }
               }
@@ -65110,7 +67085,7 @@
             }
           },
           "404": {
-            "description": "Script not found",
+            "description": "Script not found, or parentScriptRunId names no running run of the calling agent",
             "content": {
               "application/json": {
                 "schema": {
@@ -71123,7 +73098,7 @@
     "/api/rbac/roles": {
       "get": {
         "operationId": "rbac_listRoles",
-        "summary": "List RBAC roles with their verbs",
+        "summary": "List RBAC roles with their verbs and dashboard sections",
         "tags": [
           "Users"
         ],
@@ -71145,11 +73120,681 @@
                       "items": {
                         "$ref": "#/components/schemas/RbacRole"
                       }
+                    },
+                    "areas": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "label": {
+                            "type": "string"
+                          },
+                          "pages": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "levels": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "enum": [
+                                "none",
+                                "view",
+                                "manage"
+                              ]
+                            }
+                          },
+                          "viewLabel": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "label",
+                          "pages",
+                          "levels"
+                        ]
+                      }
+                    },
+                    "defaultRole": {
+                      "type": "object",
+                      "properties": {
+                        "configured": {
+                          "type": "string"
+                        },
+                        "effective": {
+                          "type": "string"
+                        },
+                        "source": {
+                          "type": "string",
+                          "enum": [
+                            "config",
+                            "env",
+                            "builtin"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "configured",
+                        "effective",
+                        "source"
+                      ],
+                      "description": "The role of people created outside invites. `effective` is admin when the configured role does not exist or cannot be a default. A person still gets admin while no other active admin exists."
                     }
                   },
                   "required": [
-                    "roles"
+                    "roles",
+                    "areas",
+                    "defaultRole"
                   ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "rbac_createRole",
+        "summary": "Create a custom RBAC role",
+        "description": "Creates a main role with grants derived from area levels. Missing areas default to none. Missing sections default to all pages from enabled areas. When sections are supplied, each enabled area must retain at least one page.",
+        "tags": [
+          "Users"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "description": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "areas": {
+                    "type": "object",
+                    "properties": {
+                      "sessions-tasks": {
+                        "type": "string",
+                        "enum": [
+                          "none",
+                          "view",
+                          "manage"
+                        ]
+                      },
+                      "files": {
+                        "type": "string",
+                        "enum": [
+                          "none",
+                          "view",
+                          "manage"
+                        ]
+                      },
+                      "pages": {
+                        "type": "string",
+                        "enum": [
+                          "none",
+                          "view",
+                          "manage"
+                        ]
+                      },
+                      "apps": {
+                        "type": "string",
+                        "enum": [
+                          "none",
+                          "view",
+                          "manage"
+                        ]
+                      },
+                      "automations": {
+                        "type": "string",
+                        "enum": [
+                          "none",
+                          "view",
+                          "manage"
+                        ]
+                      },
+                      "approvals": {
+                        "type": "string",
+                        "enum": [
+                          "none",
+                          "view",
+                          "manage"
+                        ]
+                      },
+                      "integrations": {
+                        "type": "string",
+                        "enum": [
+                          "none",
+                          "view",
+                          "manage"
+                        ]
+                      },
+                      "agents-runtime": {
+                        "type": "string",
+                        "enum": [
+                          "none",
+                          "view",
+                          "manage"
+                        ]
+                      },
+                      "skills": {
+                        "type": "string",
+                        "enum": [
+                          "none",
+                          "view",
+                          "manage"
+                        ]
+                      },
+                      "scripts": {
+                        "type": "string",
+                        "enum": [
+                          "none",
+                          "view",
+                          "manage"
+                        ]
+                      },
+                      "memory": {
+                        "type": "string",
+                        "enum": [
+                          "none",
+                          "view",
+                          "manage"
+                        ]
+                      },
+                      "configuration": {
+                        "type": "string",
+                        "enum": [
+                          "none",
+                          "view",
+                          "manage"
+                        ]
+                      },
+                      "usage-budgets": {
+                        "type": "string",
+                        "enum": [
+                          "none",
+                          "view",
+                          "manage"
+                        ]
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "sections": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "home",
+                        "sessions",
+                        "files",
+                        "pages",
+                        "apps",
+                        "schedules",
+                        "workflows",
+                        "approvals",
+                        "channels",
+                        "tools",
+                        "ai-providers",
+                        "agents",
+                        "tasks",
+                        "skills",
+                        "memory",
+                        "scripts",
+                        "usage",
+                        "people",
+                        "roles",
+                        "configuration",
+                        "extensions",
+                        "runtime-pools",
+                        "repos",
+                        "debug",
+                        "secrets",
+                        "templates",
+                        "playground",
+                        "fetch-credentials"
+                      ]
+                    }
+                  },
+                  "name": {
+                    "type": "string",
+                    "maxLength": 40,
+                    "pattern": "^[a-z][a-z0-9-]*$"
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The created role",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RbacRole"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid or reserved role name, area level or dashboard sections",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Role management requires the operator key or a grant-all user",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Role name already exists",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/rbac/roles/{id}": {
+      "patch": {
+        "operationId": "rbac_updateRole",
+        "summary": "Edit a custom RBAC role",
+        "description": "An areas object replaces every level. When only sections is set, the server derives the current levels and expands their verbs again. When both are omitted, the stored verbs and sections stay unchanged. When only areas is set, the role uses all pages from the enabled areas. The role name is immutable.",
+        "tags": [
+          "Users"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "description": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "areas": {
+                    "type": "object",
+                    "properties": {
+                      "sessions-tasks": {
+                        "type": "string",
+                        "enum": [
+                          "none",
+                          "view",
+                          "manage"
+                        ]
+                      },
+                      "files": {
+                        "type": "string",
+                        "enum": [
+                          "none",
+                          "view",
+                          "manage"
+                        ]
+                      },
+                      "pages": {
+                        "type": "string",
+                        "enum": [
+                          "none",
+                          "view",
+                          "manage"
+                        ]
+                      },
+                      "apps": {
+                        "type": "string",
+                        "enum": [
+                          "none",
+                          "view",
+                          "manage"
+                        ]
+                      },
+                      "automations": {
+                        "type": "string",
+                        "enum": [
+                          "none",
+                          "view",
+                          "manage"
+                        ]
+                      },
+                      "approvals": {
+                        "type": "string",
+                        "enum": [
+                          "none",
+                          "view",
+                          "manage"
+                        ]
+                      },
+                      "integrations": {
+                        "type": "string",
+                        "enum": [
+                          "none",
+                          "view",
+                          "manage"
+                        ]
+                      },
+                      "agents-runtime": {
+                        "type": "string",
+                        "enum": [
+                          "none",
+                          "view",
+                          "manage"
+                        ]
+                      },
+                      "skills": {
+                        "type": "string",
+                        "enum": [
+                          "none",
+                          "view",
+                          "manage"
+                        ]
+                      },
+                      "scripts": {
+                        "type": "string",
+                        "enum": [
+                          "none",
+                          "view",
+                          "manage"
+                        ]
+                      },
+                      "memory": {
+                        "type": "string",
+                        "enum": [
+                          "none",
+                          "view",
+                          "manage"
+                        ]
+                      },
+                      "configuration": {
+                        "type": "string",
+                        "enum": [
+                          "none",
+                          "view",
+                          "manage"
+                        ]
+                      },
+                      "usage-budgets": {
+                        "type": "string",
+                        "enum": [
+                          "none",
+                          "view",
+                          "manage"
+                        ]
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "sections": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "home",
+                        "sessions",
+                        "files",
+                        "pages",
+                        "apps",
+                        "schedules",
+                        "workflows",
+                        "approvals",
+                        "channels",
+                        "tools",
+                        "ai-providers",
+                        "agents",
+                        "tasks",
+                        "skills",
+                        "memory",
+                        "scripts",
+                        "usage",
+                        "people",
+                        "roles",
+                        "configuration",
+                        "extensions",
+                        "runtime-pools",
+                        "repos",
+                        "debug",
+                        "secrets",
+                        "templates",
+                        "playground",
+                        "fetch-credentials"
+                      ]
+                    }
+                  },
+                  "expected": {
+                    "type": "object",
+                    "properties": {
+                      "areas": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "string",
+                          "enum": [
+                            "none",
+                            "view",
+                            "manage"
+                          ]
+                        }
+                      },
+                      "sections": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "areas",
+                      "sections"
+                    ],
+                    "additionalProperties": false,
+                    "description": "The access the caller read. Other stored access fails with 409."
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The updated role",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RbacRole"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid area level or dashboard sections",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Built-in role or insufficient permissions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Role not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`role_changed`: the stored access is not `expected`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "rbac_deleteRole",
+        "summary": "Delete a custom RBAC role",
+        "tags": [
+          "Users"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The role was deleted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    }
+                  },
+                  "required": [
+                    "success"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Built-in role or insufficient permissions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Role not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The role has a holder or is configured as the default role",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -71206,7 +73851,7 @@
       "put": {
         "operationId": "users_setRbacRoles",
         "summary": "Set a user's RBAC roles",
-        "description": "Replaces the user's roles. The set holds exactly one of admin, requester, viewer plus any extra roles. Demoting a user below admin removes the ability to answer approval requests, even when the user is listed as an approver. Fails with 409 when it would leave no active admin. Adding a role that grants session.read.all (the built-in auditor role) requires the operator key: every new user is a grant-all admin, so a user token could grant it to itself. Adding such a role revokes the user's MCP tokens and spends its unused connector and invite codes.",
+        "description": "Replaces the user's roles. The set holds exactly one main role (admin, requester, viewer or a custom role) plus any built-in extra roles. A user can answer an approval request when the request lists them as an approver and they hold approval.respond through admin or a custom role with Approvals Manage. Fails with 409 when it would leave no active admin. Adding a role that grants session.read.all (the built-in auditor role) requires the operator key. Adding such a role revokes the user's MCP tokens and spends its unused connector and invite codes.",
         "tags": [
           "Users"
         ],
@@ -71239,6 +73884,13 @@
                       "minLength": 1
                     },
                     "minItems": 1
+                  },
+                  "expected": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "The role names the caller read. Other current roles fail with 409."
                   }
                 },
                 "required": [
@@ -71291,7 +73943,7 @@
             }
           },
           "409": {
-            "description": "Would leave no active admin",
+            "description": "`last_admin`: would leave no active admin. `roles_changed`: the roles are not `expected`",
             "content": {
               "application/json": {
                 "schema": {
@@ -71356,12 +74008,19 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "sections": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": [
                         "grantsAll",
                         "verbs",
-                        "roles"
+                        "roles",
+                        "sections"
                       ]
                     },
                     "sessionReadAll": {
@@ -71391,7 +74050,7 @@
     },
     "/api/users": {
       "get": {
-        "summary": "List all users with identities, token summaries and recent events",
+        "summary": "List all users with identities, token summaries, recent events and RBAC role names",
         "tags": [
           "Users"
         ],
@@ -71531,12 +74190,19 @@
                                         "createdAt"
                                       ]
                                     }
+                                  },
+                                  "roles": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
                                   }
                                 },
                                 "required": [
                                   "identities",
                                   "tokens",
-                                  "recentEvents"
+                                  "recentEvents",
+                                  "roles"
                                 ]
                               }
                             ]
@@ -71591,8 +74257,14 @@
                     "type": "string",
                     "format": "email"
                   },
+                  "title": {
+                    "type": "string",
+                    "description": "Free-form profile title."
+                  },
                   "role": {
-                    "type": "string"
+                    "type": "string",
+                    "deprecated": true,
+                    "description": "Deprecated alias for title."
                   },
                   "notes": {
                     "type": "string"
@@ -72682,8 +75354,14 @@
                     ],
                     "format": "email"
                   },
+                  "title": {
+                    "type": "string",
+                    "description": "Free-form profile title."
+                  },
                   "role": {
-                    "type": "string"
+                    "type": "string",
+                    "deprecated": true,
+                    "description": "Deprecated alias for title."
                   },
                   "notes": {
                     "type": "string"
@@ -73665,7 +76343,7 @@
     "/api/invites": {
       "post": {
         "summary": "Invite a teammate with a one-time API link",
-        "description": "Creates an invited user with the given role (requester by default) and returns a 7-day single-use API link. The API redirects to the current APP_URL dashboard with the code in the URL fragment. The browser exchanges the code at POST /api/invites/exchange for a personal MCP token. Re-inviting an invited user replaces the role and link. Active or suspended users return 409 user_exists. No email is sent.",
+        "description": "Creates an invited user with the given main role (requester by default) and returns a 7-day single-use API link. The API redirects to the current APP_URL dashboard with the code in the URL fragment. The browser exchanges the code at POST /api/invites/exchange for a personal MCP token. Re-inviting an invited user replaces the role and link. Active or suspended users return 409 user_exists. No email is sent.",
         "tags": [
           "Users"
         ],
@@ -73691,12 +76369,7 @@
                   },
                   "role": {
                     "type": "string",
-                    "enum": [
-                      "requester",
-                      "viewer",
-                      "admin"
-                    ],
-                    "default": "requester"
+                    "minLength": 1
                   }
                 },
                 "required": [
@@ -73863,6 +76536,16 @@
               }
             }
           },
+          "400": {
+            "description": "Invalid request or the role is not a main role",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Unauthorized",
             "content": {
@@ -73874,7 +76557,7 @@
             }
           },
           "403": {
-            "description": "Not allowed to manage roles",
+            "description": "Not allowed to manage roles, or assigning an operator-only role with a user token",
             "content": {
               "application/json": {
                 "schema": {
@@ -76046,6 +78729,9 @@
                   "vcsRepo": {
                     "type": "string",
                     "minLength": 1
+                  },
+                  "enabled": {
+                    "type": "boolean"
                   }
                 },
                 "required": [

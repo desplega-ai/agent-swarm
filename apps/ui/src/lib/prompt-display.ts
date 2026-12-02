@@ -97,22 +97,48 @@ function repairPreview(text: string): string {
   return repaired;
 }
 
+/** A fenced code block: its closing fence alone on a line. */
+const FENCE = /^[ \t]*(`{3,}|~{3,})[^\n]*(?:\n[\s\S]*?)?\n[ \t]*\1[ \t]*(?=\n|$)/gm;
 /**
- * A fenced code block, or an opening fence with no close (a cut preview) to
- * the end. Its text is code: no tag inside it is a wrapper.
+ * Slack code: ```…``` that closes at the next ```, even mid-line or after a
+ * space, as Slack writes it (`text?```, ```ls ```). CommonMark would read its
+ * opening line as a fence with no close. It never crosses a wrapper closing
+ * tag line. The group is the code, so `text.split(SLACK_CODE)` puts code at
+ * odd indexes.
  */
-const FENCE = /^[ \t]*(`{3,}|~{3,})[^\n]*(?:(?:\n[\s\S]*?)?\n[ \t]*\1[ \t]*(?=\n|$)|[\s\S]*$)/gm;
-const FENCE_SLOT = /\uE000(\d+)\uE001/g;
-
-/** Swap fenced code for placeholders that no parser below matches. */
+export const SLACK_CODE = new RegExp(
+  String.raw`\`\`\`(?!\`)((?:(?!\n[ \t]*<\/(?:${WRAPPER_TAGS})>)[\s\S])+?)\`\`\``,
+  "g",
+);
+/**
+ * An opening fence with no close (a cut preview). It runs to the next wrapper
+ * closing tag line, or to the end, so it cannot swallow the block around it.
+ */
+const OPEN_FENCE = new RegExp(
+  `^[ \\t]*(?:\`{3,}|~{3,})[\\s\\S]*?(?=\\n[ \\t]*<\\/(?:${WRAPPER_TAGS})>|(?![\\s\\S]))`,
+  "gm",
+);
+/**
+ * Swap fenced code for placeholders that no parser below matches. Its text is
+ * code: no tag inside it is a wrapper.
+ */
 function holdFences(text: string): { text: string; restore: (s: string) => string } {
+  // The slot mark is a private-use char the input never contains, so restore
+  // reads only slots it wrote and literal user text comes back as written.
+  let code = 0xe000;
+  while (code <= 0xf8ff && text.includes(String.fromCharCode(code))) code++;
+  // Every private-use char is taken: parse without holding fences, never hang.
+  if (code > 0xf8ff) return { text, restore: (s) => s };
+  const mark = String.fromCharCode(code);
+  const slot = new RegExp(`${mark}(\\d+)${mark}`, "g");
   const fences: string[] = [];
-  const held = text.replace(FENCE, (fence) => `\uE000${fences.push(fence) - 1}\uE001`);
+  const restore = (s: string) => s.replace(slot, (_m, i: string) => fences[Number(i)] ?? "");
+  // A later pass can take an earlier slot into its span: store the span with
+  // that slot restored, so one restore pass gives back the original text.
+  const hold = (fence: string) => `${mark}${fences.push(restore(fence)) - 1}${mark}`;
+  const held = text.replace(FENCE, hold).replace(SLACK_CODE, hold).replace(OPEN_FENCE, hold);
   if (fences.length === 0) return { text, restore: (s) => s };
-  return {
-    text: held,
-    restore: (s) => s.replace(FENCE_SLOT, (_m, i: string) => fences[Number(i)] ?? ""),
-  };
+  return { text: held, restore };
 }
 
 /**
@@ -289,11 +315,15 @@ export function parsePromptDisplay(input: string): PromptDisplay {
   sections.push(...others);
   // A Chat SDK prompt puts its follow-up marker after the thread block.
   const followUp = slack.thread.length > 0 ? takeFollowUp(slack.ask) : { text: slack.ask };
+  // A Slack follow-up puts the speaker prefix after the marker.
+  const after = followUp.meta
+    ? parseSlackPrompt(followUp.text)
+    : { ask: followUp.text, speaker: undefined };
   const meta = [...marked.head, ...(followUp.meta ? [followUp.meta] : []), ...marked.tail];
-  const ask = fences.restore(formatSlackMentions(followUp.text).trim());
+  const ask = fences.restore(formatSlackMentions(after.ask).trim());
   return {
     title: titleLine(ask, fences.restore(text.trim() ? text : raw)),
-    speaker: slack.speaker ?? marked.speaker,
+    speaker: slack.speaker ?? after.speaker ?? marked.speaker,
     ask,
     sections,
     meta,

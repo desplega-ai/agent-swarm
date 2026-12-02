@@ -6,7 +6,7 @@ import type {
   Storage,
   TaskHoldWindow,
 } from "../../src";
-import { sql } from "../../src";
+import { CATALOG_BATCH_ROWS, sql } from "../../src";
 import type { ContractEngine } from "./env";
 
 const T0 = "2026-11-21T10:00:00.000Z";
@@ -153,6 +153,22 @@ export function modelsContract(engine: ContractEngine): void {
       expect(await repo.updateProfile("missing", { model: "x" }, { actor: null, now: T1 })).toBe(
         null,
       );
+      // A guarded update applies only while the row is the version the caller read.
+      expect(
+        await repo.updateProfile(
+          "p",
+          { model: "stale" },
+          { actor: null, now: T0, ifLastUpdatedAt: T0 },
+        ),
+      ).toBeNull();
+      expect((await repo.findProfileByName("p"))?.model).toBe("sonnet");
+      expect(
+        await repo.updateProfile(
+          "p",
+          { model: "opus" },
+          { actor: null, now: T0, ifLastUpdatedAt: T1 },
+        ),
+      ).toMatchObject({ model: "opus", lastUpdatedAt: T0 });
     });
 
     test("profiles: references by fallback, group and holding task", async () => {
@@ -352,12 +368,14 @@ export function modelsContract(engine: ContractEngine): void {
     });
 
     test("catalog: rows, keys order, count, touch and delete", async () => {
-      for (const [provider, modelId] of [
-        ["openai", "b"],
-        ["anthropic", "z"],
-        ["openai", "a"],
-      ] as const) {
-        await repo.insertCatalogRow({
+      await repo.insertCatalogRows(
+        (
+          [
+            ["openai", "b"],
+            ["anthropic", "z"],
+            ["openai", "a"],
+          ] as const
+        ).map(([provider, modelId]) => ({
           provider,
           modelId,
           ...NO_FACTS,
@@ -365,8 +383,8 @@ export function modelsContract(engine: ContractEngine): void {
           pricing: modelId === "a" ? '{"input":1}' : null,
           providerName: provider.toUpperCase(),
           checkedAt: 1000,
-        });
-      }
+        })),
+      );
       expect(await repo.listCatalogKeys()).toEqual([
         { provider: "anthropic", modelId: "z" },
         { provider: "openai", modelId: "a" },
@@ -384,6 +402,20 @@ export function modelsContract(engine: ContractEngine): void {
       expect((await repo.listCatalog()).every((row) => row.checkedAt === 2000)).toBe(true);
       await repo.deleteAllCatalog();
       expect(await repo.countCatalog()).toBe(0);
+      // More rows than one multi-row INSERT holds: every batch lands.
+      const many = CATALOG_BATCH_ROWS * 2 + 1;
+      await repo.insertCatalogRows(
+        Array.from({ length: many }, (_, i) => ({
+          provider: "batch",
+          modelId: `m${i}`,
+          ...NO_FACTS,
+          providerName: null,
+          checkedAt: 1,
+        })),
+      );
+      expect(await repo.countCatalog()).toBe(many);
+      await repo.insertCatalogRows([]);
+      expect(await repo.countCatalog()).toBe(many);
     });
 
     test("catalog meta: absent, then upserted on the single row", async () => {

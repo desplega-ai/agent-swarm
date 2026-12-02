@@ -14,11 +14,14 @@ import { getSlackConfiguration } from "./slack/config";
 import { isSlackLeaveThreadDisabled } from "./slack/left-threads";
 import { registerAcceptSteerTool } from "./tools/accept-steer";
 import { registerAppActionRunTool } from "./tools/app-action-run";
+import { registerAppActionStatusTool } from "./tools/app-action-status";
+import { registerAppCatalogTool } from "./tools/app-catalog";
 import { registerAppDiffTool } from "./tools/app-diff";
 import { registerAppGetTool } from "./tools/app-get";
 import { registerAppHistoryTool } from "./tools/app-history";
 import { registerAppListTool } from "./tools/app-list";
 import { registerAppPatchTool } from "./tools/app-patch";
+import { registerAppPatchNodeTool } from "./tools/app-patch-node";
 import { registerAppQueryTool } from "./tools/app-query";
 import { registerAppRollbackTool } from "./tools/app-rollback";
 import { registerAppRowTools } from "./tools/app-rows";
@@ -44,6 +47,7 @@ import { registerCreateChannelTool } from "./tools/create-channel";
 import { registerCreateMetricTool } from "./tools/create-metric";
 import { registerCreatePageTool } from "./tools/create-page";
 import { registerCredentialBindingsTool } from "./tools/credential-bindings";
+import { registerDataQueryTool } from "./tools/data";
 import { registerDbQueryTool } from "./tools/db-query";
 import { registerDeferTaskTool } from "./tools/defer-task";
 import { registerDeleteChannelTool } from "./tools/delete-channel";
@@ -61,6 +65,7 @@ import { registerGetSwarmTool } from "./tools/get-swarm";
 import { registerGetTaskDetailsTool } from "./tools/get-task-details";
 import { registerGetTasksTool } from "./tools/get-tasks";
 import { registerInjectLearningTool } from "./tools/inject-learning";
+import { registerIntegrationStatusTool } from "./tools/integration-status";
 import { registerJoinSwarmTool } from "./tools/join-swarm";
 // KV capability
 import {
@@ -213,6 +218,7 @@ import { registerSwarmXTool } from "./tools/swarm-x";
 // Task pool capability
 import { registerSystemOneDecideTool } from "./tools/system-one-decide";
 import { registerTaskActionTool } from "./tools/task-action";
+import { CORE_TOOLS } from "./tools/tool-config";
 // Tracker capability
 import {
   registerTrackerLinkTaskTool,
@@ -409,6 +415,7 @@ export async function createServer(
   opts: {
     scriptsOnly?: boolean;
     fullSurface?: boolean;
+    preloadCoreTools?: boolean;
     preloadedTools?: readonly string[];
     /** Raw SWARM_ENABLED_TOOLS value for this session; defaults to the env. */
     enabledTools?: string;
@@ -491,7 +498,8 @@ export async function createServer(
     },
   );
 
-  if (opts.preloadedTools?.length) setPreloadedTools(server, opts.preloadedTools);
+  const taskTools = opts.preloadedTools ?? [];
+  setPreloadedTools(server, opts.preloadCoreTools ? [...CORE_TOOLS, ...taskTools] : taskTools);
 
   // Scripts-only surface (experimental code-mode): register just the script
   // catalog tools and stop. script-connections / script-apis stay out — they
@@ -541,6 +549,12 @@ export async function createServer(
     // are scrubbed; get-oauth-access-token returns tokens by design.
     registerDbQueryTool(server);
     registerGetOauthAccessTokenTool(server);
+
+    // SQL over the agent's own agent-fs drive files; refuses at call time without an agent-fs key.
+    registerDataQueryTool(server);
+
+    // Read-only integration states (the GET /status truth) plus script connection slugs.
+    registerIntegrationStatusTool(server);
 
     // Steering acknowledgement must ship with core: steering delivery works on
     // directly-assigned tasks (no task-pool capability required), and without
@@ -687,10 +701,13 @@ export async function createServer(
     registerAppGetTool(server);
     registerAppRowTools(server);
     registerAppActionRunTool(server);
+    registerAppActionStatusTool(server);
     registerAppHistoryTool(server);
     registerAppDiffTool(server);
     registerAppListTool(server);
     registerAppPatchTool(server);
+    registerAppPatchNodeTool(server);
+    registerAppCatalogTool(server);
     registerAppQueryTool(server);
     registerAppRollbackTool(server);
     registerAppSyncTool(server);

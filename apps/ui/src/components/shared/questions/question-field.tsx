@@ -164,7 +164,7 @@ export function OptionChoices({
             onClick={() => onToggle(option.value)}
             className={cn(
               "group/opt relative flex items-center gap-2 border text-left text-sm transition-[background-color,border-color,color,box-shadow,scale] duration-150 ease-snappy outline-none",
-              "focus-visible:ring-2 focus-visible:ring-ring/60 disabled:opacity-50 active:scale-[0.96] motion-reduce:active:scale-100",
+              "focus-visible:ring-2 focus-visible:ring-ring/60 disabled:opacity-50 active:scale-[0.97] motion-reduce:active:scale-100",
               rows || grid
                 ? "min-h-11 w-full min-w-0 rounded-lg px-3 py-2 sm:min-h-10"
                 : "min-h-11 rounded-full px-3.5 py-1.5 sm:min-h-8",

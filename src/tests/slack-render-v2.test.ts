@@ -48,6 +48,7 @@ import {
   upsertSwarmConfig,
 } from "../be/db";
 import { getSlackProcessingThreads } from "../be/db/slack-trees";
+import { getStorage } from "../be/storage";
 import { upsertTaskCitations } from "../be/task-citations";
 import { upsertTaskUiSpec } from "../be/task-ui-spec";
 import { createStandaloneScheduleTask } from "../scheduler/schedule-task";
@@ -345,6 +346,8 @@ beforeAll(() => {
 beforeEach(async () => {
   clearVolatileSecretsForTesting();
   process.env.SLACK_RENDER_V2_DELEGATION = "false";
+  // On by default; the block-order assertions here predate the 👍/👎 row.
+  process.env.SLACK_FEEDBACK_BUTTONS = "false";
   closeDb();
   await removeDbFiles();
   initDb(TEST_DB_PATH);
@@ -380,6 +383,15 @@ afterAll(async () => {
   closeDb();
   await removeDbFiles();
 });
+
+/**
+ * Raw SQL edits of slack_render_v2_state bypass the repository's 30 s read cache, and a
+ * render pass no longer writes the row, so nothing else drops it. The ensure call does
+ * (its INSERT is a no-op when the row exists).
+ */
+async function dropRenderV2StateCache(): Promise<void> {
+  await getStorage().repos.slack.ensureRenderV2Activation(new Date().toISOString());
+}
 
 describe("Slack error classification", () => {
   test.each([
@@ -752,6 +764,7 @@ describe("Slack renderer v2", () => {
              reconcile_cursors = '{}' WHERE id = 1`,
           ["2000-01-01T00:00:00.000Z", "2000-01-01T00:00:00.000Z"],
         );
+        await dropRenderV2StateCache();
         const insert = getDb().query(`INSERT INTO agent_tasks
           (id, task, status, source, agentId, taskType, parentTaskId, slackChannelId, slackThreadTs,
            output, createdAt, lastUpdatedAt, finishedAt)
@@ -950,6 +963,7 @@ describe("Slack renderer v2", () => {
       ["2025-01-01T00:00:00.000Z", "2025-01-01T00:01:00.000Z", ask.id],
     );
     await getDbClient().run(`DELETE FROM slack_render_v2_state`);
+    await dropRenderV2StateCache();
     calls.length = 0;
 
     await processSlackRenderV2();
@@ -1024,6 +1038,7 @@ describe("Slack renderer v2", () => {
     await getDbClient().run(`UPDATE slack_render_v2_state SET activated_at = ? WHERE id = 1`, [
       "2026-01-01T00:00:00.000Z",
     ]);
+    await dropRenderV2StateCache();
     const newAsk = await createTaskExtended("new ask in the existing thread", {
       agentId: lead.id,
       source: "slack",
@@ -1069,6 +1084,7 @@ describe("Slack renderer v2", () => {
     await getDbClient().run(`UPDATE slack_render_v2_state SET activated_at = ? WHERE id = 1`, [
       "2026-01-01T00:00:00.000Z",
     ]);
+    await dropRenderV2StateCache();
     const activeAsk = await createTaskExtended("new active ask in the old thread", {
       agentId: lead.id,
       source: "slack",
@@ -3968,6 +3984,91 @@ describe("Slack renderer v2 delegation (SLACK_RENDER_V2_DELEGATION)", () => {
     expect(await getSlackOutcomeMessage(child.id)).toBeNull();
   });
 
+  test("a render pass reads the thread's outcome cards and tasks once, not once per member", async () => {
+    const lead = await createAgent({ name: "Batch Lead", isLead: true, status: "idle" });
+    const worker = await createAgent({ name: "Batch Worker", isLead: false, status: "idle" });
+    const { channelId, threadTs } = uniqueSlackAddress("C_BATCH_READS");
+    const ask = await createTaskExtended("ask with many children", {
+      agentId: lead.id,
+      source: "slack",
+      slackChannelId: channelId,
+      slackThreadTs: threadTs,
+      contextKey: slackContextKey({ channelId, threadTs }),
+    });
+    await startTask(ask.id);
+    const children: AgentTask[] = [];
+    for (let i = 0; i < 8; i++) {
+      const child = await createTaskExtended(`child ${i}`, {
+        agentId: worker.id,
+        source: "mcp",
+        parentTaskId: ask.id,
+        followUpConfig: { disabled: true },
+      });
+      await startTask(child.id);
+      // Three finish (one tick's child-card cap), five keep running.
+      if (i < 3) await completeTask(child.id, `child ${i} result`);
+      children.push(child);
+    }
+    await processSlackRenderV2();
+    expect(await getSlackTreeMessageByThread(channelId, threadTs)).not.toBeNull();
+    for (const child of children.slice(0, 3)) {
+      expect((await getSlackOutcomeMessage(child.id))?.finalizedAt).toBeDefined();
+    }
+
+    const repos = getStorage().repos;
+    const perMemberCards = spyOn(repos.slack, "findSlackOutcomeByTask");
+    const batchedCards = spyOn(repos.slack, "findSlackOutcomesByTaskIds");
+    const taskReads = spyOn(repos.tasks, "findTaskById");
+    const threadListings = spyOn(repos.tasks, "listTasksInSlackThread");
+    const visibilityReads = spyOn(repos.slack, "getTreeVisibility");
+    try {
+      markSlackThreadDirty(channelId, threadTs);
+      await flushSlackRenderV2DirtyThreads();
+      // Before: one card read per member per loop, one task read per thread task,
+      // and the listing and visibility read again by the tree path.
+      expect(perMemberCards).not.toHaveBeenCalled();
+      expect(batchedCards).toHaveBeenCalledTimes(1);
+      expect(taskReads).not.toHaveBeenCalled();
+      // The second listing is the status sync after closeSlackTreeIfSettled, whose
+      // UPDATE names agent_tasks and so moves the task write epoch.
+      expect(threadListings).toHaveBeenCalledTimes(2);
+      expect(visibilityReads).toHaveBeenCalledTimes(1);
+    } finally {
+      for (const spy of [perMemberCards, batchedCards, taskReads, threadListings, visibilityReads])
+        spy.mockRestore();
+    }
+  });
+
+  test("a repeat pass on a quiet thread writes no activation row and reads its tree once", async () => {
+    const lead = await createAgent({ name: "Quiet Lead", isLead: true, status: "idle" });
+    const { channelId, threadTs } = uniqueSlackAddress("C_QUIET_PASS");
+    const ask = await createTaskExtended("ask that keeps running", {
+      agentId: lead.id,
+      source: "slack",
+      slackChannelId: channelId,
+      slackThreadTs: threadTs,
+      contextKey: slackContextKey({ channelId, threadTs }),
+    });
+    await startTask(ask.id);
+    await processSlackRenderV2();
+    expect(await getSlackTreeMessageByThread(channelId, threadTs)).not.toBeNull();
+
+    const repos = getStorage().repos;
+    const activationWrites = spyOn(repos.slack, "ensureRenderV2Activation");
+    const treeReads = spyOn(repos.slack, "findSlackTreeByThread");
+    try {
+      markSlackThreadDirty(channelId, threadTs);
+      await flushSlackRenderV2DirtyThreads();
+      // Before: one INSERT ... ON CONFLICT DO NOTHING per pass (it also dropped the state
+      // cache, so the activation read after it hit the database), and the tree row read twice.
+      expect(activationWrites).not.toHaveBeenCalled();
+      expect(treeReads).toHaveBeenCalledTimes(1);
+    } finally {
+      activationWrites.mockRestore();
+      treeReads.mockRestore();
+    }
+  });
+
   test("re-reads slackReplySent inside streamOutcomeCard so a child card doesn't duplicate a late Slack reply", async () => {
     const lead = await createAgent({
       name: "Child Stale Snapshot Lead",
@@ -4152,6 +4253,7 @@ describe("Slack renderer v2 delegation (SLACK_RENDER_V2_DELEGATION)", () => {
       `UPDATE slack_render_v2_state SET delegation_activated_at = ? WHERE id = 1`,
       ["2099-01-01T00:00:00.000Z"],
     );
+    await dropRenderV2StateCache();
 
     await processSlackRenderV2();
     expect((await getSlackOutcomeMessage(ask.id))?.finalizedAt).toBeDefined();
@@ -5015,7 +5117,7 @@ describe("Slack outcome card from a task uiSpec", () => {
     await storeUiSpec(ask.id, fixture);
     await completeTask(ask.id, "Deploys are up.");
     await backdateLastUpdated([ask.id], 20);
-    delete process.env.UI_SPEC_ENABLED;
+    process.env.UI_SPEC_ENABLED = "false";
     calls.length = 0;
     await processSlackRenderV2();
 
@@ -5460,6 +5562,52 @@ describe("optional Slack V2 task tree", () => {
     };
     expect(await ensureSlackThreadTree([task.id])).toBeNull();
     expect(calls.filter((call) => call.method === "chat.postMessage")).toHaveLength(1);
+  });
+
+  test("an off/on during outcome delivery keeps the new tree cutoff, so no tree is backfilled", async () => {
+    process.env.SLACK_RENDER_V2_TASK_TREE_ENABLED = "true";
+    await syncSlackTreeVisibility();
+    const { task, channelId, threadTs } = await runningAsk("toggle during outcome");
+    await completeTask(task.id, "answer before toggle");
+    let toggled = false;
+    apiCallGate = async (method) => {
+      if (method !== "chat.startStream" || toggled) return;
+      toggled = true;
+      process.env.SLACK_RENDER_V2_TASK_TREE_ENABLED = "false";
+      await syncSlackTreeVisibility();
+      await Bun.sleep(5);
+      process.env.SLACK_RENDER_V2_TASK_TREE_ENABLED = "true";
+      expect(await syncSlackTreeVisibility()).not.toBeNull();
+    };
+    await processSlackRenderV2();
+    expect(toggled).toBe(true);
+    expect((await getSlackOutcomeMessage(task.id))?.finalizedAt).toBeDefined();
+    expect(await getSlackTreeMessageByThread(channelId, threadTs)).toBeNull();
+  });
+
+  test("an off/on while one thread delivers keeps the new cutoff for the next thread too", async () => {
+    process.env.SLACK_RENDER_V2_TASK_TREE_ENABLED = "true";
+    await syncSlackTreeVisibility();
+    const first = await runningAsk("toggle first thread");
+    const second = await runningAsk("toggle second thread");
+    await completeTask(first.task.id, "first answer");
+    await completeTask(second.task.id, "second answer");
+    let toggled = false;
+    apiCallGate = async (method) => {
+      if (method !== "chat.startStream" || toggled) return;
+      toggled = true;
+      process.env.SLACK_RENDER_V2_TASK_TREE_ENABLED = "false";
+      await syncSlackTreeVisibility();
+      await Bun.sleep(5);
+      process.env.SLACK_RENDER_V2_TASK_TREE_ENABLED = "true";
+      expect(await syncSlackTreeVisibility()).not.toBeNull();
+    };
+    await processSlackRenderV2();
+    expect(toggled).toBe(true);
+    for (const ask of [first, second]) {
+      expect((await getSlackOutcomeMessage(ask.task.id))?.finalizedAt).toBeDefined();
+      expect(await getSlackTreeMessageByThread(ask.channelId, ask.threadTs)).toBeNull();
+    }
   });
 
   test("hidden delegation delivers child cards before conclusions", async () => {
