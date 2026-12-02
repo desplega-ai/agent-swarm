@@ -367,6 +367,13 @@ export const configs: HarnessConfig[] = [
     provider: "pi",
     model: "openrouter/deepseek/deepseek-v4.1-flash",
   },
+  // 2026-10-17 dated DeepSeek V4.1 Flash release (the swarm's smol tier model).
+  {
+    id: "pi-deepseek-v4.1-flash-1017",
+    label: "pi-mono / DeepSeek V4.1 Flash 1017 (OpenRouter)",
+    provider: "pi",
+    model: "openrouter/deepseek/deepseek-v4.1-flash-1017",
+  },
   {
     id: "pi-glm-5.3",
     label: "pi-mono / GLM 5.3 (OpenRouter)",
