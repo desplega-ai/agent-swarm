@@ -422,9 +422,9 @@ async function throwIfWorkflowNeedsSetup(scheduleId: string, runIds: string[]): 
 async function claimScheduleOccurrence(
   snapshot: ScheduledTask,
   extraTags: string[],
-  signal?: AbortSignal,
+  { signal, manual = false }: { signal?: AbortSignal; manual?: boolean } = {},
 ) {
-  if (signal?.aborted) return null;
+  if (signal?.aborted || (!manual && !snapshot.nextRunAt)) return null;
   // Run extension pre-hooks before opening the claim transaction. The snapshot
   // guard below still prevents a moved ceiling from consuming this preparation.
   const preparedWait = await prepareDeferredTaskWait(snapshot.id, "ceiling", extraTags);
@@ -434,8 +434,8 @@ async function claimScheduleOccurrence(
     if (
       signal?.aborted ||
       !current?.enabled ||
-      !current.nextRunAt ||
-      current.nextRunAt !== snapshot.nextRunAt
+      current.nextRunAt !== snapshot.nextRunAt ||
+      (manual && current.lastUpdatedAt !== snapshot.lastUpdatedAt)
     ) {
       return null;
     }
@@ -456,13 +456,14 @@ async function claimScheduleOccurrence(
     }
 
     const now = new Date();
-    const nextRunAt =
-      schedule.scheduleType === "one_time"
-        ? null
-        : calculateNextRun(
-            schedule.timezone?.includes("{{") ? { ...schedule, timezone: "UTC" } : schedule,
-            new Date(Math.max(now.getTime(), new Date(current.nextRunAt).getTime())),
-          );
+    let nextRunAt: string | null = null;
+    if (schedule.scheduleType !== "one_time") {
+      if (!current.nextRunAt) return null;
+      nextRunAt = calculateNextRun(
+        schedule.timezone?.includes("{{") ? { ...schedule, timezone: "UTC" } : schedule,
+        new Date(Math.max(now.getTime(), new Date(current.nextRunAt).getTime())),
+      );
+    }
     const claimed = (await updateScheduledTask(schedule.id, {
       lastRunAt: now.toISOString(),
       nextRunAt,
@@ -560,7 +561,7 @@ export async function executeSchedule(
   let triggeredWorkflows = false;
   const wasRecovered = extraTags.includes("recovered");
   try {
-    const occurrence = await claimScheduleOccurrence(schedule, extraTags, signal);
+    const occurrence = await claimScheduleOccurrence(schedule, extraTags, { signal });
     if (!occurrence) return;
     ({ schedule, claimed } = occurrence);
     // The claim has committed before external workflow/script dispatch begins.
@@ -772,40 +773,42 @@ export function stopScheduler(): void {
   }
 }
 
-/**
- * Run a schedule immediately (manual trigger).
- * Does NOT update nextRunAt - the regular schedule continues unaffected.
- * @param scheduleId The ID of the schedule to run
- */
+/** Run the authorized snapshot. A disabled or rescheduled one-time occurrence loses the claim. */
+export async function dispatchManualSchedule(
+  schedule: ScheduledTask,
+): Promise<DispatchScheduleResult | null> {
+  if (!schedule.enabled) return null;
+  const tags = ["manual-run"];
+  if (schedule.scheduleType === "one_time") {
+    const occurrence = await claimScheduleOccurrence(schedule, tags, { manual: true });
+    if (!occurrence) return null;
+    if (occurrence.dispatched) return occurrence.dispatched;
+    try {
+      return await dispatchScheduleTarget(schedule, tags);
+    } catch (error) {
+      // A script or workflow may already have produced effects. Keep the claim
+      // and record the failure. Preflight persists its own diagnostic.
+      if (!(error instanceof AutomationNeedsSetupError)) {
+        await updateClaimedSchedule(occurrence.claimed, {
+          lastErrorAt: new Date().toISOString(),
+          lastErrorMessage: (error instanceof Error ? error.message : String(error)).slice(0, 500),
+          consecutiveErrors: (occurrence.claimed.consecutiveErrors ?? 0) + 1,
+        });
+      }
+      throw error;
+    }
+  }
+  const result = await dispatchScheduleTarget(schedule, tags);
+  const now = new Date().toISOString();
+  await updateScheduledTask(schedule.id, { lastRunAt: now, lastUpdatedAt: now });
+  console.log(`[Scheduler] Manually executed schedule "${schedule.name}"`);
+  return result;
+}
+
 export async function runScheduleNow(scheduleId: string): Promise<void> {
   const schedule = await getScheduledTaskById(scheduleId);
-  if (!schedule) {
-    throw new Error(`Schedule not found: ${scheduleId}`);
-  }
-  if (!schedule.enabled) {
-    throw new Error(`Schedule is disabled: ${schedule.name}`);
-  }
-
-  await dispatchScheduleTarget(schedule, ["manual-run"]);
-
-  // Update schedule state
-  const now = new Date().toISOString();
-  if (schedule.scheduleType === "one_time") {
-    await updateScheduledTask(schedule.id, {
-      lastRunAt: now,
-      nextRunAt: null,
-      enabled: false,
-      lastUpdatedAt: now,
-    });
-    console.log(
-      `[Scheduler] Manually executed one-time schedule "${schedule.name}", auto-disabled`,
-    );
-  } else {
-    // Only update lastRunAt, not nextRunAt (to not affect regular schedule)
-    await updateScheduledTask(schedule.id, {
-      lastRunAt: now,
-      lastUpdatedAt: now,
-    });
-    console.log(`[Scheduler] Manually executed schedule "${schedule.name}"`);
+  if (!schedule) throw new Error(`Schedule not found: ${scheduleId}`);
+  if (!(await dispatchManualSchedule(schedule))) {
+    throw new Error(`Schedule is disabled or rescheduled: ${schedule.name}`);
   }
 }
