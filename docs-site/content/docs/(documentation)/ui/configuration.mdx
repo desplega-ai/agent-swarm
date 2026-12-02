@@ -577,6 +577,25 @@ Voice-note transcription is configured on the **Transcription** card under **Con
 
 Workers read the value live, so a saved change needs no restart. The row here sets every worker. To raise it for one agent, such as the lead, store an agent-scope value with `set-config`: it overrides the global one.
 
+### Sizing prep slots
+
+Size it from how long one task takes to prepare and how fast a burst claims tasks:
+
+```text
+prep slots ≈ seconds to prepare one task × tasks claimed per second in a burst
+cap: MAX_CONCURRENT_TASKS / 3, and 8
+```
+
+More slots than that buy nothing. Provider sessions start one at a time, so once prep outpaces session starts, extra slots only wait. A burst therefore claims no faster than sessions start, which bounds the second factor even when many tasks arrive at once.
+
+Sandbox numbers: one worker with `MAX_CONCURRENT_TASKS=20`, 150 ms added to every worker-to-API call, 24 tasks created at once, best of 2 runs. One task took 3.0 s to prepare and a session start took 0.63 s, so the formula gives 3.0 × 1.6 ≈ 5 slots. The measured knee is 6, which is also `20 / 3`:
+
+| `RUNNER_PREP_CONCURRENCY` | 1 | 2 | 4 | 6 | 8 | 10 | 12 |
+|---|---|---|---|---|---|---|---|
+| 20th task starts after | 59.5 s | 28.2 s | 18.1 s | 14.6 s | 14.6 s | 14.7 s | 14.6 s |
+
+Every run kept 20 tasks in progress at most and started each task once.
+
 ## Task titles
 
 `TASK_AUTO_TITLE_ENABLED` (boolean, default `true`, applies on save) gives every new task a short display title. Right after a task is created, the API sends the prompt to a small model and stores the answer as the task title. The sessions sidebar and task lists show that title instead of the first line of the prompt. A title a person sets (session rename) is never replaced, and a prompt shorter than 48 characters keeps the prompt as its title.
