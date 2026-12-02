@@ -9,7 +9,7 @@ interface UserSummary {
 
 const ROLE = "e2e-people-support";
 const EXTRA = "obs-lite-integration";
-/** The people list and the person's roles poll every 5 s. */
+/** The people list, profile and access roles poll every 5 s. */
 const POLL_TIMEOUT = 15_000;
 const PERSON = "Roles person";
 
@@ -345,12 +345,13 @@ test.describe("people roles @local", () => {
     await titleField(page).fill("Support lead");
     expect(await saveProfile(page, person.id)).toEqual({ role: "Support lead" });
     await page.reload();
-    await expect(titleField(page)).toHaveValue("Support lead");
+    // Reload can restore the cached profile before the next poll sees the save.
+    await expect(titleField(page)).toHaveValue("Support lead", { timeout: POLL_TIMEOUT });
     await titleField(page).fill("");
     expect(await saveProfile(page, person.id)).toEqual({ role: "" });
     await page.reload();
     await expect(page.getByRole("heading", { name: "Profile" })).toBeVisible();
-    await expect(titleField(page)).toHaveValue("");
+    await expect(titleField(page)).toHaveValue("", { timeout: POLL_TIMEOUT });
 
     await page.goto("/people");
     await expect(page.getByRole("columnheader", { name: "Title", exact: true })).toBeVisible();
