@@ -62,6 +62,7 @@ import {
   matchesDefaultClaudeMd,
   matchesDefaultIdentityMd,
 } from "../prompts/defaults";
+import { userAccessTopic } from "../realtime/access-topics";
 import { realtimeBus } from "../realtime/bus";
 import { TaskRoutingAuthorizationError } from "../tasks/errors";
 import { slackChannelFromContextKey } from "../tasks/slack-routing";
@@ -9460,6 +9461,9 @@ export async function updateUser(
     storage.afterCommit(() => {
       invalidateTelemetryUserRole(id);
       scheduleOrgDomainRecompute();
+      if (update.status !== undefined && update.status !== "active") {
+        realtimeBus.publish(userAccessTopic(id), null);
+      }
     });
   }
   return row ? rowToUser(row) : null;
@@ -9550,6 +9554,7 @@ export async function deleteUser(id: string, replacementUserId?: string): Promis
       getStorage().afterCommit(() => {
         invalidateTelemetryUserRole(id);
         scheduleOrgDomainRecompute();
+        realtimeBus.publish(userAccessTopic(id), null);
       });
     }
     return deleted > 0;

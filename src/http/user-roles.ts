@@ -138,9 +138,10 @@ const updateRoleRoute = route({
       .strictObject({
         areas: z.record(z.string(), roleLevelSchema),
         sections: z.array(z.string()),
+        description: z.string().nullable().optional(),
       })
       .optional()
-      .describe("The access the caller read. Other stored access fails with 409."),
+      .describe("The access and optional description the caller read. A mismatch fails with 409."),
   }),
   responses: {
     200: { description: "The updated role", schema: RbacRoleSchema },
@@ -148,7 +149,9 @@ const updateRoleRoute = route({
     401: { description: "Unauthorized" },
     403: { description: "Built-in role or insufficient permissions" },
     404: { description: "Role not found" },
-    409: { description: "`role_changed`: the stored access is not `expected`" },
+    409: {
+      description: "`role_changed`: the stored access or description differs from `expected`",
+    },
   },
   rbac: { permission: "user.role.manage" },
 });
@@ -242,11 +245,12 @@ function resolveRoleGrants(
 }
 
 function sameAccess(
-  expected: { areas: Record<string, Level>; sections: string[] },
+  expected: { areas: Record<string, Level>; sections: string[]; description?: string | null },
   stored: RbacRoleCatalogEntry,
 ): boolean {
   const pages = new Set<string>(expected.sections);
   return (
+    (expected.description === undefined || expected.description === stored.description) &&
     AREAS.every(({ id }) => (expected.areas[id] ?? "none") === (stored.areas?.[id] ?? "none")) &&
     pages.size === stored.sections.length &&
     stored.sections.every((page) => pages.has(page))

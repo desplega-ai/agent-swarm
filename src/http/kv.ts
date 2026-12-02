@@ -11,7 +11,7 @@ import {
   listKv,
   upsertKv,
 } from "../be/db";
-import { getUserGrant } from "../be/rbac-roles";
+import { canAccessUserNamespace, getUserGrant } from "../be/rbac-roles";
 import { MAX_KV_BODY_BYTES } from "../kv-limits";
 import { mcpOverflowAuthError } from "../kv-overflow";
 import {
@@ -101,6 +101,7 @@ const kvEntryViewSchema = KvEntrySchema.extend({ view: kvViewSchema.optional() }
 
 const RESPONSES_GET = {
   200: { description: "KV entry (or a path/offset/limit view of it)", schema: kvEntryViewSchema },
+  403: { description: "Caller may not read this namespace" },
   404: { description: "KV entry not found or expired" },
   400: { description: "Validation error, unresolvable namespace, or invalid view path" },
 } as const;
@@ -124,6 +125,7 @@ const kvListResponseSchema = z.object({
 const RESPONSES_LIST = {
   200: { description: "KV entries in the resolved namespace", schema: kvListResponseSchema },
   400: { description: "Validation error or unresolvable namespace" },
+  403: { description: "Caller may not read this namespace" },
 } as const;
 
 // Header-resolved (key in path)
@@ -428,6 +430,9 @@ async function authorizeRead(
     privateNamespaceError(namespace, { isLead: ctx.isLead }) ??
     mcpOverflowAuthError(namespace, ctx.callerAgentId);
   if (readErr) return { status: 403, message: readErr };
+  if (!(await canAccessUserNamespace(namespace, authUserId(getRequestAuth(req))))) {
+    return { status: 403, message: "Reading another user's KV namespace requires full access" };
+  }
   // `apps:<appId>` holds app rows: apply the app row GET routes' admission and check.
   if (namespace === "apps" || namespace.startsWith("apps:")) {
     const userId = authUserId(getRequestAuth(req));

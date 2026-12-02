@@ -644,6 +644,10 @@
       "description": "HTTP and MCP status changes and MCP deletion preserve the last active admin.",
       "scenarios": ["rbac-last-admin"]
     },
+    "rbac-access-reads": {
+      "description": "User KV reads and lists require ownership or a grant-all role. Agents and the operator retain access.",
+      "scenarios": ["rbac-access-reads"]
+    },
     "rbac-write-rechecks": {
       "description": "Role writes and approval votes recheck permissions, REST and MCP refuse merge sources, invalid defaults grant viewer, and invites refuse unknown keys.",
       "scenarios": ["rbac-write-rechecks"]

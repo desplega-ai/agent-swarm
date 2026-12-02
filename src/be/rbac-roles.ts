@@ -8,6 +8,8 @@ import {
   isSectionId,
   LEGACY_OPEN_SECTIONS,
 } from "../rbac/sections";
+import { userAccessTopic } from "../realtime/access-topics";
+import { realtimeBus } from "../realtime/bus";
 import { invalidateTelemetryUserRole } from "../telemetry-identity";
 import type { WorkflowDefinition } from "../types";
 import { isEnvFlagEnabled } from "../utils/env-flag";
@@ -363,6 +365,19 @@ export async function getUserGrant(userId: string): Promise<EffectiveGrant> {
   return { grantsAll: false, verbs };
 }
 
+export async function canAccessUserNamespace(
+  namespace: string,
+  userId: string | undefined,
+): Promise<boolean> {
+  return (
+    !userId ||
+    !namespace.startsWith("user:") ||
+    namespace === `user:${userId}` ||
+    !isRbacEnabled() ||
+    (await getUserGrant(userId)).grantsAll
+  );
+}
+
 export async function attachRole(userId: string, roleName: string): Promise<void> {
   await getStorage().transaction(async () => {
     const roleId = await requireRoleId(roleName);
@@ -444,7 +459,10 @@ export async function invalidateRoleHoldersAfterCommit(roleId: string): Promise<
   const storage = getStorage();
   const holders = await storage.repos.rbac.listRoleHolderIds(roleId);
   storage.afterCommit(() => {
-    for (const userId of holders) invalidateTelemetryUserRole(userId);
+    for (const userId of holders) {
+      invalidateTelemetryUserRole(userId);
+      realtimeBus.publish(userAccessTopic(userId), null);
+    }
   });
 }
 
@@ -573,7 +591,10 @@ export async function setUserRoles(
     if (gated.length > 0) {
       await revokeAllUserCredentials(userId, { kind: "system", id: "operator-granted-role" });
     }
-    storage.afterCommit(() => invalidateTelemetryUserRole(userId));
+    storage.afterCommit(() => {
+      invalidateTelemetryUserRole(userId);
+      realtimeBus.publish(userAccessTopic(userId), null);
+    });
     return { before: current.map((r) => r.name), after: wanted.map((r) => r.name).sort() };
   });
 }
@@ -699,6 +720,52 @@ function titleTargetRole(title: string | null): string | null {
 
 type TitleRole = Pick<RoleRow, "id" | "name" | "isBuiltin" | "grantsAll">;
 
+async function approvalResponderRoleIds(rbac: Storage["repos"]["rbac"]): Promise<Set<string>> {
+  return new Set(
+    (await rbac.listRolePermissions())
+      .filter(({ verb }) => verb === "approval.respond")
+      .map(({ roleId }) => roleId),
+  );
+}
+
+function inspectApprovers(
+  approvers: unknown,
+  roleByName: ReadonlyMap<string, TitleRole>,
+  canRespond: ReadonlySet<string>,
+  definition = false,
+): string[] {
+  const names = (approvers as { roles?: unknown } | undefined)?.roles;
+  if (!Array.isArray(names)) return [];
+  const findings: string[] = [];
+  for (const name of names) {
+    if (typeof name !== "string") continue;
+    if (definition && /\{\{[\s\S]*?\}\}/.test(name)) {
+      findings.push(`${JSON.stringify(name)} is dynamic and cannot be checked`);
+      continue;
+    }
+    const role = roleByName.get(name);
+    if (!role || (role.grantsAll !== 1 && !canRespond.has(role.id))) {
+      findings.push(
+        `${JSON.stringify(name)} ${role ? "lacks approval.respond" : "is not an RBAC role"}`,
+      );
+    }
+  }
+  return findings;
+}
+
+export async function approvalRoleWarnings(approvers: { roles?: string[] }): Promise<string[]> {
+  if (!approvers.roles?.length) return [];
+  const storage = getStorage();
+  const { rbac } = storage.repos;
+  return await storage.transaction(
+    async () => {
+      const roleByName = new Map((await rbac.listRoleHeads()).map((role) => [role.name, role]));
+      return inspectApprovers(approvers, roleByName, await approvalResponderRoleIds(rbac));
+    },
+    { readOnly: true },
+  );
+}
+
 async function planTitleMatches(storage: Storage, roles: Map<string, TitleRole>) {
   const { rbac, users } = storage.repos;
   const titled = (await users.listUsers()).filter(
@@ -745,28 +812,12 @@ async function reportTitleMatches(storage: Storage, apply: boolean): Promise<voi
   const report = await storage.transaction(
     async () => {
       const roles = await rbac.listRoleHeads();
-      const canRespond = new Set(
-        (await rbac.listRolePermissions())
-          .filter(({ verb }) => verb === "approval.respond")
-          .map(({ roleId }) => roleId),
-      );
+      const canRespond = await approvalResponderRoleIds(rbac);
       const roleByName = new Map(roles.map((role) => [role.name, role]));
       const findings: string[] = [];
-      function inspectApprovers(location: string, approvers: unknown, definition = false) {
-        const names = (approvers as { roles?: unknown } | undefined)?.roles;
-        if (!Array.isArray(names)) return;
-        for (const name of names) {
-          if (typeof name !== "string") continue;
-          if (definition && /\{\{[\s\S]*?\}\}/.test(name)) {
-            findings.push(`${location}: ${JSON.stringify(name)} is dynamic and cannot be checked`);
-            continue;
-          }
-          const role = roleByName.get(name);
-          if (!role || (role.grantsAll !== 1 && !canRespond.has(role.id))) {
-            findings.push(
-              `${location}: ${JSON.stringify(name)} ${role ? "lacks approval.respond" : "is not an RBAC role"}`,
-            );
-          }
+      function recordFindings(location: string, approvers: unknown, definition = false) {
+        for (const finding of inspectApprovers(approvers, roleByName, canRespond, definition)) {
+          findings.push(`${location}: ${finding}`);
         }
       }
       function inspectNode(
@@ -774,10 +825,10 @@ async function reportTitleMatches(storage: Storage, apply: boolean): Promise<voi
         node: { type: string; config?: Record<string, unknown> },
       ) {
         if (node.type === "human-in-the-loop")
-          inspectApprovers(location, node.config?.approvers, true);
+          recordFindings(location, node.config?.approvers, true);
         if (node.type === "system-one-decision") {
           const review = node.config?.humanReview as { approvers?: unknown } | undefined;
-          inspectApprovers(location, review?.approvers, true);
+          recordFindings(location, review?.approvers, true);
         }
         if (node.type === "foreach") {
           const body = node.config?.body as Parameters<typeof inspectNode>[1] | undefined;
@@ -791,7 +842,7 @@ async function reportTitleMatches(storage: Storage, apply: boolean): Promise<voi
         }
       }
       for (const request of await workflows.listPendingApprovalApprovers()) {
-        inspectApprovers(`Pending approval ${request.id}`, JSON.parse(request.approvers));
+        recordFindings(`Pending approval ${request.id}`, JSON.parse(request.approvers));
       }
 
       return { findings, users: await planTitleMatches(storage, roleByName) };

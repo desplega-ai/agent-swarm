@@ -29,7 +29,7 @@ import {
   recordApprovalVotes,
   resolveApprovalRequest,
 } from "../be/db";
-import { getUserGrant } from "../be/rbac-roles";
+import { approvalRoleWarnings, getUserGrant } from "../be/rbac-roles";
 import { getStorage } from "../be/storage";
 import { DefaultRoleConfigError } from "../be/swarm-config-guard";
 import { findUserById } from "../be/users";
@@ -443,7 +443,10 @@ const createRoute = route({
   responses: {
     201: {
       description: "Approval request created",
-      schema: z.object({ approvalRequest: ApprovalRequestSchema }),
+      schema: z.object({
+        approvalRequest: ApprovalRequestSchema,
+        warnings: z.array(z.string()).optional().describe("Listed roles that cannot respond."),
+      }),
     },
     400: { description: "Validation error" },
     403: { description: "Slack notifications require a lead agent" },
@@ -986,6 +989,7 @@ export async function handleApprovalRequests(
       return true;
     }
     const questions = normalized.questions;
+    const warnings = await approvalRoleWarnings(parsed.body.approvers);
 
     const id = crypto.randomUUID();
     // Prefer a trusted authenticated user (never client-controlled); else fall
@@ -1029,6 +1033,7 @@ export async function handleApprovalRequests(
 
     createRoute.respond(res, 201, {
       approvalRequest: await toApprovalRequestResponse(request),
+      ...(warnings.length > 0 ? { warnings } : {}),
     });
     return true;
   }

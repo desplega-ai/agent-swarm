@@ -17332,6 +17332,13 @@
                         "createdAt",
                         "updatedAt"
                       ]
+                    },
+                    "warnings": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "Listed roles that cannot respond."
                     }
                   },
                   "required": [
@@ -29882,6 +29889,16 @@
               }
             }
           },
+          "403": {
+            "description": "Caller may not read this namespace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "404": {
             "description": "KV entry not found or expired",
             "content": {
@@ -30232,6 +30249,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "Caller may not read this namespace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -30365,6 +30392,16 @@
           },
           "400": {
             "description": "Validation error, unresolvable namespace, or invalid view path",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller may not read this namespace",
             "content": {
               "application/json": {
                 "schema": {
@@ -30750,6 +30787,16 @@
           },
           "400": {
             "description": "Validation error or unresolvable namespace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller may not read this namespace",
             "content": {
               "application/json": {
                 "schema": {
@@ -73647,6 +73694,12 @@
                         "items": {
                           "type": "string"
                         }
+                      },
+                      "description": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
                       }
                     },
                     "required": [
@@ -73654,7 +73707,7 @@
                       "sections"
                     ],
                     "additionalProperties": false,
-                    "description": "The access the caller read. Other stored access fails with 409."
+                    "description": "The access and optional description the caller read. A mismatch fails with 409."
                   }
                 },
                 "additionalProperties": false
@@ -73714,7 +73767,7 @@
             }
           },
           "409": {
-            "description": "`role_changed`: the stored access is not `expected`",
+            "description": "`role_changed`: the stored access or description differs from `expected`",
             "content": {
               "application/json": {
                 "schema": {

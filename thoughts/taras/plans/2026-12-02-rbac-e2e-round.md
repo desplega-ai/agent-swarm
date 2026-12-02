@@ -234,16 +234,18 @@ Another person's `user:<id>` KV needs admin. An open app socket stops getting ev
 - D6: two PATCHes with the same `expected` description: the second gets 409.
 - D4: create an approval listing `viewer`: 201 with a warning that names `viewer`; listing `admin`: no warning.
 
+**Done (2026-12-02), additions from review:** the `user:<id>` gate (`canAccessUserNamespace`) also covers realtime rooms (WebSocket join, HTTP room GET, script SDK, MCP room-get). Sockets use the REST active-user predicate. Merge and deletion also publish the user access topic. A presence update cannot undo an eviction. Follow-ups (not in this round): RBAC enabled by config reload does not re-check open sockets; removing an app page keeps its presence members; app deletion leaves the rows channel; row events during a re-check are dropped (polling covers them); the dashboard ignores eviction frames; `kv.write.any` can write another person's `user:<id>` KV.
+
 ### Success Criteria:
 
 #### Automated Verification:
-- [ ] Scenarios pass: `bun run e2e --only rbac-access-reads,realtime-apps-guards,rbac-role-management,workflow-approvals`
-- [ ] KV scenarios still pass: `bun run e2e --only kv-app-namespace-read,script-durable-objects`
-- [ ] OpenAPI is fresh: `bun run docs:openapi && git diff --exit-code openapi.json`
-- [ ] Checks pass: `bun run check:local`
+- [x] Scenarios pass: `bun run e2e --only rbac-access-reads,realtime-apps-guards,rbac-role-management,workflow-approvals`
+- [x] KV scenarios still pass: `bun run e2e --only kv-app-namespace-read,script-durable-objects`
+- [x] OpenAPI is fresh: `bun run docs:openapi && git diff --exit-code openapi.json`
+- [x] Checks pass: `bun run check:local`
 
 #### Automated QA:
-- [ ] On the throwaway stack with the dashboard (`VITE_PROXY_TARGET=http://localhost:3415 bunx vite --port 5415`), the agent opens an app as a requester with `agent-browser` (`AGENT_BROWSER_SESSION=rbac-round-qa`), removes the role's app access through the API, and confirms that the open page stops updating and shows an error instead of stale rows.
+- [x] On the throwaway stack with the dashboard (`VITE_PROXY_TARGET=http://localhost:3415 bunx vite --port 5415`), the agent opens an app as a requester with `agent-browser` (`AGENT_BROWSER_SESSION=rbac-round-qa`), removes the role's app access through the API, and confirms that the open page stops updating and shows an error instead of stale rows. Result (2026-12-02): the socket gets error frames within 12 ms and new rows never show. The page shows the polling alert "Query failed ... Showing the last rows that loaded"; the dashboard ignores the realtime error frame itself (follow-up).
 
 #### Manual Verification:
 - [ ] None.

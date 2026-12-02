@@ -5089,6 +5089,8 @@ export interface paths {
                                     };
                                 };
                             };
+                            /** @description Listed roles that cannot respond. */
+                            warnings?: string[];
                         };
                     };
                 };
@@ -11203,6 +11205,15 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
+                /** @description Caller may not read this namespace */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
                 /** @description KV entry not found or expired */
                 404: {
                     headers: {
@@ -11459,6 +11470,15 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
+                /** @description Caller may not read this namespace */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
             };
         };
         put?: never;
@@ -11514,6 +11534,15 @@ export interface paths {
                 };
                 /** @description Validation error, unresolvable namespace, or invalid view path */
                 400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Caller may not read this namespace */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -11766,6 +11795,15 @@ export interface paths {
                 };
                 /** @description Validation error or unresolvable namespace */
                 400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Caller may not read this namespace */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -39889,12 +39927,13 @@ export interface operations {
                         "usage-budgets"?: "none" | "view" | "manage";
                     };
                     sections?: ("home" | "sessions" | "files" | "pages" | "apps" | "schedules" | "workflows" | "approvals" | "channels" | "tools" | "ai-providers" | "agents" | "tasks" | "skills" | "memory" | "scripts" | "usage" | "people" | "roles" | "configuration" | "extensions" | "runtime-pools" | "repos" | "debug" | "secrets" | "templates" | "playground" | "fetch-credentials")[];
-                    /** @description The access the caller read. Other stored access fails with 409. */
+                    /** @description The access and optional description the caller read. A mismatch fails with 409. */
                     expected?: {
                         areas: {
                             [key: string]: "none" | "view" | "manage";
                         };
                         sections: string[];
+                        description?: string | null;
                     };
                 };
             };
@@ -39945,7 +39984,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description `role_changed`: the stored access is not `expected` */
+            /** @description `role_changed`: the stored access or description differs from `expected` */
             409: {
                 headers: {
                     [name: string]: unknown;
