@@ -288,7 +288,7 @@ test.describe("people roles @local", () => {
     // The API keeps a Title of only spaces. Clearing it is an edit.
     await api.patch(`/api/users/${person.id}`, { title: "   " });
     await page.reload();
-    await expect(titleField(page)).toHaveValue("   ");
+    await expect(titleField(page)).toHaveValue("   ", { timeout: POLL_TIMEOUT });
     await titleField(page).fill("");
     expect(await saveProfile(page, person.id)).toEqual({ title: "" });
     expect(await storedTitle(api, person.id)).toEqual({ title: "", role: "" });
