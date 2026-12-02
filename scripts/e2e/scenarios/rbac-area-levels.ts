@@ -529,6 +529,15 @@ export const rbacAreaLevels: Scenario = {
             },
           });
           expectStatus(hooked, [403], "Configuration Manage cannot create a repo with hooks");
+          const plain = await api("POST", "/api/repos", {
+            apiKey,
+            body: {
+              url: `https://github.com/rbac-area/${ctx.nonce}-plain`,
+              name: `rbac-area-${ctx.nonce}-plain`,
+            },
+          });
+          expectStatus(plain, [403], "Configuration Manage cannot pick a url and clone path");
+          expect(asRecord(plain.json).error === execMessage, `repo create: ${plain.text}`);
           expectStatus(await api("DELETE", repoPath), [200], "remove the test repo");
 
           for (const [verb, method, path, body] of [
@@ -575,6 +584,21 @@ export const rbacAreaLevels: Scenario = {
           });
           expectStatus(unchanged, [200], "Agents Manage resends the same setup script");
           expect((await setupScript()) === stored, "the refused write left the script as it was");
+          // A resent script is not written, so it cannot undo an admin edit made in between.
+          for (let round = 0; round < 5; round++) {
+            const edited = `echo rbac-race-${round}-${ctx.nonce}`;
+            const before = await setupScript();
+            const [byOperator, resent] = await Promise.all([
+              api("PUT", profile, { body: { setupScript: edited } }),
+              api("PUT", profile, {
+                apiKey,
+                body: { setupScript: before ?? "", description: `RBAC race ${round}` },
+              }),
+            ]);
+            expectStatus(byOperator, [200], `round ${round}: the operator edits the script`);
+            expectStatus(resent, [200, 403], `round ${round}: the resent script`);
+            expect((await setupScript()) === edited, `round ${round}: the operator edit stays`);
+          }
 
           const admin = await api("POST", "/api/users", {
             body: { name: `Setup script admin ${ctx.nonce}` },

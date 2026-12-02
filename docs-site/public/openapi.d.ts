@@ -21016,7 +21016,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Only the lead, the operator or a user can turn allowMerge on or set a mergePolicy. Enabling hooks also needs the lead, the operator or an admin */
+                /** @description Only the lead, the operator or a user can turn allowMerge on or set a mergePolicy. A person needs admin to create a repo, and an agent needs the lead to enable hooks */
                 403: {
                     headers: {
                         [name: string]: unknown;

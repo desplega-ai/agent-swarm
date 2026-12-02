@@ -1064,16 +1064,19 @@ export async function handleAgentsRest(
 
     // A worker runs the setup script as bash at boot, with the swarm credentials. A person
     // who may edit agent profiles may still not change it: that needs an admin-only verb.
-    // An unchanged value passes, so a client that resends the whole profile keeps working.
+    // An unchanged value passes, so a client that resends the whole profile keeps working,
+    // but it is not written: the write must not undo an admin's edit made since the read.
+    let setupScript = body.setupScript;
     const setupScriptWriter = authUserId(getRequestAuth(req));
-    if (body.setupScript !== undefined && setupScriptWriter && isRbacEnabled()) {
+    if (setupScript !== undefined && setupScriptWriter && isRbacEnabled()) {
       const grant = await getUserGrant(setupScriptWriter);
       if (!grant.grantsAll && !grant.verbs.has("agent.setup-script.write")) {
         const current = await getAgentById(parsed.params.id);
-        if (current && (current.setupScript ?? "") !== body.setupScript) {
+        if (current && (current.setupScript ?? "") !== setupScript) {
           jsonError(res, "Forbidden: writing a setup script needs 'agent.setup-script.write'", 403);
           return true;
         }
+        setupScript = undefined;
       }
     }
 
@@ -1108,7 +1111,7 @@ export async function handleAgentsRest(
           claudeMd: body.claudeMd,
           soulMd: body.soulMd,
           identityMd: body.identityMd,
-          setupScript: body.setupScript,
+          setupScript,
           toolsMd: body.toolsMd,
           heartbeatMd: body.heartbeatMd,
           // Only include the key when the client sent it, so `null` (reset)
