@@ -607,6 +607,15 @@ The sweep timed gaps between successive task starts. It did not time prep or a s
 
 With 24 tasks waiting, claims outran starts, so the start rate is 1.6 per second. The rule then estimates `ceil(3.0 × 1.6) = 5` slots, against `floor(20 / 3) = 6` for the guide cap. Treat 5 as a rough estimate: the observed knee was 6.
 
+Production check: one lead worker moved from 1 to 4 prep slots. Pickup is the time from task creation to its first progress update. A burst task had at least 2 other tasks for the same worker created in the 60 seconds before it. Before is the 3 days up to the change, after is the following 24 hours:
+
+| Burst pickup | Tasks | Median | Slowest 10% |
+|---|---|---|---|
+| Before, 1 slot | 41 | 9.3 s | 60.6 s |
+| After, 4 slots | 9 | 9.2 s | 22.6 s |
+
+Only 9 burst tasks arrived after the change, so the drop is suggestive, not proven. Pickup for tasks outside a burst stayed at about 9 s median.
+
 ## Task titles
 
 `TASK_AUTO_TITLE_ENABLED` (boolean, default `true`, applies on save) gives every new task a short display title. Right after a task is created, the API sends the prompt to a small model and stores the answer as the task title. The sessions sidebar and task lists show that title instead of the first line of the prompt. A title a person sets (session rename) is never replaced, and a prompt shorter than 48 characters keeps the prompt as its title.
