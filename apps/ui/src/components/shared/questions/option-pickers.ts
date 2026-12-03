@@ -7,7 +7,12 @@ import type { ApprovalQuestion } from "@/api/types";
  * It differs from every option value, so any supplied string stays selectable.
  */
 export function otherChoice(question: ApprovalQuestion): string | undefined {
-  if (!question.allowOther) return undefined;
+  // The API accepts allowOther on any question; only selects have an Other answer.
+  if (
+    !question.allowOther ||
+    (question.type !== "single-select" && question.type !== "multi-select")
+  )
+    return undefined;
   let choice = "agent-swarm:other";
   while (question.options?.some((option) => option.value === choice)) choice += "'";
   return choice;

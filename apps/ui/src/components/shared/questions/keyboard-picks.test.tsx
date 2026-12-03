@@ -359,6 +359,18 @@ describe.each(surfaces)("%s keyboard picks on a select with Other", (surface) =>
     expect(await view.submit()).toEqual(["v9", "ap"]);
   });
 
+  test("a boolean question ignores allowOther: key 0 keeps the Yes pick", async () => {
+    const view = await mount(surface, {
+      id: "ok",
+      type: "boolean",
+      label: "Ok?",
+      allowOther: true,
+    });
+    await view.press("1");
+    await view.press("0");
+    expect(await view.submit()).toBe(true);
+  });
+
   test("a select without Other still toggles from the keyboard", async () => {
     const view = await mount(surface, { ...multi, allowOther: undefined });
     expect(view.otherChecked()).toBe(false);
