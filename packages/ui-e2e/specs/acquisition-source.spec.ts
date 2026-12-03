@@ -126,6 +126,39 @@ test.describe("how did you hear about us", () => {
     await clean.assertClean();
   });
 
+  test("an edit to a stored Other waits for the user ID, then stores and posts", async ({
+    page,
+    api,
+    clean,
+  }) => {
+    const posts = await stubFeedback(page);
+    for (const [key, value] of [
+      ["SWARM_ORG_ACQUISITION_SOURCE", "other"],
+      ["SWARM_ORG_ACQUISITION_DETAIL", "A podcast"],
+    ]) {
+      await api.put("/api/config", { scope: "global", key, value, isSecret: false });
+    }
+    const releaseUsers = await holdRequests(page, "GET", "/api/users");
+    await page.goto("/setup?step=source");
+    const where = page.getByLabel("Where? (optional)");
+    await expect(where).toHaveValue("A podcast");
+    // An edit saved before the user ID resolves stored the text and never posted it.
+    await expect(where).toBeDisabled();
+    releaseUsers();
+    await expect(where).toBeEnabled();
+    await where.fill("A friend's Discord");
+    await where.blur();
+
+    await expect
+      .poll(() => posts.at(-1)?.message)
+      .toBe("[acquisition] source=other surface=setup\nA friend's Discord");
+    const { configs } = await api.get<{ configs: ConfigRow[] }>("/api/config?scope=global");
+    expect(configs.find((row) => row.key === "SWARM_ORG_ACQUISITION_DETAIL")?.value).toBe(
+      "A friend's Discord",
+    );
+    await clean.assertClean();
+  });
+
   test("a save in flight holds Skip, so a skipped step never stores an answer", async ({
     page,
     api,

@@ -87,7 +87,8 @@ function SourceForm({ onboarding, act }: Pick<StepProps, "onboarding" | "act">) 
     dirty:
       (pickDraft !== null || detailDraft !== null) &&
       (answer !== storedAnswer || step.status !== "done" || step.method !== pick),
-    ready: pick !== null,
+    // No save before the user ID resolves: the post needs it, and a stored answer never posts again.
+    ready: pick !== null && ready,
     save: async () => {
       if (!pick) return;
       // Unread rows compare as empty, so a save would overwrite stored values.
@@ -177,6 +178,8 @@ function SourceForm({ onboarding, act }: Pick<StepProps, "onboarding" | "act">) 
             value={detail}
             maxLength={ACQUISITION_DETAIL_MAX}
             placeholder="A friend's Discord server"
+            // An edit before the user ID resolves would store with no post.
+            disabled={!ready}
             onChange={(event) => setDetailDraft(event.target.value)}
             onBlur={answerSave.commit}
           />
