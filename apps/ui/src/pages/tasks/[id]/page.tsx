@@ -13,12 +13,12 @@ import {
 } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
-import { requesterOutput } from "@/lib/requester-output";
 import {
   renderTaskCitationSources,
   renderTaskCitations,
   type TaskCitation,
 } from "../../../../../../src/utils/task-citations";
+import { requesterOutput } from "../../../lib/requester-output";
 import "streamdown/styles.css";
 import { useAgents } from "@/api/hooks/use-agents";
 import { useSessionCosts } from "@/api/hooks/use-costs";

@@ -876,7 +876,7 @@ Use `{who}` for the wait target (empty for timers), `{when}` for the complete ch
 `{tz}` for the zone abbreviation or offset at the scheduled instant. For example,
 `Update from {who} by {when}.` can read “Update from the team by tomorrow 09:00 CET.”
 
-An agent can supply a single requester-facing `statusText` of up to 160 characters without URLs.
+An agent can supply a single requester-facing `statusText` of up to 160 characters without URLs. Bare domains count as links, including names such as `README.md` that also identify files.
 It replaces the template and is followed by “Next update by {when}.” The wake-up note stays in the agent handoff.
 
 ### Slack task-tree visibility

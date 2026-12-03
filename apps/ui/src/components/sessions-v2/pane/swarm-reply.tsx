@@ -10,8 +10,8 @@ import { TaskPromptAttachments } from "@/components/shared/task-attachments-sect
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { formatRelative } from "@/lib/relative-time";
-import { requesterOutput } from "@/lib/requester-output";
 import { TERMINAL_STATUSES } from "@/lib/task-activity";
+import { requesterOutput } from "../../../lib/requester-output";
 
 /** Opens the task that wrote a reply, in the same tab. Muted like `MessageCopyButton`. */
 function MessageTaskLink({ taskId }: { taskId: string }) {

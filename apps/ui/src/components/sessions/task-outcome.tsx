@@ -20,9 +20,9 @@ import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard";
 import { parseJsonOutput } from "@/lib/json-output";
-import { requesterOutput } from "@/lib/requester-output";
 import { type TaskReason, taskReason } from "@/lib/task-reason";
 import { cn, normalizeNewlines } from "@/lib/utils";
+import { requesterOutput } from "../../lib/requester-output";
 
 /**
  * The text a completed task's Copy writes: the output with citations

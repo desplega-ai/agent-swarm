@@ -1,5 +1,5 @@
-import { requesterOutput } from "@/lib/requester-output";
 import { renderTaskCitations } from "../../../../../src/utils/task-citations";
+import { requesterOutput } from "../../lib/requester-output";
 /**
  * Sessions surface (Phase 4 ≥1.76.0) — task-detail Sheet, opened from a
  * timeline `<TaskCard>` click.
