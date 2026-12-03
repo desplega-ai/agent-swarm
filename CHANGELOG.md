@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.16.6] - 2026-12-03
+
+### Changed
+- RBAC: writing an agent setup script, a repo's `url`, `clonePath` or `hooks`, and extensions now needs an admin-only verb (`agent.setup-script.write`, `repo.exec-config.write`); migration 406 drops these code-running verbs from stored custom roles (#3884).
+- Worker image: the bun install cache lives on the workspace volume (`BUN_INSTALL_CACHE_DIR=/workspace/personal/.bun-cache`) so worktrees hardlink `node_modules` (#3896); root npm installs skip dependency lifecycle scripts (#3905); claude-code, codex, claude-managed, gemini, grok, qwen, kiro, amp and copilot bumped (#3891, #3898).
+- Docs: production sizing guidance for `RUNNER_PREP_CONCURRENCY` (#3885, #3903); TLA+ specs synced with main (#3890); seeded skill patches (#3888).
+
+### Fixed
+- Scheduler: manual one-time runs are claimed before dispatch (#3893).
+- Workflows: a failed schedule binding no longer affects the others (#3872); retry validation resolves input aliases (#3895).
+- MCP proxy: API-owned config rows stay out of MCP header resolution (#3847).
+- UI: retrying a task keeps the model selection intent (#3826); person detail stays out of the persisted query cache (#3901); a cold dev start gets its own Vite optimizer cache (#3908).
+
 ## [2.16.5] - 2026-12-02
 
 ### Added
