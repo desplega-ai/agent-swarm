@@ -14,6 +14,7 @@ on:
       - "package.json"
       - "scripts/sync-chart-version.ts"
       - "scripts/check-chart-postgres.sh"
+      - "scripts/check-chart-service-accounts.ts"
   workflow_dispatch:
 
 concurrency:
@@ -79,6 +80,9 @@ jobs:
 
       - name: Chart tests — Postgres engine (DATABASE_URL Secret, Litestream off, one replica)
         run: bash scripts/check-chart-postgres.sh ${{ env.CHART_PATH }}
+
+      - name: Chart tests — ServiceAccounts (pool pods off the API ServiceAccount)
+        run: bun scripts/check-chart-service-accounts.ts ${{ env.CHART_PATH }}
 
       - name: Render — agent-fs local storage example
         run: |
