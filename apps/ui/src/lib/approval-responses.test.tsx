@@ -94,8 +94,22 @@ describe("config questions", () => {
       { value: "two", label: "Two" },
     ];
     const questions: ApprovalQuestion[] = [
-      { id: "single", type: "single-select", label: "One", required: true, options, allowOther: true },
-      { id: "multi", type: "multi-select", label: "Many", required: true, options, allowOther: true },
+      {
+        id: "single",
+        type: "single-select",
+        label: "One",
+        required: true,
+        options,
+        allowOther: true,
+      },
+      {
+        id: "multi",
+        type: "multi-select",
+        label: "Many",
+        required: true,
+        options,
+        allowOther: true,
+      },
       { id: "closed", type: "single-select", label: "Closed", required: true, options },
     ];
 
