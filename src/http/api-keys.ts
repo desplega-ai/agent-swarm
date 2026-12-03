@@ -875,6 +875,10 @@ async function applyCredentialSelect(input: {
       };
     };
     const all = Array.from({ length: input.totalKeys }, (_, i) => candidate(i));
+    // Server-owned: the keys the next handler may return. Never read back from the handler-visible payload.
+    let allowed = new Map(
+      all.filter((c) => c.blockedBy === null).map((c) => [c.index, structuredClone(c)]),
+    );
     const outcome = await dispatchPre(
       "pre.credential.select",
       {
@@ -888,25 +892,26 @@ async function applyCredentialSelect(input: {
       },
       {
         timeoutMs: CREDENTIAL_SELECT_TIMEOUT_MS,
-        // Only keys this handler was offered, each once. The offered objects replace the
+        // Each handler edits its own copy, so an in-place push or index rewrite stays with it.
+        isolatePayload: true,
+        // Only keys this handler was offered, each once. The server's objects replace the
         // returned ones, so a handler cannot rewrite a key's fields for the next handler.
-        transformModify: ({ data, currentPayload }) => {
-          const offered = new Map(
-            (currentPayload.candidates as CredentialCandidate[]).map((c) => [c.index, c]),
-          );
+        transformModify: ({ data }) => {
           const picked = Array.isArray(data.candidates)
             ? data.candidates.map((c) => (c as { index?: unknown } | null)?.index)
             : null;
           if (
             !picked ||
-            picked.some((i) => typeof i !== "number" || !offered.has(i)) ||
+            picked.some((i) => typeof i !== "number" || !allowed.has(i)) ||
             new Set(picked).size !== picked.length
           ) {
             throw new Error(
               "pre.credential.select must return a subset of event.candidates, each key once",
             );
           }
-          return { candidates: picked.map((i) => offered.get(i as number)) };
+          const prev = allowed;
+          allowed = new Map(picked.map((i) => [i as number, prev.get(i as number)!]));
+          return { candidates: [...allowed.values()].map((c) => structuredClone(c)) };
         },
       },
     );
@@ -917,6 +922,10 @@ async function applyCredentialSelect(input: {
     }
     if (outcome.action !== "modify") return { availableIndices: result.availableIndices };
     const kept = outcome.data.candidates.map((c) => c.index);
+    // Defence in depth: whatever the chain did, the answer is a duplicate-free subset of the draw.
+    if (new Set(kept).size !== kept.length || kept.some((i) => !available.has(i))) {
+      throw new Error("pre.credential.select chain returned a key outside the available set");
+    }
     return {
       availableIndices: kept,
       ordered: kept.some((index, k) => k > 0 && index < kept[k - 1]!),

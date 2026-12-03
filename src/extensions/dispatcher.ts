@@ -14,6 +14,8 @@ type DispatchOptions = { skipExtensionId?: string };
 type PreDispatchOptions<E extends PreEventName> = DispatchOptions & {
   /** Per-handler time limit for a hot path; never above `EXTENSION_HANDLER_TIMEOUT_MS`. */
   timeoutMs?: number;
+  /** Hand each handler a deep copy, so an in-place edit reaches neither the next handler nor the boundary. */
+  isolatePayload?: boolean;
   /** Boundary-specific reshaping of a modify result (runs before validateModify). */
   transformModify?: (args: {
     data: Record<string, unknown>;
@@ -480,7 +482,13 @@ async function runPreChain<E extends PreEventName>(
   let modified = false;
   for (const { loaded, handler } of handlers) {
     if (!isRegistered(loaded.record.id)) continue;
-    const run = await runHandler(loaded, handler, event, currentPayload, opts?.timeoutMs);
+    const run = await runHandler(
+      loaded,
+      handler,
+      event,
+      opts?.isolatePayload ? structuredClone(currentPayload) : currentPayload,
+      opts?.timeoutMs,
+    );
     if (!run.ok) continue;
     const result = run.result;
     if (

@@ -23,6 +23,21 @@ const extension: SwarmExtension = (api) => {
     if (mode === "FOREIGN") {
       return modify({ candidates: [...event.candidates, { ...event.candidates[0]!, index: 99 }] });
     }
+    // In-place edits of the event must not smuggle the rate-limited key 1 back into the draw.
+    if (mode === "MUTATEPUSH") {
+      event.candidates.push({ ...event.unavailable[0]!, blockedBy: null });
+      return modify({ candidates: event.candidates });
+    }
+    if (mode === "MUTATEUNSHIFT") {
+      const out = event.unavailable[0]!;
+      out.blockedBy = null;
+      event.candidates.unshift(out);
+      return modify({ candidates: event.candidates });
+    }
+    if (mode === "MUTATEINDEX") {
+      event.candidates[0]!.index = 1;
+      return modify({ candidates: event.candidates });
+    }
     if (mode === "BLOCK") return block("credsel probe blocks");
     if (mode === "SLOW") await new Promise((resolve) => setTimeout(resolve, 3_000));
     if (mode === "CTX" && event.agentId && event.taskId === "e2e-credsel-task" && !Number.isNaN(Date.parse(event.now))) {
@@ -149,6 +164,25 @@ export const credentialSelectHook: Scenario = {
       expectUntouched(slow.body, "slow");
       expect(slow.ms < 2_500, `slow handler held the request for ${slow.ms} ms`);
 
+      // --- A handler that edits the event in place cannot add the rate-limited key 1 back.
+      for (const mode of ["MUTATEPUSH", "MUTATEUNSHIFT", "MUTATEINDEX"]) {
+        const limited = await ctx.api("POST", "/api/keys/report-rate-limit", {
+          body: {
+            keyType: keyType(mode),
+            keySuffix: SUFFIXES[1],
+            keyIndex: 1,
+            rateLimitedUntil: new Date(Date.now() + 3_600_000).toISOString(),
+          },
+        });
+        expectStatus(limited, [200], `rate-limit key 1 for ${mode}`);
+        const body = (await available(mode)).body;
+        expectIndices(body, [0, 2], `${mode.toLowerCase()} fails open`);
+        expect(
+          body.extensionOrdered === undefined && body.extensionDroppedIndices === undefined,
+          `${mode}: extension fields set on an unchanged list: ${JSON.stringify(body)}`,
+        );
+      }
+
       // --- Agent, task and time reach the hook. Without the task id, the probe passes.
       expectIndices(
         (await available("CTX", { agentId: workerId, taskId: "e2e-credsel-task" })).body,
@@ -190,8 +224,8 @@ export const credentialSelectHook: Scenario = {
       );
       const failed = runs.filter((run) => run.action === "error" || run.action === "timeout");
       expect(
-        failed.length === 3 && runs.some((run) => run.action === "block"),
-        `Expected 3 failures (throw, foreign, slow) and a block, got ${JSON.stringify(
+        failed.length === 6 && runs.some((run) => run.action === "block"),
+        `Expected 6 failures (throw, foreign, slow, 3 in-place edits) and a block, got ${JSON.stringify(
           runs.map((run) => run.action),
         )}`,
       );
