@@ -165,7 +165,7 @@ The worker historically installed Bun once globally (`USER root`) and once for `
 
 ### 4b. Every Bun pin equals `package.json` `packageManager`
 
-Five pins: the builder `FROM oven/bun:<tag>` in `Dockerfile` and in `Dockerfile.worker`, the runtime `curl https://bun.sh/install | bash -s "bun-v<tag>"` in `worker-base`, `FROM oven/bun:<tag>` in `apps/evals/Dockerfile`, and the builder in `Dockerfile.ui`. The nginx base of `Dockerfile.ui` is pinned by digest and updated by Dependabot. `bun run check:bun-version` (merge gate) fails when any of them differs from `packageManager`. The `Dockerfile` runtime stage also copies `/usr/local/bin/bun` out of the builder, so the scripts-runtime sandbox children run the builder's Bun; keeping the pins equal is what makes "tested in CI on X, runs in prod on X" true.
+Five pins: the builder `FROM oven/bun:<tag>` in `Dockerfile` and in `Dockerfile.worker`, the `bun` stage `FROM oven/bun:<tag>` in `Dockerfile.worker` (`worker-base` copies its `/usr/local/bin/bun`; never pipe an install script into a shell, `src/tests/dockerfile-remote-scripts.test.ts` fails on it), `FROM oven/bun:<tag>` in `apps/evals/Dockerfile`, and the builder in `Dockerfile.ui`. The nginx base of `Dockerfile.ui` is pinned by digest and updated by Dependabot. `bun run check:bun-version` (merge gate) fails when any of them differs from `packageManager`. The `Dockerfile` runtime stage also copies `/usr/local/bin/bun` out of the builder, so the scripts-runtime sandbox children run the builder's Bun; keeping the pins equal is what makes "tested in CI on X, runs in prod on X" true.
 
 ### 4c. The worker binary is bytecode-compiled; the API binary is not
 

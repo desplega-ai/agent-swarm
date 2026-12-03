@@ -24,11 +24,6 @@ const FROM_OVEN_BUN = /^FROM oven\/bun:([^\s]+)/gm;
 const PINS: Pin[] = [
   { file: "Dockerfile", pattern: FROM_OVEN_BUN, what: "FROM oven/bun tag" },
   { file: "Dockerfile.worker", pattern: FROM_OVEN_BUN, what: "FROM oven/bun tag" },
-  {
-    file: "Dockerfile.worker",
-    pattern: /^RUN [^\n]*bun\.sh\/install \| [^\n]*bash -s "bun-v([^"]+)"/gm,
-    what: "runtime bun.sh/install pin",
-  },
   { file: "apps/evals/Dockerfile", pattern: FROM_OVEN_BUN, what: "FROM oven/bun tag" },
   {
     file: "Dockerfile.ui",
