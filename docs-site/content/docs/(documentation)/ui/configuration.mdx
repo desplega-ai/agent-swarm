@@ -866,7 +866,7 @@ label when it differs from the default.
 | --- | --- |
 | `DEFERRAL_TEXT_WAITING` | `Working on it with {who}. Next update by {when}.` |
 | `DEFERRAL_TEXT_CHECKING` | `Next update by {when}.` |
-| `DEFERRAL_HIDE_AGENT_NAMES` | `false`. Set to `true` to replace the wait target with “the team”. |
+| `DEFERRAL_HIDE_AGENT_NAMES` | `false`. Set to `true` to replace the wait target with “the team”. If the highest-priority setting is marked secret, the card also shows “the team”. |
 
 Set a global default here, or set a repository or agent entry in swarm config.
 Repository settings take precedence over agent settings, then global settings. New deferrals

@@ -136,18 +136,18 @@ export function renderWaitingOn(
   return `${watchedCount} task${watchedCount === 1 ? "" : "s"}`;
 }
 
-/** Only these public settings belong in requester-visible output. Never decrypt a secret row. */
+/** A secret override returns null without reading its value. An absent setting returns undefined. */
 async function deferralSetting(
   key: string,
   agentId: string,
   repoId?: string,
-): Promise<string | undefined> {
+): Promise<string | null | undefined> {
   const config = getStorage().repos.config;
   const row =
     (repoId ? await config.findConfigByScopeKey("repo", repoId, key) : null) ??
     (await config.findConfigByScopeKey("agent", agentId, key)) ??
     (await config.findConfigByScopeKey("global", null, key));
-  if (row) return row.isSecret ? undefined : row.value;
+  if (row) return row.isSecret ? null : row.value;
   const { getDeploymentEnvValue } = await import("@/http/core");
   return getDeploymentEnvValue(key);
 }
@@ -346,7 +346,7 @@ export const registerDeferTaskTool = (server: McpServer) => {
         ),
         deferralSetting("DEFERRAL_HIDE_AGENT_NAMES", agent.id, repoId),
       ]);
-      const hideNames = parseEnvFlag(hideSetting, false);
+      const hideNames = hideSetting === null || parseEnvFlag(hideSetting, false);
       const fallbackZone = process.env.SLACK_DEFAULT_TIMEZONE || process.env.TZ;
       const defaultTimezone = isValidTimezone(fallbackZone) ? fallbackZone : "UTC";
       const { tz } = await resolveRequesterTimezone(task.requestedByUserId, defaultTimezone);

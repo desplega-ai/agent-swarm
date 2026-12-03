@@ -400,7 +400,7 @@ async function publicDeferrals(
   ctx: ScenarioContext,
   worker: McpConnection,
   workerId: string,
-  watchedId: string,
+  watchedAgentId: string,
 ) {
   const name = `deferrals-${ctx.nonce}`;
   const vcsRepo = `acme/${name}`;
@@ -492,15 +492,38 @@ async function publicDeferrals(
       String((await defer("default template", true)).output).startsWith("Next update by "),
       "an empty template should restore the default",
     );
-    await set({ scope: "agent", scopeId: workerId, key: "DEFERRAL_HIDE_AGENT_NAMES", value: "1" });
-    const hidden = await defer("hide agent names", false, {
-      wakeOn: { event: "settled", taskId: watchedId },
-    });
-    expect(
-      hidden.waitingOn === "the team" &&
-        String(hidden.output).startsWith("Working on it with the team. Next update by "),
-      "the waiting subject should hide the agent name in both fields and output",
-    );
+    const hideNames = {
+      key: "DEFERRAL_HIDE_AGENT_NAMES",
+      scope: "agent" as const,
+      scopeId: workerId,
+    };
+    async function expectHidden(label: string) {
+      const watchedId = await createAssignedTask(
+        ctx,
+        watchedAgentId,
+        `watched work for ${label} ${ctx.nonce}`,
+      );
+      try {
+        const hidden = await defer(label, false, {
+          wakeOn: { event: "settled", taskId: watchedId },
+        });
+        expect(
+          hidden.waitingOn === "the team" &&
+            String(hidden.output).startsWith("Working on it with the team. Next update by "),
+          `${label}: the public subject and output should both hide the agent name`,
+        );
+      } finally {
+        await cancelQuietly(ctx, watchedId);
+      }
+    }
+    await set({ ...hideNames, value: "1" });
+    await expectHidden("hide agent names");
+    await set({ key: hideNames.key, value: "true" });
+    await set({ ...hideNames, isSecret: true, value: "true" });
+    await expectHidden("secret agent flag over a global true flag");
+    await set({ key: hideNames.key, value: "false" });
+    await set({ ...hideNames, isSecret: true, value: "false" });
+    await expectHidden("unreadable agent flag with hiding otherwise disabled");
   } finally {
     for (const id of configs) await deleteConfig(ctx, id);
     expectStatus(
@@ -595,7 +618,7 @@ export const coreTaskTools: Scenario = {
               await delegation(ctx, creator, creatorId, assignee, assigneeId, bystander, lead);
               await deferral(ctx, bystander);
               const probe = await createAssignedTask(ctx, bystanderId, `sql probe ${ctx.nonce}`);
-              await publicDeferrals(ctx, assignee, assigneeId, probe);
+              await publicDeferrals(ctx, assignee, assigneeId, bystanderId);
               await sqlTools(ctx, bystander, probe);
               await cancelQuietly(ctx, probe);
             });
