@@ -920,3 +920,7 @@ The seven `SLACK_REACTION_*` settings and `SLACK_STATUS_ICON_COMPLETED` support 
 Click **No icon** to remove this icon. Otherwise, enter an emoji shortcode such as `:eyes:`. If Slack rejects a reaction's emoji name, the reaction falls back to its default. The completed text icon renders the value as `:name:`; unknown emoji names appear literally, without a fallback. Remove the saved value to restore the deployment setting or default.
 
 Global saves apply through automatic reload. Empty or whitespace-only deployment values also disable; absent variables use defaults. Existing empty values now disable instead of falling back. Malformed nonempty shortcodes are rejected when saving. See [Slack reactions](/docs/integrations/slack) for lifecycle behavior and the existing limitation when changing acceptance names during an active task.
+
+## OpenAI Decisions gateway
+
+Set `OPENAI_DECISIONS_BASE_URL` in **Settings → Configuration** to a versioned base such as `https://gateway.example.com/v1`. The server appends `/decisions` and uses the global secret `OPENAI_DECISIONS_API_KEY` for bearer authentication. The setting applies to workflows and the Slack reply gate when they select the OpenAI provider. To evaluate the gate, use `{"provider":"openai","mode":"shadow"}`. A global setting overrides the deployment environment. The default is `https://api.openai.com/v1`.

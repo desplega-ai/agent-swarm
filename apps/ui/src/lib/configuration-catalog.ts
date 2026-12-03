@@ -1961,6 +1961,16 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
         restartRequired: true,
       },
       {
+        key: "OPENAI_DECISIONS_BASE_URL",
+        label: "OpenAI Decisions base URL",
+        description:
+          "Versioned API base for OpenAI Decisions requests from workflows and extensions.",
+        kind: "string",
+        defaultValue: "https://api.openai.com/v1",
+        placeholder: "https://gateway.example.com/v1",
+        docsUrl: `${DOCS}concepts/workflows`,
+      },
+      {
         key: "SYSTEM_ONE_DEFAULT_PROVIDER",
         label: "Default SystemOne provider",
         description:

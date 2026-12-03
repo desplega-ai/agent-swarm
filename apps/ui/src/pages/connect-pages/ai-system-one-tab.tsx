@@ -272,6 +272,11 @@ function HostRow({
             {key}
           </code>
         ))}
+        {host.optionalConfigKey ? (
+          <span className="max-w-full break-all text-xs text-muted-foreground">
+            Optional · <code>{host.optionalConfigKey}</code>
+          </span>
+        ) : null}
         {host.sharedWithLlms ? (
           <span className="text-xs text-muted-foreground">Shared with LLMs</span>
         ) : null}
@@ -308,6 +313,7 @@ function matchHosts(rows: SystemOneHostRow[], search: string): SystemOneHostRow[
       systemOneHostName(host),
       host.id,
       host.detail,
+      host.optionalConfigKey ?? "",
       ...systemOneModels(host),
       ...systemOneRequiredKeys(host).flat(),
     ].some((text) => text.toLowerCase().includes(q)),

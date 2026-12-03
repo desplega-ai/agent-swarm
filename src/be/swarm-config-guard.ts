@@ -26,6 +26,7 @@ import {
 import { INTERNAL_LLM_PROVIDER_OPTIONS, kindForModelString } from "../utils/internal-ai/models";
 import { CREDENTIAL_SELECTION_STRATEGIES } from "../utils/key-usage";
 import { normalizeOrgWebsite } from "../utils/org-website";
+import { systemOneEndpointFromBase } from "../utils/system-one-url";
 import { parseTaskToolManifest } from "../utils/task-tool-manifest";
 import { isTierConfigKey, validateTierConfigValue } from "./model-tier-keys";
 
@@ -652,6 +653,10 @@ const VALIDATED_KEYS: Record<string, ConfigValidator> = {
   // or a fragment would build a nonsense URL — reject those here rather than
   // letting workers fail one request at a time. Blank is meaningful and allowed:
   // it is how an operator reverts to openrouter.ai without deleting the row.
+  OPENAI_DECISIONS_BASE_URL: (value) =>
+    typeof value === "string" && (!value.trim() || systemOneEndpointFromBase(value, "/decisions"))
+      ? null
+      : "Invalid OpenAI Decisions base URL. Use HTTPS (HTTP for loopback) without credentials, query, or fragment.",
   OPENROUTER_BASE_URL: (value) =>
     validateHttpBaseUrl(
       value,
