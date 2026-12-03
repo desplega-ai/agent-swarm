@@ -107,6 +107,8 @@ async function mount(question: ApprovalQuestion) {
     );
   const type = async (text: string) => {
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    // The field is hidden until Other is picked.
+    if (!other()) await click("Other");
     for (const ch of text) {
       await act(async () => {
         const input = other();
@@ -122,15 +124,20 @@ async function mount(question: ApprovalQuestion) {
       other()?.dispatchEvent(new Event("input", { bubbles: true }));
     });
   };
-  const choice = (label: string) =>
-    [...container.querySelectorAll<HTMLElement>('[role="checkbox"], [role="radio"]')].find((el) =>
-      el.textContent?.includes(label),
+  function choice(label: string) {
+    return [...container.querySelectorAll<HTMLElement>('[role="checkbox"], [role="radio"]')].find(
+      (el) => el.textContent?.includes(label),
     );
-  const click = async (label: string) => act(async () => choice(label)?.click());
+  }
+  async function click(label: string) {
+    await act(async () => choice(label)?.click());
+  }
+  // The checked options; `otherChecked` reports the Other choice.
   const checked = () =>
-    [...container.querySelectorAll<HTMLElement>('[aria-checked="true"]')].map((el) =>
-      el.textContent?.trim(),
-    );
+    [...container.querySelectorAll<HTMLElement>('[aria-checked="true"]')]
+      .map((el) => el.textContent?.trim())
+      .filter((label) => label !== "Other");
+  const otherChecked = () => choice("Other")?.getAttribute("aria-checked") === "true";
   const key = async (option: string) =>
     act(async () => {
       if (question.type === "single-select") return setOutside(option);
@@ -139,7 +146,7 @@ async function mount(question: ApprovalQuestion) {
         selected.includes(option) ? selected.filter((v) => v !== option) : [...selected, option],
       );
     });
-  return { value: () => value, other, type, clear, click, checked, key };
+  return { value: () => value, other, type, clear, click, checked, otherChecked, key };
 }
 
 describe("multi-select Other", () => {
@@ -195,7 +202,7 @@ describe("single-select Other", () => {
     expect(view.checked()).toEqual([]);
     await view.click("Bravo");
     expect(view.value()).toBe("b");
-    expect(view.other()?.value).toBe("");
+    expect(view.other()).toBeNull();
     expect(view.checked()).toEqual(["Bravo"]);
   });
 
@@ -204,7 +211,7 @@ describe("single-select Other", () => {
     await view.type("canary");
     await view.key("c");
     expect(view.value()).toBe("c");
-    expect(view.other()?.value).toBe("");
+    expect(view.other()).toBeNull();
     expect(view.checked()).toEqual(["Charlie"]);
   });
 
@@ -213,7 +220,7 @@ describe("single-select Other", () => {
     await view.type("canary");
     await view.click("Bravo");
     expect(view.value()).toBe("b");
-    expect(view.other()?.value).toBe("");
+    expect(view.other()).toBeNull();
   });
 
   test("typing after a pick replaces it", async () => {
@@ -225,10 +232,44 @@ describe("single-select Other", () => {
   });
 });
 
+describe("Other is hidden until picked", () => {
+  test("multi-select: the field shows on an Other click and a second click drops it", async () => {
+    const view = await mount(multi);
+    expect(view.other()).toBeNull();
+    expect(view.otherChecked()).toBe(false);
+    await view.click("Other");
+    expect(view.otherChecked()).toBe(true);
+    expect(document.activeElement).toBe(view.other());
+    await view.type("ap");
+    await view.click("Bravo");
+    expect(view.value()).toEqual(["b", "ap"]);
+    await view.click("Other");
+    expect(view.other()).toBeNull();
+    expect(view.value()).toEqual(["b"]);
+  });
+
+  test("single-select: Other replaces the pick, an option pick hides Other again", async () => {
+    const view = await mount(single);
+    await view.click("Alpha");
+    await view.click("Other");
+    expect(view.value()).toBe("");
+    expect(view.checked()).toEqual([]);
+    expect(document.activeElement).toBe(view.other());
+    await view.type("canary");
+    expect(view.value()).toBe("canary");
+    await view.click("Bravo");
+    expect(view.other()).toBeNull();
+    expect(view.otherChecked()).toBe(false);
+    expect(view.value()).toBe("b");
+  });
+});
+
 describe("select without Other", () => {
   test("shows no Other field and toggles as before", async () => {
     const view = await mount({ ...multi, allowOther: undefined });
     expect(view.other()).toBeNull();
+    expect(view.otherChecked()).toBe(false);
+    expect(document.body.textContent).not.toContain("Other");
     await view.click("Alpha");
     await view.click("Bravo");
     await view.click("Alpha");

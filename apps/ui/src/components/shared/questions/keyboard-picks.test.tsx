@@ -150,6 +150,8 @@ async function mount(surface: Surface, question: ApprovalQuestion) {
     );
   const type = async (text: string) => {
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    // The field is hidden until Other is picked.
+    if (!other()) await click("Other");
     await act(async () => other()?.focus());
     for (const ch of text) {
       await act(async () => {
@@ -169,22 +171,27 @@ async function mount(surface: Surface, question: ApprovalQuestion) {
       );
     });
   };
-  const click = async (label: string) =>
-    act(async () =>
+  async function click(label: string) {
+    await act(async () =>
       [...container.querySelectorAll<HTMLElement>('[role="checkbox"], [role="radio"]')]
         .find((el) => el.textContent?.includes(label))
         ?.click(),
     );
+  }
   const checked = () =>
     // Option labels only: a fine pointer adds the keycap to the text.
-    [...container.querySelectorAll<HTMLElement>('[aria-checked="true"]')].map(
-      (el) => options.find((option) => el.textContent?.includes(option.label))?.label,
-    );
+    [...container.querySelectorAll<HTMLElement>('[aria-checked="true"]')]
+      .map((el) => options.find((option) => el.textContent?.includes(option.label))?.label)
+      .filter(Boolean);
+  const otherChecked = () =>
+    [...container.querySelectorAll<HTMLElement>('[role="checkbox"], [role="radio"]')]
+      .find((el) => el.textContent?.includes("Other"))
+      ?.getAttribute("aria-checked") === "true";
   const submit = async () => {
     await press("Enter", { ctrlKey: true });
     return submitted?.[question.id];
   };
-  return { value: () => value, other, type, press, click, checked, submit };
+  return { value: () => value, other, type, press, click, checked, otherChecked, submit };
 }
 
 const surfaces: Surface[] = ["QuestionFlow", "detail page"];
@@ -235,13 +242,13 @@ describe.each(surfaces)("%s keyboard picks on a select with Other", (surface) =>
     expect(await view.submit()).toEqual(["b", "ap"]);
   });
 
-  test("single-select: key 1 on an option the typed text repeats checks it and clears Other", async () => {
+  test("single-select: key 1 on an option the typed text repeats checks it and hides Other", async () => {
     const view = await mount(surface, single);
     await view.type("a");
     expect(view.checked()).toEqual([]);
     await view.press("1");
     expect(view.checked()).toEqual(["Alpha"]);
-    expect(view.other()?.value).toBe("");
+    expect(view.other()).toBeNull();
     expect(await view.submit()).toBe("a");
   });
 
@@ -250,12 +257,49 @@ describe.each(surfaces)("%s keyboard picks on a select with Other", (surface) =>
     await view.type("canary");
     await view.press("3");
     expect(view.checked()).toEqual(["Charlie"]);
-    expect(view.other()?.value).toBe("");
+    expect(view.other()).toBeNull();
     expect(await view.submit()).toBe("c");
+  });
+
+  test("multi-select: key 5 (after the options) opens Other and focuses it, again closes it", async () => {
+    const view = await mount(surface, multi);
+    expect(view.other()).toBeNull();
+    await view.press("5");
+    expect(view.otherChecked()).toBe(true);
+    expect(document.activeElement).toBe(view.other());
+    await view.type("ap");
+    await view.press("1");
+    await view.press("5");
+    expect(view.other()).toBeNull();
+    expect(view.otherChecked()).toBe(false);
+    expect(await view.submit()).toEqual(["a"]);
+  });
+
+  test("single-select: key 5 opens Other in place of the pick, an option key hides it", async () => {
+    const view = await mount(surface, single);
+    await view.press("2");
+    expect(view.checked()).toEqual(["Bravo"]);
+    await view.press("5");
+    expect(view.checked()).toEqual([]);
+    expect(document.activeElement).toBe(view.other());
+    await view.type("canary");
+    expect(await view.submit()).toBe("canary");
+  });
+
+  test("single-select: an option key after Other hides the field", async () => {
+    const view = await mount(surface, single);
+    await view.press("5");
+    await view.press("2");
+    expect(view.other()).toBeNull();
+    expect(view.otherChecked()).toBe(false);
+    expect(await view.submit()).toBe("b");
   });
 
   test("a select without Other still toggles from the keyboard", async () => {
     const view = await mount(surface, { ...multi, allowOther: undefined });
+    expect(view.otherChecked()).toBe(false);
+    await view.press("5");
+    expect(view.checked()).toEqual([]);
     await view.press("1");
     await view.press("2");
     await view.press("1");

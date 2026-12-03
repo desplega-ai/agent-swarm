@@ -8,7 +8,7 @@ import {
   useFinePointer,
   useKeyboardShortcuts,
 } from "@/components/shared/questions/keyboard";
-import { useOptionPickers } from "@/components/shared/questions/option-pickers";
+import { OTHER_CHOICE, useOptionPickers } from "@/components/shared/questions/option-pickers";
 import { QuestionCard } from "@/components/shared/questions/question-card";
 import { optionValues, QuestionField } from "@/components/shared/questions/question-field";
 import { SubmitBar } from "@/components/shared/questions/submit-bar";
@@ -212,7 +212,12 @@ export function QuestionFlow({
         if (value === undefined) return false;
         if (question.type === "boolean") answer(targetIndex, value === "yes", true);
         else if (question.type === "single-select")
-          answer(targetIndex, pickers.pick(question, responses[question.id], value), true);
+          // Other opens its text field: stay on this question.
+          answer(
+            targetIndex,
+            pickers.pick(question, responses[question.id], value),
+            value !== OTHER_CHOICE,
+          );
         else if (question.type === "multi-select") {
           answer(targetIndex, pickers.pick(question, responses[question.id], value), false);
           setCursors((prev) => ({ ...prev, [question.id]: action.index }));

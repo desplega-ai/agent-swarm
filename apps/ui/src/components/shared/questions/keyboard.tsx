@@ -107,7 +107,10 @@ const SHEET_GROUPS: { title: string; rows: { keys: string[]; label: string }[] }
     rows: [
       { keys: ["A"], label: "Approve" },
       { keys: ["R"], label: "Reject" },
-      { keys: ["1", "–", "9"], label: "Pick an option (Yes / No are 1 / 2)" },
+      {
+        keys: ["1", "–", "9"],
+        label: "Pick an option (Yes / No are 1 / 2; Other is the last number)",
+      },
       { keys: ["←", "→"], label: "Move the option highlight (multi-select)" },
       { keys: ["Space"], label: "Toggle the highlighted option (multi-select)" },
       { keys: ["↵"], label: "Type into a text or config question" },
