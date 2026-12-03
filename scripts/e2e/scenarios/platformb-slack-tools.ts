@@ -136,17 +136,19 @@ export const platformbSlackTools: Scenario = {
             { id: "G1", is_mpim: true },
             { id: "D2", is_im: true, is_member: false },
             { id: "G2", is_mpim: true, is_member: true },
+            { id: "C3", is_private: true },
+            { id: "C4", is_private: true, is_member: false },
           ],
         },
       });
       outcome = expectToolOk(
         await callTool(workerConn, "slack-list-channels", {}),
-        "DM membership",
+        "conversation membership",
       );
-      const [implicitDm, groupDm, explicitDm, explicitGroupDm] = asRecords(
-        outcome.data,
-        "channels",
-      );
+      const [implicitDm, groupDm, explicitDm, explicitGroupDm, privateChannel, explicitPrivate] =
+        asRecords(outcome.data, "channels");
+      expect(privateChannel?.isMember === true, "Listed private channel lost inferred membership");
+      expect(explicitPrivate?.isMember === false, "Lost explicit private channel membership");
       expect(
         implicitDm?.id === "D1" && !("isMember" in implicitDm),
         "Unexpected inferred DM membership",

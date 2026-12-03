@@ -140,7 +140,9 @@ export const registerSlackListChannelsTool = (server: McpServer) => {
             type: channelType,
             isMember:
               channel.is_member ??
-              (channelType === "dm" || channelType === "mpim" ? undefined : false),
+              (channelType === "dm" || channelType === "mpim"
+                ? undefined
+                : channelType === "private"),
             numMembers: channel.num_members,
           });
           if (target !== undefined) break;
