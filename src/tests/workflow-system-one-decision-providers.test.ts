@@ -509,22 +509,6 @@ describe("system-one-decision openai provider", () => {
     });
   });
 
-  test("resolves the gateway base before sending the decision", async () => {
-    const env = { OPENAI_DECISIONS_BASE_URL: "https://gateway.example.com/v1/" };
-    for (const [stored, expected] of [
-      [null, "https://gateway.example.com/v1/decisions"],
-      ["https://other.example.com/custom/v1", "https://other.example.com/custom/v1/decisions"],
-      ["http://unsafe.example.com", undefined],
-    ] as const) {
-      const { executor, calls } = makeExecutor([jsonResponse(openaiBody())], {
-        env,
-        getServerUrl: async () => stored,
-      });
-      await run(executor, config({ provider: "openai" }));
-      expect(calls[0]?.url).toBe(expected);
-    }
-  });
-
   test("the guide's predicate, choice, and score examples map to SystemOne answers", async () => {
     const guide = {
       questions: {

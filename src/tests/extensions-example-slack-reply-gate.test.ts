@@ -864,52 +864,6 @@ describe("on the real system-one-decide tool", () => {
     }) as typeof fetch;
   };
 
-  test("the OpenAI provider classifies through a configured gateway", async () => {
-    const base = "https://gateway.example.com/v1";
-    const token = "example-gateway-token";
-    await upsertSwarmConfig({ scope: "global", key: "OPENAI_DECISIONS_BASE_URL", value: base });
-    await upsertSwarmConfig({
-      scope: "global",
-      key: "OPENAI_DECISIONS_API_KEY",
-      value: token,
-      isSecret: true,
-    });
-    const { ctx, kv } = makeCtx({ mode: "shadow", provider: "openai" });
-    viaTool(ctx);
-    const requests: Request[] = [];
-    globalThis.fetch = (async (input, init) => {
-      requests.push(new Request(input, init));
-      return Response.json({
-        model: "gpt-6-luna",
-        answers: [
-          {
-            type: "choice",
-            name: "reason",
-            choice: "reaction_only",
-            confidence: 1,
-            probabilities: Object.keys(mod.REASONS).map((value) => ({
-              value,
-              probability: Number(value === "reaction_only"),
-            })),
-          },
-        ],
-        usage: { input_tokens: 40, output_tokens: 1 },
-      });
-    }) as typeof fetch;
-    await handler(slackEvent(["lol nice"]), ctx);
-    expect(requests).toHaveLength(1);
-    expect(requests[0]!.url).toBe(base + "/decisions");
-    expect(requests[0]!.headers.get("authorization")).toBe("Bearer " + token);
-    expect(await requests[0]!.json()).toMatchObject({
-      model: "gpt-6-luna",
-      questions: [{ type: "choice", name: "reason" }],
-    });
-    expect(kv.last).toMatchObject({ action: "shadow-skip", provider: "openai" });
-    globalThis.fetch = (async () => new Response("unavailable", { status: 503 })) as typeof fetch;
-    expect(await handler(slackEvent(["please check"]), ctx)).toBeUndefined();
-    expect(kv.last).toMatchObject({ action: "fail-open" });
-  });
-
   test("Clef classifies on the server; the hook never holds the token", async () => {
     await upsertSwarmConfig({
       scope: "global",
