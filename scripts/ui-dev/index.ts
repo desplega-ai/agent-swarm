@@ -18,7 +18,7 @@
  * Exit codes: 0 clean stop (SIGINT/SIGTERM), 1 dev server, local API or copy failure, 2 usage
  * or config error.
  */
-import { existsSync, rmSync } from "node:fs";
+import { existsSync, renameSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 import {
   parseUiDevArgs,
@@ -85,13 +85,35 @@ async function waitForHttp(url: string, child: Bun.Subprocess, timeoutMs: number
 /**
  * Vite's dependency optimizer writes one cache dir per app. Two dev servers that start on a
  * cold cache both write it, and one answers 504 "Outdated Optimize Dep" for a dependency chunk,
- * so the dashboard never renders. A cold start takes a private cache dir (removed on exit);
- * a warm start shares the default one.
+ * so the dashboard never renders. A cold start takes a private cache dir; on exit it is moved
+ * into the shared slot when that is still empty (so later starts are warm), else removed.
+ * A warm start shares the default one.
  */
+const SHARED_CACHE = resolve(repoRoot, "apps/ui/node_modules/.vite");
+const CACHE_MARKER = "deps/_metadata.json";
+
 function coldCacheDir(port: number): string | undefined {
-  const shared = resolve(repoRoot, "apps/ui/node_modules/.vite");
-  if (existsSync(resolve(shared, "deps/_metadata.json"))) return undefined;
-  return `${shared}-cold-${port}-${process.pid}`;
+  if (existsSync(resolve(SHARED_CACHE, CACHE_MARKER))) return undefined;
+  return `${SHARED_CACHE}-cold-${port}-${process.pid}`;
+}
+
+/**
+ * Keep a finished cold cache as the shared one. rename(2) is atomic and fails when the target
+ * is a non-empty dir, so two cold servers exiting together cannot interleave: the loser is removed.
+ */
+function settleColdCache(cacheDir: string): void {
+  try {
+    if (
+      existsSync(resolve(cacheDir, CACHE_MARKER)) &&
+      !existsSync(resolve(SHARED_CACHE, CACHE_MARKER))
+    ) {
+      renameSync(cacheDir, SHARED_CACHE);
+      return;
+    }
+  } catch {
+    // shared slot taken or not movable: fall through and drop the private copy
+  }
+  rmSync(cacheDir, { recursive: true, force: true });
 }
 
 const LOCAL_FLAGS = new Set(["--api", "--fixture", "--state-dir"]);
@@ -288,7 +310,7 @@ export async function main(argv: string[]): Promise<number> {
   };
   const stopLocal = async () => {
     await child.exited;
-    if (cacheDir) rmSync(cacheDir, { recursive: true, force: true });
+    if (cacheDir) settleColdCache(cacheDir);
     await local?.api.stop();
   };
   process.on("SIGINT", stop);
