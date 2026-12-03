@@ -64,7 +64,7 @@ export const workflowScriptNodeRunRow: Scenario = {
       // Success: one row that points at its run and step, with no copied output.
       const ok = await listRuns(ctx, okScript, "workflow");
       expect(ok.total === 1, `ok step rows: ${JSON.stringify(ok).slice(0, 400)}`);
-      const okRow = ok.runs[0];
+      const okRow = asRecord(ok.runs[0]);
       expect(
         okRow.status === "completed" &&
           okRow.workflowRunId === runId &&
@@ -83,7 +83,7 @@ export const workflowScriptNodeRunRow: Scenario = {
       // Failure: the row carries the step's error.
       const fail = await listRuns(ctx, failScript, "workflow");
       expect(fail.total === 1, `fail step rows: ${JSON.stringify(fail).slice(0, 400)}`);
-      const failRow = fail.runs[0];
+      const failRow = asRecord(fail.runs[0]);
       expect(
         failRow.status === "failed" &&
           failRow.workflowRunId === runId &&
@@ -101,7 +101,7 @@ export const workflowScriptNodeRunRow: Scenario = {
       expectStatus(direct, [200], "direct run");
       const directRuns = await listRuns(ctx, okScript, "direct");
       expect(
-        directRuns.total === 1 && directRuns.runs[0].workflowRunId === undefined,
+        directRuns.total === 1 && directRuns.runs[0]?.workflowRunId === undefined,
         `direct rows: ${JSON.stringify(directRuns).slice(0, 400)}`,
       );
       expect((await listRuns(ctx, okScript, "workflow")).total === 1, "direct run listed as step");
