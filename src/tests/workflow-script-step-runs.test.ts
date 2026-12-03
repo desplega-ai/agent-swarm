@@ -256,6 +256,47 @@ describe("workflow swarm-script history rows", () => {
     expect(byName.map((r) => r.id)).toContain(rows[0]?.id);
   });
 
+  test("templated args that fail config validation still file main and foreach rows under the resolved name", async () => {
+    await saveScript("step-runs-ok", OK_SOURCE);
+    // `args` resolves to an array, so config validation fails before execute.
+    const main = await runWorkflow(
+      {
+        nodes: [
+          {
+            id: "s",
+            type: "swarm-script",
+            config: { scriptName: "{{trigger.name}}", args: "{{trigger.args}}" },
+          },
+        ],
+      },
+      { name: "step-runs-ok", args: [] },
+    );
+    const each = await runWorkflow({
+      nodes: [
+        {
+          id: "each",
+          type: "foreach",
+          config: {
+            over: [{ id: "a", name: "step-runs-ok", args: [] }],
+            itemKey: "id",
+            body: {
+              type: "swarm-script",
+              config: { scriptName: "{{item.name}}", args: "{{item.args}}" },
+            },
+          },
+        },
+      ],
+    });
+    const scriptSteps = [...main.steps, ...each.steps.filter((s) => s.nodeId.startsWith("each#"))];
+    expect(scriptSteps.map((s) => s.status)).toEqual(["failed", "failed"]);
+    expect(scriptSteps.every((s) => s.error?.includes("Input validation failed"))).toBe(true);
+    const rows = [...main.rows, ...each.rows];
+    expect(rows.map((r) => r.scriptName)).toEqual(["step-runs-ok", "step-runs-ok"]);
+    // The real name finds both; the template finds neither.
+    const byName = await listScriptRuns({ source: "workflow", scriptName: "step-runs-ok" });
+    expect(byName.map((r) => r.id).sort()).toEqual(rows.map((r) => r.id).sort());
+  });
+
   skip("an upsert while the validator runs leaves the row on the source that ran", async () => {
     await saveScript("step-runs-ok", OK_SOURCE);
     const { steps, rows } = await runWorkflow({
