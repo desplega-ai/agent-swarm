@@ -1757,30 +1757,6 @@
         "writeStatements": 58
       }
     },
-    "slack-delegation-band-entry": {
-      "commits": 11,
-      "writeStatements": 11,
-      "measured": {
-        "commits": 1,
-        "writeStatements": 1
-      }
-    },
-    "slack-delegation-band-entry-knowledge": {
-      "commits": 11,
-      "writeStatements": 11,
-      "measured": {
-        "commits": 1,
-        "writeStatements": 1
-      }
-    },
-    "slack-delegation-band-entry-storage": {
-      "commits": 11,
-      "writeStatements": 11,
-      "measured": {
-        "commits": 1,
-        "writeStatements": 1
-      }
-    },
     "slack-delegation-child-result": {
       "commits": 13,
       "writeStatements": 70,
