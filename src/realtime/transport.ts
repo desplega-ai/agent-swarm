@@ -32,6 +32,7 @@ import { RoomOperationSchema } from "./document";
 import {
   applyRoomUpdate,
   changeRoom,
+  getActiveRoom,
   getRoom,
   type LiveRoom,
   resetRoom,
@@ -422,6 +423,7 @@ function connect(
                 )
               : undefined;
           const stop = realtimeBus.subscribe(topic, (data) => {
+            // Channels are transient notifications, so events during the access check are dropped.
             if (!access?.suspended()) send({ type: "channel", name: msg.name, namespace, data });
           });
           channels.set(topic, () => {
@@ -476,6 +478,19 @@ function connect(
             room = await getRoom(namespace, msg.name, msg.schemaVersion);
           }
           if (closed) return;
+          const sendDeleted = () => {
+            send({ type: "deleted", name: msg.name, namespace });
+            leave(key);
+          };
+          const restorePresence = (current: LiveRoom) => {
+            const joined = rooms.get(key);
+            if (!joined || joined.room === current) return;
+            const data = joined.room.awareness.getStates().get(clientId)?.data ?? {};
+            joined.room = current;
+            current.awareness.states.set(clientId, { ...auth.me, data });
+            current.awareness.meta.set(clientId, { clock: 1, lastUpdated: Date.now() });
+            publishPresence(current);
+          };
           const sessionRoot = sessionPresenceRoot(namespace);
           const accessTopic = sessionRoot
             ? sessionAccessTopic(sessionRoot)
@@ -496,13 +511,18 @@ function connect(
                   send({ type: "error", name: msg.name, namespace, error });
                 },
                 () => {
-                  const current = rooms.get(key);
-                  if (current) {
+                  const joined = rooms.get(key);
+                  if (!joined) return;
+                  const current = getActiveRoom(namespace, msg.name);
+                  if (!current) return sendDeleted();
+                  send({ ...roomView(current, joined.version), type: "room" });
+                  if (joined.room !== current) restorePresence(current);
+                  else {
                     send({
                       type: "presence",
                       name: msg.name,
                       namespace,
-                      peers: [...current.room.awareness.getStates().values()],
+                      peers: [...current.awareness.getStates().values()],
                     });
                   }
                 },
@@ -512,24 +532,13 @@ function connect(
             if (access?.suspended()) return;
             const view = event as ReturnType<typeof roomView> & { type: string };
             const type = view.type;
-            if (type === "deleted") {
-              send({ type: "deleted", name: msg.name, namespace });
-              leave(key);
-              return;
-            }
+            if (type === "deleted") return sendDeleted();
             send({ ...view, type: "room", stale: view.schemaVersion !== msg.schemaVersion });
             if (type === "reset") {
-              const data = rooms.get(key)?.room.awareness.getStates().get(clientId)?.data ?? {};
-              void getRoom(namespace, msg.name, msg.schemaVersion)
-                .then((current) => {
-                  const joined = rooms.get(key);
-                  if (!joined || closed) return;
-                  joined.room = current;
-                  current.awareness.states.set(clientId, { ...auth.me, data });
-                  current.awareness.meta.set(clientId, { clock: 1, lastUpdated: Date.now() });
-                  publishPresence(current);
-                })
-                .catch(() => ws.close(1011, "Room reset failed"));
+              queueMicrotask(() => {
+                const current = getActiveRoom(namespace, msg.name);
+                if (current) restorePresence(current);
+              });
             }
           });
           const stopPresence = realtimeBus.subscribe(`presence:${key}`, (peers) => {

@@ -116,9 +116,40 @@ export const rbacAccessReads: Scenario = {
         expect(subscribed?.type === "result", `${label} subscribes to the owner's channel`);
       }
 
-      // Keep another admin for the last-admin guard and use it to publish the channel event.
+      // Keep another admin for the last-admin guard and use it to edit and publish.
       const publisher = await createPerson("KV publisher");
       const publisherSocket = await connect("publisher", publisher.apiKey);
+      const publisherJoined = await publisherSocket.request({ op: "join", ...room });
+      expect(publisherJoined?.type === "result", "editor joins the owner's room");
+      // The access check window is short, so repeat the concurrent save and reset.
+      for (let round = 1; round <= 100; round++) {
+        const roundValue = `after role save ${round} ${ctx.nonce}`;
+        const [saved, edited] = await Promise.all([
+          api("PUT", `/api/users/${admin.id}/roles`, { body: { roles: ["admin"] } }),
+          publisherSocket.request({ op: "reset", ...room, state: { value: roundValue } }),
+        ]);
+        expectStatus(saved, [200], "save the same admin role");
+        expect(edited?.type === "result", "reset the owner's room during the role save");
+        const read = await api("GET", roomPath, { apiKey: admin.apiKey });
+        expectStatus(read, [200], "read the room after the role save and reset");
+        const current = asRecord(asRecord(read.json).room);
+        const frame = await adminSocket.next(
+          (f) =>
+            f.namespace === namespace &&
+            f.name === room.name &&
+            (f.type === "error" ||
+              f.type === "deleted" ||
+              (f.type === "room" && asRecord(f.state).value === roundValue)),
+        );
+        expect(
+          frame?.type === "room" &&
+            frame.generation === current.generation &&
+            frame.snapshot === current.snapshot &&
+            JSON.stringify(frame.state) === JSON.stringify(current.state),
+          `round ${round}: admin missed the current room state and generation after an unchanged role save (frame ${frame?.type ?? "missing"})`,
+        );
+      }
+
       expectStatus(
         await api("PUT", `/api/users/${admin.id}/roles`, { body: { roles: ["requester"] } }),
         [200],
@@ -152,7 +183,11 @@ export const rbacAccessReads: Scenario = {
       expect(published?.type === "result", "publish to the owner's channel after demotion");
 
       const roomUpdate = await ownerSocket.next(
-        (f) => f.type === "room" && f.namespace === namespace && f.name === room.name,
+        (f) =>
+          f.type === "room" &&
+          f.namespace === namespace &&
+          f.name === room.name &&
+          asRecord(f.state).value === updatedValue,
       );
       expect(
         roomUpdate && asRecord(roomUpdate.state).value === updatedValue,
@@ -164,7 +199,11 @@ export const rbacAccessReads: Scenario = {
       expect(channelUpdate?.data === updatedValue, "owner receives the channel update");
       const [adminRoom, adminChannel] = await Promise.all([
         adminSocket.next(
-          (f) => f.type === "room" && f.namespace === namespace && f.name === room.name,
+          (f) =>
+            f.type === "room" &&
+            f.namespace === namespace &&
+            f.name === room.name &&
+            asRecord(f.state).value === updatedValue,
           300,
         ),
         adminSocket.next(
