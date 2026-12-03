@@ -270,6 +270,24 @@ describe("useWhoamiRefetchOnRefusal", () => {
     }
   });
 
+  test("a switch back to an earlier connection inside the window refetches at once", async () => {
+    await mount();
+    const clock = frozenClock();
+    try {
+      refuse();
+      expect(refetches).toEqual(keys(CONFIG));
+      config = OTHER;
+      await mount();
+      config = CONFIG;
+      await mount();
+      // Still inside the first connection's 5 s window: its old refetch must not hold this one back.
+      refuse(CONFIG);
+      expect(refetches).toEqual([...keys(CONFIG), ...keys(CONFIG)]);
+    } finally {
+      clock.restore();
+    }
+  });
+
   test("a delayed refusal of whoami itself never starts another refetch", async () => {
     let calls = 0;
     const clock = frozenClock();

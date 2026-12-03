@@ -102,22 +102,26 @@ export function useAccessCheck(): AccessCheck {
  * A 403 admission refusal means the role changed under the tab. This refetches
  * both whoami queries of the active connection (their exact keys): the one
  * the grants come from, and the one behind "All users", which keeps the
- * operator's picked user. At most once per 5 s per connection, so a burst of
- * refusals sends one refetch and a switched connection starts fresh.
+ * operator's picked user. At most once per 5 s for the active connection, so a
+ * burst of refusals sends one refetch. Only the active connection's last
+ * refetch is kept: any switch, also back to an earlier connection, starts fresh.
  * Mounted once above every route (the shell and Setup).
  */
 export function useWhoamiRefetchOnRefusal(): void {
   const { config } = useConfig();
   const queryClient = useQueryClient();
-  const lastRefetch = useRef(new Map<string, number>());
+  const lastRefetch = useRef<{ id: string; at: number } | null>(null);
 
   useEffect(() => {
     const id = accessId(config);
+    // A switch, also back to an earlier connection, drops the old window.
+    if (lastRefetch.current?.id !== id) lastRefetch.current = null;
     return subscribeAdmissionRefusal((refused) => {
       const now = Date.now();
-      const last = lastRefetch.current.get(id) ?? Number.NEGATIVE_INFINITY;
+      const last =
+        lastRefetch.current?.id === id ? lastRefetch.current.at : Number.NEGATIVE_INFINITY;
       if (refused !== id || now - last < REFUSAL_REFETCH_GAP_MS) return;
-      lastRefetch.current.set(id, now);
+      lastRefetch.current = { id, at: now };
       for (const queryKey of [
         whoamiQueryKey(config.apiUrl, config.apiKey),
         allUsersWhoamiQueryKey(config),
