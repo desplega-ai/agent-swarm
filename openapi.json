@@ -10025,6 +10025,10 @@
                           "type": "integer",
                           "minimum": 1
                         },
+                        "allowOther": {
+                          "type": "boolean",
+                          "description": "Select questions only: also offer \"Other\" with a free-text answer, stored as the typed string (one extra entry in a multi-select array)"
+                        },
                         "defaultValue": {
                           "type": "boolean"
                         },
@@ -10281,6 +10285,10 @@
                               "maxSelections": {
                                 "type": "integer",
                                 "minimum": 1
+                              },
+                              "allowOther": {
+                                "type": "boolean",
+                                "description": "Select questions only: also offer \"Other\" with a free-text answer, stored as the typed string (one extra entry in a multi-select array)"
                               },
                               "defaultValue": {
                                 "type": "boolean"
@@ -10822,6 +10830,10 @@
                                     "maxSelections": {
                                       "type": "integer",
                                       "minimum": 1
+                                    },
+                                    "allowOther": {
+                                      "type": "boolean",
+                                      "description": "Select questions only: also offer \"Other\" with a free-text answer, stored as the typed string (one extra entry in a multi-select array)"
                                     },
                                     "defaultValue": {
                                       "type": "boolean"
@@ -11428,6 +11440,10 @@
                                 "type": "integer",
                                 "minimum": 1
                               },
+                              "allowOther": {
+                                "type": "boolean",
+                                "description": "Select questions only: also offer \"Other\" with a free-text answer, stored as the typed string (one extra entry in a multi-select array)"
+                              },
                               "defaultValue": {
                                 "type": "boolean"
                               },
@@ -11944,6 +11960,10 @@
                               "maxSelections": {
                                 "type": "integer",
                                 "minimum": 1
+                              },
+                              "allowOther": {
+                                "type": "boolean",
+                                "description": "Select questions only: also offer \"Other\" with a free-text answer, stored as the typed string (one extra entry in a multi-select array)"
                               },
                               "defaultValue": {
                                 "type": "boolean"
@@ -12483,6 +12503,10 @@
                               "maxSelections": {
                                 "type": "integer",
                                 "minimum": 1
+                              },
+                              "allowOther": {
+                                "type": "boolean",
+                                "description": "Select questions only: also offer \"Other\" with a free-text answer, stored as the typed string (one extra entry in a multi-select array)"
                               },
                               "defaultValue": {
                                 "type": "boolean"

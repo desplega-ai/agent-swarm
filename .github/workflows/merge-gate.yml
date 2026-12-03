@@ -738,8 +738,9 @@ jobs:
           include-hidden-files: true
           retention-days: 1
 
-  # Six shards, one runner each: its own API process, DB file, ports and mocks. Bands
-  # are fixed by scenario order (SHARD_CUTS in scripts/e2e/shard.ts), not timing.
+  # Six shards, one runner each: its own API process, DB file, ports and mocks. Each runs
+  # consecutive scenario orders, cut by the committed past run times
+  # (scripts/e2e/shard-timings.json, assignShards in scripts/e2e/shard.ts).
   e2e-contract-shard:
     name: E2E Contract (shard ${{ matrix.shard }}/6)
     needs: detect-changes

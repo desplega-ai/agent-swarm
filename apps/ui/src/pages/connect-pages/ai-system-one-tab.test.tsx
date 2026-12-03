@@ -37,6 +37,7 @@ describe("System One tab", () => {
   test("rows show what each host serves and whether its keys are set", async () => {
     serve(
       [
+        configRow("OPENAI_DECISIONS_API_KEY", "********", true),
         configRow("TYPESAFE_API_KEY", "********", true),
         configRow("CLOUDFLARE_API_TOKEN", "********", true),
       ],
@@ -47,6 +48,11 @@ describe("System One tab", () => {
 
     expect(text()).toContain("Fast typed decisions and extraction in workflows and gates.");
     expect(rowOf("Jev via TypeSafe").textContent).toContain("Configured");
+    expect(rowOf("OpenAI").textContent).toContain("Configured");
+    expect(rowOf("OpenAI").textContent).toContain("Optional · OPENAI_DECISIONS_BASE_URL");
+    expect(findAiProvider("system-one-openai")?.fields).toContainEqual(
+      expect.objectContaining({ key: "OPENAI_DECISIONS_BASE_URL", optional: true }),
+    );
     // OpenRouter's key is the LLM pool: the server reads it from its environment.
     expect(rowOf("Jev via OpenRouter").textContent).toContain("Configured");
     const cloudflare = rowOf("Clef via Cloudflare").textContent ?? "";

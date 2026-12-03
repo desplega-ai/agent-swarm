@@ -43,6 +43,7 @@ const QuestionSchema = z.discriminatedUnion("type", [
     required: z.boolean().default(true),
     description: z.string().optional(),
     options: z.array(SelectOptionSchema),
+    allowOther: z.boolean().optional(),
   }),
   z.object({
     id: z.string(),
@@ -53,6 +54,7 @@ const QuestionSchema = z.discriminatedUnion("type", [
     options: z.array(SelectOptionSchema),
     minSelections: z.number().int().min(0).optional(),
     maxSelections: z.number().int().min(1).optional(),
+    allowOther: z.boolean().optional(),
   }),
   z.object({
     id: z.string(),

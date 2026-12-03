@@ -54,7 +54,9 @@ import {
 } from "./report";
 import { rerunPlan, settleRerun } from "./rerun";
 import { loadScenarios } from "./scenarios/registry";
-import { bandOf, bandProblems, coverageInputs, type Observations } from "./shard";
+import { enableSlackDelegation, enableSlackRenderV2Only } from "./scenarios/slack-helpers";
+import { assignShards, coverageInputs, type Observations } from "./shard";
+import { TIMINGS_PATH } from "./shard-timings";
 import { type SlackHarness, startSlackMock, stopSlackMock } from "./slack";
 import {
   copySutKey,
@@ -689,6 +691,20 @@ async function rerunScenario(
   }
 }
 
+/**
+ * Two scenarios turn a Slack renderer flag on for the rest of a process. A shard that starts
+ * after one never ran it, so it sets the flag state its first scenario would have had.
+ */
+async function enterShard(scenarios: readonly Scenario[], first: Scenario, ctx: BaseContext) {
+  const orderOf = (name: string) =>
+    scenarios.find((scenario) => scenario.name === name)?.order ?? Infinity;
+  const entry = { ...ctx, markThread: () => {}, slackJournal: () => undefined };
+  if (first.order > orderOf("slack-delegation-child-result")) await enableSlackDelegation(entry);
+  else if (first.order > orderOf("slack-delegation-flag-off-repro")) {
+    await enableSlackRenderV2Only(entry);
+  }
+}
+
 async function main(): Promise<number> {
   const scenarios = await loadScenarios();
   const options = parseOptions(
@@ -704,10 +720,16 @@ async function main(): Promise<number> {
     for (const scenario of scenarios) console.log(scenario.name);
     return 0;
   }
-  if (options.shard) {
-    const crossings = bandProblems(scenarios);
-    if (crossings.length > 0) throw new Error(`Shard bands broken:\n${crossings.join("\n")}`);
-  }
+  const shardOf = options.shard
+    ? assignShards(scenarios, await Bun.file(TIMINGS_PATH).json())
+    : undefined;
+  const selected = scenarios.filter(
+    (scenario) =>
+      (!options.only || options.only.has(scenario.name)) &&
+      !options.skip.has(scenario.name) &&
+      (!options.group || scenario.groups?.includes(options.group)) &&
+      (!options.shard || shardOf?.get(scenario.name) === options.shard.index),
+  );
   // Fail before booting anything when the manifest itself is malformed. A shard loads it
   // so its state-surface values reach the merge job, which gates strict on the union.
   const manifest =
@@ -766,11 +788,8 @@ async function main(): Promise<number> {
     };
     await writeResultJson(result, options.jsonPath);
   };
-  for (const scenario of scenarios) {
-    if (options.only && !options.only.has(scenario.name)) continue;
-    if (options.skip.has(scenario.name)) continue;
-    if (options.group && !scenario.groups?.includes(options.group)) continue;
-    if (options.shard && bandOf(scenario.order) !== options.shard.index) continue;
+  if (options.shard && selected[0]) await enterShard(scenarios, selected[0], ctx);
+  for (const scenario of selected) {
     // One journal file per extra mock, named after the scenario: the name does not depend
     // on which other scenarios ran.
     let extraJournals = 0;
