@@ -1,0 +1,63 @@
+/*
+ * Swarm Wrapped only. DESIGN.md § Wrapped allows this module decorative
+ * motion, longer animations and amber on decoration. Nothing here applies
+ * outside `src/pages/wrapped/`.
+ */
+
+/*
+ * Thermal paper and ink for the receipt. No dashboard token gives a paper
+ * tone, so the receipt defines its own, the same in light and dark (paper is
+ * paper). Amber stays the stamp.
+ */
+.wrapped-receipt {
+  --wrapped-paper: oklch(0.955 0.012 85);
+  --wrapped-ink: oklch(0.24 0.006 286);
+  --wrapped-ink-dim: oklch(0.46 0.008 286);
+}
+
+/* The torn edge under the receipt. */
+.wrapped-tear {
+  background: conic-gradient(from -45deg at 50% 100%, var(--wrapped-paper) 90deg, transparent 0)
+    0 0 / 28px 14px repeat-x;
+}
+
+/* Dotted leader between a receipt label and its value. */
+.wrapped-leader {
+  border-bottom: 3px dotted var(--wrapped-ink);
+  opacity: 0.35;
+}
+
+.wrapped-dash {
+  background: repeating-linear-gradient(90deg, var(--wrapped-ink) 0 12px, transparent 12px 21px);
+  opacity: 0.55;
+}
+
+/* A soft amber light behind a slide. Decorative, under the Wrapped exception. */
+.wrapped-glow {
+  background: radial-gradient(
+    closest-side,
+    color-mix(in oklch, var(--color-primary) 14%, transparent),
+    transparent
+  );
+}
+
+/* The current story segment fills over one slide. Linear: it is a timer. */
+@keyframes wrapped-progress {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+.wrapped-progress {
+  transform-origin: 0 50%;
+  animation: wrapped-progress var(--wrapped-slide-ms, 6000ms) linear forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wrapped-progress {
+    animation: none;
+  }
+}

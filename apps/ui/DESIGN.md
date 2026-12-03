@@ -313,3 +313,13 @@ Vendored per-icon into `src/components/icons/`: we own the files; they run on `m
 - Use on interactive controls as hover/state affordance: theme toggle, refresh, the app-settings gear, and **navigation rows** (the whole sidebar set). When the icon sits in a larger click target, the CONTAINER drives it: attach the handle ref and call `startAnimation`/`stopAnimation` from the row's mouse enter/leave (see `NavIconLink` in `app-sidebar.tsx`) so the affordance matches the real hover zone.
 - Never decorative loops, never in DATA surfaces (table rows, log lines, list items that render per-record), never on high-frequency updates.
 - Inside `Button`, pass `size={16}`/`size={14}`; the button's svg sizing rules keep them aligned with static lucide icons.
+
+## 8. Scoped exception: Swarm Wrapped
+
+Swarm Wrapped (`src/pages/wrapped/`) is the year in review: a separate full-screen surface outside the app shell, opened on purpose, made to celebrate. Only inside that module, three rules relax:
+
+- **Decorative motion** is allowed: count-ups, bars that grow, hex cells that light up, the receipt that prints.
+- **Animation length** may pass the 300ms budget (slide fades, count-ups of about 1.3s, the 6s story timer, which is linear because it is a timer).
+- **Amber on decoration** is allowed: glows, the amber persona slide, the receipt stamp.
+
+Everything else still applies: semantic tokens only (`check:tokens`), `transform` and `opacity` only, reduced motion (fades only, no auto-advance), WCAG 2.2.2 (a pause control for the auto-advance), focus rings, and accessible names. The receipt paper and ink are the one local color set: CSS variables in `src/pages/wrapped/wrapped.css`. The exception does not extend to any other surface, including the Wrapped entry points in the sidebar, the home banner and Settings.

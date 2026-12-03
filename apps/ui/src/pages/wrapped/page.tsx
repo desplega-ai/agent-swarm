@@ -1,0 +1,242 @@
+import { ArrowLeft } from "lucide-react";
+import { useEffect, useRef } from "react";
+import { Link, Navigate, useLocation, useParams } from "react-router-dom";
+import { HiveLoadingScreen } from "@/components/shared/hive-loading-screen";
+import { Button } from "@/components/ui/button";
+import { useCurrentUser } from "@/contexts/current-user-context";
+import { useUrlSearchState } from "@/hooks/use-url-search-state";
+import { AccessNote } from "./access-note";
+import { type TuneInput, useWrappedAudio } from "./audio";
+import {
+  usePersonWrapped,
+  useSwarmWrapped,
+  useWrappedAccess,
+  useWrappedPeople,
+  wrappedYear,
+} from "./data";
+import { fmtWindow } from "./format";
+import { BridgeSlide } from "./slides/bridge";
+import { CastSlide } from "./slides/cast";
+import { ClimbSlide } from "./slides/climb";
+import { CoverSlide } from "./slides/cover";
+import { PersonNumbersSlide, PersonPending } from "./slides/person";
+import { PersonaSlide } from "./slides/persona";
+import { RhythmSlide } from "./slides/rhythm";
+import { SavingsSlide, savingsHeadline } from "./slides/savings";
+import { ShareSlide } from "./slides/share";
+import { hasShipLog, ShipLogSlide } from "./slides/ship-log";
+import { Stories, type StorySlide } from "./stories";
+import type { SwarmWrapped, WrappedWindow } from "./types";
+import "./wrapped.css";
+
+/** No swarm ran before this year. */
+const FIRST_YEAR = 2020;
+
+/** The month the window ends in (0 = January). Later months have not happened. */
+function lastMonthOf(window: WrappedWindow): number {
+  return new Date(new Date(window.to).getTime() - 1).getMonth();
+}
+
+/** The data the tune is made from. */
+function tuneInput(swarm: SwarmWrapped | undefined): TuneInput {
+  return {
+    tasksByMonth: swarm?.climb?.tasksByMonth ?? Array(12).fill(0),
+    valueByMonth: swarm?.savings?.listValueByMonth ?? null,
+    tasksByHour: swarm?.rhythm?.tasksByHour ?? Array(24).fill(0),
+  };
+}
+
+/**
+ * Swarm Wrapped: the year in review, full screen outside the app shell.
+ * `/wrapped` opens the year of this season. `?user=<id>` picks the person
+ * for the personal slides, `?s=<n>` is the slide (1-based).
+ */
+export default function WrappedPage() {
+  const { year: yearParam } = useParams();
+  const location = useLocation();
+  const access = useWrappedAccess();
+
+  if (!yearParam) {
+    return <Navigate to={`/wrapped/${wrappedYear(new Date())}${location.search}`} replace />;
+  }
+  if (!/^\d{4}$/.test(yearParam)) return <Navigate to="/wrapped" replace />;
+  const year = Number(yearParam);
+  // A year that has not started, or one before any swarm, has nothing to show.
+  if (year < FIRST_YEAR || year > new Date().getFullYear())
+    return <Navigate to="/wrapped" replace />;
+  if (access === "loading") return <HiveLoadingScreen fullPage />;
+  if (access !== "allowed") {
+    return (
+      <main className="flex min-h-dvh flex-col items-center justify-center gap-4 bg-background px-6">
+        <h1 className="text-xl font-semibold">Swarm Wrapped {year}</h1>
+        <div className="w-full max-w-md">
+          <AccessNote access={access} />
+        </div>
+        <Button asChild variant="outline">
+          <Link to="/">
+            <ArrowLeft />
+            Back to the dashboard
+          </Link>
+        </Button>
+      </main>
+    );
+  }
+  return <WrappedStories year={year} />;
+}
+
+function WrappedStories({ year }: { year: number }) {
+  const { searchParams, setParam, setParams } = useUrlSearchState();
+  const userId = searchParams.get("user") || null;
+  const swarmQuery = useSwarmWrapped(year, true);
+  const peopleQuery = useWrappedPeople(year, true);
+  const personQuery = usePersonWrapped(year, userId);
+  const audio = useWrappedAudio();
+  const { userId: meId } = useCurrentUser();
+
+  // Leaving the page stops the tune.
+  const audioRef = useRef(audio);
+  audioRef.current = audio;
+  useEffect(() => () => audioRef.current.stop(), []);
+
+  const swarm = swarmQuery.data;
+  const people = peopleQuery.data ?? [];
+  const person = personQuery.data ?? null;
+  const personName = person?.name ?? people.find((p) => p.userId === userId)?.name ?? "this person";
+  const lastMonth = swarm ? lastMonthOf(swarm.window) : 11;
+  // A swarm below the data minimum has no chapter: the cover says so and nothing follows.
+  const quiet =
+    !!swarm && !(swarm.climb || swarm.savings || swarm.cast || swarm.shipLog || swarm.rhythm);
+
+  const goTo = (index: number) => setParam("s", index + 1, { defaultValue: "1" });
+  const tick = () => audio.sfx("tick");
+
+  const slides: StorySlide[] = [
+    {
+      key: "cover",
+      label: "Cover",
+      wait: true,
+      content: (
+        <CoverSlide
+          year={year}
+          windowLabel={swarm ? fmtWindow(swarm.window.from, swarm.window.to) : null}
+          agents={swarm?.climb?.agents ?? swarm?.cast?.totalAgents ?? null}
+          people={swarm?.climb?.people ?? null}
+          loading={swarmQuery.isLoading}
+          failed={!swarmQuery.isLoading && !swarm}
+          quiet={quiet}
+          onStart={() => {
+            audio.start(tuneInput(swarm));
+            goTo(1);
+          }}
+        />
+      ),
+    },
+  ];
+
+  if (swarm && !quiet) {
+    let chapter = 0;
+    const nextIndex = () => String(++chapter).padStart(2, "0");
+    if (swarm.climb) {
+      slides.push({
+        key: "climb",
+        label: "The climb",
+        content: (
+          <ClimbSlide climb={swarm.climb} lastMonth={lastMonth} index={nextIndex()} onTick={tick} />
+        ),
+      });
+    }
+    if (swarm.savings && savingsHeadline(swarm.savings)) {
+      slides.push({
+        key: "savings",
+        label: "The savings",
+        content: <SavingsSlide savings={swarm.savings} index={nextIndex()} onTick={tick} />,
+      });
+    }
+    if (swarm.cast && swarm.cast.members.length > 0) {
+      slides.push({
+        key: "cast",
+        label: "The cast",
+        content: <CastSlide cast={swarm.cast} index={nextIndex()} onTick={tick} />,
+      });
+    }
+    if (swarm.shipLog && hasShipLog(swarm.shipLog)) {
+      slides.push({
+        key: "ship-log",
+        label: "Ship log",
+        content: <ShipLogSlide ship={swarm.shipLog} index={nextIndex()} onTick={tick} />,
+      });
+    }
+    if (swarm.rhythm) {
+      slides.push({
+        key: "rhythm",
+        label: "Rhythm",
+        content: <RhythmSlide rhythm={swarm.rhythm} index={nextIndex()} onTick={tick} />,
+      });
+    }
+
+    // Picking a person opens the slide after the bridge.
+    const afterBridge = slides.length + 1;
+    slides.push({
+      key: "bridge",
+      label: "Now pick a person",
+      wait: true,
+      content: (
+        <BridgeSlide
+          people={people}
+          loading={peopleQuery.isLoading}
+          failed={!peopleQuery.isLoading && peopleQuery.data === undefined}
+          meId={meId}
+          selectedId={userId}
+          onPick={(picked) => setParams({ user: picked.userId, s: afterBridge + 1 })}
+        />
+      ),
+    });
+
+    if (userId) {
+      slides.push({
+        key: `numbers:${userId}`,
+        label: `${personName}'s year in numbers`,
+        content: person ? (
+          <PersonNumbersSlide person={person} lastMonth={lastMonth} onTick={tick} />
+        ) : (
+          <PersonPending name={personName} loading={personQuery.isLoading} />
+        ),
+      });
+      if (person?.persona) {
+        slides.push({
+          key: `persona:${userId}`,
+          label: `${personName}'s persona`,
+          amber: true,
+          content: (
+            <PersonaSlide
+              person={person}
+              persona={person.persona}
+              onReveal={() => audio.sfx("reveal")}
+            />
+          ),
+        });
+      }
+    }
+
+    slides.push({
+      key: "share",
+      label: "Share your receipt",
+      wait: true,
+      content: (
+        <ShareSlide
+          swarm={swarm}
+          person={person}
+          sfx={(name) => audio.sfx(name)}
+          onReplay={() => goTo(0)}
+        />
+      ),
+    });
+  }
+
+  const requested = Number(searchParams.get("s") ?? 1);
+  const index = Number.isInteger(requested)
+    ? Math.max(0, Math.min(slides.length - 1, requested - 1))
+    : 0;
+
+  return <Stories year={year} slides={slides} index={index} onIndexChange={goTo} audio={audio} />;
+}

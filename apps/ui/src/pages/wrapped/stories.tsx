@@ -1,0 +1,411 @@
+import { Pause, Play, Volume2, VolumeX, X } from "lucide-react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import {
+  type CSSProperties,
+  type MouseEvent,
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import { Link } from "react-router-dom";
+import { Button } from "@/components/ui/button";
+import { Kbd } from "@/components/ui/kbd";
+import { cn } from "@/lib/utils";
+import type { WrappedAudio } from "./audio";
+import { SNAPPY } from "./parts";
+
+/** One story slide. */
+export interface StorySlide {
+  key: string;
+  /** Names the slide for screen readers. */
+  label: string;
+  /** Waits for the viewer (Start, a pick, the share screen): no auto-advance. */
+  wait?: boolean;
+  /** The amber slide: the stage turns amber and the chrome turns dark. */
+  amber?: boolean;
+  content: ReactNode;
+}
+
+/** The stage is designed at this size and scaled to fit the window. */
+const STAGE_W = 420;
+const STAGE_H = 746;
+const SLIDE_MS = 6000;
+
+/** Focus in one of these types text: arrow keys and Space belong to it. */
+const TYPING_TARGET =
+  'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="combobox"], [role="listbox"], [role="menu"], [role="option"]';
+/** An open popover, menu, or dialog owns the keyboard. */
+const OPEN_OVERLAY = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]';
+/** Space already presses a focused control. */
+const CONTROL_TARGET =
+  'button, a[href], summary, [role="button"], [role="link"], [role="switch"], [role="checkbox"]';
+/** A click on one of these is not a tap to move. */
+const NO_TAP = "button, a, input, label, [role='switch'], [data-no-tap]";
+
+/** Scale for the 420 x 746 stage: fit the window, never above 1. */
+function useStageScale(): number {
+  const [scale, setScale] = useState(1);
+  useLayoutEffect(() => {
+    const fit = () =>
+      setScale(
+        Math.max(
+          0.4,
+          Math.min(1, (window.innerWidth - 24) / STAGE_W, (window.innerHeight - 64) / STAGE_H),
+        ),
+      );
+    fit();
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  }, []);
+  return scale;
+}
+
+function useDocumentHidden(): boolean {
+  const [hidden, setHidden] = useState(() => document.hidden);
+  useEffect(() => {
+    const update = () => setHidden(document.hidden);
+    document.addEventListener("visibilitychange", update);
+    return () => document.removeEventListener("visibilitychange", update);
+  }, []);
+  return hidden;
+}
+
+const pad2 = (n: number) => String(n).padStart(2, "0");
+
+/**
+ * The Stories frame: a 9:16 stage with story segments, tap zones, arrow keys,
+ * a pause control (WCAG 2.2.2), a mute toggle and a slide counter. A slide
+ * advances after about 6 seconds unless it waits for the viewer, the viewer
+ * paused, the tab is hidden, or the viewer prefers reduced motion.
+ */
+export function Stories({
+  year,
+  slides,
+  index,
+  onIndexChange,
+  audio,
+}: {
+  year: number;
+  slides: StorySlide[];
+  index: number;
+  onIndexChange: (index: number) => void;
+  audio: WrappedAudio;
+}) {
+  const reduced = useReducedMotion() ?? false;
+  const scale = useStageScale();
+  const hidden = useDocumentHidden();
+  const [paused, setPaused] = useState(false);
+  const stageRef = useRef<HTMLElement>(null);
+  const slide = slides[index];
+  const last = slides.length - 1;
+  const autoAdvance = !reduced && !slide?.wait && index < last;
+  const amber = Boolean(slide?.amber);
+
+  const goTo = (next: number) => {
+    const target = Math.max(0, Math.min(last, next));
+    if (target === index) return;
+    // The control that moved us leaves with its slide: keep focus on the stage.
+    const stage = stageRef.current;
+    const active = document.activeElement;
+    if (stage && active && stage.contains(active) && !active.closest("[data-wrapped-chrome]")) {
+      stage.focus({ preventScroll: true });
+    }
+    onIndexChange(target);
+  };
+  const next = () => goTo(index + 1);
+  const prev = () => goTo(index - 1);
+  // Only a slide that moves by itself can pause: Space on a waiting slide does nothing.
+  const togglePause = () => {
+    if (autoAdvance) setPaused((p) => !p);
+  };
+
+  const latest = useRef({ next, prev, togglePause });
+  latest.current = { next, prev, togglePause };
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.isComposing || event.repeat) return;
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      if (document.querySelector(OPEN_OVERLAY)) return;
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest(TYPING_TARGET)) return;
+      const keys = latest.current;
+      if (event.key === "ArrowRight") keys.next();
+      else if (event.key === "ArrowLeft") keys.prev();
+      else if (event.key === " " && !target?.closest(CONTROL_TARGET)) keys.togglePause();
+      else return;
+      event.preventDefault();
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  function onStageClick(event: MouseEvent<HTMLElement>) {
+    if ((event.target as Element).closest(NO_TAP)) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    if (event.clientX - rect.left < rect.width / 2) prev();
+    else next();
+  }
+
+  if (!slide) return null;
+
+  return (
+    <div className="flex h-dvh flex-col items-center justify-center gap-3 overflow-hidden bg-background px-3">
+      <div className="shrink-0" style={{ width: STAGE_W * scale, height: STAGE_H * scale }}>
+        {/* Arrow keys and Space work from anywhere on the page; the tap
+            zones are the pointer shortcut for the same moves. */}
+        <section
+          ref={stageRef}
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: the stage is a keyboard stop (Space pauses from it), and focus lands here when the control that moved a slide leaves with it
+          tabIndex={0}
+          aria-roledescription="carousel"
+          aria-label={`Swarm Wrapped ${year}`}
+          onClick={onStageClick}
+          className={cn(
+            "relative origin-top-left select-none overflow-hidden rounded-3xl border outline-none",
+            "focus-visible:ring-2 focus-visible:ring-ring/60",
+            "bg-card",
+            amber && "border-primary",
+          )}
+          style={{ width: STAGE_W, height: STAGE_H, transform: `scale(${scale})` }}
+        >
+          {/* The amber slide fades in over the card: opacity only. */}
+          <div
+            aria-hidden="true"
+            className={cn(
+              "pointer-events-none absolute inset-0 bg-primary transition-opacity duration-[420ms] ease-swift",
+              amber ? "opacity-100" : "opacity-0",
+            )}
+          />
+          <div
+            data-wrapped-chrome
+            className={cn(
+              "pointer-events-none absolute inset-x-0 top-0 z-30 px-4 pt-3.5",
+              amber ? "text-primary-foreground" : "text-foreground",
+            )}
+          >
+            <div className="flex gap-1" aria-hidden="true">
+              {slides.map((s, i) => (
+                <span
+                  key={s.key}
+                  className={cn(
+                    "h-[3px] flex-1 overflow-hidden rounded-full",
+                    amber ? "bg-primary-foreground/20" : "bg-foreground/20",
+                  )}
+                >
+                  {i === index && autoAdvance ? (
+                    <span
+                      key={`${s.key}:${index}`}
+                      className={cn(
+                        "wrapped-progress block h-full rounded-full",
+                        amber ? "bg-primary-foreground" : "bg-foreground",
+                      )}
+                      style={
+                        {
+                          "--wrapped-slide-ms": `${SLIDE_MS}ms`,
+                          animationPlayState: paused || hidden ? "paused" : "running",
+                        } as CSSProperties
+                      }
+                      onAnimationEnd={next}
+                    />
+                  ) : (
+                    <span
+                      className={cn(
+                        "block h-full origin-left rounded-full",
+                        amber ? "bg-primary-foreground" : "bg-foreground",
+                      )}
+                      style={{
+                        transform: `scaleX(${i < index || (i === index && !s.wait) ? 1 : 0})`,
+                      }}
+                    />
+                  )}
+                </span>
+              ))}
+            </div>
+            <div className="mt-3 flex items-center justify-between">
+              <div className="flex items-center gap-2 text-xs font-semibold">
+                <HexMark />
+                Swarm Wrapped
+              </div>
+              <div className="pointer-events-auto flex items-center gap-1">
+                {paused && autoAdvance ? (
+                  <span
+                    className={cn(
+                      "mr-1 font-mono text-[10px] uppercase tracking-[0.08em]",
+                      amber ? "text-primary-foreground" : "text-muted-foreground",
+                    )}
+                  >
+                    Paused
+                  </span>
+                ) : null}
+                <span
+                  className={cn(
+                    "mr-1.5 font-mono text-meta tabular-nums",
+                    amber ? "text-primary-foreground" : "text-muted-foreground",
+                  )}
+                >
+                  {pad2(index + 1)} / {pad2(slides.length)}
+                </span>
+                {/* Reduced motion never advances by itself: nothing to pause. */}
+                {reduced ? null : (
+                  <ChromeButton
+                    label={paused ? "Play slides" : "Pause slides"}
+                    shortcut="Space"
+                    amber={amber}
+                    disabled={!autoAdvance}
+                    onClick={togglePause}
+                  >
+                    {paused ? <Play /> : <Pause />}
+                  </ChromeButton>
+                )}
+                <ChromeButton
+                  label={audio.muted ? "Turn sound on" : "Turn sound off"}
+                  amber={amber}
+                  onClick={audio.toggleMuted}
+                >
+                  {audio.muted ? <VolumeX /> : <Volume2 />}
+                </ChromeButton>
+                <ChromeButton label="Close Swarm Wrapped" amber={amber} to="/">
+                  <X />
+                </ChromeButton>
+              </div>
+            </div>
+          </div>
+
+          {/* Only the slide name is announced, and only when nothing moves by
+              itself (WAI carousel pattern). The slide body is not a live region. */}
+          <p className="sr-only" aria-live={paused || !autoAdvance ? "polite" : "off"}>
+            {`${index + 1} of ${slides.length}: ${slide.label}`}
+          </p>
+          <AnimatePresence initial={false}>
+            <motion.article
+              key={slide.key}
+              aria-roledescription="slide"
+              aria-label={`${index + 1} of ${slides.length}: ${slide.label}`}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1, transition: { duration: 0.42, ease: SNAPPY } }}
+              exit={{ opacity: 0, transition: { duration: 0.2, ease: SNAPPY } }}
+              className="absolute inset-0 flex flex-col px-7 pt-[84px] pb-[30px]"
+            >
+              {slide.content}
+            </motion.article>
+          </AnimatePresence>
+        </section>
+      </div>
+
+      <div className="flex shrink-0 items-center gap-1.5 font-mono text-meta text-muted-foreground">
+        <KeyButton label="Previous slide" disabled={index === 0} onClick={prev}>
+          ←
+        </KeyButton>
+        <KeyButton label="Next slide" disabled={index === last} onClick={next}>
+          →
+        </KeyButton>
+        <span>or tap a side to move</span>
+        {reduced ? null : (
+          <span className="hidden items-center gap-1.5 sm:inline-flex">
+            <span aria-hidden="true">·</span>
+            <Kbd aria-hidden="true">Space</Kbd>
+            <span>to pause</span>
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** A chrome icon button. It takes the chrome's color, also on the amber slide. */
+function ChromeButton({
+  label,
+  shortcut,
+  amber,
+  disabled,
+  onClick,
+  to,
+  children,
+}: {
+  label: string;
+  shortcut?: string;
+  amber: boolean;
+  /** Off on a slide that waits for the viewer: nothing moves, so nothing to pause. */
+  disabled?: boolean;
+  onClick?: () => void;
+  to?: string;
+  children: ReactNode;
+}) {
+  const className = cn(
+    "text-inherit hover:bg-current/10 hover:text-inherit dark:hover:bg-current/10 [&_svg]:size-4",
+    amber && "focus-visible:ring-primary-foreground/60",
+  );
+  if (to) {
+    return (
+      <Button asChild variant="ghost" size="icon-sm" className={className}>
+        <Link to={to} aria-label={label} title={label}>
+          {children}
+        </Link>
+      </Button>
+    );
+  }
+  return (
+    <Button
+      variant="ghost"
+      size="icon-sm"
+      aria-label={label}
+      title={label}
+      aria-keyshortcuts={shortcut}
+      disabled={disabled}
+      onClick={onClick}
+      className={className}
+    >
+      {children}
+    </Button>
+  );
+}
+
+/** A keycap-shaped button under the stage: the arrow keys, for pointer and touch. */
+function KeyButton({
+  label,
+  disabled,
+  onClick,
+  children,
+}: {
+  label: string;
+  disabled: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      disabled={disabled}
+      onClick={onClick}
+      className="inline-flex h-5 min-w-5 items-center justify-center rounded-sm border border-border bg-muted/60 px-1 font-mono text-[10px] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 disabled:opacity-50"
+    >
+      {children}
+    </button>
+  );
+}
+
+/** The hexagon mark from the mockup. */
+export function HexMark({ size = 16, className }: { size?: number; className?: string }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      className={cn("shrink-0", className)}
+    >
+      <path
+        d="M12 2.5 20.2 7.25v9.5L12 21.5 3.8 16.75v-9.5Z"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinejoin="round"
+      />
+      <path d="M12 8.2 15.3 10.1v3.8L12 15.8 8.7 13.9v-3.8Z" fill="currentColor" />
+    </svg>
+  );
+}

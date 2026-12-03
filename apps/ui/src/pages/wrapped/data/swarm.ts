@@ -1,0 +1,260 @@
+// The swarm part of the Wrapped: every chapter from SQL plus the existing REST reports.
+
+import { api } from "@/api/client";
+import type { Agent, DbQueryDialect } from "@/api/types";
+import { subscriptionSavings } from "@/lib/subscription-savings";
+import type {
+  CastChapter,
+  ClimbChapter,
+  RhythmChapter,
+  SavingsChapter,
+  ShipLogChapter,
+  SwarmWrapped,
+  WrappedDay,
+  WrappedWindow,
+} from "../types";
+import {
+  castCost,
+  castTasks,
+  costByMonth,
+  failureReasons,
+  humanFree,
+  medianTask,
+  numOrNull,
+  pages,
+  prLinks,
+  taskStats,
+  tasksDaily,
+  tasksHourly,
+} from "./queries";
+import { runWrappedSql } from "./run-query";
+import {
+  busiestDay,
+  castAwards,
+  growthMultiple,
+  longestStreak,
+  monthTotals,
+  summarizeHours,
+  wrappedWindow,
+} from "./series";
+
+/** Below this many tasks in the year, every chapter is null. */
+export const MIN_YEAR_TASKS = 20;
+/** The cast shows the agents with the most tasks. */
+export const CAST_SIZE = 6;
+/** `GET /api/savings/summary` rolls up at most 90 days. */
+const AUTOMATION_WINDOW_DAYS = 90;
+/**
+ * The rollup is always the 90 days before now. It belongs to the reviewed year
+ * only while that year is the current one or ended this long ago at most.
+ */
+const AUTOMATION_MAX_AGE_MS = 31 * 24 * 60 * 60 * 1000;
+
+const sum = (values: readonly number[]) => values.reduce((total, n) => total + n, 0);
+
+async function loadSubscriptions(window: WrappedWindow): Promise<SavingsChapter["subscriptions"]> {
+  try {
+    const [summary, catalog] = await Promise.all([
+      api.fetchUsageSummary({ startDate: window.from, endDate: window.to, groupBy: "both" }),
+      api.fetchSubscriptionPlans(),
+    ]);
+    if (!summary.byCredential) return null;
+    const s = subscriptionSavings(
+      summary.byCredential,
+      catalog.plans,
+      Date.parse(window.from),
+      Date.parse(window.to),
+    );
+    // Plans that cost more than the work they carried are not a saving.
+    if (s.counted.length === 0 || s.saved <= 0) return null;
+    return {
+      apiValueUsd: s.apiValue,
+      plansCostUsd: s.plansCost,
+      savedUsd: s.saved,
+      multiple: s.plansCost > 0 ? s.apiValue / s.plansCost : null,
+      credentials: s.counted.length,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function loadAutomation(
+  window: WrappedWindow,
+  nowMs: number,
+): Promise<SavingsChapter["automation"]> {
+  if (nowMs - Date.parse(window.to) > AUTOMATION_MAX_AGE_MS) return null;
+  try {
+    const r = await api.getSavingsSummary({ days: AUTOMATION_WINDOW_DAYS });
+    if (!r.valid || !r.total || !(r.total.savingUsd.p50 > 0)) return null;
+    return {
+      savedUsd: r.total.savingUsd.p50,
+      hoursSaved: numOrNull(r.total.hoursSaved?.p50),
+      runs: r.total.substitutedRuns,
+      windowDays: r.window?.days ?? AUTOMATION_WINDOW_DAYS,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function loadAgents(): Promise<Map<string, Agent>> {
+  try {
+    const { agents } = await api.fetchAgents(false);
+    return new Map(agents.map((agent) => [agent.id, agent]));
+  } catch {
+    return new Map();
+  }
+}
+
+export async function loadSwarmWrapped(
+  year: number,
+  dialect: DbQueryDialect,
+  offsetMinutes: number,
+  nowMs: number,
+): Promise<SwarmWrapped> {
+  const window = wrappedWindow(year, offsetMinutes, nowMs);
+  const values = { from: window.from, to: window.to, offset: offsetMinutes };
+  const [
+    daily,
+    hourly,
+    stats,
+    median,
+    humanFreeRows,
+    oops,
+    agentTasks,
+    agentCosts,
+    prRows,
+    pageRows,
+    costMonths,
+    subscriptions,
+    automation,
+    agents,
+  ] = await Promise.all([
+    runWrappedSql(tasksDaily, dialect, values),
+    runWrappedSql(tasksHourly, dialect, values),
+    runWrappedSql(taskStats, dialect, values),
+    runWrappedSql(medianTask, dialect, values),
+    runWrappedSql(humanFree, dialect, values),
+    runWrappedSql(failureReasons, dialect, values),
+    runWrappedSql(castTasks, dialect, values),
+    runWrappedSql(castCost, dialect, values),
+    runWrappedSql(prLinks, dialect, values),
+    runWrappedSql(pages, dialect, values),
+    runWrappedSql(costByMonth, dialect, values),
+    loadSubscriptions(window),
+    loadAutomation(window, nowMs),
+    loadAgents(),
+  ]);
+
+  // Both core queries failed: the year could not be read. That is not a quiet swarm.
+  if (!daily && !stats) throw new Error("Swarm Wrapped could not read the tasks of this year");
+  const totalTasks = daily ? sum(daily.map((d) => d.tasks)) : null;
+  if (totalTasks !== null && totalTasks < MIN_YEAR_TASKS) {
+    return { window, climb: null, savings: null, cast: null, shipLog: null, rhythm: null };
+  }
+  const summary = stats?.[0] ?? null;
+
+  let climb: ClimbChapter | null = null;
+  if (daily && totalTasks) {
+    const days: WrappedDay[] = daily.map((d) => ({ date: d.date, tasks: d.tasks }));
+    const tasksByMonth = monthTotals(days);
+    const completedDates = daily.filter((d) => d.completed > 0).map((d) => d.date);
+    climb = {
+      totalTasks,
+      completedPct: (sum(daily.map((d) => d.completed)) / totalTasks) * 100,
+      tasksByMonth,
+      growthMultiple: growthMultiple(tasksByMonth),
+      busiestDay: busiestDay(days),
+      streakDays: completedDates.length > 0 ? longestStreak(completedDates) : null,
+      activeDays: days.filter((d) => d.tasks > 0).length,
+      agents: agentTasks ? agentTasks.length : null,
+      people: summary?.people ?? null,
+      medianTaskMinutes: median?.[0] ?? null,
+    };
+  }
+
+  let tokens: SavingsChapter["tokens"] = null;
+  if (costMonths) {
+    const total = sum(costMonths.map((m) => m.input + m.output + m.cacheRead + m.cacheWrite));
+    const turns = costMonths.map((m) => m.turns).filter((t): t is number => t !== null);
+    if (total > 0) {
+      tokens = {
+        total,
+        output: sum(costMonths.map((m) => m.output)),
+        cachePct: (sum(costMonths.map((m) => m.cacheRead)) / total) * 100,
+        turns: turns.length > 0 ? sum(turns) : null,
+      };
+    }
+  }
+  let listValueByMonth: number[] | null = null;
+  if (costMonths) {
+    listValueByMonth = new Array<number>(12).fill(0);
+    for (const m of costMonths) {
+      if (m.month >= 1 && m.month <= 12) listValueByMonth[m.month - 1] += m.costUsd;
+    }
+  }
+  // The headline is money saved. With no saving figure, the slide falls to the token line.
+  const savings: SavingsChapter | null =
+    subscriptions || automation || tokens
+      ? { subscriptions, automation, tokens, listValueByMonth }
+      : null;
+
+  let cast: CastChapter | null = null;
+  if (agentTasks && agentTasks.length > 0) {
+    const costs = agentCosts ? new Map(agentCosts.map((c) => [c.agentId, c.costUsd])) : null;
+    const allTasks = sum(agentTasks.map((a) => a.tasks));
+    // A cost of 0 means no priced session, not a free agent: it stays unknown.
+    const top = agentTasks.slice(0, CAST_SIZE).map((row) => {
+      const cost = costs?.get(row.agentId);
+      return { ...row, costPerTaskUsd: cost && row.tasks > 0 ? cost / row.tasks : null };
+    });
+    const awards = castAwards(top);
+    cast = {
+      members: top.map((member, i) => {
+        const agent = agents.get(member.agentId);
+        return {
+          agentId: member.agentId,
+          name: agent?.name ?? `Agent ${member.agentId.slice(0, 8)}`,
+          harness: agent?.harnessProvider ?? agent?.provider ?? null,
+          tasks: member.tasks,
+          sharePct: allTasks > 0 ? (member.tasks / allTasks) * 100 : 0,
+          costPerTaskUsd: member.costPerTaskUsd,
+          award: awards[i],
+        };
+      }),
+      totalAgents: agentTasks.length,
+      longestTaskHours: summary?.longestHours ?? null,
+      biggestCrew: summary?.biggestCrew ?? null,
+    };
+  }
+
+  const shipLog: ShipLogChapter = {
+    prLinks: prRows?.[0] ?? null,
+    repos: summary?.repos ?? null,
+    slackThreads: summary?.slackThreads ?? null,
+    pages: pageRows?.[0] ?? null,
+  };
+  const hasShipLog = [
+    shipLog.prLinks,
+    shipLog.repos,
+    shipLog.slackThreads,
+    shipLog.pages?.count,
+  ].some((n) => !!n);
+
+  let rhythm: RhythmChapter | null = null;
+  const hours = hourly ? summarizeHours(hourly) : null;
+  if (hours && hours.peakHour !== null) {
+    const hf = humanFreeRows?.[0];
+    rhythm = {
+      tasksByHour: hours.byHour,
+      peakHour: hours.peakHour,
+      busiestWeekday: hours.busiestWeekday,
+      humanFreePct: hf && hf.total > 0 ? (hf.humanFree / hf.total) * 100 : null,
+      failedTasks: summary?.failed ?? null,
+      oops: (oops ?? []).filter((o) => o.label).map((o) => ({ label: o.label, count: o.count })),
+    };
+  }
+
+  return { window, climb, savings, cast, shipLog: hasShipLog ? shipLog : null, rhythm };
+}
