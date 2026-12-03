@@ -640,6 +640,34 @@
       "description": "Create, edit and delete custom roles. Validate level and page tuning, assign and invite a holder, and verify changes on the holder's next HTTP and MCP requests.",
       "scenarios": ["rbac-role-management", "rbac-default-role"]
     },
+    "rbac-last-admin": {
+      "description": "HTTP and MCP status changes and MCP deletion preserve the last active admin.",
+      "scenarios": ["rbac-last-admin"]
+    },
+    "rbac-access-reads": {
+      "description": "User KV reads and lists require ownership or a grant-all role. Agents and the operator retain access.",
+      "scenarios": ["rbac-access-reads"]
+    },
+    "rbac-write-rechecks": {
+      "description": "Role writes and approval votes recheck permissions, REST and MCP refuse merge sources, invalid defaults grant viewer, and invites refuse unknown keys.",
+      "scenarios": ["rbac-write-rechecks"]
+    },
+    "rbac-route-sweep": {
+      "description": "Serve each HTTP route's RBAC posture through OpenAPI and compare admission with whoami grants for built-in roles and every Manage area.",
+      "scenarios": ["rbac-route-sweep"]
+    },
+    "rbac-races": {
+      "description": "Concurrent mutual demotions leave one active admin. Competing edits with the same expected value yield one winner and one conflict.",
+      "scenarios": ["rbac-races"]
+    },
+    "rbac-open-transports": {
+      "description": "REST, open user MCP sessions and in-flight script SDK calls honor changes to credentials and grants. Config masking, app KV write denials and profile title isolation enforce those grants.",
+      "scenarios": ["rbac-open-transports"]
+    },
+    "rbac-creation-defaults": {
+      "description": "REST, Slack and AgentMail person creation use the configured default role once an active admin exists.",
+      "scenarios": ["rbac-default-role"]
+    },
     "script-sandbox-identity": {
       "description": "Durable script runs and argsSchema extraction at upsert run user code under the native executor's sandbox identity, and both still complete.",
       "scenarios": ["script-sandbox-identity"]

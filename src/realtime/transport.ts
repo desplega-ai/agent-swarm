@@ -4,7 +4,7 @@ import { removeAwarenessStates } from "y-protocols/awareness";
 import { z } from "zod";
 import { getPage } from "../be/db";
 import { findUserById, isLiveUserToken } from "../be/users";
-import { resolveHttpRequestAuth } from "../http/auth";
+import { isActiveUser, resolveHttpRequestAuth } from "../http/auth";
 import { getApiKey } from "../utils/api-key";
 import { extractAndVerifyCookie } from "../utils/page-session";
 import {
@@ -15,6 +15,7 @@ import {
 } from "../utils/request-auth-context";
 import { scrubSecrets } from "../utils/secret-scrubber";
 import { registerSessionTokenConnection } from "../utils/session-token-connections";
+import { userAccessTopic } from "./access-topics";
 import {
   authorizeRoomNamespace,
   resolveRoomNamespace,
@@ -31,6 +32,7 @@ import { RoomOperationSchema } from "./document";
 import {
   applyRoomUpdate,
   changeRoom,
+  getActiveRoom,
   getRoom,
   type LiveRoom,
   resetRoom,
@@ -244,6 +246,48 @@ export function attachRealtimeTransport(server: Server): () => void {
   };
 }
 
+/** Pause delivery during access checks and discard results superseded by a newer change. */
+function watchAccess(
+  topic: string,
+  authorize: () => Promise<string | null>,
+  evict: (reason: string) => void,
+  resume?: () => void,
+) {
+  let admitted = false;
+  let pending: Promise<string | null> | undefined;
+  const recheck = () => (pending = authorize());
+  const unsubscribe = realtimeBus.subscribe(topic, () => {
+    const check = recheck();
+    void check.then((denied) => {
+      if (!admitted || check !== pending) return;
+      if (denied) evict(denied);
+      else {
+        pending = undefined;
+        resume?.();
+      }
+    });
+  });
+  return {
+    suspended: () => !admitted || pending !== undefined,
+    stop: () => {
+      unsubscribe();
+      pending = undefined;
+    },
+    async admit(): Promise<string | null> {
+      // Check again once the listener is live. A change during the original
+      // admission check or while a room loads can otherwise go unnoticed.
+      for (let check: Promise<string | null> | undefined = recheck(); check; check = pending) {
+        const denied = await check;
+        if (check !== pending) continue;
+        if (denied) return denied;
+        pending = undefined;
+      }
+      admitted = true;
+      return null;
+    },
+  };
+}
+
 function connect(
   ws: WebSocket,
   auth: Awaited<ReturnType<typeof authenticate>>,
@@ -255,13 +299,12 @@ function connect(
       )
     : undefined;
   void auth.sessionToken?.check().catch(() => ws.close(1008, "Session token revoked or expired"));
-  // `suspended`: a session presence room whose access is being re-checked
-  // after a share change; nothing is forwarded until the check passes.
-  const rooms = new Map<
-    string,
-    { room: LiveRoom; version: number; stop: () => void; suspended?: boolean }
-  >();
+  const rooms = new Map<string, { room: LiveRoom; version: number; stop: () => void }>();
   const channels = new Map<string, () => void>();
+  const { userId } = auth.identity;
+  const userTopic = userId ? userAccessTopic(userId) : undefined;
+  const isForeignUserNamespace = (namespace: string) =>
+    namespace.startsWith("user:") && namespace !== `user:${userId}`;
   const pending = new Map<number, number>();
   const clientId = crypto.getRandomValues(new Uint32Array(1))[0]!;
   let seq = 0;
@@ -312,8 +355,16 @@ function connect(
       throw new Error(auth.sessionToken ? "Session token expired" : "Page session expired");
     if (auth.identity.pageId && !(await getPage(auth.identity.pageId)))
       throw new Error("Page no longer exists");
-    if (auth.identity.userId && (await findUserById(auth.identity.userId))?.status !== "active")
+    if (auth.identity.userId && !isActiveUser(await findUserById(auth.identity.userId)))
       throw new Error("Viewer is inactive");
+  };
+  const checkUserAccess = async (namespace: string, operation: "join" | "subscribe") => {
+    await checkSession();
+    return await authorizeRoomNamespace(namespace, auth.identity, operation);
+  };
+  const unsubscribeChannel = (topic: string) => {
+    channels.get(topic)?.();
+    channels.delete(topic);
   };
 
   const handle = async (raw: string) => {
@@ -359,12 +410,34 @@ function connect(
         const topic = channelTopic(namespace, msg.name);
         if (!channels.has(topic)) {
           if (channels.size >= 100) throw new Error("Channel limit exceeded");
-          channels.set(
-            topic,
-            realtimeBus.subscribe(topic, (data) =>
-              send({ type: "channel", name: msg.name, namespace, data }),
-            ),
-          );
+          const access =
+            userTopic && (namespace.startsWith("app:") || isForeignUserNamespace(namespace))
+              ? watchAccess(
+                  userTopic,
+                  () =>
+                    checkUserAccess(namespace, "subscribe").catch(() => "User access check failed"),
+                  (error) => {
+                    unsubscribeChannel(topic);
+                    send({ type: "error", name: msg.name, namespace, error });
+                  },
+                )
+              : undefined;
+          const stop = realtimeBus.subscribe(topic, (data) => {
+            // Channels are transient notifications, so events during the access check are dropped.
+            if (!access?.suspended()) send({ type: "channel", name: msg.name, namespace, data });
+          });
+          channels.set(topic, () => {
+            stop();
+            access?.stop();
+          });
+          if (access) {
+            const denied = await access.admit();
+            if (closed) return;
+            if (denied) {
+              unsubscribeChannel(topic);
+              throw new Error(denied);
+            }
+          }
           if (namespace.startsWith("worker:")) {
             workerAgentId = auth.identity.agentId!;
             addWorkerSubscription(workerAgentId, ws);
@@ -373,8 +446,7 @@ function connect(
         }
       } else if (msg.op === "unsubscribe") {
         const topic = channelTopic(namespace, msg.name);
-        channels.get(topic)?.();
-        channels.delete(topic);
+        unsubscribeChannel(topic);
         if (namespace.startsWith("worker:")) removeWorkerSubscription();
       } else if (msg.op === "publish") {
         if (Buffer.byteLength(JSON.stringify(msg.data) ?? "null") > 64 * 1024)
@@ -406,90 +478,89 @@ function connect(
             room = await getRoom(namespace, msg.name, msg.schemaVersion);
           }
           if (closed) return;
-          const stopRoom = realtimeBus.subscribe(key, (event) => {
-            if (rooms.get(key)?.suspended) return;
-            const view = event as ReturnType<typeof roomView> & { type: string };
-            const type = view.type;
-            if (type === "deleted") {
-              send({ type: "deleted", name: msg.name, namespace });
-              leave(key);
-              return;
-            }
-            send({ ...view, type: "room", stale: view.schemaVersion !== msg.schemaVersion });
-            if (type === "reset") {
-              const data = rooms.get(key)?.room.awareness.getStates().get(clientId)?.data ?? {};
-              void getRoom(namespace, msg.name, msg.schemaVersion)
-                .then((current) => {
-                  const joined = rooms.get(key);
-                  if (!joined || closed) return;
-                  joined.room = current;
-                  current.awareness.states.set(clientId, { ...auth.me, data });
-                  current.awareness.meta.set(clientId, { clock: 1, lastUpdated: Date.now() });
-                  publishPresence(current);
-                })
-                .catch(() => ws.close(1011, "Room reset failed"));
-            }
-          });
-          const stopPresence = realtimeBus.subscribe(`presence:${key}`, (peers) => {
-            if (rooms.get(key)?.suspended) return;
-            send({ type: "presence", name: msg.name, namespace, peers });
-          });
+          const sendDeleted = () => {
+            send({ type: "deleted", name: msg.name, namespace });
+            leave(key);
+          };
+          const restorePresence = (current: LiveRoom) => {
+            const joined = rooms.get(key);
+            if (!joined || joined.room === current) return;
+            const data = joined.room.awareness.getStates().get(clientId)?.data ?? {};
+            joined.room = current;
+            current.awareness.states.set(clientId, { ...auth.me, data });
+            current.awareness.meta.set(clientId, { clock: 1, lastUpdated: Date.now() });
+            publishPresence(current);
+          };
           const sessionRoot = sessionPresenceRoot(namespace);
-          let accessCheck = 0;
-          // A share change can end this viewer's read access: stop forwarding
-          // at once, then evict, or resume if access remains.
-          const stopAccess = sessionRoot
-            ? realtimeBus.subscribe(sessionAccessTopic(sessionRoot), () => {
-                const joined = rooms.get(key);
-                if (!joined) return;
-                joined.suspended = true;
-                const check = ++accessCheck;
-                void authorizeRoomNamespace(namespace, auth.identity, "join")
-                  .catch(() => "Session access check failed")
-                  .then((denied) => {
-                    const current = rooms.get(key);
-                    if (closed || !current || check !== accessCheck) return;
-                    if (denied) {
-                      leave(key);
-                      send({ type: "error", name: msg.name, namespace, error: denied });
-                      return;
-                    }
-                    current.suspended = false;
+          const accessTopic = sessionRoot
+            ? sessionAccessTopic(sessionRoot)
+            : namespace.startsWith("presence:app:") || isForeignUserNamespace(namespace)
+              ? userTopic
+              : undefined;
+          const access = accessTopic
+            ? watchAccess(
+                accessTopic,
+                () =>
+                  sessionRoot
+                    ? authorizeRoomNamespace(namespace, auth.identity, "join").catch(
+                        () => "Session access check failed",
+                      )
+                    : checkUserAccess(namespace, "join").catch(() => "User access check failed"),
+                (error) => {
+                  leave(key);
+                  send({ type: "error", name: msg.name, namespace, error });
+                },
+                () => {
+                  const joined = rooms.get(key);
+                  if (!joined) return;
+                  const current = getActiveRoom(namespace, msg.name);
+                  if (!current) return sendDeleted();
+                  send({ ...roomView(current, joined.version), type: "room" });
+                  if (joined.room !== current) restorePresence(current);
+                  else {
                     send({
                       type: "presence",
                       name: msg.name,
                       namespace,
-                      peers: [...current.room.awareness.getStates().values()],
+                      peers: [...current.awareness.getStates().values()],
                     });
-                  });
-              })
+                  }
+                },
+              )
             : undefined;
+          const stopRoom = realtimeBus.subscribe(key, (event) => {
+            if (access?.suspended()) return;
+            const view = event as ReturnType<typeof roomView> & { type: string };
+            const type = view.type;
+            if (type === "deleted") return sendDeleted();
+            send({ ...view, type: "room", stale: view.schemaVersion !== msg.schemaVersion });
+            if (type === "reset") {
+              queueMicrotask(() => {
+                const current = getActiveRoom(namespace, msg.name);
+                if (current) restorePresence(current);
+              });
+            }
+          });
+          const stopPresence = realtimeBus.subscribe(`presence:${key}`, (peers) => {
+            if (access?.suspended()) return;
+            send({ type: "presence", name: msg.name, namespace, peers });
+          });
           rooms.set(key, {
             room,
             version: msg.schemaVersion,
             stop: () => {
               stopRoom();
               stopPresence();
-              stopAccess?.();
+              access?.stop();
             },
-            suspended: sessionRoot !== undefined,
           });
-          if (sessionRoot) {
-            // A share change published while the room loaded reached no
-            // subscriber, so check again now that the access subscriber is
-            // live. Anything later is that subscriber's to handle.
-            const check = ++accessCheck;
-            const denied = await authorizeRoomNamespace(namespace, auth.identity, "join").catch(
-              () => "Session access check failed",
-            );
+          if (access) {
+            const denied = await access.admit();
             if (closed) return;
             if (denied) {
               leave(key);
               throw new Error(denied);
             }
-            const current = rooms.get(key);
-            if (!current) throw new Error("You don't have access to this session");
-            if (check === accessCheck) current.suspended = false;
           }
           room.awareness.states.set(clientId, { ...auth.me, data: {} });
           room.awareness.meta.set(clientId, { clock: 1, lastUpdated: Date.now() });
@@ -508,6 +579,7 @@ function connect(
         const joined = rooms.get(key);
         if (!joined) throw new Error("Join the room first");
         const room = await getRoom(namespace, msg.name, joined.version);
+        if (closed || rooms.get(key) !== joined) throw new Error("Join the room first");
         joined.room = room;
         if (msg.op === "update") {
           if (
