@@ -295,6 +295,70 @@ describe.each(surfaces)("%s keyboard picks on a select with Other", (surface) =>
     expect(await view.submit()).toBe("b");
   });
 
+  // An option may carry any string, the Other choice's own value included.
+  const taken = [{ value: "agent-swarm:other", label: "Alpha" }, ...options.slice(1)];
+  const remount = async (question: ApprovalQuestion) => {
+    await cleanup?.();
+    cleanup = null;
+    submitted = null;
+    return mount(surface, question);
+  };
+
+  test("a plain select keeps an option valued like the Other choice selectable", async () => {
+    let view = await mount(surface, { ...multi, options: taken, allowOther: undefined });
+    await view.click("Alpha");
+    expect(view.checked()).toEqual(["Alpha"]);
+    await view.press("1");
+    await view.press("2");
+    await view.press("1");
+    expect(await view.submit()).toEqual(["b", "agent-swarm:other"]);
+
+    view = await remount({ ...single, options: taken, allowOther: undefined });
+    await view.press("1");
+    expect(view.checked()).toEqual(["Alpha"]);
+    expect(await view.submit()).toBe("agent-swarm:other");
+  });
+
+  test("with Other, an option valued like the Other choice stays apart from Other", async () => {
+    let view = await mount(surface, { ...multi, options: taken });
+    await view.press("1");
+    expect(view.checked()).toEqual(["Alpha"]);
+    expect(view.other()).toBeNull();
+    await view.type("ap");
+    expect(await view.submit()).toEqual(["agent-swarm:other", "ap"]);
+
+    view = await remount({ ...single, options: taken });
+    await view.click("Alpha");
+    expect(view.checked()).toEqual(["Alpha"]);
+    expect(view.otherChecked()).toBe(false);
+    expect(await view.submit()).toBe("agent-swarm:other");
+  });
+
+  test("past nine options, key 0 picks Other and 9 the ninth option", async () => {
+    const nine = Array.from({ length: 9 }, (_, i) => ({
+      value: `v${i + 1}`,
+      label: `Choice ${i + 1}`,
+    }));
+    const otherButton = (root: Element | null) =>
+      [...(root?.querySelectorAll('[role="checkbox"], [role="radio"]') ?? [])].find((el) =>
+        el.textContent?.includes("Other"),
+      );
+    let view = await mount(surface, { ...single, options: nine });
+    expect(otherButton(document.body)?.getAttribute("aria-keyshortcuts")).toBe("0");
+    await view.press("0");
+    expect(view.otherChecked()).toBe(true);
+    expect(document.activeElement).toBe(view.other());
+    await view.type("canary");
+    expect(await view.submit()).toBe("canary");
+
+    view = await remount({ ...multi, options: nine });
+    await view.press("9");
+    await view.press("0");
+    expect(view.otherChecked()).toBe(true);
+    await view.type("ap");
+    expect(await view.submit()).toEqual(["v9", "ap"]);
+  });
+
   test("a select without Other still toggles from the keyboard", async () => {
     const view = await mount(surface, { ...multi, allowOther: undefined });
     expect(view.otherChecked()).toBe(false);

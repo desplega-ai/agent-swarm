@@ -20,7 +20,7 @@ import {
   useKeyboardShortcuts,
   useMediaQuery,
 } from "@/components/shared/questions/keyboard";
-import { OTHER_CHOICE, useOptionPickers } from "@/components/shared/questions/option-pickers";
+import { otherChoice, useOptionPickers } from "@/components/shared/questions/option-pickers";
 import { QuestionCard } from "@/components/shared/questions/question-card";
 import { optionValues, QuestionField } from "@/components/shared/questions/question-field";
 import { DISCARD_REASON, DiscardButton, SubmitBar } from "@/components/shared/questions/submit-bar";
@@ -289,8 +289,9 @@ function ApprovalRequestView({ request }: { request: ApprovalRequest }) {
         if (question.type !== "approval") return false;
         answer(targetIndex, { approved: action.type === "approve" }, true);
         return;
+      case "other":
       case "pick": {
-        const value = values[action.index];
+        const value = action.type === "other" ? otherChoice(question) : values[action.index];
         if (value === undefined) return false;
         if (question.type === "boolean") answer(targetIndex, value === "yes", true);
         else if (question.type === "single-select")
@@ -298,11 +299,11 @@ function ApprovalRequestView({ request }: { request: ApprovalRequest }) {
           answer(
             targetIndex,
             pickers.pick(question, responses[question.id], value),
-            value !== OTHER_CHOICE,
+            value !== otherChoice(question),
           );
         else if (question.type === "multi-select") {
           answer(targetIndex, pickers.pick(question, responses[question.id], value), false);
-          setCursors((prev) => ({ ...prev, [question.id]: action.index }));
+          setCursors((prev) => ({ ...prev, [question.id]: values.indexOf(value) }));
           setActiveIndex(targetIndex);
         } else return false;
         return;

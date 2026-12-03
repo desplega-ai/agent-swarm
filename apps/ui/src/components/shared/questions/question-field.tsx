@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 import { WRAP } from "./answer-view";
 import { ConfigQuestionField } from "./config-question-field";
 import { KeyHint, MOD } from "./keyboard";
-import { type OptionPicker, OTHER_CHOICE, pickedAnswer } from "./option-pickers";
+import { type OptionPicker, otherChoice, pickedAnswer } from "./option-pickers";
 
 type Options = NonNullable<ApprovalQuestion["options"]>;
 
@@ -27,7 +27,8 @@ export function usesSegmented(question: ApprovalQuestion): boolean {
 /** A select's choices: its options, then "Other" when it takes a typed answer. */
 function choiceOptions(question: ApprovalQuestion): Options {
   const options = question.options ?? [];
-  return question.allowOther ? [...options, { value: OTHER_CHOICE, label: "Other" }] : options;
+  const other = otherChoice(question);
+  return other === undefined ? options : [...options, { value: other, label: "Other" }];
 }
 
 /** The option values the number keys map to, in order (Other last). */
@@ -157,7 +158,9 @@ export function OptionChoices({
     >
       {options.map((option, index) => {
         const isSelected = selected.includes(option.value);
-        const keyName = index < 9 ? String(index + 1) : undefined;
+        // Past nine choices, Other keeps a key: 0.
+        const keyName =
+          index < 9 ? String(index + 1) : option.value === otherChoice(question) ? "0" : undefined;
         const highlighted = multi && cursor === index;
         return (
           <button
@@ -250,6 +253,7 @@ function SelectWithOther({
   const [added, setAdded] = useState<string | null>(() => otherValue(question, values) || null);
   // The text field shows once Other is picked (or a saved answer has text).
   const [open, setOpen] = useState(() => Boolean(otherValue(question, values)));
+  const other = otherChoice(question);
   const input = useRef<HTMLInputElement>(null);
   const focusInput = useRef(false);
   useEffect(() => {
@@ -281,7 +285,7 @@ function SelectWithOther({
   };
   // A click, a number key and Space all pick through here.
   const pick: OptionPicker = (option) => {
-    if (option === OTHER_CHOICE) {
+    if (option === other) {
       // Multi-select: a second pick unchecks Other and drops its text.
       if (multi && open) {
         setText("");
@@ -308,8 +312,10 @@ function SelectWithOther({
 
   return (
     <div className="flex flex-col gap-2">
-      {children(choiceOptions(question), open ? [...explicit, OTHER_CHOICE] : explicit, (option) =>
-        onChange(pick(option)),
+      {children(
+        choiceOptions(question),
+        open && other !== undefined ? [...explicit, other] : explicit,
+        (option) => onChange(pick(option)),
       )}
       {open ? (
         <Input
