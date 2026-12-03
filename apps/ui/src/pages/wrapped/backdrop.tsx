@@ -1,6 +1,7 @@
 import { motion, useAnimationControls } from "motion/react";
 import { type CSSProperties, useEffect, useMemo } from "react";
 import { cn } from "@/lib/utils";
+import { HiveCells } from "./hive-cells";
 import { SWIFT } from "./parts";
 import { grainTexture } from "./texture";
 
@@ -79,7 +80,7 @@ const FIELDS = [
 /**
  * The living background behind the slides: four large soft amber fields that
  * drift slowly (transform only) and cross-fade to the next slide's strengths
- * (opacity only). On a slide change the fields swell a little. A fine grain
+ * (opacity only). Over them sits the honeycomb of the landing page. On a slide change the fields swell a little. A fine grain
  * sits on top. Decorative, under the Wrapped motion exception; reduced motion
  * keeps the colors and the cross-fade and drops the drift and the swell.
  */
@@ -137,6 +138,7 @@ export function Backdrop({
           </div>
         ))}
       </motion.div>
+      <HiveCells ink={mood === "amber"} hidden={mood === "cover"} reduced={reduced} />
       {grain ? (
         <div
           className="absolute inset-0 opacity-30 mix-blend-overlay"
