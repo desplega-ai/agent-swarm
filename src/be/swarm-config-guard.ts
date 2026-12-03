@@ -26,6 +26,7 @@ import {
 import { INTERNAL_LLM_PROVIDER_OPTIONS, kindForModelString } from "../utils/internal-ai/models";
 import { CREDENTIAL_SELECTION_STRATEGIES } from "../utils/key-usage";
 import { normalizeOrgWebsite } from "../utils/org-website";
+import { validateDiscoveryConfig } from "../utils/provider-model-discovery";
 import { parseTaskToolManifest } from "../utils/task-tool-manifest";
 import { isTierConfigKey, validateTierConfigValue } from "./model-tier-keys";
 
@@ -553,6 +554,7 @@ function validateWorkflowInputEnvAllowlist(value: unknown): string | null {
 }
 
 const VALIDATED_KEYS: Record<string, ConfigValidator> = {
+  PROVIDER_MODEL_DISCOVERY: validateDiscoveryConfig,
   [RBAC_DEFAULT_ROLE_KEY]: (value) =>
     RoleNameSchema.safeParse(value).success
       ? null
