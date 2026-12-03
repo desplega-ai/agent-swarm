@@ -17,7 +17,6 @@ import {
   MIN_SCRIPT_WALL_CLOCK_MS,
 } from "../../scripts-runtime/executors/types";
 import type { ExecutorMeta } from "../../types";
-import { scrubSecrets } from "../../utils/secret-scrubber";
 import { findInterpolationTokens } from "../../utils/template";
 import { resolveWorkflowRunPrincipal } from "../run-principal";
 import { BaseExecutor, type ExecutorResult } from "./base";
@@ -128,16 +127,6 @@ export class SwarmScriptExecutor extends BaseExecutor<
     const credentials = await buildScriptCredentialBindingsWithFailures({
       agentId: agentId ?? undefined,
     });
-    const startedAt = new Date().toISOString();
-    const recordRun = (error?: string) =>
-      this.recordStepRun({
-        agentId: agentId ?? "workflow",
-        scriptName: resolved.script.name,
-        source: resolved.source,
-        startedAt,
-        error,
-        meta,
-      });
     const output = await runScriptWithRunCredential(
       {
         source: resolved.source,
@@ -160,18 +149,7 @@ export class SwarmScriptExecutor extends BaseExecutor<
       // Rows the script creates through its token point back at this step.
       { sourceStepId: meta.stepId },
       "workflow_node",
-    ).catch(async (err: unknown) => {
-      await recordRun(err instanceof Error ? err.message : String(err));
-      throw err;
-    });
-    const failed = output.exitCode !== 0 || !!output.error;
-    const error = failed
-      ? output.stderr ||
-        `swarm-script: script exited with code ${output.exitCode}${
-          output.error ? ` (${output.error})` : ""
-        }`
-      : undefined;
-    await recordRun(error);
+    );
     if (output.exitCode === 0 && !output.error && !output.runtimeError) {
       await touchScratchScriptLastUsed(resolved.script.id);
     } else if (resolved.script.isScratch && runStartTouch) {
@@ -197,8 +175,16 @@ export class SwarmScriptExecutor extends BaseExecutor<
       version: resolved.version,
     };
 
-    if (error !== undefined) {
-      return { status: "failed", error, output: workflowOutput };
+    if (output.exitCode !== 0 || output.error) {
+      return {
+        status: "failed",
+        error:
+          output.stderr ||
+          `swarm-script: script exited with code ${output.exitCode}${
+            output.error ? ` (${output.error})` : ""
+          }`,
+        output: workflowOutput,
+      };
     }
 
     return {
@@ -207,47 +193,9 @@ export class SwarmScriptExecutor extends BaseExecutor<
       nextPort: "success",
     };
   }
-
-  /**
-   * A thin `script_runs` row per step execution, so workflow-driven runs show up
-   * in the Script runs list. Status, timing and error only: args and output
-   * stay on the workflow step it points at. Best effort: a write error never
-   * changes the step's outcome.
-   */
-  private async recordStepRun(run: {
-    agentId: string;
-    scriptName: string;
-    source: string;
-    startedAt: string;
-    error?: string;
-    meta: ExecutorMeta;
-  }): Promise<void> {
-    try {
-      await this.deps.db.recordInlineScriptRun({
-        id: crypto.randomUUID(),
-        agentId: run.agentId,
-        scriptName: run.scriptName,
-        source: run.source,
-        args: null,
-        status: run.error === undefined ? "completed" : "failed",
-        error: run.error === undefined ? undefined : scrubSecrets(run.error),
-        startedAt: run.startedAt,
-        finishedAt: new Date().toISOString(),
-        workflowRunId: run.meta.runId,
-        sourceStepId: run.meta.stepId,
-        requestedByUserId: run.meta.requestedByUserId,
-      });
-    } catch (err) {
-      console.warn(
-        `[swarm-script] could not record script run for '${run.scriptName}': ${scrubSecrets(
-          err instanceof Error ? err.message : String(err),
-        )}`,
-      );
-    }
-  }
 }
 
-async function resolveScriptSource(
+export async function resolveScriptSource(
   config: SwarmScriptConfig,
   agentId: string | undefined,
 ): Promise<

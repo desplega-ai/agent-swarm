@@ -34,6 +34,9 @@ export default function WorkflowRunDetailPage() {
   const { searchParams, setParam, setParams } = useUrlSearchState();
   const selectedNodeId = readStringParam(searchParams, "node") || null;
   const expandedStepsParam = readStringParam(searchParams, "steps");
+  // A link to one stored step row (a script run's step link): node ids repeat across a retried
+  // foreach item's attempts, the row id does not.
+  const focusStepId = readStringParam(searchParams, "step") || undefined;
   const expandedStepIds = useMemo(
     () => new Set(expandedStepsParam.split(",").filter(Boolean)),
     [expandedStepsParam],
@@ -101,6 +104,24 @@ export default function WorkflowRunDetailPage() {
       return next;
     });
   }, [stepEntries, id]);
+
+  // Reveal the `?step=` row once per id: open its foreach group, expand its item (the attempt
+  // card opens its history when the row is an earlier attempt) and scroll to it.
+  const revealedStepId = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!focusStepId || revealedStepId.current === focusStepId) return;
+    const target = steps.find((step) => step.id === focusStepId);
+    if (!target) return;
+    revealedStepId.current = focusStepId;
+    const { parentNodeId, itemKey } = parseSyntheticStepId(target.nodeId, foreachIds);
+    if (itemKey !== null) setGroupOpen(parentNodeId, true);
+    setParam("steps", [...new Set([...expandedStepIds, target.nodeId])].join(","));
+    requestAnimationFrame(() => {
+      stepRefs.current
+        .get(target.nodeId)
+        ?.scrollIntoView({ behavior: scrollBehavior(), block: "nearest" });
+    });
+  }, [focusStepId, steps, foreachIds, expandedStepIds, setGroupOpen, setParam]);
 
   const setAllGroupsOpen = useCallback(
     (open: boolean) => {
@@ -284,6 +305,7 @@ export default function WorkflowRunDetailPage() {
         foreachIds={foreachIds}
         selectedNodeId={selectedNodeId}
         expandedStepIds={expandedStepIds}
+        focusStepId={focusStepId}
         openGroups={openGroups}
         statusCounts={statusCounts}
         duration={duration}
@@ -470,6 +492,7 @@ export default function WorkflowRunDetailPage() {
                     onStepClick={handleStepClick}
                     onToggleStepExpand={toggleStep}
                     registerStepRef={registerStepRef}
+                    focusStepId={focusStepId}
                   />
                 ) : (
                   renderStepCard(entry.kind === "foreach" ? entry.parent : entry.step)

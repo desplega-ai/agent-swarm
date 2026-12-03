@@ -27,6 +27,7 @@ import type { ExecutorRegistry } from "./executors/registry";
 import { FOREACH_ITEMS_WAIT_FOR, parkAndDriveForeach, runForeachDrive } from "./foreach-driver";
 import { resolveForeachParent } from "./foreach-join";
 import { runWithNodeDeadline } from "./node-timeout";
+import { recordSettledScriptStep, type ScriptStepAttempt } from "./script-step-runs";
 import { rebuildNodeExecutionInput } from "./step-input";
 import { hasOwedSuccessors } from "./successor-routing";
 import { runStepValidation, validateOutputSchema } from "./validation";
@@ -51,6 +52,7 @@ export function startRetryPoller(registry: ExecutorRegistry, intervalMs = 5000):
 
       for (const step of retryableSteps) {
         let release: (() => void) | undefined;
+        let scriptAttempt: ScriptStepAttempt | undefined;
         try {
           const run = await getWorkflowRun(step.runId);
           if (!run) continue;
@@ -131,6 +133,15 @@ export function startRetryPoller(registry: ExecutorRegistry, intervalMs = 5000):
             inputCtx,
           };
 
+          if (node.type === "swarm-script") {
+            scriptAttempt = {
+              runId: run.id,
+              stepId: step.id,
+              config: interpolatedConfig,
+              startedAt: new Date().toISOString(),
+              requestedByUserId: run.createdBy,
+            };
+          }
           try {
             const result = await runWithNodeDeadline(node, executor, {
               config: interpolatedConfig,
@@ -265,6 +276,9 @@ export function startRetryPoller(registry: ExecutorRegistry, intervalMs = 5000):
                 continue;
               }
 
+              // Record the attempt before walking on: the walk can run for long.
+              if (scriptAttempt) await recordSettledScriptStep(scriptAttempt);
+              scriptAttempt = undefined;
               const successors = getSuccessors(workflow.definition, step.nodeId, result.nextPort);
               if (successors.length > 0) {
                 await walkGraph(
@@ -292,6 +306,8 @@ export function startRetryPoller(registry: ExecutorRegistry, intervalMs = 5000):
           if (await failRunOnUnreadableReplay(step.runId, err, step.id)) continue;
           console.error(`[workflows] Retry failed for step ${step.id}:`, err);
         } finally {
+          // Every other settle of a swarm-script attempt, after its write.
+          if (scriptAttempt) await recordSettledScriptStep(scriptAttempt);
           release?.();
         }
       }

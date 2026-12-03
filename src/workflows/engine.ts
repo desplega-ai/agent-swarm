@@ -61,6 +61,7 @@ import { getMaxWorkflowStepsPerRun } from "./limits";
 import { runWithNodeDeadline } from "./node-timeout";
 import { findWorkflowReadinessProblems, formatReadinessRunError } from "./readiness";
 import { decideWorkflowRunPrincipal } from "./run-principal";
+import { recordSettledScriptStep } from "./script-step-runs";
 import {
   hasOwedSuccessors,
   holdSuccessorRouting,
@@ -1013,6 +1014,7 @@ async function executeStep(
     // Don't create a duplicate — just report as waiting.
     return { outcome: "waiting", successors: [] };
   }
+  const attemptStartedAt = new Date().toISOString();
   try {
     return await runClaimedStep(
       def,
@@ -1044,6 +1046,17 @@ async function executeStep(
     throw err;
   } finally {
     executingSteps.delete(dedup.stepId);
+    // After the step settled and persisted, outside its deadline: the history
+    // row reads the stored outcome and never changes it.
+    if (node.type === "swarm-script") {
+      await recordSettledScriptStep({
+        runId,
+        stepId: dedup.stepId,
+        config: node.config,
+        startedAt: attemptStartedAt,
+        requestedByUserId: options.requestedByUserId,
+      });
+    }
   }
 }
 

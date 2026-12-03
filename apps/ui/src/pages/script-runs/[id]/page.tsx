@@ -18,7 +18,10 @@ import { WaterfallView } from "@/components/script-runs/waterfall-view";
 import { ActionSheetItem } from "@/components/sessions-v2/mobile/action-sheet";
 import { AgentLink } from "@/components/shared/agent-link";
 import { DetailHeader } from "@/components/shared/detail-header";
-import { ScriptRunKindBadge } from "@/components/shared/script-run-kind-badge";
+import {
+  ScriptRunKindBadge,
+  scriptRunOriginLabel,
+} from "@/components/shared/script-run-kind-badge";
 import { ShowMore } from "@/components/shared/show-more";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -86,7 +89,8 @@ export default function ScriptRunDetailPage() {
   const { copy } = useCopyToClipboard();
   const run = data?.run;
   const journal = useMemo(() => data?.journal ?? [], [data]);
-  // A workflow step's row links to that step: the run page opens steps by node id.
+  // A workflow step's row links to its stored step row (`?step=`): node ids repeat across a
+  // retried foreach item's attempts. The node id only labels the link.
   const { data: workflowRun } = useWorkflowRunSlim(run?.workflowRunId ?? "");
   const stepNodeId = workflowRun?.steps.find((s) => s.id === run?.sourceStepId)?.nodeId;
 
@@ -173,7 +177,7 @@ export default function ScriptRunDetailPage() {
   // A workflow swarm-script step's row: its args and output live on that step.
   const stepLink = run.workflowRunId ? (
     <Link
-      to={`/workflow-runs/${run.workflowRunId}${stepNodeId ? `?steps=${encodeURIComponent(stepNodeId)}` : ""}`}
+      to={`/workflow-runs/${run.workflowRunId}${run.sourceStepId ? `?step=${encodeURIComponent(run.sourceStepId)}` : ""}`}
       className="font-mono text-sm text-foreground underline-offset-2 transition-colors hover:underline"
     >
       {stepNodeId ?? run.workflowRunId}
@@ -282,7 +286,11 @@ export default function ScriptRunDetailPage() {
             value: <span className="text-xs">{stepsLabel}</span>,
             summary: `${journal.length} steps`,
           },
-          { label: "Run ID", value: <RunIdValue id={run.id} />, summary: run.kind },
+          {
+            label: "Run ID",
+            value: <RunIdValue id={run.id} />,
+            summary: scriptRunOriginLabel(run),
+          },
         ]}
       />
 

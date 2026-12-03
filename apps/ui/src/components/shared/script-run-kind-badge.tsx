@@ -16,6 +16,21 @@ const STEP_CONFIG = {
   className: "border-action-script/50 text-action-script",
 };
 
+function originConfig(kind: ScriptRunKind, object: boolean, step: boolean) {
+  if (step) return STEP_CONFIG;
+  if (object) return OBJECT_CONFIG;
+  return KIND_CONFIG[kind] ?? KIND_CONFIG.workflow;
+}
+
+/** The badge's origin label as text, for rows that show no badge (the phone list). */
+export function scriptRunOriginLabel(run: {
+  kind: ScriptRunKind;
+  objectId?: string;
+  workflowRunId?: string;
+}): string {
+  return originConfig(run.kind, !!run.objectId, !!run.workflowRunId).label.toLowerCase();
+}
+
 export function ScriptRunKindBadge({
   kind,
   object = false,
@@ -29,11 +44,7 @@ export function ScriptRunKindBadge({
   step?: boolean;
   className?: string;
 }) {
-  const config = step
-    ? STEP_CONFIG
-    : object
-      ? OBJECT_CONFIG
-      : (KIND_CONFIG[kind] ?? KIND_CONFIG.workflow);
+  const config = originConfig(kind, object, step);
   return (
     <Badge variant="outline" size="tag" className={cn(config.className, className)}>
       {config.label}

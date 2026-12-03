@@ -49,6 +49,7 @@ import {
 } from "./foreach-join";
 import { getSecretInputKeys } from "./input";
 import { runWithNodeDeadline } from "./node-timeout";
+import { recordSettledScriptStep } from "./script-step-runs";
 import { rebuildNodeExecutionInput } from "./step-input";
 import { claimAndOweWalk, type SuccessorWalkDebt } from "./successor-routing";
 
@@ -195,6 +196,7 @@ async function driveForeachOwed(
         // attempt row reaches an executor: never while pending, requeued or
         // cancelled. Each retry attempt is its own row and counts once.
         recordWorkflowStep(child.nodeType);
+        const attemptStartedAt = new Date().toISOString();
         const outcome = await startChild({
           def,
           child,
@@ -211,6 +213,16 @@ async function driveForeachOwed(
           settleForeachChild(def, runId, child.id, outcome, ctx, { from: ["running"] }),
         );
         ownedChildren.delete(child.id);
+        // Each item attempt is its own step row; record it once settled.
+        if (bodyType === "swarm-script") {
+          await recordSettledScriptStep({
+            runId,
+            stepId: child.id,
+            config: resolveStepNode(def, child.nodeId)?.config ?? {},
+            startedAt: attemptStartedAt,
+            requestedByUserId: meta.requestedByUserId,
+          });
+        }
         if (settled.joined) {
           owed.debt = settled.successorDebt;
           return {
