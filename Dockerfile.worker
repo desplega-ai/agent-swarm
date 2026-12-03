@@ -871,9 +871,9 @@ RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
 # "disabled". Bump AMP_VERSION, both SHA-512 pins and AMP_PACKAGE in
 # src/providers/amp-adapter.ts together. The vendor licence is proprietary
 # (https://ampcode.com/terms): confirm it before publishing this image.
-ARG AMP_VERSION=0.0.1796270436-ge5665e
-ARG AMP_SHA512_AMD64=1b8635951b3d021326ed479381b75ab34216450e359708c2917361b95c1ba2957e553d4a9313e080c4bb9ffc8ae8a755a99a4a2e72dcc7ddee274023e4d2a88f
-ARG AMP_SHA512_ARM64=7d4615406b59885dccbd65c6e53dc92be820bea4f030c4bce8b5983342e38e660f4b8082194d27596e235c293429965e589b7f981e855a5737c8130d0cf939fe
+ARG AMP_VERSION=0.0.1796311791-ge8d0dd
+ARG AMP_SHA512_AMD64=d7b9f11f7c9a59650a84f65a8ae168edd35f6696bfd1892b3595d5046670d0575f2a6e6e3d2e5f4abd2a944aaf8b762bd18b426b0eeeaae87372411ae4a95777
+ARG AMP_SHA512_ARM64=93fc1475490c2439404e1107c5edef7aa654036f7a4a7ff6055e5c1279e794f731c0fbf2f808faf131f2f57fd1d411996a77e1c338121e489d9092ee9711ac9a
 RUN case "$TARGETARCH" in \
       amd64) amp_platform=linux-x64; amp_sha512="$AMP_SHA512_AMD64" ;; \
       arm64) amp_platform=linux-arm64; amp_sha512="$AMP_SHA512_ARM64" ;; \
