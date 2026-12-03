@@ -49,6 +49,20 @@ describe("check-bun-version", () => {
     expect(problems).toEqual(["Dockerfile.worker: no runtime bun stage FROM oven/bun tag found"]);
   });
 
+  test("a digest-qualified pin fails, with or without a matching tag", async () => {
+    const digest = `sha256:${"0".repeat(64)}`;
+    const worker = WORKER.replace(
+      "FROM oven/bun:1.4.4 AS builder",
+      `FROM oven/bun:1.4.4@${digest} AS builder`,
+    ).replace("FROM oven/bun:1.4.4 AS bun", `FROM oven/bun@${digest} AS bun`);
+    const { problems } = await run({ "Dockerfile.worker": worker });
+    expect(problems).toEqual([
+      `Dockerfile.worker: builder stage FROM oven/bun tag is 1.4.4@${digest}, expected 1.4.4`,
+      "Dockerfile.worker: no runtime bun stage FROM oven/bun tag found",
+      `Dockerfile.worker:2: Bun image reference that no pin checks: FROM oven/bun@${digest} AS bun`,
+    ]);
+  });
+
   test("a Bun image reference that no pin reads fails", async () => {
     const worker = WORKER.replace("--from=bun", "--from=oven/bun:1.4.3");
     const { problems } = await run({ "Dockerfile.worker": worker });

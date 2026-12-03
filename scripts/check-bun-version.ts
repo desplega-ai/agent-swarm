@@ -21,19 +21,29 @@ export type Pin = {
 
 /**
  * `FROM [--flag ...] [docker.io/]oven/bun:<tag>`, or only the stage named `stage`. Flags such
- * as `--platform` are accepted so a qualified FROM is still checked, never skipped.
+ * as `--platform` are accepted so a qualified FROM is still checked, never skipped. The capture
+ * is the whole reference after the colon, so a digest (`:<tag>@sha256:...`) never equals the
+ * version and fails: Docker builds from the digest, which this check cannot tie to the tag.
  */
 function fromOvenBun(stage?: string): RegExp {
   const as = stage ? `\\s+AS\\s+${stage}(?:\\s|$)` : "";
-  return new RegExp(`^FROM\\s+(?:--\\S+\\s+)*(?:docker\\.io/)?oven/bun:([^\\s@]+)\\S*${as}`, "gim");
+  return new RegExp(`^FROM\\s+(?:--\\S+\\s+)*(?:docker\\.io/)?oven/bun:(\\S+)${as}`, "gim");
 }
 
 export const PINS: Pin[] = [
   { file: "Dockerfile", pattern: fromOvenBun(), what: "FROM oven/bun tag" },
   // Two pins, each required on its own: the compile stage and the stage worker-base copies
   // its runtime /usr/local/bin/bun from.
-  { file: "Dockerfile.worker", pattern: fromOvenBun("builder"), what: "builder stage FROM oven/bun tag" },
-  { file: "Dockerfile.worker", pattern: fromOvenBun("bun"), what: "runtime bun stage FROM oven/bun tag" },
+  {
+    file: "Dockerfile.worker",
+    pattern: fromOvenBun("builder"),
+    what: "builder stage FROM oven/bun tag",
+  },
+  {
+    file: "Dockerfile.worker",
+    pattern: fromOvenBun("bun"),
+    what: "runtime bun stage FROM oven/bun tag",
+  },
   { file: "apps/evals/Dockerfile", pattern: fromOvenBun(), what: "FROM oven/bun tag" },
   { file: "Dockerfile.ui", pattern: fromOvenBun(), what: "FROM oven/bun tag" },
 ];
@@ -81,7 +91,9 @@ export async function checkPins(
     const text = (await read(file)) ?? "";
     text.split("\n").forEach((line, index) => {
       if (BUN_IMAGE_REF.test(line) && !/^\s*#/.test(line) && !lines.has(index + 1)) {
-        problems.push(`${file}:${index + 1}: Bun image reference that no pin checks: ${line.trim()}`);
+        problems.push(
+          `${file}:${index + 1}: Bun image reference that no pin checks: ${line.trim()}`,
+        );
       }
     });
   }

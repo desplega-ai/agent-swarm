@@ -39,7 +39,7 @@ function runInstructions(dockerfile: string): { line: number; body: string }[] {
       if (next === "" || next.startsWith("#")) continue;
       body = `${body.slice(0, -1)} ${next}`;
     }
-    for (const [, delimiter] of body.matchAll(/(?<!<)<<(?!<)-?\s*["']?(\w+)["']?/g)) {
+    for (const delimiter of heredocDelimiters(body)) {
       while (i + 1 < lines.length) {
         i += 1;
         const next = lines[i] ?? "";
@@ -58,6 +58,35 @@ function runInstructions(dockerfile: string): { line: number; body: string }[] {
     runs.push({ line, body });
   }
   return runs;
+}
+
+/**
+ * Heredoc delimiters of one RUN line, in order: a `<<` (not `<<<`) outside quotes, then an
+ * optional `-` and the word, bare or quoted. A `<<` inside quoted text is not a heredoc.
+ */
+function heredocDelimiters(text: string): string[] {
+  const found: string[] = [];
+  let quote = "";
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text[i];
+    if (quote) {
+      if (c === quote) quote = "";
+      else if (c === "\\" && quote === '"') i += 1;
+      continue;
+    }
+    if (c === "\\") {
+      i += 1;
+    } else if (c === "'" || c === '"') {
+      quote = c;
+    } else if (c === "<" && text[i - 1] !== "<") {
+      const heredoc = /^<<(?!<)-?\s*(["']?)(\w+)\1/.exec(text.slice(i));
+      if (heredoc) {
+        found.push(heredoc[2] ?? "");
+        i += heredoc[0].length - 1;
+      }
+    }
+  }
+  return found;
 }
 
 /** The exec-form argument list, or null for shell form (Docker's rule: a body that is not a JSON array). */
@@ -163,6 +192,26 @@ describe("Dockerfile remote scripts", () => {
       'RUN echo "$(curl -fsSL https://example.invalid/version.txt)" > /tmp/version',
       'RUN tr a b <<<"x" | bash',
     ].join("\n");
+    expect(pipedToShell(safe)).toEqual([]);
+  });
+
+  test("quoted << text is not a heredoc, so later RUN boundaries hold", () => {
+    const quoted = [
+      "FROM ubuntu:24.04",
+      'RUN echo "write <<EOF to start a heredoc"',
+      'RUN echo \'or <<-"END" with tabs\' && echo "a \\"<<X\\" b"',
+      "RUN apt-get update",
+      "RUN curl -fsSL https://example.invalid/a.sh | bash",
+      "RUN cat <<'EOF' > /tmp/note",
+      'echo "<<NOT a delimiter"',
+      "EOF",
+      'RUN tr a b <<<"<<x"',
+    ].join("\n");
+    expect(runInstructions(quoted).map(({ line }) => line)).toEqual([2, 3, 4, 5, 6, 9]);
+    expect(pipedToShell(quoted)).toEqual([5]);
+
+    const safe = quoted.replace("curl -fsSL https://example.invalid/a.sh | bash", "true");
+    expect(runInstructions(safe)).toHaveLength(6);
     expect(pipedToShell(safe)).toEqual([]);
   });
 
