@@ -30,7 +30,8 @@ Use `admin`, `requester`, `viewer`, or an existing custom role without operator-
 Saving or resetting the setting requires a user session with full access.
 
 The server uses the stored global value first, then the deployment environment value, then `admin`.
-The server assigns `admin` if the configured role is ineligible or no other active user has full access.
+The server assigns `admin` while no other active user has full access.
+If the configured role does not exist or cannot be a default, the server assigns `viewer`.
 Invites use their explicit role. Existing role assignments stay in place, and changes apply without a restart.
 
 ### Runtime tokens
@@ -606,6 +607,15 @@ The sweep timed gaps between successive task starts. It did not time prep or a s
 - At 6 slots or more, tasks started 0.63 s apart: the saturated start cadence, about 1.6 starts per second.
 
 With 24 tasks waiting, claims outran starts, so the start rate is 1.6 per second. The rule then estimates `ceil(3.0 × 1.6) = 5` slots, against `floor(20 / 3) = 6` for the guide cap. Treat 5 as a rough estimate: the observed knee was 6.
+
+Production check: one lead worker moved from 1 to 4 prep slots. Pickup is the time from task creation to its first progress update. A burst task had at least 2 other tasks for the same worker created in the 60 seconds before it. Before is the 3 days up to the change, after is the following 24 hours:
+
+| Burst pickup | Tasks | Median | Slowest 10% |
+|---|---|---|---|
+| Before, 1 slot | 41 | 9.3 s | 60.6 s |
+| After, 4 slots | 9 | 9.2 s | 22.6 s |
+
+Only 9 burst tasks arrived after the change, so the drop is suggestive, not proven. Pickup for tasks outside a burst stayed at about 9 s median.
 
 ## Task titles
 

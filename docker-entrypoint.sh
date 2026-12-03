@@ -1,6 +1,12 @@
 #!/bin/bash
 set -e
 
+# Root runs this script, and the image PATH starts with directories the worker
+# user owns (~/.local/bin, ~/.bun/bin). Resolve commands from system directories
+# only while root; the final exec hands the image PATH back to the worker.
+WORKER_PATH="$PATH"
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
 # ─── Boot model ──────────────────────────────────────────────────────────────
 # Harness-credential validation is intentionally NON-FATAL here. The worker
 # process runs a TS-level wait loop (`src/commands/credential-wait.ts`) that
@@ -1180,4 +1186,4 @@ chown worker:worker "$WORKER_BOOTSTRAP" 2>/dev/null || true
 # PID 1, those orphans become unreaped zombies that accumulate for the life of
 # the container (one per orphaned grandchild, unbounded over uptime). tini
 # calls waitpid(-1) and reaps every orphan, and forwards signals to the worker.
-exec tini -- gosu worker "$WORKER_BOOTSTRAP" "$@"
+exec tini -- gosu worker env PATH="$WORKER_PATH" "$WORKER_BOOTSTRAP" "$@"

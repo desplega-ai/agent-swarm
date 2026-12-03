@@ -9,7 +9,7 @@ import { CurrentUserProvider } from "@/contexts/current-user-context";
 import { ConfigContext, useConfigProvider } from "@/hooks/use-config";
 import { ThemeProvider } from "@/hooks/use-theme";
 import { bindAllUsersScopeCache } from "@/lib/all-users-scope";
-import { shouldPersistQuery } from "./query-persistence";
+import { restorePersistedCache, shouldPersistQuery } from "./query-persistence";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -28,6 +28,7 @@ const localStoragePersister =
     : createSyncStoragePersister({
         key: "agent-swarm-query-cache-v1",
         storage: window.localStorage,
+        deserialize: restorePersistedCache,
       });
 
 function ConfigProvider({ children }: { children: ReactNode }) {
