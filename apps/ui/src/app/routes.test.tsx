@@ -191,6 +191,7 @@ describe("page sections", () => {
     expect(sectionsOfHref(appRoutes, "/")).toEqual(["home"]);
     expect(sectionsOfHref(appRoutes, "/tasks?status=failed")).toEqual(["tasks"]);
     expect(sectionsOfHref(appRoutes, "/tasks/abc")).toEqual(["tasks", "sessions"]);
+    expect(sectionsOfHref(appRoutes, "/tasks/abc/lineage")).toEqual(["tasks", "sessions"]);
     expect(sectionsOfHref(appRoutes, "/usage/savings")).toEqual(["usage"]);
     expect(sectionsOfHref(appRoutes, "/workflows/abc#run")).toEqual(["workflows"]);
     expect(sectionsOfHref(appRoutes, "/integrations/slack")).toEqual(["channels"]);

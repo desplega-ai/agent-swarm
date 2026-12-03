@@ -348,15 +348,16 @@ The dashboard follows a demotion at once, hides what a role cannot use, and says
 ### Success Criteria:
 
 #### Automated Verification:
-- [ ] Dashboard checks: `cd apps/ui && bun run lint && bunx tsc -b`
-- [ ] Dashboard unit tests: `bun run test:root -- --parallel=4 apps/ui/src` (updated mocks in `onboarding-redirect.test.tsx`, `first-task-invite-prompt.test.tsx`, `access-rejection.test.ts`, `use-access-check.test.tsx`, `settings-layout.test.tsx`, `routes.test.tsx`)
-- [ ] Debug scenario: `bun run e2e --only rbac-area-levels` (the Configuration role's sections exclude `debug`)
+- [x] Dashboard checks: `cd apps/ui && bun run lint && bunx tsc -b`
+- [x] Dashboard unit tests: `bun run test:root -- --parallel=4 apps/ui/src` (updated mocks in `onboarding-redirect.test.tsx`, `first-task-invite-prompt.test.tsx`, `access-rejection.test.ts`, `use-access-check.test.tsx`, `settings-layout.test.tsx`, `routes.test.tsx`)
+- [x] Debug scenario: `bun run e2e --only rbac-area-levels` (the Configuration role's sections exclude `debug`)
 - [ ] Full root suite (a UI change that imports from `src/`): `bun run test:root -- --parallel=4`
-- [ ] Checks pass: `bun run check:local`
+- [x] Checks pass: `bun run check:local`
 
 #### Automated QA:
-- [ ] With `agent-browser` (`AGENT_BROWSER_SESSION=rbac-round-qa`) on the throwaway stack: demote an open requester tab through the API, click a gated control, and confirm that the sidebar follows within 5 s without a reload. Capture before and after screenshots for the PR.
-- [ ] As a role with zero pages, the agent confirms that "New improvement" is gone and the sessions message reads "Your role cannot start sessions."
+- [x] With `agent-browser` (`AGENT_BROWSER_SESSION=rbac-round-qa`) on the throwaway stack: demote an open requester tab through the API, click a gated control, and confirm that the sidebar follows within 5 s without a reload. Capture before and after screenshots for the PR.
+- [x] As a role with zero pages, the agent confirms that "New improvement" is gone and the sessions message reads "Your role cannot start sessions."
+  - Result (2026-12-03): before and after screenshots in the PR 2 body. Each Phase 5 fix also has a Playwright test in `packages/ui-e2e/specs/role-sections.spec.ts` that fails with its fix reverted (Taras's rule). Review additions: whoami request and key bound to one connection, Connect page keys use the digest, no refusal loop on whoami, per-connection cooldown, listener above Setup, task page follow-up reads gated on task access, session picker hidden without task.create.own.
 
 #### Manual Verification:
 - [ ] None.

@@ -4,8 +4,14 @@
  * operator key changed. `api/client.ts` reports each 401 from the swarm API
  * here, and the app shell probes once to confirm (`use-access-check.ts`).
  *
+ * It answers 403 `Forbidden: admission: ...` when the person's role lacks the
+ * route's permission. After a demotion the tab's grants are old, so the
+ * client reports those too, and the app shell refetches whoami.
+ *
  * Relative imports only: `bun:test` runs this from the repo root.
  */
+
+import { allUsersScopeIdentity, credentialId } from "../lib/all-users-scope";
 
 /** The connection a request used: its API URL and saved key. */
 export interface AccessConnection {
@@ -13,12 +19,31 @@ export interface AccessConnection {
   apiKey: string;
 }
 
-/**
- * One saved access: the API URL plus the key's last 4 characters (the
- * preview `useWhoami` keys by), never the key itself.
- */
+/** One saved access: the API URL plus a one-way id of the key, never the key itself. */
 export function accessId({ apiUrl, apiKey }: AccessConnection): string {
-  return `${apiUrl.replace(/\/+$/, "")}|${apiKey.slice(-4)}`;
+  return `${apiUrl.replace(/\/+$/, "")}|${credentialId(apiKey)}`;
+}
+
+/**
+ * The query key of `GET /api/whoami` for a connection. It holds a one-way id
+ * of the key, so a persisted answer of one token never answers for another,
+ * and the raw key never reaches the persisted query cache.
+ */
+export function whoamiQueryKey(apiUrl: string, apiKey: string) {
+  return ["whoami", apiUrl, credentialId(apiKey)] as const;
+}
+
+/**
+ * The query key of the whoami behind "All users". On the operator key it
+ * answers for the picked user, so the key carries that user too.
+ */
+export function allUsersWhoamiQueryKey(connection: AccessConnection) {
+  return [
+    "whoami",
+    "session-read-all",
+    connection.apiUrl,
+    allUsersScopeIdentity(connection),
+  ] as const;
 }
 
 /**
@@ -78,6 +103,48 @@ export function noteUnauthorized(
   if (!isKeyRejection(url, headers, connection, origin)) return;
   const id = accessId(connection);
   for (const listener of [...listeners]) listener(id);
+}
+
+function isWhoamiRequest(url: string, origin: string): boolean {
+  try {
+    return new URL(url, origin).pathname.replace(/\/+$/, "").endsWith("/api/whoami");
+  } catch {
+    return false;
+  }
+}
+
+/** Whether a 403 body is a route admission refusal (the role lacks the permission). */
+export function isAdmissionRefusal(body: unknown): boolean {
+  const error = (body as { error?: unknown } | null)?.error;
+  return typeof error === "string" && error.startsWith("Forbidden: admission");
+}
+
+const forbiddenListeners = new Set<RejectionListener>();
+
+/** Call `listener` with the `accessId` of each admission refusal. Returns the unsubscribe. */
+export function subscribeAdmissionRefusal(listener: RejectionListener): () => void {
+  forbiddenListeners.add(listener);
+  return () => {
+    forbiddenListeners.delete(listener);
+  };
+}
+
+/**
+ * Report a 403 response with its parsed body. Notifies only for an admission
+ * refusal of a request that carried the connection's key to its API.
+ */
+export function noteForbidden(
+  url: string,
+  headers: HeadersInit | undefined,
+  connection: AccessConnection,
+  origin: string,
+  body: unknown,
+): void {
+  if (!isAdmissionRefusal(body) || !isKeyRejection(url, headers, connection, origin)) return;
+  // whoami is what a refusal refetches: a refusal of whoami itself would loop.
+  if (isWhoamiRequest(url, origin)) return;
+  const id = accessId(connection);
+  for (const listener of [...forbiddenListeners]) listener(id);
 }
 
 /** The accesses a probe confirmed as rejected, in this tab. */

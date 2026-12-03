@@ -167,9 +167,3 @@ export function useIsAdmin(): boolean {
   const state = useGrantsState();
   return isAdminWithGrants(state.grants, state);
 }
-
-/** `true` for operator-key tabs, and once whoami has answered with `grants`. */
-export function useGrantsKnown(): boolean {
-  const state = useGrantsState();
-  return state.operatorTab || (!state.pending && state.grants !== undefined);
-}

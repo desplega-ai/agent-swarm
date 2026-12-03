@@ -24,7 +24,8 @@ const AREA_DEFINITIONS = {
   memory: { label: "Memory", pages: ["memory"] },
   configuration: {
     label: "Configuration",
-    pages: ["configuration", "ai-providers", "extensions", "repos", "templates", "debug"],
+    // Debug is not listed: its SQL explorer needs a grants-all role, so it is admin-only.
+    pages: ["configuration", "ai-providers", "extensions", "repos", "templates"],
   },
   "usage-budgets": { label: "Usage & budgets", pages: ["usage"] },
 } as const satisfies Record<string, AreaDefinition>;
@@ -231,6 +232,16 @@ export const AREAS = (Object.keys(AREA_DEFINITIONS) as AreaId[]).map((id) => {
     manageVerbs.length > 0 ? ["none", "view", "manage"] : ["none", "view"];
   return { id, ...definition, viewVerbs, manageVerbs, levels };
 });
+
+const AREA_PAGES: ReadonlySet<DashboardSectionId> = new Set(AREAS.flatMap((area) => area.pages));
+
+/**
+ * Whether an area lists `page`, so a role can hold it. A page taken out of
+ * every area (Debug) stays in roles stored before; readers drop it with this.
+ */
+export function isAreaPage(page: DashboardSectionId): boolean {
+  return AREA_PAGES.has(page);
+}
 
 export function expandLevels(levels: Partial<Record<AreaId, Level>>): {
   verbs: PermissionVerb[];

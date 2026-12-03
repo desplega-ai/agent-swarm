@@ -279,7 +279,8 @@ export type ApproverRef = { kind: "user"; ref: string } | { kind: "role"; role: 
 /**
  * The approver sentence split into its words and its people, so the header can
  * render each person as a chip: `{ lead: "Needs an answer from", people, tail: "" }`.
- * `people` is empty for "Anyone on the team can answer".
+ * `people` is empty for "Any approver can answer". The words never say that a
+ * listed person can answer: their role must also allow it.
  */
 export function approverParts(approvers: ApprovalRequest["approvers"] | null | undefined): {
   lead: string;
@@ -291,18 +292,18 @@ export function approverParts(approvers: ApprovalRequest["approvers"] | null | u
     ...(approvers?.roles ?? []).map((role) => ({ kind: "role" as const, role })),
   ];
   const policy = approvers?.policy ?? "any";
-  if (people.length === 0) return { lead: "Anyone on the team can answer", people, tail: "" };
+  if (people.length === 0) return { lead: "Any approver can answer", people, tail: "" };
   if (typeof policy === "object") {
     return { lead: `Needs ${policy.min} of ${people.length}:`, people, tail: "" };
   }
   if (people.length === 1) return { lead: "Needs an answer from", people, tail: "" };
   return policy === "all"
     ? { lead: "Needs every approver:", people, tail: "" }
-    : { lead: "Any one of", people, tail: "can answer" };
+    : { lead: "Needs an answer from one of:", people, tail: "" };
 }
 
 /**
- * "Needs approval from Taras" / "Needs 2 of: a, b, c" / "Anyone can answer".
+ * "Needs an answer from Taras" / "Needs 2 of 3: a, b, c" / "Any approver can answer".
  * `nameFor` maps a stored approver (user id or email) to a display name;
  * unresolved entries show as stored.
  */
@@ -358,6 +359,32 @@ export function sortApprovalRequests<
     }
     return (time(b.createdAt) ?? 0) - (time(a.createdAt) ?? 0);
   });
+}
+
+/**
+ * Whether `user` is named among the approvers: by id or email in `users`, or
+ * by a role it holds in `roles`. A request with no list names nobody. Mirrors
+ * `isListedApprover` in `src/http/approval-requests.ts`.
+ */
+export function isNamedApprover(
+  approvers: ApprovalRequest["approvers"] | null | undefined,
+  user: { id: string; email?: string | null } | null | undefined,
+  roleNames: readonly string[] = [],
+): boolean {
+  const email = user?.email?.toLowerCase();
+  const byUser =
+    !!user &&
+    (approvers?.users ?? []).some(
+      (listed) => listed === user.id || (!!email && listed.toLowerCase() === email),
+    );
+  return byUser || (approvers?.roles ?? []).some((role) => roleNames.includes(role));
+}
+
+/** Why a person without `approval.respond` sees the request read-only. */
+export function cannotAnswerReason(named: boolean): string {
+  return named
+    ? "You are listed as an approver, but your role cannot answer approval requests."
+    : "Your role cannot answer approval requests. An admin or an approver can.";
 }
 
 /** The responder the API records for an answer given with the shared operator key. */

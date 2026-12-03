@@ -426,6 +426,13 @@ export const rbacAreaLevels: Scenario = {
         }
         const verbs = asRecord(created.json).verbs;
         if (area === "configuration") {
+          const sections = asRecord(created.json).sections;
+          expect(
+            Array.isArray(sections) &&
+              sections.includes("configuration") &&
+              !sections.includes("debug"),
+            `Configuration lists no Debug page: ${JSON.stringify(sections)}`,
+          );
           expect(
             Array.isArray(verbs) &&
               !verbs.includes("config.write.any") &&
@@ -739,6 +746,101 @@ export const rbacAreaLevels: Scenario = {
       }
     } finally {
       await fixture.stop();
+    }
+
+    // Debug is admin-only. A Configuration role stored while the area still
+    // listed Debug loses the page when it is served, without a migration.
+    const debugRole = `e2e-config-debug-${ctx.nonce}`;
+    // Configuration Manage whose only page was Debug: no page is left.
+    const debugOnlyRole = `e2e-config-debug-only-${ctx.nonce}`;
+    const debugUserId: string = crypto.randomUUID();
+    const { fixture: debugDb } = editDbFixture(
+      base,
+      "rbac-area-levels-debug",
+      (db) => {
+        const now = new Date().toISOString();
+        db.run("INSERT INTO roles (id, name, sections) VALUES (?, ?, ?)", [
+          debugRole,
+          debugRole,
+          JSON.stringify(["configuration", "debug"]),
+        ]);
+        db.run("INSERT INTO roles (id, name, sections) VALUES (?, ?, ?)", [
+          debugOnlyRole,
+          debugOnlyRole,
+          JSON.stringify(["debug"]),
+        ]);
+        db.run('INSERT INTO role_permissions ("roleId", verb) VALUES (?, ?)', [
+          debugOnlyRole,
+          "heartbeat.trigger",
+        ]);
+        db.run('INSERT INTO users (id, name, "createdAt", "lastUpdatedAt") VALUES (?, ?, ?, ?)', [
+          debugUserId,
+          debugRole,
+          now,
+          now,
+        ]);
+        db.run('DELETE FROM principal_roles WHERE "principalType" = ? AND "principalId" = ?', [
+          "user",
+          debugUserId,
+        ]);
+        db.run(
+          'INSERT INTO principal_roles ("principalType", "principalId", "roleId") VALUES (?, ?, ?)',
+          ["user", debugUserId, debugRole],
+        );
+      },
+      { migrate: true },
+    );
+    const debugSut = await ctx.startFixtureSut(debugDb, { RBAC_ENABLED: "true" });
+    try {
+      const { api } = debugSut;
+      const debugToken = await userToken(api, debugUserId, debugRole);
+      const debugGrants = asRecord(
+        asRecord((await api("GET", "/api/whoami", { apiKey: debugToken })).json).grants,
+      );
+      expect(
+        JSON.stringify(debugGrants.sections) === JSON.stringify(["configuration"]),
+        `whoami drops the stored Debug page: ${JSON.stringify(debugGrants.sections)}`,
+      );
+      const catalog = await api("GET", "/api/rbac/roles");
+      expectStatus(catalog, [200], "list roles");
+      const catalogRoles = asRecord(catalog.json).roles;
+      const storedDebug = Array.isArray(catalogRoles)
+        ? catalogRoles.map(asRecord).find((role) => role.name === debugRole)
+        : undefined;
+      expect(
+        JSON.stringify(storedDebug?.sections) === JSON.stringify(["configuration"]),
+        `the role catalog drops the stored Debug page: ${JSON.stringify(storedDebug?.sections)}`,
+      );
+      const catalogAreas = asRecord(catalog.json).areas;
+      expect(
+        Array.isArray(catalogAreas) &&
+          catalogAreas.every((area) => !JSON.stringify(asRecord(area).pages).includes('"debug"')),
+        "no area lists the Debug page",
+      );
+
+      // A fresh read of the Debug-only role is what an editor sends back as
+      // `expected`: a description save with it must not answer 409.
+      const debugOnly = Array.isArray(catalogRoles)
+        ? catalogRoles.map(asRecord).find((role) => role.name === debugOnlyRole)
+        : undefined;
+      expect(
+        JSON.stringify(debugOnly?.sections) === "[]" &&
+          asRecord(debugOnly?.areas).configuration === "manage",
+        `the Debug-only role keeps Configuration Manage with no page: ${JSON.stringify(debugOnly)}`,
+      );
+      const described = await api("PATCH", `/api/rbac/roles/${debugOnlyRole}`, {
+        body: {
+          description: "Kept after Debug became admin-only",
+          expected: { areas: debugOnly?.areas, sections: debugOnly?.sections },
+        },
+      });
+      expectStatus(described, [200], "save a description against a fresh read");
+      expect(
+        asRecord(described.json).description === "Kept after Debug became admin-only",
+        "the description is stored",
+      );
+    } finally {
+      await debugSut.stop();
     }
   },
 };
