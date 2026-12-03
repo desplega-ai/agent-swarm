@@ -477,7 +477,7 @@ RUN mkdir -p /home/worker/.config/opencode && \
 # Workspace directories (bind-mounted or volume-backed at runtime) + entrypoint
 RUN mkdir -p /workspace/personal /workspace/shared /logs && \
     chown worker:worker /workspace /logs
-COPY --chown=worker:worker --chmod=755 docker-entrypoint.sh /docker-entrypoint.sh
+COPY --chmod=755 docker-entrypoint.sh /docker-entrypoint.sh
 
 # Copy binary from builder.
 # --chmod avoids a separate `RUN chmod` layer that would duplicate the binary.
@@ -933,7 +933,7 @@ RUN mkdir -p /home/worker/.config/opencode && \
 # Workspace directories (bind-mounted or volume-backed at runtime) + entrypoint
 RUN mkdir -p /workspace/personal /workspace/shared /logs && \
     chown worker:worker /workspace /logs
-COPY --chown=worker:worker --chmod=755 docker-entrypoint.sh /docker-entrypoint.sh
+COPY --chmod=755 docker-entrypoint.sh /docker-entrypoint.sh
 
 # Copy binary from builder.
 # --chmod avoids a separate `RUN chmod` layer that would duplicate the binary.
