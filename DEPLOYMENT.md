@@ -279,13 +279,13 @@ bun run docker:build:worker
 # Slim variant (CI/E2E)
 bun run docker:build:worker:slim
 
-# Override the pinned Claude Code version (default: 2.1.334)
+# Override the pinned Claude Code version (default: 2.1.335)
 docker build -f Dockerfile.worker --build-arg CLAUDE_CODE_VERSION=2.2.0 -t agent-swarm-worker .
 ```
 
 Current worker-image defaults in `Dockerfile.worker`:
 
-- `CLAUDE_CODE_VERSION=2.1.334`
+- `CLAUDE_CODE_VERSION=2.1.335`
 - `PI_CODING_AGENT_VERSION=1.7.0`
 - `CODEX_VERSION=0.173.0`
 - `OPENCODE_VERSION=2.4.3` (installs `@opencode/cli` and `@opencode/sdk`)
