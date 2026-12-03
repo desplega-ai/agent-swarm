@@ -104,8 +104,10 @@ export function ShareSlide({
   }
 
   return (
-    <>
-      <Reveal delay={60} className="-mt-3">
+    // The receipt, its controls and "Watch again" are one group, centered in
+    // the slide: no band of dead space above the last button.
+    <div className="flex min-h-0 flex-1 flex-col justify-center">
+      <Reveal delay={60}>
         <div
           data-no-tap
           role="img"
@@ -130,7 +132,7 @@ export function ShareSlide({
           </div>
         </div>
       </Reveal>
-      <Reveal delay={260} className="mt-3">
+      <Reveal delay={260} className="mt-4">
         <div data-no-tap className="flex flex-col gap-2.5">
           <div className="grid grid-cols-2 gap-2.5">
             <Toggle label="Hide cost" checked={hideCost} onChange={setHideCost} />
@@ -161,12 +163,12 @@ export function ShareSlide({
           </div>
         </div>
       </Reveal>
-      <Reveal delay={360} className="mt-auto flex justify-center">
+      <Reveal delay={360} className="mt-2 flex justify-center">
         <Button variant="ghost" size="sm" onClick={onReplay} className="font-mono text-xs">
           <RotateCcw />
           Watch again
         </Button>
       </Reveal>
-    </>
+    </div>
   );
 }

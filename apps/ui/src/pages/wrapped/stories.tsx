@@ -1,9 +1,10 @@
 import { Pause, Play, Volume2, VolumeX, X } from "lucide-react";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { AnimatePresence, motion, useReducedMotion, useSpring } from "motion/react";
 import {
   type CSSProperties,
   type MouseEvent,
   type ReactNode,
+  type PointerEvent as ReactPointerEvent,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -17,6 +18,11 @@ import type { WrappedAudio } from "./audio";
 import { Backdrop, moodFor } from "./backdrop";
 import { BrandLogo } from "./brand";
 import { SNAPPY, SWIFT } from "./parts";
+import { SideDancers } from "./side-dancers";
+
+/** The hover lean of the card, in degrees at the edge. */
+const MAX_TILT_DEG = 5;
+const TILT_SPRING = { stiffness: 140, damping: 16, mass: 0.6 } as const;
 
 /**
  * The slide change: the new slide slides in from the side it comes from and
@@ -190,11 +196,37 @@ export function Stories({
     else next();
   }
 
+  // The card leans a little toward the mouse, like a card held in the hand.
+  const tiltX = useSpring(0, TILT_SPRING);
+  const tiltY = useSpring(0, TILT_SPRING);
+  const onTilt = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (reduced || event.pointerType !== "mouse") return;
+    const bounds = event.currentTarget.getBoundingClientRect();
+    tiltY.set(((event.clientX - bounds.left) / bounds.width - 0.5) * 2 * MAX_TILT_DEG);
+    tiltX.set(-((event.clientY - bounds.top) / bounds.height - 0.5) * 2 * MAX_TILT_DEG);
+  };
+  const endTilt = () => {
+    tiltX.set(0);
+    tiltY.set(0);
+  };
+
   if (!slide) return null;
 
   return (
-    <div className="flex h-dvh flex-col items-center justify-center gap-3 overflow-hidden bg-background px-3">
-      <div className="shrink-0" style={{ width: STAGE_W * scale, height: STAGE_H * scale }}>
+    <div className="relative flex h-dvh flex-col items-center justify-center gap-3 overflow-hidden bg-background px-3">
+      <SideDancers stageWidth={STAGE_W * scale} reduced={reduced} />
+      <motion.div
+        className="relative shrink-0"
+        onPointerMove={onTilt}
+        onPointerLeave={endTilt}
+        style={{
+          width: STAGE_W * scale,
+          height: STAGE_H * scale,
+          rotateX: tiltX,
+          rotateY: tiltY,
+          transformPerspective: 1100,
+        }}
+      >
         {/* Arrow keys and Space work from anywhere on the page; the tap
             zones are the pointer shortcut for the same moves. */}
         <section
@@ -340,7 +372,7 @@ export function Stories({
             </motion.article>
           </AnimatePresence>
         </section>
-      </div>
+      </motion.div>
 
       <div className="flex shrink-0 items-center gap-1.5 font-mono text-meta text-muted-foreground">
         <KeyButton label="Previous slide" disabled={index === 0} onClick={prev}>

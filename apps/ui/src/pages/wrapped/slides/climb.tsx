@@ -6,7 +6,6 @@ import type { ClimbChapter } from "../types";
 import { MiniStat, useEnter } from "./slide-parts";
 
 const MONTH_LETTERS = ["J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"];
-const CHART_H = 330;
 
 /**
  * Twelve month bars that grow one after another. The first busy month and
@@ -29,8 +28,8 @@ function ClimbChart({
   const barsDone = 280 + 11 * 60 + 700;
   const center = (i: number) => `${((i + 0.5) / 12) * 100}%`;
   return (
-    <div aria-hidden="true">
-      <div className="relative" style={{ height: CHART_H }}>
+    <div aria-hidden="true" className="flex h-full flex-col">
+      <div className="relative min-h-0 flex-1">
         <div className="absolute inset-x-0 top-11 bottom-0 flex items-end gap-[7px]">
           {values.map((v, i) => {
             const pct = Math.max(1.6, (v / max) * 100);
@@ -132,7 +131,8 @@ export function ClimbSlide({
       <Reveal delay={320}>
         <Caption className="mt-3">tasks this year.</Caption>
       </Reveal>
-      <Reveal delay={200} className="mt-auto">
+      {/* The chart takes the room the headline and the stats leave. */}
+      <Reveal delay={200} className="mt-6 flex min-h-[200px] flex-1 flex-col">
         <ClimbChart
           values={climb.tasksByMonth}
           lastMonth={lastMonth}

@@ -1,5 +1,5 @@
 import { motion, type TargetAndTransition, useReducedMotion } from "motion/react";
-import { type ReactNode, useId } from "react";
+import { type ReactNode, type RefObject, useId, useLayoutEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { SNAPPY, SWIFT } from "../parts";
 
@@ -10,6 +10,29 @@ import { SNAPPY, SWIFT } from "../parts";
 export function useEnter(): (from: TargetAndTransition) => TargetAndTransition {
   const reduced = useReducedMotion();
   return (from) => (reduced ? { opacity: 0 } : from);
+}
+
+/**
+ * The height of a block that fills the room its slide leaves it (a `flex-1`
+ * box), for a chart that takes its height as a number. Layout pixels, so a
+ * stage scaled to fit the window reads the same. `fallback` holds until the
+ * first measure, before paint.
+ */
+export function useFillHeight<T extends HTMLElement>(
+  fallback: number,
+): [RefObject<T | null>, number] {
+  const ref = useRef<T>(null);
+  const [height, setHeight] = useState(fallback);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const read = () => setHeight(el.clientHeight);
+    read();
+    const observer = new ResizeObserver(read);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  return [ref, height];
 }
 
 /**

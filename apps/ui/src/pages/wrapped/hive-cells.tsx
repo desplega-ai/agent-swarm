@@ -1,12 +1,21 @@
 import { useEffect, useRef } from "react";
 import { cn } from "@/lib/utils";
 
-const FRAME_MS = 1000 / 12;
 const HEX_RADIUS = 30;
 /** Cells within this radius of the cursor get up to twice their level. */
 const CURSOR_RADIUS = 150;
-/** The stage is small next to a web page: the cells need more strength to show. */
-const STRENGTH = 1.35;
+/** The resting level of the cells: faint, so the numbers stay in front. */
+const STRENGTH = 0.32;
+/**
+ * Two soft lights wander over the stage and wake the cells they pass: each
+ * cell under a light rises to up to `LIGHT_BOOST` times its resting level.
+ * Odd periods on x and y, so a path does not repeat for minutes.
+ */
+const LIGHTS = [
+  { radius: 210, periodX: 19, periodY: 27, phase: 0 },
+  { radius: 170, periodX: 31, periodY: 23, phase: 2.1 },
+] as const;
+const LIGHT_BOOST = 3.2;
 
 /** A stable number from 0 to 1 for one cell and one use. */
 function randomFor(column: number, row: number, value: number): number {
@@ -22,11 +31,11 @@ function randomFor(column: number, row: number, value: number): number {
 
 /**
  * The honeycomb of faint cells from the landing page (its `HivePattern`), on
- * the story stage: each cell breathes slowly and the cells near the cursor
- * light up a little. The cells take the canvas's text color, so the amber
+ * the story stage: each cell breathes slowly, two wandering lights wake the
+ * cells they pass, and the cells near the cursor light up a little. The cells take the canvas's text color, so the amber
  * slide gets ink cells. Decorative (the backdrop that holds it is hidden from
- * assistive tech), 12 frames a second. Reduced motion draws
- * one still frame and no cursor glow.
+ * assistive tech). It draws every frame, so the lights glide. Reduced motion draws
+ * one still frame, with the lights at rest and no cursor glow.
  */
 export function HiveCells({
   ink,
@@ -60,11 +69,18 @@ export function HiveCells({
     const lastColumn = Math.ceil((width + HEX_RADIUS * 2) / columnStep);
     const lastRow = Math.ceil((height + HEX_RADIUS * 2) / rowStep);
     let pointer: { x: number; y: number } | null = null;
-    let timer = 0;
     let frame = 0;
 
     const draw = (now: number) => {
       context.clearRect(0, 0, width, height);
+      const seconds = reduced ? 0 : now / 1000;
+      const lights = LIGHTS.map((light) => ({
+        x: width * (0.5 + 0.48 * Math.sin((seconds / light.periodX) * Math.PI * 2 + light.phase)),
+        y:
+          height *
+          (0.5 + 0.46 * Math.cos((seconds / light.periodY) * Math.PI * 2 + light.phase * 1.7)),
+        radius: light.radius,
+      }));
       context.fillStyle = color;
       context.strokeStyle = color;
       for (let column = -1; column <= lastColumn; column++) {
@@ -81,7 +97,12 @@ export function HiveCells({
             ? Math.max(0, 1 - ((x - pointer.x) ** 2 + (y - pointer.y) ** 2) / CURSOR_RADIUS ** 2) **
               2
             : 0;
-          const level = STRENGTH * breath * (1 + near);
+          let lit = 0;
+          for (const light of lights) {
+            const fall = 1 - ((x - light.x) ** 2 + (y - light.y) ** 2) / light.radius ** 2;
+            if (fall > 0) lit += fall * fall;
+          }
+          const level = STRENGTH * breath * (1 + LIGHT_BOOST * Math.min(1, lit) + near);
           context.beginPath();
           for (let side = 0; side < 6; side++) {
             const angle = (Math.PI / 3) * side;
@@ -101,18 +122,15 @@ export function HiveCells({
     };
 
     const stop = () => {
-      window.clearTimeout(timer);
       window.cancelAnimationFrame(frame);
-      timer = 0;
       frame = 0;
     };
     const tick = (now: number) => {
       frame = 0;
       draw(now);
-      if (!reduced && !document.hidden) timer = window.setTimeout(queue, FRAME_MS);
+      if (!reduced && !document.hidden) queue();
     };
     function queue() {
-      timer = 0;
       if (!frame) frame = window.requestAnimationFrame(tick);
     }
     const onVisibilityChange = () => {

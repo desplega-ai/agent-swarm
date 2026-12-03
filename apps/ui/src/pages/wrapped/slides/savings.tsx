@@ -1,9 +1,12 @@
 import { Zap } from "lucide-react";
 import { motion } from "motion/react";
+import type { CSSProperties } from "react";
+import { cn } from "@/lib/utils";
 import { compactParts, fmtCompact, fmtInt, fmtMultiple, fmtUsdCompact } from "../format";
 import { BigNumber, Caption, CountUp, Kicker, Reveal, SNAPPY, SWIFT } from "../parts";
 import type { SavingsChapter } from "../types";
 import { MiniStat, useEnter } from "./slide-parts";
+import "./slides.css";
 
 type Headline = "subscriptions" | "automation" | "tokens";
 
@@ -15,11 +18,16 @@ export function savingsHeadline(savings: SavingsChapter): Headline | null {
   return null;
 }
 
+/** The stack never draws more segments than this: past it they turn to lines. */
+const MAX_SEGMENTS = 30;
+
 /**
- * One wide bar that is the list-price value of the work. The plan fees fill
- * their small share first, then the saving fills the rest in amber.
+ * The list-price value of the work as a stack of segments, each one the size
+ * of the plan fees: the grey floor is what the plans cost, every amber
+ * segment above it is saved. The stack builds from the floor up and fills the
+ * height the slide leaves it. The multiple and the two prices sit beside it.
  */
-function ValueBar({
+function ValueStack({
   apiValueUsd,
   plansCostUsd,
   multiple,
@@ -29,49 +37,76 @@ function ValueBar({
   multiple: number | null;
 }) {
   const enter = useEnter();
-  const fees = apiValueUsd > 0 ? Math.min(1, plansCostUsd / apiValueUsd) : 1;
-  const feesPct = Math.max(3, fees * 100);
-  const wideSaving = 100 - feesPct > 38;
+  const ratio = plansCostUsd > 0 ? apiValueUsd / plansCostUsd : MAX_SEGMENTS;
+  const count = Math.round(Math.min(MAX_SEGMENTS, Math.max(2, ratio)));
+  const step = 900 / count;
   return (
-    <div>
-      <div
-        className="relative flex h-14 gap-1 overflow-hidden rounded-[14px]"
-        role="img"
-        aria-label={`Plan fees ${fmtUsdCompact(plansCostUsd)} against ${fmtUsdCompact(apiValueUsd)} of work at list prices.`}
-      >
-        <motion.span
-          className="h-full origin-left rounded-[10px] bg-foreground/35"
-          style={{ width: `${feesPct}%` }}
-          initial={enter({ scaleX: 0 })}
-          animate={{ scaleX: 1, opacity: 1 }}
-          transition={{ duration: 0.6, delay: 0.5, ease: SWIFT }}
-        />
-        <motion.span
-          className="relative flex h-full flex-1 origin-left items-center justify-end rounded-[10px] bg-primary px-3.5"
-          initial={enter({ scaleX: 0 })}
-          animate={{ scaleX: 1, opacity: 1 }}
-          transition={{ duration: 1.1, delay: 0.95, ease: SWIFT }}
-        >
-          {multiple != null && wideSaving ? (
-            <motion.span
-              className="font-mono text-[22px] font-bold tracking-[-0.04em] text-primary-foreground tabular-nums"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              transition={{ duration: 0.3, delay: 1.9, ease: SNAPPY }}
-            >
-              {fmtMultiple(multiple)}
-            </motion.span>
-          ) : null}
-        </motion.span>
+    <div
+      className="flex h-full gap-4"
+      role="img"
+      aria-label={`Plan fees ${fmtUsdCompact(plansCostUsd)} against ${fmtUsdCompact(apiValueUsd)} of work at list prices.`}
+    >
+      <div className="flex w-[58%] flex-col-reverse gap-[3px]">
+        {Array.from({ length: count }, (_, i) => (
+          <motion.span
+            key={i}
+            className={cn(
+              "min-h-[2px] flex-1 origin-bottom rounded-[4px]",
+              i === 0 ? "bg-foreground/35" : "bg-primary",
+            )}
+            initial={enter({ opacity: 0, scaleY: 0.2 })}
+            animate={{ opacity: 1, scaleY: 1 }}
+            transition={{
+              opacity: { duration: 0.25, delay: (500 + i * step) / 1000, ease: SNAPPY },
+              scaleY: { duration: 0.5, delay: (500 + i * step) / 1000, ease: SWIFT },
+            }}
+          />
+        ))}
       </div>
-      <Reveal delay={1500} className="mt-2.5 flex justify-between font-mono text-[11px]">
-        <span className="text-muted-foreground">
-          plans <b className="text-foreground">{fmtUsdCompact(plansCostUsd)}</b>
-        </span>
-        <span className="text-muted-foreground">
+      <div className="flex min-w-0 flex-1 flex-col justify-between font-mono text-[11px] text-muted-foreground">
+        <Reveal delay={1500}>
+          {multiple != null ? (
+            <div className="mb-2 text-[34px] font-bold leading-none tracking-[-0.04em] text-primary tabular-nums">
+              {fmtMultiple(multiple)}
+            </div>
+          ) : null}
           list price <b className="text-foreground">{fmtUsdCompact(apiValueUsd)}</b>
-        </span>
-      </Reveal>
+        </Reveal>
+        <Reveal delay={1500}>
+          plans <b className="text-foreground">{fmtUsdCompact(plansCostUsd)}</b>
+        </Reveal>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The share of tokens read from cache as 100 cells, lit in reading order.
+ * The grid stretches to the height the slide leaves it.
+ */
+function CacheCells({ pct }: { pct: number }) {
+  const lit = Math.round(pct);
+  return (
+    <div className="flex h-full flex-col">
+      <div
+        className="grid min-h-0 flex-1 grid-cols-10 grid-rows-10 gap-1"
+        role="img"
+        aria-label={`${lit}% of input tokens came from cache.`}
+      >
+        {Array.from({ length: 100 }, (_, i) => (
+          <span
+            key={i}
+            className={cn(
+              "wrapped-cell rounded-[4px]",
+              i < lit ? "bg-primary" : "bg-foreground/[0.07]",
+            )}
+            style={{ "--d": `${480 + i * 9}ms` } as CSSProperties}
+          />
+        ))}
+      </div>
+      <p className="mt-2.5 font-mono text-[11px] text-muted-foreground">
+        <b className="text-foreground">{lit}%</b> from cache
+      </p>
     </div>
   );
 }
@@ -143,8 +178,8 @@ export function SavingsSlide({
       />
 
       {headline === "subscriptions" && subs ? (
-        <div className="flex flex-1 flex-col justify-center pb-6">
-          <Reveal delay={160}>
+        <>
+          <Reveal delay={160} className="mt-[22px]">
             <BigNumber size={subs.savedUsd >= 1e6 ? 68 : 80}>
               <CountUp value={subs.savedUsd} prefix="$" onStart={onTick} />
             </BigNumber>
@@ -152,15 +187,16 @@ export function SavingsSlide({
           <Reveal delay={320}>
             <Caption className="mt-3">saved by subscriptions.</Caption>
           </Reveal>
-          <Reveal delay={420} className="mt-9">
-            <ValueBar
+          {/* The stack takes the room the headline and the card leave. */}
+          <Reveal delay={420} className="mt-7 flex min-h-[160px] flex-1 flex-col">
+            <ValueStack
               apiValueUsd={subs.apiValueUsd}
               plansCostUsd={subs.plansCostUsd}
               multiple={subs.multiple}
             />
           </Reveal>
           {auto ? (
-            <div className="mt-10">
+            <div className="mt-5">
               <AutomationCard
                 savedUsd={auto.savedUsd}
                 hours={auto.hoursSaved}
@@ -169,12 +205,12 @@ export function SavingsSlide({
               />
             </div>
           ) : null}
-        </div>
+        </>
       ) : null}
 
       {headline === "automation" && auto ? (
-        <div className="flex flex-1 flex-col justify-center pb-2">
-          <Reveal delay={160}>
+        <>
+          <Reveal delay={160} className="mt-[22px]">
             <BigNumber size={80}>
               <CountUp value={auto.savedUsd} prefix="$" onStart={onTick} />
             </BigNumber>
@@ -185,10 +221,18 @@ export function SavingsSlide({
               <span className="text-muted-foreground">last {auto.windowDays} days.</span>
             </Caption>
           </Reveal>
-          <Reveal
-            delay={520}
-            className="mt-9 grid grid-cols-2 gap-3 border-t border-border-subtle pt-4"
-          >
+          {/* No chart to draw here: the bolt holds the middle of the slide. */}
+          <div className="flex min-h-0 flex-1 items-center justify-center" aria-hidden="true">
+            <motion.span
+              className="grid size-[132px] place-items-center rounded-[36px] bg-primary/15 text-primary"
+              initial={enter({ opacity: 0, scale: 0.6 })}
+              animate={{ opacity: 1, scale: 1 }}
+              transition={{ duration: 0.7, delay: 0.5, ease: SWIFT }}
+            >
+              <Zap className="size-16" />
+            </motion.span>
+          </div>
+          <Reveal delay={520} className="grid grid-cols-2 gap-3 border-t border-border-subtle pt-4">
             {auto.hoursSaved != null ? (
               <MiniStat
                 value={<CountUp value={auto.hoursSaved} suffix=" h" delay={600} />}
@@ -197,7 +241,7 @@ export function SavingsSlide({
             ) : null}
             <MiniStat value={<CountUp value={auto.runs} delay={680} />} label="automated runs" />
           </Reveal>
-        </div>
+        </>
       ) : null}
 
       {headline === "tokens" && tokens && tokenParts ? (
@@ -211,33 +255,23 @@ export function SavingsSlide({
           <Reveal delay={320}>
             <Caption className="mt-3">tokens went in.</Caption>
           </Reveal>
-          <div className="mt-auto">
-            {tokens.cachePct != null ? (
-              <Reveal delay={480}>
-                <div className="flex h-12 overflow-hidden rounded-[14px] bg-foreground/[0.07]">
-                  <motion.span
-                    className="flex h-full origin-left items-center rounded-[14px] bg-primary px-3.5 font-mono text-lg font-bold text-primary-foreground"
-                    style={{ width: `${Math.max(8, tokens.cachePct)}%` }}
-                    initial={enter({ scaleX: 0 })}
-                    animate={{ scaleX: 1, opacity: 1 }}
-                    transition={{ duration: 1.1, delay: 0.56, ease: SWIFT }}
-                  >
-                    {Math.round(tokens.cachePct)}%
-                  </motion.span>
-                </div>
-                <p className="mt-2 font-mono text-[11px] text-muted-foreground">from cache</p>
-              </Reveal>
-            ) : null}
-            <Reveal
-              delay={640}
-              className="mt-5 grid grid-cols-2 gap-3 border-t border-border-subtle pt-4"
-            >
-              <MiniStat value={fmtCompact(tokens.output)} label="output tokens" />
-              {tokens.turns != null ? (
-                <MiniStat value={fmtCompact(tokens.turns)} label="turns" />
-              ) : null}
+          {tokens.cachePct != null ? (
+            <Reveal delay={420} className="mt-7 flex min-h-[140px] flex-1 flex-col">
+              <CacheCells pct={tokens.cachePct} />
             </Reveal>
-          </div>
+          ) : null}
+          <Reveal
+            delay={640}
+            className={cn(
+              "grid grid-cols-2 gap-3 border-t border-border-subtle pt-4",
+              tokens.cachePct != null ? "mt-5" : "mt-auto",
+            )}
+          >
+            <MiniStat value={fmtCompact(tokens.output)} label="output tokens" />
+            {tokens.turns != null ? (
+              <MiniStat value={fmtCompact(tokens.turns)} label="turns" />
+            ) : null}
+          </Reveal>
         </>
       ) : null}
     </>

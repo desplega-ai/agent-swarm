@@ -65,12 +65,14 @@ export function CastSlide({
           <Caption className="text-xl">agents on the crew.</Caption>
         </Reveal>
       </div>
-      <ol className="mt-5 flex flex-col gap-3">
+      {/* Each row grows into the room the slide leaves, up to a cap, so a short
+          crew sits centered instead of leaving a hole above the chips. */}
+      <ol className="mt-4 flex min-h-0 flex-1 flex-col justify-center gap-1">
         {cast.members.map((m, i) => (
           <Reveal
             key={m.agentId}
             delay={420 + i * 80}
-            className="grid grid-cols-[36px_1fr_auto] items-center gap-x-3"
+            className="grid max-h-[66px] flex-1 grid-cols-[36px_1fr_auto] content-center items-center gap-x-3"
           >
             <AgentAvatar
               agentId={m.agentId}
@@ -102,7 +104,7 @@ export function CastSlide({
         ))}
       </ol>
       {chips.length > 0 ? (
-        <div className="mt-auto grid grid-cols-2 gap-2.5 pt-4">
+        <div className="mt-4 grid grid-cols-2 gap-2.5">
           {chips.map(({ key, Icon, value, label }, i) => (
             <Reveal
               key={key}

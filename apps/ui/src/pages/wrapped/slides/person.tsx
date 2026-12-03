@@ -2,7 +2,10 @@ import { ArrowRight } from "lucide-react";
 import { fmtCompact, fmtInt, fmtUsdCompact } from "../format";
 import { BigNumber, Caption, CountUp, Kicker, MonthBars, Reveal } from "../parts";
 import type { PersonWrapped } from "../types";
-import { MiniStat } from "./slide-parts";
+import { MiniStat, useFillHeight } from "./slide-parts";
+
+/** The month letters under the bars, with their gap. */
+const LETTERS_H = 26;
 
 /** A person slide while their year loads, or when it could not be read. */
 export function PersonPending({ name, loading }: { name: string; loading: boolean }) {
@@ -53,6 +56,7 @@ export function PersonNumbersSlide({
     .slice(0, 6);
   const listValue = shown(person.listValueUsd) ? person.listValueUsd : null;
   const fanned = person.totalTasks > person.directAsks;
+  const [chartRef, chartH] = useFillHeight<HTMLDivElement>(230 + LETTERS_H);
 
   return (
     <>
@@ -76,8 +80,16 @@ export function PersonNumbersSlide({
           ) : null}
         </Caption>
       </Reveal>
-      <Reveal delay={440} className="mt-auto">
-        <MonthBars values={person.asksByMonth} lastMonth={lastMonth} height={230} delay={500} />
+      {/* The chart takes the room the headline and the tiles leave. */}
+      <Reveal delay={440} className="mt-6 flex min-h-[180px] flex-1 flex-col">
+        <div ref={chartRef} className="min-h-0 flex-1">
+          <MonthBars
+            values={person.asksByMonth}
+            lastMonth={lastMonth}
+            height={Math.max(80, chartH - LETTERS_H)}
+            delay={500}
+          />
+        </div>
       </Reveal>
       {tiles.length > 0 || listValue != null ? (
         <Reveal

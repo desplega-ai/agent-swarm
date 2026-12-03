@@ -2,8 +2,10 @@ import { ArrowLeft } from "lucide-react";
 import { MotionConfig } from "motion/react";
 import { useEffect, useRef } from "react";
 import { Link, Navigate, useLocation, useParams } from "react-router-dom";
+import { StatusProvider } from "@/app/status-context";
 import { HiveLoadingScreen } from "@/components/shared/hive-loading-screen";
 import { Button } from "@/components/ui/button";
+import { AgentFsProvider } from "@/contexts/agent-fs-context";
 import { useCurrentUser } from "@/contexts/current-user-context";
 import { useUrlSearchState } from "@/hooks/use-url-search-state";
 import { AccessNote } from "./access-note";
@@ -88,7 +90,15 @@ export default function WrappedPage() {
       </main>
     );
   }
-  return <WrappedStories year={year} />;
+  // Outside the app shell there is no `/status` snapshot and no agent-fs
+  // connection. A person's stored avatar can be an agent-fs image: it needs both.
+  return (
+    <StatusProvider pollIntervalMs={60_000}>
+      <AgentFsProvider>
+        <WrappedStories year={year} />
+      </AgentFsProvider>
+    </StatusProvider>
+  );
 }
 
 function WrappedStories({ year }: { year: number }) {

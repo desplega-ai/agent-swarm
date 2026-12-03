@@ -76,6 +76,7 @@ export function ShipLogSlide({
     <>
       <div className="wrapped-glow pointer-events-none absolute -top-10 -right-40 size-[400px]" />
       <Kicker index={index} title="Ship log" />
+      {/* With no ranking under it, the number alone holds the middle. */}
       <div className={cn("flex flex-col", ranked.length ? "mt-[22px]" : "flex-1 justify-center")}>
         <Reveal delay={160}>
           <BigNumber size={headline >= 100_000 ? 84 : 104}>
@@ -89,7 +90,9 @@ export function ShipLogSlide({
         </Reveal>
       </div>
       {ranked.length > 0 ? (
-        <ol className="mt-auto flex flex-col gap-[18px]">
+        // Each row grows into the room the slide leaves, up to a cap: a short
+        // ranking sits centered under the headline, never pinned to the floor.
+        <ol className="mt-6 flex min-h-0 flex-1 flex-col justify-center gap-1">
           {ranked.map((item, i) => {
             const Icon = SHIP_ICON[item.id];
             const top = i === 0;
@@ -98,7 +101,7 @@ export function ShipLogSlide({
               <Reveal
                 key={item.id}
                 delay={delay}
-                className="grid grid-cols-[42px_1fr] items-center gap-x-3.5"
+                className="grid max-h-[76px] flex-1 grid-cols-[42px_1fr] content-center items-center gap-x-3.5"
               >
                 <span
                   className={cn(

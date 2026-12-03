@@ -77,10 +77,12 @@ function WeekHeat({
   const last = cellDelay(6, 23);
   return (
     <div
+      className="flex h-full max-h-[248px] min-h-[150px] flex-col"
       role="img"
       aria-label={`Tasks by weekday and hour. Rush hour is ${fmtHour(peakHour)}${busiestDay != null ? `, the busiest day is ${weekdayName(busiestDay)}` : ""}.`}
     >
-      <div className="grid grid-cols-[30px_1fr] gap-x-1.5" aria-hidden="true">
+      {/* The rows stretch to the height the slide leaves the map. */}
+      <div className="grid min-h-0 flex-1 grid-cols-[30px_1fr] gap-x-1.5" aria-hidden="true">
         <div className="grid grid-rows-7 gap-[3px]">
           {DAY_SHORT.map((day, d) => (
             <span
@@ -94,15 +96,15 @@ function WeekHeat({
             </span>
           ))}
         </div>
-        <div className="relative">
-          <div className="grid grid-cols-24 grid-rows-7 gap-[3px]">
+        <div className="relative h-full">
+          <div className="grid h-full grid-cols-24 grid-rows-7 gap-[3px]">
             {grid.map((row, d) =>
               row.map((v, h) => {
                 const s = strength(v);
                 return (
                   <span
                     key={`${d}-${h}`}
-                    className="wrapped-cell relative h-[22px] rounded-[3px] bg-foreground/[0.06]"
+                    className="wrapped-cell relative rounded-[3px] bg-foreground/[0.06]"
                     style={{ "--d": `${cellDelay(d, h)}ms` } as CSSProperties}
                   >
                     {s > 0 ? (
@@ -135,7 +137,7 @@ function WeekHeat({
           />
         </div>
       </div>
-      <div className="mt-2 grid grid-cols-[30px_1fr] gap-x-1.5" aria-hidden="true">
+      <div className="mt-2 grid shrink-0 grid-cols-[30px_1fr] gap-x-1.5" aria-hidden="true">
         <span />
         <div className="relative h-3 font-mono text-[10px] leading-none text-muted-foreground">
           {AXIS.map((h) =>
@@ -162,8 +164,12 @@ function HourBars({ hours, peakHour }: { hours: number[]; peakHour: number }) {
   const max = Math.max(1, ...hours);
   const enter = useEnter();
   return (
-    <div role="img" aria-label={`Tasks by hour of day. Rush hour is ${fmtHour(peakHour)}.`}>
-      <div className="flex h-[140px] items-end gap-[3px]" aria-hidden="true">
+    <div
+      className="flex h-full max-h-[200px] min-h-[120px] flex-col"
+      role="img"
+      aria-label={`Tasks by hour of day. Rush hour is ${fmtHour(peakHour)}.`}
+    >
+      <div className="flex min-h-0 flex-1 items-end gap-[3px]" aria-hidden="true">
         {hours.map((v, h) => (
           <motion.span
             key={h}
@@ -326,7 +332,9 @@ export function RhythmSlide({
           </Reveal>
         ) : null}
       </div>
-      <Reveal delay={300} className="mt-7">
+      {/* The map takes the room the headline and the sessions leave, up to a
+          cap, and sits centered in it. */}
+      <Reveal delay={300} className="mt-6 flex min-h-0 flex-1 flex-col justify-center">
         {grid ? (
           <WeekHeat grid={grid} peakHour={rhythm.peakHour} busiestDay={rhythm.busiestWeekday} />
         ) : (
@@ -334,7 +342,7 @@ export function RhythmSlide({
         )}
       </Reveal>
       {sessions.length > 0 ? (
-        <div className="mt-auto">
+        <div className="mt-5">
           <Reveal
             delay={1000}
             className="mb-3 font-mono text-meta uppercase tracking-[0.14em] text-muted-foreground"
