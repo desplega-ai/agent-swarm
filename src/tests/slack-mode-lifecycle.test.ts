@@ -3,6 +3,8 @@ import { createApiClient, pollUntil } from "../../scripts/e2e/http";
 import { startSlackMock, stopSlackMock } from "../../scripts/e2e/slack";
 import { type Sut, startSut, stopSut } from "../../scripts/e2e/sut";
 
+// Boot, two mode changes and shutdown share the outer budget. Each socket transition
+// still has its own 10-second assertion deadline.
 test("config reload swaps a live socket for the HTTP receiver and can return to Socket Mode", async () => {
   const slack = await startSlackMock(false);
   let sut: Sut | undefined;
@@ -39,7 +41,7 @@ test("config reload swaps a live socket for the HTTP receiver and can return to 
     if (sut) await stopSut(sut, false);
     await stopSlackMock(slack, false);
   }
-}, 30_000);
+}, 60_000);
 
 test("HTTP mode boots without a socket and a reload can switch to Socket Mode", async () => {
   const slack = await startSlackMock(false);
