@@ -43,8 +43,10 @@ test.describe("connection switch @local", () => {
   let context: BrowserContext | undefined;
 
   test.afterEach(async ({ api, request, seed, swarm }) => {
+    // Capture before the reset below: the steps run after it.
+    const opened = context;
     const steps = [
-      async () => context?.close(),
+      async () => opened?.close(),
       ...people.map((id) => async () => {
         // A holder blocks the role delete.
         await api.put(`/api/users/${id}/roles`, { roles: ["viewer"] });
