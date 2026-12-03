@@ -74,6 +74,12 @@ const QuestionSchema = z.object({
     .optional(),
   minSelections: z.number().int().min(0).optional(),
   maxSelections: z.number().int().min(1).optional(),
+  allowOther: z
+    .boolean()
+    .optional()
+    .describe(
+      'Select questions only: also offer "Other" with a free-text answer, stored as the typed string (one extra entry in a multi-select array)',
+    ),
   defaultValue: z.boolean().optional(),
   config: ConfigQuestionSettingsSchema.optional().describe(
     "Config question settings. Answers are written to swarm_config and replaced by a result that never holds a secret value.",
@@ -321,6 +327,15 @@ export async function getWorkflowApprovalUnavailableReason(
   return null;
 }
 
+function isOption(question: ApprovalQuestion, value: unknown): boolean {
+  return !question.options || question.options.some((option) => option.value === value);
+}
+
+/** A free-text "Other" answer: offered by the question and not blank. */
+function isOtherAnswer(question: ApprovalQuestion, value: unknown): boolean {
+  return question.allowOther === true && typeof value === "string" && value.trim() !== "";
+}
+
 function hasRequiredResponse(question: ApprovalQuestion, response: unknown): boolean {
   switch (question.type) {
     case "approval":
@@ -335,7 +350,7 @@ function hasRequiredResponse(question: ApprovalQuestion, response: unknown): boo
       return (
         typeof response === "string" &&
         response.length > 0 &&
-        (!question.options || question.options.some((option) => option.value === response))
+        (isOption(question, response) || isOtherAnswer(question, response))
       );
     case "multi-select": {
       if (!Array.isArray(response)) return false;
@@ -344,11 +359,10 @@ function hasRequiredResponse(question: ApprovalQuestion, response: unknown): boo
       if (question.maxSelections !== undefined && response.length > question.maxSelections) {
         return false;
       }
-      return response.every(
-        (value) =>
-          typeof value === "string" &&
-          (!question.options || question.options.some((option) => option.value === value)),
-      );
+      if (!response.every((value) => typeof value === "string")) return false;
+      // At most one free-text "Other" entry, and only when the question offers it.
+      const others = response.filter((value) => !isOption(question, value));
+      return others.length === 0 || (others.length === 1 && isOtherAnswer(question, others[0]));
     }
     case "boolean":
       return typeof response === "boolean";

@@ -3002,6 +3002,8 @@ export interface ApprovalQuestion {
   options?: Array<{ value: string; label: string; description?: string }>;
   minSelections?: number;
   maxSelections?: number;
+  /** Select questions: also offer "Other" with a free-text answer, stored as the typed string. */
+  allowOther?: boolean;
   defaultValue?: boolean;
   config?: ApprovalConfigSettings;
 }

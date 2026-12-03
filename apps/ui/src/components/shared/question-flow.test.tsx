@@ -42,6 +42,9 @@ mock.module("@/components/shared/questions/question-card", () => ({
     <section ref={ref}>{children}</section>
   )),
 }));
+mock.module("@/components/shared/questions/option-pickers", () =>
+  require("./questions/option-pickers"),
+);
 mock.module("@/components/shared/questions/question-field", () => ({
   QuestionField: () => null,
   optionValues: (question: ApprovalQuestion) =>
