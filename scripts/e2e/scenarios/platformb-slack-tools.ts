@@ -126,6 +126,40 @@ export const platformbSlackTools: Scenario = {
         "Wrong page cursors",
       );
 
+      ctx.slack.injectFault({
+        method: "conversations.list",
+        error: "",
+        extra: {
+          ok: true,
+          channels: [
+            { id: "D1", is_im: true },
+            { id: "G1", is_mpim: true },
+            { id: "D2", is_im: true, is_member: false },
+            { id: "G2", is_mpim: true, is_member: true },
+          ],
+        },
+      });
+      outcome = expectToolOk(
+        await callTool(workerConn, "slack-list-channels", {}),
+        "DM membership",
+      );
+      const [implicitDm, groupDm, explicitDm, explicitGroupDm] = asRecords(
+        outcome.data,
+        "channels",
+      );
+      expect(
+        implicitDm?.id === "D1" && !("isMember" in implicitDm),
+        "Unexpected inferred DM membership",
+      );
+      expect(
+        groupDm?.id === "G1" && !("isMember" in groupDm),
+        "Unexpected inferred group DM membership",
+      );
+      expect(
+        explicitDm?.isMember === false && explicitGroupDm?.isMember === true,
+        "Lost explicit DM membership",
+      );
+
       page("C1", "newer-team", "second");
       page("C2", "newer", "third");
       outcome = expectToolOk(
