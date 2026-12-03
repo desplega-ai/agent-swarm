@@ -141,6 +141,9 @@ export async function evaluatePredicate(
     } else {
       ctx.setProp(ctx.global, "__input", ctx.undefined);
     }
+    // Restart the deadline after setup: a slow newContext on a busy host must not
+    // use up the budget and interrupt the prelude or the predicate before they run.
+    ctx.runtime.setInterruptHandler(shouldInterruptAfterDeadline(Date.now() + timeoutMs));
     const prelude = ctx.evalCode(PRELUDE, "prelude.js");
     if (prelude.error) {
       prelude.error.dispose();

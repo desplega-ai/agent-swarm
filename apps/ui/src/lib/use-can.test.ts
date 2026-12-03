@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import type { WhoamiGrants } from "../api/types";
 import {
+  ADMIN_ONLY_PAGE,
+  canPromptWithGrants,
   canRequestWithGrants,
   canSeeWithGrants,
   canWithGrants,
@@ -95,6 +97,12 @@ describe("canSeeWithGrants", () => {
     expect(canSeeWithGrants({ ...SESSIONS_ONLY, sections: [] }, "sessions", KNOWN)).toBe(false);
   });
 
+  test("an admin-only page needs grantsAll, whatever the role lists", () => {
+    const configuration = { ...SESSIONS_ONLY, sections: ["configuration" as const] };
+    expect(canSeeWithGrants(configuration, ADMIN_ONLY_PAGE, KNOWN)).toBe(false);
+    expect(canSeeWithGrants({ ...ADMIN, sections: [] }, ADMIN_ONLY_PAGE, KNOWN)).toBe(true);
+  });
+
   test("an entry with no section is always visible", () => {
     expect(canSeeWithGrants({ ...SESSIONS_ONLY, sections: [] }, undefined, KNOWN)).toBe(true);
   });
@@ -132,6 +140,32 @@ describe("canRequestWithGrants", () => {
     expect(canRequestWithGrants({ ...USER, grants: REQUESTER }, "config.read.secrets")).toBe(false);
     expect(canRequestWithGrants({ ...USER, grants: REQUESTER })).toBe(false);
     expect(canRequestWithGrants({ ...USER, grants: ADMIN })).toBe(true);
+  });
+});
+
+describe("canPromptWithGrants", () => {
+  const USER = { operatorTab: false, pending: false, fresh: true };
+
+  test("an operator-key tab gets the prompt", () => {
+    expect(
+      canPromptWithGrants(
+        { operatorTab: true, pending: false, fresh: true, grants: undefined },
+        "config.write.any",
+      ),
+    ).toBe(true);
+  });
+
+  test("an older API that omits grants gives a user tab no prompt", () => {
+    expect(canRequestWithGrants({ ...USER, grants: undefined }, "config.write.any")).toBe(true);
+    expect(canPromptWithGrants({ ...USER, grants: undefined }, "config.write.any")).toBe(false);
+  });
+
+  test("a user tab needs fresh grants that hold the verb", () => {
+    expect(canPromptWithGrants({ ...USER, grants: ADMIN }, "config.write.any")).toBe(true);
+    expect(canPromptWithGrants({ ...USER, grants: REQUESTER }, "config.write.any")).toBe(false);
+    expect(canPromptWithGrants({ ...USER, fresh: false, grants: ADMIN }, "config.write.any")).toBe(
+      false,
+    );
   });
 });
 

@@ -18,6 +18,7 @@
  * Exit codes: 0 clean stop (SIGINT/SIGTERM), 1 dev server, local API or copy failure, 2 usage
  * or config error.
  */
+import { existsSync, renameSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 import {
   parseUiDevArgs,
@@ -79,6 +80,40 @@ async function waitForHttp(url: string, child: Bun.Subprocess, timeoutMs: number
     await Bun.sleep(250);
   }
   throw new Error(`dev server did not answer ${url} within ${timeoutMs} ms`);
+}
+
+/**
+ * Vite's dependency optimizer writes one cache dir per app. Two dev servers that start on a
+ * cold cache both write it, and one answers 504 "Outdated Optimize Dep" for a dependency chunk,
+ * so the dashboard never renders. A cold start takes a private cache dir; on exit it is moved
+ * into the shared slot when that is still empty (so later starts are warm), else removed.
+ * A warm start shares the default one.
+ */
+const SHARED_CACHE = resolve(repoRoot, "apps/ui/node_modules/.vite");
+const CACHE_MARKER = "deps/_metadata.json";
+
+function coldCacheDir(port: number): string | undefined {
+  if (existsSync(resolve(SHARED_CACHE, CACHE_MARKER))) return undefined;
+  return `${SHARED_CACHE}-cold-${port}-${process.pid}`;
+}
+
+/**
+ * Keep a finished cold cache as the shared one. rename(2) is atomic and fails when the target
+ * is a non-empty dir, so two cold servers exiting together cannot interleave: the loser is removed.
+ */
+function settleColdCache(cacheDir: string): void {
+  try {
+    if (
+      existsSync(resolve(cacheDir, CACHE_MARKER)) &&
+      !existsSync(resolve(SHARED_CACHE, CACHE_MARKER))
+    ) {
+      renameSync(cacheDir, SHARED_CACHE);
+      return;
+    }
+  } catch {
+    // shared slot taken or not movable: fall through and drop the private copy
+  }
+  rmSync(cacheDir, { recursive: true, force: true });
 }
 
 const LOCAL_FLAGS = new Set(["--api", "--fixture", "--state-dir"]);
@@ -227,6 +262,7 @@ export async function main(argv: string[]): Promise<number> {
   const origin = `http://127.0.0.1:${options.port}`;
   // shortcut: swarm key in a loopback-only dev bundle; upgrade to a per-run user token
   // (POST /api/users/{id}/mcp-tokens, revoked on exit) if the UI is ever served beyond loopback.
+  const cacheDir = coldCacheDir(options.port);
   const child = Bun.spawn(
     [
       resolve(repoRoot, "node_modules/.bin/vite"),
@@ -251,6 +287,7 @@ export async function main(argv: string[]): Promise<number> {
         VITE_PROXY_TARGET: options.apiUrl,
         // Agent preview load: no UI telemetry, no nudge or popup overlays.
         VITE_AGENT_PREVIEW: "1",
+        VITE_CACHE_DIR: cacheDir ?? "",
       },
       stdin: "ignore",
       stdout: "pipe",
@@ -273,6 +310,7 @@ export async function main(argv: string[]): Promise<number> {
   };
   const stopLocal = async () => {
     await child.exited;
+    if (cacheDir) settleColdCache(cacheDir);
     await local?.api.stop();
   };
   process.on("SIGINT", stop);

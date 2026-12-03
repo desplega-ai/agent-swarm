@@ -910,6 +910,7 @@ const VALIDATED_KEYS: Record<string, ConfigValidator> = {
   ),
   // 0 is meaningful here: "auto-assign nothing this sweep".
   ...integerValidators(["HEARTBEAT_MAX_AUTO_ASSIGN"], 0),
+  ...integerValidators(["RUNNER_PREP_CONCURRENCY"], 1),
   // 0 disables the `latest:...@stable` soak window.
   ...integerValidators(["MODEL_LATEST_SOAK_DAYS"], 0),
   // 0 turns approval auto-cancellation off.

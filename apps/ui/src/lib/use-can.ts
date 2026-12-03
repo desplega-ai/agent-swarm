@@ -19,6 +19,11 @@ import { createContext, useContext } from "react";
 import { type DashboardSectionId, LEGACY_OPEN_SECTIONS } from "../../../../src/rbac/sections";
 import type { WhoamiGrants } from "../api/types";
 
+/** A page that no role can list, so only a grants-all role sees it (Settings → Models). */
+export const ADMIN_ONLY_PAGE = "admin-only";
+/** The id that guards a dashboard page: a section a role can list, or `ADMIN_ONLY_PAGE`. */
+export type PageId = DashboardSectionId | typeof ADMIN_ONLY_PAGE;
+
 export interface GrantsState {
   /** The tab holds the operator key (or whoami answered `kind: "operator"`). */
   operatorTab: boolean;
@@ -69,10 +74,11 @@ export function isAdminWithGrants(
  */
 export function canSeeWithGrants(
   grants: WhoamiGrants | undefined,
-  section: DashboardSectionId | undefined,
+  section: PageId | undefined,
   opts: { operatorTab: boolean; pending: boolean },
 ): boolean {
   if (!section || opts.operatorTab || opts.pending || !grants || grants.grantsAll) return true;
+  if (section === ADMIN_ONLY_PAGE) return false;
   const sections: readonly string[] = grants.sections ?? LEGACY_OPEN_SECTIONS;
   return sections.includes(section);
 }
@@ -80,7 +86,7 @@ export function canSeeWithGrants(
 /** `canSeeWithGrants` for a page guarded by several sections: one is enough. Undefined: no guard. */
 export function canSeeSomeWithGrants(
   grants: WhoamiGrants | undefined,
-  sections: readonly DashboardSectionId[] | undefined,
+  sections: readonly PageId[] | undefined,
   opts: { operatorTab: boolean; pending: boolean },
 ): boolean {
   return !sections || sections.some((section) => canSeeWithGrants(grants, section, opts));
@@ -118,7 +124,7 @@ export function useCan(verb: string): boolean {
 }
 
 /** Whether the caller sees the page `section`. `true` while the grants are unknown. */
-export function useCanSee(section: DashboardSectionId | undefined): boolean {
+export function useCanSee(section: PageId | undefined): boolean {
   const state = useGrantsState();
   return canSeeWithGrants(state.grants, section, state);
 }
@@ -139,6 +145,21 @@ export function canRequestWithGrants(state: GrantsState, verb?: string): boolean
 
 export function useCanRequest(verb?: string): boolean {
   return canRequestWithGrants(useGrantsState(), verb);
+}
+
+/**
+ * Whether a prompt that opens by itself may open for `verb`. Stricter than
+ * `canRequestWithGrants`: the fresh answer of a user-token tab must also
+ * include grants. An older API sends no grants, so its users get no prompt
+ * that their role may not complete.
+ */
+export function canPromptWithGrants(state: GrantsState, verb: string): boolean {
+  if (state.operatorTab) return true;
+  return state.grants !== undefined && canRequestWithGrants(state, verb);
+}
+
+export function useCanPrompt(verb: string): boolean {
+  return canPromptWithGrants(useGrantsState(), verb);
 }
 
 /** Whether the caller holds a grants-all role. `true` while the grants are unknown. */

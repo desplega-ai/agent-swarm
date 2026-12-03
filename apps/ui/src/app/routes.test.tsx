@@ -16,6 +16,7 @@ mock.module("@/pages/usage/usage-layout", () => ({ UsageLayout: Stub }));
 mock.module("@/components/link-preview/link-preview-state", () => ({ LinkPreviewScope: Stub }));
 
 const { appRoutes } = await import("./routes");
+const { canSeeSomeWithGrants } = await import("../lib/use-can");
 const {
   missingNavMetadata,
   missingSearchProviders,
@@ -200,6 +201,24 @@ describe("page sections", () => {
       "ai-providers",
     ]);
     expect(sectionsOfHref(appRoutes, "/settings/connections")).toBeUndefined();
+  });
+
+  test("a role with Configuration can neither find nor open Models", () => {
+    const ops = {
+      grantsAll: false,
+      verbs: [],
+      roles: ["ops"],
+      sections: ["configuration" as const],
+    };
+    const known = { operatorTab: false, pending: false };
+    const models = navEntries(appRoutes).find((entry) => entry.title === "Models");
+    expect(canSeeSomeWithGrants(ops, models?.section && [models.section], known)).toBe(false);
+    expect(canSeeSomeWithGrants(ops, sectionsOfHref(appRoutes, "/settings/models"), known)).toBe(
+      false,
+    );
+    expect(
+      canSeeSomeWithGrants(ops, sectionsOfHref(appRoutes, "/settings/configuration"), known),
+    ).toBe(true);
     expect(sectionsOfHref(appRoutes, "/sessionsx")).toBeUndefined();
     expect(sectionsOfHref(appRoutes, "https://example.com/tasks")).toBeUndefined();
   });

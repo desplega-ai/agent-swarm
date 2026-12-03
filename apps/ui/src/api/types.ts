@@ -46,6 +46,7 @@ export type ModelSource =
   | "fallback:cli-unsupported:model"
   | "profile:task"
   | "profile:agent-default"
+  | "profile:group"
   | "profile:tier-alias";
 /**
  * One row of `GET /api/model-profiles`: a named harness, model and effort.
@@ -67,6 +68,76 @@ export interface ModelProfile {
   fallbacks?: string[];
   createdAt: string;
   lastUpdatedAt: string;
+  /** Seed status. Null for a custom profile; unset on older APIs. */
+  seed?: ModelProfileSeed | null;
+}
+
+/** The columns a tier seed writes. A PATCH with them resets the profile. */
+export interface ModelProfileSeedDefaults {
+  model: string;
+  effort: null;
+  allowCustomModel: boolean;
+  description: string;
+  fallbacks: string[];
+  credentials: null;
+}
+
+/**
+ * `default`: every column is the seed's. `refresh-pending`: only the model
+ * differs, and the next boot moves it. `edited`: the boot refresh leaves it.
+ */
+export type ModelProfileSeedState = "default" | "refresh-pending" | "edited";
+
+export interface ModelProfileSeed {
+  source: "tier" | "agent-config";
+  tier?: ModelTier;
+  state?: ModelProfileSeedState;
+  defaults?: ModelProfileSeedDefaults;
+}
+
+/** `POST /api/model-profiles`. Name and harness are fixed after create. */
+export interface ModelProfileCreateInput {
+  name: string;
+  harness: ProviderName;
+  model: string;
+  effort?: ReasoningEffortLevel | null;
+  allowCustomModel?: boolean;
+  description?: string | null;
+  fallbacks?: string[];
+}
+
+/** `PATCH /api/model-profiles/{name}`. An omitted field keeps its value. */
+export interface ModelProfileUpdateInput {
+  model?: string;
+  effort?: ReasoningEffortLevel | null;
+  allowCustomModel?: boolean;
+  description?: string | null;
+  fallbacks?: string[];
+  /** Only a reset sends it (null: the whole pool); the dialog never edits the allowlist. */
+  credentials?: null;
+}
+
+/**
+ * One row of `GET /api/model-groups`: a named, ordered list of profiles that
+ * may span harnesses. Not `ModelGroup`, which names a model picker section.
+ */
+export interface SwarmModelGroup {
+  id: string;
+  name: string;
+  description: string | null;
+  /** `tier:<tier>` for a boot seed, null otherwise. */
+  seededFrom: string | null;
+  /** Profile names, first preferred. */
+  members: string[];
+  createdAt: string;
+  lastUpdatedAt: string;
+  /** Seed status. Null for a custom group; unset on older APIs. */
+  seed?: {
+    source: "tier";
+    tier: ModelTier;
+    state: "default" | "edited";
+    defaults: { description: string; members: string[] };
+  } | null;
 }
 /** One check's verdict: only `fail` blocks; `unverified` means nothing to judge yet. */
 export type ModelProfileCheckState = "pass" | "warn" | "fail" | "unverified";
@@ -512,6 +583,8 @@ export interface AgentTask {
   modelAlias?: string;
   /** Model profile the creator asked for. */
   profile?: string;
+  /** Model group the creator asked for, resolved per agent at claim. */
+  modelGroup?: string;
   /** Model profile the server applied at claim (the ask, the agent default, or a tier alias). */
   resolvedProfile?: string;
   /** Provider-error fallback hops the work took, oldest first. */
@@ -683,6 +756,9 @@ export interface User {
   id: string;
   name: string;
   email?: string;
+  /** Free-text profile Title. It grants nothing. From API 2.16.5; read it with `userTitle()`. */
+  title?: string;
+  /** Deprecated alias of `title`, and the only copy on APIs before 2.16.5. */
   role?: string;
   notes?: string;
   emailAliases: string[];
@@ -922,6 +998,8 @@ export interface UserCommsPrefs {
 export interface UpdateUserInput {
   name?: string;
   email?: string;
+  /** APIs before 2.16.5 drop it: send `role` there (`TITLE_MIN_VERSION`). */
+  title?: string;
   role?: string;
   notes?: string;
   emailAliases?: string[];
@@ -3238,7 +3316,10 @@ export interface McpOAuthMetadataResponse {
   tokenUrl?: string;
   revocationUrl?: string | null;
   registrationEndpoint?: string | null;
+  /** Requested when Connect names no scopes. */
   scopes?: string[];
+  /** Everything the resource and its authorization server advertise. */
+  availableScopes?: string[];
   dcrSupported?: boolean;
   bearerMethodsSupported?: string[] | null;
 }

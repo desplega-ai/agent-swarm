@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { parsePromptDisplay, promptTitle } from "./prompt-display";
+import { parsePromptDisplay, promptTitle, SLACK_CODE } from "./prompt-display";
 import { taskListTitle } from "./task-title";
 
 // The shape of a Slack-sourced session root, as `src/slack/handlers.ts` writes it.
@@ -86,6 +86,85 @@ describe("parsePromptDisplay", () => {
     expect(
       parsePromptDisplay("```\n<thread_context>\nhi\n</thread_context>\n```").sections,
     ).toEqual([]);
+  });
+
+  test("Slack code that opens and closes on text lines stays inside its thread message", () => {
+    const code = "```Daniel  [3:14 PM]\n  we see stalls.\n  \n  any thoughts?```";
+    const display = parsePromptDisplay(
+      `<thread_context>\n<@U1|Taras>: from daniel\n  ${code}\n[Agent]: Daniel is right.\n</thread_context>\n\n[Thread follow-up — 1 message(s) buffered]\n\n<@U1|Taras>: should we merge?`,
+    );
+    expect(display.ask).toBe("should we merge?");
+    expect(display.speaker).toBe("Taras");
+    expect(display.meta).toEqual([{ label: "Thread follow-up", value: "1 buffered message(s)" }]);
+    expect(display.sections[0]?.messages).toEqual([
+      { speaker: "Taras", text: `from daniel\n  ${code}` },
+      { speaker: "Agent", text: "Daniel is right." },
+    ]);
+  });
+
+  test("an unclosed fence stops at the wrapper close tag", () => {
+    const display = parsePromptDisplay(
+      "<thread_context>\n<@U1|Ana>: see\n```\nlog line\n</thread_context>\n\n<@U1|Ana>: why?",
+    );
+    expect(display.ask).toBe("why?");
+    expect(display.sections[0]?.messages).toEqual([{ speaker: "Ana", text: "see\n```\nlog line" }]);
+  });
+
+  test("Slack code closes at its first ```, even after a space", () => {
+    const display = parsePromptDisplay(
+      [
+        "<thread_context>",
+        "<@U1|Ana>: ```ls ```",
+        "</thread_context>",
+        "Should we also run ```pwd```?",
+      ].join("\n"),
+    );
+    expect(display.ask).toBe("Should we also run ```pwd```?");
+    expect(display.sections[0]?.messages).toEqual([{ speaker: "Ana", text: "```ls ```" }]);
+    // PromptContext splits on the same matcher: prose between blocks stays prose.
+    expect("```\nfoo\n```\nthen run ```pwd``` ok".split(SLACK_CODE)).toEqual([
+      "",
+      "\nfoo\n",
+      "\nthen run ",
+      "pwd",
+      " ok",
+    ]);
+  });
+
+  test("Slack code never pairs across the wrapper close tag", () => {
+    const display = parsePromptDisplay(
+      "<thread_context>\n<@U1|Ana>: see\n```\nlog line\n</thread_context>\n\n<@U1|Ana>: run ```pwd```",
+    );
+    expect(display.ask).toBe("run ```pwd```");
+    expect(display.sections[0]?.messages).toEqual([{ speaker: "Ana", text: "see\n```\nlog line" }]);
+  });
+
+  test("Slack code inside an unclosed fence comes back as written", () => {
+    const text = "~~~md\nUse ```hello``` here";
+    expect(parsePromptDisplay(text).ask).toBe(text);
+  });
+
+  test("literal slot-like text in code comes back as written", () => {
+    // A prior unrelated block takes slot 0; the quote holds the old slot text.
+    for (const literal of ["\uE0000\uE001", "\uE0011\uE001", "\uE0020\uE002"]) {
+      const text = `\`\`\`\nfirst block\n\`\`\`\n\nquote \`\`\`${literal}\`\`\` end`;
+      expect(parsePromptDisplay(text).ask).toBe(text);
+      const thread = `<thread_context>\n<@U1|Ana>: \`\`\`\nprior\n\`\`\`\n</thread_context>\n\n<@U1|Ana>: run \`\`\`${literal}\`\`\``;
+      const display = parsePromptDisplay(thread);
+      expect(display.ask).toBe(`run \`\`\`${literal}\`\`\``);
+      expect(display.sections[0]?.messages).toEqual([{ speaker: "Ana", text: "```\nprior\n```" }]);
+    }
+  });
+
+  test("a prompt holding every private-use char still parses", () => {
+    let pua = "";
+    for (let code = 0xe000; code <= 0xf8ff; code++) pua += String.fromCharCode(code);
+    const text = `\`\`\`\ncode\n\`\`\`\n\n${pua}`;
+    expect(parsePromptDisplay(text).ask).toBe(text);
+    // Every UTF-16 code unit: an unbounded mark scan never ends on this one.
+    let all = "";
+    for (let code = 0; code <= 0xffff; code++) all += String.fromCharCode(code);
+    expect(parsePromptDisplay(`${text}\n\n${all}`).ask).toContain("```\ncode\n```");
   });
 
   test("an unclosed tag in a full prompt that ends in … stays text", () => {

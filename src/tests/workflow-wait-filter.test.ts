@@ -62,6 +62,18 @@ describe("matchesFilter — object form", () => {
 describe("matchesFilter — string form happy path", () => {
   test("arrow-fn returning boolean true matches", async () => {
     expect(await matchesFilter({ n: 5 }, "(p) => p.n > 3")).toBe(true);
+
+    // Slow sandbox setup (cold, busy CI runner) must not eat the predicate's
+    // 50 ms budget: the clock jumps 100 ms after the first read.
+    const realNow = Date.now;
+    const start = realNow();
+    let calls = 0;
+    Date.now = () => (calls++ === 0 ? start : start + 100);
+    try {
+      expect(await matchesFilter({ n: 5 }, "(p) => p.n > 3")).toBe(true);
+    } finally {
+      Date.now = realNow;
+    }
   });
 
   test("arrow-fn returning boolean false does not match", async () => {

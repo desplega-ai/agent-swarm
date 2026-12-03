@@ -297,8 +297,31 @@ export const rbacRoleManagement: Scenario = {
       Bun.deepEquals(asRecord(current.json).areas, role.areas),
       "refused edits left the role as it was",
     );
-    const described = await api("PATCH", path, { body: { description: "Tuned again" } });
-    expectStatus(described, [200], "patch only the description");
+    const expectedDescription = { ...stored, description: "Tuned" };
+    const cleared = await api("PATCH", path, {
+      body: { description: null, expected: expectedDescription },
+    });
+    expectStatus(cleared, [200], "patch the description on a matching expectation");
+    expect(asRecord(cleared.json).description === null, "clear the stored description");
+    const staleDescription = await api("PATCH", path, {
+      body: { description: "Stale description edit", expected: expectedDescription },
+    });
+    expectStatus(staleDescription, [409], "refuse a stale description edit");
+    expect(
+      asRecord(staleDescription.json).error === "role_changed",
+      "description conflict is role_changed",
+    );
+    expectStatus(
+      await api("PATCH", path, {
+        body: { description: "Set after null", expected: { ...stored, description: null } },
+      }),
+      [200],
+      "accept a null description expectation",
+    );
+    const described = await api("PATCH", path, {
+      body: { description: "Tuned again", expected: stored },
+    });
+    expectStatus(described, [200], "patch the description without expecting it");
     expect(
       Bun.deepEquals(asRecord(described.json).sections, initialSections),
       "a description-only patch keeps the page tuning",

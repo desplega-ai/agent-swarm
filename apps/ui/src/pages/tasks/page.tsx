@@ -29,6 +29,7 @@ import { useCurrentUser } from "@/contexts/current-user-context";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { taskListTitle } from "@/lib/task-title";
 import { useCan } from "@/lib/use-can";
+import { userTitle } from "@/lib/user-title";
 import { formatRelativeTime } from "@/lib/utils";
 import { CreateTaskDialog, type TaskFormData } from "./create-task-dialog";
 import { useStalePageCorrection } from "./use-stale-page-correction";
@@ -372,7 +373,7 @@ export default function TasksPage() {
                   ...(users ?? []).map((u) => ({
                     value: u.id,
                     label: u.name?.trim() || u.email?.trim() || u.id,
-                    hint: u.role,
+                    hint: userTitle(u),
                   })),
                 ]}
               />

@@ -640,6 +640,34 @@
       "description": "Create, edit and delete custom roles. Validate level and page tuning, assign and invite a holder, and verify changes on the holder's next HTTP and MCP requests.",
       "scenarios": ["rbac-role-management", "rbac-default-role"]
     },
+    "rbac-last-admin": {
+      "description": "HTTP and MCP status changes and MCP deletion preserve the last active admin.",
+      "scenarios": ["rbac-last-admin"]
+    },
+    "rbac-access-reads": {
+      "description": "User KV reads and lists require ownership or a grant-all role. Agents and the operator retain access.",
+      "scenarios": ["rbac-access-reads"]
+    },
+    "rbac-write-rechecks": {
+      "description": "Role writes and approval votes recheck permissions, REST and MCP refuse merge sources, invalid defaults grant viewer, and invites refuse unknown keys.",
+      "scenarios": ["rbac-write-rechecks"]
+    },
+    "rbac-route-sweep": {
+      "description": "Serve each HTTP route's RBAC posture through OpenAPI and compare admission with whoami grants for built-in roles and every Manage area.",
+      "scenarios": ["rbac-route-sweep"]
+    },
+    "rbac-races": {
+      "description": "Concurrent mutual demotions leave one active admin. Competing edits with the same expected value yield one winner and one conflict.",
+      "scenarios": ["rbac-races"]
+    },
+    "rbac-open-transports": {
+      "description": "REST, open user MCP sessions and in-flight script SDK calls honor changes to credentials and grants. Config masking, app KV write denials and profile title isolation enforce those grants.",
+      "scenarios": ["rbac-open-transports"]
+    },
+    "rbac-creation-defaults": {
+      "description": "REST, Slack and AgentMail person creation use the configured default role once an active admin exists.",
+      "scenarios": ["rbac-default-role"]
+    },
     "script-sandbox-identity": {
       "description": "Durable script runs and argsSchema extraction at upsert run user code under the native executor's sandbox identity, and both still complete.",
       "scenarios": ["script-sandbox-identity"]
@@ -732,6 +760,7 @@
         "slack-feedback-buttons",
         "slack-task-output-ui-spec",
         "slack-pre-task-create-block",
+        "slack-agent-router",
         "slack-cancelled-task"
       ]
     },
@@ -848,6 +877,10 @@
       "description": "Telemetry enable and ui-event relay to the sink, validation and size cap",
       "scenarios": ["platform-telemetry"]
     },
+    "telemetry-activity-rollup": {
+      "description": "The org.activity rollup counts script runs, HITL requests and workflow steps by kind, flushes at shutdown with no content, and counts nothing with telemetry off",
+      "scenarios": ["platform-telemetry-activity"]
+    },
     "tracker-disabled-contract": {
       "description": "Linear and Jira routes answer the unconfigured contract; tracker tools keep sync and agent mappings without a provider",
       "scenarios": ["platformb-trackers"]
@@ -876,6 +909,7 @@
       "description": "Idempotency keys, trigger schema, event subscriber isolation, GitHub and Jira event triggers with match filters and redelivery dedupe, cooldown, webhook trigger, signature verification and delivery filter, failure policies, node retries, run retry, cancel of waiting, task, approval, fan-out and sub-workflow runs, crash recovery of an agent-task step without a second task",
       "scenarios": [
         "workflow-engine-control",
+        "workflow-retry-fanout",
         "workflow-retry-deadline",
         "workflow-event-subscriber-isolation",
         "workflow-github-jira-event-triggers",
@@ -906,8 +940,8 @@
       "scenarios": ["workflow-savings"]
     },
     "workflow-schedules": {
-      "description": "Schedule CRUD over HTTP and MCP, run-now, validation",
-      "scenarios": ["workflow-schedules"]
+      "description": "Schedule CRUD over HTTP and MCP, run-now, validation, and subscriber failures on recurring schedules",
+      "scenarios": ["workflow-schedules", "workflow-schedule-subscriber-isolation"]
     },
     "schedule-target-owner": {
       "description": "Worker workflow and schedule writes follow the human-only worker write setting. Existing schedule ownership checks apply when the restriction is off.",

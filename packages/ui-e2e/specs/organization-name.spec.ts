@@ -1,4 +1,4 @@
-import type { Route } from "@playwright/test";
+import type { Page, Route } from "@playwright/test";
 import { expect, test } from "../fixtures";
 
 test.describe("organization name gate", () => {
@@ -171,20 +171,62 @@ test.describe("organization name gate", () => {
     await expect(page.getByRole("dialog", { name: "Name your organization" })).toBeVisible();
   });
 
-  test("members never see it", async ({ page }) => {
-    await page.route("**/api/users**", async (route) => {
-      const response = await route.fetch({ maxRetries: 2 });
-      const body = await response.json();
-      await route.fulfill({
-        json: {
-          ...body,
-          users: body.users.map((user: Record<string, unknown>) => ({ ...user, role: "member" })),
-        },
+  test("a role without config writes never sees it, an admin with any Title does @local", async ({
+    api,
+    asUser,
+  }) => {
+    const created: string[] = [];
+    // A Title is free text: the old `admin` Title check would hide the dialog from this admin.
+    const tabFor = async (role: string, title?: string, label = role) => {
+      const { user } = await api.post<{ user: { id: string } }>("/api/users", {
+        name: `Org name ${label}`,
+        email: `e2e-org-name-${label}-${Date.now()}@example.com`,
+        title,
       });
-    });
-    await page.goto("/tasks");
-    await expect(page.getByRole("link", { name: "Settings", exact: true })).toBeVisible();
-    await expect(page.getByRole("dialog", { name: "Name your organization" })).not.toBeVisible();
+      created.push(user.id);
+      await api.put(`/api/users/${user.id}/roles`, { roles: [role] });
+      return (await asUser(user.id)).open();
+    };
+    // Opens the dashboard and checks that the dialog stays closed after both
+    // of its inputs answered, so only the grants keep it closed.
+    const expectClosed = async (page: Page, label: string) => {
+      const presence = page.waitForResponse((response) =>
+        response.url().includes("/api/config/env-presence?"),
+      );
+      const profile = page.waitForResponse((response) => {
+        const url = new URL(response.url());
+        return (
+          url.pathname === "/api/config" &&
+          url.searchParams.get("scope") === "global" &&
+          response.request().method() === "GET"
+        );
+      });
+      await page.goto("/tasks");
+      await expect(page.getByText(`Signed in as Org name ${label}`)).toBeVisible();
+      expect((await presence).ok()).toBe(true);
+      expect((await profile).ok()).toBe(true);
+      await expect(page.getByRole("dialog", { name: "Name your organization" })).not.toBeVisible();
+    };
+    try {
+      const admin = await tabFor("admin", "Founder");
+      await admin.goto("/tasks");
+      await expect(admin.getByRole("dialog", { name: "Name your organization" })).toBeVisible();
+
+      await expectClosed(await tabFor("requester"), "requester");
+
+      // An older API sends whoami without grants. The dashboard cannot tell an
+      // admin from a requester, so no user gets the dialog, even a Title admin.
+      const oldApi = await tabFor("admin", "admin", "old-api");
+      await oldApi.route("**/api/whoami", async (route) => {
+        const response = await route.fetch();
+        const body = (await response.json()) as Record<string, unknown>;
+        await route.fulfill({ response, json: { ...body, grants: undefined } });
+      });
+      await expectClosed(oldApi, "old-api");
+    } finally {
+      // Users cannot be deleted: leave them without admin rights.
+      for (const id of created) await api.put(`/api/users/${id}/roles`, { roles: ["viewer"] });
+    }
   });
 
   // Cold: no cached profile. Cached: the persisted query cache holds a profile
@@ -266,6 +308,11 @@ test.describe("organization name gate", () => {
         expect(configs.find((row) => row.key === "SWARM_ORG_NAME")?.value).toBe("Product");
         expect(configs.find((row) => row.key === "SWARM_ORG_WEBSITE")?.value).toBe("product.com");
       } finally {
+        // The `/api/users` handler can still be reading a response body when the
+        // test ends. Playwright then throws "Response has been disposed" from the
+        // handler and fails an otherwise green test. Drop the routes and let
+        // in-flight handlers finish without reporting errors.
+        await page.unrouteAll({ behavior: "ignoreErrors" });
         const { configs } = await api.get<Rows>("/api/config?scope=global");
         for (const row of configs) {
           if (before.has(row.key)) continue;

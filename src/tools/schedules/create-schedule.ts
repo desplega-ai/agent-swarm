@@ -332,11 +332,9 @@ export const registerCreateScheduleTool = (server: McpServer) => {
       try {
         // Calculate initial nextRunAt
         let nextRunAt: string | undefined;
-        if (enabled === false) {
-          nextRunAt = undefined;
-        } else if (isOneTime) {
+        if (isOneTime) {
           nextRunAt = delayMs ? new Date(Date.now() + delayMs).toISOString() : runAt!;
-        } else {
+        } else if (enabled !== false) {
           const tempSchedule = {
             cronExpression,
             intervalMs,

@@ -18,6 +18,7 @@ import {
   Globe,
   Key,
   KeyRound,
+  Layers,
   LayoutDashboard,
   LayoutGrid,
   LineChart,
@@ -61,6 +62,7 @@ import {
 } from "../lib/integrations-catalog";
 import { loadModelsSnapshot } from "../lib/models-snapshot";
 import { RBAC_ROLES_MIN_VERSION } from "../lib/rbac-roles";
+import { ADMIN_ONLY_PAGE } from "../lib/use-can";
 import { RouteRedirect } from "./route-redirect";
 import { SessionsRoute as SessionsPage } from "./sessions-route";
 
@@ -94,6 +96,9 @@ const ConnectionsPage = lazyRoute(() => import("@/pages/settings/connections-pag
 const AppearancePage = lazyRoute(() => import("@/pages/settings/appearance-page"));
 const SecretsPage = lazyRoute(() => import("@/pages/settings/secrets-page"));
 const ConfigurationPage = lazyRoute(() => import("@/pages/settings/configuration-page"));
+const ModelsSettingsPage = lazyRoute(
+  withModelsSnapshot(() => import("@/pages/settings/models-page")),
+);
 const ExtensionsPage = lazyRoute(() => import("@/pages/settings/extensions-page"));
 const ExtensionCatalogPage = lazyRoute(() => import("@/pages/settings/extension-catalog-page"));
 const RolesPage = lazyRoute(() => import("@/pages/settings/roles-page"));
@@ -601,6 +606,17 @@ export const appRoutes: RouteObject[] = [
               parent: "Settings",
               keywords: ["env", "flags"],
               section: "configuration",
+            }),
+          },
+          {
+            path: "models",
+            element: guard(ADMIN_ONLY_PAGE, <ModelsSettingsPage />),
+            handle: nav({
+              title: "Models",
+              icon: Layers,
+              parent: "Settings",
+              keywords: ["profile", "group", "tier", "model"],
+              section: ADMIN_ONLY_PAGE,
             }),
           },
           {

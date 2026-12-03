@@ -16,6 +16,8 @@ const events: Array<{ event: string; properties: Record<string, unknown> }> = []
 /** What the stub QuestionFlow submits. */
 let flowValues: Record<string, unknown> = {};
 let storedTeamSize: string | null = null;
+/** The person's Title, which grants nothing. */
+let title: string | undefined;
 const saves: Array<{ patch: Record<string, unknown>; surface: string }> = [];
 const Box = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
 
@@ -133,7 +135,7 @@ mock.module("@/contexts/current-user-context", () => ({
   useCurrentUser: () => ({
     state: "ready",
     userId: "admin",
-    user: { role: "admin", name: "Dana Kim", email: "dana@acme.com" },
+    user: { name: "Dana Kim", email: "dana@acme.com", title, role: title },
   }),
 }));
 mock.module("@/hooks/use-config", () => ({
@@ -145,7 +147,7 @@ mock.module("@/hooks/use-other-dialog-open", () => ({
 }));
 mock.module("@/lib/feedback-popup", () => require("../../lib/feedback-popup"));
 mock.module("@/lib/utils", () => require("../../lib/utils"));
-mock.module("@/lib/user-role", () => require("../../lib/user-role"));
+mock.module("@/lib/use-can", () => require("../../lib/use-can"));
 mock.module("@/components/ui/label", () => ({ Label: Box }));
 mock.module("@/components/ui/input", () => ({
   Input: ({ id, value }: { id?: string; value?: string }) => <input id={id} defaultValue={value} />,
@@ -174,13 +176,38 @@ mock.module("@/components/ui/button", () => ({
 }));
 
 const { FeedbackDialog } = await import("./feedback-dialog");
+const { GrantsContext } = await import("../../lib/use-can");
+type GrantsState = import("../../lib/use-can").GrantsState;
+const OPERATOR_TAB: GrantsState = {
+  operatorTab: true,
+  pending: false,
+  grants: undefined,
+  fresh: true,
+};
+/** A user-token tab with fresh grants from this page load. */
+const userTab = (grantsAll: boolean, fresh = true): GrantsState => ({
+  operatorTab: false,
+  pending: false,
+  fresh,
+  grants: { grantsAll, roles: [grantsAll ? "admin" : "requester"], verbs: [] },
+});
+let grants = OPERATOR_TAB;
 
 let cleanup: (() => Promise<void>) | undefined;
+let rerender: (() => Promise<void>) | undefined;
 async function mount() {
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
-  await act(async () => root.render(<FeedbackDialog />));
+  const view = () => (
+    <GrantsContext.Provider value={grants}>
+      <FeedbackDialog />
+    </GrantsContext.Provider>
+  );
+  await act(async () => root.render(view()));
+  rerender = async () => {
+    await act(async () => root.render(view()));
+  };
   cleanup = async () => {
     await act(async () => root.unmount());
     container.remove();
@@ -198,6 +225,8 @@ beforeEach(() => {
   events.length = 0;
   flowValues = {};
   storedTeamSize = null;
+  title = undefined;
+  grants = OPERATOR_TAB;
   saves.length = 0;
   localStorage.clear();
   sessionStorage.clear();
@@ -208,6 +237,28 @@ afterEach(async () => {
 });
 afterAll(async () => {
   await GlobalRegistrator.unregister();
+});
+
+test("the grants decide, not the Title", async () => {
+  title = "admin";
+  grants = userTab(false);
+  expect((await mount()).querySelector('[role="dialog"]')).toBeNull();
+  await cleanup?.();
+  title = "member";
+  grants = userTab(true);
+  expect((await mount()).querySelector('[role="dialog"]')).not.toBeNull();
+});
+
+test("waits for fresh grants, and a lost permission closes the card", async () => {
+  grants = userTab(true, false);
+  const container = await mount();
+  expect(container.querySelector('[role="dialog"]')).toBeNull();
+  grants = userTab(true);
+  await rerender?.();
+  expect(container.querySelector('[role="dialog"]')).not.toBeNull();
+  grants = userTab(false);
+  await rerender?.();
+  expect(container.querySelector('[role="dialog"]')).toBeNull();
 });
 
 test("shows the 0-10 scale with no Submit until a score is picked", async () => {

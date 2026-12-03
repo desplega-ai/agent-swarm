@@ -344,6 +344,10 @@ async function loadRoom(
   );
 }
 
+export function getActiveRoom(namespace: string, name: string): LiveRoom | undefined {
+  return state.rooms.get(roomId(namespace, name));
+}
+
 export async function getRoom(
   namespace: string,
   name: string,
@@ -351,12 +355,12 @@ export async function getRoom(
   options: { create?: boolean } = {},
 ): Promise<LiveRoom> {
   validateRoomAddress(namespace, name, schemaVersion);
-  const id = roomId(namespace, name);
-  const existing = state.rooms.get(id);
+  const existing = getActiveRoom(namespace, name);
   if (existing) {
     existing.lastActivity = Date.now();
     return existing;
   }
+  const id = roomId(namespace, name);
   const create = options.create !== false;
   const pendingId = `${id}\u0000${create ? "create" : "read"}`;
   const pending = state.pending.get(pendingId);

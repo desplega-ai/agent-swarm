@@ -7,6 +7,7 @@ import {
 } from "../be/db";
 import { disarmWorkflowTreeRetries, getRunLineageBlock } from "../be/db/workflow-runs";
 import { getStorage } from "../be/storage";
+import { recordWorkflowStep } from "../telemetry-activity";
 import type { RetryPolicy } from "../types";
 import {
   adoptStoredContext,
@@ -86,6 +87,9 @@ export function startRetryPoller(registry: ExecutorRegistry, intervalMs = 5000):
           // the run were read outside it: a cancel committing in between must
           // win, or the step re-executes inside a cancelled run.
           if (!(await claimRetry(run.id, step.id))) continue;
+          // The committed claim starts a new attempt of the same row: count it as
+          // a workflow step, as a first run is counted at its step insert.
+          recordWorkflowStep(node.type);
           // Every result write below is fenced on this claim, so a cancel or
           // another settle that commits while the executor runs wins.
           const fence = { retryCount: step.retryCount };
@@ -114,6 +118,9 @@ export function startRetryPoller(registry: ExecutorRegistry, intervalMs = 5000):
 
           // Get executor and re-run
           const executor = registry.get(node.type);
+          // As on the first attempt, aliases shadow run-context keys for this
+          // node and its validator. Only the run context is checkpointed.
+          const executionCtx = { ...ctx, ...inputCtx };
           const meta = {
             runId: run.id,
             stepId: step.id,
@@ -127,7 +134,7 @@ export function startRetryPoller(registry: ExecutorRegistry, intervalMs = 5000):
           try {
             const result = await runWithNodeDeadline(node, executor, {
               config: interpolatedConfig,
-              context: ctx,
+              context: executionCtx,
               meta,
             });
 
@@ -212,7 +219,7 @@ export function startRetryPoller(registry: ExecutorRegistry, intervalMs = 5000):
                   registry,
                   node,
                   result.output,
-                  ctx,
+                  executionCtx,
                   meta,
                 );
 
@@ -258,8 +265,7 @@ export function startRetryPoller(registry: ExecutorRegistry, intervalMs = 5000):
                 continue;
               }
 
-              const port = result.nextPort || "default";
-              const successors = getSuccessors(workflow.definition, step.nodeId, port);
+              const successors = getSuccessors(workflow.definition, step.nodeId, result.nextPort);
               if (successors.length > 0) {
                 await walkGraph(
                   workflow.definition,

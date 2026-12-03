@@ -32,6 +32,7 @@ export const routes: Route[] = [
   { path: "/integrations/tools?tab=mcp", name: "integrations-tools-mcp" },
   { path: "/integrations/ai", name: "integrations-ai" },
   { path: "/settings/configuration", name: "settings-configuration" },
+  { path: "/settings/models", name: "settings-models" },
   { path: "/settings/roles", name: "settings-roles" },
   { path: "/settings/roles/new", name: "settings-roles-new" },
   { path: "/settings/repos", name: "settings-repos" },

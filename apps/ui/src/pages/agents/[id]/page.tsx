@@ -59,6 +59,7 @@ import { resolveAgentIcon } from "@/lib/agent-icon";
 import { formatCost } from "@/lib/cost-format";
 import { useRuntimePoolsGate } from "@/lib/runtime-pools";
 import { taskListTitle } from "@/lib/task-title";
+import { useCan } from "@/lib/use-can";
 import { cn, formatRelativeTime, formatSmartTime } from "@/lib/utils";
 import { CredentialsPanel } from "./credentials-panel";
 import { RuntimeInstancesSection } from "./runtime-instances-section";
@@ -108,6 +109,7 @@ function MarkdownDocumentEditor({
   onSave,
   saving,
   heading,
+  readOnly = false,
 }: {
   field: MdField;
   label: string;
@@ -116,6 +118,8 @@ function MarkdownDocumentEditor({
   saving: boolean;
   /** Replaces the label, e.g. the phone's document picker, so the picker and Edit share one row. */
   heading?: React.ReactNode;
+  /** Shows the content without Edit, with `readOnly` as the reason when it is a string. */
+  readOnly?: boolean | string;
 }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
@@ -137,7 +141,11 @@ function MarkdownDocumentEditor({
     <div className="space-y-2">
       <div className="flex items-center justify-between">
         {heading ?? <h3 className="text-sm font-semibold text-muted-foreground">{label}</h3>}
-        {!editing ? (
+        {readOnly ? (
+          typeof readOnly === "string" && (
+            <span className="text-xs text-muted-foreground">{readOnly}</span>
+          )
+        ) : !editing ? (
           <Button size="sm" variant="ghost" onClick={start}>
             <Pencil className="h-3.5 w-3.5 mr-1.5" />
             Edit
@@ -167,7 +175,9 @@ function MarkdownDocumentEditor({
           {value}
         </pre>
       ) : (
-        <EmptyPanel>No content yet. Click Edit to add it.</EmptyPanel>
+        <EmptyPanel>
+          {readOnly ? "No content yet." : "No content yet. Click Edit to add it."}
+        </EmptyPanel>
       )}
     </div>
   );
@@ -219,6 +229,8 @@ export default function AgentDetailPage() {
   const updateName = useUpdateAgentName();
   const updateProfile = useUpdateAgentProfile();
   const runtimePools = useRuntimePoolsGate();
+  // Workers run the setup script as bash at boot: only an admin may change it.
+  const canWriteSetupScript = useCan("agent.setup-script.write");
 
   const [editing, setEditing] = useState(false);
   const [editName, setEditName] = useState("");
@@ -598,6 +610,11 @@ export default function AgentDetailPage() {
                   agent={agent}
                   onSave={saveField}
                   saving={updateProfile.isPending}
+                  readOnly={
+                    field === "setupScript" && !canWriteSetupScript
+                      ? "Only an admin can change it."
+                      : false
+                  }
                 />
               </TabsContent>
             ))}

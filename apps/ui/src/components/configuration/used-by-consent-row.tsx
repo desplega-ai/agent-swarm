@@ -18,7 +18,7 @@ import { useCurrentUser } from "@/contexts/current-user-context";
 import { useSlackConnectPerk } from "@/hooks/use-slack-connect-invite";
 import { isTruthyConfigValue } from "@/hooks/use-swarm-config";
 import { optionLabel, optionValue, USER_FUNCTIONS } from "@/lib/company-profile";
-import { isAdminLike } from "@/lib/user-role";
+import { useCan } from "@/lib/use-can";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const QUOTE_MAX = 280;
@@ -74,8 +74,7 @@ const featureQuestions = (company: string, inviteDone: boolean): ApprovalQuestio
 export function UsedByConsentRow() {
   const { data: configs } = useConfigs({ scope: "global" });
   const { data: status } = useStatusContext();
-  const currentUser = useCurrentUser();
-  const canWrite = isAdminLike(currentUser.user);
+  const canWrite = useCan("config.write.any");
   const inviteDone = useSlackConnectPerk().done;
   const setConsent = useSetUsedByConsent();
   const value = (key: string) => configs?.find((entry) => entry.key === key)?.value.trim() || "";
