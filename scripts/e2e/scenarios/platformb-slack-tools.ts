@@ -100,14 +100,56 @@ export const platformbSlackTools: Scenario = {
         ctx.slack.apiCalls("conversations.list").at(-1)?.args.types === "private_channel",
         "The type filter did not reach conversations.list",
       );
+      // Queue short Web API pages, including the missing membership field Slack can omit.
+      const page = (id: string, name: string, next: string) =>
+        ctx.slack.injectFault({
+          method: "conversations.list",
+          error: "",
+          extra: { ok: true, channels: [{ id, name }], response_metadata: { next_cursor: next } },
+        });
+      page("C1", "older", "second");
+      page("C2", "newer", "third");
       outcome = expectToolOk(
-        await callTool(workerConn, "slack-list-channels", { limit: 1 }),
-        "slack-list-channels limit 1",
+        await callTool(workerConn, "slack-list-channels", { limit: 2, cursor: "first" }),
+        "list two short pages",
       );
-      expect(asRecords(outcome.data, "channels").length <= 1, "limit 1 returned two channels");
+      const listed = asRecords(outcome.data, "channels");
+      expect(listed.map((c) => c.id).join(",") === "C1,C2", "Lost a short Slack page");
+      expect(listed[0]?.isMember === false, "Missing membership counted as joined");
       expect(
-        (await callTool(workerConn, "slack-list-channels", { limit: 201 })).isError,
-        "slack-list-channels accepted limit 201",
+        outcome.data.nextCursor === "third" && outcome.text.includes("third"),
+        "Lost continuation",
+      );
+      const requests = ctx.slack.apiCalls("conversations.list").slice(-2);
+      expect(
+        requests[0]?.args.cursor === "first" && requests[1]?.args.cursor === "second",
+        "Wrong page cursors",
+      );
+
+      page("C1", "newer-team", "second");
+      page("C2", "newer", "third");
+      outcome = expectToolOk(
+        await callTool(workerConn, "slack-list-channels", { name: "#NEWER", limit: 1000 }),
+        "find channel on second page",
+      );
+      expect(
+        asRecords(outcome.data, "channels")
+          .map((c) => c.id)
+          .join(",") === "C2",
+        "Wrong name match",
+      );
+      expect(
+        Number(ctx.slack.apiCalls("conversations.list").at(-1)?.args.limit) === 200,
+        "Wrong page size",
+      );
+
+      page("C1", "older", "retry-here");
+      ctx.slack.injectFault({ method: "conversations.list", error: "ratelimited" });
+      outcome = expectToolOk(await callTool(workerConn, "slack-list-channels", {}), "partial list");
+      expect(
+        asRecords(outcome.data, "channels")[0]?.id === "C1" &&
+          outcome.data.nextCursor === "retry-here",
+        "Rate limit lost progress",
       );
 
       // ===== slack-create-channel / slack-invite-to-channel / slack-archive-channel =====
