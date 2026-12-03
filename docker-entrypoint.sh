@@ -22,6 +22,22 @@ export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 # See thoughts/taras/plans/2026-05-06-worker-credential-safe-loop.md.
 # ────────────────────────────────────────────────────────────────────────────
 
+# BEGIN drop_api_only_env (run by src/tests/entrypoint-api-only-env.test.ts — keep markers stable)
+# Only the API server reads these: the reserved encryption key and
+# ENV_EXPORT_RESTRICTED_KEYS (src/utils/config-env-export.ts). A deployment that
+# shares one Secret or env file with the API (the Helm chart's auth Secret)
+# still hands them to this container, so drop them before anything inherits them.
+API_ONLY_ENV_KEYS="SECRETS_ENCRYPTION_KEY SECRETS_ENCRYPTION_KEY_FILE \
+SLACK_APP_TOKEN SLACK_SIGNING_SECRET GITHUB_APP_PRIVATE_KEY GITHUB_WEBHOOK_SECRET \
+GITLAB_WEBHOOK_SECRET LINEAR_CLIENT_SECRET LINEAR_SIGNING_SECRET JIRA_CLIENT_SECRET \
+JIRA_WEBHOOK_TOKEN AZURE_DEVOPS_WEBHOOK_SECRET BITBUCKET_WEBHOOK_SECRET \
+AGENTMAIL_WEBHOOK_SECRET API_AGENT_FS_API_KEY TRANSCRIPTION_API_KEY"
+for api_only_key in $API_ONLY_ENV_KEYS; do
+    unset "$api_only_key"
+done
+unset api_only_key
+# END drop_api_only_env
+
 # Validate required environment variables based on provider
 HARNESS_PROVIDER="${HARNESS_PROVIDER:-claude}"
 
