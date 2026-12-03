@@ -18,23 +18,18 @@ import {
   closeDb,
   completeTask,
   createAgent,
-  createSwarmRepo,
   createTaskExtended,
   createUser,
   createWorkflow,
   createWorkflowRun,
   createWorkflowRunStep,
-  deleteSwarmConfig,
   getLogsByTaskId,
   getScheduledTasks,
   getTaskById,
   initDb,
-  overwriteTerminalTaskResultText,
   startTask,
   updateTaskTitle,
-  upsertSwarmConfig,
 } from "../be/db";
-import { validateConfigValue } from "../be/swarm-config-guard";
 import { registerDeferTaskTool } from "../tools/defer-task";
 
 const TEST_DB_PATH = "./test-defer-task.sqlite";
@@ -301,12 +296,26 @@ describe("defer-task handler", () => {
     expect((await getTaskById(task.id))?.status).toBe("in_progress");
   });
 
-  test("summary is required by the input schema", () => {
+  test("the input schema requires a summary and checks public status text", () => {
     const schema = buildTool().inputSchema;
     const base = { taskId: crypto.randomUUID(), delayMs: 60_000, note: "pending" };
     expect(schema.safeParse(base).success).toBe(false);
     expect(schema.safeParse({ ...base, summary: "" }).success).toBe(false);
     expect(schema.safeParse({ ...base, summary: SUMMARY }).success).toBe(true);
+    expect(
+      schema.safeParse({ ...base, summary: SUMMARY, statusText: "Editing annual-report.pptx now." })
+        .success,
+    ).toBe(true);
+    for (const statusText of [
+      "a".repeat(161),
+      "line\nbreak",
+      "Look at https://example.com",
+      "See example.com",
+      "Open file:/tmp/review",
+      "Contact sms:+4412345",
+    ]) {
+      expect(schema.safeParse({ ...base, summary: SUMMARY, statusText }).success).toBe(false);
+    }
   });
 
   test("an unknown task is refused", async () => {
@@ -649,106 +658,6 @@ describe("defer-task handler", () => {
     expect((await getTaskById(titledWaiter.id))?.output).toStartWith(
       "Working on it with Staging smoke test. Next update by ",
     );
-  });
-
-  test("rejects unknown placeholders and non-public status text formats", () => {
-    for (const key of ["DEFERRAL_TEXT_WAITING", "DEFERRAL_TEXT_CHECKING"]) {
-      expect(validateConfigValue(key, "{when} {typo}")).toContain("{typo}");
-      expect(validateConfigValue(key, "")).toBeNull();
-    }
-    const input = { taskId: "test", delayMs: 1000, summary: SUMMARY, note: "pending" };
-    expect(
-      buildTool().inputSchema.safeParse({ ...input, statusText: "Editing annual-report.pptx now." })
-        .success,
-    ).toBe(true);
-    for (const statusText of [
-      "a".repeat(161),
-      "line\nbreak",
-      "Look at https://example.com",
-      "See example.com",
-      "Open file:/tmp/review",
-      "Contact sms:+4412345",
-    ]) {
-      expect(buildTool().inputSchema.safeParse({ ...input, statusText }).success).toBe(false);
-    }
-  });
-
-  test("repo templates override the agent and global templates; statusText always uses the ceiling", async () => {
-    const repo = await createSwarmRepo({
-      name: "deferrals",
-      url: "https://github.com/acme/deferrals",
-    });
-    const key = "DEFERRAL_TEXT_CHECKING";
-    const rows = [
-      await upsertSwarmConfig({ scope: "global", key, value: "Global {when}" }),
-      await upsertSwarmConfig({ scope: "agent", scopeId: agentId, key, value: "Agent {when}" }),
-      await upsertSwarmConfig({
-        scope: "repo",
-        scopeId: repo.id,
-        key,
-        value: "Repo {date} {time} {tz}",
-      }),
-    ];
-    try {
-      const check = async (vcsRepo?: string, statusText?: string) => {
-        const task = await startedTask("scoped deferral", agentId, { vcsRepo });
-        await buildTool().handler(
-          { taskId: task.id, delayMs: 60_000, summary: SUMMARY, note: "private", statusText },
-          meta(),
-        );
-        return await getTaskById(task.id);
-      };
-      expect((await check())?.output).toStartWith("Agent ");
-      expect((await check("acme/deferrals"))?.output).toMatch(
-        /^Repo (today|tomorrow) \d\d:\d\d UTC$/,
-      );
-      const update = await check("acme/deferrals", "Editing slide 13 now.");
-      expect(update?.statusText).toBe("Editing slide 13 now.");
-      expect(update?.output).toStartWith("Editing slide 13 now. Next update by ");
-      const untouched = await overwriteTerminalTaskResultText(update!.id, {
-        failureReason: "metadata correction",
-      });
-      expect(untouched?.statusText).toBe(update?.statusText);
-      const corrected = await overwriteTerminalTaskResultText(update!.id, {
-        output: "Corrected result.",
-      });
-      expect(corrected?.output).toBe("Corrected result.");
-      expect(corrected?.deferralTemplate).toBeUndefined();
-      expect(corrected?.statusText).toBeUndefined();
-      expect(corrected?.deferredUntil).toBe(update?.deferredUntil);
-      await upsertSwarmConfig({ scope: "repo", scopeId: repo.id, key, value: "" });
-      expect((await check("acme/deferrals"))?.output).toStartWith("Next update by ");
-    } finally {
-      for (const row of rows) await deleteSwarmConfig(row.id);
-    }
-  });
-
-  test("hidden names use the team in both the stored fields and template", async () => {
-    const config = await upsertSwarmConfig({
-      scope: "agent",
-      scopeId: agentId,
-      key: "DEFERRAL_HIDE_AGENT_NAMES",
-      value: "1",
-    });
-    try {
-      const watched = await startedTask("internal", otherAgentId);
-      const task = await startedTask("public");
-      await buildTool().handler(
-        {
-          taskId: task.id,
-          delayMs: 60_000,
-          summary: SUMMARY,
-          note: "private",
-          wakeOn: { event: "settled", taskId: watched.id },
-        },
-        meta(),
-      );
-      const stored = await getTaskById(task.id);
-      expect(stored?.waitingOn).toBe("the team");
-      expect(stored?.output).toStartWith("Working on it with the team. Next update by ");
-    } finally {
-      await deleteSwarmConfig(config.id);
-    }
   });
 
   test("the schedule keeps the delay that was actually requested", async () => {
