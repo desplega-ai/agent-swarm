@@ -1182,11 +1182,11 @@
       }
     },
     "platform-users-lifecycle": {
-      "commits": 13,
-      "writeStatements": 25,
+      "commits": 16,
+      "writeStatements": 72,
       "measured": {
-        "commits": 3,
-        "writeStatements": 15
+        "commits": 6,
+        "writeStatements": 60
       }
     },
     "platform-webhooks": {
