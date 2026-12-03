@@ -20,6 +20,7 @@ import {
   useKeyboardShortcuts,
   useMediaQuery,
 } from "@/components/shared/questions/keyboard";
+import { useOptionPickers } from "@/components/shared/questions/option-pickers";
 import { QuestionCard } from "@/components/shared/questions/question-card";
 import { optionValues, QuestionField } from "@/components/shared/questions/question-field";
 import { DISCARD_REASON, DiscardButton, SubmitBar } from "@/components/shared/questions/submit-bar";
@@ -123,6 +124,7 @@ function ApprovalRequestView({ request }: { request: ApprovalRequest }) {
   const [activeIndex, setActiveIndex] = useState(-1);
   const [collapsedOverride, setCollapsedOverride] = useState<Record<string, boolean>>({});
   const [cursors, setCursors] = useState<Record<string, number>>({});
+  const pickers = useOptionPickers();
   const [sheetOpen, setSheetOpen] = useState(false);
   /** Set when this tab's answer was recorded but the policy needs more approvals. */
   const [answeredHere, setAnsweredHere] = useState(false);
@@ -291,9 +293,10 @@ function ApprovalRequestView({ request }: { request: ApprovalRequest }) {
         const value = values[action.index];
         if (value === undefined) return false;
         if (question.type === "boolean") answer(targetIndex, value === "yes", true);
-        else if (question.type === "single-select") answer(targetIndex, value, true);
+        else if (question.type === "single-select")
+          answer(targetIndex, pickers.pick(question, responses[question.id], value), true);
         else if (question.type === "multi-select") {
-          toggleOption(question, value);
+          answer(targetIndex, pickers.pick(question, responses[question.id], value), false);
           setCursors((prev) => ({ ...prev, [question.id]: action.index }));
           setActiveIndex(targetIndex);
         } else return false;
@@ -310,7 +313,7 @@ function ApprovalRequestView({ request }: { request: ApprovalRequest }) {
       case "toggle": {
         if (question.type !== "multi-select" || values.length === 0) return false;
         const cursor = Math.max(cursors[question.id] ?? 0, 0);
-        toggleOption(question, values[cursor]);
+        answer(targetIndex, pickers.pick(question, responses[question.id], values[cursor]), false);
         setCursors((prev) => ({ ...prev, [question.id]: cursor }));
         setActiveIndex(targetIndex);
         return;
@@ -323,18 +326,6 @@ function ApprovalRequestView({ request }: { request: ApprovalRequest }) {
       }
     }
     return false;
-  };
-
-  const toggleOption = (question: ApprovalQuestion, value: string) => {
-    setResponses((prev) => {
-      const selected = Array.isArray(prev[question.id]) ? (prev[question.id] as string[]) : [];
-      return {
-        ...prev,
-        [question.id]: selected.includes(value)
-          ? selected.filter((v) => v !== value)
-          : [...selected, value],
-      };
-    });
   };
 
   useKeyboardShortcuts(matchDetailShortcut, onShortcut);
@@ -393,6 +384,7 @@ function ApprovalRequestView({ request }: { request: ApprovalRequest }) {
             onChange={(value) => answer(index, value, false)}
             disabled={submitting}
             cursor={focused ? (cursors[question.id] ?? -1) : -1}
+            pickRef={pickers.refFor(question.id)}
             showKeys={showKeys}
             onSubmitShortcut={handleSubmit}
             configState={request.configState?.[question.id]}

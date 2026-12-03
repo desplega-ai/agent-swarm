@@ -1,5 +1,5 @@
 import { Check, CircleCheck, CircleX } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, type Ref, useEffect, useImperativeHandle, useRef, useState } from "react";
 import type { ApprovalConfigState, ApprovalQuestion } from "@/api/types";
 import { Input } from "@/components/ui/input";
 import { SegmentedControl } from "@/components/ui/segmented-control";
@@ -8,6 +8,7 @@ import { cn } from "@/lib/utils";
 import { WRAP } from "./answer-view";
 import { ConfigQuestionField } from "./config-question-field";
 import { KeyHint, MOD } from "./keyboard";
+import { type OptionPicker, pickedAnswer } from "./option-pickers";
 
 type Options = NonNullable<ApprovalQuestion["options"]>;
 
@@ -211,19 +212,22 @@ function otherValue(question: ApprovalQuestion, values: string[]): string {
  * A select question with `allowOther`: its choices, then a free-text "Other"
  * answer. The text lives here, apart from the checked options, so typing
  * through an option value (`a` on the way to `ap`) never checks that option.
- * `children` renders the choices from the explicit selection.
+ * `children` renders the choices from the explicit selection. `pickRef`
+ * hands the click handler to the page's number keys and Space.
  */
 function SelectWithOther({
   question,
   value,
   onChange,
   disabled,
+  pickRef,
   children,
 }: {
   question: ApprovalQuestion;
   value: unknown;
   onChange: (value: unknown) => void;
   disabled: boolean;
+  pickRef?: Ref<OptionPicker>;
   children: (selected: string[], toggle: (option: string) => void) => ReactNode;
 }) {
   const multi = question.type === "multi-select";
@@ -251,26 +255,28 @@ function SelectWithOther({
         : values.filter((_, index) => index !== values.lastIndexOf(added))
       : [];
 
-  const emit = (checked: string[], other: string) => {
-    if (!multi) return onChange(other || (checked[0] ?? ""));
+  const answerFor = (checked: string[], other: string): unknown => {
+    if (!multi) return other || (checked[0] ?? "");
     const extra = other && !checked.includes(other) ? other : null;
     setAdded(extra);
-    onChange(extra ? [...checked, extra] : checked);
+    return extra ? [...checked, extra] : checked;
   };
-  const toggle = (option: string) => {
+  // A click, a number key and Space all pick through here.
+  const pick: OptionPicker = (option) => {
     if (!multi) {
       setText("");
-      return emit([option], "");
+      return answerFor([option], "");
     }
-    emit(
+    return answerFor(
       explicit.includes(option) ? explicit.filter((v) => v !== option) : [...explicit, option],
       typed,
     );
   };
+  useImperativeHandle(pickRef, () => pick);
 
   return (
     <div className="flex flex-col gap-2">
-      {children(explicit, toggle)}
+      {children(explicit, (option) => onChange(pick(option)))}
       <Input
         value={text}
         disabled={disabled}
@@ -279,7 +285,7 @@ function SelectWithOther({
         className="h-11 text-base sm:h-9 sm:text-sm"
         onChange={(event) => {
           setText(event.target.value);
-          emit(multi ? explicit : [], event.target.value.trim());
+          onChange(answerFor(multi ? explicit : [], event.target.value.trim()));
         }}
       />
     </div>
@@ -295,10 +301,13 @@ export function QuestionField({
   showKeys,
   onSubmitShortcut,
   configState,
+  pickRef,
 }: {
   question: ApprovalQuestion;
   value: unknown;
   onChange: (value: unknown) => void;
+  /** Receives a select's pick handler, for the page's number keys and Space (`useOptionPickers`). */
+  pickRef?: Ref<OptionPicker>;
   /** Live state of a config question's key (from `request.configState`). */
   configState?: ApprovalConfigState;
   disabled: boolean;
@@ -428,7 +437,13 @@ export function QuestionField({
       };
       if (!question.allowOther) return choices(current ? [current] : [], onChange);
       return (
-        <SelectWithOther question={question} value={value} onChange={onChange} disabled={disabled}>
+        <SelectWithOther
+          question={question}
+          value={value}
+          onChange={onChange}
+          disabled={disabled}
+          pickRef={pickRef}
+        >
           {choices}
         </SelectWithOther>
       );
@@ -454,17 +469,14 @@ export function QuestionField({
             value={value}
             onChange={onChange}
             disabled={disabled}
+            pickRef={pickRef}
           >
             {choices}
           </SelectWithOther>
         );
       }
       const selected = Array.isArray(value) ? (value as string[]) : [];
-      return choices(selected, (next) =>
-        onChange(
-          selected.includes(next) ? selected.filter((v) => v !== next) : [...selected, next],
-        ),
-      );
+      return choices(selected, (next) => onChange(pickedAnswer(question, value, next)));
     }
 
     case "text": {
