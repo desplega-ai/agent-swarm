@@ -855,7 +855,7 @@ The `human-in-the-loop` executor pauses a workflow until a human responds via th
 
 Question types supported: `approval` (yes/no), `text`, `single-select`, `multi-select`, `boolean`, and `config` (set a swarm config key or secret; see below).
 
-Set `allowOther: true` on a `single-select` or `multi-select` question to add an **Other** choice with a free-text field, so the reviewer can answer outside the listed options. The typed text is stored as the answer: `responses.<id>` is that string for a single-select, and one extra entry in the array for a multi-select. The dashboard shows the field under the options; a Slack card with a single single-select question adds an **Other…** button that opens a text modal.
+Set `allowOther: true` on a `single-select` or `multi-select` question to add an **Other** choice with a free-text field, so the reviewer can answer outside the listed options. The typed text is stored as the answer: `responses.<id>` is that string for a single-select, and one extra entry in the array for a multi-select. The dashboard shows the field under the options; a Slack card with a single single-select question adds an **Other…** button that opens a text modal, and a single multi-select question gets an **Answer…** button that opens a form with its options as checkboxes and an Other field (up to five options; more go to the dashboard).
 
 ```json
 { "id": "env", "type": "single-select", "label": "Where?", "allowOther": true,

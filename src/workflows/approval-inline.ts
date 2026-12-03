@@ -15,14 +15,14 @@ export interface ApprovalQuestionLike {
 
 export interface InlineApprovalQuestion {
   id: string;
-  type: "approval" | "boolean" | "single-select" | "text";
+  type: "approval" | "boolean" | "single-select" | "multi-select" | "text";
   label: string;
   options: ReadonlyArray<{ value: string; label: string }>;
   /** Single-select: add an "Other" button that asks for a free-text answer. */
   allowOther: boolean;
 }
 
-/** Single-select questions with more options than this go to the dashboard. */
+/** Select questions with more options than this go to the dashboard. */
 export const INLINE_MAX_OPTIONS = 5;
 
 /** Longest one-line text answer a chat modal accepts. */
@@ -30,8 +30,9 @@ export const INLINE_TEXT_MAX_LENGTH = 500;
 
 /**
  * The one question a chat button can answer, or null when the request needs
- * the dashboard: several questions, multi-select, config, multiline text, or a
- * single-select with no options or more than `INLINE_MAX_OPTIONS`.
+ * the dashboard: several questions, config, multiline text, a multi-select
+ * without `allowOther`, or a select with no options or more than
+ * `INLINE_MAX_OPTIONS`.
  */
 export function inlineApprovalQuestion(
   questions: ReadonlyArray<ApprovalQuestionLike> | null | undefined,
@@ -44,16 +45,18 @@ export function inlineApprovalQuestion(
     id: q.id,
     label: q.label ?? "",
     options: q.options ?? [],
-    allowOther: q.type === "single-select" && q.allowOther === true,
+    allowOther: (q.type === "single-select" || q.type === "multi-select") && q.allowOther === true,
   };
+  const fits = base.options.length > 0 && base.options.length <= INLINE_MAX_OPTIONS;
   switch (q.type) {
     case "approval":
     case "boolean":
       return { ...base, type: q.type };
     case "single-select":
-      return base.options.length > 0 && base.options.length <= INLINE_MAX_OPTIONS
-        ? { ...base, type: q.type }
-        : null;
+      return fits ? { ...base, type: q.type } : null;
+    // Only with Other: a plain multi-select stays a dashboard answer, as before.
+    case "multi-select":
+      return fits && base.allowOther ? { ...base, type: q.type } : null;
     case "text":
       return q.multiline ? null : { ...base, type: q.type };
     default:
@@ -63,15 +66,19 @@ export function inlineApprovalQuestion(
 
 /**
  * A button's choice: `y` / `n` for approval and boolean questions, the option
- * index for single-select (`o` for its free-text "Other"), `t` for text. Short on purpose: Telegram callback
- * data is capped at 64 bytes.
+ * index for single-select (`o` for its free-text "Other"), `m` for the
+ * multi-select form, `t` for text. Short on purpose: Telegram callback data is
+ * capped at 64 bytes.
  */
 export interface InlineChoice {
   /** Label and style of the button. */
   label: string;
   choice: string;
   style?: "primary" | "danger";
-  /** The button collects text first (Deny reason, text answer) where the channel has modals. */
+  /**
+   * The button opens a form first (Deny reason, text answer, multi-select
+   * checkboxes) where the channel has modals.
+   */
   needsText?: "optional" | "required";
 }
 
@@ -96,6 +103,8 @@ export function inlineApprovalChoices(question: InlineApprovalQuestion): InlineC
         choices.push({ label: "Other…", choice: "o", needsText: "required" });
       return choices;
     }
+    case "multi-select":
+      return [{ label: "Answer…", choice: "m", needsText: "required" }];
     case "text":
       return [{ label: "Answer", choice: "t", needsText: "required" }];
   }
@@ -103,12 +112,14 @@ export function inlineApprovalChoices(question: InlineApprovalQuestion): InlineC
 
 /**
  * The respond-route `responses` for a choice, or null for a choice this
- * question does not offer (a forged or stale button).
+ * question does not offer (a forged or stale button). `picked` holds the
+ * option indexes checked in a multi-select form.
  */
 export function inlineApprovalResponses(
   question: InlineApprovalQuestion,
   choice: string,
   text?: string,
+  picked?: ReadonlyArray<string>,
 ): Record<string, unknown> | null {
   const trimmed = (text ?? "").trim().slice(0, INLINE_TEXT_MAX_LENGTH);
   let answer: unknown;
@@ -128,6 +139,16 @@ export function inlineApprovalResponses(
       }
       const option = /^\d+$/.test(choice) ? question.options[Number(choice)] : undefined;
       answer = option?.value;
+      break;
+    }
+    case "multi-select": {
+      if (choice !== "m") break;
+      const values = [...new Set(picked ?? [])].map((index) =>
+        /^\d+$/.test(index) ? question.options[Number(index)]?.value : undefined,
+      );
+      if (values.some((value) => value === undefined)) break;
+      // The typed answer is one extra entry, unless it repeats a checked option.
+      answer = trimmed && !values.includes(trimmed) ? [...values, trimmed] : values;
       break;
     }
     case "text":

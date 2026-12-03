@@ -202,48 +202,86 @@ export function OptionChoices({
   );
 }
 
-/**
- * The free-text "Other" answer of a select question with `allowOther`. Keeps
- * its own text so typing is not reset when the answer matches an option.
- */
-function OtherAnswerInput({
-  label,
-  initial,
-  onText,
-  disabled,
-}: {
-  label: string;
-  initial: string;
-  onText: (trimmed: string) => void;
-  disabled: boolean;
-}) {
-  const [text, setText] = useState(initial);
-  return (
-    <Input
-      value={text}
-      disabled={disabled}
-      placeholder="Other: add your answer"
-      aria-label={`${label}: other answer`}
-      className="h-11 text-base sm:h-9 sm:text-sm"
-      onChange={(event) => {
-        setText(event.target.value);
-        onText(event.target.value.trim());
-      }}
-    />
-  );
-}
-
 /** The value of a select answer that is not one of its options: the "Other" text. */
 function otherValue(question: ApprovalQuestion, values: string[]): string {
   return values.find((v) => !(question.options ?? []).some((o) => o.value === v)) ?? "";
 }
 
-function withOther(question: ApprovalQuestion, choices: ReactNode, other: ReactNode): ReactNode {
-  if (!question.allowOther) return choices;
+/**
+ * A select question with `allowOther`: its choices, then a free-text "Other"
+ * answer. The text lives here, apart from the checked options, so typing
+ * through an option value (`a` on the way to `ap`) never checks that option.
+ * `children` renders the choices from the explicit selection.
+ */
+function SelectWithOther({
+  question,
+  value,
+  onChange,
+  disabled,
+  children,
+}: {
+  question: ApprovalQuestion;
+  value: unknown;
+  onChange: (value: unknown) => void;
+  disabled: boolean;
+  children: (selected: string[], toggle: (option: string) => void) => ReactNode;
+}) {
+  const multi = question.type === "multi-select";
+  const values = multi
+    ? Array.isArray(value)
+      ? (value as string[])
+      : []
+    : typeof value === "string" && value
+      ? [value]
+      : [];
+  const [text, setText] = useState(() => otherValue(question, values));
+  // The multi-select entry the text added (null: none, or it repeats a checked option).
+  const [added, setAdded] = useState<string | null>(() => otherValue(question, values) || null);
+  const typed = text.trim();
+  // A pick from outside (a number key, a click on an option) replaced the typed answer.
+  if (typed && !values.includes(typed)) {
+    setText("");
+    setAdded(null);
+  }
+  const explicit = !typed
+    ? values
+    : multi
+      ? added === null
+        ? values
+        : values.filter((_, index) => index !== values.lastIndexOf(added))
+      : [];
+
+  const emit = (checked: string[], other: string) => {
+    if (!multi) return onChange(other || (checked[0] ?? ""));
+    const extra = other && !checked.includes(other) ? other : null;
+    setAdded(extra);
+    onChange(extra ? [...checked, extra] : checked);
+  };
+  const toggle = (option: string) => {
+    if (!multi) {
+      setText("");
+      return emit([option], "");
+    }
+    emit(
+      explicit.includes(option) ? explicit.filter((v) => v !== option) : [...explicit, option],
+      typed,
+    );
+  };
+
   return (
     <div className="flex flex-col gap-2">
-      {choices}
-      {other}
+      {children(explicit, toggle)}
+      <Input
+        value={text}
+        disabled={disabled}
+        placeholder="Other: add your answer"
+        aria-label={`${question.label}: other answer`}
+        className="h-11 text-base sm:h-9 sm:text-sm"
+        onChange={(event) => {
+          setText(event.target.value);
+          emit(multi ? explicit : [], event.target.value.trim());
+        }}
+      />
     </div>
   );
 }
@@ -353,21 +391,13 @@ export function QuestionField({
     case "single-select": {
       const options = question.options ?? [];
       const current = typeof value === "string" && value ? value : null;
-      const other = (
-        <OtherAnswerInput
-          label={question.label}
-          initial={otherValue(question, current ? [current] : [])}
-          onText={onChange}
-          disabled={disabled}
-        />
-      );
-      if (usesSegmented(question)) {
-        return withOther(
-          question,
+      const choices = (selected: string[], pick: (option: string) => void) => {
+        const picked = selected[0] ?? null;
+        return usesSegmented(question) ? (
           <DecisionSegments
             label={question.label}
-            value={current}
-            onValueChange={(next) => onChange(next)}
+            value={picked}
+            onValueChange={pick}
             keys={options.map((_, index) => String(index + 1))}
             tone={null}
             disabled={disabled}
@@ -377,57 +407,63 @@ export function QuestionField({
                 <SegmentLabel
                   text={option.label}
                   keyName={String(index + 1)}
-                  checked={current === option.value}
+                  checked={picked === option.value}
                   showKeys={showKeys}
                 />
               ),
             }))}
-          />,
-          other,
+          />
+        ) : (
+          <OptionChoices
+            question={question}
+            options={options}
+            selected={selected}
+            multi={false}
+            onToggle={pick}
+            cursor={cursor}
+            showKeys={showKeys}
+            disabled={disabled}
+          />
         );
-      }
-      return withOther(
-        question,
-        <OptionChoices
-          question={question}
-          options={options}
-          selected={current ? [current] : []}
-          multi={false}
-          onToggle={(next) => onChange(next)}
-          cursor={cursor}
-          showKeys={showKeys}
-          disabled={disabled}
-        />,
-        other,
+      };
+      if (!question.allowOther) return choices(current ? [current] : [], onChange);
+      return (
+        <SelectWithOther question={question} value={value} onChange={onChange} disabled={disabled}>
+          {choices}
+        </SelectWithOther>
       );
     }
 
     case "multi-select": {
-      const selected = Array.isArray(value) ? (value as string[]) : [];
-      const options = question.options ?? [];
-      const picked = selected.filter((v) => options.some((option) => option.value === v));
-      return withOther(
-        question,
+      const choices = (selected: string[], toggle: (option: string) => void) => (
         <OptionChoices
           question={question}
-          options={options}
+          options={question.options ?? []}
           selected={selected}
           multi
-          onToggle={(next) =>
-            onChange(
-              selected.includes(next) ? selected.filter((v) => v !== next) : [...selected, next],
-            )
-          }
+          onToggle={toggle}
           cursor={cursor}
           showKeys={showKeys}
           disabled={disabled}
-        />,
-        <OtherAnswerInput
-          label={question.label}
-          initial={otherValue(question, selected)}
-          onText={(text) => onChange(text ? [...picked, text] : picked)}
-          disabled={disabled}
-        />,
+        />
+      );
+      if (question.allowOther) {
+        return (
+          <SelectWithOther
+            question={question}
+            value={value}
+            onChange={onChange}
+            disabled={disabled}
+          >
+            {choices}
+          </SelectWithOther>
+        );
+      }
+      const selected = Array.isArray(value) ? (value as string[]) : [];
+      return choices(selected, (next) =>
+        onChange(
+          selected.includes(next) ? selected.filter((v) => v !== next) : [...selected, next],
+        ),
       );
     }
 
