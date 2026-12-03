@@ -27,7 +27,7 @@ export default function WorkflowRunDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { data: run, isLoading } = useWorkflowRun(id!);
-  const { data: workflow } = useWorkflow(run?.workflowId ?? "");
+  const { data: workflow, isError: workflowFailed } = useWorkflow(run?.workflowId ?? "");
   const retryRun = useRetryWorkflowRun();
   const isMobile = useIsMobile();
 
@@ -106,10 +106,13 @@ export default function WorkflowRunDetailPage() {
   }, [stepEntries, id]);
 
   // Reveal the `?step=` row once per id: open its foreach group, expand its item (the attempt
-  // card opens its history when the row is an earlier attempt) and scroll to it.
+  // card opens its history when the row is an earlier attempt) and scroll to it. Only the
+  // definition says which nodes are foreach groups: before it arrives a child row parses as a
+  // plain step, so wait for it (or for its load to fail) before spending the one reveal.
+  const definitionSettled = workflow !== undefined || workflowFailed;
   const revealedStepId = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (!focusStepId || revealedStepId.current === focusStepId) return;
+    if (!focusStepId || !definitionSettled || revealedStepId.current === focusStepId) return;
     const target = steps.find((step) => step.id === focusStepId);
     if (!target) return;
     revealedStepId.current = focusStepId;
@@ -121,7 +124,7 @@ export default function WorkflowRunDetailPage() {
         .get(target.nodeId)
         ?.scrollIntoView({ behavior: scrollBehavior(), block: "nearest" });
     });
-  }, [focusStepId, steps, foreachIds, expandedStepIds, setGroupOpen, setParam]);
+  }, [focusStepId, definitionSettled, steps, foreachIds, expandedStepIds, setGroupOpen, setParam]);
 
   const setAllGroupsOpen = useCallback(
     (open: boolean) => {

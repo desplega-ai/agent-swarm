@@ -2960,7 +2960,19 @@ export type ExecutorMeta = z.infer<typeof ExecutorMetaSchema> & {
    * effect should forward it so a timed-out step stops instead of finishing.
    */
   signal?: AbortSignal;
+  /**
+   * Runtime-only. The swarm-script executor writes the script name it looked
+   * up and the source it ran here, so the attempt's history row records what
+   * ran even when the catalog changes or the step fails before any output.
+   */
+  scriptRun?: ScriptRunCapture;
 };
+
+/** What one swarm-script execution resolved; see `ExecutorMeta.scriptRun`. */
+export interface ScriptRunCapture {
+  scriptName?: string;
+  source?: string;
+}
 
 // --- Validation ---
 

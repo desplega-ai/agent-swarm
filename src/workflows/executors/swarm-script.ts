@@ -81,6 +81,9 @@ export class SwarmScriptExecutor extends BaseExecutor<
     _context: Readonly<Record<string, unknown>>,
     meta: ExecutorMeta,
   ): Promise<ExecutorResult<SwarmScriptOutput>> {
+    // The interpolated name, before any check: an attempt that fails before
+    // the lookup is still filed under the script it asked for.
+    if (meta.scriptRun) meta.scriptRun.scriptName = config.scriptName;
     if (config.fsMode === "workspace-rw") {
       return {
         status: "failed",
@@ -102,6 +105,10 @@ export class SwarmScriptExecutor extends BaseExecutor<
 
     if (!resolved.ok) {
       return { status: "failed", error: resolved.error };
+    }
+    if (meta.scriptRun) {
+      meta.scriptRun.scriptName = resolved.script.name;
+      meta.scriptRun.source = resolved.source;
     }
 
     // Catalog source is never workflow-interpolated. Only reject tokens whose
@@ -195,7 +202,7 @@ export class SwarmScriptExecutor extends BaseExecutor<
   }
 }
 
-export async function resolveScriptSource(
+async function resolveScriptSource(
   config: SwarmScriptConfig,
   agentId: string | undefined,
 ): Promise<

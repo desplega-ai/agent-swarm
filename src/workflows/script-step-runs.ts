@@ -4,8 +4,8 @@ import {
   getWorkflowRunStep,
   recordInlineScriptRun,
 } from "../be/db";
+import type { ScriptRunCapture } from "../types";
 import { scrubSecrets } from "../utils/secret-scrubber";
-import { resolveScriptSource, SwarmScriptConfigSchema } from "./executors/swarm-script";
 import { resolveWorkflowRunPrincipal } from "./run-principal";
 
 /**
@@ -30,8 +30,14 @@ export interface ScriptStepAttempt {
   runId: string;
   /** The persisted step this attempt settled. */
   stepId: string;
-  /** The node config the attempt ran with; names the script when the step has no output. */
+  /** The node config; its `scriptName` is the last-resort name. */
   config: Record<string, unknown>;
+  /**
+   * Passed to the executor as `meta.scriptRun`: the name and source this
+   * attempt resolved when it ran. A later upsert of the script, or a templated
+   * `scriptName`, cannot change what the row records.
+   */
+  capture: ScriptRunCapture;
   /** When this attempt started (a retried step keeps its first `startedAt`). */
   startedAt: string;
   requestedByUserId?: string;
@@ -50,9 +56,7 @@ export async function recordSettledScriptStep(attempt: ScriptStepAttempt): Promi
     if (step.status !== "completed" && step.status !== "failed" && step.status !== "cancelled") {
       return;
     }
-    const output = step.output as { scriptName?: unknown } | null | undefined;
     await writeScriptStepRow(attempt, {
-      scriptName: typeof output?.scriptName === "string" ? output.scriptName : undefined,
       error: step.status === "completed" ? undefined : (step.error ?? `step ${step.status}`),
       finishedAt: step.finishedAt,
     });
@@ -81,23 +85,21 @@ export async function recordValidatorScriptRun(
 
 async function writeScriptStepRow(
   attempt: ScriptStepAttempt,
-  row: { scriptName?: string; error?: string; finishedAt?: string },
+  row: { error?: string; finishedAt?: string },
 ): Promise<void> {
   const run = await getWorkflowRun(attempt.runId);
   const workflow = run ? await getRunWorkflow(run) : null;
   const principal = await resolveWorkflowRunPrincipal(workflow, attempt.runId);
   const agentId = principal.ok ? principal.agentId : undefined;
-  const parsed = SwarmScriptConfigSchema.safeParse(attempt.config);
-  // The source the step ran, re-resolved by name, scope and pin. A script that
-  // is gone (or a stale pin) records an empty source.
-  const resolved =
-    parsed.success && principal.ok ? await resolveScriptSource(parsed.data, agentId) : undefined;
   const configName = attempt.config.scriptName;
   await writeRow({
     id: crypto.randomUUID(),
     agentId: agentId ?? "workflow",
-    scriptName: row.scriptName ?? (typeof configName === "string" ? configName : undefined),
-    source: resolved?.ok ? resolved.source : "",
+    // What the executor resolved while it ran; never re-read from the catalog.
+    // An attempt that never reached the executor falls back to the config.
+    scriptName:
+      attempt.capture.scriptName ?? (typeof configName === "string" ? configName : undefined),
+    source: attempt.capture.source ?? "",
     args: null,
     status: row.error === undefined ? "completed" : "failed",
     error: row.error === undefined ? undefined : scrubSecrets(row.error),

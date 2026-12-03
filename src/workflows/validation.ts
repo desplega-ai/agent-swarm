@@ -1,4 +1,4 @@
-import type { ExecutorMeta, WorkflowNode } from "../types";
+import type { ExecutorMeta, ScriptRunCapture, WorkflowNode } from "../types";
 import type { ExecutorResult } from "./executors/base";
 import type { ExecutorRegistry } from "./executors/registry";
 import { validateJsonSchema } from "./json-schema-validator";
@@ -84,12 +84,16 @@ export async function runStepValidation(
   };
 
   const startedAt = new Date().toISOString();
+  // The validator's own capture: sharing the validated step's would overwrite
+  // that step's resolved script with the validator's.
+  const scriptRun: ScriptRunCapture = {};
   const result = await executor.run({
     config: validationConfig,
     context: validationContext,
     meta: {
       ...meta,
       stepId: crypto.randomUUID(), // Validation gets its own step ID
+      scriptRun: executorType === "swarm-script" ? scriptRun : undefined,
     },
   });
 
@@ -101,6 +105,7 @@ export async function runStepValidation(
         runId: meta.runId,
         stepId: meta.stepId,
         config: validationConfig,
+        capture: scriptRun,
         startedAt,
         requestedByUserId: meta.requestedByUserId,
       },

@@ -8,7 +8,7 @@ import {
 import { disarmWorkflowTreeRetries, getRunLineageBlock } from "../be/db/workflow-runs";
 import { getStorage } from "../be/storage";
 import { recordWorkflowStep } from "../telemetry-activity";
-import type { RetryPolicy } from "../types";
+import type { RetryPolicy, ScriptRunCapture } from "../types";
 import {
   adoptStoredContext,
   checkpointStep,
@@ -131,13 +131,15 @@ export function startRetryPoller(registry: ExecutorRegistry, intervalMs = 5000):
             dryRun: false,
             requestedByUserId: run.createdBy,
             inputCtx,
+            scriptRun: node.type === "swarm-script" ? ({} as ScriptRunCapture) : undefined,
           };
 
-          if (node.type === "swarm-script") {
+          if (meta.scriptRun) {
             scriptAttempt = {
               runId: run.id,
               stepId: step.id,
               config: interpolatedConfig,
+              capture: meta.scriptRun,
               startedAt: new Date().toISOString(),
               requestedByUserId: run.createdBy,
             };
