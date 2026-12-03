@@ -19,39 +19,85 @@ const DOCKERFILES = [
   "kinoko/images/swarm/Dockerfile",
 ];
 
-/** Join `\`-continued lines and return each RUN instruction with its first line number. */
+/**
+ * Each RUN instruction with its first line number and its shell text: `\`-continued lines
+ * joined, blank and comment lines inside a continuation skipped, heredoc bodies appended
+ * on their own lines, leading BuildKit options (`--mount=...`, `--network=...`) dropped,
+ * and the exec form `["sh", "-c", "<script>"]` unwrapped to its script.
+ */
 function runInstructions(dockerfile: string): { line: number; body: string }[] {
+  const lines = dockerfile.split("\n");
   const runs: { line: number; body: string }[] = [];
-  let current: { line: number; body: string } | null = null;
-  dockerfile.split("\n").forEach((raw, index) => {
-    const line = raw.trimEnd();
-    if (current === null) {
-      if (!/^RUN\s/.test(line)) return;
-      current = { line: index + 1, body: line.slice(4) };
-    } else {
-      current.body += ` ${line.trim()}`;
+  for (let i = 0; i < lines.length; i += 1) {
+    const first = lines[i] ?? "";
+    if (!/^\s*RUN\s/i.test(first)) continue;
+    const line = i + 1;
+    let body = first.trim().replace(/^RUN\s+/i, "");
+    while (body.endsWith("\\") && i + 1 < lines.length) {
+      i += 1;
+      const next = (lines[i] ?? "").trim();
+      if (next === "" || next.startsWith("#")) continue;
+      body = `${body.slice(0, -1)} ${next}`;
     }
-    if (current.body.endsWith("\\")) {
-      current.body = current.body.slice(0, -1);
-      return;
+    for (const [, delimiter] of body.matchAll(/(?<!<)<<(?!<)-?\s*["']?(\w+)["']?/g)) {
+      while (i + 1 < lines.length) {
+        i += 1;
+        const next = lines[i] ?? "";
+        if (next.trim() === delimiter) break;
+        body += `\n${next}`;
+      }
     }
-    runs.push(current);
-    current = null;
-  });
-  if (current !== null) runs.push(current);
+    body = body.replace(/^(?:--\S+\s+)*/, "");
+    const args = execForm(body);
+    if (args) {
+      body =
+        /(?:^|\/)(?:ba|da|z)?sh$/.test(args[0] ?? "") && args[1] === "-c"
+          ? (args[2] ?? "")
+          : args.join(" ");
+    }
+    runs.push({ line, body });
+  }
   return runs;
 }
 
-/** Line numbers of RUN instructions where curl/wget output feeds a shell through a pipe. */
+/** The exec-form argument list, or null for shell form (Docker's rule: a body that is not a JSON array). */
+function execForm(body: string): string[] | null {
+  try {
+    const parsed: unknown = JSON.parse(body);
+    return Array.isArray(parsed) ? parsed.map(String) : null;
+  } catch {
+    return null;
+  }
+}
+
+// Optional `sudo`, `env`, `VAR=value` and a path before the command word.
+const PREFIX = String.raw`(?:sudo\s+)?(?:(?:\S*/)?env\s+)?(?:\w+=\S*\s+)*(?:\S*/)?`;
+const FETCH = new RegExp(`^${PREFIX}(?:curl|wget)\\s`);
+const SHELL = new RegExp(`^${PREFIX}(?:ba|da|z)?sh\\b`);
+// A downloaded script run without a pipe: `bash -c "$(curl ...)"`, `bash <(curl ...)`.
+const SUBSTITUTED = new RegExp(
+  `(?:^|[\\s;&|({])${PREFIX}(?:(?:ba|da|z)?sh|source|\\.)\\s[^|;&]*[$<]\\(\\s*${PREFIX}(?:curl|wget)\\s`,
+);
+
+/** Strip shell grouping and compound-command words around one pipeline stage. */
+function bare(stage: string): string {
+  return stage
+    .trim()
+    .replace(/^(?:[({!]\s*|(?:if|then|else|elif|do|while|until|time|exec)\s+)+/, "")
+    .replace(/[\s)}]+$/, "");
+}
+
+/** Line numbers of RUN instructions where curl/wget output feeds a shell. */
 function pipedToShell(dockerfile: string): number[] {
-  const shell = /^(?:sudo\s+)?(?:env\s+)?(?:\w+=\S*\s+)*(?:\/usr)?(?:\/bin\/)?(?:ba|da|z)?sh\b/;
   return runInstructions(dockerfile)
-    .filter(({ body }) =>
-      body.split(/&&|\|\||;/).some((command) => {
-        const stages = command.split("|").map((s) => s.trim());
-        const fetchAt = stages.findIndex((s) => /^(?:curl|wget)\s/.test(s));
-        return fetchAt !== -1 && stages.slice(fetchAt + 1).some((s) => shell.test(s));
-      }),
+    .filter(
+      ({ body }) =>
+        SUBSTITUTED.test(body) ||
+        body.split(/&&|\|\||;|\n/).some((command) => {
+          const stages = command.split("|").map(bare);
+          const fetchAt = stages.findIndex((s) => FETCH.test(s));
+          return fetchAt !== -1 && stages.slice(fetchAt + 1).some((s) => SHELL.test(s));
+        }),
     )
     .map(({ line }) => line);
 }
@@ -82,16 +128,63 @@ describe("Dockerfile remote scripts", () => {
     expect(pipedToShell(safe)).toEqual([]);
   });
 
+  test("the check reads RUN options, shell grouping, heredocs and the exec form", () => {
+    const hidden = [
+      "FROM ubuntu:24.04",
+      "RUN --mount=type=cache,target=/var/cache/apt --network=default curl -fsSL https://example.invalid/a.sh | bash",
+      "RUN (curl -fsSL https://example.invalid/b.sh | bash)",
+      "RUN { curl -fsSL https://example.invalid/c.sh | sh -s -- -y; }",
+      "RUN apt-get update && (cd /tmp && curl -fsSL https://example.invalid/d.sh | bash -)",
+      "run curl -fsSL https://example.invalid/e.sh | /usr/bin/env bash",
+      "RUN apt-get update \\",
+      "    # a comment line does not end the instruction",
+      "",
+      "    && curl -fsSL https://example.invalid/f.sh | bash",
+      "RUN <<EOF",
+      "set -e",
+      "curl -fsSL https://example.invalid/g.sh | bash",
+      "EOF",
+      '["/bin/sh", "-c", "curl -fsSL https://example.invalid/never-a-run-line.sh | sh"]',
+      'RUN ["/bin/sh", "-c", "curl -fsSL https://example.invalid/h.sh | sh"]',
+      'RUN bash -c "$(curl -fsSL https://example.invalid/i.sh)"',
+      "RUN bash <(wget -qO- https://example.invalid/j.sh)",
+      "RUN if true; then curl -fsSL https://example.invalid/k.sh | bash; fi",
+    ].join("\n");
+    expect(pipedToShell(hidden)).toEqual([2, 3, 4, 5, 6, 7, 11, 16, 17, 18, 19]);
+
+    const safe = [
+      "FROM ubuntu:24.04",
+      "RUN --mount=type=cache,target=/root/.cache (cd /tmp && curl -fsSL https://example.invalid/t.tgz -o t.tgz)",
+      "RUN [ -f /etc/os-release ] && echo ok | bash",
+      'RUN ["curl", "-fsSL", "https://example.invalid/key.asc", "-o", "/tmp/k.asc"]',
+      "RUN cat > /tmp/pkg.json <<'EOF'",
+      '{ "note": "curl -fsSL https://example.invalid/x.sh is text here, not piped" }',
+      "EOF",
+      'RUN echo "$(curl -fsSL https://example.invalid/version.txt)" > /tmp/version',
+      'RUN tr a b <<<"x" | bash',
+    ].join("\n");
+    expect(pipedToShell(safe)).toEqual([]);
+  });
+
   test("no Dockerfile pipes a downloaded script into a shell", async () => {
     const flagged: string[] = [];
     let runs = 0;
+    let withOptions = 0;
+    const unparsed: string[] = [];
     for (const path of DOCKERFILES) {
       const source = await Bun.file(join(ROOT, path)).text();
-      runs += runInstructions(source).length;
+      withOptions += source.match(/^RUN\s+--/gim)?.length ?? 0;
+      for (const run of runInstructions(source)) {
+        runs += 1;
+        if (run.body.startsWith("--")) unparsed.push(`${path}:${run.line}`);
+      }
       for (const line of pipedToShell(source)) flagged.push(`${path}:${line}`);
     }
-    // Control: the parser reads the real files (the worker alone has dozens of RUNs).
+    // Controls: the parser reads the real files (the worker alone has dozens of RUNs),
+    // including the RUNs that carry BuildKit options, with those options stripped.
     expect(runs).toBeGreaterThan(30);
+    expect(withOptions).toBeGreaterThan(0);
+    expect(unparsed).toEqual([]);
     expect(flagged).toEqual([]);
   });
 });

@@ -11,7 +11,7 @@
 
 const PACKAGE_JSON = "package.json";
 
-type Pin = {
+export type Pin = {
   file: string;
   /** Line-anchored regex with one capture group: the version. Every match must equal packageManager. */
   pattern: RegExp;
@@ -19,18 +19,75 @@ type Pin = {
   what: string;
 };
 
-const FROM_OVEN_BUN = /^FROM oven\/bun:([^\s]+)/gm;
+/**
+ * `FROM [--flag ...] [docker.io/]oven/bun:<tag>`, or only the stage named `stage`. Flags such
+ * as `--platform` are accepted so a qualified FROM is still checked, never skipped.
+ */
+function fromOvenBun(stage?: string): RegExp {
+  const as = stage ? `\\s+AS\\s+${stage}(?:\\s|$)` : "";
+  return new RegExp(`^FROM\\s+(?:--\\S+\\s+)*(?:docker\\.io/)?oven/bun:([^\\s@]+)\\S*${as}`, "gim");
+}
 
-const PINS: Pin[] = [
-  { file: "Dockerfile", pattern: FROM_OVEN_BUN, what: "FROM oven/bun tag" },
-  { file: "Dockerfile.worker", pattern: FROM_OVEN_BUN, what: "FROM oven/bun tag" },
-  { file: "apps/evals/Dockerfile", pattern: FROM_OVEN_BUN, what: "FROM oven/bun tag" },
-  {
-    file: "Dockerfile.ui",
-    pattern: /^FROM --platform=\$BUILDPLATFORM oven\/bun:([^\s]+)/gm,
-    what: "FROM oven/bun tag",
-  },
+export const PINS: Pin[] = [
+  { file: "Dockerfile", pattern: fromOvenBun(), what: "FROM oven/bun tag" },
+  // Two pins, each required on its own: the compile stage and the stage worker-base copies
+  // its runtime /usr/local/bin/bun from.
+  { file: "Dockerfile.worker", pattern: fromOvenBun("builder"), what: "builder stage FROM oven/bun tag" },
+  { file: "Dockerfile.worker", pattern: fromOvenBun("bun"), what: "runtime bun stage FROM oven/bun tag" },
+  { file: "apps/evals/Dockerfile", pattern: fromOvenBun(), what: "FROM oven/bun tag" },
+  { file: "Dockerfile.ui", pattern: fromOvenBun(), what: "FROM oven/bun tag" },
 ];
+
+/** Any Bun image reference, so one that no pin pattern reads (`COPY --from=oven/bun:x`) fails. */
+const BUN_IMAGE_REF = /oven\/bun[:@]/i;
+
+/**
+ * Check every pin against `expected`. `read` returns a file's text, or null when it is missing.
+ * Returns one line per problem and the number of pins read.
+ */
+export async function checkPins(
+  expected: string,
+  read: (file: string) => Promise<string | null>,
+  pins: Pin[] = PINS,
+): Promise<{ problems: string[]; checked: number }> {
+  const problems: string[] = [];
+  let checked = 0;
+  const covered = new Map<string, Set<number>>();
+
+  for (const pin of pins) {
+    const text = await read(pin.file);
+    if (text === null) {
+      problems.push(`${pin.file}: file not found`);
+      continue;
+    }
+    const lines = covered.get(pin.file) ?? new Set<number>();
+    covered.set(pin.file, lines);
+    const matches = [...text.matchAll(pin.pattern)];
+    if (matches.length === 0) {
+      problems.push(`${pin.file}: no ${pin.what} found`);
+      continue;
+    }
+    for (const match of matches) {
+      checked += 1;
+      lines.add(text.slice(0, match.index).split("\n").length);
+      const found = match[1];
+      if (found !== expected) {
+        problems.push(`${pin.file}: ${pin.what} is ${found}, expected ${expected}`);
+      }
+    }
+  }
+
+  for (const [file, lines] of covered) {
+    const text = (await read(file)) ?? "";
+    text.split("\n").forEach((line, index) => {
+      if (BUN_IMAGE_REF.test(line) && !/^\s*#/.test(line) && !lines.has(index + 1)) {
+        problems.push(`${file}:${index + 1}: Bun image reference that no pin checks: ${line.trim()}`);
+      }
+    });
+  }
+
+  return { problems, checked };
+}
 
 async function readPackageManagerVersion(): Promise<string> {
   const packageJson = (await Bun.file(PACKAGE_JSON).json()) as { packageManager?: unknown };
@@ -46,29 +103,10 @@ async function readPackageManagerVersion(): Promise<string> {
 
 async function main(): Promise<void> {
   const expected = await readPackageManagerVersion();
-  const problems: string[] = [];
-  let checked = 0;
-
-  for (const pin of PINS) {
-    const file = Bun.file(pin.file);
-    if (!(await file.exists())) {
-      problems.push(`${pin.file}: file not found`);
-      continue;
-    }
-    const text = await file.text();
-    const matches = [...text.matchAll(pin.pattern)];
-    if (matches.length === 0) {
-      problems.push(`${pin.file}: no ${pin.what} found`);
-      continue;
-    }
-    for (const match of matches) {
-      checked += 1;
-      const found = match[1];
-      if (found !== expected) {
-        problems.push(`${pin.file}: ${pin.what} is ${found}, expected ${expected}`);
-      }
-    }
-  }
+  const { problems, checked } = await checkPins(expected, async (path) => {
+    const file = Bun.file(path);
+    return (await file.exists()) ? file.text() : null;
+  });
 
   if (problems.length > 0) {
     console.error(
@@ -84,4 +122,4 @@ async function main(): Promise<void> {
   console.log(`${checked} Bun version pin(s) match ${PACKAGE_JSON} packageManager bun@${expected}`);
 }
 
-await main();
+if (import.meta.main) await main();
