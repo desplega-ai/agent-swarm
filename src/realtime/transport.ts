@@ -300,7 +300,10 @@ function connect(
   void auth.sessionToken?.check().catch(() => ws.close(1008, "Session token revoked or expired"));
   const rooms = new Map<string, { room: LiveRoom; version: number; stop: () => void }>();
   const channels = new Map<string, () => void>();
-  const appAccessTopic = auth.identity.userId ? userAccessTopic(auth.identity.userId) : undefined;
+  const { userId } = auth.identity;
+  const userTopic = userId ? userAccessTopic(userId) : undefined;
+  const isForeignUserNamespace = (namespace: string) =>
+    namespace.startsWith("user:") && namespace !== `user:${userId}`;
   const pending = new Map<number, number>();
   const clientId = crypto.getRandomValues(new Uint32Array(1))[0]!;
   let seq = 0;
@@ -354,7 +357,7 @@ function connect(
     if (auth.identity.userId && !isActiveUser(await findUserById(auth.identity.userId)))
       throw new Error("Viewer is inactive");
   };
-  const checkAppAccess = async (namespace: string, operation: "join" | "subscribe") => {
+  const checkUserAccess = async (namespace: string, operation: "join" | "subscribe") => {
     await checkSession();
     return await authorizeRoomNamespace(namespace, auth.identity, operation);
   };
@@ -407,11 +410,11 @@ function connect(
         if (!channels.has(topic)) {
           if (channels.size >= 100) throw new Error("Channel limit exceeded");
           const access =
-            appAccessTopic && namespace.startsWith("app:")
+            userTopic && (namespace.startsWith("app:") || isForeignUserNamespace(namespace))
               ? watchAccess(
-                  appAccessTopic,
+                  userTopic,
                   () =>
-                    checkAppAccess(namespace, "subscribe").catch(() => "App access check failed"),
+                    checkUserAccess(namespace, "subscribe").catch(() => "User access check failed"),
                   (error) => {
                     unsubscribeChannel(topic);
                     send({ type: "error", name: msg.name, namespace, error });
@@ -476,8 +479,8 @@ function connect(
           const sessionRoot = sessionPresenceRoot(namespace);
           const accessTopic = sessionRoot
             ? sessionAccessTopic(sessionRoot)
-            : namespace.startsWith("presence:app:")
-              ? appAccessTopic
+            : namespace.startsWith("presence:app:") || isForeignUserNamespace(namespace)
+              ? userTopic
               : undefined;
           const access = accessTopic
             ? watchAccess(
@@ -487,7 +490,7 @@ function connect(
                     ? authorizeRoomNamespace(namespace, auth.identity, "join").catch(
                         () => "Session access check failed",
                       )
-                    : checkAppAccess(namespace, "join").catch(() => "App access check failed"),
+                    : checkUserAccess(namespace, "join").catch(() => "User access check failed"),
                 (error) => {
                   leave(key);
                   send({ type: "error", name: msg.name, namespace, error });

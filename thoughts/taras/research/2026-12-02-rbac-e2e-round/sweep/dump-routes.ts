@@ -1,4 +1,5 @@
-const REPO = "/Users/taras/.t3/worktrees/agent-swarm/t3-4f0f887b-c18b4131b3ff8174";
+// The repo root: five directories above this script (thoughts/taras/research/<topic>/sweep/).
+const REPO = new URL("../../../../../", import.meta.url).pathname.replace(/\/$/, "");
 await import(`${REPO}/src/http/all-routes.ts`);
 const { routeRegistry } = await import(`${REPO}/src/http/route-def.ts`);
 const out = routeRegistry.map((d: any) => ({ method: d.method.toUpperCase(), path: d.path, pattern: d.pattern, exact: d.exact ?? true, rbac: d.rbac ?? null, public: d.auth?.apiKey === false, session: d.session ? (typeof d.session === "string" ? d.session : JSON.stringify(d.session)) : null, hasBody: !!d.body }));

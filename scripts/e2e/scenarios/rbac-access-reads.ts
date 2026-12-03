@@ -11,6 +11,7 @@ export const rbacAccessReads: Scenario = {
       RBAC_ENABLED: "true",
       RBAC_DEFAULT_ROLE: "admin",
     });
+    const sockets: Awaited<ReturnType<typeof openSocket>>[] = [];
     try {
       const createPerson = async (label: string) => {
         const created = await api("POST", "/api/users", {
@@ -58,19 +59,17 @@ export const rbacAccessReads: Scenario = {
       );
 
       const roomPath = `/api/rooms/get?namespace=${encodeURIComponent(namespace)}&name=${room.name}`;
-      const joinRoom = async (label: string, apiKey: string) => {
+      const connect = async (label: string, apiKey: string) => {
         const minted = await api("POST", "/api/realtime/ticket", { apiKey });
         expectStatus(minted, [200], `${label} gets a realtime ticket`);
         const ticket = asString(asRecord(minted.json).ticket, "realtime ticket");
         const socket = await openSocket(baseUrl, `ticket=${ticket}`);
-        try {
-          return await socket.request({ op: "join", ...room });
-        } finally {
-          socket.ws.close();
-        }
+        sockets.push(socket);
+        return socket;
       };
       const roomRead = await api("GET", roomPath, { apiKey: reader.apiKey });
-      const roomJoin = await joinRoom("requester", reader.apiKey);
+      const requesterSocket = await connect("requester", reader.apiKey);
+      const roomJoin = await requesterSocket.request({ op: "join", ...room });
       expect(
         roomRead.status === 403 && roomJoin?.type === "error",
         `requester is denied another user's room (HTTP ${roomRead.status}, socket ${roomJoin?.type})`,
@@ -98,16 +97,87 @@ export const rbacAccessReads: Scenario = {
           asRecord(asRecord(asRecord(roomRead.json).room).state).value === value,
           `${label} reads the stored room value`,
         );
-        if ("apiKey" in options) {
-          const joined = await joinRoom(label, options.apiKey);
-          expect(joined?.type === "result", `${label} joins the owner's room`);
-          expect(
-            asRecord(asRecord(joined.room).state).value === value,
-            `${label} joins with the stored room value`,
-          );
-        }
       }
+
+      const ownerSocket = await connect("owner", owner.apiKey);
+      const adminSocket = await connect("admin", admin.apiKey);
+      const channel = { namespace, name: "private-channel" };
+      for (const [label, socket] of [
+        ["owner", ownerSocket],
+        ["admin", adminSocket],
+      ] as const) {
+        const joined = await socket.request({ op: "join", ...room });
+        expect(joined?.type === "result", `${label} joins the owner's room`);
+        expect(
+          asRecord(asRecord(joined.room).state).value === value,
+          `${label} joins with the stored room value`,
+        );
+        const subscribed = await socket.request({ op: "subscribe", ...channel });
+        expect(subscribed?.type === "result", `${label} subscribes to the owner's channel`);
+      }
+
+      // Keep another admin for the last-admin guard and use it to publish the channel event.
+      const publisher = await createPerson("KV publisher");
+      const publisherSocket = await connect("publisher", publisher.apiKey);
+      expectStatus(
+        await api("PUT", `/api/users/${admin.id}/roles`, { body: { roles: ["requester"] } }),
+        [200],
+        "demote the subscribing admin",
+      );
+      const eviction = (name: string) =>
+        adminSocket.next(
+          (f) =>
+            f.type === "error" &&
+            f.id === undefined &&
+            f.namespace === namespace &&
+            f.name === name,
+        );
+      const [roomError, channelError] = await Promise.all([
+        eviction(room.name),
+        eviction(channel.name),
+      ]);
+      const updatedValue = `after demotion ${ctx.nonce}`;
+      expectStatus(
+        await api("POST", "/api/rooms/change", {
+          body: { ...room, operations: [{ type: "set", path: ["value"], value: updatedValue }] },
+        }),
+        [200],
+        "change the owner's room after demotion",
+      );
+      const published = await publisherSocket.request({
+        op: "publish",
+        ...channel,
+        data: updatedValue,
+      });
+      expect(published?.type === "result", "publish to the owner's channel after demotion");
+
+      const roomUpdate = await ownerSocket.next(
+        (f) => f.type === "room" && f.namespace === namespace && f.name === room.name,
+      );
+      expect(
+        roomUpdate && asRecord(roomUpdate.state).value === updatedValue,
+        "owner receives the room update",
+      );
+      const channelUpdate = await ownerSocket.next(
+        (f) => f.type === "channel" && f.namespace === namespace && f.name === channel.name,
+      );
+      expect(channelUpdate?.data === updatedValue, "owner receives the channel update");
+      const [adminRoom, adminChannel] = await Promise.all([
+        adminSocket.next(
+          (f) => f.type === "room" && f.namespace === namespace && f.name === room.name,
+          300,
+        ),
+        adminSocket.next(
+          (f) => f.type === "channel" && f.namespace === namespace && f.name === channel.name,
+          300,
+        ),
+      ]);
+      expect(
+        roomError && channelError && !adminRoom && !adminChannel,
+        `demotion evicts the admin from both subscriptions (room error ${!!roomError}, channel error ${!!channelError}, room update ${!!adminRoom}, channel update ${!!adminChannel})`,
+      );
     } finally {
+      for (const socket of sockets) socket.ws.close();
       await stop();
     }
   },
