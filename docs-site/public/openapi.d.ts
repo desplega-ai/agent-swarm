@@ -7585,6 +7585,7 @@ export interface paths {
                     scopeId?: string;
                     model?: "fable" | "opus" | "sonnet" | "haiku";
                     keySuffixes?: string;
+                    taskId?: string;
                 };
                 header?: never;
                 path?: never;
@@ -7614,6 +7615,8 @@ export interface paths {
                             /** @enum {string} */
                             selectionStrategy: "pace" | "usage";
                             activeSessions: number[];
+                            extensionOrdered?: boolean;
+                            extensionDroppedIndices?: number[];
                         };
                     };
                 };
