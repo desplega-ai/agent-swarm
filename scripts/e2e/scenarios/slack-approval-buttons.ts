@@ -343,6 +343,61 @@ export const slackApprovalButtons: Scenario = {
     );
     await waitForCardOutcome(ctx, denyCard.ts, /Rejected/, "rejected card");
 
+    // ── Other: a single-select with allowOther takes a typed answer ──────────
+    const otherTitle = `Inline other ${ctx.nonce}`;
+    const otherId = await createWorkflow(
+      ctx,
+      "inline-other",
+      workflow(otherTitle, [
+        {
+          id: "env",
+          type: "single-select",
+          label: "Where?",
+          options: [
+            { value: "staging", label: "Staging" },
+            { value: "prod", label: "Production" },
+          ],
+          allowOther: true,
+        },
+      ]),
+      {},
+      workerId,
+    );
+    const otherRun = await triggerWorkflow(ctx, otherId, {}, { agentId: workerId });
+    const otherAsk = await waitForApproval(ctx, otherRun.runId);
+    const otherCard = await waitForCard(ctx, otherTitle);
+    ctx.markThread("other", CHANNEL, otherCard.ts);
+    expect(
+      otherCard.raw.includes('"hitl_answer:0"') &&
+        otherCard.raw.includes('"hitl_answer:1"') &&
+        otherCard.raw.includes('"hitl_answer:o"') &&
+        otherCard.raw.includes("Other…"),
+      `the card offers both options and Other: ${otherCard.raw.slice(0, 1500)}`,
+    );
+    const viewsBefore = ctx.slack.apiCalls("views.open").length;
+    await ctx.slack.clickButton({
+      channel: CHANNEL,
+      ts: otherCard.ts,
+      action_id: "hitl_answer:o",
+      value: String(otherAsk.id),
+      user: approverSlackId,
+    });
+    expect(
+      await pollUntil(() => ctx.slack.apiCalls("views.open").length > viewsBefore, 15_000),
+      "Other opens the answer modal",
+    );
+    await ctx.slack.submitView({
+      callback_id: "hitl_answer_modal",
+      user: approverSlackId,
+      values: { answer: { text: { type: "plain_text_input", value: "  the canary pool " } } },
+    });
+    await waitForRun(ctx, otherRun.runId, "completed", 30_000, "inline other");
+    const otherRow = await getApproval(ctx, String(otherAsk.id));
+    expect(
+      asRecord(otherRow.responses).env === "the canary pool",
+      `the typed answer is stored as the value: ${JSON.stringify(otherRow.responses)}`,
+    );
+
     // ── Complex request: dashboard only; a click after a UI answer re-renders ─
     const formTitle = `Inline form ${ctx.nonce}`;
     const formId = await createWorkflow(

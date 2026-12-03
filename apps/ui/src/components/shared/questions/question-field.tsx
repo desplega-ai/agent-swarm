@@ -1,5 +1,5 @@
 import { Check, CircleCheck, CircleX } from "lucide-react";
-import { type ReactNode, useEffect, useRef } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { ApprovalConfigState, ApprovalQuestion } from "@/api/types";
 import { Input } from "@/components/ui/input";
 import { SegmentedControl } from "@/components/ui/segmented-control";
@@ -202,6 +202,52 @@ export function OptionChoices({
   );
 }
 
+/**
+ * The free-text "Other" answer of a select question with `allowOther`. Keeps
+ * its own text so typing is not reset when the answer matches an option.
+ */
+function OtherAnswerInput({
+  label,
+  initial,
+  onText,
+  disabled,
+}: {
+  label: string;
+  initial: string;
+  onText: (trimmed: string) => void;
+  disabled: boolean;
+}) {
+  const [text, setText] = useState(initial);
+  return (
+    <Input
+      value={text}
+      disabled={disabled}
+      placeholder="Other: add your answer"
+      aria-label={`${label}: other answer`}
+      className="h-11 text-base sm:h-9 sm:text-sm"
+      onChange={(event) => {
+        setText(event.target.value);
+        onText(event.target.value.trim());
+      }}
+    />
+  );
+}
+
+/** The value of a select answer that is not one of its options: the "Other" text. */
+function otherValue(question: ApprovalQuestion, values: string[]): string {
+  return values.find((v) => !(question.options ?? []).some((o) => o.value === v)) ?? "";
+}
+
+function withOther(question: ApprovalQuestion, choices: ReactNode, other: ReactNode): ReactNode {
+  if (!question.allowOther) return choices;
+  return (
+    <div className="flex flex-col gap-2">
+      {choices}
+      {other}
+    </div>
+  );
+}
+
 export function QuestionField({
   question,
   value,
@@ -307,8 +353,17 @@ export function QuestionField({
     case "single-select": {
       const options = question.options ?? [];
       const current = typeof value === "string" && value ? value : null;
+      const other = (
+        <OtherAnswerInput
+          label={question.label}
+          initial={otherValue(question, current ? [current] : [])}
+          onText={onChange}
+          disabled={disabled}
+        />
+      );
       if (usesSegmented(question)) {
-        return (
+        return withOther(
+          question,
           <DecisionSegments
             label={question.label}
             value={current}
@@ -327,10 +382,12 @@ export function QuestionField({
                 />
               ),
             }))}
-          />
+          />,
+          other,
         );
       }
-      return (
+      return withOther(
+        question,
         <OptionChoices
           question={question}
           options={options}
@@ -340,16 +397,20 @@ export function QuestionField({
           cursor={cursor}
           showKeys={showKeys}
           disabled={disabled}
-        />
+        />,
+        other,
       );
     }
 
     case "multi-select": {
       const selected = Array.isArray(value) ? (value as string[]) : [];
-      return (
+      const options = question.options ?? [];
+      const picked = selected.filter((v) => options.some((option) => option.value === v));
+      return withOther(
+        question,
         <OptionChoices
           question={question}
-          options={question.options ?? []}
+          options={options}
           selected={selected}
           multi
           onToggle={(next) =>
@@ -360,7 +421,13 @@ export function QuestionField({
           cursor={cursor}
           showKeys={showKeys}
           disabled={disabled}
-        />
+        />,
+        <OtherAnswerInput
+          label={question.label}
+          initial={otherValue(question, selected)}
+          onText={(text) => onChange(text ? [...picked, text] : picked)}
+          disabled={disabled}
+        />,
       );
     }
 

@@ -10,6 +10,7 @@ export interface ApprovalQuestionLike {
   label?: string;
   multiline?: boolean;
   options?: ReadonlyArray<{ value: string; label: string }>;
+  allowOther?: boolean;
 }
 
 export interface InlineApprovalQuestion {
@@ -17,6 +18,8 @@ export interface InlineApprovalQuestion {
   type: "approval" | "boolean" | "single-select" | "text";
   label: string;
   options: ReadonlyArray<{ value: string; label: string }>;
+  /** Single-select: add an "Other" button that asks for a free-text answer. */
+  allowOther: boolean;
 }
 
 /** Single-select questions with more options than this go to the dashboard. */
@@ -37,7 +40,12 @@ export function inlineApprovalQuestion(
   if (!questions || questions.length !== 1) return null;
   const [q] = questions;
   if (!q?.id) return null;
-  const base = { id: q.id, label: q.label ?? "", options: q.options ?? [] };
+  const base = {
+    id: q.id,
+    label: q.label ?? "",
+    options: q.options ?? [],
+    allowOther: q.type === "single-select" && q.allowOther === true,
+  };
   switch (q.type) {
     case "approval":
     case "boolean":
@@ -55,7 +63,7 @@ export function inlineApprovalQuestion(
 
 /**
  * A button's choice: `y` / `n` for approval and boolean questions, the option
- * index for single-select, `t` for text. Short on purpose: Telegram callback
+ * index for single-select (`o` for its free-text "Other"), `t` for text. Short on purpose: Telegram callback
  * data is capped at 64 bytes.
  */
 export interface InlineChoice {
@@ -79,11 +87,15 @@ export function inlineApprovalChoices(question: InlineApprovalQuestion): InlineC
         { label: "Yes", choice: "y" },
         { label: "No", choice: "n" },
       ];
-    case "single-select":
-      return question.options.map((option, index) => ({
+    case "single-select": {
+      const choices: InlineChoice[] = question.options.map((option, index) => ({
         label: option.label || option.value,
         choice: String(index),
       }));
+      if (question.allowOther)
+        choices.push({ label: "Other…", choice: "o", needsText: "required" });
+      return choices;
+    }
     case "text":
       return [{ label: "Answer", choice: "t", needsText: "required" }];
   }
@@ -110,6 +122,10 @@ export function inlineApprovalResponses(
       if (choice === "y" || choice === "n") answer = choice === "y";
       break;
     case "single-select": {
+      if (choice === "o") {
+        if (question.allowOther && trimmed) answer = trimmed;
+        break;
+      }
       const option = /^\d+$/.test(choice) ? question.options[Number(choice)] : undefined;
       answer = option?.value;
       break;

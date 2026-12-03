@@ -4753,6 +4753,8 @@ export interface paths {
                                     }[];
                                     minSelections?: number;
                                     maxSelections?: number;
+                                    /** @description Select questions only: also offer "Other" with a free-text answer, stored as the typed string (one extra entry in a multi-select array) */
+                                    allowOther?: boolean;
                                     defaultValue?: boolean;
                                     /** @description Config question settings. Answers are written to swarm_config and replaced by a result that never holds a secret value. */
                                     config?: {
@@ -4912,6 +4914,8 @@ export interface paths {
                             }[];
                             minSelections?: number;
                             maxSelections?: number;
+                            /** @description Select questions only: also offer "Other" with a free-text answer, stored as the typed string (one extra entry in a multi-select array) */
+                            allowOther?: boolean;
                             defaultValue?: boolean;
                             /** @description Config question settings. Answers are written to swarm_config and replaced by a result that never holds a secret value. */
                             config?: {
@@ -4992,6 +4996,8 @@ export interface paths {
                                     }[];
                                     minSelections?: number;
                                     maxSelections?: number;
+                                    /** @description Select questions only: also offer "Other" with a free-text answer, stored as the typed string (one extra entry in a multi-select array) */
+                                    allowOther?: boolean;
                                     defaultValue?: boolean;
                                     /** @description Config question settings. Answers are written to swarm_config and replaced by a result that never holds a secret value. */
                                     config?: {
@@ -5166,6 +5172,8 @@ export interface paths {
                                     }[];
                                     minSelections?: number;
                                     maxSelections?: number;
+                                    /** @description Select questions only: also offer "Other" with a free-text answer, stored as the typed string (one extra entry in a multi-select array) */
+                                    allowOther?: boolean;
                                     defaultValue?: boolean;
                                     /** @description Config question settings. Answers are written to swarm_config and replaced by a result that never holds a secret value. */
                                     config?: {
@@ -5345,6 +5353,8 @@ export interface paths {
                                     }[];
                                     minSelections?: number;
                                     maxSelections?: number;
+                                    /** @description Select questions only: also offer "Other" with a free-text answer, stored as the typed string (one extra entry in a multi-select array) */
+                                    allowOther?: boolean;
                                     defaultValue?: boolean;
                                     /** @description Config question settings. Answers are written to swarm_config and replaced by a result that never holds a secret value. */
                                     config?: {
@@ -5542,6 +5552,8 @@ export interface paths {
                                     }[];
                                     minSelections?: number;
                                     maxSelections?: number;
+                                    /** @description Select questions only: also offer "Other" with a free-text answer, stored as the typed string (one extra entry in a multi-select array) */
+                                    allowOther?: boolean;
                                     defaultValue?: boolean;
                                     /** @description Config question settings. Answers are written to swarm_config and replaced by a result that never holds a secret value. */
                                     config?: {
