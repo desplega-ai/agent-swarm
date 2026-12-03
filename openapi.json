@@ -565,6 +565,21 @@
             "type": "string",
             "format": "date-time"
           },
+          "waitingOn": {
+            "type": "string"
+          },
+          "statusText": {
+            "type": "string"
+          },
+          "deferralTemplate": {
+            "type": "string"
+          },
+          "deferralTimezone": {
+            "type": "string"
+          },
+          "deferralDefaultTimezone": {
+            "type": "string"
+          },
           "compactionCount": {
             "type": "integer",
             "minimum": 0

@@ -1,6 +1,6 @@
 import { resolveRequesterTimezone } from "../be/requester-timezone";
 import type { AgentTask } from "../types";
-import { formatDeferralDateTime } from "../utils/deferral-time";
+import { formatDeferralDateTime, renderDeferralCard } from "../utils/deferral-time";
 
 /**
  * Legacy deferral output, written before `defer-task` started storing the
@@ -31,19 +31,28 @@ const EVENT_DEFERRAL_CARD = new RegExp(`^Waiting on ([^\\n]+?) — or ${WHEN} at
 export async function slackTaskOutput(
   task: Pick<
     AgentTask,
-    "output" | "tags" | "outputSchema" | "status" | "deferredUntil" | "requestedByUserId"
+    | "output"
+    | "tags"
+    | "outputSchema"
+    | "status"
+    | "deferredUntil"
+    | "requestedByUserId"
+    | "waitingOn"
+    | "statusText"
+    | "deferralTemplate"
+    | "deferralTimezone"
+    | "deferralDefaultTimezone"
   >,
   now: Date = new Date(),
 ): Promise<string | undefined> {
   const output = task.output ?? undefined;
-  if (
-    !output ||
-    task.status !== "completed" ||
-    task.outputSchema ||
-    !task.tags?.includes("deferred")
-  ) {
+  if (task.status !== "completed" || task.outputSchema) {
     return output;
   }
+  if (task.deferralTemplate && task.deferredUntil) {
+    return renderDeferralCard(task, now)?.text ?? output;
+  }
+  if (!output || !task.tags?.includes("deferred")) return output;
   const waitingOn = output.match(EVENT_DEFERRAL_CARD)?.[1];
   if (!waitingOn && !LEGACY_DEFERRAL_NOTICE.test(output) && !TIME_DEFERRAL_CARD.test(output)) {
     return output;

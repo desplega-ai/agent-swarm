@@ -272,6 +272,7 @@
     "fractional-indexing": "4.0.0",
     "ink": "^6.8.0",
     "just-bash": "3.6.0",
+    "linkifyjs": "4.4.0",
     "oauth4webapi": "^3.8.9",
     "openai": "^6.49.0",
     "quickjs-emscripten-core": "0.32.0",

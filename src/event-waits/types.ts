@@ -22,6 +22,8 @@ export interface ExternalEventAdapter {
   readonly events: readonly string[];
   /** What `match` holds, for the tool description, e.g. `repo (owner/name), number`. */
   readonly matchHint: string;
+  /** Human-readable subject for the requester's update. */
+  waitingOn?(event: string, match: EventMatch): string;
   /** `workflowEventBus` name prefixes the provider's webhook handler emits under, e.g. `github.pull_request.`. */
   readonly busPrefixes: readonly string[];
   /** True when `confirm` reads with server-held credentials, so task-scoped tokens may not trigger it. */

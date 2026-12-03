@@ -2919,9 +2919,14 @@ describe("Slack renderer v2", () => {
     await startTask(ask.id);
     // Mirrors defer-task.ts: the human card as stored output, plus the marker
     // that tells "parked" from "done" on a row whose status is `completed`.
-    await completeTask(ask.id, "Checking back today at 18:38", {
+    await completeTask(ask.id, "Opaque task output", {
       addTags: ["deferred"],
       deferredAt: new Date().toISOString(),
+      deferralCard: {
+        deferralTemplate: "Another update {when}.",
+        deferralTimezone: "UTC",
+        deferralDefaultTimezone: "UTC",
+      },
       deferredUntil: "2030-01-15T03:00:00.000Z",
     });
     await backdateLastUpdated([ask.id], 20);
@@ -2929,7 +2934,7 @@ describe("Slack renderer v2", () => {
     await processSlackRenderV2();
 
     const opening = calls.find((call) => call.method === "chat.startStream");
-    expect(opening?.payload.markdown_text).toBe("⏳ Checking back 01-15 03:00 UTC");
+    expect(opening?.payload.markdown_text).toBe("⏳ Another update Jan 15 03:00.");
     const card = await getSlackOutcomeMessage(ask.id);
     expect(card?.finalizedAt).toBeTruthy();
     expect(card?.deferralResolvedAt).toBeUndefined();
@@ -2959,7 +2964,7 @@ describe("Slack renderer v2", () => {
     expect(rewrite).toBeDefined();
     expect(rewrite?.payload.text).toBe("✅ The build passed.");
     expect(rewrite?.payload.blocks).toEqual([{ type: "markdown", text: "✅ The build passed." }]);
-    expect(rewrite?.payload.text).not.toContain("Checking back");
+    expect(rewrite?.payload.text).not.toContain("Another update");
     expect((await getSlackOutcomeMessage(ask.id))?.deferralResolvedAt).toBeTruthy();
     // The rewrite IS the wake-up's answer: no second card repeating it.
     expect(calls.filter((call) => call.method === "chat.startStream")).toHaveLength(0);

@@ -359,7 +359,10 @@ Run the one-time `bunx @desplega.ai/agent-swarm claude-managed-setup` from your 
 | `SLACK_APP_TOKEN` | App-Level Token for Socket Mode (`xapp-...`), required only in `socket` mode |
 | `SLACK_SIGNING_SECRET` | Signing Secret, required only in `http` mode |
 | `SLACK_DISABLE` | Set to `true` to disable Slack |
-| `SLACK_DEFAULT_TIMEZONE` | IANA timezone (for example `Europe/Madrid`) for deferral wake-up times in Slack cards when the requester has no valid timezone of their own. Unset or invalid falls back to `UTC`. The configuration APIs reject a value that is not a valid IANA timezone. |
+| `SLACK_DEFAULT_TIMEZONE` | IANA fallback timezone for deferral cards. Defaults to `TZ`, then UTC. A different requester timezone gets a short label. |
+| `DEFERRAL_TEXT_WAITING` | Event deferral template. Defaults to `Working on it with {who}. Next update by {when}.` |
+| `DEFERRAL_TEXT_CHECKING` | Timed deferral template. Defaults to `Next update by {when}.` |
+| `DEFERRAL_HIDE_AGENT_NAMES` | Use “the team” as the wait target. Default `false`. See [deferral settings](/docs/ui/configuration#slack-deferral-timezone) for placeholders and scope precedence. |
 | `SLACK_ENTERPRISE_INSTALL` | Set to `true` when `SLACK_BOT_TOKEN` comes from an org-wide Enterprise Grid install (`is_enterprise_install` from `oauth.v2.access`). The swarm then accepts deliveries for its enterprise's org-wide install instead of its workspace (default: `false`). See [Slack: Workspace guard](/docs/integrations/slack#workspace-guard) |
 | `SLACK_ALLOW_DEV_SOCKET_MODE` | Set to `true` to explicitly allow a `NODE_ENV=development` API process to connect through Socket Mode (default: `false`) |
 | `SLACK_RENDER_V2` | One persistent task tree per physical Slack thread plus streamed, immutable outcome cards (default: `true`; set `false` to opt out) |

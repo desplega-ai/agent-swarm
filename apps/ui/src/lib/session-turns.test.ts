@@ -1110,33 +1110,54 @@ describe("deferrals", () => {
     ]);
   });
 
-  test("deferralText reads who and when", () => {
-    expect(deferralText(waiting("Picateclas", "17:50"))).toEqual({
+  test("deferralText reads who and when from legacy rows", () => {
+    const legacy = (output: string, deferredUntil?: string, now?: Date) =>
+      deferralText(task({ id: "old", createdAt: at(8), output, deferredUntil }), now);
+    expect(legacy(waiting("Picateclas", "17:50"))).toEqual({
       who: "Picateclas",
       by: "17:50",
     });
-    expect(deferralText("Checking back tomorrow at 09:00")).toEqual({
+    expect(legacy("Checking back tomorrow at 09:00")).toEqual({
       who: null,
       by: "tomorrow 09:00",
     });
     // defer-task writes far dates as "on MM-DD at HH:MM".
-    expect(deferralText("Checking back on 11-02 at 09:00")).toEqual({
+    expect(legacy("Checking back on 11-02 at 09:00")).toEqual({
       who: null,
       by: "11-02 09:00",
     });
-    expect(deferralText('{"status":"pending"}')).toEqual({ who: null, by: null });
+    expect(legacy('{"status":"pending"}')).toEqual({ who: null, by: null });
     // `deferredUntil` wins over the text's time, rendered in the viewer's local timezone.
     const now = new Date(2030, 0, 15, 12, 0);
     const until = (h: number, day = 15) => new Date(2030, 0, day, h, 5).toISOString();
-    expect(deferralText(waiting("Picateclas", "17:50"), until(16), now)).toEqual({
+    expect(legacy(waiting("Picateclas", "17:50"), until(16), now)).toEqual({
       who: "Picateclas",
       by: "16:05",
     });
-    expect(deferralText("Checking back today at 18:38", until(9, 16), now).by).toBe(
-      "tomorrow 09:05",
+    expect(legacy("Checking back today at 18:38", until(9, 16), now).by).toBe("tomorrow 09:05");
+    expect(legacy("Checking back today at 18:38", until(9, 20), now).by).toBe("01-20 09:05");
+    expect(legacy('{"status":"pending"}', until(16), now)).toEqual({ who: null, by: null });
+  });
+
+  test("structured cards use the requester clock and preserve custom text", () => {
+    const t = task({
+      id: "new",
+      createdAt: at(8),
+      deferredAt: at(9),
+      deferredUntil: "2030-12-05T08:00:00Z",
+      waitingOn: "the team",
+      deferralTemplate: "With {who}. Update {when}.",
+      deferralTimezone: "Europe/Madrid",
+      deferralDefaultTimezone: "UTC",
+      output: "opaque",
+    });
+    const now = new Date("2030-12-03T08:00:00Z");
+    expect(isDeferral(t)).toBe(true);
+    expect(deferralText(t, now).text).toBe("With the team. Update Dec 5 09:00 CET.");
+    expect(deferralText({ ...t, statusText: "Editing slide 13 now." }, now).text).toBe(
+      "Editing slide 13 now. Next update by Dec 5 09:00 CET.",
     );
-    expect(deferralText("Checking back today at 18:38", until(9, 20), now).by).toBe("01-20 09:05");
-    expect(deferralText('{"status":"pending"}', until(16), now)).toEqual({ who: null, by: null });
+    expect(isDeferral({ ...t, outputSchema: { type: "string" } })).toBe(false);
   });
 
   test("a deferred task whose output is schema JSON is not a wait line", () => {

@@ -59,3 +59,69 @@ export function formatDeferralDateTime(
   if (daysAhead === 1) return { date: "tomorrow", time };
   return { date: `${t.month}-${t.day}`, time };
 }
+
+export const DEFAULT_DEFERRAL_WAITING = "Working on it with {who}. Next update by {when}.";
+export const DEFAULT_DEFERRAL_CHECKING = "Next update by {when}.";
+const placeholders = ["who", "when", "time", "date", "tz"];
+
+export function validateDeferralTemplate(value: unknown): string | null {
+  if (typeof value !== "string") return "A deferral template must be text";
+  for (const match of value.matchAll(/\{([^{}]*)\}/g)) {
+    if (!placeholders.includes(match[1]!)) return `Unknown deferral placeholder: ${match[0]}`;
+  }
+  return /[{}]/.test(value.replace(/\{[^{}]*\}/g, ""))
+    ? "Unmatched brace in deferral template"
+    : null;
+}
+
+interface DeferralCard {
+  waitingOn?: string;
+  statusText?: string;
+  deferralTemplate?: string;
+  deferralTimezone?: string;
+  deferralDefaultTimezone?: string;
+  deferredUntil?: string;
+}
+
+/** All three surfaces use the same calendar days, clock and literal substitutions. */
+export function renderDeferralCard(card: DeferralCard, now = new Date()) {
+  if (!card.deferralTemplate || !card.deferredUntil) return null;
+  const target = new Date(card.deferredUntil);
+  if (!Number.isFinite(target.getTime())) return null;
+  const zone = isValidTimezone(card.deferralTimezone) ? card.deferralTimezone : "UTC";
+  const day = formatDeferralDateTime(target, now, zone);
+  const date =
+    day.date === "today" || day.date === "tomorrow"
+      ? day.date
+      : new Intl.DateTimeFormat("en-US", { timeZone: zone, month: "short", day: "numeric" }).format(
+          target,
+        );
+  const zoneFormatter = new Intl.DateTimeFormat(zone.startsWith("Europe/") ? "en-GB" : "en-US", {
+    timeZone: zone,
+    timeZoneName: "short",
+  });
+  const tz = zoneFormatter
+    .formatToParts(target)
+    .find((part) => part.type === "timeZoneName")!.value;
+  const defaultZone = new Intl.DateTimeFormat("en-US", {
+    timeZone: isValidTimezone(card.deferralDefaultTimezone) ? card.deferralDefaultTimezone : "UTC",
+  }).resolvedOptions().timeZone;
+  const when = [
+    date === "today" ? "" : date,
+    day.time,
+    zoneFormatter.resolvedOptions().timeZone === defaultZone ? "" : tz,
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const values: Record<string, string> = {
+    who: card.waitingOn ?? "",
+    when,
+    date,
+    time: day.time,
+    tz,
+  };
+  const text = card.statusText
+    ? `${card.statusText} Next update by ${when}.`
+    : card.deferralTemplate.replace(/\{([^{}]+)\}/g, (token, key: string) => values[key] ?? token);
+  return { text, who: card.waitingOn ?? null, by: when };
+}

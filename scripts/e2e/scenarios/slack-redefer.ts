@@ -47,7 +47,7 @@ export const slackRedefer: Scenario = {
         note: "Check the next staging result.",
       });
       expect(!deferred.isError, `Initial defer failed: ${JSON.stringify(deferred)}`);
-      const card = await waitForOutcome(ctx, message.ts, `Waiting on ${lead!.name}`);
+      const card = await waitForOutcome(ctx, message.ts, `Working on it with ${lead!.name}.`);
       await ctx.slack.waitForApiCall("chat.stopStream", {
         timeoutMs: 30_000,
         where: (call) => call.args.ts === card.ts,

@@ -423,6 +423,14 @@ export async function completeTask(
     deferredAt?: string;
     /** The deferral's wake-up ceiling (ISO). Written only with `deferredAt`. */
     deferredUntil?: string;
+    deferralCard?: Pick<
+      AgentTask,
+      | "waitingOn"
+      | "statusText"
+      | "deferralTemplate"
+      | "deferralTimezone"
+      | "deferralDefaultTimezone"
+    >;
     /** Why it completed; see TASK_STATUS_KINDS. Omitted stores NULL (unknown). */
     statusKind?: TaskStatusKindFor<"completed">;
   },
@@ -468,7 +476,12 @@ export async function completeTask(
       }
     }
     if (completed && options?.deferredAt) {
-      completed = await repo.setTaskDeferral(id, options.deferredAt, options.deferredUntil ?? null);
+      completed = await repo.setTaskDeferral(
+        id,
+        options.deferredAt,
+        options.deferredUntil ?? null,
+        options.deferralCard ?? {},
+      );
     }
     if (completed) {
       await dependencies.reconcileTaskPullRequestAttachments(id, completed.agentId, [
@@ -660,27 +673,26 @@ export async function overwriteTerminalTaskResultText(
   id: string,
   patch: { output?: string; failureReason?: string },
 ): Promise<AgentTask | null> {
-  const task = await getTaskById(id);
-  if (!task || !isTerminalTaskStatus(task.status)) return null;
-
-  const output = patch.output !== undefined ? scrubSecrets(patch.output) : (task.output ?? null);
-  const failureReason =
-    patch.failureReason !== undefined
-      ? scrubSecrets(patch.failureReason)
-      : (task.failureReason ?? null);
   const repo = tasksRepo();
-  const row = await getStorage().transaction(async () => {
-    const updated = await repo.overwriteTerminalResultText(id, output, failureReason);
+  return await getStorage().transaction(async () => {
+    const task = await getTaskById(id);
+    if (!task || !isTerminalTaskStatus(task.status)) return null;
+    const output = patch.output !== undefined ? scrubSecrets(patch.output) : (task.output ?? null);
+    const failureReason =
+      patch.failureReason !== undefined
+        ? scrubSecrets(patch.failureReason)
+        : (task.failureReason ?? null);
+    const clearCard =
+      !!task.deferralTemplate && patch.output !== undefined && output !== task.output;
+    const updated = await repo.overwriteTerminalResultText(id, output, failureReason, clearCard);
     if (updated && patch.output !== undefined) {
       await dependencies.reconcileTaskPullRequestAttachments(id, updated.agentId, [
         updated.output,
         updated.vcsProvider === "github" ? updated.vcsUrl : null,
       ]);
     }
-    return updated;
+    return updated ? rowToAgentTask(updated) : task;
   });
-
-  return row ? rowToAgentTask(row) : task;
 }
 
 /**

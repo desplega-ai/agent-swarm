@@ -82,7 +82,7 @@ async function fanOutAndReplyOnce(
         "The quiet deferral card was never settled",
       );
     } else {
-      await waitForOutcome(ctx, message.ts, "Waiting on ");
+      await waitForOutcome(ctx, message.ts, "Working on it with ");
     }
 
     // The draft is not waited on, so it books a Lead follow-up that stays quiet.

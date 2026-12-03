@@ -130,7 +130,18 @@ type SweepTarget = {
 /** Swept in this order. Each row has a unique TEXT key (`idColumn`, default `id`). */
 export const BOOT_SCRUB_TARGETS: readonly SweepTarget[] = [
   { table: "session_logs", columns: ["content"] },
-  { table: "agent_tasks", columns: ["task", "output", "failureReason", "progress"] },
+  {
+    table: "agent_tasks",
+    columns: [
+      "task",
+      "output",
+      "failureReason",
+      "progress",
+      "waitingOn",
+      "statusText",
+      "deferralTemplate",
+    ],
+  },
   { table: "agent_memory", columns: ["name", "content", "summary"], memory: true },
   {
     table: "agent_memory_version",

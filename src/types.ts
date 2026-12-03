@@ -1112,6 +1112,11 @@ export const AgentTaskSchema = z
     deferredAt: z.iso.datetime().optional(),
     // The wake-up ceiling `defer-task` booked; the wake event can come sooner.
     deferredUntil: z.iso.datetime().optional(),
+    waitingOn: z.string().optional(),
+    statusText: z.string().optional(),
+    deferralTemplate: z.string().optional(),
+    deferralTimezone: z.string().optional(),
+    deferralDefaultTimezone: z.string().optional(),
 
     // Context usage aggregates
     compactionCount: z.number().int().min(0).optional(),

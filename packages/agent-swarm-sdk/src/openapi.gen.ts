@@ -738,6 +738,11 @@ export interface components {
             deferredAt?: string;
             /** Format: date-time */
             deferredUntil?: string;
+            waitingOn?: string;
+            statusText?: string;
+            deferralTemplate?: string;
+            deferralTimezone?: string;
+            deferralDefaultTimezone?: string;
             compactionCount?: number;
             peakContextPercent?: number;
             peakContextTokens?: number;

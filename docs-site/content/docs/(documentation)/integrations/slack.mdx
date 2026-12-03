@@ -228,7 +228,7 @@ Each completed Slack ask gets one outcome card containing the full multi-paragra
 
 If Slack refuses the card with a terminal error, or if 5 attempts fail, the renderer records the give-up on the card's database row. It posts one `⚠️ Couldn't deliver this task's reply` warning in the thread. It never retries that card, and a restart does not re-arm it.
 
-Slack shows a deferral as waiting, with the check-back time or the agents being watched and a latest wake-up time. Times use the requester's timezone, falling back to labeled UTC. The same card updates when the continuation reaches its final outcome. Internal notes, checks, and schedule details remain in the task log.
+Slack shows a deferral as waiting, with the check-back time or the agents being watched and a latest wake-up time. Times use the requester's timezone and show a short label when it differs from the default. [Deferral settings](/docs/ui/configuration#slack-deferral-timezone) control the default clock, wording and name visibility. The same card updates when the continuation reaches its final outcome. Internal notes, checks, and schedule details remain in the task log.
 
 A continuation normally resolves its parent's waiting card in place, without posting a duplicate outcome. If it defers again, it creates a new waiting card and the previous card points to it. A continuation posts its own outcome when the original waiting card is missing or cannot be updated. Ordinary scheduled tasks without Slack context remain silent.
 

@@ -554,9 +554,20 @@ declare module "swarm-sdk" {
       taskId: string;
       delayMs?: number;
       runAt?: string;
-      wakeOn?: { event: "task.completed" | "task.failed" | "settled"; taskId: string };
+      wakeOn?:
+        | ({ event: "task.completed" | "task.failed" | "settled"; mode?: "all" | "any" } & (
+            | { taskId: string; taskIds?: never }
+            | { taskIds: string[]; taskId?: never }
+          ))
+        | {
+            event: "vcs.pr.merged" | "vcs.pr.checks_done";
+            source: string;
+            match: Record<string, string | number>;
+          };
       summary: string;
+      output?: string;
       note: string;
+      statusText?: string;
       checks?: string[];
     }): Promise<unknown>;
     task_poll(args?: Record<string, unknown>): Promise<unknown>;

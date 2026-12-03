@@ -308,7 +308,7 @@ async function deferral(ctx: ScenarioContext, bystander: McpConnection) {
     const done = await readTask(ctx, taskId);
     expect(done.status === "completed", `Deferred task is ${String(done.status)}`);
     expect(
-      String(done.output).startsWith("Checking back"),
+      String(done.output).startsWith("Next update by "),
       `Deferred output: ${String(done.output)}`,
     );
     expect(

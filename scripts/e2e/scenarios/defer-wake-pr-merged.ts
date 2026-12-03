@@ -163,10 +163,11 @@ export const deferWakePrMerged: Scenario = {
             pending.event === "vcs.pr.merged",
           `PR wait row is wrong: ${JSON.stringify(pending)}`,
         );
+        const parked = await readTask(ctx, waiter);
+        const target = `the team on the merge for ${repo.toLowerCase()}#2`;
         expect(
-          String((await readTask(ctx, waiter)).output).includes(
-            `Waiting on vcs.pr.merged on github (repo=${repo.toLowerCase()}, number=2)`,
-          ),
+          parked.waitingOn === target &&
+            String(parked.output).startsWith(`Working on it with ${target}. Next update by `),
           "The deferral card does not name the event",
         );
 
