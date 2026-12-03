@@ -18,6 +18,7 @@
  * Exit codes: 0 clean stop (SIGINT/SIGTERM), 1 dev server, local API or copy failure, 2 usage
  * or config error.
  */
+import { existsSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 import {
   parseUiDevArgs,
@@ -79,6 +80,18 @@ async function waitForHttp(url: string, child: Bun.Subprocess, timeoutMs: number
     await Bun.sleep(250);
   }
   throw new Error(`dev server did not answer ${url} within ${timeoutMs} ms`);
+}
+
+/**
+ * Vite's dependency optimizer writes one cache dir per app. Two dev servers that start on a
+ * cold cache both write it, and one answers 504 "Outdated Optimize Dep" for a dependency chunk,
+ * so the dashboard never renders. A cold start takes a private cache dir (removed on exit);
+ * a warm start shares the default one.
+ */
+function coldCacheDir(port: number): string | undefined {
+  const shared = resolve(repoRoot, "apps/ui/node_modules/.vite");
+  if (existsSync(resolve(shared, "deps/_metadata.json"))) return undefined;
+  return `${shared}-cold-${port}-${process.pid}`;
 }
 
 const LOCAL_FLAGS = new Set(["--api", "--fixture", "--state-dir"]);
@@ -227,6 +240,7 @@ export async function main(argv: string[]): Promise<number> {
   const origin = `http://127.0.0.1:${options.port}`;
   // shortcut: swarm key in a loopback-only dev bundle; upgrade to a per-run user token
   // (POST /api/users/{id}/mcp-tokens, revoked on exit) if the UI is ever served beyond loopback.
+  const cacheDir = coldCacheDir(options.port);
   const child = Bun.spawn(
     [
       resolve(repoRoot, "node_modules/.bin/vite"),
@@ -251,6 +265,7 @@ export async function main(argv: string[]): Promise<number> {
         VITE_PROXY_TARGET: options.apiUrl,
         // Agent preview load: no UI telemetry, no nudge or popup overlays.
         VITE_AGENT_PREVIEW: "1",
+        VITE_CACHE_DIR: cacheDir ?? "",
       },
       stdin: "ignore",
       stdout: "pipe",
@@ -273,6 +288,7 @@ export async function main(argv: string[]): Promise<number> {
   };
   const stopLocal = async () => {
     await child.exited;
+    if (cacheDir) rmSync(cacheDir, { recursive: true, force: true });
     await local?.api.stop();
   };
   process.on("SIGINT", stop);
