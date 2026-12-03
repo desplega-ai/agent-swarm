@@ -34896,6 +34896,8 @@ export interface components {
             idempotencyKey?: string;
             requestedByUserId?: string;
             sourceTaskId?: string;
+            sourceStepId?: string;
+            workflowRunId?: string;
         };
         ScriptRunJournalEntry: {
             /** Format: uuid */
@@ -38201,6 +38203,7 @@ export interface operations {
                 scriptName?: string;
                 objectScriptId?: string;
                 objectId?: string;
+                source?: "workflow" | "direct";
                 limit?: number;
                 offset?: number | null;
             };
@@ -38236,6 +38239,8 @@ export interface operations {
                             lastHeartbeatAt?: string;
                             idempotencyKey?: string;
                             requestedByUserId?: string;
+                            sourceStepId?: string;
+                            workflowRunId?: string;
                         }[];
                         total: number;
                     };

@@ -161,7 +161,11 @@ export function ScriptRunsGrid({
         width: 120,
         cellRenderer: (params: { value?: ScriptRunKind; data?: ScriptRunListItem }) =>
           params.value ? (
-            <ScriptRunKindBadge kind={params.value} object={!!params.data?.objectId} />
+            <ScriptRunKindBadge
+              kind={params.value}
+              object={!!params.data?.objectId}
+              step={!!params.data?.workflowRunId}
+            />
           ) : null,
       },
       {

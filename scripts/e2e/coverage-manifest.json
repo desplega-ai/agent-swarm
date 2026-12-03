@@ -917,7 +917,7 @@
       ]
     },
     "workflow-engine-nodes": {
-      "description": "Every executor type runs to a terminal state: instant chain, async fan-out (wait, agent-task, foreach, sub-workflow, human-in-the-loop), SystemOne decision and extraction; code-match and string wait filters run outside the API realm and read only config interpolation sources; swarm-script and sub-workflow nodes act as the creator only when the pinned definition was last saved by the creator, a lead or a person",
+      "description": "Every executor type runs to a terminal state: instant chain, async fan-out (wait, agent-task, foreach, sub-workflow, human-in-the-loop), SystemOne decision and extraction; code-match and string wait filters run outside the API realm and read only config interpolation sources; swarm-script and sub-workflow nodes act as the creator only when the pinned definition was last saved by the creator, a lead or a person; a swarm-script step writes a thin script_runs row (status, error, run and step pointer) that the source=workflow|direct filter splits from direct runs",
       "scenarios": [
         "workflow-engine-instant-nodes",
         "workflow-engine-async-nodes",
@@ -929,6 +929,7 @@
         "workflow-script-node-executor-setting",
         "workflow-executable-config-sources",
         "workflow-edited-script-principal",
+        "workflow-script-node-run-row",
         "workflow-jsonb-unsafe-output"
       ]
     },

@@ -4052,6 +4052,10 @@ export const ScriptRunSchema = z
     requestedByUserId: z.string().optional(),
     /** Task whose session launched the run; the follow-up re-delegation guard reads it. */
     sourceTaskId: z.string().optional(),
+    /** Workflow step that ran this script (`workflowRunId` set) or whose script called it. */
+    sourceStepId: z.string().optional(),
+    /** Set only on the row of a workflow swarm-script step: the run that step belongs to. */
+    workflowRunId: z.string().optional(),
   })
   .openapi("ScriptRun");
 export type ScriptRun = z.infer<typeof ScriptRunSchema>;
