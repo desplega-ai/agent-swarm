@@ -748,6 +748,8 @@ describe("script connections", () => {
       markMigrationApplied(database, "399_role_sections.sql");
       // 406 deletes from role_permissions, which this fixture does not create.
       markMigrationApplied(database, "406_custom_roles_drop_code_running_verbs.sql");
+      // 410 alters script_runs, which this fixture does not create.
+      markMigrationApplied(database, "410_script_runs_workflow_run.sql");
 
       const id = crypto.randomUUID();
       const now = new Date().toISOString();
