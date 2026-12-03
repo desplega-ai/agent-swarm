@@ -1,8 +1,10 @@
 import { Play } from "lucide-react";
-import { motion } from "motion/react";
+import { motion, useReducedMotion } from "motion/react";
+import type { CSSProperties } from "react";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { fmtInt } from "../format";
-import { Kicker, Reveal, SNAPPY } from "../parts";
+import { Reveal, SNAPPY } from "../parts";
 
 /** Hex cells lit on the cover, as `col,row` to opacity. A fixed pattern, not data. */
 const LIT: Record<string, number> = {
@@ -38,8 +40,9 @@ const CELLS = Array.from({ length: 16 }, (_, r) => r - 1).flatMap((row) =>
   })),
 );
 
-/** A honeycomb that lights up behind the title. Decorative. */
+/** A honeycomb that lights up behind the title, then breathes. Decorative. */
 function Hive() {
+  const reduced = useReducedMotion() ?? false;
   return (
     <div
       aria-hidden="true"
@@ -60,14 +63,27 @@ function Hive() {
           />
         ))}
         {CELLS.filter((cell) => LIT[cell.key]).map((cell, i) => (
-          <motion.polygon
+          <motion.g
             key={cell.key}
-            points={cell.points}
-            className="fill-primary"
             initial={{ opacity: 0 }}
-            animate={{ opacity: LIT[cell.key] }}
+            animate={{ opacity: 1 }}
             transition={{ duration: 0.7, delay: (150 + i * 90) / 1000, ease: SNAPPY }}
-          />
+          >
+            {/* After it lights, each cell breathes on its own period. */}
+            <polygon
+              points={cell.points}
+              className={cn("fill-primary", !reduced && "wrapped-breathe")}
+              style={
+                {
+                  opacity: LIT[cell.key],
+                  "--wrapped-lit-hi": LIT[cell.key],
+                  "--wrapped-lit-lo": LIT[cell.key] * 0.25,
+                  "--wrapped-breathe-s": `${2.4 + ((i * 7) % 5) * 0.55}s`,
+                  animationDelay: `${(150 + i * 90) / 1000 + 0.7}s`,
+                } as CSSProperties
+              }
+            />
+          </motion.g>
         ))}
       </svg>
     </div>
@@ -100,43 +116,46 @@ export function CoverSlide({
   onStart: () => void;
 }) {
   const crew = [
-    agents != null ? `${fmtInt(agents)} agents.` : null,
-    people != null ? `${fmtInt(people)} people.` : null,
+    agents != null ? `${fmtInt(agents)} agents` : null,
+    people != null ? `${fmtInt(people)} people` : null,
   ]
     .filter(Boolean)
-    .join(" ");
+    .join(" · ");
+  const line = failed
+    ? "Could not read this year."
+    : quiet
+      ? "Too quiet a year. Come back later."
+      : crew;
   return (
     <>
       <Hive />
-      <div className="wrapped-glow pointer-events-none absolute -bottom-36 -left-16 h-[300px] w-[420px]" />
       <div className="relative flex flex-1 flex-col justify-end">
-        <Kicker index="Your swarm" aside={windowLabel ?? String(year)} delay={250} />
+        {windowLabel ? (
+          <Reveal delay={250}>
+            <p className="font-mono text-meta uppercase tracking-[0.14em] text-muted-foreground">
+              {windowLabel}
+            </p>
+          </Reveal>
+        ) : null}
         <Reveal delay={350}>
-          <h1 className="mt-3.5 text-[68px] font-bold leading-[0.9] tracking-[-0.05em]">
+          <h1 className="mt-3 text-[76px] font-bold leading-[0.88] tracking-[-0.055em]">
             Swarm
             <br />
             Wrapped
           </h1>
         </Reveal>
         <Reveal delay={450}>
-          <div className="mt-1.5 font-mono text-[68px] font-bold leading-none tracking-[-0.06em] text-primary">
+          <div className="mt-1 font-mono text-[76px] font-bold leading-none tracking-[-0.06em] text-primary">
             {year}
           </div>
         </Reveal>
-        <Reveal delay={560}>
-          <p className="mt-[18px] text-[17px] leading-[1.35] text-muted-foreground">
-            {failed ? (
-              "Could not read this year. Reload the page to try again."
-            ) : quiet ? (
-              "This swarm is still warming up. Come back when it has done more work."
-            ) : (
-              <>
-                {crew ? <b className="font-medium text-foreground">{crew}</b> : null} One busy year.
-                Here is how it went.
-              </>
-            )}
-          </p>
-        </Reveal>
+        {line ? (
+          <Reveal delay={560}>
+            <p className="mt-5 font-mono text-[15px] tracking-[0.02em] text-muted-foreground">
+              {line}
+            </p>
+          </Reveal>
+        ) : null}
         <Reveal delay={680}>
           <Button
             onClick={onStart}
@@ -145,13 +164,8 @@ export function CoverSlide({
             className="mt-7 h-[54px] w-full rounded-[14px] text-[17px] font-semibold"
           >
             {loading ? null : <Play />}
-            {loading ? "Counting your year…" : "Start"}
+            {loading ? "Counting…" : "Start"}
           </Button>
-        </Reveal>
-        <Reveal delay={760}>
-          <p className="mt-3.5 text-center font-mono text-meta tracking-[0.06em] text-muted-foreground">
-            Tap right to move on. Tap left to go back.
-          </p>
         </Reveal>
       </div>
     </>

@@ -7,6 +7,8 @@
  * swarm has too little data. A slide with a null headline is skipped.
  */
 
+import type { MediaIcon } from "@/api/types";
+
 /** Calendar year in review. `to` is the earlier of now and the next January 1. */
 export interface WrappedWindow {
   year: number;
@@ -96,31 +98,64 @@ export interface CastChapter {
   biggestCrew: number | null;
 }
 
-/** Chapter 4: Ship log. */
-export interface ShipLogChapter {
-  prLinks: number | null;
-  repos: number | null;
-  slackThreads: number | null;
-  pages: { count: number; views: number } | null;
+/**
+ * One kind of output. The swarm decides which kinds exist: a swarm that
+ * writes no code has no "pr-links", and still has a ship log.
+ */
+export type ShipItemId =
+  | "pr-links"
+  | "repos"
+  | "files"
+  | "pages"
+  | "slack-threads"
+  | "emails"
+  | "issues"
+  | "scheduled-runs"
+  | "workflow-tasks"
+  | "reports"
+  | "research"
+  | "reviews"
+  | "bugs"
+  | "features";
+
+export interface ShipItem {
+  id: ShipItemId;
+  count: number;
 }
 
-export interface OopsLine {
-  label: string;
-  count: number;
+/** Chapter 4: Ship log. Null when `delivered` is null and `items` is empty. */
+export interface ShipLogChapter {
+  /** Every result attached to a task: links, files and pages. */
+  delivered: number | null;
+  /** Kinds with a count above zero: results first, largest first, then automation runs. A failed kind is left out. */
+  items: ShipItem[];
+}
+
+/** One session (a root task and every task that followed it). */
+export interface SessionLine {
+  /** The root task's title. Null when it has none. Never on the receipt: it is free text. */
+  title: string | null;
+  /** The root task's source (for example "slack"). */
+  source: string | null;
+  /** Tasks in the session. */
+  tasks: number;
+  /** Hours from the first task to the last activity. */
+  hours: number | null;
 }
 
 /** Chapter 5: Rhythm. */
 export interface RhythmChapter {
   /** 24 values, hour 0 first, in the viewer's time zone. */
   tasksByHour: number[];
+  /** 7 rows, Monday first, each with 24 values (hour 0 first). */
+  tasksByWeekdayHour: number[][];
   peakHour: number;
   /** 0 = Monday. */
   busiestWeekday: number | null;
   /** Share of tasks with no human behind them, 0 to 100. */
   humanFreePct: number | null;
-  failedTasks: number | null;
-  /** Top failure reasons, most frequent first, at most 3. */
-  oops: OopsLine[];
+  /** The sessions with the most tasks, most first, at most 3. Empty when the source is missing. */
+  longestSessions: SessionLine[];
 }
 
 export interface SwarmWrapped {
@@ -134,18 +169,32 @@ export interface SwarmWrapped {
 
 export type PersonaId =
   | "delegator"
+  | "conductor"
   | "night-owl"
+  | "early-bird"
   | "weekend-warrior"
+  | "marathoner"
+  | "sprinter"
   | "pr-machine"
   | "slack-whisperer"
   | "steady-hand";
+
+/** One short fact under the persona, chosen for that persona. */
+export interface PersonaFact {
+  /** At most 3 words, for example "Night asks". */
+  label: string;
+  /** Already formatted, for example "19%" or "16:00". */
+  value: string;
+}
 
 export interface Persona {
   id: PersonaId;
   /** For example "The Delegator". */
   title: string;
-  /** One line that states the rule behind it, with the person's own number. */
+  /** One short line that states the rule behind it, with the person's own number. */
   reason: string;
+  /** 2 or 3 facts that fit this persona. Not the same 3 for every persona. */
+  facts: PersonaFact[];
 }
 
 /** A person in the picker. */
@@ -154,6 +203,8 @@ export interface WrappedPerson {
   name: string;
   /** Tasks this person started directly in the window. */
   directAsks: number;
+  /** The user's stored avatar. Null shows initials. */
+  avatar: MediaIcon | null;
 }
 
 export interface PersonWrapped {
@@ -173,8 +224,12 @@ export interface PersonWrapped {
   peakHour: number | null;
   /** Share of direct asks between 00:00 and 06:00, 0 to 100. */
   nightPct: number | null;
+  /** Share of direct asks between 05:00 and 09:00, 0 to 100. */
+  earlyPct: number | null;
   /** Share of direct asks on Saturday or Sunday, 0 to 100. */
   weekendPct: number | null;
+  /** Every result attached to the tasks this person started: links, files and pages. */
+  delivered: number | null;
   /** Most frequent task source of the direct asks (for example "slack"). */
   topSource: string | null;
   agentsReached: number | null;

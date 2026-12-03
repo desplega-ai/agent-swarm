@@ -138,7 +138,6 @@ export const tasksHourly: WrappedSql<HourCellRow> = {
 
 export interface TaskStatsRow {
   people: number;
-  failed: number;
   longestHours: number | null;
   repos: number;
   slackThreads: number;
@@ -152,17 +151,16 @@ const TASK_HOURS = {
 
 function taskStatsSql(d: DbQueryDialect): string {
   const w = WINDOW[d]();
-  return `SELECT COUNT(DISTINCT "requestedByUserId") AS people, SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed, MAX(CASE WHEN status = 'completed' AND "finishedAt" IS NOT NULL THEN ${TASK_HOURS[d]} END) AS "longestHours", COUNT(DISTINCT NULLIF("vcsRepo", '')) AS repos, COUNT(DISTINCT ${SLACK_THREAD}) AS "slackThreads", (SELECT MAX(n) FROM (SELECT COUNT(*) AS n FROM agent_tasks WHERE "parentTaskId" IS NOT NULL AND ${w} GROUP BY "parentTaskId") AS crews) AS "biggestCrew" FROM agent_tasks WHERE ${w}`;
+  return `SELECT COUNT(DISTINCT "requestedByUserId") AS people, MAX(CASE WHEN status = 'completed' AND "finishedAt" IS NOT NULL THEN ${TASK_HOURS[d]} END) AS "longestHours", COUNT(DISTINCT NULLIF("vcsRepo", '')) AS repos, COUNT(DISTINCT ${SLACK_THREAD}) AS "slackThreads", (SELECT MAX(n) FROM (SELECT COUNT(*) AS n FROM agent_tasks WHERE "parentTaskId" IS NOT NULL AND ${w} GROUP BY "parentTaskId") AS crews) AS "biggestCrew" FROM agent_tasks WHERE ${w}`;
 }
 
-/** One row: people, failures, the longest task, repos, Slack threads, the biggest crew. */
+/** One row: people, the longest task, repos, Slack threads, the biggest crew. */
 export const taskStats: WrappedSql<TaskStatsRow> = {
   name: "taskStats",
   params: ["from", "to"],
   sql: { sqlite: taskStatsSql("sqlite"), postgres: taskStatsSql("postgres") },
   parse: (r) => ({
     people: num(r.people),
-    failed: num(r.failed),
     longestHours: numOrNull(r.longestHours),
     repos: num(r.repos),
     slackThreads: num(r.slackThreads),
@@ -197,21 +195,108 @@ export const humanFree: WrappedSql<HumanFreeRow> = {
   parse: (r) => ({ humanFree: num(r.humanFree), total: num(r.total) }),
 };
 
-export interface LabelCountRow {
-  label: string;
-  count: number;
+export interface SessionRow {
+  title: string | null;
+  source: string | null;
+  tasks: number;
+  hours: number | null;
 }
 
-function failureReasonsSql(d: DbQueryDialect): string {
-  return `SELECT substr("failureReason", 1, 80) AS label, COUNT(*) AS n FROM agent_tasks WHERE status = 'failed' AND "failureReason" IS NOT NULL AND "failureReason" <> '' AND ${WINDOW[d]()} GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 3`;
+const SESSION_HOURS = {
+  sqlite: `(julianday(s."lastActivityAt") - julianday(s."createdAt")) * 24.0`,
+  postgres: `EXTRACT(EPOCH FROM (s."lastActivityAt" - s."createdAt")) / 3600.0`,
+};
+
+/** A session needs at least this many tasks to count as long. */
+const MIN_SESSION_TASKS = 2;
+
+// The top 3 come from the narrow summaries table first; only those 3 rows read the wide task table.
+function longestSessionsSql(d: DbQueryDialect): string {
+  const top = `SELECT s."rootId" AS "rootId", s.source AS source, s."chainCount" AS tasks, ${SESSION_HOURS[d]} AS hours FROM session_summaries s WHERE ${WINDOW[d]("s.")} AND s."chainCount" >= ${MIN_SESSION_TASKS} ORDER BY s."chainCount" DESC, s."rootId" LIMIT 3`;
+  return `SELECT t.title AS title, top.source AS source, top.tasks AS tasks, top.hours AS hours FROM (${top}) AS top LEFT JOIN agent_tasks t ON t.id = top."rootId" ORDER BY top.tasks DESC, top."rootId"`;
 }
 
-/** The 3 most frequent failure reasons, cut to 80 characters. */
-export const failureReasons: WrappedSql<LabelCountRow> = {
-  name: "failureReasons",
+/** The 3 sessions that started in the year with the most tasks. Fails on an API without `session_summaries`. */
+export const longestSessions: WrappedSql<SessionRow> = {
+  name: "longestSessions",
   params: ["from", "to"],
-  sql: { sqlite: failureReasonsSql("sqlite"), postgres: failureReasonsSql("postgres") },
-  parse: (r) => ({ label: String(r.label ?? "").trim(), count: num(r.n) }),
+  sql: { sqlite: longestSessionsSql("sqlite"), postgres: longestSessionsSql("postgres") },
+  parse: (r) => {
+    const hours = numOrNull(r.hours);
+    return {
+      title: typeof r.title === "string" && r.title.trim() ? r.title.trim() : null,
+      source: strOrNull(r.source),
+      tasks: num(r.tasks),
+      hours: hours === null ? null : Math.max(0, hours),
+    };
+  },
+};
+
+export interface ShipTasksRow {
+  emails: number;
+  issues: number;
+  scheduledRuns: number;
+  workflowTasks: number;
+  reports: number;
+  research: number;
+  reviews: number;
+  bugs: number;
+  features: number;
+}
+
+/** Task sources that are issue trackers (`AgentTaskSourceSchema` in src/types.ts). */
+const ISSUE_SOURCES = "('linear', 'jira')";
+
+const countIf = (condition: string, alias: string) =>
+  `SUM(CASE WHEN ${condition} THEN 1 ELSE 0 END) AS "${alias}"`;
+const completedOfType = (types: string, alias: string) =>
+  countIf(`status = 'completed' AND "taskType" IN (${types})`, alias);
+
+function shipTasksSql(d: DbQueryDialect): string {
+  return `SELECT COUNT(DISTINCT NULLIF("agentmailThreadId", '')) AS emails, ${[
+    countIf(`source IN ${ISSUE_SOURCES}`, "issues"),
+    countIf(`"scheduleId" IS NOT NULL`, "scheduledRuns"),
+    countIf(`source = 'workflow'`, "workflowTasks"),
+    completedOfType("'report'", "reports"),
+    completedOfType("'research'", "research"),
+    completedOfType("'review', 'github-review'", "reviews"),
+    completedOfType("'bug'", "bugs"),
+    completedOfType("'feature'", "features"),
+  ].join(", ")} FROM agent_tasks WHERE ${WINDOW[d]()}`;
+}
+
+/** One row over the tasks of the year: the ship log kinds that are not attachments. */
+export const shipTasks: WrappedSql<ShipTasksRow> = {
+  name: "shipTasks",
+  params: ["from", "to"],
+  sql: { sqlite: shipTasksSql("sqlite"), postgres: shipTasksSql("postgres") },
+  parse: (r) => ({
+    emails: num(r.emails),
+    issues: num(r.issues),
+    scheduledRuns: num(r.scheduledRuns),
+    workflowTasks: num(r.workflowTasks),
+    reports: num(r.reports),
+    research: num(r.research),
+    reviews: num(r.reviews),
+    bugs: num(r.bugs),
+    features: num(r.features),
+  }),
+};
+
+export interface ShipAttachmentsRow {
+  delivered: number;
+  files: number;
+}
+
+/** Attachments added in the year: all of them, and the files among them. `created_at` is ISO text on SQLite. */
+export const shipAttachments: WrappedSql<ShipAttachmentsRow> = {
+  name: "shipAttachments",
+  params: ["from", "to"],
+  sql: {
+    sqlite: `SELECT COUNT(*) AS delivered, ${countIf("kind IN ('agent-fs', 'shared-fs')", "files")} FROM task_attachments WHERE created_at >= ?1 AND created_at < ?2`,
+    postgres: `SELECT COUNT(*) AS delivered, ${countIf("kind IN ('agent-fs', 'shared-fs')", "files")} FROM task_attachments WHERE created_at >= $1::timestamptz AND created_at < $2::timestamptz`,
+  },
+  parse: (r) => ({ delivered: num(r.delivered), files: num(r.files) }),
 };
 
 export interface AgentTasksRow {
@@ -248,18 +333,15 @@ export const castCost: WrappedSql<AgentCostRow> = {
   parse: (r) => ({ agentId: String(r.agentId ?? ""), costUsd: num(r.costUsd) }),
 };
 
-function prLinksSql(d: DbQueryDialect, byUser: boolean): string {
-  const user = byUser
-    ? ` AND t."requestedByUserId" = ${d === "sqlite" ? "?3" : "$3"} AND ${NOT_HUMAN_FREE[d]("t.")}`
-    : "";
-  return `SELECT COUNT(DISTINCT a.url) AS "prLinks" FROM task_attachments a JOIN agent_tasks t ON t.id = a.task_id WHERE ${WINDOW[d]("t.")}${user} AND ${PR_URL}`;
+function prLinksSql(d: DbQueryDialect): string {
+  return `SELECT COUNT(DISTINCT a.url) AS "prLinks" FROM task_attachments a JOIN agent_tasks t ON t.id = a.task_id WHERE ${WINDOW[d]("t.")} AND ${PR_URL}`;
 }
 
 /** Distinct PR and MR links attached to the tasks of the year. */
 export const prLinks: WrappedSql<number> = {
   name: "prLinks",
   params: ["from", "to"],
-  sql: { sqlite: prLinksSql("sqlite", false), postgres: prLinksSql("postgres", false) },
+  sql: { sqlite: prLinksSql("sqlite"), postgres: prLinksSql("postgres") },
   parse: (r) => num(r.prLinks),
 };
 
@@ -362,16 +444,14 @@ export interface PersonStatsRow {
   agents: number;
   repos: number;
   slackThreads: number;
-  topSource: string | null;
 }
 
 function personStatsSql(d: DbQueryDialect): string {
   const p = d === "sqlite" ? "?3" : "$3";
-  const w = WINDOW[d]();
-  return `SELECT COUNT(*) AS "totalTasks", COUNT(DISTINCT "agentId") AS agents, COUNT(DISTINCT NULLIF("vcsRepo", '')) AS repos, COUNT(DISTINCT ${SLACK_THREAD}) AS "slackThreads", (SELECT source FROM agent_tasks WHERE ${DIRECT_ASK[d](3)} AND ${w} GROUP BY source ORDER BY COUNT(*) DESC, source LIMIT 1) AS "topSource" FROM agent_tasks WHERE "requestedByUserId" = ${p} AND ${NOT_HUMAN_FREE[d]()} AND ${w}`;
+  return `SELECT COUNT(*) AS "totalTasks", COUNT(DISTINCT "agentId") AS agents, COUNT(DISTINCT NULLIF("vcsRepo", '')) AS repos, COUNT(DISTINCT ${SLACK_THREAD}) AS "slackThreads" FROM agent_tasks WHERE "requestedByUserId" = ${p} AND ${NOT_HUMAN_FREE[d]()} AND ${WINDOW[d]()}`;
 }
 
-/** One row over every task of the person (direct and inherited), plus the top source of the direct asks. */
+/** One row over every task of the person, direct and inherited. */
 export const personStats: WrappedSql<PersonStatsRow> = {
   name: "personStats",
   params: ["from", "to", "user"],
@@ -381,16 +461,41 @@ export const personStats: WrappedSql<PersonStatsRow> = {
     agents: num(r.agents),
     repos: num(r.repos),
     slackThreads: num(r.slackThreads),
-    topSource: strOrNull(r.topSource),
   }),
 };
 
-/** Distinct PR and MR links on the tasks of one person. */
-export const personPrLinks: WrappedSql<number> = {
-  name: "personPrLinks",
+export interface SourceCountRow {
+  source: string | null;
+  asks: number;
+}
+
+/** Direct asks of one person per task source: a few rows. */
+export const personSources: WrappedSql<SourceCountRow> = {
+  name: "personSources",
   params: ["from", "to", "user"],
-  sql: { sqlite: prLinksSql("sqlite", true), postgres: prLinksSql("postgres", true) },
-  parse: (r) => num(r.prLinks),
+  sql: {
+    sqlite: `SELECT source AS source, COUNT(*) AS asks FROM agent_tasks WHERE ${DIRECT_ASK.sqlite(3)} AND ${WINDOW.sqlite()} GROUP BY 1`,
+    postgres: `SELECT source AS source, COUNT(*) AS asks FROM agent_tasks WHERE ${DIRECT_ASK.postgres(3)} AND ${WINDOW.postgres()} GROUP BY 1`,
+  },
+  parse: (r) => ({ source: strOrNull(r.source), asks: num(r.asks) }),
+};
+
+export interface PersonAttachmentsRow {
+  prLinks: number;
+  delivered: number;
+}
+
+function personAttachmentsSql(d: DbQueryDialect): string {
+  const p = d === "sqlite" ? "?3" : "$3";
+  return `SELECT COUNT(DISTINCT CASE WHEN ${PR_URL} THEN a.url END) AS "prLinks", COUNT(*) AS delivered FROM task_attachments a JOIN agent_tasks t ON t.id = a.task_id WHERE ${WINDOW[d]("t.")} AND t."requestedByUserId" = ${p} AND ${NOT_HUMAN_FREE[d]("t.")}`;
+}
+
+/** Attachments on the tasks of one person: distinct PR and MR links, and every attachment. */
+export const personAttachments: WrappedSql<PersonAttachmentsRow> = {
+  name: "personAttachments",
+  params: ["from", "to", "user"],
+  sql: { sqlite: personAttachmentsSql("sqlite"), postgres: personAttachmentsSql("postgres") },
+  parse: (r) => ({ prLinks: num(r.prLinks), delivered: num(r.delivered) }),
 };
 
 function personValueSql(d: DbQueryDialect): string {
@@ -412,7 +517,9 @@ export const ALL_QUERIES: readonly WrappedSql<unknown>[] = [
   taskStats,
   medianTask,
   humanFree,
-  failureReasons,
+  longestSessions,
+  shipTasks,
+  shipAttachments,
   castTasks,
   castCost,
   prLinks,
@@ -422,6 +529,7 @@ export const ALL_QUERIES: readonly WrappedSql<unknown>[] = [
   personDaily,
   personHourly,
   personStats,
-  personPrLinks,
+  personSources,
+  personAttachments,
   personValue,
 ];

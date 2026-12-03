@@ -10,15 +10,34 @@
  * paper). Amber stays the stamp.
  */
 .wrapped-receipt {
-  --wrapped-paper: oklch(0.955 0.012 85);
-  --wrapped-ink: oklch(0.24 0.006 286);
-  --wrapped-ink-dim: oklch(0.46 0.008 286);
+  --wrapped-paper: oklch(0.948 0.014 84);
+  --wrapped-paper-edge: oklch(0.86 0.02 80);
+  --wrapped-ink: oklch(0.2 0.008 286);
+  --wrapped-ink-dim: oklch(0.45 0.01 286);
+  --wrapped-shadow: oklch(0.08 0.005 286 / 0.7);
+  --wrapped-lip-shadow: oklch(0.1 0.005 286 / 0.55);
+}
+
+/* The paper sheet: a soft drop shadow and an edge that is a little darker. */
+.wrapped-paper {
+  background-color: var(--wrapped-paper);
+  box-shadow:
+    0 2px 0 0 var(--wrapped-paper-edge) inset,
+    -1px 0 0 0 var(--wrapped-paper-edge) inset,
+    1px 0 0 0 var(--wrapped-paper-edge) inset,
+    0 40px 70px -24px var(--wrapped-shadow),
+    0 12px 24px -12px var(--wrapped-shadow);
+}
+
+/* The shadow the printer lip casts on the paper that comes out under it. */
+.wrapped-lip-shadow {
+  background: linear-gradient(180deg, var(--wrapped-lip-shadow), transparent);
 }
 
 /* The torn edge under the receipt. */
 .wrapped-tear {
   background: conic-gradient(from -45deg at 50% 100%, var(--wrapped-paper) 90deg, transparent 0)
-    0 0 / 28px 14px repeat-x;
+    0 0 / 22px 11px repeat-x;
 }
 
 /* Dotted leader between a receipt label and its value. */
@@ -56,8 +75,107 @@
   animation: wrapped-progress var(--wrapped-slide-ms, 6000ms) linear forwards;
 }
 
+/*
+ * The background color fields drift: slow, transform only, four different
+ * paths and periods. A negative delay starts each one mid-path.
+ */
+@keyframes wrapped-drift-a {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(90px, 70px, 0) scale(1.18) rotate(25deg);
+  }
+  100% {
+    transform: translate3d(30px, 150px, 0) scale(0.92) rotate(-10deg);
+  }
+}
+
+@keyframes wrapped-drift-b {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1.05);
+  }
+  50% {
+    transform: translate3d(-120px, 60px, 0) scale(0.88);
+  }
+  100% {
+    transform: translate3d(-40px, -90px, 0) scale(1.2);
+  }
+}
+
+@keyframes wrapped-drift-c {
+  0% {
+    transform: translate3d(0, 0, 0) scale(0.95);
+  }
+  50% {
+    transform: translate3d(110px, -80px, 0) scale(1.15);
+  }
+  100% {
+    transform: translate3d(60px, 40px, 0) scale(1);
+  }
+}
+
+@keyframes wrapped-drift-d {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1.1);
+  }
+  50% {
+    transform: translate3d(-90px, -110px, 0) scale(0.9);
+  }
+  100% {
+    transform: translate3d(-150px, 20px, 0) scale(1.08);
+  }
+}
+
+.wrapped-drift-a,
+.wrapped-drift-b,
+.wrapped-drift-c,
+.wrapped-drift-d {
+  will-change: transform;
+  animation: var(--wrapped-drift-name) var(--wrapped-drift-s, 30s) ease-in-out infinite alternate;
+}
+
+.wrapped-drift-a {
+  --wrapped-drift-name: wrapped-drift-a;
+  animation-delay: -7s;
+}
+
+.wrapped-drift-b {
+  --wrapped-drift-name: wrapped-drift-b;
+  animation-delay: -13s;
+}
+
+.wrapped-drift-c {
+  --wrapped-drift-name: wrapped-drift-c;
+  animation-delay: -4s;
+}
+
+.wrapped-drift-d {
+  --wrapped-drift-name: wrapped-drift-d;
+  animation-delay: -19s;
+}
+
+/* Cover hive cells breathe. */
+@keyframes wrapped-breathe {
+  from {
+    opacity: var(--wrapped-lit-lo, 0.2);
+  }
+  to {
+    opacity: var(--wrapped-lit-hi, 1);
+  }
+}
+
+.wrapped-breathe {
+  animation: wrapped-breathe var(--wrapped-breathe-s, 3s) ease-in-out infinite alternate;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .wrapped-progress {
+  .wrapped-progress,
+  .wrapped-breathe,
+  .wrapped-drift-a,
+  .wrapped-drift-b,
+  .wrapped-drift-c,
+  .wrapped-drift-d {
     animation: none;
   }
 }

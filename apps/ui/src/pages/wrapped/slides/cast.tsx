@@ -1,14 +1,35 @@
-import { motion } from "motion/react";
+import { Network, Timer } from "lucide-react";
+import { AgentAvatar } from "@/components/shared/agent-avatar";
+import { harnessLabel } from "@/components/shared/harness-cell";
+import { HarnessIcon } from "@/components/shared/harness-icon";
 import { cn } from "@/lib/utils";
 import { fmtInt } from "../format";
-import { Award, BigNumber, Caption, CountUp, Kicker, Reveal, Stat, SWIFT } from "../parts";
-import type { CastAward, CastChapter } from "../types";
+import { Award, BigNumber, Caption, CountUp, Kicker, Reveal } from "../parts";
+import type { CastAward, CastChapter, CastMember } from "../types";
+import { fmtLength, GrowBar } from "./slide-parts";
 
 const AWARD_LABEL: Record<CastAward, string> = {
   workhorse: "Workhorse",
   frugal: "Most frugal",
   "deep-thinker": "Deep thinker",
 };
+
+/** `claude` logo, or the word when there is no logo, plus `$1.56 / task`. */
+function MemberLine({ member }: { member: CastMember }) {
+  return (
+    <div className="mt-1 flex items-center gap-1.5 font-mono text-[11px] leading-none text-muted-foreground">
+      {member.harness ? (
+        <span className="flex items-center gap-1" title={harnessLabel(member.harness)}>
+          <HarnessIcon harness={member.harness} className="size-3 opacity-90" />
+          <span className="sr-only">{harnessLabel(member.harness)}</span>
+        </span>
+      ) : null}
+      {member.costPerTaskUsd != null ? (
+        <span className="tabular-nums">${member.costPerTaskUsd.toFixed(2)} / task</span>
+      ) : null}
+    </div>
+  );
+}
 
 /** Chapter 3: the agents that did the work, with awards. */
 export function CastSlide({
@@ -20,36 +41,15 @@ export function CastSlide({
   index: string;
   onTick: () => void;
 }) {
-  const top = cast.members[0];
   const max = Math.max(1, ...cast.members.map((m) => m.tasks));
-  const minis = [
-    cast.longestTaskHours != null ? (
-      <Reveal key="marathon" delay={900} className="rounded-xl border bg-surface px-3 py-2.5">
-        <Award>Marathon</Award>
-        <Stat
-          className="mt-2"
-          value={`${cast.longestTaskHours.toFixed(1)} h`}
-          valueClassName="text-lg"
-          label={
-            cast.longestTaskHours >= 48
-              ? `one task, about ${Math.round(cast.longestTaskHours / 24)} days`
-              : "one task, start to finish"
-          }
-        />
-      </Reveal>
-    ) : null,
-    cast.biggestCrew != null ? (
-      <Reveal key="crew" delay={980} className="rounded-xl border bg-surface px-3 py-2.5">
-        <Award>Biggest crew</Award>
-        <Stat
-          className="mt-2"
-          value={fmtInt(cast.biggestCrew)}
-          valueClassName="text-lg"
-          label="child tasks from one ask"
-        />
-      </Reveal>
-    ) : null,
-  ].filter(Boolean);
+  const chips = [
+    cast.longestTaskHours != null
+      ? { key: "long", Icon: Timer, value: fmtLength(cast.longestTaskHours), label: "longest task" }
+      : null,
+    cast.biggestCrew != null
+      ? { key: "crew", Icon: Network, value: fmtInt(cast.biggestCrew), label: "biggest crew" }
+      : null,
+  ].filter((chip) => chip !== null);
 
   return (
     <>
@@ -57,73 +57,75 @@ export function CastSlide({
       <Kicker index={index} title="The cast" />
       <div className="mt-3.5 flex items-end gap-4">
         <Reveal delay={160}>
-          <BigNumber size={cast.totalAgents >= 100 ? 104 : 132}>
+          <BigNumber size={cast.totalAgents >= 100 ? 104 : 124}>
             <CountUp value={cast.totalAgents} onStart={onTick} />
           </BigNumber>
         </Reveal>
-        <Reveal delay={320} className="pb-3">
-          <Caption className="text-xl">
-            agents on the crew.
-            {top ? (
-              <>
-                {" "}
-                <span className="text-primary">{top.name}</span> carried {Math.round(top.sharePct)}%
-                of the load.
-              </>
-            ) : null}
-          </Caption>
+        <Reveal delay={320} className="pb-2.5">
+          <Caption className="text-xl">agents on the crew.</Caption>
         </Reveal>
       </div>
-      <ol className="mt-3.5 flex flex-col">
+      <ol className="mt-5 flex flex-col gap-3">
         {cast.members.map((m, i) => (
           <Reveal
             key={m.agentId}
-            delay={420 + i * 70}
-            className={cn(
-              "relative grid grid-cols-[26px_1fr_auto] items-center gap-2 pt-2 pb-[9px]",
-              i > 0 && "border-t border-border-subtle",
-            )}
+            delay={420 + i * 80}
+            className="grid grid-cols-[36px_1fr_auto] items-center gap-x-3"
           >
-            <span className="font-mono text-meta text-muted-foreground">
-              {String(i + 1).padStart(2, "0")}
-            </span>
+            <AgentAvatar
+              agentId={m.agentId}
+              agentName={m.name}
+              size="lg"
+              className={cn(
+                "row-span-2",
+                i === 0 && "ring-2 ring-primary ring-offset-2 ring-offset-card",
+              )}
+            />
             <div className="min-w-0">
-              <div className="flex items-center gap-2 text-base font-semibold tracking-[-0.01em]">
+              <div className="flex items-center gap-2 text-[15px] font-semibold leading-tight tracking-[-0.01em]">
                 <span className="truncate">{m.name}</span>
                 {m.award ? <Award>{AWARD_LABEL[m.award]}</Award> : null}
               </div>
-              <div className="mt-0.5 truncate font-mono text-meta text-muted-foreground">
-                {[
-                  m.harness,
-                  m.costPerTaskUsd != null
-                    ? `$${m.costPerTaskUsd.toFixed(2)} per task, list price`
-                    : null,
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </div>
+              <MemberLine member={m} />
             </div>
-            <div className="text-right font-mono text-sm font-bold tabular-nums">
+            <div className="text-right font-mono text-sm font-bold leading-tight tabular-nums">
               {fmtInt(m.tasks)}
-              <small className="block text-[10px] font-normal text-muted-foreground">tasks</small>
+              <span className="block text-[10px] font-normal text-muted-foreground">tasks</span>
             </div>
-            <span className="absolute right-0 -bottom-px left-[34px] h-0.5" aria-hidden="true">
-              <motion.b
-                initial={{ scaleX: 0 }}
-                animate={{ scaleX: 1 }}
-                transition={{ duration: 0.9, delay: (520 + i * 70) / 1000, ease: SWIFT }}
-                className={cn(
-                  "block h-full origin-left rounded-full",
-                  i === 0 ? "bg-primary" : "bg-foreground/30",
-                )}
-                style={{ width: `${(m.tasks / max) * 100}%` }}
-              />
-            </span>
+            <GrowBar
+              share={m.tasks / max}
+              delay={520 + i * 80}
+              className={i === 0 ? "bg-primary" : "bg-foreground/30"}
+              trackClassName="col-span-2 mt-1.5 h-[3px]"
+            />
           </Reveal>
         ))}
       </ol>
-      {minis.length > 0 ? (
-        <div className="mt-auto grid grid-cols-2 gap-2.5 pt-3.5">{minis}</div>
+      {chips.length > 0 ? (
+        <div className="mt-auto grid grid-cols-2 gap-2.5 pt-4">
+          {chips.map(({ key, Icon, value, label }, i) => (
+            <Reveal
+              key={key}
+              delay={980 + i * 80}
+              className="flex items-center gap-2.5 rounded-xl border bg-surface px-3 py-2.5"
+            >
+              <span
+                className="grid size-8 shrink-0 place-items-center rounded-[9px] bg-primary/15 text-primary"
+                aria-hidden="true"
+              >
+                <Icon className="size-4" />
+              </span>
+              <span className="min-w-0">
+                <span className="block font-mono text-[17px] font-bold leading-none tracking-[-0.03em] tabular-nums">
+                  {value}
+                </span>
+                <span className="mt-1 block truncate text-[11px] leading-none text-muted-foreground">
+                  {label}
+                </span>
+              </span>
+            </Reveal>
+          ))}
+        </div>
       ) : null}
     </>
   );

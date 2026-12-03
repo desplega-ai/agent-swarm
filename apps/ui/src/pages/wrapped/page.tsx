@@ -1,4 +1,5 @@
 import { ArrowLeft } from "lucide-react";
+import { MotionConfig } from "motion/react";
 import { useEffect, useRef } from "react";
 import { Link, Navigate, useLocation, useParams } from "react-router-dom";
 import { HiveLoadingScreen } from "@/components/shared/hive-loading-screen";
@@ -6,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { useCurrentUser } from "@/contexts/current-user-context";
 import { useUrlSearchState } from "@/hooks/use-url-search-state";
 import { AccessNote } from "./access-note";
-import { type TuneInput, useWrappedAudio } from "./audio";
+import { useWrappedAudio } from "./audio";
 import {
   usePersonWrapped,
   useSwarmWrapped,
@@ -21,12 +22,13 @@ import { ClimbSlide } from "./slides/climb";
 import { CoverSlide } from "./slides/cover";
 import { PersonNumbersSlide, PersonPending } from "./slides/person";
 import { PersonaSlide } from "./slides/persona";
+import { PERSONA_IDS } from "./slides/persona-visuals";
 import { RhythmSlide } from "./slides/rhythm";
 import { SavingsSlide, savingsHeadline } from "./slides/savings";
 import { ShareSlide } from "./slides/share";
 import { hasShipLog, ShipLogSlide } from "./slides/ship-log";
 import { Stories, type StorySlide } from "./stories";
-import type { SwarmWrapped, WrappedWindow } from "./types";
+import type { PersonaId, PersonWrapped, WrappedWindow } from "./types";
 import "./wrapped.css";
 
 /** No swarm ran before this year. */
@@ -37,13 +39,18 @@ function lastMonthOf(window: WrappedWindow): number {
   return new Date(new Date(window.to).getTime() - 1).getMonth();
 }
 
-/** The data the tune is made from. */
-function tuneInput(swarm: SwarmWrapped | undefined): TuneInput {
-  return {
-    tasksByMonth: swarm?.climb?.tasksByMonth ?? Array(12).fill(0),
-    valueByMonth: swarm?.savings?.listValueByMonth ?? null,
-    tasksByHour: swarm?.rhythm?.tasksByHour ?? Array(24).fill(0),
-  };
+/**
+ * Dev only: `?persona=<id>` shows that persona's slide for the picked person,
+ * to review all ten drawings against real data. Production ignores it.
+ */
+function withPersonaPreview(person: PersonWrapped | null, id: string | null): PersonWrapped | null {
+  if (!import.meta.env.DEV || !person?.persona || !id) return person;
+  if (!(PERSONA_IDS as string[]).includes(id)) return person;
+  const title = `The ${id
+    .split("-")
+    .map((w) => (w === "pr" ? "PR" : w.charAt(0).toUpperCase() + w.slice(1)))
+    .join(" ")}`;
+  return { ...person, persona: { ...person.persona, id: id as PersonaId, title } };
 }
 
 /**
@@ -86,12 +93,15 @@ export default function WrappedPage() {
 
 function WrappedStories({ year }: { year: number }) {
   const { searchParams, setParam, setParams } = useUrlSearchState();
-  const userId = searchParams.get("user") || null;
   const swarmQuery = useSwarmWrapped(year, true);
   const peopleQuery = useWrappedPeople(year, true);
+  const { userId: meId } = useCurrentUser();
+  // `?user=` wins. Without it, the signed-in person starts picked when they are on the list.
+  const userId =
+    searchParams.get("user") ||
+    (meId && peopleQuery.data?.some((p) => p.userId === meId) ? meId : null);
   const personQuery = usePersonWrapped(year, userId);
   const audio = useWrappedAudio();
-  const { userId: meId } = useCurrentUser();
 
   // Leaving the page stops the tune.
   const audioRef = useRef(audio);
@@ -100,7 +110,7 @@ function WrappedStories({ year }: { year: number }) {
 
   const swarm = swarmQuery.data;
   const people = peopleQuery.data ?? [];
-  const person = personQuery.data ?? null;
+  const person = withPersonaPreview(personQuery.data ?? null, searchParams.get("persona"));
   const personName = person?.name ?? people.find((p) => p.userId === userId)?.name ?? "this person";
   const lastMonth = swarm ? lastMonthOf(swarm.window) : 11;
   // A swarm below the data minimum has no chapter: the cover says so and nothing follows.
@@ -125,7 +135,7 @@ function WrappedStories({ year }: { year: number }) {
           failed={!swarmQuery.isLoading && !swarm}
           quiet={quiet}
           onStart={() => {
-            audio.start(tuneInput(swarm));
+            audio.start();
             goTo(1);
           }}
         />
@@ -238,5 +248,10 @@ function WrappedStories({ year }: { year: number }) {
     ? Math.max(0, Math.min(slides.length - 1, requested - 1))
     : 0;
 
-  return <Stories year={year} slides={slides} index={index} onIndexChange={goTo} audio={audio} />;
+  return (
+    // Reduced motion: motion keeps opacity and drops every transform.
+    <MotionConfig reducedMotion="user">
+      <Stories year={year} slides={slides} index={index} onIndexChange={goTo} audio={audio} />
+    </MotionConfig>
+  );
 }

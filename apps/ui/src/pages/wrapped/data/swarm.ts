@@ -17,12 +17,14 @@ import {
   castCost,
   castTasks,
   costByMonth,
-  failureReasons,
   humanFree,
+  longestSessions,
   medianTask,
   numOrNull,
   pages,
   prLinks,
+  shipAttachments,
+  shipTasks,
   taskStats,
   tasksDaily,
   tasksHourly,
@@ -34,6 +36,7 @@ import {
   growthMultiple,
   longestStreak,
   monthTotals,
+  shipItems,
   summarizeHours,
   wrappedWindow,
 } from "./series";
@@ -121,7 +124,9 @@ export async function loadSwarmWrapped(
     stats,
     median,
     humanFreeRows,
-    oops,
+    sessionRows,
+    shipTaskRows,
+    attachmentRows,
     agentTasks,
     agentCosts,
     prRows,
@@ -136,7 +141,9 @@ export async function loadSwarmWrapped(
     runWrappedSql(taskStats, dialect, values),
     runWrappedSql(medianTask, dialect, values),
     runWrappedSql(humanFree, dialect, values),
-    runWrappedSql(failureReasons, dialect, values),
+    runWrappedSql(longestSessions, dialect, values),
+    runWrappedSql(shipTasks, dialect, values),
+    runWrappedSql(shipAttachments, dialect, values),
     runWrappedSql(castTasks, dialect, values),
     runWrappedSql(castCost, dialect, values),
     runWrappedSql(prLinks, dialect, values),
@@ -229,18 +236,17 @@ export async function loadSwarmWrapped(
     };
   }
 
-  const shipLog: ShipLogChapter = {
+  const items = shipItems({
     prLinks: prRows?.[0] ?? null,
-    repos: summary?.repos ?? null,
-    slackThreads: summary?.slackThreads ?? null,
-    pages: pageRows?.[0] ?? null,
-  };
-  const hasShipLog = [
-    shipLog.prLinks,
-    shipLog.repos,
-    shipLog.slackThreads,
-    shipLog.pages?.count,
-  ].some((n) => !!n);
+    pages: pageRows?.[0]?.count ?? null,
+    stats: summary,
+    tasks: shipTaskRows?.[0] ?? null,
+    attachments: attachmentRows?.[0] ?? null,
+  });
+  const delivered = attachmentRows?.[0]?.delivered ?? null;
+  // Nothing delivered and no kind above zero: no slide, as with a failed source.
+  const shipLog: ShipLogChapter | null =
+    !delivered && items.length === 0 ? null : { delivered, items };
 
   let rhythm: RhythmChapter | null = null;
   const hours = hourly ? summarizeHours(hourly) : null;
@@ -248,13 +254,13 @@ export async function loadSwarmWrapped(
     const hf = humanFreeRows?.[0];
     rhythm = {
       tasksByHour: hours.byHour,
+      tasksByWeekdayHour: hours.byWeekdayHour,
       peakHour: hours.peakHour,
       busiestWeekday: hours.busiestWeekday,
       humanFreePct: hf && hf.total > 0 ? (hf.humanFree / hf.total) * 100 : null,
-      failedTasks: summary?.failed ?? null,
-      oops: (oops ?? []).filter((o) => o.label).map((o) => ({ label: o.label, count: o.count })),
+      longestSessions: sessionRows ?? [],
     };
   }
 
-  return { window, climb, savings, cast, shipLog: hasShipLog ? shipLog : null, rhythm };
+  return { window, climb, savings, cast, shipLog, rhythm };
 }

@@ -1,6 +1,7 @@
-// Pure math over the query rows: the window, the daily and hourly series, the cast awards.
+// Pure math over the query rows: the window, the daily and hourly series, the cast awards, the ship log.
 
-import type { CastAward, WrappedDay, WrappedWindow } from "../types";
+import type { CastAward, ShipItem, WrappedDay, WrappedWindow } from "../types";
+import type { ShipAttachmentsRow, ShipTasksRow, SourceCountRow, TaskStatsRow } from "./queries";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** A growth multiple needs at least this many months with tasks. */
@@ -9,6 +10,14 @@ export const MIN_GROWTH_MONTHS = 2;
 export const AWARD_MIN_SHARE_OF_TOP = 0.05;
 /** Hours 0 to 5 count as night. */
 const NIGHT_END_HOUR = 6;
+/** Hours 5 to 8 count as early (05:00 to 09:00). Hour 5 is night and early. */
+const EARLY_START_HOUR = 5;
+const EARLY_END_HOUR = 9;
+
+/** Calendar days in a window, a started day counted whole. */
+export function windowDays(window: WrappedWindow): number {
+  return Math.max(0, Math.ceil((Date.parse(window.to) - Date.parse(window.from)) / DAY_MS));
+}
 
 /**
  * The calendar year in the viewer's current UTC offset. `to` is the earlier
@@ -77,12 +86,16 @@ export interface HourCell {
 export interface HourSummary {
   /** 24 values, hour 0 first. */
   byHour: number[];
+  /** 7 rows, Monday first, each with 24 values (hour 0 first). */
+  byWeekdayHour: number[][];
   /** Null without tasks. */
   peakHour: number | null;
   /** 0 = Monday. Null without tasks. */
   busiestWeekday: number | null;
   /** 0 to 100. Null without tasks. */
   nightPct: number | null;
+  /** 0 to 100. Null without tasks. */
+  earlyPct: number | null;
   /** 0 to 100. Null without tasks. */
   weekendPct: number | null;
   total: number;
@@ -100,23 +113,30 @@ export function summarizeHours(cells: readonly HourCell[]): HourSummary {
   const byHour = new Array<number>(24).fill(0);
   // Monday first: SQL weekday 1 (Monday) becomes 0, 0 (Sunday) becomes 6.
   const byWeekday = new Array<number>(7).fill(0);
+  const byWeekdayHour = Array.from({ length: 7 }, () => new Array<number>(24).fill(0));
   let total = 0;
   let night = 0;
+  let early = 0;
   let weekend = 0;
   for (const cell of cells) {
     if (cell.hour < 0 || cell.hour > 23 || cell.weekday < 0 || cell.weekday > 6) continue;
+    const weekday = (cell.weekday + 6) % 7;
     byHour[cell.hour] += cell.tasks;
-    byWeekday[(cell.weekday + 6) % 7] += cell.tasks;
+    byWeekday[weekday] += cell.tasks;
+    byWeekdayHour[weekday][cell.hour] += cell.tasks;
     total += cell.tasks;
     if (cell.hour < NIGHT_END_HOUR) night += cell.tasks;
+    if (cell.hour >= EARLY_START_HOUR && cell.hour < EARLY_END_HOUR) early += cell.tasks;
     if (cell.weekday === 0 || cell.weekday === 6) weekend += cell.tasks;
   }
   const pct = (n: number) => (total > 0 ? (n / total) * 100 : null);
   return {
     byHour,
+    byWeekdayHour,
     peakHour: argMax(byHour),
     busiestWeekday: argMax(byWeekday),
     nightPct: pct(night),
+    earlyPct: pct(early),
     weekendPct: pct(weekend),
     total,
   };
@@ -149,4 +169,67 @@ export function castAwards(
   const deep = pick((a, b) => a > b);
   if (deep !== null) awards[deep] = "deep-thinker";
   return awards;
+}
+
+/** Runs of automation: they rank after the results, because a run is not a thing shipped. */
+const RUN_KINDS: ReadonlySet<ShipItem["id"]> = new Set(["scheduled-runs", "workflow-tasks"]);
+
+/**
+ * Every ship log kind with a count above zero: results first, largest first,
+ * then the automation runs. A null source leaves its kinds out.
+ */
+export function shipItems(sources: {
+  prLinks: number | null;
+  pages: number | null;
+  stats: Pick<TaskStatsRow, "repos" | "slackThreads"> | null;
+  tasks: ShipTasksRow | null;
+  attachments: Pick<ShipAttachmentsRow, "files"> | null;
+}): ShipItem[] {
+  const { stats, tasks, attachments } = sources;
+  const counts: [ShipItem["id"], number | null | undefined][] = [
+    ["pr-links", sources.prLinks],
+    ["repos", stats?.repos],
+    ["files", attachments?.files],
+    ["pages", sources.pages],
+    ["slack-threads", stats?.slackThreads],
+    ["emails", tasks?.emails],
+    ["issues", tasks?.issues],
+    ["scheduled-runs", tasks?.scheduledRuns],
+    ["workflow-tasks", tasks?.workflowTasks],
+    ["reports", tasks?.reports],
+    ["research", tasks?.research],
+    ["reviews", tasks?.reviews],
+    ["bugs", tasks?.bugs],
+    ["features", tasks?.features],
+  ];
+  const items: ShipItem[] = [];
+  for (const [id, count] of counts) if (count && count > 0) items.push({ id, count });
+  // A stable sort keeps the list order on a tie.
+  return items.sort(
+    (a, b) => Number(RUN_KINDS.has(a.id)) - Number(RUN_KINDS.has(b.id)) || b.count - a.count,
+  );
+}
+
+/** The most frequent source (a tie goes to the first by name) and the Slack share, 0 to 100. */
+export function topSource(rows: readonly SourceCountRow[]): {
+  source: string | null;
+  slackPct: number | null;
+} | null {
+  const total = rows.reduce((sum, row) => sum + row.asks, 0);
+  if (total <= 0) return null;
+  let best: SourceCountRow | null = null;
+  for (const row of rows) {
+    if (!row.source || row.asks <= 0) continue;
+    if (
+      !best ||
+      row.asks > best.asks ||
+      (row.asks === best.asks && row.source < (best.source ?? ""))
+    ) {
+      best = row;
+    }
+  }
+  const slack = rows
+    .filter((row) => row.source === "slack")
+    .reduce((sum, row) => sum + row.asks, 0);
+  return { source: best?.source ?? null, slackPct: (slack / total) * 100 };
 }

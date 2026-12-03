@@ -1,6 +1,8 @@
-import { fmtHour, fmtInt, fmtUsdCompact } from "../format";
-import { BigNumber, Caption, CountUp, Kicker, MonthBars, Reveal, Stat } from "../parts";
+import { ArrowRight } from "lucide-react";
+import { fmtCompact, fmtInt, fmtUsdCompact } from "../format";
+import { BigNumber, Caption, CountUp, Kicker, MonthBars, Reveal } from "../parts";
 import type { PersonWrapped } from "../types";
+import { MiniStat } from "./slide-parts";
 
 /** A person slide while their year loads, or when it could not be read. */
 export function PersonPending({ name, loading }: { name: string; loading: boolean }) {
@@ -13,7 +15,10 @@ export function PersonPending({ name, loading }: { name: string; loading: boolea
   );
 }
 
-/** The person's year in numbers: direct asks, the fan-out, and six facts. */
+/** A count worth a tile: not null, not zero. */
+const shown = (n: number | null | undefined): n is number => n != null && n > 0;
+
+/** The person's year in numbers: direct asks, the fan-out, and up to six tiles. */
 export function PersonNumbersSlide({
   person,
   lastMonth,
@@ -23,73 +28,78 @@ export function PersonNumbersSlide({
   lastMonth: number;
   onTick: () => void;
 }) {
-  const facts = [
-    { key: "days", value: person.activeDays, label: "active days" },
-    person.agentsReached != null
-      ? { key: "agents", value: person.agentsReached, label: "agents reached" }
+  const tiles = [
+    shown(person.delivered)
+      ? { key: "delivered", value: person.delivered, label: "delivered" }
       : null,
-    person.reposReached != null
-      ? { key: "repos", value: person.reposReached, label: "repos touched" }
+    shown(person.activeDays)
+      ? { key: "days", value: person.activeDays, label: "active days" }
       : null,
-    person.prLinks != null ? { key: "prs", value: person.prLinks, label: "PR links" } : null,
-    person.slackThreads != null
+    shown(person.agentsReached)
+      ? { key: "agents", value: person.agentsReached, label: "agents" }
+      : null,
+    shown(person.prLinks) ? { key: "prs", value: person.prLinks, label: "PR links" } : null,
+    shown(person.slackThreads)
       ? { key: "slack", value: person.slackThreads, label: "Slack threads" }
       : null,
-    person.biggestDay
-      ? { key: "day", value: person.biggestDay.tasks, label: "asks on the biggest day" }
+    shown(person.reposReached)
+      ? { key: "repos", value: person.reposReached, label: "repos" }
+      : null,
+    person.biggestDay && shown(person.biggestDay.tasks)
+      ? { key: "day", value: person.biggestDay.tasks, label: "best day" }
       : null,
   ]
-    .filter((fact) => fact !== null)
+    .filter((tile) => tile !== null)
     .slice(0, 6);
+  const listValue = shown(person.listValueUsd) ? person.listValueUsd : null;
+  const fanned = person.totalTasks > person.directAsks;
 
   return (
     <>
       <div className="wrapped-glow pointer-events-none absolute top-14 -right-40 size-[380px]" />
       <Kicker index={person.name} title="The year in numbers" />
       <Reveal delay={160} className="mt-[22px]">
-        <BigNumber size={86}>
+        <BigNumber size={person.directAsks >= 100_000 ? 76 : 92}>
           <CountUp value={person.directAsks} onStart={onTick} />
         </BigNumber>
       </Reveal>
       <Reveal delay={320}>
-        <Caption className="mt-3.5">
-          asks from {person.name}.
-          {person.totalTasks > person.directAsks ? (
-            <>
-              {" "}
-              They fanned out into <span className="text-primary">{fmtInt(person.totalTasks)}</span>{" "}
-              tasks.
-            </>
+        <Caption className="mt-3 flex flex-wrap items-center gap-x-2">
+          <span>asks.</span>
+          {fanned ? (
+            <span className="flex items-center gap-2 text-primary">
+              <ArrowRight className="size-5" aria-hidden="true" />
+              <span>
+                {fmtInt(person.totalTasks)} <span className="text-muted-foreground">tasks</span>
+              </span>
+            </span>
           ) : null}
         </Caption>
       </Reveal>
       <Reveal delay={440} className="mt-auto">
-        <MonthBars values={person.asksByMonth} lastMonth={lastMonth} height={110} delay={500} />
-        <p className="mt-2 flex justify-between text-xs text-muted-foreground">
-          <span>Direct asks by month</span>
-          {person.peakHour != null ? <span>Peak hour {fmtHour(person.peakHour)}</span> : null}
-        </p>
+        <MonthBars values={person.asksByMonth} lastMonth={lastMonth} height={230} delay={500} />
       </Reveal>
-      <Reveal
-        delay={600}
-        className="mt-4 grid grid-cols-3 border-t border-border-subtle [&>*]:py-3.5 [&>*]:pr-2 [&>*:not(:nth-child(3n+1))]:border-l [&>*:not(:nth-child(3n+1))]:border-border-subtle [&>*:not(:nth-child(3n+1))]:pl-3 [&>*:nth-child(n+4)]:border-t [&>*:nth-child(n+4)]:border-border-subtle"
-      >
-        {facts.map((fact) => (
-          <Stat
-            key={fact.key}
-            value={fmtInt(fact.value)}
-            label={fact.label}
-            valueClassName="text-2xl"
-          />
-        ))}
-      </Reveal>
-      {person.listValueUsd != null ? (
-        <Reveal delay={700}>
-          <p className="pt-1 text-xs text-muted-foreground">
-            The work {person.name} started:{" "}
-            <span className="font-mono text-foreground">{fmtUsdCompact(person.listValueUsd)}</span>{" "}
-            at list prices.
-          </p>
+      {tiles.length > 0 || listValue != null ? (
+        <Reveal
+          delay={1100}
+          className="mt-5 grid grid-cols-3 gap-x-3 gap-y-4 border-t border-border-subtle pt-4"
+        >
+          {tiles.map((tile, i) => (
+            <MiniStat
+              key={tile.key}
+              value={
+                tile.value >= 100_000 ? (
+                  fmtCompact(tile.value)
+                ) : (
+                  <CountUp value={tile.value} delay={1160 + i * 60} />
+                )
+              }
+              label={tile.label}
+            />
+          ))}
+          {listValue != null && tiles.length < 6 ? (
+            <MiniStat value={fmtUsdCompact(listValue)} label="list value" />
+          ) : null}
         </Reveal>
       ) : null}
     </>

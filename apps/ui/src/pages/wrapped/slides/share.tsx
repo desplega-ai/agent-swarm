@@ -1,5 +1,4 @@
 import { Copy, Download, RotateCcw } from "lucide-react";
-import { motion } from "motion/react";
 import { useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -7,11 +6,12 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import type { SfxName } from "../audio";
 import { canCopyImage, copyPng, downloadBlob, RECEIPT_H, RECEIPT_W, receiptPng } from "../export";
-import { Kicker, Reveal, SWIFT } from "../parts";
+import { Reveal } from "../parts";
 import { Receipt } from "../receipt";
 import type { PersonWrapped, SwarmWrapped } from "../types";
 
-const PREVIEW_W = 320;
+/** The preview fills the stage's content width. */
+const PREVIEW_W = 364;
 const PREVIEW_SCALE = PREVIEW_W / RECEIPT_W;
 
 function slug(name: string): string {
@@ -42,9 +42,9 @@ function Toggle({
 }
 
 /**
- * The last slide: the receipt, scaled into the stage, with its privacy
- * switches and the export. "Hide cost" starts on, so a quick share carries
- * no dollar figure.
+ * The last slide: the share card, scaled into the stage, prints its receipt
+ * (with the print sound, then the fanfare). Under it the privacy switches and
+ * the export. "Hide cost" starts on, so a quick share carries no dollar figure.
  */
 export function ShareSlide({
   swarm,
@@ -65,12 +65,12 @@ export function ShareSlide({
   sfxRef.current = sfx;
   const canCopy = canCopyImage();
 
-  useEffect(() => {
-    // The receipt prints, then the fanfare.
-    sfxRef.current("print");
-    const timer = window.setTimeout(() => sfxRef.current("fanfare"), 900);
-    return () => window.clearTimeout(timer);
-  }, []);
+  const fanfare = useRef<number | undefined>(undefined);
+  const onPrinted = () => {
+    // The paper tears off, then the fanfare.
+    fanfare.current = window.setTimeout(() => sfxRef.current("fanfare"), 280);
+  };
+  useEffect(() => () => window.clearTimeout(fanfare.current), []);
 
   const year = swarm.window.year;
   const fileName = `swarm-wrapped-${year}${person && !hideNames ? `-${slug(person.name)}` : ""}.png`;
@@ -105,51 +105,32 @@ export function ShareSlide({
 
   return (
     <>
-      <Kicker index="Share" title="Your receipt" delay={60} />
-      <Reveal delay={160} className="relative mx-auto mt-6 p-2.5">
-        <div data-no-tap>
-          {(
-            [
-              "left-0 top-0 border-t border-l",
-              "right-0 top-0 border-t border-r",
-              "bottom-0 left-0 border-b border-l",
-              "right-0 bottom-0 border-r border-b",
-            ] as const
-          ).map((corner) => (
-            <span
-              key={corner}
-              aria-hidden="true"
-              className={`absolute size-3 border-foreground/35 ${corner}`}
-            />
-          ))}
-          <span className="absolute -top-2 right-2.5 -translate-y-full font-mono text-[9.5px] tracking-[0.06em] text-muted-foreground">
-            4:5 · {RECEIPT_W} x {RECEIPT_H}
-          </span>
-          <motion.div
-            initial={{ opacity: 0, y: -28 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.7, delay: 0.2, ease: SWIFT }}
-            className="overflow-hidden rounded-xl"
-            style={{ width: PREVIEW_W, height: RECEIPT_H * PREVIEW_SCALE }}
-            role="img"
-            aria-label="Your Swarm Wrapped receipt"
+      <Reveal delay={60} className="-mt-3">
+        <div
+          data-no-tap
+          role="img"
+          aria-label="Your Swarm Wrapped receipt"
+          className="overflow-hidden rounded-2xl ring-1 ring-border"
+          style={{ width: PREVIEW_W, height: RECEIPT_H * PREVIEW_SCALE }}
+        >
+          <div
+            className="origin-top-left"
+            style={{ width: RECEIPT_W, height: RECEIPT_H, transform: `scale(${PREVIEW_SCALE})` }}
           >
-            <div
-              className="origin-top-left"
-              style={{ width: RECEIPT_W, height: RECEIPT_H, transform: `scale(${PREVIEW_SCALE})` }}
-            >
-              <Receipt
-                ref={receiptRef}
-                swarm={swarm}
-                person={person}
-                hideCost={hideCost}
-                hideNames={hideNames}
-              />
-            </div>
-          </motion.div>
+            <Receipt
+              ref={receiptRef}
+              swarm={swarm}
+              person={person}
+              hideCost={hideCost}
+              hideNames={hideNames}
+              print
+              onPrintStart={() => sfxRef.current("print")}
+              onPrinted={onPrinted}
+            />
+          </div>
         </div>
       </Reveal>
-      <Reveal delay={320} className="mt-3 flex flex-col gap-2.5">
+      <Reveal delay={260} className="mt-3">
         <div data-no-tap className="flex flex-col gap-2.5">
           <div className="grid grid-cols-2 gap-2.5">
             <Toggle label="Hide cost" checked={hideCost} onChange={setHideCost} />
@@ -180,7 +161,7 @@ export function ShareSlide({
           </div>
         </div>
       </Reveal>
-      <Reveal delay={420} className="mt-auto flex justify-center">
+      <Reveal delay={360} className="mt-auto flex justify-center">
         <Button variant="ghost" size="sm" onClick={onReplay} className="font-mono text-xs">
           <RotateCcw />
           Watch again

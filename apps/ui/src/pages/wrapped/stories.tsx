@@ -14,7 +14,40 @@ import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { cn } from "@/lib/utils";
 import type { WrappedAudio } from "./audio";
-import { SNAPPY } from "./parts";
+import { Backdrop, moodFor } from "./backdrop";
+import { BrandLogo } from "./brand";
+import { SNAPPY, SWIFT } from "./parts";
+
+/**
+ * The slide change: the new slide slides in from the side it comes from and
+ * settles from a slight scale, the old one drifts the other way and fades.
+ * Transform and opacity only. Reduced motion: a plain fade.
+ */
+const TURN = {
+  enter: (dir: number) => ({ opacity: 0, x: dir * 64, scale: 0.96 }),
+  center: {
+    opacity: 1,
+    x: 0,
+    scale: 1,
+    transition: {
+      opacity: { duration: 0.4, ease: SNAPPY },
+      x: { duration: 0.7, ease: SWIFT },
+      scale: { duration: 0.8, ease: SWIFT },
+    },
+  },
+  exit: (dir: number) => ({
+    opacity: 0,
+    x: dir * -40,
+    scale: 1.03,
+    transition: { duration: 0.24, ease: SNAPPY },
+  }),
+};
+
+const FADE = {
+  enter: { opacity: 0 },
+  center: { opacity: 1, transition: { duration: 0.42, ease: SNAPPY } },
+  exit: { opacity: 0, transition: { duration: 0.2, ease: SNAPPY } },
+};
 
 /** One story slide. */
 export interface StorySlide {
@@ -102,6 +135,15 @@ export function Stories({
   const last = slides.length - 1;
   const autoAdvance = !reduced && !slide?.wait && index < last;
   const amber = Boolean(slide?.amber);
+  // Forward moves enter from the right, back moves from the left.
+  const prevIndex = useRef(index);
+  const direction = index >= prevIndex.current ? 1 : -1;
+  const [changes, setChanges] = useState(0);
+  useEffect(() => {
+    if (prevIndex.current === index) return;
+    prevIndex.current = index;
+    setChanges((n) => n + 1);
+  }, [index]);
 
   const goTo = (next: number) => {
     const target = Math.max(0, Math.min(last, next));
@@ -178,6 +220,7 @@ export function Stories({
               amber ? "opacity-100" : "opacity-0",
             )}
           />
+          <Backdrop mood={moodFor(slide.key, amber)} pulse={changes} reduced={reduced} />
           <div
             data-wrapped-chrome
             className={cn(
@@ -215,9 +258,9 @@ export function Stories({
                         "block h-full origin-left rounded-full",
                         amber ? "bg-primary-foreground" : "bg-foreground",
                       )}
-                      style={{
-                        transform: `scaleX(${i < index || (i === index && !s.wait) ? 1 : 0})`,
-                      }}
+                      // The current slide is full when it runs no timer: it waits for
+                      // the viewer, or reduced motion stops the timer.
+                      style={{ transform: `scaleX(${i <= index ? 1 : 0})` }}
                     />
                   )}
                 </span>
@@ -225,7 +268,7 @@ export function Stories({
             </div>
             <div className="mt-3 flex items-center justify-between">
               <div className="flex items-center gap-2 text-xs font-semibold">
-                <HexMark />
+                <BrandLogo size={22} />
                 Swarm Wrapped
               </div>
               <div className="pointer-events-auto flex items-center gap-1">
@@ -247,17 +290,20 @@ export function Stories({
                 >
                   {pad2(index + 1)} / {pad2(slides.length)}
                 </span>
-                {/* Reduced motion never advances by itself: nothing to pause. */}
-                {reduced ? null : (
+                {/* Only a slide that moves by itself can pause. Elsewhere the
+                    button is gone (not greyed out), and its slot stays so the
+                    counter does not jump. Reduced motion never advances. */}
+                {reduced ? null : autoAdvance ? (
                   <ChromeButton
                     label={paused ? "Play slides" : "Pause slides"}
                     shortcut="Space"
                     amber={amber}
-                    disabled={!autoAdvance}
                     onClick={togglePause}
                   >
                     {paused ? <Play /> : <Pause />}
                   </ChromeButton>
+                ) : (
+                  <span aria-hidden="true" className="size-8" />
                 )}
                 <ChromeButton
                   label={audio.muted ? "Turn sound on" : "Turn sound off"}
@@ -278,14 +324,16 @@ export function Stories({
           <p className="sr-only" aria-live={paused || !autoAdvance ? "polite" : "off"}>
             {`${index + 1} of ${slides.length}: ${slide.label}`}
           </p>
-          <AnimatePresence initial={false}>
+          <AnimatePresence initial={false} custom={direction}>
             <motion.article
               key={slide.key}
+              custom={direction}
+              variants={reduced ? FADE : TURN}
+              initial="enter"
+              animate="center"
+              exit="exit"
               aria-roledescription="slide"
               aria-label={`${index + 1} of ${slides.length}: ${slide.label}`}
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1, transition: { duration: 0.42, ease: SNAPPY } }}
-              exit={{ opacity: 0, transition: { duration: 0.2, ease: SNAPPY } }}
               className="absolute inset-0 flex flex-col px-7 pt-[84px] pb-[30px]"
             >
               {slide.content}
@@ -301,8 +349,8 @@ export function Stories({
         <KeyButton label="Next slide" disabled={index === last} onClick={next}>
           →
         </KeyButton>
-        <span>or tap a side to move</span>
-        {reduced ? null : (
+        <span>or tap a side</span>
+        {!autoAdvance ? null : (
           <span className="hidden items-center gap-1.5 sm:inline-flex">
             <span aria-hidden="true">·</span>
             <Kbd aria-hidden="true">Space</Kbd>
@@ -319,7 +367,6 @@ function ChromeButton({
   label,
   shortcut,
   amber,
-  disabled,
   onClick,
   to,
   children,
@@ -327,8 +374,6 @@ function ChromeButton({
   label: string;
   shortcut?: string;
   amber: boolean;
-  /** Off on a slide that waits for the viewer: nothing moves, so nothing to pause. */
-  disabled?: boolean;
   onClick?: () => void;
   to?: string;
   children: ReactNode;
@@ -353,7 +398,6 @@ function ChromeButton({
       aria-label={label}
       title={label}
       aria-keyshortcuts={shortcut}
-      disabled={disabled}
       onClick={onClick}
       className={className}
     >
@@ -385,27 +429,5 @@ function KeyButton({
     >
       {children}
     </button>
-  );
-}
-
-/** The hexagon mark from the mockup. */
-export function HexMark({ size = 16, className }: { size?: number; className?: string }) {
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      aria-hidden="true"
-      className={cn("shrink-0", className)}
-    >
-      <path
-        d="M12 2.5 20.2 7.25v9.5L12 21.5 3.8 16.75v-9.5Z"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinejoin="round"
-      />
-      <path d="M12 8.2 15.3 10.1v3.8L12 15.8 8.7 13.9v-3.8Z" fill="currentColor" />
-    </svg>
   );
 }

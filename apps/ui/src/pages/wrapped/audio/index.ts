@@ -1,15 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { renderSfx, renderTune, SFX_SAMPLE_RATE, TUNE_SAMPLE_RATE } from "./synth";
-
-/** The data the tune is made from. Arrays may hold zeros. */
-export interface TuneInput {
-  /** 12 values. */
-  tasksByMonth: number[];
-  /** 12 values, or null: the bass then follows `tasksByMonth`. */
-  valueByMonth: number[] | null;
-  /** 24 values. */
-  tasksByHour: number[];
-}
+import { renderSfx, SFX_SAMPLE_RATE } from "./synth";
+// A 64 s instrumental made with ElevenLabs Music. Vite emits it as its own
+// file: the browser fetches it only on Start.
+import trackUrl from "./track.mp3";
 
 export type SfxName = "tick" | "print" | "reveal" | "fanfare";
 
@@ -17,8 +10,8 @@ export interface WrappedAudio {
   /** Persisted across visits. Starts unmuted. */
   muted: boolean;
   toggleMuted(): void;
-  /** Call from a click handler (autoplay policy). Renders the tune and loops it. */
-  start(input: TuneInput): void;
+  /** Call from a click handler (autoplay policy). Loads the track and loops it. */
+  start(): void;
   stop(): void;
   /** No-op when muted or before `start`. */
   sfx(name: SfxName): void;
@@ -43,9 +36,25 @@ function writeMuted(muted: boolean) {
   }
 }
 
+/** The track fades over its last seconds, so the loop point is not a hard cut. */
+const LOOP_FADE_S = 1.5;
+const TRACK_GAIN = 0.7;
+
 function toBuffer(ctx: AudioContext, data: Float32Array, rate: number): AudioBuffer {
   const buf = ctx.createBuffer(1, data.length, rate);
   buf.getChannelData(0).set(data);
+  return buf;
+}
+
+async function loadTrack(ctx: AudioContext): Promise<AudioBuffer> {
+  const res = await fetch(trackUrl);
+  if (!res.ok) throw new Error(`Wrapped track: ${res.status}`);
+  const buf = await ctx.decodeAudioData(await res.arrayBuffer());
+  const fade = Math.min(buf.length, Math.round(LOOP_FADE_S * buf.sampleRate));
+  for (let c = 0; c < buf.numberOfChannels; c++) {
+    const data = buf.getChannelData(c);
+    for (let i = 0; i < fade; i++) data[data.length - 1 - i] *= i / fade;
+  }
   return buf;
 }
 
@@ -55,9 +64,13 @@ export function useWrappedAudio(): WrappedAudio {
   const ctxRef = useRef<AudioContext | null>(null);
   const masterRef = useRef<GainNode | null>(null);
   const tuneRef = useRef<{ src: AudioBufferSourceNode; gain: GainNode } | null>(null);
+  const trackRef = useRef<Promise<AudioBuffer> | null>(null);
+  /** Rises on every start and stop: a track that loads late for an old start stays silent. */
+  const playRef = useRef(0);
   const sfxCache = useRef(new Map<SfxName, AudioBuffer>());
 
   const fadeOutTune = useCallback(() => {
+    playRef.current++;
     const ctx = ctxRef.current;
     const tune = tuneRef.current;
     tuneRef.current = null;
@@ -88,34 +101,41 @@ export function useWrappedAudio(): WrappedAudio {
     }
   }, []);
 
-  const start = useCallback(
-    (input: TuneInput) => {
-      if (typeof AudioContext === "undefined") return;
-      let ctx = ctxRef.current;
-      if (!ctx) {
-        ctx = new AudioContext();
-        const master = ctx.createGain();
-        master.gain.value = mutedRef.current ? 0 : 1;
-        master.connect(ctx.destination);
-        ctxRef.current = ctx;
-        masterRef.current = master;
-      }
-      void ctx.resume();
-      const master = masterRef.current;
-      if (!master) return;
-      fadeOutTune();
-      const src = ctx.createBufferSource();
-      src.buffer = toBuffer(ctx, renderTune(input), TUNE_SAMPLE_RATE);
-      src.loop = true;
-      const gain = ctx.createGain();
-      gain.gain.value = 0;
-      gain.gain.linearRampToValueAtTime(0.8, ctx.currentTime + 0.4);
-      src.connect(gain).connect(master);
-      src.start();
-      tuneRef.current = { src, gain };
-    },
-    [fadeOutTune],
-  );
+  const start = useCallback(() => {
+    if (typeof AudioContext === "undefined") return;
+    let ctx = ctxRef.current;
+    if (!ctx) {
+      ctx = new AudioContext();
+      const master = ctx.createGain();
+      master.gain.value = mutedRef.current ? 0 : 1;
+      master.connect(ctx.destination);
+      ctxRef.current = ctx;
+      masterRef.current = master;
+    }
+    void ctx.resume();
+    fadeOutTune();
+    const play = playRef.current;
+    const live = ctx;
+    trackRef.current ??= loadTrack(live);
+    trackRef.current
+      .then((buffer) => {
+        const master = masterRef.current;
+        if (play !== playRef.current || ctxRef.current !== live || !master) return;
+        const src = live.createBufferSource();
+        src.buffer = buffer;
+        src.loop = true;
+        const gain = live.createGain();
+        gain.gain.value = 0;
+        gain.gain.linearRampToValueAtTime(TRACK_GAIN, live.currentTime + 0.4);
+        src.connect(gain).connect(master);
+        src.start();
+        tuneRef.current = { src, gain };
+      })
+      .catch(() => {
+        // No track (offline, blocked): the story runs with the sound effects only.
+        trackRef.current = null;
+      });
+  }, [fadeOutTune]);
 
   const sfx = useCallback((name: SfxName) => {
     const ctx = ctxRef.current;
@@ -135,8 +155,10 @@ export function useWrappedAudio(): WrappedAudio {
   useEffect(() => {
     const cache = sfxCache.current;
     return () => {
+      playRef.current++;
       tuneRef.current?.src.stop();
       tuneRef.current = null;
+      trackRef.current = null;
       cache.clear();
       void ctxRef.current?.close();
       ctxRef.current = null;
