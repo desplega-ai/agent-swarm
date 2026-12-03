@@ -131,7 +131,10 @@ function SessionPanelBody({
   initialSelection,
 }: SessionPanelProps) {
   const { userId } = useCurrentUser();
-  // A person who cannot start sessions gets the notice only: no picker.
+  // Reading follows the Sessions page, starting follows `task.create.own`. A
+  // Viewer keeps their sessions and the picker. A role without Sessions gets
+  // the notice only: no picker.
+  const mayRead = useCanSee("sessions");
   const mayCreate = useCan("task.create.own");
   const store = storage === undefined ? defaultStorage() : storage;
   const storageKey = `session-panel:last:${storageNamespace ? `${storageNamespace}:` : ""}${pageKey}`;
@@ -147,11 +150,11 @@ function SessionPanelBody({
     q: debouncedQuery.trim() || undefined,
     requestedByUserId: userId ?? undefined,
     limit: 20,
-    enabled: !!userId && mayCreate,
+    enabled: !!userId && mayRead,
   });
   const items = userId ? (list.data?.sessions ?? []) : [];
 
-  const isNew = !mayCreate || selected === NEW_SESSION;
+  const isNew = !mayRead || selected === NEW_SESSION;
   // The trigger label comes from the session itself: a search can filter it
   // out of the list, and one created a moment ago can lag the list.
   const { data: selectedDetail } = useSession(isNew ? undefined : selected);
@@ -200,13 +203,20 @@ function SessionPanelBody({
         ) : null}
       </div>
 
-      {mayCreate ? (
+      {mayRead ? (
         <div className="border-b border-border px-3 py-2">
           <SessionPicker
             selected={selected}
             selectedLabel={
-              isNew ? "New session" : selectedRoot ? sessionLabel(selectedRoot) : "Session"
+              isNew
+                ? mayCreate
+                  ? "New session"
+                  : "Pick a session"
+                : selectedRoot
+                  ? sessionLabel(selectedRoot)
+                  : "Session"
             }
+            canCreate={mayCreate}
             sessions={items}
             isLoading={list.isLoading}
             query={query}

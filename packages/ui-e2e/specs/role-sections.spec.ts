@@ -668,17 +668,82 @@ test.describe("role sections @local", () => {
     expect(count(new RegExp(`^/api/tasks/${missing}$`)), "missing task reads").toBe(1);
   });
 
-  test("a role with no pages is told it cannot start sessions", async ({ api, asUser }) => {
-    await giveRole(api, userId, "zero", { areas: {}, sections: [] });
-    const page = await (await asUser(userId)).open();
-    const whoami = whoamiOk(page);
+  test("a Viewer keeps their page sessions in the panel, and a role with no pages is told it cannot start sessions", async ({
+    api,
+    asUser,
+  }) => {
+    // As a Requester, the person starts a session about Appearance.
+    await api.put(`/api/users/${userId}/roles`, { roles: ["requester"] });
+    const user = await asUser(userId);
+    const root = await user.api.post<{ id: string }>("/api/tasks", {
+      task: "e2e viewer panel session",
+      source: "ui",
+      contextKey: `task:ui:route:settings.appearance:${crypto.randomUUID()}`,
+      requestedByUserId: userId,
+    });
+    await api.post(`/api/tasks/${root.id}/cancel`, {});
+
+    // A Viewer reads Sessions: the panel keeps the session and the picker, with no create control.
+    await api.put(`/api/users/${userId}/roles`, { roles: ["viewer"] });
+    const page = await user.open();
+    let whoami = whoamiOk(page);
     await page.goto("/settings/appearance");
+    await whoami;
+    await page.getByRole("button", { name: "Session about this page" }).click();
+    const panel = page.getByTestId("session-panel");
+    await panel.getByRole("combobox", { name: "Sessions for this page" }).click();
+    const list = page.locator('ul[aria-label="Sessions"]');
+    await expect(list.getByRole("button", { name: /e2e viewer panel session/ })).toBeVisible({
+      timeout: POLL_TIMEOUT,
+    });
+    await expect(list.getByRole("button", { name: "New session" })).toHaveCount(0);
+    await list.getByRole("button", { name: /e2e viewer panel session/ }).click();
+    await expect(panel.getByRole("link", { name: "Open in Sessions" })).toBeVisible();
+    await expect(panel.getByText("e2e viewer panel session").first()).toBeVisible({
+      timeout: POLL_TIMEOUT,
+    });
+    await expect(panel.getByRole("button", { name: "Start session" })).toHaveCount(0);
+
+    // No pages: the notice only, even with that session stored as the last pick.
+    await giveRole(api, userId, "zero", { areas: {}, sections: [] });
+    whoami = whoamiOk(page);
+    await page.reload();
     await whoami;
     await page.getByRole("button", { name: "Session about this page" }).click();
     await expect(page.getByText("Your role cannot start sessions.")).toBeVisible();
     await expect(page.getByText(/can read sessions/)).toHaveCount(0);
     // No session picker either: there is nothing to pick or start.
     await expect(page.getByRole("combobox", { name: "Sessions for this page" })).toHaveCount(0);
+  });
+
+  test("a demoted admin on Configuration follows the refused Reload config", async ({
+    api,
+    asUser,
+  }) => {
+    await api.put(`/api/users/${userId}/roles`, { roles: ["admin"] });
+    const page = await (await asUser(userId)).open();
+    const first = whoamiOk(page);
+    await page.goto("/settings/configuration");
+    await first;
+    const reload = page.getByRole("button", { name: "Reload config" });
+    await expect(reload).toBeVisible({ timeout: POLL_TIMEOUT });
+    // A reload would drop this marker.
+    await page.evaluate(() => {
+      document.documentElement.dataset.e2eSameDocument = "1";
+    });
+
+    await api.put(`/api/users/${userId}/roles`, { roles: ["viewer"] });
+    const refused = page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === "/api/config/reload" &&
+        response.request().method() === "POST" &&
+        response.status() === 403,
+    );
+    await reload.click();
+    await refused;
+    // A Viewer does not see Configuration: the tab leaves it, without a reload.
+    await expect(page).not.toHaveURL(/\/settings\/configuration$/, { timeout: 5_000 });
+    await expect(page.locator("html")).toHaveAttribute("data-e2e-same-document", "1");
   });
 
   test("a listed approver whose role cannot answer is told why", async ({ api, asUser, seed }) => {

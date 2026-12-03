@@ -590,9 +590,20 @@ class ApiClient {
     return config.apiUrl;
   }
 
-  /** A fetch with the dashboard's base URL and headers, for hosts that inject one (ObjectEmbed). */
-  fetchApi = (path: string, init: RequestInit = {}): Promise<Response> =>
-    fetch(`${this.getBaseUrl()}${path}`, { ...init, headers: this.getHeaders() });
+  /**
+   * A fetch with the dashboard's base URL and headers, for hosts that inject
+   * one (ObjectEmbed) and for signed calls outside this class. Its 401 and 403
+   * reach the access checks. A header in `init` wins (an upload's Content-Type).
+   */
+  fetchApi = (path: string, init: RequestInit = {}): Promise<Response> => {
+    const headers = new Headers(this.getHeaders());
+    for (const [name, value] of new Headers(init.headers)) headers.set(name, value);
+    return fetch(`${this.getBaseUrl()}${path}`, { ...init, headers });
+  };
+
+  /** This file's `fetch` for a caller that builds its own URL and headers (json-render actions). */
+  fetchUrl = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> =>
+    fetch(input, init);
 
   /**
    * GET a list endpoint with query params. Cmd+K search uses it: `signal`
