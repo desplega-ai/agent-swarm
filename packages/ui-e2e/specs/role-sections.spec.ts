@@ -709,7 +709,7 @@ test.describe("role sections @local", () => {
     whoami = whoamiOk(page);
     await page.reload();
     await whoami;
-    await page.getByRole("button", { name: "Session about this page" }).click();
+    // The panel stays open across the reload; a click here would close it.
     await expect(page.getByText("Your role cannot start sessions.")).toBeVisible();
     await expect(page.getByText(/can read sessions/)).toHaveCount(0);
     // No session picker either: there is nothing to pick or start.
