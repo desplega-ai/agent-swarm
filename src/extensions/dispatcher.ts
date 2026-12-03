@@ -12,6 +12,8 @@ type PreEventName = Extract<keyof SwarmEventMap, `pre.${string}`>;
 type PostEventName = Extract<keyof SwarmEventMap, `post.${string}`>;
 type DispatchOptions = { skipExtensionId?: string };
 type PreDispatchOptions<E extends PreEventName> = DispatchOptions & {
+  /** Per-handler time limit for a hot path; never above `EXTENSION_HANDLER_TIMEOUT_MS`. */
+  timeoutMs?: number;
   /** Boundary-specific reshaping of a modify result (runs before validateModify). */
   transformModify?: (args: {
     data: Record<string, unknown>;
@@ -202,6 +204,12 @@ export function runContext(event: keyof SwarmEventMap, payload: unknown): RunCon
       subject = `${stringField(payload, "provider") ?? "?"} ${stringField(payload, "kind") ?? "?"}.${stringField(payload, "action") ?? "?"}: ${stringField(payload, "repo") ?? "?"}${typeof number === "number" ? `#${number}` : ""}`;
       break;
     }
+    case "pre.credential.select": {
+      agentId = stringField(payload, "agentId");
+      const taskId = stringField(payload, "taskId");
+      subject = `keys ${stringField(payload, "keyType") ?? "?"}${taskId ? `: task ${taskId}` : ""}`;
+      break;
+    }
     case "pre.heartbeat.remediate":
       agentId = stringField(payload, "task", "agentId");
       subject = `task ${stringField(payload, "task", "id") ?? "?"} ${stringField(payload, "classification") ?? ""} -> ${stringField(payload, "proposedAction") ?? ""}`;
@@ -302,6 +310,7 @@ async function runHandler(
   handler: ExtensionHandler,
   event: keyof SwarmEventMap,
   payload: unknown,
+  timeoutMs?: number,
 ): Promise<{ ok: true; result: unknown; durationMs: number } | { ok: false }> {
   const controller = new AbortController();
   const startedAt = Date.now();
@@ -313,7 +322,7 @@ async function runHandler(
           controller.abort();
           reject(new ExtensionTimeoutError());
         },
-        positiveEnv("EXTENSION_HANDLER_TIMEOUT_MS", 5_000),
+        Math.min(positiveEnv("EXTENSION_HANDLER_TIMEOUT_MS", 5_000), timeoutMs ?? Infinity),
       );
       timeout.unref?.();
     });
@@ -423,6 +432,11 @@ export function hasNativeToolHandlers(): boolean {
   );
 }
 
+/** True when an enabled extension handles `event`: lets a boundary skip building a costly payload. */
+export function hasHandlers(event: keyof SwarmEventMap): boolean {
+  return [...registry.values()].some((loaded) => loaded.handlers.some((h) => h.event === event));
+}
+
 export function listRegistered(): LoadedExtension[] {
   return [...registry.values()];
 }
@@ -466,7 +480,7 @@ async function runPreChain<E extends PreEventName>(
   let modified = false;
   for (const { loaded, handler } of handlers) {
     if (!isRegistered(loaded.record.id)) continue;
-    const run = await runHandler(loaded, handler, event, currentPayload);
+    const run = await runHandler(loaded, handler, event, currentPayload, opts?.timeoutMs);
     if (!run.ok) continue;
     const result = run.result;
     if (

@@ -23018,6 +23018,14 @@
             "required": false,
             "name": "keySuffixes",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "taskId",
+            "in": "query"
           }
         ],
         "responses": {
@@ -23100,6 +23108,15 @@
                       "items": {
                         "type": "integer",
                         "minimum": 0
+                      }
+                    },
+                    "extensionOrdered": {
+                      "type": "boolean"
+                    },
+                    "extensionDroppedIndices": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer"
                       }
                     }
                   },
