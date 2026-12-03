@@ -177,6 +177,16 @@ shards 4 to 6 run in the state they had inside shard 3. Two rules follow:
 | `ctx.log`, `ctx.markThread` | Console output; Slack visual thread marks. A scenario that proves a visible Slack change joins a visuals group (`groups: ["visuals-v2"]`, `"visuals-legacy"`) and marks each thread a reviewer must see: the Slack Visuals PR comment and the PR's `## Before / after` frames come from those marks. On the Chat SDK mock, use `flip.ctx.markThread` (that mock has its own journal). Mark the thread root, with a label that matches `^[a-z0-9-]+$`. |
 | `ctx.slackJournal` | With `--visuals`, a journal file for a Slack mock that the scenario starts itself: `path` is the mock's `dataFile`, `file` is the fourth argument of `ctx.markThread`. Undefined otherwise. |
 
+### Chat approval transport fixtures
+
+The SUT preloads `src/tests/fixtures/chat-sdk/e2e-preload.ts` only in the test child.
+It disables the Discord Gateway and supplies the Teams token/verifier hooks. Teams callbacks
+require a per-run bearer from `CHAT_SDK_E2E_WEBHOOK_TOKEN`; Discord callbacks still pass the
+real Ed25519 signature verifier. Scenarios bind fake platform APIs to the reserved Discord and
+Teams origins in `CHAT_SDK_API_URL_OVERRIDES`. Production startup does not load the fixture.
+`discord-approval-buttons` and `teams-approval-buttons` exercise the real HTTP routes, adapters,
+identity resolution, workflow resume and card updates through those mocked network edges.
+
 ### Mocked edges
 
 | Edge | How the SUT reaches the mock | What the mock does |
