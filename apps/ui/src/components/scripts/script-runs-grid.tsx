@@ -158,7 +158,7 @@ export function ScriptRunsGrid({
       {
         field: "kind",
         headerName: "Type",
-        width: 120,
+        width: 150,
         cellRenderer: (params: { value?: ScriptRunKind; data?: ScriptRunListItem }) =>
           params.value ? (
             <ScriptRunKindBadge
