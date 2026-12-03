@@ -5,6 +5,7 @@ import {
   Check,
   Fingerprint,
   FolderOpen,
+  Footprints,
   type LucideIcon,
   Plug,
   Send,
@@ -31,6 +32,7 @@ const ROUND = { borderRadius: 9999 };
 const STEP_ICON: Record<OnboardingStepId, LucideIcon> = {
   connect: Plug,
   name: Fingerprint,
+  source: Footprints,
   ai: Sparkles,
   agents: Bot,
   memory: Brain,

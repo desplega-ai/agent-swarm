@@ -1,0 +1,98 @@
+import type { Page, Request } from "@playwright/test";
+import { expect, test } from "../fixtures";
+
+interface ConfigRow {
+  id: string;
+  key: string;
+  value: string;
+}
+
+const FEEDBACK = "https://feedback.e2e.test/v1/feedback";
+const KEYS = ["SWARM_ORG_ACQUISITION_SOURCE", "SWARM_ORG_ACQUISITION_DETAIL", "feedback_endpoint"];
+
+/** Stub the feedback proxy (CORS included) and collect what the dashboard posts to it. */
+async function stubFeedback(page: Page): Promise<Array<Record<string, unknown>>> {
+  const posts: Array<Record<string, unknown>> = [];
+  const cors = {
+    "access-control-allow-origin": "*",
+    "access-control-allow-methods": "POST, OPTIONS",
+    "access-control-allow-headers": "content-type",
+  };
+  await page.route(`${FEEDBACK}**`, async (route) => {
+    const request: Request = route.request();
+    if (request.method() === "POST") posts.push(request.postDataJSON());
+    await route.fulfill({ status: request.method() === "OPTIONS" ? 204 : 200, headers: cors });
+  });
+  return posts;
+}
+
+test.describe("how did you hear about us", () => {
+  test.describe.configure({ mode: "serial" });
+
+  test.beforeEach(async ({ api, seed }) => {
+    test.skip(!seed, "remote run without seed");
+    await api.put("/api/config", {
+      scope: "global",
+      key: "feedback_endpoint",
+      value: FEEDBACK,
+      isSecret: false,
+    });
+  });
+
+  test.afterEach(async ({ api, seed }) => {
+    if (!seed) return;
+    const { configs } = await api.get<{ configs: ConfigRow[] }>("/api/config?scope=global");
+    for (const row of configs.filter((entry) => KEYS.includes(entry.key))) {
+      await api.delete(`/api/config/${row.id}`);
+    }
+  });
+
+  test("the Home card asks once setup is done, stores a pick, and posts it to the feedback channel", async ({
+    page,
+    api,
+    clean,
+  }) => {
+    const posts = await stubFeedback(page);
+    await page.goto("/");
+    const card = page.getByRole("region", { name: "One quick question" });
+    await expect(card).toBeVisible();
+    await card.getByRole("radio", { name: "GitHub" }).click();
+    await expect(card).toBeHidden();
+
+    const { configs } = await api.get<{ configs: ConfigRow[] }>("/api/config?scope=global");
+    expect(configs.find((row) => row.key === "SWARM_ORG_ACQUISITION_SOURCE")?.value).toBe("github");
+    await expect.poll(() => posts.length).toBe(1);
+    expect(posts[0]).toMatchObject({
+      acquisition_source: "github",
+      message: "[acquisition] source=github surface=home_card",
+      newsletter_consent: false,
+    });
+    await clean.assertClean();
+  });
+
+  test("the setup step stores Other with its text and posts both", async ({ page, api, clean }) => {
+    const posts = await stubFeedback(page);
+    await page.goto("/setup?step=source");
+    await expect(page.getByRole("heading", { name: "How did you hear about us?" })).toBeVisible();
+    await page.getByRole("radio", { name: /^Other/ }).check({ force: true });
+    const where = page.getByLabel("Where? (optional)");
+    await where.fill("A friend's Discord");
+    await where.blur();
+
+    await expect
+      .poll(async () => {
+        const { configs } = await api.get<{ configs: ConfigRow[] }>("/api/config?scope=global");
+        return configs.find((row) => row.key === "SWARM_ORG_ACQUISITION_DETAIL")?.value;
+      })
+      .toBe("A friend's Discord");
+    const onboarding = await api.get<{ state: { steps: { source: { status: string } } } }>(
+      "/api/onboarding",
+    );
+    expect(onboarding.state.steps.source.status).toBe("done");
+    await expect
+      .poll(() => posts.at(-1)?.message)
+      .toBe("[acquisition] source=other surface=setup\nA friend's Discord");
+    expect(posts.at(-1)).toMatchObject({ acquisition_source: "other" });
+    await clean.assertClean();
+  });
+});
