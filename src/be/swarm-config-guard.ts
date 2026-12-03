@@ -11,6 +11,7 @@ import {
 } from "../ui-spec/script-allowlist";
 import { API_DRAIN_MAX_MS_LIMIT } from "../utils/api-drain";
 import {
+  ACQUISITION_DETAIL_MAX,
   COMPANY_ACQUISITION_SOURCES,
   COMPANY_TEAM_SIZES,
   COMPANY_USE_CASES,
@@ -750,6 +751,11 @@ const VALIDATED_KEYS: Record<string, ConfigValidator> = {
   ...enumValidator("SWARM_ORG_TEAM_SIZE", ["", ...COMPANY_TEAM_SIZES]),
   ...enumValidator("SWARM_ORG_USE_CASE", ["", ...COMPANY_USE_CASES]),
   ...enumValidator("SWARM_ORG_ACQUISITION_SOURCE", ["", ...COMPANY_ACQUISITION_SOURCES]),
+  // Free text behind "Other". Stays on the swarm: never read into telemetry.
+  SWARM_ORG_ACQUISITION_DETAIL: (value) =>
+    typeof value === "string" && value.length <= ACQUISITION_DETAIL_MAX
+      ? null
+      : `Invalid SWARM_ORG_ACQUISITION_DETAIL (must be text of at most ${ACQUISITION_DETAIL_MAX} characters)`,
   ...booleanValidators([
     "SWARM_USED_BY_CONSENT",
     "PUBLIC_RANKING_ENABLED",

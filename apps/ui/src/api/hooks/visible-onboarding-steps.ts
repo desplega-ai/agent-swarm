@@ -11,6 +11,7 @@ export interface OnboardingStepDef {
 export const ONBOARDING_STEPS: ReadonlyArray<OnboardingStepDef> = [
   { id: "connect", label: "Connect" },
   { id: "name", label: "Identity" },
+  { id: "source", label: "Found us" },
   { id: "ai", label: "AI Providers" },
   { id: "agents", label: "Agents" },
   { id: "memory", label: "Memory" },
@@ -20,7 +21,7 @@ export const ONBOARDING_STEPS: ReadonlyArray<OnboardingStepDef> = [
 ];
 
 /** Steps that show only when the API knows them. The others always show. */
-const OPTIONAL_STEPS: ReadonlySet<OnboardingStepId> = new Set(["files"]);
+const OPTIONAL_STEPS: ReadonlySet<OnboardingStepId> = new Set(["source", "files"]);
 
 // One array per distinct list, so callers can use the result as a memo dependency.
 const cache = new Map<string, ReadonlyArray<OnboardingStepDef>>();

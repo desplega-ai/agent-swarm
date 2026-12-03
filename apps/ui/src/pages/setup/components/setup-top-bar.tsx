@@ -30,9 +30,10 @@ export function SetupTopBar({ configured, stepper, onMinimize, minimizing }: Set
   return (
     <header className="shrink-0 border-b border-border bg-background">
       <div
+        // The right column never shrinks below its buttons, so a wide stepper cannot cover them.
         className={cn(
           SETUP_COLUMN,
-          "grid h-14 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 sm:gap-4",
+          "grid h-14 grid-cols-[minmax(0,1fr)_auto_minmax(auto,1fr)] items-center gap-2 sm:gap-4",
         )}
       >
         <div className="flex min-w-0 items-center gap-2.5">
