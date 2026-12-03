@@ -29,7 +29,7 @@ import {
   recordApprovalVotes,
   resolveApprovalRequest,
 } from "../be/db";
-import { getUserGrant } from "../be/rbac-roles";
+import { approvalRoleWarnings, getUserGrant } from "../be/rbac-roles";
 import { getStorage } from "../be/storage";
 import { DefaultRoleConfigError } from "../be/swarm-config-guard";
 import { findUserById } from "../be/users";
@@ -43,6 +43,7 @@ import {
   dispatchApprovalNotifications,
 } from "../workflows/approval-notifications";
 import { workflowEventBus } from "../workflows/event-bus";
+import { isActiveUser } from "./auth";
 import { ensureConfigAdmin, ensureHumanOnlyConfigWrite, runConfigWriteSideEffects } from "./config";
 import { type ApprovalResponder, approvalResponder, responderKey } from "./person-responder";
 import { agentFirstPrincipal, authUserId } from "./request-principal";
@@ -442,7 +443,10 @@ const createRoute = route({
   responses: {
     201: {
       description: "Approval request created",
-      schema: z.object({ approvalRequest: ApprovalRequestSchema }),
+      schema: z.object({
+        approvalRequest: ApprovalRequestSchema,
+        warnings: z.array(z.string()).optional().describe("Listed roles that cannot respond."),
+      }),
     },
     400: { description: "Validation error" },
     403: { description: "Slack notifications require a lead agent" },
@@ -701,24 +705,30 @@ export async function answerApprovalRequest(
       if (!current || current.status !== "pending")
         return { kind: "unavailable" as const, configWrites };
       const currentApprovers = current.approvers as ApproversShape;
-      if (currentApprovers.roles?.length && responder.kind === "user") {
+      if (responder.kind === "user") {
         const user = await findUserById(responderId);
-        if (!user || user.status !== "active" || user.mergedIntoUserId) {
+        if (!isActiveUser(user)) {
           return { kind: "forbidden" as const, configWrites };
         }
-        const grant = await getUserGrant(responderId);
-        if (!grant.grantsAll && !grant.verbs.has("approval.respond")) {
-          return { kind: "forbidden" as const, configWrites };
+        // The verb check follows admission (approvalResponder): RBAC on. A role list
+        // keeps its check with RBAC off too, as before.
+        if (isRbacEnabled() || currentApprovers.roles?.length) {
+          const grant = await getUserGrant(responderId);
+          if (!grant.grantsAll && !grant.verbs.has("approval.respond")) {
+            return { kind: "forbidden" as const, configWrites };
+          }
         }
-        const rows = await getStorage().repos.rbac.listUserRoleNames([responderId]);
-        if (
-          !isListedApprover(
-            currentApprovers,
-            { kind: "user", user },
-            rows.map(({ name }) => name),
-          )
-        ) {
-          return { kind: "forbidden" as const, configWrites };
+        if (currentApprovers.roles?.length) {
+          const rows = await getStorage().repos.rbac.listUserRoleNames([responderId]);
+          if (
+            !isListedApprover(
+              currentApprovers,
+              { kind: "user", user },
+              rows.map(({ name }) => name),
+            )
+          ) {
+            return { kind: "forbidden" as const, configWrites };
+          }
         }
       }
       const prior = current.approvals ?? [];
@@ -979,6 +989,7 @@ export async function handleApprovalRequests(
       return true;
     }
     const questions = normalized.questions;
+    const warnings = await approvalRoleWarnings(parsed.body.approvers);
 
     const id = crypto.randomUUID();
     // Prefer a trusted authenticated user (never client-controlled); else fall
@@ -1022,6 +1033,7 @@ export async function handleApprovalRequests(
 
     createRoute.respond(res, 201, {
       approvalRequest: await toApprovalRequestResponse(request),
+      ...(warnings.length > 0 ? { warnings } : {}),
     });
     return true;
   }

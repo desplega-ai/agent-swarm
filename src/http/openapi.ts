@@ -84,6 +84,9 @@ export function generateOpenApiSpec(opts: OpenApiOptions): string {
       request,
       responses,
       security: routeDef.auth?.apiKey !== false ? [{ bearerAuth: [] }] : undefined,
+      ...(routeDef.rbac && {
+        "x-rbac": "permission" in routeDef.rbac ? routeDef.rbac : { ungated: true },
+      }),
     });
   }
 

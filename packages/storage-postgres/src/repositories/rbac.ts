@@ -8,6 +8,19 @@ export class PostgresRbacRepository extends BaseRbacRepository {
     return result.changes;
   }
 
-  /** The baseline creates `trg_users_default_role` (a PL/pgSQL trigger): nothing to do. */
-  async ensureDefaultRoleTrigger(): Promise<void> {}
+  async ensureDefaultRoleTrigger(): Promise<void> {
+    await this.db.run(sql`
+      CREATE OR REPLACE FUNCTION trg_users_default_role() RETURNS trigger
+      LANGUAGE plpgsql AS $$
+      BEGIN
+        INSERT INTO principal_roles ("principalType", "principalId", "roleId")
+        SELECT 'user', NEW.id, 'rbac-role-admin'
+        WHERE EXISTS (SELECT 1 FROM roles WHERE id = 'rbac-role-admin')
+        ON CONFLICT DO NOTHING;
+        RETURN NULL;
+      END $$`);
+    await this.db.run(sql`
+      CREATE OR REPLACE TRIGGER trg_users_default_role AFTER INSERT ON users
+      FOR EACH ROW EXECUTE FUNCTION trg_users_default_role()`);
+  }
 }
