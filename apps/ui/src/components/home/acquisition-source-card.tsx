@@ -34,7 +34,7 @@ export function AcquisitionSourceCard() {
 function AdminAcquisitionSourceCard() {
   const { data: onboarding } = useOnboarding();
   const profile = useCompanyProfile();
-  const notify = useSubmitAcquisitionSource("home_card");
+  const { ready, notify } = useSubmitAcquisitionSource("home_card");
   const [dismissed, setDismissed] = useState(readDismissed);
   const [saving, setSaving] = useState<AcquisitionSource | null>(null);
   const [options] = useState(shuffledAcquisitionSources);
@@ -44,7 +44,9 @@ function AdminAcquisitionSourceCard() {
     !onboarding ||
     !isOnboardingFinished(onboarding.state) ||
     !profile.loaded ||
-    profile.acquisitionSource
+    profile.acquisitionSource ||
+    // A pick before the user ID resolves would store with no post.
+    !ready
   ) {
     return null;
   }

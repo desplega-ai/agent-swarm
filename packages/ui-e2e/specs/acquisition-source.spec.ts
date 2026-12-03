@@ -26,6 +26,22 @@ async function stubFeedback(page: Page): Promise<Array<Record<string, unknown>>>
   return posts;
 }
 
+/** Hold `method` requests to `path` on the API until the returned function runs. */
+async function holdRequests(page: Page, method: string, path: string): Promise<() => void> {
+  let release = () => {};
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(
+    (url) => url.pathname === path,
+    async (route) => {
+      if (route.request().method() === method) await released;
+      await route.fallback();
+    },
+  );
+  return release;
+}
+
 test.describe("how did you hear about us", () => {
   test.describe.configure({ mode: "serial" });
 
@@ -53,9 +69,17 @@ test.describe("how did you hear about us", () => {
     clean,
   }) => {
     const posts = await stubFeedback(page);
+    // A pick made before the user ID resolves stored the answer and never posted it.
+    const releaseUsers = await holdRequests(page, "GET", "/api/users");
+    let usersReleased = false;
+    setTimeout(() => {
+      usersReleased = true;
+      releaseUsers();
+    }, 2_000);
     await page.goto("/");
     const card = page.getByRole("region", { name: "One quick question" });
     await expect(card).toBeVisible();
+    expect(usersReleased).toBe(true);
     await card.getByRole("radio", { name: "GitHub" }).click();
     await expect(card).toBeHidden();
 
@@ -72,9 +96,15 @@ test.describe("how did you hear about us", () => {
 
   test("the setup step stores Other with its text and posts both", async ({ page, api, clean }) => {
     const posts = await stubFeedback(page);
+    const releaseUsers = await holdRequests(page, "GET", "/api/users");
     await page.goto("/setup?step=source");
     await expect(page.getByRole("heading", { name: "How did you hear about us?" })).toBeVisible();
-    await page.getByRole("radio", { name: /^Other/ }).check({ force: true });
+    const other = page.getByRole("radio", { name: /^Other/ });
+    // No pick until the user ID resolves: the post needs it.
+    await expect(other).toBeDisabled();
+    releaseUsers();
+    await expect(other).toBeEnabled();
+    await other.check({ force: true });
     const where = page.getByLabel("Where? (optional)");
     await where.fill("A friend's Discord");
     await where.blur();
@@ -93,6 +123,38 @@ test.describe("how did you hear about us", () => {
       .poll(() => posts.at(-1)?.message)
       .toBe("[acquisition] source=other surface=setup\nA friend's Discord");
     expect(posts.at(-1)).toMatchObject({ acquisition_source: "other" });
+    await clean.assertClean();
+  });
+
+  test("a save in flight holds Skip, so a skipped step never stores an answer", async ({
+    page,
+    api,
+    clean,
+  }) => {
+    await stubFeedback(page);
+    // Earlier tests complete the step; show it unanswered so Skip renders.
+    await page.route("**/api/onboarding", async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      const response = await route.fetch({ maxRetries: 2 });
+      const data = await response.json();
+      data.state.steps.source = { status: "todo", at: null, method: null, errorClass: null };
+      await route.fulfill({ response, json: data });
+    });
+    const releaseSave = await holdRequests(page, "PUT", "/api/config");
+    await page.goto("/setup?step=source");
+    const skip = page.getByRole("button", { name: /^Skip/ });
+    await expect(skip).toBeVisible();
+    await expect(skip).not.toHaveAttribute("aria-disabled", "true");
+
+    await page.getByRole("radio", { name: "GitHub" }).check({ force: true });
+    await expect(skip).toHaveAttribute("aria-disabled", "true");
+    releaseSave();
+    await expect
+      .poll(async () => {
+        const { configs } = await api.get<{ configs: ConfigRow[] }>("/api/config?scope=global");
+        return configs.find((row) => row.key === "SWARM_ORG_ACQUISITION_SOURCE")?.value;
+      })
+      .toBe("github");
     await clean.assertClean();
   });
 });

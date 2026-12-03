@@ -834,9 +834,9 @@ These optional global settings use the existing `PUT /api/config` endpoint. An e
 | `SWARM_ORG_TEAM_SIZE` | `1` (Solo), `2-10`, `11-50`, `51+` |
 | `SWARM_ORG_USE_CASE` | `features`, `bugs`, `review`, `ops`, `docs`, `data`, `content`, `research`, `seo`, `admin` |
 | `SWARM_ORG_ACQUISITION_SOURCE` | `search`, `github`, `social`, `colleague`, `newsletter`, `event`, `ai_assistant`, `hacker_news`, `other` |
-| `SWARM_ORG_ACQUISITION_DETAIL` | Free text behind `other`, at most 120 characters. It stays on the swarm and is never sent with telemetry. |
+| `SWARM_ORG_ACQUISITION_DETAIL` | Free text behind `other`, at most 120 characters. Telemetry never gets it. |
 
-Setup asks for the acquisition source in its "Found us" step. When setup skipped it, Home asks admins once with a "One quick question" card until it is set or dismissed.
+Setup asks for the acquisition source in its "Found us" step. When setup skipped it, Home asks admins once with a "One quick question" card until it is set or dismissed. Both send the answer to the Agent Swarm team's feedback channel (`feedback_endpoint`, default Desplega's proxy), even with telemetry off. The setup step also sends the `other` text.
 
 A website, team size, and use case enable the full fleet benchmark. The API sends team size and use case as peer filters only when telemetry is on. The use cases `content`, `research`, `seo`, and `admin` compare against the whole fleet until the telemetry catalog lists them.
 

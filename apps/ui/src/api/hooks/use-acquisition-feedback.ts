@@ -11,14 +11,15 @@ import { randomUUID } from "@/lib/uuid";
  * Post a saved acquisition answer to the feedback channel. One submission ID
  * per mount, so the proxy turns a changed answer into an update line of the
  * same post. Fire-and-forget: the answer is already stored on the swarm.
+ * The submission carries the user ID, so a surface accepts a pick only once
+ * `ready` is true: a pick made while the identity loads would store with no post.
  */
 export function useSubmitAcquisitionSource(surface: AcquisitionSurface) {
   const submit = useSubmitFeedback();
   const status = useStatus({ pollIntervalMs: 0 });
   const { userId } = useCurrentUser();
   const [submissionId] = useState(randomUUID);
-  return (source: AcquisitionSource, detail = "") => {
-    // The submission carries the user ID: without a picked user it cannot go.
+  const notify = (source: AcquisitionSource, detail = "") => {
     if (!userId) return;
     submit.mutate(
       acquisitionFeedback({
@@ -32,4 +33,5 @@ export function useSubmitAcquisitionSource(surface: AcquisitionSurface) {
       }),
     );
   };
+  return { ready: userId !== null, notify };
 }

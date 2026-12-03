@@ -54,6 +54,15 @@ const TILE: Record<AcquisitionSource, { icon: LucideIcon; hint: string }> = {
  */
 export function StepSource({ onboarding, act, setContinueBlocker }: StepProps) {
   const scope = useAutosaveScope(setContinueBlocker);
+  // The form reads the scope from context: a save in flight holds Continue and Skip.
+  return (
+    <AutosaveScopeContext.Provider value={scope}>
+      <SourceForm onboarding={onboarding} act={act} />
+    </AutosaveScopeContext.Provider>
+  );
+}
+
+function SourceForm({ onboarding, act }: Pick<StepProps, "onboarding" | "act">) {
   // `/setup` renders outside the shell's status context: read and write like step 2.
   const { data: status } = useStatus({ pollIntervalMs: 0 });
   const { data: configs } = useConfigs({ scope: "global" });
@@ -61,7 +70,7 @@ export function StepSource({ onboarding, act, setContinueBlocker }: StepProps) {
   const stored = (key: string) => configs?.find((entry) => entry.key === key)?.value ?? "";
   const storedSource = optionValue(ACQUISITION_SOURCES, stored(SWARM_ORG_ACQUISITION_SOURCE));
   const storedDetail = stored(SWARM_ORG_ACQUISITION_DETAIL);
-  const notify = useSubmitAcquisitionSource("setup");
+  const { ready, notify } = useSubmitAcquisitionSource("setup");
   const [options] = useState(shuffledAcquisitionSources);
   const [pickDraft, setPickDraft] = useState<AcquisitionSource | null>(null);
   const [detailDraft, setDetailDraft] = useState<string | null>(null);
@@ -104,81 +113,81 @@ export function StepSource({ onboarding, act, setContinueBlocker }: StepProps) {
   });
 
   return (
-    <AutosaveScopeContext.Provider value={scope}>
-      <SetupCard title="Pick one" bodyClassName="flex flex-col gap-4">
-        <div
-          role="radiogroup"
-          aria-label="How did you hear about us?"
-          className="grid gap-2 sm:grid-cols-3"
-        >
-          {options.map((option) => {
-            const { icon: Icon, hint } = TILE[option.value];
-            const selected = pick === option.value;
-            return (
-              <label
-                key={option.value}
+    <SetupCard title="Pick one" bodyClassName="flex flex-col gap-4">
+      <div
+        role="radiogroup"
+        aria-label="How did you hear about us?"
+        className="grid gap-2 sm:grid-cols-3"
+      >
+        {options.map((option) => {
+          const { icon: Icon, hint } = TILE[option.value];
+          const selected = pick === option.value;
+          return (
+            <label
+              key={option.value}
+              className={cn(
+                "flex cursor-pointer items-center gap-3 rounded-lg border px-3 py-2.5 transition-[background-color,border-color] duration-150 ease-snappy has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/60 has-[:disabled]:cursor-wait has-[:disabled]:opacity-60",
+                selected
+                  ? "border-primary/60 bg-primary/10"
+                  : "border-border hover:border-primary/40 hover:bg-muted/60",
+              )}
+            >
+              <input
+                type="radio"
+                name={name}
+                value={option.value}
+                checked={selected}
+                // A pick before the user ID resolves would store with no post.
+                disabled={!ready}
+                onChange={() => {
+                  setPickDraft(option.value);
+                  answerSave.commit();
+                }}
+                className="sr-only"
+              />
+              <span
+                aria-hidden
                 className={cn(
-                  "flex cursor-pointer items-center gap-3 rounded-lg border px-3 py-2.5 transition-[background-color,border-color] duration-150 ease-snappy has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/60",
-                  selected
-                    ? "border-primary/60 bg-primary/10"
-                    : "border-border hover:border-primary/40 hover:bg-muted/60",
+                  "flex size-8 shrink-0 items-center justify-center rounded-md border",
+                  selected ? "border-primary/60 text-primary" : "text-muted-foreground",
                 )}
               >
-                <input
-                  type="radio"
-                  name={name}
-                  value={option.value}
-                  checked={selected}
-                  onChange={() => {
-                    setPickDraft(option.value);
-                    answerSave.commit();
-                  }}
-                  className="sr-only"
-                />
-                <span
-                  aria-hidden
-                  className={cn(
-                    "flex size-8 shrink-0 items-center justify-center rounded-md border",
-                    selected ? "border-primary/60 text-primary" : "text-muted-foreground",
-                  )}
-                >
-                  <Icon className="size-4" />
-                </span>
-                <span className="flex min-w-0 flex-col">
-                  <span className={cn("text-sm", selected && "font-medium")}>{option.label}</span>
-                  <span className="truncate text-xs text-muted-foreground">{hint}</span>
-                </span>
-              </label>
-            );
-          })}
-        </div>
-        {pick === "other" ? (
-          <SettingsRow
-            label={
-              <>
-                Where? (optional)
-                <SaveIndicator phase={answerSave.phase} error={answerSave.error} />
-              </>
-            }
-            htmlFor={detailId}
-          >
-            <Input
-              id={detailId}
-              value={detail}
-              maxLength={ACQUISITION_DETAIL_MAX}
-              placeholder="A friend's Discord server"
-              onChange={(event) => setDetailDraft(event.target.value)}
-              onBlur={answerSave.commit}
-            />
-          </SettingsRow>
-        ) : null}
-        <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-          Your answer goes to the Agent Swarm team. Telemetry gets only the category.
-          {pick === "other" ? null : (
-            <SaveIndicator phase={answerSave.phase} error={answerSave.error} />
-          )}
-        </p>
-      </SetupCard>
-    </AutosaveScopeContext.Provider>
+                <Icon className="size-4" />
+              </span>
+              <span className="flex min-w-0 flex-col">
+                <span className={cn("text-sm", selected && "font-medium")}>{option.label}</span>
+                <span className="truncate text-xs text-muted-foreground">{hint}</span>
+              </span>
+            </label>
+          );
+        })}
+      </div>
+      {pick === "other" ? (
+        <SettingsRow
+          label={
+            <>
+              Where? (optional)
+              <SaveIndicator phase={answerSave.phase} error={answerSave.error} />
+            </>
+          }
+          htmlFor={detailId}
+        >
+          <Input
+            id={detailId}
+            value={detail}
+            maxLength={ACQUISITION_DETAIL_MAX}
+            placeholder="A friend's Discord server"
+            onChange={(event) => setDetailDraft(event.target.value)}
+            onBlur={answerSave.commit}
+          />
+        </SettingsRow>
+      ) : null}
+      <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+        Your answer goes to the Agent Swarm team. Telemetry gets only the category.
+        {pick === "other" ? null : (
+          <SaveIndicator phase={answerSave.phase} error={answerSave.error} />
+        )}
+      </p>
+    </SetupCard>
   );
 }
