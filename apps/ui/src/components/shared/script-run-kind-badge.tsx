@@ -11,7 +11,10 @@ const KIND_CONFIG: Record<ScriptRunKind, { label: string; className: string }> =
 const OBJECT_CONFIG = { label: "OBJECT", className: "border-foreground/30 text-foreground" };
 
 /** The row of a workflow swarm-script step. */
-const STEP_CONFIG = { label: "WORKFLOW STEP", className: "border-action-script/50 text-action-script" };
+const STEP_CONFIG = {
+  label: "WORKFLOW STEP",
+  className: "border-action-script/50 text-action-script",
+};
 
 export function ScriptRunKindBadge({
   kind,
