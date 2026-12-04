@@ -673,6 +673,9 @@ export async function flushChatThread(
     if (reactionUnconfirmed) await warnChatReactionFailure(adapter, threadId);
   } else {
     stopTypingKeepalive(threadId);
+    // Rocket.Chat's earlier confirmed anchors were already cleared before task
+    // creation above. Only the answered anchor remains; replaying `reacted`
+    // here would repeat those writes, including an uncertain cleanup attempt.
     await clearChatMessageReactions(
       adapter,
       threadId,

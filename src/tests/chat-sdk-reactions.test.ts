@@ -591,6 +591,40 @@ export default extension;`,
     }
   });
 
+  test("task rejection clears confirmed reactions on every buffered message exactly once", async () => {
+    const tmid = "confirmed-cleanup-admission";
+    const messageIds = ["confirmed-cleanup-first", "confirmed-cleanup-last"];
+    for (const messageId of messageIds) {
+      await postRocketChatUpdate(rocketChatUpdate(messageId, { tmid }));
+      expect(harness.reactions.get(messageId)?.get("eyes")?.has("swarm")).toBe(true);
+    }
+    const bundle = await loadBundleFixture("minimal");
+    const { extension } = await installExtension({
+      manifest: { ...bundle.manifest, name: "block-confirmed-cleanup" },
+      files: {
+        "hooks.ts": `import { block, type SwarmExtension } from "swarm-extension";
+const extension: SwarmExtension = (api) => { api.on("pre.task.create", () => block("Denied")); };
+export default extension;`,
+      },
+    });
+    await enableExtension(extension.id);
+    const before = new Map(messageIds.map((id) => [id, settersOn(id).length]));
+    try {
+      await flushChatBuffers();
+      expect(await tasksIn(`rocketchat:room:${tmid}`)).toEqual([]);
+      for (const messageId of messageIds) {
+        expect(harness.reactions.get(messageId)?.get("eyes")?.has("swarm")).toBe(false);
+        const cleanup = settersOn(messageId).slice(before.get(messageId));
+        expect(cleanup).toHaveLength(5);
+        expect(cleanup.every((body) => body.shouldReact === false)).toBe(true);
+        expect(new Set(cleanup.map((body) => body.emoji)).size).toBe(5);
+      }
+    } finally {
+      await stopExtensionRuntime();
+      await getDbClient().run("DELETE FROM extensions WHERE id = ?", [extension.id]);
+    }
+  });
+
   test("an unanswered warning cannot hang intake or relay and is not retried", async () => {
     const adapter = getChatInstance("rocketchat")!.getAdapter("rocketchat");
     let release!: () => void;
