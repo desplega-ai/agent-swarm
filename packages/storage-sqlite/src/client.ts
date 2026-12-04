@@ -558,20 +558,24 @@ class BunSqliteClient implements DbClient {
       }
       // Last point a deadline can stop the write: the throw rolls back in the catch below.
       assertBeforeDeadline(deadlineAt);
-      if (readOnly) {
+      // Closed in the same synchronous step as a successful COMMIT: a detached
+      // statement that runs during the awaits below must see a closed context
+      // and take the lock-serialized fallback, not an open context on a
+      // connection in autocommit mode (which marks it aborted). Closing it
+      // before the hooks run also keeps a hook's own client calls out of it.
+      const commit = (): void => {
         db.run("COMMIT");
+        ctx.closed = true;
+      };
+      if (readOnly) {
+        commit();
       } else {
         // A BUSY COMMIT leaves the transaction open and intact, so a repeat
         // is exact. The open transaction pins the connection, so these
         // retries hold the FIFO lock and their sleeps block queued work;
         // WAL-mode COMMIT BUSY is rare enough for that to be acceptable.
-        await this.retryHoldingLock(
-          () => this.shortSpin(db, () => db.run("COMMIT"), false, false),
-          deadlineAt,
-        );
+        await this.retryHoldingLock(() => this.shortSpin(db, commit, false, false), deadlineAt);
       }
-      // Closed before the hooks run, so a hook's own client calls do not join it.
-      ctx.closed = true;
       runOnCommitHooks(ctx);
       for (const hook of ctx.afterCommit) this.scheduleHook(hook);
       return { ok: true, value: result };

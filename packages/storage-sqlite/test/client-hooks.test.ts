@@ -174,3 +174,32 @@ test("statements after an engine rollback throw instead of autocommitting", asyn
   expect(await client.query(`SELECT id FROM b3 ORDER BY id`)).toEqual([{ id: 1 }]);
   db.close();
 });
+
+// Review B1 (second round): the callback returns while a detached insert is
+// two microtask hops away. COMMIT succeeds before that insert runs, so the
+// context must already be closed: the insert takes the lock-serialized
+// fallback, and the committed context stays usable for later inserts.
+test("a detached insert that runs right after COMMIT takes the fallback", async () => {
+  const db = new Database(":memory:");
+  const client = createBunSqliteClient(() => db);
+  await client.run(`CREATE TABLE b1 (id integer PRIMARY KEY)`);
+  let detached!: Promise<unknown>;
+  let later!: () => Promise<unknown>;
+  await client.transaction(async () => {
+    await client.run(`INSERT INTO b1 VALUES (1)`);
+    detached = (async () => {
+      await null;
+      await null;
+      return client.run(`INSERT INTO b1 VALUES (2)`);
+    })().catch((err) => err);
+    later = () => client.run(`INSERT INTO b1 VALUES (3)`).catch((err) => err);
+  });
+  expect(await detached).toEqual({ changes: 1 });
+  expect(await later()).toEqual({ changes: 1 });
+  expect(await client.query(`SELECT id FROM b1 ORDER BY id`)).toEqual([
+    { id: 1 },
+    { id: 2 },
+    { id: 3 },
+  ]);
+  db.close();
+});
