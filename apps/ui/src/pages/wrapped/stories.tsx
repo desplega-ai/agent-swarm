@@ -1,4 +1,4 @@
-import { Pause, Play, Volume2, VolumeX, X } from "lucide-react";
+import { Maximize2, Pause, Play, Volume2, VolumeX, X } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion, useSpring } from "motion/react";
 import {
   type CSSProperties,
@@ -10,13 +10,14 @@ import {
   useRef,
   useState,
 } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { cn } from "@/lib/utils";
 import type { WrappedAudio } from "./audio";
 import { Backdrop, moodFor } from "./backdrop";
 import { BrandLogo } from "./brand";
+import { PageFrame } from "./page-frame";
 import { SNAPPY, SWIFT } from "./parts";
 import { SideDancers } from "./side-dancers";
 
@@ -70,35 +71,48 @@ export interface StorySlide {
 /** The stage is designed at this size and scaled to fit the window. */
 const STAGE_W = 420;
 const STAGE_H = 746;
-const SLIDE_MS = 6000;
+const SLIDE_MS = 7200;
 
 /** Focus in one of these types text: arrow keys and Space belong to it. */
 const TYPING_TARGET =
   'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="combobox"], [role="listbox"], [role="menu"], [role="option"]';
 /** An open popover, menu, or dialog owns the keyboard. */
-const OPEN_OVERLAY = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]';
+const OPEN_OVERLAY =
+  '[role="dialog"]:not([data-wrapped-overlay]), [role="alertdialog"], [role="menu"], [role="listbox"]';
 /** Space already presses a focused control. */
 const CONTROL_TARGET =
   'button, a[href], summary, [role="button"], [role="link"], [role="switch"], [role="checkbox"]';
 /** A click on one of these is not a tap to move. */
 const NO_TAP = "button, a, input, label, [role='switch'], [data-no-tap]";
 
-/** Scale for the 420 x 746 stage: fit the window, never above 1. */
-function useStageScale(): number {
+/** Scale for the 420 x 746 stage: fit the window less `reserve` px of height, never above 1. */
+function useStageScale(reserve: number): number {
   const [scale, setScale] = useState(1);
   useLayoutEffect(() => {
     const fit = () =>
       setScale(
         Math.max(
           0.4,
-          Math.min(1, (window.innerWidth - 24) / STAGE_W, (window.innerHeight - 64) / STAGE_H),
+          Math.min(1, (window.innerWidth - 24) / STAGE_W, (window.innerHeight - reserve) / STAGE_H),
         ),
       );
     fit();
     window.addEventListener("resize", fit);
     return () => window.removeEventListener("resize", fit);
-  }, []);
+  }, [reserve]);
   return scale;
+}
+
+/** The overlay's own params, carried to the full-screen route. */
+function fullScreenSearch(search: string): string {
+  const from = new URLSearchParams(search);
+  const to = new URLSearchParams();
+  for (const key of ["s", "user"]) {
+    const value = from.get(key);
+    if (value) to.set(key, value);
+  }
+  const text = to.toString();
+  return text ? `?${text}` : "";
 }
 
 function useDocumentHidden(): boolean {
@@ -116,7 +130,7 @@ const pad2 = (n: number) => String(n).padStart(2, "0");
 /**
  * The Stories frame: a 9:16 stage with story segments, tap zones, arrow keys,
  * a pause control (WCAG 2.2.2), a mute toggle and a slide counter. A slide
- * advances after about 6 seconds unless it waits for the viewer, the viewer
+ * advances after about 7 seconds unless it waits for the viewer, the viewer
  * paused, the tab is hidden, or the viewer prefers reduced motion.
  */
 export function Stories({
@@ -125,15 +139,25 @@ export function Stories({
   index,
   onIndexChange,
   audio,
+  variant,
+  swarmName,
+  onClose,
 }: {
   year: number;
   slides: StorySlide[];
   index: number;
   onIndexChange: (index: number) => void;
   audio: WrappedAudio;
+  /** `page` is the full-screen route, `overlay` runs over the dashboard. */
+  variant: "page" | "overlay";
+  swarmName: string | null;
+  /** Overlay only: gives the page back. */
+  onClose?: () => void;
 }) {
   const reduced = useReducedMotion() ?? false;
-  const scale = useStageScale();
+  // The full-screen page keeps room for its title bar above the card.
+  const scale = useStageScale(variant === "page" ? 168 : 64);
+  const location = useLocation();
   const hidden = useDocumentHidden();
   const [paused, setPaused] = useState(false);
   const stageRef = useRef<HTMLElement>(null);
@@ -213,7 +237,39 @@ export function Stories({
   if (!slide) return null;
 
   return (
-    <div className="relative flex h-dvh flex-col items-center justify-center gap-3 overflow-hidden bg-background px-3">
+    <div
+      className={cn(
+        "relative flex h-dvh flex-col items-center justify-center gap-3 overflow-hidden px-3",
+        variant === "page" && "bg-background",
+      )}
+    >
+      {variant === "page" ? (
+        <PageFrame year={year} swarmName={swarmName} />
+      ) : (
+        <>
+          {/* A click on the blurred page behind the card closes the overlay. */}
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-hidden="true"
+            onClick={onClose}
+            className="absolute inset-0 cursor-default"
+          />
+          <div className="absolute top-3 right-4 z-10 flex items-center gap-1">
+            <Button asChild variant="ghost" size="sm" className="text-muted-foreground">
+              <Link to={`/wrapped/${year}${fullScreenSearch(location.search)}`}>
+                <Maximize2 />
+                Full screen
+              </Link>
+            </Button>
+            <Button variant="outline" size="sm" onClick={onClose}>
+              <X />
+              Close
+              <Kbd aria-hidden="true">Esc</Kbd>
+            </Button>
+          </div>
+        </>
+      )}
       <SideDancers stageWidth={STAGE_W * scale} step={index} reduced={reduced} />
       <motion.div
         className="relative shrink-0"
@@ -344,9 +400,15 @@ export function Stories({
                 >
                   {audio.muted ? <VolumeX /> : <Volume2 />}
                 </ChromeButton>
-                <ChromeButton label="Close Swarm Wrapped" amber={amber} to="/">
-                  <X />
-                </ChromeButton>
+                {onClose ? (
+                  <ChromeButton label="Close Swarm Wrapped" amber={amber} onClick={onClose}>
+                    <X />
+                  </ChromeButton>
+                ) : (
+                  <ChromeButton label="Close Swarm Wrapped" amber={amber} to="/">
+                    <X />
+                  </ChromeButton>
+                )}
               </div>
             </div>
           </div>

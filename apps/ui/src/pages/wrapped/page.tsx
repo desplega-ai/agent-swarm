@@ -96,13 +96,25 @@ export default function WrappedPage() {
   return (
     <StatusProvider pollIntervalMs={60_000}>
       <AgentFsProvider>
-        <WrappedStories year={year} />
+        <WrappedStories year={year} variant="page" />
       </AgentFsProvider>
     </StatusProvider>
   );
 }
 
-function WrappedStories({ year }: { year: number }) {
+/**
+ * The story itself. `page` is the full-screen route. `overlay` runs over the
+ * dashboard page the viewer was on, inside the app shell's providers.
+ */
+export function WrappedStories({
+  year,
+  variant,
+  onClose,
+}: {
+  year: number;
+  variant: "page" | "overlay";
+  onClose?: () => void;
+}) {
   const { searchParams, setParam, setParams } = useUrlSearchState();
   const swarmQuery = useSwarmWrapped(year, true);
   // The organization name from /status. The placeholder names count as unset.
@@ -267,7 +279,16 @@ function WrappedStories({ year }: { year: number }) {
   return (
     // Reduced motion: motion keeps opacity and drops every transform.
     <MotionConfig reducedMotion="user">
-      <Stories year={year} slides={slides} index={index} onIndexChange={goTo} audio={audio} />
+      <Stories
+        year={year}
+        slides={slides}
+        index={index}
+        onIndexChange={goTo}
+        audio={audio}
+        variant={variant}
+        swarmName={swarmName}
+        onClose={onClose}
+      />
     </MotionConfig>
   );
 }
