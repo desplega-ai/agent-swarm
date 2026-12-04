@@ -24,6 +24,7 @@ import { cn } from "@/lib/utils";
 import { Breadcrumbs } from "./breadcrumbs";
 import { HealthBadge } from "./health-badge";
 import { PhoneHeaderMenu } from "./phone-header-menu";
+import { WrappedHeaderButton } from "./wrapped-header-button";
 
 /** Phones (below `md`) get their own three-zone bar; `md` and up the full one. */
 export function AppHeader() {
@@ -208,6 +209,7 @@ function DesktopHeader() {
       <div className="flex min-w-0 items-center gap-2">{lead}</div>
       <div className="flex justify-center">{search}</div>
       <div className="flex items-center justify-end gap-2">
+        <WrappedHeaderButton />
         <SetupPill />
         {healthEl}
         <div className="flex items-center gap-0.5 rounded-lg border border-border bg-card p-0.5 shadow-xs">

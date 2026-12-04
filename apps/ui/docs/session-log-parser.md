@@ -1,6 +1,6 @@
 # Session log parser runbook
 
-Moved from `apps/ui/CLAUDE.md`, which keeps the rule that causes damage when missed and a pointer here. Paths are relative to `apps/ui/` unless a line says repo root.
+Paths are relative to `apps/ui/` unless specified otherwise.
 
 <!-- Applies when you are modifying session log parsing, task-detail logs, SessionLogViewer, or files under src/logs-parser. -->
 

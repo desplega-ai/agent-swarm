@@ -138,30 +138,13 @@ See the [operator guide](../docs-site/content/docs/(documentation)/guides/runtim
 
 ## Routing and offers
 
-With both runtime flags enabled, warm routing requires an active, fresh runtime that accepts work.
-Its pool must be enabled. The runtime must not drain or report unavailable credentials.
-A null credential report remains eligible. Completed per-task runtimes remain excluded during their exit grace.
-Routing counts occupied runtime slots and reserves slots for pending assignments, within the agent's logical capacity.
-Warm assignment checks physical capacity again within its write transaction, so concurrent routers cannot reserve the same last slot.
-An open pool circuit blocks new provisioning but permits warm routing to healthy runtimes.
+The canonical routing rules live in [heartbeat and crash recovery § Server routing for runtime pools](./heartbeat-crash-recovery.md#server-routing-for-runtime-pools).
+That section covers physical capacity, pending reservations, wakeability, release guards, human pins, and legacy behavior.
+Implementation: [routing.ts](../src/be/runtime-pools/routing.ts) and [reachability.ts](../src/be/runtime-pools/reachability.ts).
 
-Wakeable pools must support provisioning, allow at least one runtime, and have an image or resolved image.
-An unlimited `maxRuntimes` remains wakeable. Zero capacity and missing images block tier-2 routing and sleeping-agent reachability.
-
-The routing sweep examines current pool agents and agents whose runtime rows record a previous pool.
-It releases unmarked pending assignments only when the agent has no eligible runtime, no provision in progress, and no wakeable pool.
-Unbound agents and missing, disabled, or non-wakeable pools meet the last condition.
-Sleeping agents in wakeable pools retain explicit assignments, including between per-task runtimes and during provision backoff.
-The supervisor handles their pending demand and its existing attempt-limit failure path.
-Busy eligible runtimes and provisions preserve these assignments.
-Marked wake assignments retain their timeout and circuit rules. Human pins remain assigned.
-The release checks pending status, recipient, wake marker, and human-pin exclusion, so a concurrent claim wins.
-
-Heartbeat preserves offers to offline pool agents that can wake or have a provision in progress on an enabled pool.
-An existing provision preserves reachability even when the pool circuit opens.
-Heartbeat supplies the reachability predicate to the legacy reaper, which keeps the database layer independent of runtime pools.
-The reaper still releases offers to deleted or unreachable offline recipients and preserves concurrent claims.
-With `RUNTIME_POOLS_ENABLED=false`, routing and offer cleanup retain their legacy behavior.
+Heartbeat preserves offers to offline agents with wakeable pools or provisions in progress.
+An existing provision preserves reachability during an open circuit.
+See [Offer cleanup](./heartbeat-crash-recovery.md#offer-cleanup) for the claim guard and behavior when runtime pools are disabled.
 
 ## Adapter contract
 

@@ -747,6 +747,8 @@ declare module "swarm-sdk" {
     slack_listChannels(args?: {
       types?: Array<"public" | "private" | "dm" | "mpim">;
       limit?: number;
+      name?: string;
+      cursor?: string;
     }): Promise<unknown>;
     // --- chat sdk ---
     chat_readThread(args: { threadId: string; limit?: number }): Promise<unknown>;

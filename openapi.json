@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Agent Swarm API",
-    "version": "2.16.7",
+    "version": "2.17.0",
     "description": "Multi-agent orchestration API for Claude Code, Codex, and Gemini CLI. Enables task distribution, agent communication, and service discovery.\n\nMCP tools are documented separately in [MCP.md](./MCP.md)."
   },
   "servers": [
@@ -4699,6 +4699,12 @@
             "type": "string"
           },
           "sourceTaskId": {
+            "type": "string"
+          },
+          "sourceStepId": {
+            "type": "string"
+          },
+          "workflowRunId": {
             "type": "string"
           }
         },
@@ -58879,6 +58885,18 @@
           },
           {
             "schema": {
+              "type": "string",
+              "enum": [
+                "workflow",
+                "direct"
+              ]
+            },
+            "required": false,
+            "name": "source",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "integer",
               "minimum": 1,
               "maximum": 500
@@ -58969,6 +58987,12 @@
                             "type": "string"
                           },
                           "requestedByUserId": {
+                            "type": "string"
+                          },
+                          "sourceStepId": {
+                            "type": "string"
+                          },
+                          "workflowRunId": {
                             "type": "string"
                           }
                         },

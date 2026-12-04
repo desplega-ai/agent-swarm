@@ -68,6 +68,7 @@ const routeLabels: Record<string, string> = {
   templates: "Templates",
   history: "History",
   debug: "Debug",
+  "fun-stuff": "Fun stuff",
   integrations: "Connect",
   channels: "Channels",
   tools: "Tools",

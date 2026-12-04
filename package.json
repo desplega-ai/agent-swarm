@@ -1,6 +1,6 @@
 {
   "name": "@desplega.ai/agent-swarm",
-  "version": "2.16.7",
+  "version": "2.17.0",
   "description": "agent-swarm.dev — an open-source operating system for AI work: a lead agent breaks goals into tasks, routes them to specialized workers such as Claude Code or Codex, runs each worker in an isolated container, and preserves shared memory, tools, schedules, and review gates so delegated work compounds across sessions.",
   "keywords": [
     "agent-swarm.dev",
@@ -127,10 +127,12 @@
     "check:db-boundary": "bash scripts/check-db-boundary.sh",
     "check:agents-md-size": "bash scripts/check-agents-md-size.sh",
     "check:codex-default-model": "bash scripts/check-codex-default-model.sh",
+    "check:test-ports": "bun scripts/check-test-ports.ts",
     "check:test-spawn-sync": "bash scripts/check-test-spawn-sync.sh",
     "check:storage-boundary": "bun scripts/storage-checks/check-storage-boundary.ts",
     "check:sql-portability": "bun scripts/storage-checks/check-sql-portability.ts",
     "check:tx-callbacks": "bun scripts/storage-checks/check-tx-callbacks.ts",
+    "check:business-use": "bun scripts/check-business-use.ts",
     "check:schema-parity": "bun scripts/storage-checks/check-schema-parity.ts",
     "check:no-new-triggers": "bun scripts/storage-checks/check-no-new-triggers.ts",
     "check:copy-migrations": "bun scripts/storage-checks/check-copy-migrations.ts",

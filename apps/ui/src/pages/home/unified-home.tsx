@@ -22,7 +22,6 @@
  */
 
 import { AlertTriangle } from "lucide-react";
-import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useFeatureGate } from "@/api/hooks/use-feature-gate";
 import {
@@ -34,12 +33,12 @@ import { AgentActivityTimeline } from "@/components/dashboard/agent-activity-tim
 import { DashboardNudges } from "@/components/dashboard/dashboard-nudges";
 import { AcquisitionSourceCard } from "@/components/home/acquisition-source-card";
 import { ActivityDensity } from "@/components/home/activity-density";
+import { ActivityTvLink, useActivityView } from "@/components/home/activity-view";
 import { Favorites } from "@/components/home/favorites";
 import { HomeMetrics } from "@/components/home/home-metrics";
 import { NeedsYou } from "@/components/home/needs-you";
 import { LocalNetworkHelp } from "@/components/shared/local-network-help";
 import { AlertCallout } from "@/components/ui/alert-callout";
-import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useConfig } from "@/hooks/use-config";
 import { isAgentPreview } from "../../lib/deployment-config";
@@ -95,46 +94,20 @@ export function UnifiedHome() {
   );
 }
 
-type ActivityView = "density" | "detail";
-const VIEW_KEY = "agent-swarm:home:activity-view";
-const VIEW_OPTIONS = [
-  { value: "density", label: "Density", tooltip: "Counts per 15 minutes: calm at any volume" },
-  { value: "detail", label: "Detail", tooltip: "Every task as a bar, with zoom and history" },
-] as const;
-
-function readView(): ActivityView {
-  try {
-    return window.localStorage.getItem(VIEW_KEY) === "detail" ? "detail" : "density";
-  } catch {
-    return "density";
-  }
-}
-
-/** Density by default; Detail is the full task timeline. The pick is kept per browser. */
+/** Density by default; Detail is the full task timeline. TV mode opens either one full screen. */
 function HomeActivity() {
-  const [view, setView] = useState<ActivityView>(readView);
-  const pick = (next: ActivityView) => {
-    setView(next);
-    try {
-      window.localStorage.setItem(VIEW_KEY, next);
-    } catch {
-      /* best-effort */
-    }
-  };
-  const toggle = (
-    <SegmentedControl
-      size="sm"
-      aria-label="Activity view"
-      value={view}
-      onValueChange={pick}
-      options={VIEW_OPTIONS}
-    />
+  const { view, toggle } = useActivityView();
+  const actions = (
+    <>
+      {toggle}
+      <ActivityTvLink />
+    </>
   );
   return view === "density" ? (
-    <ActivityDensity viewToggle={toggle} className="@5xl/home:min-h-0 @5xl/home:flex-1" />
+    <ActivityDensity viewToggle={actions} className="@5xl/home:min-h-0 @5xl/home:flex-1" />
   ) : (
     <div className="h-80 shrink-0 md:h-[28rem] @5xl/home:h-auto @5xl/home:min-h-[20rem] @5xl/home:flex-1">
-      <AgentActivityTimeline viewToggle={toggle} />
+      <AgentActivityTimeline viewToggle={actions} />
     </div>
   );
 }

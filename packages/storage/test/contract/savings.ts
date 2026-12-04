@@ -332,12 +332,17 @@ export function savingsContract(engine: ContractEngine): void {
       scriptName: string | null,
       startedAt: string,
       finishedAt: string | null,
-      extra: { apiEndpointId?: string; output?: string; sourceStepId?: string } = {},
+      extra: {
+        apiEndpointId?: string;
+        output?: string;
+        sourceStepId?: string;
+        workflowRunId?: string;
+      } = {},
     ) =>
       storage.executor.run(sql`
-        INSERT INTO script_runs (id, "agentId", "scriptName", source, "startedAt", "finishedAt", "apiEndpointId", output, "sourceStepId")
+        INSERT INTO script_runs (id, "agentId", "scriptName", source, "startedAt", "finishedAt", "apiEndpointId", output, "sourceStepId", "workflowRunId")
         VALUES (${id}, 'a1', ${scriptName}, 'x', ${startedAt}, ${finishedAt}, ${extra.apiEndpointId ?? null},
-          ${extra.output ?? null}, ${extra.sourceStepId ?? null})`);
+          ${extra.output ?? null}, ${extra.sourceStepId ?? null}, ${extra.workflowRunId ?? null})`);
 
     /** w1 runs: r1/r2 share a minute, r3 starts a child run, r4 is skipped, r6 starts a child; r0/r5 fall outside the span. */
     const seedWorkflowRuns = async () => {
@@ -434,6 +439,12 @@ export function savingsContract(engine: ContractEngine): void {
       await addScriptRun("sr2", null, T("10:00:01.500"), null, { sourceStepId: "s1a" });
       await addScriptRun("sr3", "fetcher", T("10:00:01.000", "2026-11-21"), null, {
         sourceStepId: "s1a",
+      });
+      // The step's own history row (a workflow swarm-script step) is not a run
+      // the step's script started: no stamped link.
+      await addScriptRun("srw", "fetcher", T("10:00:01.000"), T("10:00:02.000"), {
+        sourceStepId: "s1a",
+        workflowRunId: "r1",
       });
     };
 
@@ -673,6 +684,11 @@ export function savingsContract(engine: ContractEngine): void {
       await addScriptRun("sr3", null, T("11:00:00.000"), T("11:00:02.000"));
       await addScriptRun("sr4", "other", T("00:00:00.000", "2026-11-21"), null, { output: "u2" });
       await addScriptRun("sr5", "fetcher", T("23:00:00.000", "2026-11-19"), null, { output: "u1" });
+      // A workflow step's history row inside the span counts as no direct run.
+      await addScriptRun("srw", "fetcher", T("10:00:30.000"), T("10:00:31.000"), {
+        sourceStepId: "s1a",
+        workflowRunId: "r1",
+      });
       const runs = (
         rows: { d: string; nm: string; n: number; api: number; secs: number | null }[],
       ) =>
