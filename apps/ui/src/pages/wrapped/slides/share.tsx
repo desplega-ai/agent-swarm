@@ -1,10 +1,13 @@
-import { Copy, Download, ReceiptText, RotateCcw, UserRound } from "lucide-react";
+import { Copy, Download, ImageDown, ReceiptText, RotateCcw, UserRound } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 import { type CSSProperties, useId, useRef, useState } from "react";
 import { toast } from "sonner";
+import { useUpdateUser, useUsers } from "@/api/hooks/use-users";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
+import { useOptionalAgentFs } from "@/contexts/agent-fs-context";
+import { MEDIA_ICON_TYPES, uploadMediaIcon } from "@/lib/upload-media-icon";
 import type { SfxName } from "../audio";
 import {
   canCopyImage,
@@ -16,10 +19,12 @@ import {
   RECEIPT_W,
   receiptPng,
 } from "../export";
+import { mascotAvatar, mascotPng } from "../mascot-image";
 import { Reveal, SWIFT } from "../parts";
 import { ProfileCard } from "../profile-card";
 import { Receipt } from "../receipt";
 import type { PersonWrapped, SwarmWrapped } from "../types";
+import { PERSONA_MASCOTS } from "./mascots";
 
 /** The preview fills the stage's content width. */
 const PREVIEW_W = 364;
@@ -39,18 +44,16 @@ function slug(name: string): string {
 function Toggle({
   label,
   checked,
-  disabled,
   onChange,
 }: {
   label: string;
   checked: boolean;
-  disabled?: boolean;
   onChange: (checked: boolean) => void;
 }) {
   const id = useId();
   return (
     <div className="flex h-9 items-center justify-center gap-2 rounded-lg border bg-surface px-3">
-      <Switch id={id} checked={checked} disabled={disabled} onCheckedChange={onChange} />
+      <Switch id={id} checked={checked} onCheckedChange={onChange} />
       <Label htmlFor={id} className="text-[13px] font-normal">
         {label}
       </Label>
@@ -63,7 +66,8 @@ function Toggle({
  * (with the print sound). Under it the privacy switches and the export.
  * Both switches start off: nothing is hidden until the viewer asks. With a
  * persona the card flips to the square profile card, and the export takes
- * the face that shows.
+ * the face that shows. On the profile face the mascot alone can be saved,
+ * and the viewer can make it their profile image in the dashboard.
  */
 export function ShareSlide({
   swarm,
@@ -83,7 +87,7 @@ export function ShareSlide({
 }) {
   const [hideCost, setHideCost] = useState(false);
   const [hideNames, setHideNames] = useState(false);
-  const [busy, setBusy] = useState<"download" | "copy" | null>(null);
+  const [busy, setBusy] = useState<"download" | "copy" | "mascot" | "avatar" | null>(null);
   const [flipped, setFlipped] = useState(false);
   // The profile mounts on the first flip: its mascot springs in as the card turns.
   const [profileSeen, setProfileSeen] = useState(false);
@@ -93,6 +97,10 @@ export function ShareSlide({
   const sfxRef = useRef(sfx);
   sfxRef.current = sfx;
   const canCopy = canCopyImage();
+  const agentFs = useOptionalAgentFs();
+  const updateUser = useUpdateUser();
+  // From the cache only, like the avatars: the picture to go back to on "Undo".
+  const { data: users } = useUsers({ enabled: false });
 
   const year = swarm.window.year;
   const persona = person?.persona ?? null;
@@ -111,6 +119,61 @@ export function ShareSlide({
     const node = profile ? profileRef.current : receiptRef.current;
     if (!node) return null;
     return profile ? profilePng(node) : receiptPng(node);
+  }
+
+  async function onMascot() {
+    if (!persona) return;
+    const name = `swarm-wrapped-${year}-${persona.id}.png`;
+    setBusy("mascot");
+    try {
+      downloadBlob(await mascotPng(PERSONA_MASCOTS[persona.id]), name);
+      toast.success(`Saved ${name}`);
+    } catch {
+      toast.error("Could not make the image. Try again.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  /** The mascot becomes the viewer's profile image: a file on agent-fs, then the user record. */
+  async function onAvatar() {
+    if (!person || !persona) return;
+    const client = agentFs?.state === "ready" ? agentFs.client : null;
+    if (!client || !agentFs?.orgId || !agentFs.driveId) {
+      toast.error("Connect agent-fs in Settings first: the image is stored there.");
+      return;
+    }
+    const id = person.userId;
+    const before = users?.find((user) => user.id === id)?.avatar ?? null;
+    setBusy("avatar");
+    try {
+      const blob = await mascotAvatar(PERSONA_MASCOTS[persona.id]);
+      const file = new File([blob], `${persona.id}.${MEDIA_ICON_TYPES[blob.type] ?? "png"}`, {
+        type: blob.type,
+      });
+      const avatar = await uploadMediaIcon(
+        client,
+        { orgId: agentFs.orgId, driveId: agentFs.driveId },
+        `/users/${id}/avatar`,
+        file,
+      );
+      await updateUser.mutateAsync({ id, data: { avatar } });
+      toast.success("Profile image updated", {
+        action: {
+          label: "Undo",
+          onClick: () => {
+            updateUser.mutate(
+              { id, data: { avatar: before } },
+              { onError: () => toast.error("Could not restore the old image.") },
+            );
+          },
+        },
+      });
+    } catch {
+      toast.error("Could not set the profile image. Try again.");
+    } finally {
+      setBusy(null);
+    }
   }
 
   async function onDownload() {
@@ -219,12 +282,21 @@ export function ShareSlide({
       <Reveal delay={260} className="mt-4">
         <div data-no-tap className="flex flex-col gap-2.5">
           <div className="grid grid-cols-2 gap-2.5">
-            <Toggle
-              label="Hide cost"
-              checked={hideCost}
-              disabled={profile}
-              onChange={setHideCost}
-            />
+            {profile ? (
+              // The profile has no cost on it: its place takes the mascot alone.
+              <Button
+                variant="outline"
+                onClick={onMascot}
+                disabled={busy !== null}
+                status={busy === "mascot" ? "loading" : "idle"}
+                className="h-9 rounded-lg text-[13px] font-normal"
+              >
+                <ImageDown />
+                Mascot only
+              </Button>
+            ) : (
+              <Toggle label="Hide cost" checked={hideCost} onChange={setHideCost} />
+            )}
             <Toggle label="Hide names" checked={hideNames} onChange={setHideNames} />
           </div>
           <div className="flex gap-2.5">
@@ -259,10 +331,24 @@ export function ShareSlide({
             {profile ? "See the receipt" : mine ? "See your profile" : "See the profile"}
           </Button>
         ) : null}
-        <Button variant="ghost" size="sm" onClick={onReplay} className="font-mono text-xs">
-          <RotateCcw />
-          Watch again
-        </Button>
+        {profile && mine ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={onAvatar}
+            disabled={busy !== null}
+            status={busy === "avatar" ? "loading" : "idle"}
+            className="font-mono text-xs"
+          >
+            <UserRound />
+            Use as my avatar
+          </Button>
+        ) : (
+          <Button variant="ghost" size="sm" onClick={onReplay} className="font-mono text-xs">
+            <RotateCcw />
+            Watch again
+          </Button>
+        )}
       </Reveal>
     </div>
   );
