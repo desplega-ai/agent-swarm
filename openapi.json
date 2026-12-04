@@ -60302,6 +60302,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -60448,6 +60451,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
