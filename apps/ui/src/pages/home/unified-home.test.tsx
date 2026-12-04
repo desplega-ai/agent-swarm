@@ -27,7 +27,10 @@ mock.module("@/components/home/needs-you", () => ({ NeedsYou: stub("needs-you") 
 mock.module("@/components/home/favorites", () => ({ Favorites: stub("favorites") }));
 mock.module("@/components/home/home-metrics", () => ({ HomeMetrics: stub("metrics") }));
 mock.module("@/components/home/activity-density", () => ({ ActivityDensity: stub("density") }));
-mock.module("@/components/ui/segmented-control", () => ({ SegmentedControl: () => null }));
+mock.module("@/components/home/activity-view", () => ({
+  useActivityView: () => ({ view: "density", toggle: null }),
+  ActivityTvLink: () => null,
+}));
 mock.module("@/components/checklist/post-onboarding-checklist-card", () => ({
   PostOnboardingChecklistCard: stub("checklist"),
   useSetupComplete: () => false,

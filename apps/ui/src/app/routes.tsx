@@ -168,6 +168,7 @@ const SetupPage = lazyRoute(withModelsSnapshot(() => import("@/pages/setup/page"
 const ConnectPage = lazyRoute(() => import("@/pages/connect/page"));
 const FsContinuePage = lazyRoute(() => import("@/pages/fs-continue/page"));
 const JoinPage = lazyRoute(() => import("@/pages/join/page"));
+const ActivityTvPage = lazyRoute(() => import("@/pages/activity-tv/page"));
 
 /**
  * Dev-only routes. `/dev/embed-test` mounts an `<AppSurface>` outside the
@@ -303,6 +304,16 @@ export const appRoutes: RouteObject[] = [
       </Suspense>
     ),
     handle: unlisted("invite link outside the app shell"),
+  },
+  // TV mode: the swarm activity alone, full viewport, for a wall screen.
+  {
+    path: "/activity/tv",
+    element: (
+      <Suspense fallback={<HiveLoadingScreen fullPage />}>
+        <ActivityTvPage />
+      </Suspense>
+    ),
+    handle: unlisted("wall-screen view outside the app shell, opened from Home"),
   },
   {
     path: "/",
