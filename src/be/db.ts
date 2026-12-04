@@ -2418,6 +2418,13 @@ export async function createTaskExtended(
         workflowRunId: options?.workflowRunId,
       });
 
+      const normalizedDependsOn = options?.dependsOn?.length ? [...new Set(options.dependsOn)] : [];
+      if (normalizedDependsOn.length > 100) {
+        throw new Error(
+          `Task cannot declare more than 100 unique dependencies (received ${normalizedDependsOn.length}).`,
+        );
+      }
+
       const provenance = getCurrentRunProvenance();
       const inserted = await tasks.insertTask({
         id,
@@ -2434,7 +2441,7 @@ export async function createTaskExtended(
         taskType: options?.taskType ?? null,
         tags: JSON.stringify(options?.tags ?? []),
         priority: options?.priority ?? 50,
-        dependsOn: JSON.stringify(options?.dependsOn ?? []),
+        dependsOn: JSON.stringify(normalizedDependsOn),
         onDependencyFailed: options?.onDependencyFailed ?? "cascade",
         offeredTo: options?.offeredTo ?? null,
         offeredAt: options?.offeredTo ? now : null,

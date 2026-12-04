@@ -117,7 +117,14 @@ export const sendTaskInputSchema = z
         "Structured authorization constraint for merge or other privileged work. Only Lead agents may be assigned, offered, or claim it; never inferred from task text.",
       ),
     priority: z.number().int().min(0).max(100).optional().describe("Priority 0-100 (default: 50)."),
-    dependsOn: z.array(z.uuid()).optional().describe("Task IDs this task depends on."),
+    dependsOn: z
+      .array(z.uuid())
+      .max(1000)
+      .refine((arr) => new Set(arr).size <= 100, {
+        message: "Task cannot declare more than 100 unique dependencies.",
+      })
+      .optional()
+      .describe("Task IDs this task depends on (max 100 unique IDs)."),
     onDependencyFailed: TaskDependencyFailurePolicySchema.optional().describe(
       "Policy when a task in dependsOn fails or is cancelled: 'cascade' (default) cascade-fails this task; 'hold' leaves this task open so reopening and completing the failed dependency can unblock it.",
     ),

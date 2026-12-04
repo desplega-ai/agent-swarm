@@ -385,7 +385,13 @@ const createTask = route({
       taskType: z.string().optional(),
       tags: z.array(z.string()).optional(),
       priority: z.number().int().min(0).max(100).optional(),
-      dependsOn: z.array(z.string()).optional(),
+      dependsOn: z
+        .array(z.string())
+        .max(1000)
+        .refine((arr) => new Set(arr).size <= 100, {
+          message: "Task cannot declare more than 100 unique dependencies.",
+        })
+        .optional(),
       onDependencyFailed: TaskDependencyFailurePolicySchema.optional().describe(
         "Policy when a dependency in `dependsOn` fails or is cancelled: `cascade` (default) cascade-fails this task; `hold` leaves this task open so reopening and completing the failed dependency can unblock it.",
       ),

@@ -1675,6 +1675,7 @@ async function updateProgressViaAPI(
   apiKey: string,
   taskId: string,
   progress: string,
+  claimEpoch?: number,
 ): Promise<void> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
@@ -1683,7 +1684,10 @@ async function updateProgressViaAPI(
     await fetch(`${apiUrl}/api/tasks/${taskId}/progress`, {
       method: "POST",
       headers,
-      body: JSON.stringify({ progress }),
+      body: JSON.stringify({
+        progress,
+        ...(claimEpoch !== undefined ? { claimEpoch } : {}),
+      }),
     });
   } catch {
     // Non-blocking — progress update failure is not critical
@@ -2783,6 +2787,10 @@ export function setupShutdownHandlers(
                 undefined,
                 undefined,
                 state.harnessProvider,
+                undefined,
+                undefined,
+                undefined,
+                state.activeTasks.get(taskId)?.claimEpoch ?? state.preparingTaskEpochs?.get(taskId),
               );
             }
           }
@@ -2980,6 +2988,8 @@ export interface RunnerState {
   prepConcurrency?: number;
   /** Claimed tasks still in background prep, by task id. They count toward `maxConcurrent`. */
   preparingTasks?: Map<string, Promise<void>>;
+  /** Claim epoch for each task currently in background prep, by task id. */
+  preparingTaskEpochs?: Map<string, number>;
 }
 
 /** The active tasks as the worktree reaper sees them: id plus working dir. */
@@ -5417,9 +5427,13 @@ export async function spawnProviderProcess(
           if (effectiveTaskId && opts.apiUrl && now - lastProgressTime >= PROGRESS_THROTTLE_MS) {
             if (progress) {
               lastProgressTime = now;
-              updateProgressViaAPI(opts.apiUrl, opts.apiKey, effectiveTaskId, progress).catch(
-                () => {},
-              );
+              updateProgressViaAPI(
+                opts.apiUrl,
+                opts.apiKey,
+                effectiveTaskId,
+                progress,
+                opts.claimEpoch,
+              ).catch(() => {});
             }
           }
 
@@ -5632,9 +5646,13 @@ export async function spawnProviderProcess(
             const now = Date.now();
             if (now - lastProgressTime >= PROGRESS_THROTTLE_MS) {
               lastProgressTime = now;
-              updateProgressViaAPI(opts.apiUrl, opts.apiKey, effectiveTaskId, event.message).catch(
-                () => {},
-              );
+              updateProgressViaAPI(
+                opts.apiUrl,
+                opts.apiKey,
+                effectiveTaskId,
+                event.message,
+                opts.claimEpoch,
+              ).catch(() => {});
             }
           }
           break;
@@ -6950,6 +6968,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
     modelWindowBlocks: new Map(),
     prepConcurrency: resolvePrepConcurrency(process.env),
     preparingTasks: new Map(),
+    preparingTaskEpochs: new Map(),
   };
   console.log(`[${role}] Task prep concurrency: ${state.prepConcurrency}`);
   // Agents create worktrees under /workspace/personal; without it (local dev) the reaper stays off.
@@ -7966,6 +7985,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
     taskId: string | undefined,
     provider: ProviderName,
     err: unknown,
+    claimEpoch?: number,
   ): Promise<void> => {
     const message = err instanceof Error ? err.message : String(err);
     console.error(
@@ -7981,6 +8001,10 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
         `Prep failed: ${message}`,
         undefined,
         provider,
+        undefined,
+        undefined,
+        undefined,
+        claimEpoch,
       );
       await removeActiveSession(apiConfig, taskId);
     } catch (finishErr) {
@@ -8734,11 +8758,23 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
               );
               return null;
             }
+            const prepClaimEpoch = (trigger.task as { claimEpoch?: number } | undefined)
+              ?.claimEpoch;
+            if (trigger.taskId && prepClaimEpoch !== undefined) {
+              state.preparingTaskEpochs?.set(trigger.taskId, prepClaimEpoch);
+            }
             return claimed;
           },
           run: prepareAndStart,
-          fail: (claimed, err) => failTaskPrep(trigger.taskId, claimed.provider, err),
+          fail: (claimed, err) =>
+            failTaskPrep(
+              trigger.taskId,
+              claimed.provider,
+              err,
+              (trigger.task as { claimEpoch?: number } | undefined)?.claimEpoch,
+            ),
           settled: (key) => {
+            state.preparingTaskEpochs?.delete(key);
             pushDelivery.releasePrepNudges(key);
             pushDelivery.wakeWork();
           },

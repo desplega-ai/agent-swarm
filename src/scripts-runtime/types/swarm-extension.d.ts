@@ -197,6 +197,8 @@ declare module "swarm-extension" {
     routingNote?: string | undefined;
     poolWakeAt?: string | undefined;
     taskType?: string | undefined;
+    claimEpoch?: number | undefined;
+    reopenCount?: number | undefined;
     offeredTo?: string | undefined;
     offeredAt?: string | undefined;
     acceptedAt?: string | undefined;
