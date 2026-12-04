@@ -123,7 +123,8 @@ export async function startScriptRunProcess(
 
 /**
  * Stops the run's process. `knownPid` is the PID a caller captured before it
- * cleared the row's `pid` (a limit abort commits `pid: null` first).
+ * cleared the row's `pid` (a limit abort commits `pid: null` first); `null`
+ * means none was captured. Omit it to read the row's `pid`.
  */
 export async function terminateScriptRunProcess(
   runId: string,
@@ -136,7 +137,9 @@ export async function terminateScriptRunProcess(
     managed.delete(runId);
     return true;
   }
-  const pid = knownPid ?? run?.pid;
+  // An explicit null means the caller captured no PID: do not reload `pid`
+  // from the row after COMMIT. Only an omitted argument falls back to it.
+  const pid = knownPid === undefined ? run?.pid : knownPid;
   if (pid && scriptExecutor.isRunning(pid)) {
     await scriptExecutor.terminatePid(pid, "SIGTERM");
     return true;

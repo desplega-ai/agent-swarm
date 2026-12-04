@@ -7,7 +7,7 @@ import { handleCore } from "../http/core";
 import { handleScriptRuns } from "../http/script-runs";
 import { getPathSegments, parseQueryParams } from "../http/utils";
 import { localProcessScriptExecutor } from "../script-workflows/executor";
-import { setScriptRunExecutor } from "../script-workflows/supervisor";
+import { setScriptRunExecutor, terminateScriptRunProcess } from "../script-workflows/supervisor";
 import { refreshSecretScrubberCache } from "../utils/secret-scrubber";
 
 // PR #149 review B4: the over-limit journal step and `aborted_limit` commit
@@ -131,4 +131,28 @@ test("a failed process stop still leaves an over-limit run aborted_limit", async
   };
   expect(detail.run.status).toBe("aborted_limit");
   expect(detail.run.error).toContain("SCRIPT_RUN_MAX_STEPS");
+});
+
+// Third review: a limit transaction that captured no PID passes an explicit
+// null. The stop must not reload the row's `pid` after COMMIT and signal it.
+test("an explicit null PID stops nothing, even when the row has a pid", async () => {
+  const created = await dispatch("/api/script-runs", "POST", {
+    source: "export default async function main() { return { ok: true }; }",
+    args: {},
+  });
+  const { id } = created.json() as { id: string };
+  await updateScriptRun(id, { pid: 535353 });
+  const stopped: number[] = [];
+  setScriptRunExecutor({
+    start: () => Promise.reject(new Error("not started in this test")),
+    isRunning: () => true,
+    terminatePid: async (pid: number) => {
+      stopped.push(pid);
+    },
+  });
+  expect(await terminateScriptRunProcess(id, null)).toBe(false);
+  expect(stopped).toEqual([]);
+  // An omitted PID still falls back to the row.
+  expect(await terminateScriptRunProcess(id)).toBe(true);
+  expect(stopped).toEqual([535353]);
 });
