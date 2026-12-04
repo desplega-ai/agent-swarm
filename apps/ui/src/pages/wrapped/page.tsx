@@ -27,6 +27,7 @@ import { CoverSlide } from "./slides/cover";
 import { DreamingSlide } from "./slides/dreaming";
 import { PersonExtrasSlide, personExtras } from "./slides/extras";
 import { type IntroKey, personIntros, type SlideIntro, swarmIntros } from "./slides/intros";
+import { INTRO_MASCOTS, PERSONA_MASCOTS, preloadMascot } from "./slides/mascots";
 import { MemorySlide } from "./slides/memory";
 import { ModelsSlide } from "./slides/models";
 import { hasNight, NightSlide } from "./slides/night";
@@ -443,6 +444,19 @@ export function WrappedStories({
   const index = Number.isInteger(requested)
     ? Math.max(0, Math.min(slides.length - 1, requested - 1))
     : 0;
+
+  // The renders of this slide and the next load now: no beat starts on an empty card.
+  const preloads: string[] = [];
+  for (const upcoming of [slides[index], slides[index + 1]]) {
+    if (upcoming?.intro) preloads.push(INTRO_MASCOTS[upcoming.intro.mascot].src);
+    if (upcoming?.key.startsWith("persona:") && person?.persona) {
+      preloads.push(PERSONA_MASCOTS[person.persona.id].src);
+    }
+  }
+  const preloadKey = preloads.join(" ");
+  useEffect(() => {
+    for (const src of preloadKey.split(" ")) if (src) preloadMascot(src);
+  }, [preloadKey]);
 
   return (
     // Reduced motion: motion keeps opacity and drops every transform.

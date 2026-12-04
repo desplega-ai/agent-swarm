@@ -2,8 +2,8 @@ import { motion, type TargetAndTransition } from "motion/react";
 import type { CSSProperties, ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { SNAPPY, SWIFT } from "../parts";
-import { IntroGag } from "./intro-gags";
 import type { RevealKind, SlideIntro } from "./intros";
+import { IntroMascot } from "./mascots";
 import "./slides.css";
 
 /** How long the setup holds before the data. The story timer adds it to the slide. */
@@ -45,7 +45,7 @@ const SETTLE: Record<RevealKind, TargetAndTransition["transition"]> = {
 const BODY = "absolute inset-0 flex flex-col px-7 pt-[84px] pb-[30px]";
 
 /**
- * The setup beat: the joke and its gag, nothing else. Decorative, so screen
+ * The setup beat: the joke and its mascot, nothing else. Decorative, so screen
  * readers skip it (the slide label is announced as before). `paused` stops
  * every keyframe with the story.
  */
@@ -67,11 +67,8 @@ export function IntroBeat({ intro, paused }: { intro: SlideIntro; paused: boolea
           </span>
         ))}
       </p>
-      <div className="relative flex min-h-0 flex-1 items-center justify-center">
-        {/* Big on purpose: the gag is the whole beat. */}
-        <div className="flex w-full scale-[1.2] items-center justify-center">
-          <IntroGag gag={intro.gag} text={intro.text} />
-        </div>
+      <div className="relative flex min-h-0 flex-1 items-center justify-center pb-4">
+        <IntroMascot id={intro.mascot} text={intro.text} />
       </div>
     </motion.div>
   );

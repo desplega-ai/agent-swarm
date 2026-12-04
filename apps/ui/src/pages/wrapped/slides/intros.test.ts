@@ -70,10 +70,10 @@ function person(p: Partial<PersonWrapped> = {}): PersonWrapped {
 const line = (s: Synthetic, key: IntroKey) => swarmIntros(swarm(s), "NSTM")[key]?.line;
 
 describe("swarmIntros", () => {
-  test("every chapter gets a setup, and each gag and line is unique", () => {
+  test("every chapter gets a setup, and each mascot and line is unique", () => {
     const intros = Object.values(swarmIntros(swarm(), "NSTM"));
     expect(intros).toHaveLength(16);
-    expect(new Set(intros.map((i) => i?.gag)).size).toBe(16);
+    expect(new Set(intros.map((i) => i?.mascot)).size).toBe(16);
     expect(new Set(intros.map((i) => i?.line)).size).toBe(16);
   });
 
@@ -142,11 +142,9 @@ describe("swarmIntros", () => {
     expect(swarmIntros(swarm(), "NSTM")).toEqual(swarmIntros(swarm(), "NSTM"));
   });
 
-  test("the gags get the numbers they show", () => {
+  test("the tokens counter gets its number", () => {
     const intros = swarmIntros(swarm({ peakHour: 15 }), "NSTM");
     expect(intros.tokens?.text).toBe("187B");
-    expect(intros.type?.text).toBe("NSTM");
-    expect(intros.rhythm?.text).toBe("15");
   });
 });
 

@@ -13,7 +13,7 @@ import {
   Workflow,
 } from "lucide-react";
 import { motion, type TargetAndTransition, useReducedMotion } from "motion/react";
-import { type ReactNode, type RefObject, useId, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useLayoutEffect, useRef, useState } from "react";
 import { BrandLogo } from "@/components/shared/brand-logo";
 import type { LiveModelsCatalog } from "@/lib/agent-runtime-models";
 import { modelDisplayName } from "@/lib/model-vendor";
@@ -79,48 +79,6 @@ export function GrowBar({
         style={{ width: `${Math.max(2, Math.min(1, share) * 100)}%` }}
       />
     </div>
-  );
-}
-
-/**
- * Children of an SVG drawn from left to right: a clip rect that scales on X.
- * The draw-on look without animating a stroke (transform only).
- */
-export function SvgWipe({
-  width,
-  height,
-  delay,
-  duration = 1.1,
-  children,
-}: {
-  width: number;
-  height: number;
-  /** Milliseconds. */
-  delay: number;
-  /** Seconds. */
-  duration?: number;
-  children: ReactNode;
-}) {
-  const id = useId().replace(/:/g, "");
-  const enter = useEnter();
-  return (
-    <>
-      <defs>
-        <clipPath id={`wipe-${id}`}>
-          <motion.rect
-            x={0}
-            y={-20}
-            width={width}
-            height={height + 40}
-            initial={enter({ scaleX: 0 })}
-            animate={{ scaleX: 1, opacity: 1 }}
-            transition={{ duration, delay: delay / 1000, ease: SWIFT }}
-            style={{ originX: 0, originY: 0 }}
-          />
-        </clipPath>
-      </defs>
-      <g clipPath={`url(#wipe-${id})`}>{children}</g>
-    </>
   );
 }
 

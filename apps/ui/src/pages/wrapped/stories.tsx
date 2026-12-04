@@ -72,7 +72,7 @@ export interface StorySlide {
   /** The title page: no number in the counter, and the slides after it count from 01. */
   unnumbered?: boolean;
   /**
-   * The setup beat: a joke and its gag play before `content` mounts, each time
+   * The setup beat: a joke and its mascot play before `content` mounts, each time
    * the slide shows. Ignored on a slide that waits and under reduced motion.
    */
   intro?: SlideIntro;

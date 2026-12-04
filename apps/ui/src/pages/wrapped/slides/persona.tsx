@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { fmtHour } from "../format";
 import { Reveal } from "../parts";
 import type { Persona, PersonaFact, PersonWrapped } from "../types";
-import { PersonaVisual } from "./persona-visuals";
+import { PersonaMascot } from "./persona-visuals";
 
 const TITLE_MAX = 72;
 const TITLE_WIDTH = 364;
@@ -119,7 +119,7 @@ export function PersonaSlide({
         </p>
       </Reveal>
       <div className="flex min-h-0 flex-1 items-center justify-center py-4">
-        <PersonaVisual key={persona.id} id={persona.id} person={person} />
+        <PersonaMascot key={persona.id} id={persona.id} />
       </div>
       {facts.length > 0 ? (
         <Reveal delay={1200} className="grid shrink-0 border-t border-primary-foreground/25 pt-3.5">

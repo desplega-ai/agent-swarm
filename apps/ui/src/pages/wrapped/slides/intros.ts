@@ -1,32 +1,10 @@
-// The setup beat of each story slide: a short funny line and the gag drawn
-// for it. Pure: the numbers pick the variant by thresholds, never by chance,
+// The setup beat of each story slide: a short funny line and the mascot
+// render for it. Pure: the numbers pick the variant by thresholds, never by chance,
 // so the same swarm always sees the same line.
 
 import type { PersonWrapped, SwarmWrapped } from "../types";
+import type { IntroMascotId } from "./mascots";
 import { nightShare } from "./swarm-type";
-
-/** One animated gag per slide, drawn in `intro-gags.tsx`. */
-export type GagId =
-  | "hive-split"
-  | "receipt"
-  | "seesaw"
-  | "heart-hop"
-  | "slot-digits"
-  | "conveyor"
-  | "gauge"
-  | "party-of-one"
-  | "speech"
-  | "elephant"
-  | "moon-zzz"
-  | "clock-spin"
-  | "calendar-tear"
-  | "night-shift"
-  | "envelope"
-  | "split-flap"
-  | "typing"
-  | "magnifier"
-  | "medals"
-  | "typewriter";
 
 /** How the setup leaves and the data arrives. */
 export type RevealKind = "zoom" | "flip" | "drop" | "wipe" | "iris" | "shatter" | "rise";
@@ -34,9 +12,10 @@ export type RevealKind = "zoom" | "flip" | "drop" | "wipe" | "iris" | "shatter" 
 export interface SlideIntro {
   /** The joke. Sentence case, at most about 9 words, no em dash. */
   line: string;
-  gag: GagId;
+  /** The render that plays the joke (`mascots.tsx`). */
+  mascot: IntroMascotId;
   reveal: RevealKind;
-  /** A short text the gag shows (digits, four letters, a name). */
+  /** A short count the mascot shows beside it (the tokens counter). */
   text?: string;
 }
 
@@ -63,7 +42,7 @@ export type IntroKey =
   | "person-awards"
   | "persona";
 
-/** A short count for a gag: 187B, 25K, 940. */
+/** A short count for the tokens counter: 187B, 25K, 940. */
 export function shortCount(n: number): string {
   const units: [number, string][] = [
     [1e12, "T"],
@@ -104,7 +83,7 @@ export function swarmIntros(
           : g >= 2
             ? "Small start. Then it got busy."
             : "Steady all year. Like a metronome.",
-      gag: "hive-split",
+      mascot: "climb",
       reveal: "shatter",
     };
   }
@@ -118,7 +97,7 @@ export function swarmIntros(
           : m >= 2
             ? "Somebody found the good deal."
             : "Every bit counts. Ask any squirrel.",
-      gag: "receipt",
+      mascot: "savings",
       reveal: "wipe",
     };
   }
@@ -132,7 +111,7 @@ export function swarmIntros(
           : cast.totalAgents >= 20
             ? "It takes a village. A big one."
             : "Small crew, big energy.",
-      gag: "seesaw",
+      mascot: "cast",
       reveal: "drop",
     };
   }
@@ -146,7 +125,7 @@ export function swarmIntros(
           : top >= 60
             ? "You found the one. Mostly."
             : "A few favorites. No drama.",
-      gag: "heart-hop",
+      mascot: "models",
       reveal: "flip",
     };
   }
@@ -159,7 +138,7 @@ export function swarmIntros(
           : tokens.novels >= 100
             ? "Enough reading for a lifetime or two."
             : "Every word counted. We checked.",
-      gag: "slot-digits",
+      mascot: "tokens",
       reveal: "zoom",
       text: shortCount(tokens.total),
     };
@@ -174,7 +153,7 @@ export function swarmIntros(
           : delivered >= 500
             ? "Things got shipped. Lots of things."
             : "Small batch, made by hand.",
-      gag: "conveyor",
+      mascot: "ship-log",
       reveal: "wipe",
     };
   }
@@ -185,7 +164,7 @@ export function swarmIntros(
         records.records.length >= 5
           ? "A few of these are not healthy."
           : "Some numbers we have to show you.",
-      gag: "gauge",
+      mascot: "records",
       reveal: "iris",
     };
   }
@@ -199,7 +178,7 @@ export function swarmIntros(
           : solo >= 60
             ? "Mostly solo. Sometimes a duet."
             : "This swarm loves a group chat.",
-      gag: "party-of-one",
+      mascot: "together",
       reveal: "rise",
     };
   }
@@ -212,7 +191,7 @@ export function swarmIntros(
           : words.ratio >= 10
             ? "You say a little. It says a lot."
             : "A fair conversation, for once.",
-      gag: "speech",
+      mascot: "words",
       reveal: "zoom",
     };
   }
@@ -225,7 +204,7 @@ export function swarmIntros(
           : memory.learnedThisYear >= 1000
             ? "It remembers. Every little thing."
             : "It remembers the important stuff.",
-      gag: "elephant",
+      mascot: "memory",
       reveal: "iris",
     };
   }
@@ -239,7 +218,7 @@ export function swarmIntros(
           : dreaming.nights >= 30
             ? "Yes, your agents dream."
             : "Yes, your agents dream. Sometimes.",
-      gag: "moon-zzz",
+      mascot: "dreaming",
       reveal: "rise",
     };
   }
@@ -254,9 +233,8 @@ export function swarmIntros(
           : h < 10
             ? "We know when you work. Coffee first?"
             : "We know when you work.",
-      gag: "clock-spin",
+      mascot: "rhythm",
       reveal: "flip",
-      text: String(h),
     };
   }
 
@@ -270,7 +248,7 @@ export function swarmIntros(
           : streak >= 14
             ? "Days off? Some, apparently."
             : "Work, rest, repeat. Mostly work.",
-      gag: "calendar-tear",
+      mascot: "year",
       reveal: "drop",
     };
   }
@@ -279,7 +257,7 @@ export function swarmIntros(
     const share = nightShare(rhythm.tasksByHour) ?? 0;
     out.night = {
       line: share >= 20 ? "You were asleep. They were not." : "Night shift? Only a small one.",
-      gag: "night-shift",
+      mascot: "night",
       reveal: "iris",
     };
   }
@@ -288,7 +266,7 @@ export function swarmIntros(
   if (awards.length > 0) {
     out.awards = {
       line: awards.length >= 3 ? "And the award goes to..." : "A small ceremony. Big feelings.",
-      gag: "envelope",
+      mascot: "awards",
       reveal: "zoom",
     };
   }
@@ -298,9 +276,8 @@ export function swarmIntros(
       line: typeCode.startsWith("N")
         ? "We ran the personality test. At 3 am."
         : "We ran the personality test.",
-      gag: "split-flap",
+      mascot: "type",
       reveal: "flip",
-      text: typeCode,
     };
   }
 
@@ -318,14 +295,14 @@ export function personIntros(person: PersonWrapped): Partial<Record<IntroKey, Sl
         : person.directAsks >= 100
           ? `${name}, a word about your year.`
           : `${name}, short and sweet.`,
-    gag: "typing",
+    mascot: "numbers",
     reveal: "rise",
   };
   const extras = Array.isArray(person.extras) ? person.extras.length : 0;
   if (extras > 0) {
     out.extras = {
       line: extras >= 3 ? "A few more things we noticed." : "One more thing we noticed.",
-      gag: "magnifier",
+      mascot: "extras",
       reveal: "iris",
     };
   }
@@ -333,14 +310,14 @@ export function personIntros(person: PersonWrapped): Partial<Record<IntroKey, Sl
   if (awards > 0) {
     out["person-awards"] = {
       line: awards >= 2 ? "There is hardware. Plural." : "There is hardware.",
-      gag: "medals",
+      mascot: "awards",
       reveal: "shatter",
     };
   }
   if (person.persona) {
     out.persona = {
       line: person.totalTasks >= 1000 ? `One word for ${name}. We tried.` : `One word for ${name}.`,
-      gag: "typewriter",
+      mascot: "persona",
       reveal: "zoom",
     };
   }
