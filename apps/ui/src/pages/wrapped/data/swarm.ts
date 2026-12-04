@@ -30,6 +30,8 @@ import {
   taskStats,
   tasksDaily,
   tasksHourly,
+  type ViewerZone,
+  zoneParam,
 } from "./queries";
 import {
   buddyPairs,
@@ -134,11 +136,11 @@ export async function loadAgents(): Promise<Map<string, Agent>> {
 export async function loadSwarmWrapped(
   year: number,
   dialect: DbQueryDialect,
-  offsetMinutes: number,
+  zone: ViewerZone,
   nowMs: number,
 ): Promise<SwarmWrapped> {
-  const window = wrappedWindow(year, offsetMinutes, nowMs);
-  const values = { from: window.from, to: window.to, offset: offsetMinutes };
+  const window = wrappedWindow(year, zone.januaryOffsetMinutes, nowMs);
+  const values = { from: window.from, to: window.to, zone: zoneParam(dialect, zone) };
   const [
     daily,
     hourly,
@@ -322,6 +324,7 @@ export async function loadSwarmWrapped(
       peakHour: hours.peakHour,
       busiestWeekday: hours.busiestWeekday,
       humanFreePct: hf && hf.total > 0 ? (hf.humanFree / hf.total) * 100 : null,
+      zone: zone.name,
       longestSessions: (sessionRows ?? []).map((row) => ({
         ...pickTitle(row.title, row.memberTitle, row.head),
         source: row.source,

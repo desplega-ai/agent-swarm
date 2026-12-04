@@ -279,6 +279,11 @@ test("together: gated on shared threads, names only, buddies capped", () => {
     people: 3,
     tasks: 12,
     names: ["Ben", "Ana", "A teammate"],
+    members: [
+      { userId: "u2", name: "Ben" },
+      { userId: "u1", name: "Ana" },
+      { userId: "u9", name: "A teammate" },
+    ],
     title: "plan the launch",
     titleSource: "message",
     source: "slack",
@@ -400,7 +405,7 @@ test("person extras: each gated, strongest first, ids never shown", () => {
       { model: "opus", sessions: 30, tokens: 700 },
       { model: "gpt-5.5", sessions: 3, tokens: 300 },
     ],
-    topAgent: { name: "Lead", tasks: 50 },
+    topAgent: { agentId: "a1", name: "Coder", tasks: 50 },
     totalTasks: 100,
     pairs: [{ userA: "u0", userB: "u1", threads: 30 }],
     engagement: { steering: 4, approvals: 25 },
@@ -419,7 +424,8 @@ test("person extras: each gated, strongest first, ids never shown", () => {
     "agent-fs-comments",
     "words-typed",
   ]);
-  expect(extras[0]).toMatchObject({ title: "Ana", value: 30, source: "slack" });
+  expect(extras[0]).toMatchObject({ title: "Ana", refId: "u0", value: 30, source: "slack" });
+  expect(extras[2]).toMatchObject({ title: "Coder", refId: "a1", value: 50 });
   expect(extras[1]).toMatchObject({ title: "opus", value: 70, source: "anthropic" });
   expect(
     buildExtras({
@@ -619,6 +625,7 @@ test("person awards: the persona's award is skipped, at most 3, none below 10 as
     steering: 200,
     approvals: null,
     biggestDay: 31,
+    biggestDate: "2026-11-09",
     words: 4999,
     listValueUsd: null,
   };
@@ -639,6 +646,14 @@ test("person awards: the persona's award is skipped, at most 3, none below 10 as
     { id: "approvals" as const, value: 9, title: null, source: null, strength: 0.2 },
   ];
   expect(withoutAwarded(extras, awards).map((e) => e.id)).toEqual(["approvals"]);
+  // A one-day number keeps its day, and the reason names it.
+  const rush = pickPersonAwards(
+    { ...input, nightPct: null, agentsReached: null, steering: null },
+    null,
+  ).find((a) => a.id === "rush-hour");
+  expect(rush).toMatchObject({ value: 31, date: "2026-11-09" });
+  expect(awardReason(PERSON_AWARD_LABELS["rush-hour"], 31, rush?.date)).toBe("31 asks on Nov 9");
+  expect(awardReason(PERSON_AWARD_LABELS["rush-hour"], 31)).toBe("31 asks in a single day");
 });
 
 test("award and era words: values by unit, no em dash in any label", () => {

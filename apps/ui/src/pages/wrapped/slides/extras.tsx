@@ -46,9 +46,9 @@ const EXTRA_WORDS: Record<PersonExtraId, { unit: string; lead: (title: string | 
   };
 
 export interface ExtraLookups {
-  /** The picker list: a buddy's id and stored avatar, found by name. */
+  /** The picker list: a buddy's stored avatar, found by id (by name for old data). */
   people: WrappedPerson[];
-  /** The cast: a favourite agent's id, found by name. */
+  /** The cast: a favourite agent's id by name, for old data with no `refId`. */
   cast: CastMember[];
 }
 
@@ -72,23 +72,23 @@ function ExtraMark({
     return <ModelLogo model={extra.title} className={big ? "size-5 opacity-100" : "size-4"} />;
   }
   if (extra.id === "favourite-agent" && extra.title) {
-    const agent = lookups.cast.find((m) => m.name === extra.title);
+    // The id resolves the stored avatar (image, icon, color) like everywhere else.
+    const agentId = extra.refId ?? lookups.cast.find((m) => m.name === extra.title)?.agentId;
     return (
-      <AgentAvatar
-        agentId={agent?.agentId}
-        agentName={extra.title}
-        size="lg"
-        className={avatarSize}
-      />
+      <AgentAvatar agentId={agentId} agentName={extra.title} size="lg" className={avatarSize} />
     );
   }
   if (extra.id === "buddy" && extra.title) {
-    const buddy = lookups.people.find((p) => p.name === extra.title);
+    const buddy = extra.refId
+      ? lookups.people.find((p) => p.userId === extra.refId)
+      : lookups.people.find((p) => p.name === extra.title);
+    const id = extra.refId ?? buddy?.userId ?? extra.title;
     return (
       <UserAvatar
-        id={buddy?.userId ?? extra.title}
+        id={id}
         name={extra.title}
-        avatar={buddy?.avatar ?? null}
+        // Unset (not null) lets UserAvatar read the cached users list by id.
+        avatar={buddy?.avatar ?? undefined}
         size="default"
         className={avatarSize}
       />

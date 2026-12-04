@@ -168,6 +168,11 @@ export interface RhythmChapter {
   humanFreePct: number | null;
   /** The sessions with the most tasks, most first, at most 3. Empty when the source is missing. */
   longestSessions: SessionLine[];
+  /**
+   * The IANA time zone of the hours ("Europe/Madrid"), from the viewer's browser.
+   * Unset in fixtures.
+   */
+  zone?: string | null;
 }
 
 /** One model, after its aliases and spellings are merged ("anthropic/claude-sonnet-4.6" is "claude-sonnet-4-6"). */
@@ -402,6 +407,8 @@ export interface WrappedAward<Id extends string> {
    * swarm award whose number is already a chapter headline ranks at half this.
    */
   score: number;
+  /** The local `YYYY-MM-DD` when the number belongs to one day (rush-hour). */
+  date?: string | null;
 }
 
 export type SwarmAward = WrappedAward<SwarmAwardId>;
@@ -429,6 +436,8 @@ export interface CrowdedThread {
   tasks: number;
   /** Their display names, most tasks first. */
   names: string[];
+  /** The same people with their ids, for avatars, most tasks first. Unset in fixtures. */
+  members?: TogetherPerson[];
   /** First task title of the thread, else its first message (see `TitleSource`). At most 80 characters. Slide only. */
   title: string | null;
   titleSource: TitleSource | null;
@@ -671,7 +680,7 @@ export type PersonExtraId =
 
 /**
  * One fact about a person, already gated. Gates: top-model 10+ sessions,
- * favourite-agent 10+ tasks, buddy 5+ shared Slack threads, steering 5+
+ * favourite-agent 10+ tasks on one agent that is not a lead, buddy 5+ shared Slack threads, steering 5+
  * messages, approvals 5+ answered, agent-fs-comments 5+ comments sent to the
  * swarm, words-typed 10+ dashboard or chat asks.
  */
@@ -685,6 +694,8 @@ export interface PersonExtra {
   value: number;
   /** A model id, an agent name or a buddy's display name. Null for pure counts. Slide only. */
   title: string | null;
+  /** favourite-agent: the agent id. buddy: the buddy's user id. Null or unset otherwise. */
+  refId?: string | null;
   /** The model's maker or a task source, for a brand mark. Null otherwise. */
   source: string | null;
   /** How strong the fact is, 0 to 1, for the order. */

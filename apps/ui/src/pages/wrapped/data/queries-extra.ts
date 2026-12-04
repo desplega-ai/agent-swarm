@@ -80,7 +80,7 @@ function modelsByMonthSql(d: DbQueryDialect): string {
  */
 export const modelsByMonth: WrappedSql<ModelMonthRow> = {
   name: "modelsByMonth",
-  params: ["from", "to", "offset"],
+  params: ["from", "to", "zone"],
   sql: { sqlite: modelsByMonthSql("sqlite"), postgres: modelsByMonthSql("postgres") },
   parse: (r) => {
     const month = num(r.month);
@@ -116,7 +116,7 @@ function tokenDaysSql(d: DbQueryDialect): string {
 /** Tokens per local day (the heat strip), and the models of the biggest day. At most 366 + a few rows. */
 export const tokenDays: WrappedSql<TokenDayRow> = {
   name: "tokenDays",
-  params: ["from", "to", "offset"],
+  params: ["from", "to", "zone"],
   sql: { sqlite: tokenDaysSql("sqlite"), postgres: tokenDaysSql("postgres") },
   parse: (r) => ({
     kind: String(r.kind ?? ""),
@@ -553,10 +553,13 @@ export const personModels: WrappedSql<ModelRow> = {
 };
 
 function personTopAgentSql(d: DbQueryDialect): string {
-  return `SELECT "agentId" AS "agentId", COUNT(*) AS tasks FROM agent_tasks WHERE "requestedByUserId" = ${p(d, 3)} AND "agentId" IS NOT NULL AND ${NOT_HUMAN_FREE[d]()} AND ${WINDOW[d]()} GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 1`;
+  return `SELECT "agentId" AS "agentId", COUNT(*) AS tasks FROM agent_tasks WHERE "requestedByUserId" = ${p(d, 3)} AND "agentId" IS NOT NULL AND ${NOT_HUMAN_FREE[d]()} AND ${WINDOW[d]()} GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT ${TOP_AGENT_ROWS}`;
 }
 
-/** The agent that ran the most tasks of one person. */
+/** Enough rows to step past the lead agents, which the caller drops. */
+const TOP_AGENT_ROWS = 10;
+
+/** The agents that ran the most tasks of one person, most first. */
 export const personTopAgent: WrappedSql<{ agentId: string; tasks: number }> = {
   name: "personTopAgent",
   params: ["from", "to", "user"],

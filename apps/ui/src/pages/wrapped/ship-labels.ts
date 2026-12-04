@@ -1,4 +1,4 @@
-import { type AwardUnit, fmtAwardValue } from "./format";
+import { type AwardUnit, fmtAwardValue, fmtDay } from "./format";
 import type {
   PersonAwardId,
   PersonaId,
@@ -94,6 +94,8 @@ export interface AwardLabel {
   label: string;
   /** One short line with `{value}` where the number goes. Fill it with `awardReason`. */
   reason: string;
+  /** The line when the award knows its day: `{value}` and `{date}` ("Nov 9"). */
+  dayReason?: string;
   unit: AwardUnit;
 }
 
@@ -253,6 +255,7 @@ export const PERSON_AWARD_LABELS: Record<PersonAwardId, PersonAwardLabel> = {
   "rush-hour": {
     label: "Rush Hour",
     reason: "{value} asks in a single day",
+    dayReason: "{value} asks on {date}",
     unit: "count",
     persona: null,
     extra: null,
@@ -273,7 +276,12 @@ export const PERSON_AWARD_LABELS: Record<PersonAwardId, PersonAwardLabel> = {
   },
 };
 
-/** The reason line of an award with its number, for example "31% of the work ran between midnight and 6:00". */
-export function awardReason(label: AwardLabel, value: number): string {
-  return label.reason.replace("{value}", fmtAwardValue(label.unit, value));
+/**
+ * The reason line of an award with its number, for example "31% of the work
+ * ran between midnight and 6:00". With `date` (`YYYY-MM-DD`), the day line.
+ */
+export function awardReason(label: AwardLabel, value: number, date?: string | null): string {
+  const line =
+    date && label.dayReason ? label.dayReason.replace("{date}", fmtDay(date)) : label.reason;
+  return line.replace("{value}", fmtAwardValue(label.unit, value));
 }

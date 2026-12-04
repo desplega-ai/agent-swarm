@@ -12,6 +12,8 @@ import {
   personHourly,
   personStats,
   personValue,
+  type ViewerZone,
+  zoneParam,
 } from "./queries";
 import {
   buddyPairs,
@@ -42,10 +44,10 @@ const fallbackName = (userId: string) => `User ${userId.slice(0, 8)}`;
 export async function loadWrappedPeople(
   year: number,
   dialect: DbQueryDialect,
-  offsetMinutes: number,
+  zone: ViewerZone,
   nowMs: number,
 ): Promise<WrappedPerson[]> {
-  const window = wrappedWindow(year, offsetMinutes, nowMs);
+  const window = wrappedWindow(year, zone.januaryOffsetMinutes, nowMs);
   const [rows, users] = await Promise.all([
     runWrappedSql(people, dialect, { from: window.from, to: window.to }),
     loadUsers(),
@@ -66,11 +68,11 @@ export async function loadPersonWrapped(
   year: number,
   userId: string,
   dialect: DbQueryDialect,
-  offsetMinutes: number,
+  zone: ViewerZone,
   nowMs: number,
 ): Promise<PersonWrapped> {
-  const window = wrappedWindow(year, offsetMinutes, nowMs);
-  const values = { from: window.from, to: window.to, offset: offsetMinutes, user: userId };
+  const window = wrappedWindow(year, zone.januaryOffsetMinutes, nowMs);
+  const values = { from: window.from, to: window.to, zone: zoneParam(dialect, zone), user: userId };
   const [
     daily,
     hourly,
@@ -116,7 +118,8 @@ export async function loadPersonWrapped(
   const top = sources ? topSource(sources) : null;
   const activeDays = days.filter((d) => d.tasks > 0).length;
   const engagement = engagementRows?.[0] ?? null;
-  const topAgent = topAgentRows?.[0];
+  // A lead hands most asks on, so it tops nearly every list: the favourite is a worker.
+  const topAgent = topAgentRows?.find((row) => agents.get(row.agentId)?.isLead !== true);
   const facts = {
     directAsks,
     // Without the stats row, the direct asks are the only tasks known.
@@ -156,6 +159,7 @@ export async function loadPersonWrapped(
       steering: engagement?.steering ?? null,
       approvals: engagement?.approvals ?? null,
       biggestDay: facts.biggestDay?.tasks ?? null,
+      biggestDate: facts.biggestDay?.date ?? null,
       words: mixRows ? mixRows.reduce((total, row) => total + row.words, 0) : null,
       listValueUsd,
     },
@@ -179,6 +183,7 @@ export async function loadPersonWrapped(
         models: modelRows,
         topAgent: topAgent
           ? {
+              agentId: topAgent.agentId,
               name: agents.get(topAgent.agentId)?.name ?? "An agent",
               tasks: topAgent.tasks,
             }

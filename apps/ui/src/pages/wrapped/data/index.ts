@@ -7,6 +7,7 @@ import { useDbDialect } from "@/api/hooks/use-db-query";
 import type { DbQueryDialect } from "@/api/types";
 import type { PersonWrapped, SwarmWrapped, WrappedPerson, WrappedQuery } from "../types";
 import { loadPersonWrapped, loadWrappedPeople } from "./person";
+import type { ViewerZone } from "./queries";
 import { loadSwarmWrapped } from "./swarm";
 
 export { isWrappedSeason, useWrappedAccess, wrappedYear } from "./access";
@@ -19,9 +20,13 @@ const ONE_TIME = {
   retry: false,
 } as const;
 
-/** The viewer's current UTC offset in minutes (UTC+1 is 60). */
-function viewerOffsetMinutes(): number {
-  return -new Date().getTimezoneOffset();
+/** The browser's time zone: its name, and its UTC offset today and on January 1 of `year`. */
+function viewerZone(year: number): ViewerZone {
+  return {
+    name: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+    offsetMinutes: -new Date().getTimezoneOffset(),
+    januaryOffsetMinutes: -new Date(year, 0, 1).getTimezoneOffset(),
+  };
 }
 
 function toWrappedQuery<T>(
@@ -38,10 +43,10 @@ function toWrappedQuery<T>(
 
 export function useSwarmWrapped(year: number, enabled: boolean): WrappedQuery<SwarmWrapped> {
   const dialect = useDbDialect(enabled);
-  const offset = viewerOffsetMinutes();
+  const zone = viewerZone(year);
   const query = useQuery({
-    queryKey: ["wrapped", "swarm", year, dialect.data, offset],
-    queryFn: () => loadSwarmWrapped(year, dialect.data as DbQueryDialect, offset, Date.now()),
+    queryKey: ["wrapped", "swarm", year, dialect.data, zone.name, zone.offsetMinutes],
+    queryFn: () => loadSwarmWrapped(year, dialect.data as DbQueryDialect, zone, Date.now()),
     enabled: enabled && !!dialect.data,
     ...ONE_TIME,
   });
@@ -51,10 +56,10 @@ export function useSwarmWrapped(year: number, enabled: boolean): WrappedQuery<Sw
 /** People with at least one direct ask in the year, most asks first. */
 export function useWrappedPeople(year: number, enabled: boolean): WrappedQuery<WrappedPerson[]> {
   const dialect = useDbDialect(enabled);
-  const offset = viewerOffsetMinutes();
+  const zone = viewerZone(year);
   const query = useQuery({
-    queryKey: ["wrapped", "people", year, dialect.data, offset],
-    queryFn: () => loadWrappedPeople(year, dialect.data as DbQueryDialect, offset, Date.now()),
+    queryKey: ["wrapped", "people", year, dialect.data, zone.name, zone.offsetMinutes],
+    queryFn: () => loadWrappedPeople(year, dialect.data as DbQueryDialect, zone, Date.now()),
     enabled: enabled && !!dialect.data,
     ...ONE_TIME,
   });
@@ -64,11 +69,11 @@ export function useWrappedPeople(year: number, enabled: boolean): WrappedQuery<W
 export function usePersonWrapped(year: number, userId: string | null): WrappedQuery<PersonWrapped> {
   const enabled = userId !== null;
   const dialect = useDbDialect(enabled);
-  const offset = viewerOffsetMinutes();
+  const zone = viewerZone(year);
   const query = useQuery({
-    queryKey: ["wrapped", "person", year, dialect.data, userId, offset],
+    queryKey: ["wrapped", "person", year, dialect.data, userId, zone.name, zone.offsetMinutes],
     queryFn: () =>
-      loadPersonWrapped(year, userId as string, dialect.data as DbQueryDialect, offset, Date.now()),
+      loadPersonWrapped(year, userId as string, dialect.data as DbQueryDialect, zone, Date.now()),
     enabled: enabled && !!dialect.data,
     ...ONE_TIME,
   });

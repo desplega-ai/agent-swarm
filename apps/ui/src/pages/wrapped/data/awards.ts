@@ -29,6 +29,8 @@ interface Rule<Id extends string, In> {
   extreme: number;
   /** `log` for open-ended counts, `lin` for shares. */
   scale: Scale;
+  /** The local day the number belongs to, for a one-day number. */
+  date?: (input: In) => string | null | undefined;
   /**
    * True when the number is already the headline of a chapter that shows. Such
    * an award ranks at half its score, so the awards say something new.
@@ -57,7 +59,13 @@ function earned<Id extends string, In>(
     }
     const score = awardScore(value, rule.bar, rule.extreme, rule.scale);
     out.push({
-      award: { id: rule.id, value, threshold: rule.bar, score },
+      award: {
+        id: rule.id,
+        value,
+        threshold: rule.bar,
+        score,
+        ...(rule.date ? { date: rule.date(input) ?? null } : {}),
+      },
       rank: rule.repeats?.(input) ? score / 2 : score,
     });
   }
@@ -197,6 +205,8 @@ export interface PersonAwardInput {
   approvals: number | null;
   /** Direct asks on the person's busiest local day. */
   biggestDay: number | null;
+  /** That day, local `YYYY-MM-DD`. */
+  biggestDate?: string | null;
   /** Words typed in dashboard and chat asks. */
   words: number | null;
   listValueUsd: number | null;
@@ -212,7 +222,14 @@ export const PERSON_AWARD_RULES: readonly Rule<PersonAwardId, PersonAwardInput>[
   { id: "unbroken-chain", value: (p) => p.streakDays, bar: 10, extreme: 365, scale: "log" },
   { id: "backseat-driver", value: (p) => p.steering, bar: 20, extreme: 2000, scale: "log" },
   { id: "gatekeeper", value: (p) => p.approvals, bar: 10, extreme: 500, scale: "log" },
-  { id: "rush-hour", value: (p) => p.biggestDay, bar: 30, extreme: 1000, scale: "log" },
+  {
+    id: "rush-hour",
+    value: (p) => p.biggestDay,
+    date: (p) => p.biggestDate,
+    bar: 30,
+    extreme: 1000,
+    scale: "log",
+  },
   { id: "wordsmith", value: (p) => p.words, bar: 5000, extreme: 200_000, scale: "log" },
   { id: "big-ticket", value: (p) => p.listValueUsd, bar: 1000, extreme: 250_000, scale: "log" },
 ];

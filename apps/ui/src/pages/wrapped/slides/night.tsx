@@ -1,7 +1,7 @@
 import { Clock3, Moon } from "lucide-react";
 import { motion } from "motion/react";
 import { cn } from "@/lib/utils";
-import { fmtHour } from "../format";
+import { fmtHour, zonePlace } from "../format";
 import { BigNumber, Caption, CountUp, Kicker, Reveal, SWIFT } from "../parts";
 import type { RhythmChapter } from "../types";
 import { NightSky } from "./dreaming";
@@ -63,7 +63,7 @@ export function hasNight(rhythm: RhythmChapter): boolean {
 
 /**
  * While you slept: tasks started between 00:00 and 07:00. The hour histogram
- * counts task starts in the viewer's own time zone.
+ * counts task starts in the viewer's own time zone, named in the kicker.
  */
 export function NightSlide({
   rhythm,
@@ -81,7 +81,12 @@ export function NightSlide({
   const peak = hours.indexOf(Math.max(...hours));
   return (
     <>
-      <Kicker index={index} title="While you slept" aside="00:00 to 07:00" />
+      {/* The hours are local to the viewer: name the zone they were counted in. */}
+      <Kicker
+        index={index}
+        title="While you slept"
+        aside={rhythm.zone ? zonePlace(rhythm.zone) : "00:00 to 07:00"}
+      />
       <Reveal delay={160} className="mt-[22px]">
         <BigNumber size={count >= 100_000 ? 84 : count >= 10_000 ? 100 : 124}>
           <CountUp value={count} onStart={onTick} />

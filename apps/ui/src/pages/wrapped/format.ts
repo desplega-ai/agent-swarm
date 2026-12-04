@@ -82,6 +82,16 @@ export function fmtDay(date: string): string {
   return `${monthName((month ?? 1) - 1).slice(0, 3)} ${day}`;
 }
 
+/**
+ * A time zone as a place: "Europe/Madrid" is "Madrid time", "America/Argentina/Buenos_Aires"
+ * is "Buenos Aires time". A zone with no place ("UTC", "Etc/GMT+1") stays as it is.
+ */
+export function zonePlace(zone: string): string {
+  const parts = zone.split("/");
+  if (parts.length < 2 || parts[0] === "Etc") return parts[parts.length - 1] ?? zone;
+  return `${(parts[parts.length - 1] ?? zone).replaceAll("_", " ")} time`;
+}
+
 /** `Jan 1 to Dec 3`: the window end is exclusive, so the last day is the day before `to`. */
 export function fmtWindow(from: string, to: string): string {
   const start = new Date(from);

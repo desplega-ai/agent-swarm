@@ -138,6 +138,7 @@ export function buildTogether(
       people: threads.people,
       tasks: threads.tasks ?? 0,
       names: users.map(nameOf),
+      members: users.map(person),
       ...pickTitle(threads.title, null, threads.head),
       source: "slack",
     };
@@ -340,7 +341,8 @@ const strength = (value: number, full: number) => Math.min(1, value / full);
 export interface ExtrasInput {
   userId: string;
   models: readonly ModelRow[] | null;
-  topAgent: { name: string; tasks: number } | null;
+  /** The person's top agent that is not a lead. */
+  topAgent: { agentId: string; name: string; tasks: number } | null;
   /** All tasks of the person (direct and inherited), for the agent share. */
   totalTasks: number;
   pairs: readonly PairRow[] | null;
@@ -367,6 +369,7 @@ export function buildExtras(p: ExtrasInput): PersonExtra[] {
       id: "favourite-agent",
       value: p.topAgent.tasks,
       title: p.topAgent.name,
+      refId: p.topAgent.agentId,
       source: null,
       strength: p.totalTasks > 0 ? Math.min(1, p.topAgent.tasks / p.totalTasks) : 0,
     });
@@ -378,6 +381,7 @@ export function buildExtras(p: ExtrasInput): PersonExtra[] {
       id: "buddy",
       value: pair.threads,
       title: p.nameOf(buddy),
+      refId: buddy,
       source: "slack",
       strength: strength(pair.threads, EXTRA_FULL.buddyThreads),
     });

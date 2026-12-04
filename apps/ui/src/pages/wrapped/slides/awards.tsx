@@ -179,8 +179,19 @@ interface ShownAward {
   key: string;
   label: AwardLabel;
   value: number;
+  /** The day of a one-day number, local `YYYY-MM-DD`. */
+  date: string | null;
   Icon: LucideIcon;
 }
+
+const LEAD_MEDAL = 84;
+/**
+ * How far to move the lead medal down so its hexagon centre meets the digits'
+ * centre. The hexagon sits 8 of 76 units above the medal box centre (the
+ * ribbons hang below), and the digits sit about 3% of the font size below
+ * their line box centre.
+ */
+const leadMedalDrop = (fontSize: number) => (8 / 64) * LEAD_MEDAL + 0.03 * fontSize;
 
 /** The top award leads with its number and a big medal; the rest stand on a shelf. */
 function AwardsBody({
@@ -198,18 +209,16 @@ function AwardsBody({
   if (!top) return null;
   const n = countParts(top.label.unit, top.value);
   const digits = `${n.prefix}${n.value.toLocaleString("en-US")}${n.suffix}`.length;
+  const fontSize =
+    digits <= 3 ? 124 : digits === 4 ? 104 : digits === 5 ? 88 : digits === 6 ? 76 : 64;
   return (
     <>
       <div className="wrapped-glow pointer-events-none absolute -top-12 -right-36 size-[400px]" />
       <Kicker index={index} title={title} />
-      <div className="mt-[22px] flex items-end justify-between gap-3">
+      <div className="mt-[22px] flex items-center justify-between gap-3">
         <Reveal delay={160} className="min-w-0">
           {/* Sized so the number and the medal share the row. */}
-          <BigNumber
-            size={
-              digits <= 3 ? 124 : digits === 4 ? 104 : digits === 5 ? 88 : digits === 6 ? 76 : 64
-            }
-          >
+          <BigNumber size={fontSize}>
             <CountUp
               value={n.value}
               decimals={n.decimals}
@@ -219,14 +228,16 @@ function AwardsBody({
             />
           </BigNumber>
         </Reveal>
-        <div className="pb-1">
-          <Medal Icon={top.Icon} lit size={84} delay={300} />
+        <div style={{ transform: `translateY(${leadMedalDrop(fontSize)}px)` }}>
+          <Medal Icon={top.Icon} lit size={LEAD_MEDAL} delay={300} />
         </div>
       </div>
       <Reveal delay={320}>
         <Caption className="mt-3">
           {top.label.label}
-          <span className="text-muted-foreground">. {awardReason(top.label, top.value)}.</span>
+          <span className="text-muted-foreground">
+            . {awardReason(top.label, top.value, top.date)}.
+          </span>
         </Caption>
       </Reveal>
       {rest.length > 0 ? (
@@ -255,7 +266,7 @@ function AwardsBody({
                   {award.label.label}
                 </div>
                 <div className="mt-1.5 line-clamp-3 text-xs leading-snug text-muted-foreground">
-                  {awardReason(award.label, award.value)}
+                  {awardReason(award.label, award.value, award.date)}
                 </div>
               </Reveal>
             ))}
@@ -296,6 +307,7 @@ export function SwarmAwardsSlide({
     key: a.id,
     label: SWARM_AWARD_LABELS[a.id],
     value: a.value,
+    date: a.date ?? null,
     Icon: SWARM_AWARD_ICON[a.id],
   }));
   return <AwardsBody awards={shown} index={index} title="Awards" onTick={onTick} />;
@@ -319,6 +331,7 @@ export function PersonAwardsSlide({
     key: a.id,
     label: PERSON_AWARD_LABELS[a.id],
     value: a.value,
+    date: a.date ?? null,
     Icon: PERSON_AWARD_ICON[a.id],
   }));
   return <AwardsBody awards={shown} index={person.name} title="Awards" onTick={onTick} />;

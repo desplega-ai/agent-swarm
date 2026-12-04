@@ -20,8 +20,8 @@ export function windowDays(window: WrappedWindow): number {
 }
 
 /**
- * The calendar year in the viewer's current UTC offset. `to` is the earlier
- * of now and the next January 1, and never before `from`.
+ * The calendar year in the viewer's UTC offset of January (both edges fall in
+ * January). `to` is the earlier of now and the next January 1, and never before `from`.
  */
 export function wrappedWindow(year: number, offsetMinutes: number, nowMs: number): WrappedWindow {
   const shift = offsetMinutes * 60_000;

@@ -1,5 +1,6 @@
 import { MessagesSquare, User } from "lucide-react";
 import { UserAvatar } from "@/components/shared/user-avatar";
+import { cn } from "@/lib/utils";
 import { fmtInt } from "../format";
 import { BigNumber, Caption, CountUp, Kicker, Reveal } from "../parts";
 import type { BuddyPair, TogetherChapter, WrappedPerson } from "../types";
@@ -12,9 +13,17 @@ import {
   SourceMark,
 } from "./slide-parts";
 
+/** Avatars in the busiest thread row; the names carry the rest. */
+const CROWD_AVATARS = 4;
+
+/** A stored avatar from the picker list; unset lets `UserAvatar` read the users cache. */
+function avatarById(people: WrappedPerson[], id: string) {
+  return people.find((p) => p.userId === id)?.avatar ?? undefined;
+}
+
 /** Two people as overlapping avatars. The picker list has their stored avatars. */
 function PairAvatars({ pair, people }: { pair: BuddyPair; people: WrappedPerson[] }) {
-  const avatarOf = (id: string) => people.find((p) => p.userId === id)?.avatar ?? undefined;
+  const avatarOf = (id: string) => avatarById(people, id);
   return (
     <span className="relative row-span-2 flex w-[60px] shrink-0 items-center">
       <UserAvatar
@@ -124,8 +133,22 @@ export function TogetherSlide({
                 >
                   {crowd.title ?? "A Slack thread"}
                 </span>
-                <span className="mt-1 block truncate text-xs leading-tight text-muted-foreground">
-                  {crowd.names.join(", ")}
+                <span className="mt-1.5 flex min-w-0 items-center gap-2 text-xs leading-tight text-muted-foreground">
+                  {crowd.members && crowd.members.length > 0 ? (
+                    <span className="flex shrink-0 items-center">
+                      {crowd.members.slice(0, CROWD_AVATARS).map((member, i) => (
+                        <UserAvatar
+                          key={member.userId}
+                          id={member.userId}
+                          name={member.name}
+                          avatar={avatarById(people, member.userId)}
+                          size="sm"
+                          className={cn("size-5 ring-2 ring-card", i > 0 && "-ml-1.5")}
+                        />
+                      ))}
+                    </span>
+                  ) : null}
+                  <span className="truncate">{crowd.names.join(", ")}</span>
                 </span>
               </span>
               <span className="text-right font-mono text-[17px] font-bold leading-none tracking-[-0.03em] tabular-nums">

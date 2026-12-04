@@ -5,11 +5,25 @@
 // (PostgreSQL rejects a param it cannot type). SQLite keeps timestamps as ISO
 // text, so a range compares as text; `pages."createdAt"` is the exception
 // (`YYYY-MM-DD HH:MM:SS`) and goes through `datetime()`. Local days and hours
-// shift the UTC instant by the viewer's offset in minutes.
+// come from the `zone` param: see `LOCAL`.
 
 import type { DbQueryDialect } from "../../../api/types";
 
-export type ParamName = "from" | "to" | "offset" | "user";
+/**
+ * `zone` is the viewer's time zone: the IANA name on PostgreSQL, the current
+ * UTC offset in minutes on SQLite (see `LOCAL` and `zoneParam`).
+ */
+export type ParamName = "from" | "to" | "zone" | "user";
+
+/** The viewer's time zone, read from the browser. */
+export interface ViewerZone {
+  /** IANA name, for example "Europe/Madrid". */
+  name: string;
+  /** The UTC offset today, in minutes (UTC+1 is 60). */
+  offsetMinutes: number;
+  /** The UTC offset on January 1 of the Wrapped year: the window starts and ends in January. */
+  januaryOffsetMinutes: number;
+}
 
 export interface WrappedSql<Row> {
   name: string;
@@ -49,14 +63,24 @@ export const WINDOW = {
     `${alias}"createdAt" >= $1::timestamptz AND ${alias}"createdAt" < $2::timestamptz`,
 };
 
-/** `createdAt` of `alias` as a local timestamp, offset in param `p`. */
+/**
+ * `createdAt` of `alias` as a local timestamp, the zone in param `p`.
+ * PostgreSQL applies the zone's own rules, daylight saving time included.
+ * SQLite has no zone database, so it shifts every row by one fixed offset
+ * (the viewer's offset today): in a zone with daylight saving time, the hours
+ * of the other half of the year read one hour off.
+ */
 export const LOCAL = {
   sqlite: (p: number, alias = "") => `datetime(${alias}"createdAt", ?${p} || ' minutes')`,
-  postgres: (p: number, alias = "") =>
-    `((${alias}"createdAt" AT TIME ZONE 'UTC') + make_interval(mins => $${p}::int))`,
+  postgres: (p: number, alias = "") => `(${alias}"createdAt" AT TIME ZONE $${p}::text)`,
 };
 
-/** The local `YYYY-MM-DD` of `createdAt`, offset in param `p`. */
+/** The `zone` param value for `dialect`. */
+export function zoneParam(dialect: DbQueryDialect, zone: ViewerZone): string | number {
+  return dialect === "postgres" ? zone.name : zone.offsetMinutes;
+}
+
+/** The local `YYYY-MM-DD` of `createdAt`, the zone in param `p`. */
 export const LOCAL_DAY = {
   sqlite: (p: number) => `date(${LOCAL.sqlite(p)})`,
   postgres: (p: number) => `to_char(${LOCAL.postgres(p)}, 'YYYY-MM-DD')`,
@@ -106,7 +130,7 @@ const parseDay = (r: Record<string, unknown>): DayCountRow => ({
 /** Tasks and completed tasks per local day: the climb series. */
 export const tasksDaily: WrappedSql<DayCountRow> = {
   name: "tasksDaily",
-  params: ["from", "to", "offset"],
+  params: ["from", "to", "zone"],
   sql: {
     sqlite: `SELECT ${LOCAL_DAY.sqlite(3)} AS day, COUNT(*) AS tasks, SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS completed FROM agent_tasks WHERE ${WINDOW.sqlite()} GROUP BY 1 ORDER BY 1`,
     postgres: `SELECT ${LOCAL_DAY.postgres(3)} AS day, COUNT(*) AS tasks, SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS completed FROM agent_tasks WHERE ${WINDOW.postgres()} GROUP BY 1 ORDER BY 1`,
@@ -129,7 +153,7 @@ const parseHourCell = (r: Record<string, unknown>): HourCellRow => ({
 /** Tasks per local (weekday, hour): at most 168 rows. */
 export const tasksHourly: WrappedSql<HourCellRow> = {
   name: "tasksHourly",
-  params: ["from", "to", "offset"],
+  params: ["from", "to", "zone"],
   sql: {
     sqlite: `SELECT ${WEEKDAY_HOUR.sqlite}, COUNT(*) AS tasks FROM (SELECT ${LOCAL.sqlite(3)} AS l FROM agent_tasks WHERE ${WINDOW.sqlite()}) AS s GROUP BY 1, 2`,
     postgres: `SELECT ${WEEKDAY_HOUR.postgres}, COUNT(*) AS tasks FROM (SELECT ${LOCAL.postgres(3)} AS l FROM agent_tasks WHERE ${WINDOW.postgres()}) AS s GROUP BY 1, 2`,
@@ -394,7 +418,7 @@ const COST_MONTH_SUMS = `COALESCE(SUM("totalCostUsd"), 0) AS "costUsd", COALESCE
 /** Session list-price value and tokens per local month: at most 12 rows. */
 export const costByMonth: WrappedSql<CostMonthRow> = {
   name: "costByMonth",
-  params: ["from", "to", "offset"],
+  params: ["from", "to", "zone"],
   sql: {
     sqlite: `SELECT CAST(strftime('%m', ${LOCAL.sqlite(3)}) AS INTEGER) AS month, ${COST_MONTH_SUMS} FROM session_costs WHERE ${WINDOW.sqlite()} GROUP BY 1`,
     postgres: `SELECT EXTRACT(MONTH FROM ${LOCAL.postgres(3)})::int AS month, ${COST_MONTH_SUMS} FROM session_costs WHERE ${WINDOW.postgres()} GROUP BY 1`,
@@ -436,7 +460,7 @@ export const people: WrappedSql<PersonAsksRow> = {
 /** Direct asks of one person per local day. */
 export const personDaily: WrappedSql<DayCountRow> = {
   name: "personDaily",
-  params: ["from", "to", "offset", "user"],
+  params: ["from", "to", "zone", "user"],
   sql: {
     sqlite: `SELECT ${LOCAL_DAY.sqlite(3)} AS day, COUNT(*) AS tasks, 0 AS completed FROM agent_tasks WHERE ${DIRECT_ASK.sqlite(4)} AND ${WINDOW.sqlite()} GROUP BY 1 ORDER BY 1`,
     postgres: `SELECT ${LOCAL_DAY.postgres(3)} AS day, COUNT(*) AS tasks, 0 AS completed FROM agent_tasks WHERE ${DIRECT_ASK.postgres(4)} AND ${WINDOW.postgres()} GROUP BY 1 ORDER BY 1`,
@@ -447,7 +471,7 @@ export const personDaily: WrappedSql<DayCountRow> = {
 /** Direct asks of one person per local (weekday, hour). */
 export const personHourly: WrappedSql<HourCellRow> = {
   name: "personHourly",
-  params: ["from", "to", "offset", "user"],
+  params: ["from", "to", "zone", "user"],
   sql: {
     sqlite: `SELECT ${WEEKDAY_HOUR.sqlite}, COUNT(*) AS tasks FROM (SELECT ${LOCAL.sqlite(3)} AS l FROM agent_tasks WHERE ${DIRECT_ASK.sqlite(4)} AND ${WINDOW.sqlite()}) AS s GROUP BY 1, 2`,
     postgres: `SELECT ${WEEKDAY_HOUR.postgres}, COUNT(*) AS tasks FROM (SELECT ${LOCAL.postgres(3)} AS l FROM agent_tasks WHERE ${DIRECT_ASK.postgres(4)} AND ${WINDOW.postgres()}) AS s GROUP BY 1, 2`,
