@@ -26,7 +26,7 @@ export function PageFrame({ year, swarmName }: { year: number; swarmName: string
     <>
       <svg
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 size-full text-foreground/[0.06] blur-[1.5px] [mask-image:radial-gradient(ellipse_at_center,transparent_58%,black_100%)]"
+        className="pointer-events-none absolute inset-0 size-full text-foreground/[0.085] blur-[1px] [mask-image:radial-gradient(ellipse_at_center,transparent_30%,black_95%)]"
       >
         <defs>
           <pattern id={id} width={W} height={H} patternUnits="userSpaceOnUse">
