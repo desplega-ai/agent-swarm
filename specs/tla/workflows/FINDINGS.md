@@ -1399,3 +1399,16 @@ the #3659 / #3843 / #3851 / #3857 run (tla2tools 2026.11.19, BFS, `-workers 4 -d
 `-workers 8` for `Probe-join-retry-sweep.cfg`; the `.tla`, `.cfg` and jar hashes are unchanged,
 so every verdict comes from the cache). The same ten test files: 168 pass / 0 fail / 0
 `test.failing`.
+
+## Sync with #3907 (`main` @ `325a536fb`)
+
+#3907 keeps at least one active admin and rechecks access on live connections. In `src/be/db.ts`
+it adds one import, refuses to delete the last active admin (`assertNotLastAdmin` in
+`deleteUser`), and publishes a user access topic after a user is deactivated or deleted. None of
+it touches a workflow guard, ordering or write path, so the `.tla` and `.cfg` files are unchanged.
+ACTIONS.md re-pins every `db.ts` line (+1 from the import); the cited code is byte-identical.
+
+Every config keeps its verdict, and every config that holds keeps its distinct-state count, from
+the #3895 run (tla2tools 2026.11.19, BFS, `-workers 4 -deadlock`, `-workers 8` for
+`Probe-join-retry-sweep.cfg`; the `.tla`, `.cfg` and jar hashes are unchanged, so every verdict
+comes from the cache). The same ten test files: 168 pass / 0 fail / 0 `test.failing`.
