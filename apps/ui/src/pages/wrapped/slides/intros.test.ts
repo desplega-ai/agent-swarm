@@ -72,9 +72,9 @@ const line = (s: Synthetic, key: IntroKey) => swarmIntros(swarm(s), "NSTM")[key]
 describe("swarmIntros", () => {
   test("every chapter gets a setup, and each mascot and line is unique", () => {
     const intros = Object.values(swarmIntros(swarm(), "NSTM"));
-    expect(intros).toHaveLength(16);
-    expect(new Set(intros.map((i) => i?.mascot)).size).toBe(16);
-    expect(new Set(intros.map((i) => i?.line)).size).toBe(16);
+    expect(intros).toHaveLength(15);
+    expect(new Set(intros.map((i) => i?.mascot)).size).toBe(15);
+    expect(new Set(intros.map((i) => i?.line)).size).toBe(15);
   });
 
   test("lines stay short, in sentence case, without an em dash", () => {
@@ -97,7 +97,6 @@ describe("swarmIntros", () => {
     expect(intros.climb).toBeUndefined();
     expect(intros.memory).toBeUndefined();
     expect(intros.dreaming).toBeUndefined();
-    expect(intros.awards).toBeUndefined();
     expect(intros.type).toBeUndefined();
   });
 
@@ -135,7 +134,6 @@ describe("swarmIntros", () => {
     expect(line({ peakHour: 8 }, "rhythm")).toBe("We know when you work. Coffee first?");
     expect(line({ streak: 5 }, "year")).toBe("Work, rest, repeat. Mostly work.");
     expect(line({ night: 0 }, "night")).toBe("Night shift? Only a small one.");
-    expect(line({ awards: 1 }, "awards")).toBe("A small ceremony. Big feelings.");
   });
 
   test("the same numbers always give the same setup", () => {

@@ -35,7 +35,6 @@ export type IntroKey =
   | "rhythm"
   | "year"
   | "night"
-  | "awards"
   | "type"
   | "numbers"
   | "extras"
@@ -259,15 +258,6 @@ export function swarmIntros(
       line: share >= 20 ? "You were asleep. They were not." : "Night shift? Only a small one.",
       mascot: "night",
       reveal: "iris",
-    };
-  }
-
-  const awards = swarm.awards ?? [];
-  if (awards.length > 0) {
-    out.awards = {
-      line: awards.length >= 3 ? "And the award goes to..." : "A small ceremony. Big feelings.",
-      mascot: "awards",
-      reveal: "zoom",
     };
   }
 
