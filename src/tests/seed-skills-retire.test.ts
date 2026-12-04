@@ -81,8 +81,19 @@ describe("retiring seeded skills", () => {
   test("retired skills are no longer seeded", async () => {
     expect(RETIRED_SEED_SKILLS).toContain("artifacts");
     expect(RETIRED_SEED_SKILLS).toContain("tackle-gh-comments");
-    const keys = (await skillsSeeder.items()).map((item) => item.key);
+    const items = await skillsSeeder.items();
+    const keys = items.map((item) => item.key);
     for (const name of RETIRED_SEED_SKILLS) expect(keys).not.toContain(name);
+
+    // A live skill must not send agents to a retired one (qa-loom once said "use the `qa` skill").
+    const dangling = items.flatMap(({ skill }) =>
+      RETIRED_SEED_SKILLS.filter((name) =>
+        [`\`${name}\``, `desplega:${name}\``].some(
+          (ref) => skill.content.includes(ref) || skill.description.includes(ref),
+        ),
+      ).map((name) => `${skill.name} -> ${name}`),
+    );
+    expect(dangling).toEqual([]);
   });
 
   test("the seeder run deletes a pristine retired skill and its seed state", async () => {
