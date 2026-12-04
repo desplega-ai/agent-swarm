@@ -154,7 +154,7 @@ function Printer({ slotW }: { slotW: number }) {
     >
       <div className="flex h-[100px] items-center justify-between px-10">
         <div className="flex items-center gap-5">
-          <BrandLogo size={64} className="rounded-[16px]" />
+          <BrandLogo size={64} className="rounded-[16px] bg-background" />
           <span className="text-[42px] font-bold tracking-[-0.035em] text-foreground">
             Agent Swarm
           </span>

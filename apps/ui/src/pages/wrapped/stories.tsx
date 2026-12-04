@@ -430,7 +430,7 @@ export function Stories({
             </div>
             <div className="mt-3 flex items-center justify-between">
               <div className="flex items-center gap-2 text-xs font-semibold">
-                <BrandLogo size={22} />
+                <BrandLogo size={22} ink={amber} />
                 Swarm Wrapped
                 {/* Only the exported image shows the year here. */}
                 <span

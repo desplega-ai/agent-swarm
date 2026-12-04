@@ -4,19 +4,37 @@ import { cn } from "@/lib/utils";
 export const LOGO_SRC = "/logo.png";
 
 /**
- * The Agent Swarm logo on a small dark tile. The logo is amber line art on
- * transparent: the tile keeps it readable on the amber persona slide too.
- * Decorative: the text next to it names the product.
+ * The Agent Swarm logo, transparent. The file is amber line art: `ink` draws
+ * it in the text color through a mask instead, for the amber slide where
+ * amber on amber cannot be read. Decorative: the text next to it names the
+ * product.
  */
-export function BrandLogo({ size = 22, className }: { size?: number; className?: string }) {
+export function BrandLogo({
+  size = 22,
+  ink = false,
+  className,
+}: {
+  size?: number;
+  /** Draw the logo in the current text color. */
+  ink?: boolean;
+  className?: string;
+}) {
+  const box = { width: size, height: size };
+  if (ink) {
+    const mask = `url(${LOGO_SRC}) center / 118% no-repeat`;
+    return (
+      <span
+        aria-hidden="true"
+        className={cn("inline-block shrink-0 bg-current", className)}
+        style={{ ...box, mask, WebkitMask: mask }}
+      />
+    );
+  }
   return (
     <span
       aria-hidden="true"
-      className={cn(
-        "inline-grid shrink-0 place-items-center overflow-hidden rounded-[28%] bg-background",
-        className,
-      )}
-      style={{ width: size, height: size }}
+      className={cn("inline-grid shrink-0 place-items-center overflow-hidden", className)}
+      style={box}
     >
       <img
         src={LOGO_SRC}
