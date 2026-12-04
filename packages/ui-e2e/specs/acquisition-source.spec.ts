@@ -174,20 +174,30 @@ test.describe("how did you hear about us", () => {
       await route.fulfill({ response, json: data });
     });
     const releaseSave = await holdRequests(page, "PUT", "/api/config");
-    await page.goto("/setup?step=source");
-    const skip = page.getByRole("button", { name: /^Skip/ });
-    await expect(skip).toBeVisible();
-    await expect(skip).not.toHaveAttribute("aria-disabled", "true");
+    try {
+      await page.goto("/setup?step=source");
+      const skip = page.getByRole("button", { name: /^Skip/ });
+      await expect(skip).toBeVisible();
+      await expect(skip).not.toHaveAttribute("aria-disabled", "true");
 
-    await page.getByRole("radio", { name: "GitHub" }).check({ force: true });
-    await expect(skip).toHaveAttribute("aria-disabled", "true");
-    releaseSave();
-    await expect
-      .poll(async () => {
-        const { configs } = await api.get<{ configs: ConfigRow[] }>("/api/config?scope=global");
-        return configs.find((row) => row.key === "SWARM_ORG_ACQUISITION_SOURCE")?.value;
-      })
-      .toBe("github");
-    await clean.assertClean();
+      await page.getByRole("radio", { name: "GitHub" }).check({ force: true });
+      await expect(skip).toHaveAttribute("aria-disabled", "true");
+      releaseSave();
+      await expect
+        .poll(async () => {
+          const { configs } = await api.get<{ configs: ConfigRow[] }>("/api/config?scope=global");
+          return configs.find((row) => row.key === "SWARM_ORG_ACQUISITION_SOURCE")?.value;
+        })
+        .toBe("github");
+      await clean.assertClean();
+    } finally {
+      // The setup page refetches `/api/onboarding` after the save, so the handler
+      // above can still be reading a response body when the test ends. Playwright
+      // then throws "Response has been disposed" from the handler and fails an
+      // otherwise green test. Drop the routes and let in-flight handlers finish
+      // without reporting errors.
+      releaseSave();
+      await page.unrouteAll({ behavior: "ignoreErrors" });
+    }
   });
 });
