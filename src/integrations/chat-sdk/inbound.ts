@@ -427,11 +427,20 @@ export async function flushChatThread(
   const otherSenders = new Set(items.map((item) => item.userId)).size - 1;
   // The task answers the newest message; it alone carries the reaction lifecycle.
   const answered = items.at(-1) ?? first;
-  const reacted = items.filter((item) => item.reacted).map((item) => item.messageId);
   // A timer may flush while acceptance is still in flight. Wait for its outcome
   // before cleanup or terminal ownership; never replay an uncertain setter.
   const reactionOutcomes =
     adapter === "rocketchat" ? await Promise.all(items.map((item) => item.reactionOutcome)) : [];
+  const uncertainMessageIds = new Set(
+    items
+      .filter((_, index) => reactionOutcomes[index] === "unconfirmed")
+      .map((item) => item.messageId),
+  );
+  // Cleanup is another platform write. Never compensate an unknown acceptance,
+  // including on routing/workflow/admission refusals. Telegram is unchanged.
+  const reacted = items
+    .filter((item) => item.reacted && !uncertainMessageIds.has(item.messageId))
+    .map((item) => item.messageId);
 
   // After `/reset` the thread's earlier tasks are not context: the new task gets
   // no parent and no thread history older than the reset.
@@ -594,6 +603,7 @@ export async function flushChatThread(
       ? await setChatMessageReaction(adapter, threadId, answered.messageId, "accepted")
       : undefined;
     reactionUnconfirmed ||= cleanup === "unconfirmed" || acceptance === "unconfirmed";
+    if (acceptance === "unconfirmed") uncertainMessageIds.add(answered.messageId);
   }
   let created = 0;
   let sourceKey: string | null = null;
@@ -666,7 +676,9 @@ export async function flushChatThread(
     await clearChatMessageReactions(
       adapter,
       threadId,
-      adapter === "rocketchat" ? [...new Set([...reacted, answered.messageId])] : reacted,
+      adapter === "rocketchat"
+        ? [answered.messageId].filter((id) => !uncertainMessageIds.has(id))
+        : reacted,
     );
   }
 }

@@ -434,7 +434,9 @@ export default extension;`,
         path === "/api/v1/chat.react" ? Response.json({ success: false }) : undefined;
       try {
         await postRocketChatUpdate(rocketChatUpdate(messageId, { tmid }));
+        const attempted = settersOn(messageId).slice();
         await flushChatBuffers();
+        expect(settersOn(messageId)).toEqual(attempted);
         const tasks = await tasksIn(`rocketchat:room:${tmid}`);
         expect(tasks).toHaveLength(event === "pre.task.steer" ? 1 : 0);
         if (event === "pre.task.steer")
@@ -483,6 +485,109 @@ export default extension;`,
       ).toHaveLength(1);
     } finally {
       harness.respond = undefined;
+    }
+  });
+
+  for (const failedStep of ["add", "remove"] as const) {
+    for (const route of ["task", "workflow"] as const) {
+      test(`${route} cleanup never writes again to an uncertain ${failedStep} anchor`, async () => {
+        const messageId = `uncertain-${failedStep}-${route}`;
+        const channelId = `room-${messageId}`;
+        const tmid = `thread-${messageId}`;
+        if (route === "workflow") {
+          await upsertKv({
+            namespace: CHAT_CHANNELS_NAMESPACE,
+            key: `rocketchat:${channelId}`,
+            value: { workflowId: "missing-workflow" },
+            valueType: "json",
+          });
+        }
+        harness.respond = (path, body) =>
+          path === "/api/v1/chat.react" &&
+          body.messageId === messageId &&
+          body.shouldReact === (failedStep === "add")
+            ? Response.json({ success: false })
+            : undefined;
+        try {
+          await postRocketChatUpdate(rocketChatUpdate(messageId, { channel_id: channelId, tmid }));
+          const attempted = settersOn(messageId).slice();
+          expect(attempted.length).toBeGreaterThan(0);
+          await postRocketChatUpdate(
+            rocketChatUpdate(`${messageId}-newest`, { channel_id: channelId, tmid }),
+          );
+          await flushChatBuffers();
+          expect(settersOn(messageId)).toEqual(attempted);
+        } finally {
+          harness.respond = undefined;
+        }
+      });
+    }
+  }
+
+  test("rejected task creation does not compensate an uncertain deferred acceptance", async () => {
+    const tmid = "uncertain-deferred-admission";
+    await postRocketChatUpdate(rocketChatUpdate("deferred-owner", { tmid }));
+    await flushChatBuffers();
+    const bundle = await loadBundleFixture("minimal");
+    const { extension } = await installExtension({
+      manifest: { ...bundle.manifest, name: "block-deferred-admission" },
+      files: {
+        "hooks.ts": `import { block, type SwarmExtension } from "swarm-extension";
+const extension: SwarmExtension = (api) => { api.on("pre.task.create", () => block("Denied")); };
+export default extension;`,
+      },
+    });
+    await enableExtension(extension.id);
+    harness.respond = (path, body) =>
+      path === "/api/v1/chat.react" &&
+      body.messageId === "deferred-uncertain" &&
+      body.shouldReact === true
+        ? Response.json({ success: false })
+        : undefined;
+    try {
+      await postRocketChatUpdate(
+        rocketChatUpdate("deferred-uncertain", { tmid, text: "unaddressed follow-up" }),
+      );
+      expect(settersOn("deferred-uncertain")).toEqual([]);
+      await flushChatBuffers();
+      const calls = settersOn("deferred-uncertain");
+      expect(calls.at(-1)?.shouldReact).toBe(true);
+      expect(calls.filter((body) => body.shouldReact === true)).toHaveLength(1);
+      expect(await tasksIn(`rocketchat:room:${tmid}`)).toHaveLength(1);
+    } finally {
+      harness.respond = undefined;
+      await stopExtensionRuntime();
+      await getDbClient().run("DELETE FROM extensions WHERE id = ?", [extension.id]);
+    }
+  });
+
+  test("task rejection does not repeat an earlier buffer cleanup attempt", async () => {
+    const tmid = "cleanup-once-admission";
+    await postRocketChatUpdate(rocketChatUpdate("cleanup-once-first", { tmid }));
+    await postRocketChatUpdate(rocketChatUpdate("cleanup-once-last", { tmid }));
+    const bundle = await loadBundleFixture("minimal");
+    const { extension } = await installExtension({
+      manifest: { ...bundle.manifest, name: "block-cleanup-once" },
+      files: {
+        "hooks.ts": `import { block, type SwarmExtension } from "swarm-extension";
+const extension: SwarmExtension = (api) => { api.on("pre.task.create", () => block("Denied")); };
+export default extension;`,
+      },
+    });
+    await enableExtension(extension.id);
+    const before = settersOn("cleanup-once-first").length;
+    harness.respond = (path, body) =>
+      path === "/api/v1/chat.react" && body.messageId === "cleanup-once-first"
+        ? Response.json({ success: false })
+        : undefined;
+    try {
+      await flushChatBuffers();
+      expect(settersOn("cleanup-once-first").slice(before)).toHaveLength(1);
+      expect(await tasksIn(`rocketchat:room:${tmid}`)).toEqual([]);
+    } finally {
+      harness.respond = undefined;
+      await stopExtensionRuntime();
+      await getDbClient().run("DELETE FROM extensions WHERE id = ?", [extension.id]);
     }
   });
 
