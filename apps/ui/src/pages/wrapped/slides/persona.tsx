@@ -52,7 +52,9 @@ export function PersonaTitle({ title, max = TITLE_MAX }: { title: string; max?: 
   return (
     <h2
       ref={ref}
-      className="mt-0.5 overflow-hidden font-bold leading-[0.9] tracking-[-0.06em]"
+      // The tight leading puts descenders (the "g") outside the box: the padding
+      // keeps them inside the clip, the margin gives the space back.
+      className="-mb-[0.18em] mt-0.5 overflow-hidden pb-[0.18em] font-bold leading-[0.9] tracking-[-0.06em]"
       style={{ fontSize: size }}
     >
       {lines.map((line) => (
