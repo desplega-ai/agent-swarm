@@ -14,7 +14,9 @@ import { StatusProvider } from "@/app/status-context";
 import { AgentActivityTimeline } from "@/components/dashboard/agent-activity-timeline";
 import { ActivityDensity } from "@/components/home/activity-density";
 import { useActivityView } from "@/components/home/activity-view";
+import { AccessEndedScreen } from "@/components/layout/access-ended-screen";
 import { SectionRoute } from "@/components/layout/section-route";
+import { useAccessCheck } from "@/components/layout/use-access-check";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useConfig } from "@/hooks/use-config";
@@ -87,11 +89,7 @@ function ActivityTv() {
       className={cn("flex h-dvh flex-col bg-canvas p-2 md:p-3", controlsHidden && "cursor-none")}
     >
       {view === "density" ? (
-        <ActivityDensity
-          viewToggle={actions}
-          controlsHidden={controlsHidden}
-          className="min-h-0 flex-1"
-        />
+        <ActivityDensity viewToggle={actions} tv={{ controlsHidden }} className="min-h-0 flex-1" />
       ) : (
         <div className="min-h-0 flex-1">
           <AgentActivityTimeline viewToggle={actions} tv={{ controlsHidden, resumeLive }} />
@@ -104,7 +102,12 @@ function ActivityTv() {
 export default function ActivityTvPage() {
   const { isConfigured } = useConfig();
   const { pathname } = useLocation();
+  const access = useAccessCheck();
   if (!isConfigured) return <Navigate to="/setup" replace state={{ from: pathname }} />;
+  // As in the app shell: once the API rejects the key, no cached activity stays on the wall.
+  if (access.ended) {
+    return <AccessEndedScreen checking={access.checking} onRetry={access.retry} />;
+  }
   // The app shell owns `StatusProvider`; the role guard reads it.
   return (
     <StatusProvider pollIntervalMs={30_000}>

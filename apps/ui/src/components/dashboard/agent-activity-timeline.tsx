@@ -1041,13 +1041,25 @@ export function AgentActivityTimeline({
   const nextPresetIn = [...ZOOM_LEVELS].reverse().find((z) => z.ms < windowMs * 0.99);
   const nextPresetOut = ZOOM_LEVELS.find((z) => z.ms > windowMs * 1.01);
 
+  // The loading and empty cards float the switch; in TV mode it fades like the header's.
+  const floatingToggle = viewToggle ? (
+    <div
+      className={cn(
+        "absolute right-3 top-2 transition-opacity duration-200 ease-swift",
+        tv?.controlsHidden && "pointer-events-none opacity-0",
+      )}
+    >
+      {viewToggle}
+    </div>
+  ) : null;
+
   // Only the *first* load is a spinner. Once data exists, a refetch (or a new
   // `createdAfter` bucket) keeps the chart on screen — `keepPreviousData` means
   // `isLoading` no longer implies "nothing to draw".
   if (!liveTasksQ.data && (agentsQ.isLoading || liveTasksQ.isLoading)) {
     return (
       <div className="relative flex h-full items-center justify-center rounded-xl border bg-card shadow-sm">
-        {viewToggle ? <div className="absolute right-3 top-2">{viewToggle}</div> : null}
+        {floatingToggle}
         <Spinner className="size-5 text-muted-foreground" />
       </div>
     );
@@ -1056,7 +1068,7 @@ export function AgentActivityTimeline({
   if (visibleTasks.length === 0) {
     return (
       <div className="relative flex h-full items-center justify-center rounded-xl border bg-card shadow-sm">
-        {viewToggle ? <div className="absolute right-3 top-2">{viewToggle}</div> : null}
+        {floatingToggle}
         <EmptyState
           icon={Clock}
           title="No task activity yet"
