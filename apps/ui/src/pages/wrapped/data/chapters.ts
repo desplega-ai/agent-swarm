@@ -26,7 +26,7 @@ import type {
   EngagementRow,
   HarnessRow,
   MemoryFactRow,
-  ModelQuarterRow,
+  ModelMonthRow,
   ModelRow,
   PairRow,
   RatingRow,
@@ -34,6 +34,7 @@ import type {
   ThreadsRow,
 } from "./queries-extra";
 import { canonicalModel, pickTitle, safeTitle, vendorOf } from "./text";
+import { buildEras } from "./tokens";
 
 const sum = (values: readonly number[]) => values.reduce((total, n) => total + n, 0);
 const share = (part: number, whole: number) => (whole > 0 ? (part / whole) * 100 : 0);
@@ -72,7 +73,7 @@ export function mergeModels(rows: readonly ModelRow[]): ModelLine[] {
 }
 
 export function buildModels(
-  quarters: readonly ModelQuarterRow[] | null,
+  quarters: readonly ModelMonthRow[] | null,
   harnesses: readonly HarnessRow[] | null,
 ): ModelsChapter | null {
   if (!quarters) return null;
@@ -100,12 +101,17 @@ export function buildModels(
     .sort((a, b) => b.tasks - a.tasks || a.harness.localeCompare(b.harness));
   const handoffs = harnesses?.[0]?.handoffs ?? 0;
 
+  const top = all.slice(0, TOP_MODELS);
   return {
     distinctModels: all.length,
-    top: all.slice(0, TOP_MODELS),
+    top,
     journey,
     harnesses: harnessLines,
     handoffs: handoffs > 0 ? handoffs : null,
+    eras: buildEras(
+      quarters,
+      top.map((m) => m.model),
+    ),
   };
 }
 

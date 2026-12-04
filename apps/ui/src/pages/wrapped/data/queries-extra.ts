@@ -7,6 +7,7 @@ import {
   DIRECT_ASK,
   HEAD_CHARS,
   LOCAL,
+  LOCAL_DAY,
   NOT_HUMAN_FREE,
   num,
   numOrNull,
@@ -59,24 +60,147 @@ export interface ModelQuarterRow {
   tokens: number;
 }
 
-function modelsByQuarterSql(d: DbQueryDialect): string {
-  const quarter =
-    d === "sqlite"
-      ? `(CAST(strftime('%m', ${LOCAL.sqlite(3)}) AS INTEGER) + 2) / 3`
-      : `EXTRACT(QUARTER FROM ${LOCAL.postgres(3)})::int`;
-  return `SELECT ${quarter} AS quarter, model AS model, COUNT(*) AS sessions, COALESCE(SUM(${TOKENS}), 0) AS tokens FROM session_costs WHERE model IS NOT NULL AND ${WINDOW[d]()} GROUP BY 1, 2 ORDER BY 4 DESC`;
+export interface ModelMonthRow extends ModelQuarterRow {
+  /** 1 to 12, local. `quarter` is derived from it. */
+  month: number;
 }
 
-/** Sessions and tokens per (local quarter, raw model id). The UI merges the spellings. */
-export const modelsByQuarter: WrappedSql<ModelQuarterRow> = {
-  name: "modelsByQuarter",
+function modelsByMonthSql(d: DbQueryDialect): string {
+  const month =
+    d === "sqlite"
+      ? `CAST(strftime('%m', ${LOCAL.sqlite(3)}) AS INTEGER)`
+      : `EXTRACT(MONTH FROM ${LOCAL.postgres(3)})::int`;
+  // db-query returns at most 1000 rows: the smallest (month, model) pairs go first.
+  return `SELECT ${month} AS month, model AS model, COUNT(*) AS sessions, COALESCE(SUM(${TOKENS}), 0) AS tokens FROM session_costs WHERE model IS NOT NULL AND ${WINDOW[d]()} GROUP BY 1, 2 ORDER BY 4 DESC LIMIT 1000`;
+}
+
+/**
+ * Sessions and tokens per (local month, raw model id). The UI merges the
+ * spellings. One query feeds the quarter journey and the monthly eras.
+ */
+export const modelsByMonth: WrappedSql<ModelMonthRow> = {
+  name: "modelsByMonth",
   params: ["from", "to", "offset"],
-  sql: { sqlite: modelsByQuarterSql("sqlite"), postgres: modelsByQuarterSql("postgres") },
+  sql: { sqlite: modelsByMonthSql("sqlite"), postgres: modelsByMonthSql("postgres") },
+  parse: (r) => {
+    const month = num(r.month);
+    return {
+      month,
+      quarter: Math.ceil(month / 3),
+      model: strOrNull(r.model),
+      sessions: num(r.sessions),
+      tokens: num(r.tokens),
+    };
+  },
+};
+
+// ---- Tokens, words and the year heat ----
+
+export interface TokenDayRow {
+  /** `day`: one row per local day with tokens. `peak`: one row per raw model of the biggest day. */
+  kind: string;
+  /** Local `YYYY-MM-DD`. */
+  day: string;
+  /** Raw model id, `peak` rows only. */
+  model: string | null;
+  tokens: number;
+}
+
+function tokenDaysSql(d: DbQueryDialect): string {
+  const dm = `dm AS (SELECT ${LOCAL_DAY[d](3)} AS day, model AS model, SUM(${TOKENS}) AS tokens FROM session_costs WHERE ${WINDOW[d]()} GROUP BY 1, 2)`;
+  const days = `dd AS (SELECT day, SUM(tokens) AS tokens FROM dm GROUP BY 1)`;
+  const peak = `pk AS (SELECT day FROM dd ORDER BY tokens DESC, day LIMIT 1)`;
+  return `WITH ${dm}, ${days}, ${peak} SELECT 'day' AS kind, dd.day AS day, ${NULL_TEXT} AS model, dd.tokens AS tokens FROM dd UNION ALL SELECT 'peak' AS kind, dm.day AS day, dm.model AS model, dm.tokens AS tokens FROM dm JOIN pk ON pk.day = dm.day`;
+}
+
+/** Tokens per local day (the heat strip), and the models of the biggest day. At most 366 + a few rows. */
+export const tokenDays: WrappedSql<TokenDayRow> = {
+  name: "tokenDays",
+  params: ["from", "to", "offset"],
+  sql: { sqlite: tokenDaysSql("sqlite"), postgres: tokenDaysSql("postgres") },
   parse: (r) => ({
-    quarter: num(r.quarter),
+    kind: String(r.kind ?? ""),
+    day: String(r.day ?? ""),
     model: strOrNull(r.model),
-    sessions: num(r.sessions),
     tokens: num(r.tokens),
+  }),
+};
+
+/**
+ * Asks whose text is the person's own words: the dashboard and the chat. Slack
+ * asks start with the thread history, and tracker, workflow, schedule and MCP
+ * asks hold templates or agent prompts.
+ */
+const TYPED_SOURCES = "('ui', 'chat')";
+/**
+ * Page feedback (`task.page.feedback` in src/prompts/session-templates.ts) is a
+ * `ui` task built from a template around the viewer's comments: not typed words.
+ * This matches the template's fixed first words, never what a person wrote.
+ */
+const NOT_TEMPLATED = (alias = "") => `${alias}task NOT LIKE 'Feedback on the page "%'`;
+/** A typed ask: an own-words source and no template. */
+const TYPED = (alias = "") => `${alias}source IN ${TYPED_SOURCES} AND ${NOT_TEMPLATED(alias)}`;
+
+/** Words of a text column, split on whitespace. 0 for blank text. */
+const WORD_COUNT = {
+  sqlite: (col: string) => {
+    // SQLite has no regex: three passes fold runs of up to 8 spaces into one.
+    let flat = `replace(replace(replace(${col}, char(13), ' '), char(10), ' '), char(9), ' ')`;
+    for (let i = 0; i < 3; i++) flat = `replace(${flat}, '  ', ' ')`;
+    flat = `trim(${flat})`;
+    return `CASE WHEN length(${flat}) > 0 THEN length(${flat}) - length(replace(${flat}, ' ', '')) + 1 ELSE 0 END`;
+  },
+  postgres: (col: string) =>
+    `COALESCE(array_length(regexp_split_to_array(NULLIF(btrim(${col}), ''), '\\s+'), 1), 0)`,
+};
+
+export interface TalliesRow {
+  /** Typed asks (see `TYPED`) by people in the window. */
+  typedAsks: number;
+  typedWords: number;
+  /** Output tokens of the sessions of those asks and of their direct child tasks. */
+  writtenTokens: number;
+  /** Completed tasks of the window with one or more sessions. */
+  finishedTasks: number;
+  /** Median tokens (all four kinds) over those tasks. Null when none. */
+  medianTaskTokens: number | null;
+  /** Steering messages people sent to running tasks. */
+  steering: number;
+  /** Approval requests a person answered (`resolvedBy` is a user id). */
+  approvals: number;
+}
+
+function swarmTalliesSql(d: DbQueryDialect): string {
+  const notInherited =
+    d === "sqlite"
+      ? `COALESCE("requestedByUserIdInherited", 0) = 0`
+      : `NOT COALESCE("requestedByUserIdInherited", false)`;
+  const typed = `ty AS (SELECT id, task FROM agent_tasks WHERE ${TYPED()} AND "requestedByUserId" IS NOT NULL AND ${notInherited} AND ${NOT_HUMAN_FREE[d]()} AND ${WINDOW[d]()})`;
+  const family = `fam AS (SELECT id FROM ty UNION SELECT c.id FROM agent_tasks c JOIN ty ON c."parentTaskId" = ty.id)`;
+  const perTask = `pt AS (SELECT sc."taskId" AS id, SUM(${TOKENS.replace(/"(\w+Tokens)"/g, 'sc."$1"')}) AS tok FROM session_costs sc JOIN agent_tasks t ON t.id = sc."taskId" WHERE t.status = 'completed' AND ${WINDOW[d]("t.")} GROUP BY 1)`;
+  // Both engines take the lower middle, as `medianTask` does.
+  const median =
+    d === "sqlite"
+      ? `(SELECT tok FROM pt ORDER BY tok LIMIT 1 OFFSET (SELECT (COUNT(*) - 1) / 2 FROM pt))`
+      : `(SELECT percentile_disc(0.5) WITHIN GROUP (ORDER BY tok) FROM pt)`;
+  const steering = `(SELECT COUNT(*) FROM task_steering_messages WHERE created_by_kind = 'user' AND ${DATETIME_WINDOW[d]("created_at")})`;
+  const approvals = `(SELECT COUNT(*) FROM approval_requests WHERE "resolvedAt" IS NOT NULL AND "resolvedBy" IN (SELECT id FROM users) AND ${DATETIME_WINDOW[d]('"createdAt"')})`;
+  return `WITH ${typed}, ${family}, ${perTask} SELECT (SELECT COUNT(*) FROM ty) AS "typedAsks", (SELECT COALESCE(SUM(${WORD_COUNT[d]("task")}), 0) FROM ty) AS "typedWords", (SELECT COALESCE(SUM(sc."outputTokens"), 0) FROM session_costs sc JOIN fam ON fam.id = sc."taskId") AS "writtenTokens", (SELECT COUNT(*) FROM pt) AS "finishedTasks", ${median} AS "medianTaskTokens", ${steering} AS steering, ${approvals} AS approvals`;
+}
+
+/** One row of swarm-wide tallies: typed words and the words written back, tokens per task, steering, approvals. */
+export const swarmTallies: WrappedSql<TalliesRow> = {
+  name: "swarmTallies",
+  params: ["from", "to"],
+  sql: { sqlite: swarmTalliesSql("sqlite"), postgres: swarmTalliesSql("postgres") },
+  parse: (r) => ({
+    typedAsks: num(r.typedAsks),
+    typedWords: num(r.typedWords),
+    writtenTokens: num(r.writtenTokens),
+    finishedTasks: num(r.finishedTasks),
+    medianTaskTokens: numOrNull(r.medianTaskTokens),
+    steering: num(r.steering),
+    approvals: num(r.approvals),
   }),
 };
 
@@ -447,14 +571,11 @@ export interface AskMixRow {
   asks: number;
   /** Asks with no repository. */
   noRepo: number;
-  /** Characters of the dashboard and chat asks (the person's own words). 0 in the swarm query. */
+  /** Characters of the typed asks (dashboard and chat, no page feedback template). 0 in the swarm query. */
   chars: number;
-  /** Words of the dashboard and chat asks, counted by spaces. 0 in the swarm query. */
+  /** Words of the typed asks (`WORD_COUNT`). 0 in the swarm query. */
   words: number;
 }
-
-/** Hand-typed text: Slack, tracker and automation asks carry injected context. */
-const TYPED_SOURCES = "('ui', 'chat')";
 
 function askMixSql(d: DbQueryDialect, person: boolean): string {
   const bucket = `CASE WHEN "scheduleId" IS NOT NULL OR "workflowRunId" IS NOT NULL THEN 'auto' WHEN "taskType" IN ('research', 'report') THEN 'research' WHEN "taskType" = 'bug' THEN 'bug' ELSE 'other' END`;
@@ -463,7 +584,7 @@ function askMixSql(d: DbQueryDialect, person: boolean): string {
     : `"requestedByUserId" IS NOT NULL AND ${d === "sqlite" ? `COALESCE("requestedByUserIdInherited", 0) = 0` : `NOT COALESCE("requestedByUserIdInherited", false)`} AND ${NOT_HUMAN_FREE[d]()}`;
   // CASE reads `task` only for the typed rows, so the wide column stays unread elsewhere.
   const typed = person
-    ? `SUM(CASE WHEN source IN ${TYPED_SOURCES} THEN length(task) ELSE 0 END) AS chars, SUM(CASE WHEN source IN ${TYPED_SOURCES} AND length(trim(task)) > 0 THEN length(trim(task)) - length(replace(trim(task), ' ', '')) + 1 ELSE 0 END) AS words`
+    ? `SUM(CASE WHEN ${TYPED()} THEN length(task) ELSE 0 END) AS chars, SUM(CASE WHEN ${TYPED()} THEN ${WORD_COUNT[d]("task")} ELSE 0 END) AS words`
     : "0 AS chars, 0 AS words";
   return `SELECT source AS source, ${bucket} AS bucket, COUNT(*) AS asks, SUM(CASE WHEN NULLIF("vcsRepo", '') IS NULL THEN 1 ELSE 0 END) AS "noRepo", ${typed} FROM agent_tasks WHERE ${who} AND ${WINDOW[d]()} GROUP BY 1, 2`;
 }
@@ -515,7 +636,9 @@ export const personEngagement: WrappedSql<EngagementRow> = {
 };
 
 export const EXTRA_QUERIES: readonly WrappedSql<unknown>[] = [
-  modelsByQuarter,
+  modelsByMonth,
+  tokenDays,
+  swarmTallies,
   harnessMix,
   threadsTogether,
   buddyPairs,

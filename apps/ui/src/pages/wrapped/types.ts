@@ -221,7 +221,191 @@ export interface ModelsChapter {
   harnesses: HarnessLine[];
   /** Parent and child tasks that ran on different harnesses. Null below 1 or when unknown. */
   handoffs: number | null;
+  /** Tokens per month and the model eras of the year. Null below 2 eras. */
+  eras: ModelEras | null;
 }
+
+/** One month of the eras streamgraph. */
+export interface EraMonth {
+  /** 1 to 12, local. */
+  month: number;
+  /** Tokens per model of `ModelEras.series`, in the same order. */
+  byModel: number[];
+  /** Tokens of every other model. */
+  other: number;
+}
+
+/**
+ * A run of months led by one model. A month's leader is its top model when that
+ * model holds 40% or more of the month's tokens. Below that, the month is
+ * "mixed" (`model` null). Months with no tokens join no era.
+ */
+export interface ModelEra {
+  /** First month, 1 to 12. */
+  fromMonth: number;
+  /** Last month, 1 to 12. Equal to `fromMonth` for a one-month era. */
+  toMonth: number;
+  /** The leader over the whole era. Null: a mixed era with no model at 40%. */
+  model: string | null;
+  vendor: string | null;
+  /** The leader's share of the era's tokens, 0 to 100. For a mixed era, the top model's share. */
+  sharePct: number;
+  /** All tokens of the era. */
+  tokens: number;
+  /** Share of the year's tokens, 0 to 100. */
+  yearPct: number;
+}
+
+/**
+ * Model eras: consecutive months with the same leader form one era. An era
+ * under 5% of the year's tokens, or a fifth era, folds into its larger
+ * neighbour, and the leader of the merged months is found again. Use
+ * `eraTitle` (format.ts) for a name such as "Jun to Oct, Claude Opus 4.7 era".
+ */
+export interface ModelEras {
+  /** The models drawn on their own: the ids of `ModelsChapter.top`, most tokens first. */
+  series: string[];
+  /** 12 months, January first. Months with no tokens are zeros. */
+  months: EraMonth[];
+  /** 2 to 4 eras, in calendar order. */
+  eras: ModelEra[];
+}
+
+/** The day with the most tokens. */
+export interface TokenDay {
+  /** Local `YYYY-MM-DD`. */
+  date: string;
+  /** All four kinds of tokens of that day. */
+  tokens: number;
+  /** The model with the most tokens that day (spellings merged). Null when unknown. */
+  model: string | null;
+  vendor: string | null;
+}
+
+/**
+ * Chapter: Tokens. Read from `session_costs`. Null below 1,000,000 tokens in
+ * the year or when the source cannot be read. The total uses this repo's
+ * unified formula: input + cache read + cache write + output.
+ */
+export interface TokensChapter {
+  /** Headline: all tokens of the year. */
+  total: number;
+  /** Fresh input tokens (not from cache). */
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  /**
+   * Cache hit share, 0 to 100: cache reads over all prompt-side tokens (input,
+   * cache read, cache write). Not the same as `SavingsChapter.tokens.cachePct`,
+   * which divides by every token. Null when no prompt-side tokens.
+   */
+  cacheHitPct: number | null;
+  /** Null when the daily query fails. */
+  peakDay: TokenDay | null;
+  /** Median tokens per completed task with one or more sessions. Null below 20 such tasks. */
+  medianTaskTokens: number | null;
+  /** Completed tasks with sessions: the basis of `medianTaskTokens`. Null when unknown. */
+  finishedTasks: number | null;
+  /** `total` as long novels (`TOKENS_PER_NOVEL`, data/tokens.ts). */
+  novels: number;
+  /** `output` as hours of nonstop reading (`WORDS_PER_TOKEN`, `READING_WPM`, data/tokens.ts). */
+  readingHours: number;
+}
+
+/**
+ * Chapter: Who talked more. Only asks typed in the dashboard or the chat
+ * count: Slack asks carry thread history, and tracker, workflow, schedule and
+ * MCP asks carry templates or agent prompts. Page feedback asks are a template
+ * too and are left out. Null below 20 typed asks or 500 typed words, or when
+ * the query fails.
+ */
+export interface WordsChapter {
+  /** Words people typed in those asks. */
+  typedWords: number;
+  typedAsks: number;
+  /**
+   * Words the swarm wrote on those asks and their direct child tasks:
+   * output tokens x 0.75 (`WORDS_PER_TOKEN`). Output tokens include tool
+   * calls and code, so this is the swarm's whole written output on them.
+   */
+  writtenWords: number;
+  /** Headline: `writtenWords / typedWords`, words written per word typed. */
+  ratio: number;
+}
+
+/**
+ * The year as one row of days, for a dot grid. Null below 14 active days.
+ * Index 0 is January 1 (local); the length is the days of the year (365 or 366).
+ */
+export interface HeatStrip {
+  /** `tokens` when 14 or more days have tokens, else `tasks`. */
+  basis: "tokens" | "tasks";
+  /**
+   * One level per day: 0 = no activity (also every day after the window end),
+   * 1 to 4 = the quartile of that day's value among the active days.
+   */
+  levels: number[];
+  /** Index of the day with the highest value (the earliest on a tie). */
+  peakIndex: number;
+  /** The longest run of active days: index of its first day and its length. */
+  streak: { start: number; days: number };
+}
+
+/** One swarm award. Labels and reasons live in `SWARM_AWARD_LABELS` (ship-labels.ts). */
+export type SwarmAwardId =
+  | "cache-hoarder"
+  | "model-sommelier"
+  | "ride-or-die"
+  | "night-shift"
+  | "no-days-off"
+  | "hive-mind"
+  | "unbroken-chain"
+  | "autopilot"
+  | "backseat-drivers"
+  | "gatekeepers"
+  | "elephant-memory"
+  | "relay-team"
+  | "token-furnace"
+  | "chatterbox"
+  | "group-chat"
+  | "lucid-dreamer"
+  | "clockwork";
+
+/** One person award. Labels and reasons live in `PERSON_AWARD_LABELS` (ship-labels.ts). */
+export type PersonAwardId =
+  | "night-shift"
+  | "dawn-patrol"
+  | "no-days-off"
+  | "crew-boss"
+  | "agent-collector"
+  | "merge-magnet"
+  | "unbroken-chain"
+  | "backseat-driver"
+  | "gatekeeper"
+  | "rush-hour"
+  | "wordsmith"
+  | "big-ticket";
+
+/**
+ * An earned award: one number at or past its bar. Awards never read prompt
+ * text. Format `value` with `awardReason` (ship-labels.ts).
+ */
+export interface WrappedAward<Id extends string> {
+  id: Id;
+  /** The number that earned it, in the award's unit (`*_AWARD_LABELS[id].unit`). */
+  value: number;
+  /** The bar it passed. */
+  threshold: number;
+  /**
+   * How far past the bar, 0 (at the bar) to 1 (extreme). Ranks the awards. A
+   * swarm award whose number is already a chapter headline ranks at half this.
+   */
+  score: number;
+}
+
+export type SwarmAward = WrappedAward<SwarmAwardId>;
+export type PersonAward = WrappedAward<PersonAwardId>;
 
 /** A person in a thread or a pair: display name only, never an id, email or Slack id. */
 export interface TogetherPerson {
@@ -375,6 +559,12 @@ export interface SwarmWrapped {
   together: TogetherChapter | null;
   memory: MemoryChapter | null;
   records: RecordsChapter | null;
+  tokens: TokensChapter | null;
+  words: WordsChapter | null;
+  /** The year heat strip. Null below 14 active days. */
+  heat: HeatStrip | null;
+  /** The top 4 earned awards, best first. Null below 2 earned. */
+  awards: SwarmAward[] | null;
 }
 
 export type PersonaId =
@@ -457,8 +647,16 @@ export interface PersonWrapped {
   /** List-price value of the work this person started. */
   listValueUsd: number | null;
   persona: Persona | null;
-  /** Extra facts about this person, strongest first, at most 6. Empty when none passes its gate. */
+  /**
+   * Extra facts about this person, strongest first, at most 6. Empty when none
+   * passes its gate. A fact an award already states is left out (see `awards`).
+   */
   extras: PersonExtra[];
+  /**
+   * The top 3 earned awards, best first. Empty when none is earned. An award
+   * that restates the persona is left out (`PERSON_AWARD_LABELS[id].persona`).
+   */
+  awards: PersonAward[];
 }
 
 /** One kind of personal fact. Labels live in `EXTRA_LABELS` (ship-labels.ts). */

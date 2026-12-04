@@ -2,6 +2,7 @@
 
 import type { DbQueryDialect } from "@/api/types";
 import type { PersonWrapped, WrappedDay, WrappedPerson } from "../types";
+import { pickPersonAwards, withoutAwarded } from "./awards";
 import { buildExtras, sourceTotals } from "./chapters";
 import { personaMix, pickPersona } from "./personas";
 import {
@@ -24,6 +25,7 @@ import {
 import { runWrappedSql } from "./run-query";
 import {
   busiestDay,
+  longestStreak,
   monthTotals,
   summarizeHours,
   topSource,
@@ -132,6 +134,34 @@ export async function loadPersonWrapped(
     slackThreads: summary?.slackThreads ?? null,
   };
 
+  const listValueUsd = valueRows?.[0] ?? null;
+  const persona = pickPersona({
+    ...facts,
+    windowDays: windowDays(window),
+    slackPct: top ? top.slackPct : null,
+    mix: personaMix(mixRows, swarmMixRows),
+    steering: engagement?.steering ?? null,
+  });
+  const askDates = days.filter((d) => d.tasks > 0).map((d) => d.date);
+  const awards = pickPersonAwards(
+    {
+      directAsks,
+      nightPct: facts.nightPct,
+      earlyPct: facts.earlyPct,
+      weekendPct: facts.weekendPct,
+      fanOut,
+      agentsReached: facts.agentsReached,
+      prLinks: facts.prLinks,
+      streakDays: askDates.length > 0 ? longestStreak(askDates) : null,
+      steering: engagement?.steering ?? null,
+      approvals: engagement?.approvals ?? null,
+      biggestDay: facts.biggestDay?.tasks ?? null,
+      words: mixRows ? mixRows.reduce((total, row) => total + row.words, 0) : null,
+      listValueUsd,
+    },
+    persona?.id ?? null,
+  );
+
   return {
     window,
     userId,
@@ -140,29 +170,27 @@ export async function loadPersonWrapped(
     asksByMonth: monthTotals(days),
     delivered: attached?.delivered ?? null,
     topSource: top?.source ?? null,
-    listValueUsd: valueRows?.[0] ?? null,
-    persona: pickPersona({
-      ...facts,
-      windowDays: windowDays(window),
-      slackPct: top ? top.slackPct : null,
-      mix: personaMix(mixRows, swarmMixRows),
-      steering: engagement?.steering ?? null,
-    }),
-    extras: buildExtras({
-      userId,
-      models: modelRows,
-      topAgent: topAgent
-        ? {
-            name: agents.get(topAgent.agentId)?.name ?? "An agent",
-            tasks: topAgent.tasks,
-          }
-        : null,
-      totalTasks: facts.totalTasks,
-      pairs: pairRows,
-      engagement,
-      comments: commentRows,
-      mix: mixRows,
-      nameOf: nameOf(users),
-    }),
+    listValueUsd,
+    persona,
+    awards,
+    extras: withoutAwarded(
+      buildExtras({
+        userId,
+        models: modelRows,
+        topAgent: topAgent
+          ? {
+              name: agents.get(topAgent.agentId)?.name ?? "An agent",
+              tasks: topAgent.tasks,
+            }
+          : null,
+        totalTasks: facts.totalTasks,
+        pairs: pairRows,
+        engagement,
+        comments: commentRows,
+        mix: mixRows,
+        nameOf: nameOf(users),
+      }),
+      awards,
+    ),
   };
 }

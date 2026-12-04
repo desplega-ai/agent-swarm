@@ -1,4 +1,13 @@
 import { expect, test } from "bun:test";
+import { eraTitle, fmtAwardValue, fmtMonthSpan } from "../format";
+import { awardReason, PERSON_AWARD_LABELS, SWARM_AWARD_LABELS } from "../ship-labels";
+import {
+  awardScore,
+  pickPersonAwards,
+  pickSwarmAwards,
+  type SwarmAwardInput,
+  withoutAwarded,
+} from "./awards";
 import {
   buildExtras,
   buildMemory,
@@ -21,6 +30,16 @@ import {
   wrappedWindow,
 } from "./series";
 import { askHeadline, canonicalModel, pickTitle, safeTitle } from "./text";
+import {
+  buildHeat,
+  buildTokens,
+  buildWords,
+  detectEras,
+  heatStrip,
+  READING_WPM,
+  TOKENS_PER_NOVEL,
+  WORDS_PER_TOKEN,
+} from "./tokens";
 
 test("the window is the local calendar year, cut at now", () => {
   const now = Date.parse("2026-12-03T19:00:00Z");
@@ -201,10 +220,10 @@ test("model spellings merge into one id", () => {
 
 test("models: merged lines, a journey only when the top model changes", () => {
   const rows = [
-    { quarter: 1, model: "opus", sessions: 10, tokens: 900 },
-    { quarter: 1, model: "gpt-5.5", sessions: 2, tokens: 100 },
-    { quarter: 2, model: "anthropic/claude-opus-5.5", sessions: 5, tokens: 500 },
-    { quarter: 2, model: "claude-opus-5-5", sessions: 5, tokens: 600 },
+    { month: 1, quarter: 1, model: "opus", sessions: 10, tokens: 900 },
+    { month: 2, quarter: 1, model: "gpt-5.5", sessions: 2, tokens: 100 },
+    { month: 4, quarter: 2, model: "anthropic/claude-opus-5.5", sessions: 5, tokens: 500 },
+    { month: 5, quarter: 2, model: "claude-opus-5-5", sessions: 5, tokens: 600 },
   ];
   const harness = [
     { harness: "claude", tasks: 990, handoffs: 4 },
@@ -218,7 +237,17 @@ test("models: merged lines, a journey only when the top model changes", () => {
   // pi is below 1% of the known harness tasks; unknown harnesses are left out.
   expect(chapter?.harnesses.map((h) => h.harness)).toEqual(["claude"]);
   expect(chapter?.handoffs).toBe(4);
-  expect(buildModels([{ quarter: 1, model: "opus", sessions: 3, tokens: 9 }], null)).toBeNull();
+  // February (gpt-5.5 only) is under 5% of the year: it folds into the larger
+  // neighbour, the Opus 5.5 run, whose spellings merge.
+  expect(chapter?.eras?.eras.map((e) => [e.fromMonth, e.toMonth, e.model])).toEqual([
+    [1, 1, "opus"],
+    [2, 5, "claude-opus-5-5"],
+  ]);
+  expect(chapter?.eras?.series).toEqual(["claude-opus-5-5", "opus", "gpt-5.5"]);
+  expect(chapter?.eras?.months[1]).toEqual({ month: 2, byModel: [0, 0, 100], other: 0 });
+  expect(
+    buildModels([{ month: 1, quarter: 1, model: "opus", sessions: 3, tokens: 9 }], null),
+  ).toBeNull();
   expect(buildModels(null, harness)).toBeNull();
   expect(buildModels(rows.slice(0, 2), null)?.journey).toBeNull();
 });
@@ -418,4 +447,227 @@ test("source totals sum the ask mix by source", () => {
     { source: "slack", asks: 5 },
     { source: null, asks: 1 },
   ]);
+});
+
+const TALLIES = {
+  typedAsks: 40,
+  typedWords: 1000,
+  writtenTokens: 200_000,
+  finishedTasks: 25,
+  medianTaskTokens: 50_000,
+  steering: 60,
+  approvals: 3,
+};
+
+test("tokens: totals, cache hit share over prompt tokens, the peak day, real-world units", () => {
+  const months = [
+    {
+      month: 1,
+      costUsd: 1,
+      input: 100_000,
+      output: 300_000,
+      cacheRead: 1_400_000,
+      cacheWrite: 100_000,
+      turns: null,
+    },
+    { month: 2, costUsd: 1, input: 0, output: 100_000, cacheRead: 0, cacheWrite: 0, turns: 3 },
+  ];
+  const days = [
+    { kind: "day", day: "2026-01-03", model: null, tokens: 900 },
+    { kind: "day", day: "2026-01-02", model: null, tokens: 900 },
+    { kind: "peak", day: "2026-01-02", model: "anthropic/claude-opus-4.7", tokens: 500 },
+    { kind: "peak", day: "2026-01-02", model: "claude-opus-4-7", tokens: 100 },
+    { kind: "peak", day: "2026-01-02", model: "gpt-5", tokens: 550 },
+  ];
+  const chapter = buildTokens(months, days, TALLIES);
+  expect(chapter).toMatchObject({
+    total: 2_000_000,
+    output: 400_000,
+    cacheHitPct: 87.5,
+    medianTaskTokens: 50_000,
+    finishedTasks: 25,
+    novels: 2_000_000 / TOKENS_PER_NOVEL,
+    readingHours: (400_000 * WORDS_PER_TOKEN) / READING_WPM / 60,
+  });
+  // A tie on tokens takes the earlier day; its model merges the two spellings.
+  expect(chapter?.peakDay).toEqual({
+    date: "2026-01-02",
+    tokens: 900,
+    model: "claude-opus-4-7",
+    vendor: "anthropic",
+  });
+  expect(buildTokens(months, null, { ...TALLIES, finishedTasks: 19 })).toMatchObject({
+    peakDay: null,
+    medianTaskTokens: null,
+  });
+  expect(buildTokens([{ ...months[1], output: 999_999 }], days, null)).toBeNull();
+  expect(buildTokens(null, days, TALLIES)).toBeNull();
+});
+
+test("words: written words per typed word, gated on typed asks and words", () => {
+  expect(buildWords(TALLIES)).toEqual({
+    typedWords: 1000,
+    typedAsks: 40,
+    writtenWords: 150_000,
+    ratio: 150,
+  });
+  expect(buildWords({ ...TALLIES, typedAsks: 19 })).toBeNull();
+  expect(buildWords({ ...TALLIES, typedWords: 499 })).toBeNull();
+  expect(buildWords({ ...TALLIES, writtenTokens: 0 })).toBeNull();
+  expect(buildWords(null)).toBeNull();
+});
+
+test("eras: mixed months, small eras fold into the larger neighbour", () => {
+  const month = (entries: [string, number][]) => new Map(entries);
+  const empty = month([]);
+  const eras = detectEras([
+    month([["a", 100]]),
+    month([["a", 100]]),
+    // Mixed: no model reaches 40%.
+    month([
+      ["a", 35],
+      ["b", 35],
+      ["c", 30],
+    ]),
+    month([["b", 300]]),
+    // 1% of the year: folds into the bigger neighbour, here the b run.
+    month([["c", 10]]),
+    empty,
+    month([["b", 200]]),
+    ...Array.from({ length: 5 }, () => empty),
+  ]);
+  expect(eras.map((e) => [e.fromMonth, e.toMonth, e.model])).toEqual([
+    [1, 2, "a"],
+    [3, 3, null],
+    [4, 7, "b"],
+  ]);
+  expect(eras[2].sharePct).toBeCloseTo((500 / 510) * 100);
+  expect(eras.reduce((t, e) => t + e.yearPct, 0)).toBeCloseTo(100);
+  expect(detectEras(Array.from({ length: 12 }, () => empty))).toEqual([]);
+});
+
+test("heat: quartile levels, the peak and the longest streak, gated on 14 active days", () => {
+  const days = Array.from({ length: 16 }, (_, i) => ({
+    date: `2026-01-${String(i + 1).padStart(2, "0")}`,
+    value: i + 1,
+  }));
+  days.push({ date: "2026-03-01", value: 100 }, { date: "2025-12-31", value: 999 });
+  const strip = heatStrip(2026, days, "tokens");
+  expect(strip?.levels.length).toBe(365);
+  expect(strip?.levels.slice(0, 17)).toEqual([1, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 0]);
+  expect(strip?.levels[59]).toBe(4);
+  expect(strip?.peakIndex).toBe(59);
+  expect(strip?.streak).toEqual({ start: 0, days: 16 });
+  expect(heatStrip(2028, [], "tasks")).toBeNull();
+  // Too few token days: the strip falls back to tasks.
+  const tasks = days.slice(0, 16).map((d) => ({ date: d.date, tasks: d.value }));
+  expect(
+    buildHeat(2026, [{ kind: "day", day: "2026-01-01", model: null, tokens: 5 }], tasks)?.basis,
+  ).toBe("tasks");
+  expect(buildHeat(2026, null, null)).toBeNull();
+});
+
+const NO_CHAPTERS: SwarmAwardInput = {
+  climb: null,
+  savings: null,
+  cast: null,
+  shipLog: null,
+  rhythm: null,
+  models: null,
+  together: null,
+  memory: null,
+  records: null,
+  tokens: null,
+  words: null,
+  heat: null,
+  steering: null,
+  approvals: null,
+};
+
+test("award scores: 0 at the bar, 1 at the extreme, linear or logarithmic", () => {
+  expect(awardScore(80, 80, 100, "lin")).toBe(0);
+  expect(awardScore(90, 80, 100, "lin")).toBe(0.5);
+  expect(awardScore(1000, 10, 1000, "log")).toBe(1);
+  expect(awardScore(100, 10, 1000, "log")).toBeCloseTo(0.5);
+  expect(awardScore(5000, 10, 1000, "log")).toBe(1);
+});
+
+test("swarm awards: earned only at the bar, a repeated headline ranks at half, null below 2", () => {
+  expect(pickSwarmAwards({ ...NO_CHAPTERS, steering: 5000 })).toBeNull();
+  const awards = pickSwarmAwards({
+    ...NO_CHAPTERS,
+    steering: 500, // backseat-drivers: score 0.5
+    approvals: 19, // gatekeepers: below the bar
+    words: { typedWords: 100, typedAsks: 20, writtenWords: 20_000, ratio: 200 }, // chatterbox: 0.5, a headline
+    heat: { basis: "tasks", levels: [], peakIndex: 0, streak: { start: 0, days: 40 } },
+  });
+  expect(awards?.map((a) => a.id)).toEqual(["backseat-drivers", "chatterbox", "unbroken-chain"]);
+  expect(awards?.[1]).toMatchObject({ value: 200, threshold: 20 });
+  expect(awards?.[1].score).toBeCloseTo(0.5);
+});
+
+test("person awards: the persona's award is skipped, at most 3, none below 10 asks", () => {
+  const input = {
+    directAsks: 50,
+    nightPct: 40,
+    earlyPct: null,
+    weekendPct: 30,
+    fanOut: 2,
+    agentsReached: 100,
+    prLinks: null,
+    streakDays: 20,
+    steering: 200,
+    approvals: null,
+    biggestDay: 31,
+    words: 4999,
+    listValueUsd: null,
+  };
+  expect(pickPersonAwards(input, null).map((a) => a.id)).toEqual([
+    "night-shift",
+    "agent-collector",
+    "backseat-driver",
+  ]);
+  expect(pickPersonAwards(input, "night-owl").map((a) => a.id)).toEqual([
+    "agent-collector",
+    "backseat-driver",
+    "no-days-off",
+  ]);
+  expect(pickPersonAwards({ ...input, directAsks: 9 }, null)).toEqual([]);
+  const awards = pickPersonAwards(input, "night-owl");
+  const extras = [
+    { id: "steering" as const, value: 200, title: null, source: null, strength: 1 },
+    { id: "approvals" as const, value: 9, title: null, source: null, strength: 0.2 },
+  ];
+  expect(withoutAwarded(extras, awards).map((e) => e.id)).toEqual(["approvals"]);
+});
+
+test("award and era words: values by unit, no em dash in any label", () => {
+  expect(fmtAwardValue("pct", 31.4)).toBe("31%");
+  expect(fmtAwardValue("tokens", 186_500_000_000)).toBe("187B");
+  expect(fmtAwardValue("ratio", 3.04)).toBe("3");
+  expect(fmtAwardValue("ratio", 481.2)).toBe("481");
+  expect(fmtAwardValue("usd", 1228.6)).toBe("$1,229");
+  expect(fmtAwardValue("usd", 37_648)).toBe("$38K");
+  expect(awardReason(SWARM_AWARD_LABELS["night-shift"], 21.3)).toBe(
+    "21% of the work ran between midnight and 6:00",
+  );
+  expect(fmtMonthSpan(6, 10)).toBe("Jun to Oct");
+  expect(fmtMonthSpan(3, 3)).toBe("Mar");
+  const era = {
+    fromMonth: 5,
+    toMonth: 7,
+    model: null,
+    vendor: null,
+    sharePct: 30,
+    tokens: 1,
+    yearPct: 10,
+  };
+  expect(eraTitle(era)).toBe("May to Jul, mixed era");
+  for (const label of [
+    ...Object.values(SWARM_AWARD_LABELS),
+    ...Object.values(PERSON_AWARD_LABELS),
+  ]) {
+    expect(`${label.label} ${label.reason}`).not.toContain("\u2014");
+    expect(label.reason).toContain("{value}");
+  }
 });

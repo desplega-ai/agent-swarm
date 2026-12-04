@@ -1,4 +1,12 @@
-import type { PersonExtraId, RecordId, ShipItemId } from "./types";
+import { type AwardUnit, fmtAwardValue } from "./format";
+import type {
+  PersonAwardId,
+  PersonaId,
+  PersonExtraId,
+  RecordId,
+  ShipItemId,
+  SwarmAwardId,
+} from "./types";
 
 /** The words for one kind of output: on a slide ("1,204 pull requests") and on the receipt. */
 export const SHIP_LABELS: Record<ShipItemId, { noun: string; receipt: string }> = {
@@ -80,3 +88,192 @@ export const EXTRA_LABELS: Record<PersonExtraId, { label: string }> = {
   "agent-fs-comments": { label: "agent-fs comments" },
   "words-typed": { label: "Words typed" },
 };
+
+export interface AwardLabel {
+  /** The award's name, for example "Night Shift". */
+  label: string;
+  /** One short line with `{value}` where the number goes. Fill it with `awardReason`. */
+  reason: string;
+  unit: AwardUnit;
+}
+
+/** The words for each swarm award. The bars and scales live in data/awards.ts. */
+export const SWARM_AWARD_LABELS: Record<SwarmAwardId, AwardLabel> = {
+  "cache-hoarder": {
+    label: "Cache Hoarder",
+    reason: "{value} of prompt tokens came straight from cache",
+    unit: "pct",
+  },
+  "model-sommelier": {
+    label: "Model Sommelier",
+    reason: "Tasted {value} different models",
+    unit: "count",
+  },
+  "ride-or-die": {
+    label: "Ride or Die",
+    reason: "{value} of all tokens went to one model",
+    unit: "pct",
+  },
+  "night-shift": {
+    label: "Night Shift",
+    reason: "{value} of the work ran between midnight and 6:00",
+    unit: "pct",
+  },
+  "no-days-off": {
+    label: "No Days Off",
+    reason: "{value} of tasks landed on a weekend",
+    unit: "pct",
+  },
+  "hive-mind": { label: "Hive Mind", reason: "One task spun up a crew of {value}", unit: "count" },
+  "unbroken-chain": {
+    label: "Unbroken Chain",
+    reason: "{value} days in a row, not one day off",
+    unit: "days",
+  },
+  autopilot: {
+    label: "Autopilot",
+    reason: "{value} of tasks ran with no human in the loop",
+    unit: "pct",
+  },
+  "backseat-drivers": {
+    label: "Backseat Drivers",
+    reason: "People steered running tasks {value} times",
+    unit: "count",
+  },
+  gatekeepers: {
+    label: "Gatekeepers",
+    reason: "{value} approvals answered by people",
+    unit: "count",
+  },
+  "elephant-memory": {
+    label: "Elephant Memory",
+    reason: "{value} memories still alive at year end",
+    unit: "count",
+  },
+  "relay-team": {
+    label: "Relay Team",
+    reason: "{value} hand-offs between different harnesses",
+    unit: "count",
+  },
+  "token-furnace": {
+    label: "Token Furnace",
+    reason: "{value} tokens fed to the furnace",
+    unit: "tokens",
+  },
+  chatterbox: {
+    label: "Chatterbox",
+    reason: "{value} words back for every word typed",
+    unit: "ratio",
+  },
+  "group-chat": {
+    label: "Group Chat",
+    reason: "{value} Slack threads with 2 or more people",
+    unit: "count",
+  },
+  "lucid-dreamer": {
+    label: "Lucid Dreamer",
+    reason: "{value} nights of dreaming, memory tidied by morning",
+    unit: "count",
+  },
+  clockwork: { label: "Clockwork", reason: "{value} scheduled runs, right on time", unit: "count" },
+};
+
+export interface PersonAwardLabel extends AwardLabel {
+  /** The persona that already says this. The award is skipped for that persona. */
+  persona: PersonaId | null;
+  /** The extra fact that says the same number. It is dropped when the award shows. */
+  extra: PersonExtraId | null;
+}
+
+/** The words for each person award. The bars and scales live in data/awards.ts. */
+export const PERSON_AWARD_LABELS: Record<PersonAwardId, PersonAwardLabel> = {
+  "night-shift": {
+    label: "Night Shift",
+    reason: "{value} of your asks came between midnight and 6:00",
+    unit: "pct",
+    persona: "night-owl",
+    extra: null,
+  },
+  "dawn-patrol": {
+    label: "Dawn Patrol",
+    reason: "{value} of your asks came between 5:00 and 9:00",
+    unit: "pct",
+    persona: "early-bird",
+    extra: null,
+  },
+  "no-days-off": {
+    label: "No Days Off",
+    reason: "{value} of your asks came on a weekend",
+    unit: "pct",
+    persona: "weekend-warrior",
+    extra: null,
+  },
+  "crew-boss": {
+    label: "Crew Boss",
+    reason: "Each ask grew into {value} tasks",
+    unit: "ratio",
+    persona: "delegator",
+    extra: null,
+  },
+  "agent-collector": {
+    label: "Agent Collector",
+    reason: "Worked with {value} different agents",
+    unit: "count",
+    persona: "conductor",
+    extra: null,
+  },
+  "merge-magnet": {
+    label: "Merge Magnet",
+    reason: "{value} pull requests came out of your asks",
+    unit: "count",
+    persona: "pr-machine",
+    extra: null,
+  },
+  "unbroken-chain": {
+    label: "Unbroken Chain",
+    reason: "{value} days in a row with an ask",
+    unit: "days",
+    persona: "marathoner",
+    extra: null,
+  },
+  "backseat-driver": {
+    label: "Backseat Driver",
+    reason: "Steered running tasks {value} times",
+    unit: "count",
+    persona: "coach",
+    extra: "steering",
+  },
+  gatekeeper: {
+    label: "Gatekeeper",
+    reason: "Answered {value} approvals",
+    unit: "count",
+    persona: null,
+    extra: "approvals",
+  },
+  "rush-hour": {
+    label: "Rush Hour",
+    reason: "{value} asks in a single day",
+    unit: "count",
+    persona: null,
+    extra: null,
+  },
+  wordsmith: {
+    label: "Wordsmith",
+    reason: "Typed {value} words to the swarm",
+    unit: "count",
+    persona: null,
+    extra: "words-typed",
+  },
+  "big-ticket": {
+    label: "Big Ticket",
+    reason: "Your asks moved {value} of work at list price",
+    unit: "usd",
+    persona: null,
+    extra: null,
+  },
+};
+
+/** The reason line of an award with its number, for example "31% of the work ran between midnight and 6:00". */
+export function awardReason(label: AwardLabel, value: number): string {
+  return label.reason.replace("{value}", fmtAwardValue(label.unit, value));
+}

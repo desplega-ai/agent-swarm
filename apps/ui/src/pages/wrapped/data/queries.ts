@@ -56,7 +56,8 @@ export const LOCAL = {
     `((${alias}"createdAt" AT TIME ZONE 'UTC') + make_interval(mins => $${p}::int))`,
 };
 
-const LOCAL_DAY = {
+/** The local `YYYY-MM-DD` of `createdAt`, offset in param `p`. */
+export const LOCAL_DAY = {
   sqlite: (p: number) => `date(${LOCAL.sqlite(p)})`,
   postgres: (p: number) => `to_char(${LOCAL.postgres(p)}, 'YYYY-MM-DD')`,
 };

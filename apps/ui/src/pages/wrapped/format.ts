@@ -1,5 +1,8 @@
 /** Number and date formats shared by the slides and the receipt. */
 
+import { modelDisplayName } from "../../lib/model-vendor";
+import type { ModelEra } from "./types";
+
 const MONTHS = [
   "January",
   "February",
@@ -90,4 +93,35 @@ export function fmtWindow(from: string, to: string): string {
 /** The first letter of a name, for an avatar. */
 export function initial(name: string): string {
   return name.trim().charAt(0).toUpperCase() || "?";
+}
+
+/** `Jun`, or `Jun to Oct`. Months are 1 to 12. */
+export function fmtMonthSpan(fromMonth: number, toMonth: number): string {
+  const short = (m: number) => monthName(m - 1).slice(0, 3);
+  return fromMonth === toMonth ? short(fromMonth) : `${short(fromMonth)} to ${short(toMonth)}`;
+}
+
+/** `Jun to Oct, Claude Opus 4.7 era`, or `Mar, mixed era` when no model led. */
+export function eraTitle(era: ModelEra): string {
+  const who = era.model ? `${modelDisplayName(era.model)} era` : "mixed era";
+  return `${fmtMonthSpan(era.fromMonth, era.toMonth)}, ${who}`;
+}
+
+/** How an award number reads. */
+export type AwardUnit = "pct" | "count" | "days" | "tokens" | "ratio" | "usd";
+
+/** `31%`, `1,204`, `186B`, `3.4`, `$12.5K`. */
+export function fmtAwardValue(unit: AwardUnit, value: number): string {
+  switch (unit) {
+    case "pct":
+      return `${Math.round(value)}%`;
+    case "tokens":
+      return fmtCompact(value);
+    case "ratio":
+      return value < 10 ? value.toFixed(1).replace(/\.0$/, "") : fmtInt(value);
+    case "usd":
+      return value < 10_000 ? fmtUsd(value) : fmtUsdCompact(value);
+    default:
+      return fmtInt(value);
+  }
 }

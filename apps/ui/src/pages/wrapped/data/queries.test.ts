@@ -14,8 +14,11 @@ import {
   dreamingLedger,
   EXTRA_QUERIES,
   memoryFacts,
+  modelsByMonth,
+  swarmTallies,
   taskRecords,
   threadsTogether,
+  tokenDays,
 } from "./queries-extra";
 
 test("values parse from numbers and from PostgreSQL bigint text", () => {
@@ -143,5 +146,51 @@ test("UNION arms type their NULLs, so PostgreSQL can resolve each column", () =>
       name: query.name,
       bare: false,
     });
+  }
+});
+
+test("the token rows parse from PostgreSQL text, and the month gives the quarter", () => {
+  const [month] = rowObjects(
+    ["month", "model", "sessions", "tokens"],
+    [["11", "claude-opus-5-5", "3", "9000"]],
+  );
+  expect(modelsByMonth.parse(month)).toEqual({
+    month: 11,
+    quarter: 4,
+    model: "claude-opus-5-5",
+    sessions: 3,
+    tokens: 9000,
+  });
+  const [day] = rowObjects(["kind", "day", "model", "tokens"], [["day", "2026-03-01", null, "12"]]);
+  expect(tokenDays.parse(day)).toEqual({ kind: "day", day: "2026-03-01", model: null, tokens: 12 });
+  const [tally] = rowObjects(
+    [
+      "typedAsks",
+      "typedWords",
+      "writtenTokens",
+      "finishedTasks",
+      "medianTaskTokens",
+      "steering",
+      "approvals",
+    ],
+    [["40", "1000", "200000", "0", null, "6", null]],
+  );
+  expect(swarmTallies.parse(tally)).toEqual({
+    typedAsks: 40,
+    typedWords: 1000,
+    writtenTokens: 200_000,
+    finishedTasks: 0,
+    medianTaskTokens: null,
+    steering: 6,
+    approvals: 0,
+  });
+});
+
+test("typed words skip the page feedback template and never read Slack asks", () => {
+  for (const query of [swarmTallies]) {
+    for (const sql of Object.values(query.sql)) {
+      expect(sql).toContain(`task NOT LIKE 'Feedback on the page "%'`);
+      expect(sql).toContain("source IN ('ui', 'chat')");
+    }
   }
 });

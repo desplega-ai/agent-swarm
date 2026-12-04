@@ -13,6 +13,7 @@ import type {
   WrappedDay,
   WrappedWindow,
 } from "../types";
+import { pickSwarmAwards } from "./awards";
 import { buildMemory, buildModels, buildRecords, buildTogether, commentsRecord } from "./chapters";
 import {
   castCost,
@@ -38,10 +39,12 @@ import {
   harnessMix,
   memoryFacts,
   memoryRatings,
-  modelsByQuarter,
+  modelsByMonth,
   skillRecords,
+  swarmTallies,
   taskRecords,
   threadsTogether,
+  tokenDays,
 } from "./queries-extra";
 import { runWrappedSql } from "./run-query";
 import {
@@ -55,6 +58,7 @@ import {
   wrappedWindow,
 } from "./series";
 import { pickTitle } from "./text";
+import { buildHeat, buildTokens, buildWords } from "./tokens";
 import { loadUsers, nameOf } from "./users";
 
 /** Below this many tasks in the year, every chapter is null. */
@@ -164,6 +168,8 @@ export async function loadSwarmWrapped(
     ratingRows,
     dreamRows,
     users,
+    tokenDayRows,
+    tallyRows,
   ] = await Promise.all([
     runWrappedSql(tasksDaily, dialect, values),
     runWrappedSql(tasksHourly, dialect, values),
@@ -181,7 +187,7 @@ export async function loadSwarmWrapped(
     loadSubscriptions(window),
     loadAutomation(window, nowMs),
     loadAgents(),
-    runWrappedSql(modelsByQuarter, dialect, values),
+    runWrappedSql(modelsByMonth, dialect, values),
     runWrappedSql(harnessMix, dialect, values),
     runWrappedSql(threadsTogether, dialect, values),
     runWrappedSql(buddyPairs, dialect, values),
@@ -193,6 +199,8 @@ export async function loadSwarmWrapped(
     runWrappedSql(memoryRatings, dialect, values),
     runWrappedSql(dreamingLedger, dialect, values),
     loadUsers(),
+    runWrappedSql(tokenDays, dialect, values),
+    runWrappedSql(swarmTallies, dialect, values),
   ]);
 
   // Both core queries failed: the year could not be read. That is not a quiet swarm.
@@ -210,6 +218,10 @@ export async function loadSwarmWrapped(
       together: null,
       memory: null,
       records: null,
+      tokens: null,
+      words: null,
+      heat: null,
+      awards: null,
     };
   }
   const summary = stats?.[0] ?? null;
@@ -320,8 +332,8 @@ export async function loadSwarmWrapped(
   }
 
   const name = nameOf(users);
-  return {
-    window,
+  const tallies = tallyRows?.[0] ?? null;
+  const chapters = {
     climb,
     savings,
     cast,
@@ -336,5 +348,17 @@ export async function loadSwarmWrapped(
       ...(skillRecordRows ?? []),
       commentsRecord(commentRows),
     ]),
+    tokens: buildTokens(costMonths, tokenDayRows, tallies),
+    words: buildWords(tallies),
+    heat: buildHeat(window.year, tokenDayRows, daily),
+  };
+  return {
+    window,
+    ...chapters,
+    awards: pickSwarmAwards({
+      ...chapters,
+      steering: tallies?.steering ?? null,
+      approvals: tallies?.approvals ?? null,
+    }),
   };
 }
