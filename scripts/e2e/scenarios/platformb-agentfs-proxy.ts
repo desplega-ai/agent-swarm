@@ -53,6 +53,15 @@ function startFakeAgentFs() {
       if (url.pathname === "/redirect") {
         return new Response(null, { status: 302, headers: { location: "/elsewhere" } });
       }
+      if (url.pathname === "/site/own-headers") {
+        return new Response("<html>own</html>", {
+          headers: {
+            "content-type": "text/html",
+            "content-security-policy": "sandbox allow-scripts",
+            "x-content-type-options": "upstream-value",
+          },
+        });
+      }
       if (url.pathname.startsWith("/share/") || url.pathname.startsWith("/site/")) {
         return new Response(`<html>page ${url.pathname}</html>`, {
           headers: { "content-type": "text/html", "access-control-allow-origin": "*" },
@@ -330,6 +339,13 @@ export const platformbAgentFsProxy: Scenario = {
           `${path} without upstream security headers got no sandbox CSP and nosniff`,
         );
       }
+      // Upstream security headers on a public page win over the proxy's defaults.
+      response = await ctx.api("GET", "/site/own-headers", { apiKey: null });
+      expect(
+        response.headers.get("content-security-policy") === "sandbox allow-scripts" &&
+          response.headers.get("x-content-type-options") === "upstream-value",
+        "The proxy replaced the upstream CSP or nosniff on a public page",
+      );
 
       // --- an unreachable upstream is a 502.
       const dead = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("") });
