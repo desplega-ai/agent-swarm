@@ -168,6 +168,45 @@ export const workflowApprovals: Scenario = {
       );
       expect(unanswered.status === "approved", "an unanswered optional question stays allowed");
 
+      // allowOther: one typed answer outside the options is accepted and stored as given.
+      const OPTIONS = [
+        { value: "a", label: "A" },
+        { value: "b", label: "B" },
+      ];
+      const openSelect = request({
+        questions: [
+          { id: "one", type: "single-select", label: "One", options: OPTIONS, allowOther: true },
+          { id: "many", type: "multi-select", label: "Many", options: OPTIONS, allowOther: true },
+        ],
+      });
+      const openAsk = await createRequest(ctx, openSelect);
+      expect(
+        asRecords(openAsk, "questions").every((question) => question.allowOther === true),
+        "allowOther is stored on the questions",
+      );
+      for (const [label, responses, needle] of [
+        ["a blank Other answer", { one: "  ", many: ["a"] }, "one"],
+        ["two Other answers", { one: "a", many: ["x", "y"] }, "many"],
+      ] as const) {
+        const refused = await respondApproval(ctx, String(openAsk.id), responses, 400);
+        expect(String(refused.error).includes(needle), `${label} is refused and names ${needle}`);
+      }
+      const otherAnswers = asRecord(
+        (
+          await respondApproval(ctx, String(openAsk.id), {
+            one: "my own answer",
+            many: ["b", "something else"],
+          })
+        ).approvalRequest,
+      );
+      expect(
+        otherAnswers.status === "approved" &&
+          asRecord(otherAnswers.responses).one === "my own answer" &&
+          JSON.stringify(asRecord(otherAnswers.responses).many) ===
+            JSON.stringify(["b", "something else"]),
+        `typed Other answers are stored: ${JSON.stringify(otherAnswers.responses)}`,
+      );
+
       const created = await createRequest(
         ctx,
         request({

@@ -280,6 +280,13 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
               name: `swarm:v1:${swarm.apiUrl}:github-star-nudge:${swarm.manifest.user.id}:done`,
               value: "1",
             },
+            // Swarm Wrapped opens by itself once per person and year in its season
+            // (December 1 to January 7) and its overlay covers the whole dashboard.
+            // "1" is what the first open stores. January shows the year before.
+            ...[new Date().getFullYear(), new Date().getFullYear() - 1].map((year) => ({
+              name: `swarm:v1:${swarm.apiUrl}:wrapped-auto-open:${year}:${swarm.manifest?.user.id}`,
+              value: "1",
+            })),
           ]
         : []),
     ];

@@ -418,7 +418,7 @@ export const slackSessionMirror: Scenario = {
 /** Render v2 with delegation off: the mirror still owns the follow-up's reply card. */
 export const slackSessionMirrorRenderV2: Scenario = {
   name: "slack-session-mirror-render-v2",
-  // Shard 2 (130-140) runs with SLACK_RENDER_V2 on and delegation off.
+  // Runs with SLACK_RENDER_V2 on and delegation off (between orders 130 and 140).
   order: 139.5,
   groups: ["visuals-v2"],
   run: withMirrorPerson(async (ctx) => {

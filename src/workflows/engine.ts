@@ -29,7 +29,13 @@ import {
 import { getStorage } from "../be/storage";
 import { WorkflowReplayStateError } from "../be/workflow-replay";
 import { telemetry } from "../telemetry";
-import type { Workflow, WorkflowDefinition, WorkflowNode, WorkflowRunStep } from "../types";
+import type {
+  ScriptRunCapture,
+  Workflow,
+  WorkflowDefinition,
+  WorkflowNode,
+  WorkflowRunStep,
+} from "../types";
 import { scrubSecrets } from "../utils/secret-scrubber";
 import {
   adoptStoredContext,
@@ -61,6 +67,7 @@ import { getMaxWorkflowStepsPerRun } from "./limits";
 import { runWithNodeDeadline } from "./node-timeout";
 import { findWorkflowReadinessProblems, formatReadinessRunError } from "./readiness";
 import { decideWorkflowRunPrincipal } from "./run-principal";
+import { recordSettledScriptStep } from "./script-step-runs";
 import {
   hasOwedSuccessors,
   holdSuccessorRouting,
@@ -1013,6 +1020,8 @@ async function executeStep(
     // Don't create a duplicate — just report as waiting.
     return { outcome: "waiting", successors: [] };
   }
+  const attemptStartedAt = new Date().toISOString();
+  const scriptRun: ScriptRunCapture = {};
   try {
     return await runClaimedStep(
       def,
@@ -1025,6 +1034,7 @@ async function executeStep(
       dedup.fence,
       workflowId,
       options,
+      node.type === "swarm-script" ? scriptRun : undefined,
     );
   } catch (err) {
     if (await failRunOnUnreadableReplay(runId, err, dedup.stepId)) {
@@ -1044,6 +1054,18 @@ async function executeStep(
     throw err;
   } finally {
     executingSteps.delete(dedup.stepId);
+    // After the step settled and persisted, outside its deadline: the history
+    // row reads the stored outcome and never changes it.
+    if (node.type === "swarm-script") {
+      await recordSettledScriptStep({
+        runId,
+        stepId: dedup.stepId,
+        config: node.config,
+        capture: scriptRun,
+        startedAt: attemptStartedAt,
+        requestedByUserId: options.requestedByUserId,
+      });
+    }
   }
 }
 
@@ -1063,6 +1085,7 @@ async function runClaimedStep(
   fence: StepFence,
   workflowId?: string,
   options: WorkflowExecutionOptions = {},
+  scriptRun?: ScriptRunCapture,
 ): Promise<StepResult> {
   const stale: StepResult = { outcome: "failed", successors: [] };
   // 3. Get executor
@@ -1145,6 +1168,7 @@ async function runClaimedStep(
     dryRun: false,
     requestedByUserId: options.requestedByUserId,
     inputCtx: interpolationCtx,
+    scriptRun,
   };
 
   let result: Awaited<ReturnType<typeof executor.run>>;

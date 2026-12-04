@@ -57,6 +57,13 @@ export const SETUP_CREW: Record<OnboardingStepId, CrewMember> = {
     tip: "Add your website. The logo and the color follow it.",
     poses: ["done"],
   },
+  // The marketer wants to know which channel reached you.
+  source: {
+    id: "marketer",
+    name: "Marketer",
+    tip: "One tap tells us which channels reach teams like yours.",
+    poses: ["done"],
+  },
   // Ops holds the keys and the checklist.
   ai: {
     id: "ops",

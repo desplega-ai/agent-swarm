@@ -73,6 +73,15 @@ export function mergeShardResults(
     coverageError = `Coverage calculation failed: ${error instanceof Error ? error.message : String(error)}`;
     problems.push(coverageError);
   }
+  // Every scenario runs in exactly one shard. Only checked on a full set of shards, where a
+  // miss is a split bug and not a lost shard (reported above).
+  if (problems.length === 0) {
+    const runs = new Map(knownScenarios.map((name) => [name, 0]));
+    for (const scenario of scenarios) runs.set(scenario.name, (runs.get(scenario.name) ?? 0) + 1);
+    for (const [name, count] of runs) {
+      if (count !== 1) problems.push(`${name}: ran in ${count} shards, want 1`);
+    }
+  }
   const quarantineIssues = quarantineProblems(quarantine, new Set(knownScenarios), today);
   const gates = evaluateGates(coverage, coverageError, options);
   const shards = parts.map((part) => ({

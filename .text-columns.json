@@ -2686,6 +2686,9 @@
     "parentScriptRunId": {
       "exempt": "identifier"
     },
+    "workflowRunId": {
+      "exempt": "identifier"
+    },
     "objectScriptId": {
       "exempt": "identifier"
     },

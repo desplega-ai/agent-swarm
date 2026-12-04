@@ -6899,13 +6899,17 @@ export async function getPageVersion(pageId: string, version: number): Promise<P
 // ============================================================================
 
 function rowToMetric(row: MetricRow): Metric {
+  const definition: unknown = JSON.parse(row.definition);
   return {
     id: row.id,
     agentId: row.agentId,
     slug: row.slug,
     title: row.title,
     description: row.description ?? undefined,
-    definition: JSON.parse(row.definition) as MetricDefinition,
+    // Older Postgres updates could store the definition as a JSON string.
+    definition: (typeof definition === "string"
+      ? JSON.parse(definition)
+      : definition) as MetricDefinition,
     createdAt: normalizeDateRequired(row.createdAt),
     updatedAt: normalizeDateRequired(row.updatedAt),
   };
@@ -10683,6 +10687,8 @@ function rowToScriptRun(row: ScriptRunRow): ScriptRun {
     idempotencyKey: row.idempotencyKey ?? undefined,
     requestedByUserId: row.requestedByUserId ?? undefined,
     sourceTaskId: row.sourceTaskId ?? undefined,
+    sourceStepId: row.sourceStepId ?? undefined,
+    workflowRunId: row.workflowRunId ?? undefined,
   };
 }
 
@@ -10703,6 +10709,8 @@ function rowToScriptRunListItem(row: ScriptRunListRow): ScriptRunListItem {
     lastHeartbeatAt: row.last_heartbeat_at ?? undefined,
     idempotencyKey: row.idempotencyKey ?? undefined,
     requestedByUserId: row.requestedByUserId ?? undefined,
+    sourceStepId: row.sourceStepId ?? undefined,
+    workflowRunId: row.workflowRunId ?? undefined,
   };
 }
 
@@ -10778,6 +10786,9 @@ export async function recordInlineScriptRun(data: {
   apiEndpointId?: string | null;
   /** A checked caller-named parent; a run token's provenance wins over it. */
   parentScriptRunId?: string;
+  /** A workflow swarm-script step's own row: its run and step. */
+  workflowRunId?: string;
+  sourceStepId?: string;
 }): Promise<ScriptRun> {
   // The run already executed, so args and output are a record, not an input:
   // redact them here so every caller is covered.
@@ -10804,11 +10815,12 @@ export async function recordInlineScriptRun(data: {
       apiEndpointId: data.apiEndpointId ?? null,
       // A run called through another script run's token (a nested
       // ctx.swarm.script_run) records that run and its workflow step.
-      sourceStepId: provenance?.sourceStepId ?? null,
+      sourceStepId: data.sourceStepId ?? provenance?.sourceStepId ?? null,
       parentScriptRunId: provenance?.sourceScriptRunId ?? data.parentScriptRunId ?? null,
       objectScriptId: data.objectScriptId ?? null,
       objectId: data.objectId ?? null,
       objectMethod: data.objectMethod ?? null,
+      workflowRunId: data.workflowRunId ?? null,
     });
     if (!row) throw new Error("Failed to record inline script run");
     return rowToScriptRun({ ...row, storedSource: data.source });

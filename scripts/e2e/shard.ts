@@ -2,25 +2,11 @@ import type { CoverageInputs, CoverageManifest, CoverageUniverse } from "./cover
 import type { HttpCall } from "./http";
 import type { ScenarioResult } from "./report";
 
-/**
- * Fixed shard bands by scenario `order`, not by timing: shard 1 runs order < 130, shard 2
- * runs 130 up to 140, shard 3 runs 140 up to 190, shard 4 runs 190 up to 500, shard 5 runs
- * 500 up to 9006, shard 6 runs 9006 on. The first two cuts follow the Slack renderer flags,
- * which scenarios flip for the rest of a process: SLACK_RENDER_V2 turns on at 130
- * (slack-delegation-flag-off-repro asserts delegation is still off) and
- * SLACK_RENDER_V2_DELEGATION at 140 (slack-delegation-child-result). The cuts at 190, 500
- * and 9006 are for balance (about equal Postgres time in shards 4 to 6): a band-entry
- * scenario at each of them (slack-delegation-band-entry*) sets both flags again, so the
- * scenarios after it run in the state they had when they shared a process with shard 3.
- * Moving a cut means checking that no band starts in a flag state its first scenario does
- * not set itself.
- */
-export const SHARD_CUTS: readonly number[] = [130, 140, 190, 500, 9006];
-export const SHARD_COUNT = SHARD_CUTS.length + 1;
+export const SHARD_COUNT = 6;
 
 export type Shard = { index: number; total: number };
 
-/** `--shard i/n`. Only n = SHARD_COUNT is valid: the bands are fixed. */
+/** `--shard i/n`. Only n = SHARD_COUNT is valid. */
 export function parseShard(value: string): Shard {
   const match = /^(\d+)\/(\d+)$/.exec(value);
   const index = Number(match?.[1]);
@@ -31,31 +17,66 @@ export function parseShard(value: string): Shard {
   return { index, total };
 }
 
-/** 1-based band a scenario order falls in. */
-export function bandOf(order: number): number {
-  return SHARD_CUTS.filter((cut) => order >= cut).length + 1;
-}
-
 /**
- * A scenario's `needs` replay on its rerun, so they must sit in its band: another shard's
- * process never ran them. Returns one line per crossing, empty when the bands hold.
+ * Shard (1-based) of each scenario: SHARD_COUNT runs of consecutive `order`, cut so the
+ * slowest shard is as fast as `timings` (ms per scenario, shard-timings.json) allow.
+ * Contiguous, so every scenario still runs after the scenarios just before it, as in one
+ * process. A scenario and its `needs` stay in one shard. A scenario with no timing counts
+ * as the median one. The same scenarios and timings always give the same shards.
  */
-export function bandProblems(
+export function assignShards(
   scenarios: ReadonlyArray<{ name: string; order: number; needs?: string[] }>,
-): string[] {
-  const orders = new Map(scenarios.map((scenario) => [scenario.name, scenario.order]));
-  const problems: string[] = [];
-  for (const scenario of scenarios) {
-    for (const name of scenario.needs ?? []) {
-      const order = orders.get(name);
-      if (order !== undefined && bandOf(order) !== bandOf(scenario.order)) {
-        problems.push(
-          `${scenario.name} (shard ${bandOf(scenario.order)}) needs ${name} (shard ${bandOf(order)}): move a cut in SHARD_CUTS`,
-        );
+  timings: Readonly<Record<string, number>>,
+): Map<string, number> {
+  const sorted = [...scenarios].sort((a, b) => a.order - b.order);
+  const known = sorted
+    .map((scenario) => timings[scenario.name])
+    .filter((ms): ms is number => typeof ms === "number")
+    .sort((a, b) => a - b);
+  const fallback = known[Math.floor(known.length / 2)] ?? 1;
+  const prefix = [0];
+  for (const scenario of sorted) prefix.push(prefix.at(-1)! + (timings[scenario.name] ?? fallback));
+  // canStart[i]: no scenario at i or later needs one before i.
+  const position = new Map(sorted.map((scenario, index) => [scenario.name, index]));
+  const canStart = sorted.map(() => true);
+  for (const [index, scenario] of sorted.entries()) {
+    for (const need of scenario.needs ?? []) {
+      for (let cut = (position.get(need) ?? index) + 1; cut <= index; cut++) canStart[cut] = false;
+    }
+  }
+  // slowest[k][j]: the best slowest shard over the first j scenarios in k shards, ties
+  // broken by the smaller sum of squared shard times (the more even split); from[k][j] is
+  // where the k-th of them starts. A shard may be empty when the needs leave too few cuts.
+  const n = sorted.length;
+  const grid = (fill: number) =>
+    Array.from({ length: SHARD_COUNT + 1 }, () => Array<number>(n + 1).fill(fill));
+  const slowest = grid(Infinity);
+  const squares = grid(Infinity);
+  const from = grid(0);
+  slowest[0]![0] = 0;
+  squares[0]![0] = 0;
+  for (let k = 1; k <= SHARD_COUNT; k++) {
+    for (let j = 0; j <= n; j++) {
+      for (let i = 0; i <= j; i++) {
+        if (i < j && i > 0 && !canStart[i]) continue;
+        const time = prefix[j]! - prefix[i]!;
+        const cost = Math.max(slowest[k - 1]![i]!, time);
+        const square = squares[k - 1]![i]! + time * time;
+        if (cost < slowest[k]![j]! || (cost === slowest[k]![j]! && square < squares[k]![j]!)) {
+          slowest[k]![j] = cost;
+          squares[k]![j] = square;
+          from[k]![j] = i;
+        }
       }
     }
   }
-  return problems;
+  const shardOf = new Map<string, number>();
+  for (let k = SHARD_COUNT, end = n; k >= 1; k--) {
+    const start = from[k]![end]!;
+    for (let index = start; index < end; index++) shardOf.set(sorted[index]!.name, k);
+    end = start;
+  }
+  return shardOf;
 }
 
 /**

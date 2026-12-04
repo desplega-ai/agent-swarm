@@ -1150,6 +1150,8 @@ export async function fetchResolvedEnv(
     enforceModelCapacity: sessionContext?.enforceModelCapacity,
     allowedKeySuffixes: sessionContext?.credentialAllowlist,
     allowlistProfile: sessionContext?.resolvedProfile,
+    agentId,
+    taskId: sessionContext?.taskId,
   });
 
   return { env, credentialEnv, credentialSelections, resolvedProvider, scriptsOnlyConfigValue };

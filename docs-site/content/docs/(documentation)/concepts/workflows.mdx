@@ -855,6 +855,13 @@ The `human-in-the-loop` executor pauses a workflow until a human responds via th
 
 Question types supported: `approval` (yes/no), `text`, `single-select`, `multi-select`, `boolean`, and `config` (set a swarm config key or secret; see below).
 
+Set `allowOther: true` on a `single-select` or `multi-select` question to add an **Other** choice with a free-text field, so the reviewer can answer outside the listed options. The typed text is stored as the answer: `responses.<id>` is that string for a single-select, and one extra entry in the array for a multi-select. The dashboard lists **Other** as the last choice, with the next number key after the options; picking it (click, number key, or Space on the highlight) shows the text field and focuses it, and the field stays hidden until then; a Slack card with a single single-select question adds an **Other…** button that opens a text modal, and a single multi-select question gets an **Answer…** button that opens a form with its options as checkboxes and an Other field (up to five options; more go to the dashboard).
+
+```json
+{ "id": "env", "type": "single-select", "label": "Where?", "allowOther": true,
+  "options": [{ "value": "staging", "label": "Staging" }, { "value": "prod", "label": "Production" }] }
+```
+
 When the node executes, it creates an approval request accessible at `/approval-requests/{id}` in the dashboard. The workflow run pauses until a human responds. Upon resolution, a follow-up task is created for the requesting agent and the workflow resumes via the appropriate `next` port. Cancelling the run or its human-in-the-loop step marks the pending request as cancelled, rejects later responses, and updates any linked Slack approval thread so reviewers do not act on a stale gate.
 
 The dashboard validates every required response before submission. Missing or invalid approval, text, select, and boolean answers are marked inline and keep **Submit Response** disabled; if the server rejects a response, its error is shown directly so the user can correct it.

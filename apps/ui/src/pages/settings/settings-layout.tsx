@@ -15,6 +15,7 @@ import {
   Palette,
   PanelLeftClose,
   PanelLeftOpen,
+  PartyPopper,
   Server,
   Settings as SettingsIcon,
   ShieldCheck,
@@ -94,6 +95,8 @@ const SETTINGS_NAV: SettingsNavItem[] = [
     alsoActiveOn: "/repos/",
   },
   { title: "Debug", path: "/settings/debug", icon: Bug, section: "debug" },
+  // Swarm Wrapped reads with SQL: a grants-all role, like Models.
+  { title: "Fun stuff", path: "/settings/fun-stuff", icon: PartyPopper, section: ADMIN_ONLY_PAGE },
   {
     title: "Secrets",
     path: "/settings/secrets",
