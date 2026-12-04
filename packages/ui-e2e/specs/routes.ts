@@ -37,6 +37,7 @@ export const routes: Route[] = [
   { path: "/settings/roles/new", name: "settings-roles-new" },
   { path: "/settings/repos", name: "settings-repos" },
   { path: "/settings/debug", name: "settings-debug" },
+  { path: "/settings/fun-stuff", name: "settings-fun-stuff" },
   { path: "/templates", name: "templates" },
   { path: "/skills", name: "skills" },
   { path: "/people", name: "people" },
