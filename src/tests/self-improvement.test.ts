@@ -5,6 +5,7 @@ import {
   completeTask,
   createAgent,
   createTaskExtended,
+  createUser,
   failTask,
   getAgentById,
   initDb,
@@ -149,7 +150,7 @@ describe("Self-Improvement Mechanisms", () => {
       // In store-progress, this would return early without creating memory
     });
 
-    test("manual task completions persist memory by default", async () => {
+    test("manual task completions persist memory by default, untrusted senders never", async () => {
       const task = await createTaskExtended("Manual implementation task", {
         agentId: workerId,
         source: "mcp",
@@ -159,6 +160,49 @@ describe("Self-Improvement Mechanisms", () => {
 
       expect(isScheduledTaskCompletion(task)).toBe(false);
       expect(shouldPersistTaskCompletionMemory(task)).toBe(true);
+
+      // Email and chat senders resolve to a user only when known and authenticated.
+      const user = await createUser({ name: "Known Sender", email: "known@example.test" });
+      const unknownChat = await createTaskExtended("[chat] unknown sender", {
+        agentId: leadId,
+        source: "chat",
+        taskType: "chat-inbound",
+        tags: ["chat-sdk", "telegram"],
+      });
+      const knownChat = await createTaskExtended("[chat] known sender", {
+        agentId: leadId,
+        source: "chat",
+        taskType: "chat-inbound",
+        tags: ["chat-sdk", "telegram"],
+        requestedByUserId: user.id,
+      });
+      const unauthenticatedEmail = await createTaskExtended("[AgentMail] unknown sender", {
+        agentId: leadId,
+        source: "agentmail",
+        taskType: "agentmail-message",
+      });
+      expect(shouldPersistTaskCompletionMemory(unknownChat)).toBe(false);
+      expect(shouldPersistTaskCompletionMemory(unknownChat, true)).toBe(false);
+      expect(shouldPersistTaskCompletionMemory(knownChat)).toBe(true);
+      expect(shouldPersistTaskCompletionMemory(unauthenticatedEmail)).toBe(false);
+
+      // Slack: the sender of the triggering message decides, even with a resolved user.
+      const slackTask = (trust: "internal" | "external" | "unknown") =>
+        createTaskExtended(`[Slack] ${trust} sender`, {
+          agentId: leadId,
+          source: "slack",
+          requestedByUserId: user.id,
+          slackParticipants: {
+            people: [
+              { slackUserId: "UINT0001", trust: "internal", starter: true },
+              { slackUserId: "UNEW0001", trust, newest: true },
+            ],
+            more: 0,
+          },
+        });
+      expect(shouldPersistTaskCompletionMemory(await slackTask("internal"))).toBe(true);
+      expect(shouldPersistTaskCompletionMemory(await slackTask("external"))).toBe(false);
+      expect(shouldPersistTaskCompletionMemory(await slackTask("unknown"))).toBe(false);
     });
 
     test("scheduled task completions skip memory by default", async () => {
