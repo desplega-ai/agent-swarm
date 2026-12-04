@@ -22,7 +22,12 @@ import {
 import { can } from "../rbac";
 import { signPageSession } from "../utils/page-session";
 import { setRequestAuth } from "../utils/request-auth-context";
-import { getFreePort, SERVER_BOOT_HOOK_TIMEOUT_MS, waitForServer } from "./test-net";
+import {
+  PortInUseError,
+  SERVER_BOOT_HOOK_TIMEOUT_MS,
+  startOnFreePort,
+  waitForServer,
+} from "./test-net";
 
 let BASE = "";
 const TEST_DB_PATH = `/tmp/test-page-guest-${Date.now()}.sqlite`;
@@ -73,11 +78,15 @@ let guestCookie = "";
 let operatorCookie = "";
 let userCookie = "";
 
-beforeAll(async () => {
-  const port = await getFreePort();
+/**
+ * getFreePort() releases the port before the child binds it, so under --parallel another
+ * test's server can take it. Its unauthenticated /health then answers our wait, and it
+ * dies when that test ends: the next call is ECONNREFUSED. An authed call proves the
+ * answering server is ours; otherwise retry on a new port.
+ */
+async function bootServer(port: number): Promise<void> {
   BASE = `http://localhost:${port}`;
-  process.env.PAGE_SESSION_SECRET = PAGE_SECRET;
-  serverProc = Bun.spawn(["bun", "src/http.ts"], {
+  const proc = Bun.spawn(["bun", "src/http.ts"], {
     cwd: `${import.meta.dir}/../..`,
     env: {
       ...process.env,
@@ -98,6 +107,18 @@ beforeAll(async () => {
     stderr: "ignore",
   });
   await waitForServer(`${BASE}/health`);
+  const owned = await api("/api/config?scope=global").catch(() => null);
+  if (owned?.status !== 200 || proc.exitCode !== null) {
+    proc.kill("SIGKILL");
+    await proc.exited;
+    throw new PortInUseError(`port ${port} is owned by another server`);
+  }
+  serverProc = proc;
+}
+
+beforeAll(async () => {
+  process.env.PAGE_SESSION_SECRET = PAGE_SECRET;
+  await startOnFreePort(bootServer);
   await api("/api/agents", {
     method: "POST",
     headers: { "X-Agent-ID": agentId },
