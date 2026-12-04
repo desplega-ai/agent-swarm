@@ -357,6 +357,41 @@ describe("postgres client", () => {
     expect(await client.query(`SELECT id FROM b2 ORDER BY id`)).toEqual([{ id: 1 }, { id: 3 }]);
   });
 
+  // Third review B2: a late call on a released savepoint's context runs in its
+  // still-open parent. `inTransaction()` and the rollback hooks must see that
+  // same parent, or a read cache keeps uncommitted rows after the parent rolls back.
+  test("a released savepoint's late call is in the open parent's transaction", async () => {
+    await client.run(`CREATE TABLE b2r (id integer PRIMARY KEY, progress text)`);
+    await client.run(`INSERT INTO b2r VALUES (1, 'old')`);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let late!: Promise<{ inTx: boolean; row: unknown }>;
+    const rolledBack: string[] = [];
+    let seen: unknown;
+    const outcome = await client
+      .transaction(async () => {
+        await client.transaction(async () => {
+          await client.run(`UPDATE b2r SET progress = 'new' WHERE id = 1`);
+          late = gate.then(async () => {
+            const row = await client.get(`SELECT progress FROM b2r WHERE id = 1`);
+            client.afterRollback(() => rolledBack.push("afterRollback"));
+            client.onAttemptRollback(() => rolledBack.push("onAttemptRollback"));
+            return { inTx: client.inTransaction(), row };
+          });
+        });
+        release();
+        seen = await late;
+        throw new Error("parent rolls back");
+      })
+      .catch((err) => err);
+    expect(outcome).toEqual(new Error("parent rolls back"));
+    expect(seen).toEqual({ inTx: true, row: { progress: "new" } });
+    expect(rolledBack.sort()).toEqual(["afterRollback", "onAttemptRollback"]);
+    expect(await client.get(`SELECT progress FROM b2r WHERE id = 1`)).toEqual({ progress: "old" });
+  });
+
   // Re-review B2: the savepoint callback has thrown and its context is
   // closed, but ROLLBACK TO SAVEPOINT is still in flight. A detached write in
   // that window must not fall back to the open outer transaction.

@@ -194,6 +194,16 @@ function rootOf(ctx: TxContext): TxContext {
 }
 
 /**
+ * The nearest context that is still open: `ctx` itself, or the parent a
+ * released savepoint's late call joins. Statements, hooks and
+ * `inTransaction()` all use it, so they agree on where a call runs.
+ */
+function openAncestor(ctx: TxContext | undefined): TxContext | undefined {
+  for (let c = ctx; c; c = c.parent) if (!c.closed) return c;
+  return undefined;
+}
+
+/**
  * Where a client call on this async context runs. Throws in the context of a
  * rolled-back attempt or savepoint. Returns the nearest open context (a
  * released savepoint's late call joins its still-open parent), or undefined
@@ -204,7 +214,8 @@ function resolveContext(): TxContext | undefined | Promise<TxContext | undefined
   const ctx = txContext.getStore();
   if (!ctx) return undefined;
   if (isAborted(ctx)) throw new DbTransactionAbortedError();
-  for (let c: TxContext | undefined = ctx; c; c = c.parent) if (!c.closed) return c;
+  const open = openAncestor(ctx);
+  if (open) return open;
   if (ctx.commit.phase !== "committing") return undefined;
   return ctx.commit.settled.then(() => {
     if (isAborted(ctx)) throw new DbTransactionAbortedError();
@@ -221,7 +232,8 @@ function hookContext(): TxContext | undefined {
   const ctx = txContext.getStore();
   if (!ctx) return undefined;
   if (isAborted(ctx)) throw new DbTransactionAbortedError();
-  for (let c: TxContext | undefined = ctx; c; c = c.parent) if (!c.closed) return c;
+  const open = openAncestor(ctx);
+  if (open) return open;
   return ctx.commit.phase === "committing" ? rootOf(ctx) : undefined;
 }
 
@@ -546,18 +558,16 @@ export class PostgresClient implements DbClient {
   }
 
   afterRollback(fn: () => void): void {
-    const ctx = txContext.getStore();
-    if (ctx && !ctx.closed) ctx.afterRollback.push(fn);
+    openAncestor(txContext.getStore())?.afterRollback.push(fn);
   }
 
   onAttemptRollback(fn: () => void): void {
-    const ctx = txContext.getStore();
-    if (ctx && !ctx.closed) ctx.attemptRollback.push(fn);
+    openAncestor(txContext.getStore())?.attemptRollback.push(fn);
   }
 
+  /** True when a statement made now would run inside a transaction (see `resolveContext`). */
   inTransaction(): boolean {
-    const ctx = txContext.getStore();
-    return ctx !== undefined && !ctx.closed;
+    return openAncestor(txContext.getStore()) !== undefined;
   }
 
   private scheduleHook(fn: () => void | Promise<void>): void {
