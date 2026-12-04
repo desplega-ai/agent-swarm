@@ -3282,6 +3282,9 @@
     },
     "merged_into_id": {
       "exempt": "identifier"
+    },
+    "rendered_finished_at": {
+      "exempt": "timestamp"
     }
   },
   "slack_relay_obligations": {
@@ -4551,7 +4554,9 @@
     "userId": { "exempt": "identifier" },
     "tokenId": { "exempt": "identifier" },
     "eventName": { "exempt": "enum or fixed-format value" },
-    "argumentsJson": { "exempt": "canonical JSON of validated subscription arguments (an optional task id)" },
+    "argumentsJson": {
+      "exempt": "canonical JSON of validated subscription arguments (an optional task id)"
+    },
     "url": { "exempt": "client-supplied callback URL, must round-trip byte-exact for delivery" },
     "secretSealed": { "exempt": "ciphertext (encryptSecret)" },
     "previousSecretSealed": { "exempt": "ciphertext (encryptSecret)" },

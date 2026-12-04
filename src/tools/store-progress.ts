@@ -355,7 +355,9 @@ export const registerStoreProgressTool = (server: McpServer) => {
         }
         const foreignError = await foreignTaskWriteError(caller, target, requestInfo.sourceTaskId);
         if (foreignError) return toolErr(foreignError);
-        const preEffectiveClaimEpoch = claimEpoch ?? requestInfo.taskClaimEpoch;
+        const preEffectiveClaimEpoch =
+          (requestInfo.sourceTaskId === taskId ? requestInfo.taskClaimEpoch : undefined) ??
+          claimEpoch;
         const preCurrentEpoch = target.claimEpoch ?? 0;
         if (
           (preEffectiveClaimEpoch !== undefined && preEffectiveClaimEpoch !== preCurrentEpoch) ||
@@ -477,7 +479,9 @@ export const registerStoreProgressTool = (server: McpServer) => {
           return { success: false, message: foreignError };
         }
 
-        const effectiveClaimEpoch = claimEpoch ?? requestInfo.taskClaimEpoch;
+        const effectiveClaimEpoch =
+          (requestInfo.sourceTaskId === existingTask.id ? requestInfo.taskClaimEpoch : undefined) ??
+          claimEpoch;
         const currentEpoch = existingTask.claimEpoch ?? 0;
         const staleEpoch =
           (effectiveClaimEpoch !== undefined && effectiveClaimEpoch !== currentEpoch) ||
