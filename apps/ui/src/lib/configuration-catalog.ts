@@ -2361,6 +2361,14 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
         docsUrl: `${DOCS}ui/configuration#company-profile`,
       },
       {
+        key: "SWARM_ORG_ACQUISITION_DETAIL",
+        label: "How you heard about us: details",
+        description:
+          'Where you heard about Agent Swarm, when the answer above is "other". At most 120 characters. Setup sends it with the answer to the Agent Swarm team\'s feedback channel, even with telemetry off. Telemetry never gets it.',
+        kind: "string",
+        docsUrl: `${DOCS}ui/configuration#company-profile`,
+      },
+      {
         key: "SWARM_BRAND_COLOR",
         label: "Brand accent color",
         description:

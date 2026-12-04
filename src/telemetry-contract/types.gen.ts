@@ -1722,7 +1722,7 @@ export interface components {
              * @description Where the change was made. Not trigger_surface: that key fills the raw_events.trigger_surface column.
              * @enum {string}
              */
-            surface: "prompt" | "setup" | "settings" | "org_name_popup" | "feedback" | "fleet_benchmark" | "telemetry_banner" | "identity_modal";
+            surface: "prompt" | "setup" | "settings" | "org_name_popup" | "feedback" | "fleet_benchmark" | "telemetry_banner" | "identity_modal" | "home_card";
             /** @description agent-swarm version. Legacy key kept during the v1 window; v2 carries context.swarm_version. */
             swarmVersion?: string;
         };

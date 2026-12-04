@@ -27,6 +27,9 @@ export const COMPANY_ACQUISITION_SOURCES = [
   "other",
 ] as const;
 
+/** Max length of `SWARM_ORG_ACQUISITION_DETAIL`, the free text behind "Other". */
+export const ACQUISITION_DETAIL_MAX = 120;
+
 export const USER_FUNCTIONS = [
   "engineer",
   "eng_lead",
