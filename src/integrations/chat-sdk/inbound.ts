@@ -163,7 +163,14 @@ export async function handleChatInbound(
       console.log(
         `[chat-sdk] ${adapter} message steered task ${steering.task.id} (${steering.result.outcome})`,
       );
-      const reaction = await setChatMessageReaction(adapter, thread.id, message.id, "steered");
+      // Run On Edits may replay the original ask after SDK dedupe expires.
+      // Keep that anchor owned by acceptance/terminal relay: a late steering
+      // setter there could remove the delivered terminal emoji. New messages
+      // still get their own steering acknowledgement, without a shared lock.
+      const reaction =
+        adapter === "rocketchat" && message.id === steering.task.mentionMessageId
+          ? undefined
+          : await setChatMessageReaction(adapter, thread.id, message.id, "steered");
       if (reaction === "unconfirmed") await warnChatReactionFailure(adapter, thread.id);
       if (!(await wantsChatTextAck(adapter, thread.channelId))) return;
       try {

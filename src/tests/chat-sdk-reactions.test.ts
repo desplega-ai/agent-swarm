@@ -24,6 +24,7 @@ import {
 import { processPendingChatRelays, stopChatRelayWatcher } from "../integrations/chat-sdk/relay";
 import { CHAT_CHANNELS_NAMESPACE } from "../integrations/chat-sdk/router";
 import { getChatInstance } from "../integrations/chat-sdk/runtime";
+import { SqliteChatState } from "../integrations/chat-sdk/state";
 import { chatSdkContextKey } from "../tasks/context-key";
 import {
   flushChatBuffers,
@@ -182,6 +183,98 @@ describe("Rocket.Chat lifecycle through the shared Chat SDK", () => {
       });
     }
   });
+
+  for (const status of ["completed", "failed"] as const) {
+    test(`replaying an edited original ask cannot steer over its ${status} lifecycle anchor`, async () => {
+      const messageId = `edited-ask-${status}`;
+      const tmid = `thread-${messageId}`;
+      await postRocketChatUpdate(rocketChatUpdate(messageId));
+      await flushChatBuffers();
+      const [task] = await tasksIn(`rocketchat:room:${tmid}`);
+      await startTask(task!.id);
+      // Equivalent to the SDK's ten-minute dedupe entry expiring before a
+      // Run On Edits webhook re-delivers the original platform message ID.
+      await new SqliteChatState().delete(`dedupe:rocketchat:${messageId}`);
+      const before = settersOn(messageId).slice();
+      await postRocketChatUpdate(rocketChatUpdate(messageId, { text: "@swarm edited correction" }));
+      expect(
+        await getDbClient().query("SELECT body FROM task_steering_messages WHERE task_id = ?", [
+          task!.id,
+        ]),
+      ).toHaveLength(1);
+      expect(settersOn(messageId)).toEqual(before);
+      if (status === "completed") await completeTask(task!.id, "Edited request completed.");
+      else await failTask(task!.id, "Edited request failed.");
+      await processPendingChatRelays();
+      const emoji = status === "completed" ? "+1" : "-1";
+      expect(harness.reactions.get(messageId)?.get(emoji)?.has("swarm")).toBe(true);
+      expect(harness.reactions.get(messageId)?.get("writing_hand")?.has("swarm") ?? false).toBe(
+        false,
+      );
+    });
+
+    test(`a delayed steering write cannot overwrite the ${status} ask's terminal reaction`, async () => {
+      const tmid = `steering-terminal-${status}`;
+      const askId = `${tmid}-ask`;
+      const steerId = `${tmid}-steer`;
+      const terminalEmoji = status === "completed" ? "+1" : "-1";
+      await postRocketChatUpdate(rocketChatUpdate(askId, { tmid }));
+      await flushChatBuffers();
+      const [task] = await tasksIn(`rocketchat:room:${tmid}`);
+      expect((await getTaskById(task!.id))?.mentionMessageId).toBe(askId);
+      await startTask(task!.id);
+
+      const adapter = getChatInstance("rocketchat")!.getAdapter("rocketchat");
+      const original = adapter.removeReaction.bind(adapter);
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let entered!: () => void;
+      const started = new Promise<void>((resolve) => {
+        entered = resolve;
+      });
+      // Pause precisely before the steering transition removes the terminal
+      // emoji named in the review. The destination must remain the steer ID.
+      let paused = false;
+      const remove = spyOn(adapter, "removeReaction").mockImplementation(
+        async (thread, id, emoji) => {
+          if (
+            !paused &&
+            (id === steerId || id === askId) &&
+            emoji === (status === "completed" ? "thumbs_up" : "thumbs_down")
+          ) {
+            paused = true;
+            entered();
+            await held;
+          }
+          await original(thread, id, emoji);
+        },
+      );
+      const pendingSteer = postRocketChatUpdate(rocketChatUpdate(steerId, { tmid }));
+      try {
+        await started;
+        if (status === "completed") await completeTask(task!.id, "Result while steering is held.");
+        else await failTask(task!.id, "Failure while steering is held.");
+        await processPendingChatRelays();
+        expect(harness.reactions.get(askId)?.get(terminalEmoji)?.has("swarm")).toBe(true);
+        const askCalls = settersOn(askId).slice();
+        release();
+        await pendingSteer;
+        expect(settersOn(askId)).toEqual(askCalls);
+        expect(harness.reactions.get(askId)?.get(terminalEmoji)?.has("swarm")).toBe(true);
+        expect(harness.reactions.get(askId)?.get("writing_hand")?.has("swarm") ?? false).toBe(
+          false,
+        );
+        expect(harness.reactions.get(steerId)?.get("writing_hand")?.has("swarm")).toBe(true);
+        expect((await getTaskById(task!.id))?.mentionMessageId).toBe(askId);
+      } finally {
+        release();
+        await pendingSteer;
+        remove.mockRestore();
+      }
+    });
+  }
 
   test("workflow dispatch without a task relay clears provisional acceptance", async () => {
     await upsertKv({
