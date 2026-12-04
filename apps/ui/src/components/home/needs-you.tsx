@@ -37,6 +37,7 @@ import { useCurrentUser } from "@/contexts/current-user-context";
 import { useMinuteClock } from "@/hooks/use-minute-clock";
 import { useNeedsYou } from "@/hooks/use-needs-you";
 import { quorumLabel } from "@/lib/approval-format";
+import { useCanSeeHref } from "@/lib/command-palette/routes-context";
 import { failuresNotListed, type NeedsYouItems } from "@/lib/needs-you";
 import { summarizeRecentFailures } from "@/lib/recent-failures";
 import { groupLabel } from "@/lib/session-groups";
@@ -475,17 +476,20 @@ function moveBetweenRows(event: KeyboardEvent<HTMLDivElement>) {
 
 /** A group label inside the queue, with a "View all" link. */
 function SectionHeader({ to, children }: { to: string; children: ReactNode }) {
+  const canOpen = useCanSeeHref()(to);
   return (
     <div className="flex h-9 items-center gap-2 pl-4 pr-3 text-xs text-muted-foreground">
       <span className="flex items-center gap-2 font-medium uppercase tracking-wide">
         {children}
       </span>
-      <Link
-        to={to}
-        className="ml-auto rounded-md px-2 py-1 outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
-      >
-        View all
-      </Link>
+      {canOpen ? (
+        <Link
+          to={to}
+          className="ml-auto rounded-md px-2 py-1 outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
+        >
+          View all
+        </Link>
+      ) : null}
     </div>
   );
 }
@@ -525,6 +529,8 @@ function NeedsRow({
   action: string | ReactNode;
   primary?: boolean;
 }) {
+  // A row whose page the caller's role hides keeps its content, with no link.
+  const canOpen = useCanSeeHref()(to);
   return (
     <div className="group/row relative flex min-h-[56px] items-center gap-3 px-4 py-2 transition-colors hover:bg-accent focus-within:bg-accent">
       <span
@@ -533,13 +539,17 @@ function NeedsRow({
         <Icon className={cn("size-3.5", TONE[tone].icon)} aria-hidden />
       </span>
       <div className="min-w-0 flex-1">
-        <Link
-          to={to}
-          data-needs-row
-          className="block truncate text-sm font-medium leading-snug outline-none after:absolute after:inset-0 focus-visible:underline"
-        >
-          {title}
-        </Link>
+        {canOpen ? (
+          <Link
+            to={to}
+            data-needs-row
+            className="block truncate text-sm font-medium leading-snug outline-none after:absolute after:inset-0 focus-visible:underline"
+          >
+            {title}
+          </Link>
+        ) : (
+          <p className="truncate text-sm font-medium leading-snug">{title}</p>
+        )}
         <p className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
           <Badge variant="outline" size="tag" className={cn("shrink-0", TONE[tone].chip)}>
             {kind}
@@ -556,16 +566,18 @@ function NeedsRow({
         </span>
       ) : null}
       {typeof action === "string" ? (
-        <Button
-          asChild
-          size="xs"
-          variant={primary ? "default" : "outline"}
-          className="relative z-10 shrink-0"
-        >
-          <Link to={to} tabIndex={-1} aria-hidden>
-            {action}
-          </Link>
-        </Button>
+        canOpen ? (
+          <Button
+            asChild
+            size="xs"
+            variant={primary ? "default" : "outline"}
+            className="relative z-10 shrink-0"
+          >
+            <Link to={to} tabIndex={-1} aria-hidden>
+              {action}
+            </Link>
+          </Button>
+        ) : null
       ) : (
         <div className="relative z-10 shrink-0">{action}</div>
       )}
@@ -669,6 +681,7 @@ function FailureRow({
   retrying: boolean;
 }) {
   const to = `/tasks/${task.id}`;
+  const canOpen = useCanSeeHref()(to);
   const title = taskListTitle(task);
   const dismiss = onDismiss ? (
     <Button
@@ -708,13 +721,13 @@ function FailureRow({
               >
                 {retrying ? "Retrying…" : "Retry"}
               </Button>
-            ) : (
+            ) : canOpen ? (
               <Button asChild size="xs" variant="outline">
                 <Link to={to} tabIndex={-1} aria-hidden>
                   Open
                 </Link>
               </Button>
-            )}
+            ) : null}
             {dismiss}
           </span>
         ) : (
@@ -726,6 +739,8 @@ function FailureRow({
 }
 
 function MoreRow({ to, children }: { to: string; children: ReactNode }) {
+  // Only a way to a page: left out when the caller's role hides that page.
+  if (!useCanSeeHref()(to)) return null;
   return (
     <Link
       to={to}

@@ -39,6 +39,8 @@ SDK allowlist instead), and HTTP REST routes are generally not gated.
   - [manage-user](#manage-user)
   - [db-query](#db-query)
   - [get-oauth-access-token](#get-oauth-access-token)
+  - [data-query](#data-query)
+  - [integration-status](#integration-status)
   - [accept-steer](#accept-steer)
   - [steer-task](#steer-task)
 - [Task Pool Tools](#task-pool-tools)
@@ -151,10 +153,13 @@ SDK allowlist instead), and HTTP REST routes are generally not gated.
   - [app-row-delete](#app-row-delete)
   - [app-rows-delete](#app-rows-delete)
   - [app-action-run](#app-action-run)
+  - [app-action-status](#app-action-status)
   - [app-history](#app-history)
   - [app-diff](#app-diff)
   - [app-list](#app-list)
   - [app-patch](#app-patch)
+  - [app-patch-node](#app-patch-node)
+  - [app-catalog](#app-catalog)
   - [app-query](#app-query)
   - [app-rollback](#app-rollback)
   - [app-sync](#app-sync)
@@ -318,7 +323,7 @@ Returns lightweight swarm-wide counts in a single object — tasks (total + by s
 
 **Send a task**
 
-Sends a task to a specific agent, creates an unassigned task for the pool, or offers a task for acceptance.
+Sends a task to a specific agent, creates an unassigned task for the pool, or offers a task for acceptance. Leads can use startSession to open a new thread in a dashboard use case.
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
@@ -335,6 +340,7 @@ Sends a task to a specific agent, creates an unassigned task for the pool, or of
 | `priority` | `number` | No | - | Priority 0-100 (default: 50). |
 | `dependsOn` | `array` | No | - | Task IDs this task depends on. |
 | `parentTaskId` | `uuid` | No | - | Parent task ID for session continuity. Child task will resume the parent's Claude session. Auto-routes to the same worker unless agentId is explicitly provided. |
+| `startSession` | `boolean` | No | - | For Leads: start a new dashboard session for the current task's requester. Supply a use-case group key. The root queues for the calling Lead. Omit agentId, offerMode, parentTaskId, taskType, and Slack routing fields. |
 | `dir` | `string` | No | - | Working directory (absolute path) for the agent to start in. If the directory doesn't exist, falls back to the default working directory. |
 | `vcsRepo` | `string` | No | - | VCS repo identifier (e.g., 'desplega-ai/agent-swarm' for GitHub or 'group/project' for GitLab). Links the task to a registered repo for workspace context. |
 | `model` | `string` | No | - | Concrete model override for this task, interpreted by the assignee's harness/provider. This does not switch providers. Prefer `profile` for a named harness + model + effort. The model must run on the assignee's harness (an Anthropic model on a Claude agent, an OpenAI model on a Codex agent); a mismatch is rejected. |
@@ -357,7 +363,7 @@ Sends a task to a specific agent, creates an unassigned task for the pool, or of
 
 **List Model Profiles**
 
-List model profiles: named harness + model + effort combinations. Pass a profile's name as `profile` on send-task to run that task on it, or set it as an agent's default through PATCH /api/agents/{id}/runtime. A profile runs only on its own harness. `fallbacks` are the same-harness profiles a task hops to, in order, when a provider error (rate limit, seat, overload, auth, empty key pool) ends it. Filter by `harness` to see what an agent on that harness can run.
+List model profiles: named harness + model + effort combinations. Pass a profile's name as `profile` on send-task to run that task on it, or set it as an agent's default through PATCH /api/agents/{id}/runtime. A profile runs only on its own harness. `fallbacks` are the same-harness profiles a task hops to, in order, when a provider error (rate limit, seat, overload, auth, empty key pool) ends it. Filter by `harness` to see what an agent on that harness can run. `seed` is the same seed status GET /api/model-profiles returns: null for a custom profile, else its source and, for a tier seed, its tier, state (default, refresh-pending, edited) and defaults.
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
@@ -439,7 +445,7 @@ Draft a short product improvement for the agent-swarm team at desplega. It is st
 
 **Resolve user identity**
 
-Provider-agnostic reverse lookup: (kind, externalId) → user, e.g. {kind: 'slack', externalId: 'U016H7XKZGS'} or {kind: 'github', externalId: 'octocat'} — the same shape for every provider, no per-provider keys. Also accepts email (primary or alias), userId (reverse lookup of all linked identities), or name (exact/prefix search). A miss returns a structured {status: 'unknown', ...} payload, never prose; an ambiguous name search returns {status: 'ambiguous', candidates: [...]}.
+Resolved users expose title and its deprecated role alias. Provider-agnostic reverse lookup: (kind, externalId) → user, e.g. {kind: 'slack', externalId: 'U016H7XKZGS'} or {kind: 'github', externalId: 'octocat'}. Every provider uses the same fields. Also accepts email (primary or alias), userId (reverse lookup of all linked identities), or name (exact/prefix search). A miss returns a structured {status: 'unknown', ...} payload, never prose; an ambiguous name search returns {status: 'ambiguous', candidates: [...]}.
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
@@ -453,7 +459,7 @@ Provider-agnostic reverse lookup: (kind, externalId) → user, e.g. {kind: 'slac
 
 **Manage user profiles**
 
-Create, update, delete, or list user profiles in the user registry. Identities are managed via an `identities: [{kind, externalId}]` array (declarative — update computes diff). comms is the merge-safe way to set communication preferences; metadata replaces the whole blob. Lead-only.
+Create, update, delete, or list user profiles in the user registry. Identities are managed via an `identities: [{kind, externalId}]` array. Updates compute the difference. comms is the merge-safe way to set communication preferences; metadata replaces the whole blob. Lead-only. Use title for the free-form profile text. When title and the deprecated role alias are both supplied, they must match.
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
@@ -461,7 +467,8 @@ Create, update, delete, or list user profiles in the user registry. Identities a
 | `userId` | `string` | No | - | User ID (required for update/delete/get) |
 | `name` | `string` | No | - | Display name (required for create) |
 | `email` | `string` | No | - | Primary email address |
-| `role` | `string` | No | - | Role (e.g., "founder", "engineer") |
+| `title` | `string` | No | - | Free-form profile title. |
+| `role` | `string` | No | - | Deprecated alias for title. |
 | `notes` | `string` | No | - | Free-form notes |
 | `identities` | `array` | No | - | List of platform identities to link. On create: every entry is linked. On update: the list is treated as the desired set — entries not currently linked are added (identity_added), entries currently linked but missing are removed (identity_removed). |
 | `emailAliases` | `array` | No | - | Additional email addresses |
@@ -476,8 +483,6 @@ Create, update, delete, or list user profiles in the user registry. Identities a
 ### db-query
 
 **Execute database query**
-
-Execute a read-only SQL query against the swarm database (SQLite). Available to all authenticated agents. Queries that read credential tables (OAuth authorizations, apps and pending flows, user and session tokens, script API bearers, Codex device-login state) are rejected, and secret-shaped values in results are redacted. Runs in a short-lived child process with a wall-clock budget by default (fails gracefully with a timeout or a 429-style concurrency error rather than freezing); results capped at a default row count (operator-configurable via `DB_QUERY_MCP_MAX_ROWS`) regardless of how many the query matched. See the sql parameter's description for which tables are unsafe to read whole, and the db-query-guidance skill for config knobs.
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
@@ -496,6 +501,30 @@ Return a valid plaintext OAuth access token for an integrated tracker. The token
 | `provider` | `string` | No | - | OAuth provider slug to resolve the default authorization (for example: linear, jira). Provide this OR authorizationId. |
 | `authorizationId` | `string` | No | - | Explicit oauth_authorizations id to resolve. Takes precedence over provider when both are given. |
 | `minValiditySeconds` | `number` | No | 300 | Minimum remaining token lifetime required before returning it. |
+
+### data-query
+
+**Query drive files with SQL**
+
+Read-only DuckDB SQL over tabular files on your agent-fs drive (csv, tsv, parquet, json, ndjson, xlsx; `.gz` too), as your own agent-fs identity. Name a file in table position (`SELECT region, sum(amount) FROM '/shared/x/sales.csv' GROUP BY 1`) or bind it in `tables`. `DESCRIBE SELECT * FROM '<path>'` shows a schema. Aggregate in SQL rather than pulling rows. `card: true` also returns a uiSpec-ready card table (first 100 rows, 20 columns); `sheet: {path}` saves the result as a new sheet. Not for the swarm DB (use db-query). Limits: 30 s, 256 MB per file, 1,000 rows per call (10,000 from scripts).
+
+| Parameter | Type | Required | Default | Description |
+|-----------|------|----------|---------|-------------|
+| `sql` | `string` | Yes | - | One read-only DuckDB query. |
+| `tables` | `object` | No | - | Table name -> drive path, or {path, format} to override format detection. |
+| `maxRows` | `number` | No | - | Rows to return: default 100 (scripts 1000), at most 1000 (scripts 10000). |
+| `driveId` | `string` | No | - | Another drive in your org that your key can read. Default: your default drive. |
+| `card` | `boolean` | No | - | Also return `card`, a uiSpec spec with the result as a Table. |
+| `sheet` | `object` | No | - | New `.sheet.json` path; create-only. |
+| `origin` | `string` | No | - | Label for the usage event, e.g. `workflow`, `e2e` or `qa`. Default: the call path. |
+
+### integration-status
+
+**Integration Status**
+
+Read which integrations this swarm has connected: slack, github, linear, jira, gsc, agentmail and agentfs as unverified, configured or verified (the same states the dashboard status page shows), plus the slugs of the enabled script connections this agent can call. Read-only.
+
+*No parameters*
 
 ### accept-steer
 
@@ -748,7 +777,7 @@ Manage external HTTP API endpoints for swarm scripts (POST /api/x/script/<id>). 
 | `scope` | `unknown` | No | - | Optional scope for named script resolution. |
 | `fsMode` | `unknown` | No | "none" | Filesystem mode. v1 supports none only. |
 | `executor` | `unknown` | No | - | Optional executor override ("native" or "quickjs"). When omitted, named scripts use their saved executor or SCRIPT_EXECUTOR. |
-| `idempotencyKey` | `string` | No | - | When set, output is auto-persisted to kv under script:executions/{key}. Re-running with the same key overwrites. Queryable via kv-get. |
+| `idempotencyKey` | `string` | No | - | Run key. A successful run saves its output to kv script:executions/{key} (a re-run overwrites it). Every ctx.swarm call in the run also derives its own key from it, so a re-run under the same key (same agent, within 7 days) replays the first run's tool-bridge writes (task_send, slack_post, ...) and workflow_trigger calls instead of repeating them, and a nested script_run inherits a derived key. Reads and REST-routed writes (kv_*, schedule_*) run again. |
 
 ### script-upsert
 
@@ -1221,6 +1250,7 @@ Update an existing scheduled task. Any registered agent can update schedules; on
 | `targetAgentId` | `string` | No | - | New target agent ID |
 | `timezone` | `string` | No | - | New timezone |
 | `enabled` | `boolean` | No | - | Enable or disable the schedule |
+| `nextRunAt` | `string` | No | - | Replacement deadline for a pending one-time schedule. May be set while enabling it. |
 | `model` | `string` | No | - | Concrete model override for tasks created by this schedule. Set to null to clear. The model must run on the assignee's harness (an Anthropic model on a Claude agent, an OpenAI model on a Codex agent); a mismatch is rejected. |
 | `modelTier` | `smol \| regular \| smart \| ultra` | No | - | Deprecated: pass modelGroup "<tier>" (the group of that tier) or profile "<harness>-<tier>" (same model) instead. Portable model tier for tasks created by this schedule, resolved at claim time through the model group named after the tier, else the seeded <harness>-<tier> profile. Set to null to clear. |
 | `profile` | `string` | No | - | Model profile name for tasks created by this schedule (see list-model-profiles). Must run on the target agent. Exclusive with model and modelTier: setting a profile clears them, and setting either clears the profile. Set to null to clear. |
@@ -1253,6 +1283,7 @@ Patch an existing scheduled task by shallow-merging provided fields over the cur
 | `targetAgentId` | `string` | No | - | New target agent ID |
 | `timezone` | `string` | No | - | New timezone |
 | `enabled` | `boolean` | No | - | Enable or disable the schedule |
+| `nextRunAt` | `string` | No | - | Replacement deadline for a pending one-time schedule. May be set while enabling it. |
 | `model` | `string` | No | - | Concrete model override for tasks created by this schedule. Set to null to clear. The model must run on the assignee's harness (an Anthropic model on a Claude agent, an OpenAI model on a Codex agent); a mismatch is rejected. |
 | `modelTier` | `smol \| regular \| smart \| ultra` | No | - | Deprecated: pass modelGroup "<tier>" (the group of that tier) or profile "<harness>-<tier>" (same model) instead. Portable model tier for tasks created by this schedule, resolved at claim time through the model group named after the tier, else the seeded <harness>-<tier> profile. Set to null to clear. |
 | `profile` | `string` | No | - | Model profile name for tasks created by this schedule (see list-model-profiles). Must run on the target agent. Exclusive with model and modelTier: setting a profile clears them, and setting either clears the profile. Set to null to clear. |
@@ -1471,6 +1502,8 @@ Create a new automation workflow. Key concepts: - Nodes are linked via 'next' (s
 | `dir` | `string` | No | - | Default working directory for all agent-task nodes (absolute path, e.g. /tmp/workspace) |
 | `vcsRepo` | `string` | No | - | Default VCS repo for all agent-task nodes (e.g. org/repo) |
 | `triggerSchema` | `object` | No | - | Optional JSON-Schema object that validates incoming trigger payloads. Supported keywords: type, required, properties, enum, const, items. Other JSON-Schema keywords are silently ignored. |
+| `requires` | `array` | No | - | Integrations the workflow needs (slack, github, linear, jira, gsc, agentmail, agentfs). Preflight marks it needs_setup when one is not connected. |
+| `enabled` | `boolean` | No | - | Default true. false saves a draft that refuses every trigger until someone enables it. |
 
 ### list-workflows
 
@@ -1634,7 +1667,7 @@ Send a state and typed questions (noul, choice, score) to a SystemOne decision h
 
 **Request human input**
 
-Create an approval request and return at once with the request id and URL. The answer arrives later as a hitl-follow-up task. Supports multiple question types: approval (yes/no), text, single-select, multi-select, boolean, and config. Returns the request ID and URL for the human to respond. config asks a person to set one swarm config key on the dashboard; secrets are stored encrypted and you receive only {key, scope, isSecret, status, updatedAt}, never the value. The dashboard renders each label and description as markdown: put long content in description, fence code with a language, and put an image URL alone on its own line to show it. No Slack message is sent; share the URL yourself.
+Create an approval request and return at once with the request id and URL. The answer arrives later as a hitl-follow-up task. Supports multiple question types: approval (yes/no), text, single-select, multi-select, boolean, and config. Returns the request ID and URL for the human to respond. config asks a person to set one swarm config key on the dashboard; secrets are stored encrypted and you receive only {key, scope, isSecret, status, updatedAt}, never the value. The dashboard renders each label and description as markdown: put long content in description, fence code with a language, and link an image or video to show it inline (the URL path ends in .png, .jpg, .gif, .webp, .mp4, .webm or .mov; for a URL without one, such as an agent-fs share /raw link, make the label the file name: ![demo.mp4](url)). No Slack message is sent; share the URL yourself.
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
@@ -1767,7 +1800,7 @@ Remove a skill from an agent.
 
 **Install Remote Skill**
 
-Fetch and install a remote skill from a GitHub repository. Fetches SKILL.md via GitHub raw content API.
+Fetch and install a remote skill from a GitHub repository. Fetches SKILL.md with the server's GitHub token when one is configured (private repos), else unauthenticated.
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
@@ -1807,11 +1840,13 @@ Capability: `pages` (enabled by default)
 
 **Get an app**
 
-Get an app by ID, including its models, named queries, actions, and json-render pages definition.
+Get an app by ID, including its models, named queries, actions, and json-render pages definition. To edit, read less: outline: true returns the tree without props (pages with params and {nodeId: [type, childIds]}, model columns, queries, actions); path returns one subtree (dot path pages.main.elements.title or JSON pointer /pages/main/elements/title). Then change it with app-patch-node. A whole read also returns sourcesPath, the app's agent-fs folder for generators, backing-script drafts and NOTES.md (sourceFiles lists it when agent-fs is set up); read NOTES.md there first on a follow-up edit. For valid components, props and bindings, call app-catalog.
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
 | `appId` | `string` | Yes | - | App ID to retrieve. |
+| `path` | `string` | No | - | Return only this definition subtree: a dot path or a JSON pointer. |
+| `outline` | `boolean` | No | - | Return the definition outline without props instead of the whole app. |
 
 ### app-rows-list
 
@@ -1905,13 +1940,26 @@ Delete matching app rows. Supply at least one equality filter.
 
 **Run an app action**
 
-Run a declared app action as an agent. Scripts and extensions cannot invoke this tool.
+Run a declared app action as an agent. A script or task action returns `run` with `settled`; pass `waitSeconds` (up to 25) to wait for every run the action's script launched or called, then `app-action-status` while `run.settled` is false. Scripts and extensions cannot invoke this tool.
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
 | `appId` | `string` | Yes | - | - |
 | `action` | `unknown` | Yes | - | - |
 | `input` | `object` | No | - | - |
+| `waitSeconds` | `number` | No | - | Hold the call up to this many seconds (max 25) until the action's run settles. Default 0: return at once. |
+
+### app-action-status
+
+**Read or wait on an app action run**
+
+Read the run an `app-action-run` call returned (`run.id`). A script action's run settles when it and every run its script launched or called have finished; a task action's run settles with its task. `waitSeconds` (up to 25) holds the call until the run settles. Use it instead of sleep loops on app rows.
+
+| Parameter | Type | Required | Default | Description |
+|-----------|------|----------|---------|-------------|
+| `appId` | `string` | Yes | - | - |
+| `runId` | `string` | Yes | - | The `run.id` from app-action-run. |
+| `waitSeconds` | `number` | No | - | Hold the call up to this many seconds (max 25) until the run settles. |
 
 ### app-history
 
@@ -1948,7 +1996,7 @@ List app summaries without their definitions. Use app-get to inspect one app in 
 
 **Patch an app**
 
-Partially update an app, including zero-model pure-UI apps. userConfig defines versioned field schema while per-user values live outside definitions, survive rollback, and never need migration directives; userConfig.<field> entries are atomic. Pages may bind a declared field read-only at exactly /user/<field>; pure and bound reusable elements must receive that value through a prop. Reusable elements are private by default: pure elements read declared props, allow $item/$index inside repeats, may expose one leaf ElementSlot, and cannot invoke actions; bound elements may use the defining app's queries/actions, while exported bound elements cannot navigate. Prop kinds include enum with a required non-empty enum values array. Pages or elements reuse them with literal ElementRef targets, and cross-app refs require export: true. RFC 7396 merge-patch applies with this element rule: a patch value containing ONLY the elements key merges node-by-node; any other key present (mode/root/props/export) makes it a full element replace — restate every field you want kept. Page elements/params, actions, model columns, and userConfig fields are atomic; null deletes. Breaking a referenced export is blocked and names consumers unless forceElementBreak explicitly names it.
+Partially update an app, including zero-model pure-UI apps. userConfig defines versioned field schema while per-user values live outside definitions, survive rollback, and never need migration directives; userConfig.<field> entries are atomic. Pages may bind a declared field read-only at exactly /user/<field>; pure and bound reusable elements must receive that value through a prop. Reusable elements are private by default: pure elements read declared props, allow $item/$index inside repeats, may expose one leaf ElementSlot, and cannot invoke actions; bound elements may use the defining app's queries/actions, while exported bound elements cannot navigate. Prop kinds include enum with a required non-empty enum values array. Pages or elements reuse them with literal ElementRef targets, and cross-app refs require export: true. RFC 7396 merge-patch applies with this element rule: a patch value containing ONLY the elements key merges node-by-node; any other key present (mode/root/props/export) makes it a full element replace — restate every field you want kept. Page elements/params, actions, model columns, and userConfig fields are atomic; null deletes. Breaking a referenced export is blocked and names consumers unless forceElementBreak explicitly names it. ops applies JSON-pointer add/replace/remove/test instead; to change one page or element node prefer app-patch-node. Returns a compact summary (changed paths, issues, warnings, migration); includeApp adds the whole app, dryRun stores nothing.
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
@@ -1958,6 +2006,34 @@ Partially update an app, including zero-model pure-UI apps. userConfig defines v
 | `definition` | `object` | No | - | Definition merge patch. Objects merge recursively; arrays and scalars replace; null deletes. For elements.<name>, a value containing ONLY the elements key merges node-by-node; any mode/root/props/export key makes it a full replace, so restate every field to keep. Page-element, param, action, and column entries replace atomically. |
 | `migration` | `unknown` | No | - | Explicit per-column directives for lossy schema changes (set, from/map/else, coerce/else, or purge). |
 | `forceElementBreak` | `unknown` | No | - | Exported element names whose known consumers may be broken by this patch. Use only to abandon those consumers explicitly. |
+| `ops` | `array` | No | - | JSON-pointer ops instead of a merge patch: [{op: "add"|"replace"|"remove"|"test", path: "/pages/main/elements/title/props/text", value?}]. Applied in order; the first failing op (a failed test included) stores nothing and is reported at ops[<i>]. |
+| `dryRun` | `boolean` | No | - | Validate and plan the write, report changed paths and issues, store nothing. |
+| `includeApp` | `boolean` | No | - | Also return the whole stored app. Off by default: the response is the compact write summary. |
+
+### app-patch-node
+
+**Patch one app node**
+
+Edit one node of a page (page) or reusable element (element) without resending the definition, like patch-workflow-node. props merges one level into the node's props (null deletes a prop); set replaces node keys whole (type, props, children, on, visible, repeat, watch); remove deletes the node, unlinks it from its parent and drops its now-unreachable subtree; create adds nodeId under create.parentId at create.index. The result is validated like app-patch and snapshotted. A missing node returns the closest node ids. Returns a compact summary (changed paths, issues, warnings); includeApp adds the whole app, dryRun stores nothing. Read the node first with app-get {path}, or the tree with app-get {outline: true}.
+
+| Parameter | Type | Required | Default | Description |
+|-----------|------|----------|---------|-------------|
+| `appId` | `string` | Yes | - | App ID to patch. |
+| `dryRun` | `boolean` | No | - | Validate the edit and report changed paths and issues, store nothing. |
+| `includeApp` | `boolean` | No | - | Also return the whole stored app. Off by default. |
+
+### app-catalog
+
+**App component catalog**
+
+What an app page may contain, from the catalog the server validates against. No args: every component (one line, child slots) and action type. component: "Chart": its description, slots and props schema (prop: "columns" drills into one prop). action: "app.mutate": that action step's params. topic: "expressions": the binding reference ($state roots, route params and $param, $template, repeat/$item, watch, OnEnter.everyMs, visibility). Read this instead of guessing props.
+
+| Parameter | Type | Required | Default | Description |
+|-----------|------|----------|---------|-------------|
+| `component` | `string` | No | - | Component type, e.g. Chart. |
+| `prop` | `string` | No | - | With component: return one prop's schema. |
+| `action` | `string` | No | - | Action step type, e.g. app.mutate. |
+| `topic` | `unknown` | No | - | Reference topic. |
 
 ### app-query
 
@@ -2538,12 +2614,14 @@ Archives a Slack channel. Channels that are already archived are treated as a su
 
 **List Slack channels**
 
-List Slack channels the bot is a member of. Use this to discover available channels for reading messages.
+List channels visible to the Slack bot, or find a channel ID by exact name. Pass nextCursor as cursor to continue.
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
 | `types` | `array` | No | - | Filter by channel types. Options: public (public channels), private (private channels), dm (direct messages), mpim (group DMs). Default: all types. |
-| `limit` | `number` | No | 100 | Maximum number of channels to retrieve (default: 100, max: 200). |
+| `limit` | `number` | No | 100 | Maximum channels to scan per call (default: 100, max: 1000). |
+| `name` | `string` | No | - | Exact Slack channel name, case-insensitive, with an optional leading #. |
+| `cursor` | `string` | No | - | Resume from a previous nextCursor. |
 
 ### slack-upload-file
 

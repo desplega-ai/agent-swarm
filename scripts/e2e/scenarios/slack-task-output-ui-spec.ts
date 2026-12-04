@@ -1,3 +1,4 @@
+import { sql } from "../db";
 import { asRecord, expect, expectStatus, pollUntil } from "../http";
 import type { Scenario, ScenarioContext } from "../run";
 import {
@@ -118,7 +119,10 @@ export const slackTaskOutputUiSpec: Scenario = {
       expect(stopped.ok === true, "The card outcome did not finish streaming");
       const posted = ctx.slack.messages("general").find((entry) => entry.ts === outcome.ts);
       expect(posted, `The outcome ${outcome.ts} is not in the thread`);
-      const blocks = (posted.blocks ?? []) as Block[];
+      // The 👍/👎 row (SLACK_FEEDBACK_BUTTONS, on by default) follows the footer.
+      const blocks = ((posted.blocks ?? []) as Block[]).filter(
+        (block) => block.type !== "context_actions",
+      );
       const types = blocks.map((block) => String(block.type));
       const footer = JSON.stringify(blocks.at(-1));
       expect(
@@ -166,8 +170,7 @@ export const slackTaskOutputUiSpec: Scenario = {
         await unsafeMcp.close();
       }
       const stored = ctx.db.get<{ count: number }>(
-        "SELECT COUNT(*) AS count FROM task_ui_specs WHERE task_id = ?",
-        [unsafe.taskId],
+        sql`SELECT COUNT(*) AS count FROM task_ui_specs WHERE task_id = ${unsafe.taskId}`,
       );
       expect(stored?.count === 0, "The refused spec was stored");
       await waitForReaction(ctx, unsafe.ts, "white_check_mark");

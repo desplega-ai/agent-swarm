@@ -1,0 +1,12 @@
+# check:copy-migrations allowlist (scripts/storage-checks/check-copy-migrations.ts).
+# One row-changing statement of a Postgres migration per line: <migration>:<verb>:<table> -- <reason>.
+# The reason says why db-copy does not lose the change. An entry that matches no statement fails the check.
+#
+# The starter dashboard is the one table where the two chains seed different rows (rows:metrics in
+# schema-parity-allowlist.txt), so each statement that writes it is explained here.
+367_baseline:insert:metrics -- the baseline seeds the starter dashboard with the SQLite queries of migration 092, the same row as the SQLite chain; the engine difference is the rewrite in 370
+370_metrics_starter_postgres:update:metrics -- db-copy ports this rewrite itself: it matches each stock SQLite query of the copied dashboard against metric-query-ports.json and writes its Postgres form, which keeps operator edits (a rerun through after-copy.json would overwrite them); proof: packages/storage-postgres/test/data-copy.test.ts and the e2e scenario data-copy
+374_schedule_next_run_at_utc:update:scheduled_tasks -- SQLite migration 374 normalizes nextRunAt before db-copy accepts the source at the matching migration head, so the copied rows already carry the UTC timestamps (src/tests/migration-schedule-next-run-at.test.ts).
+386_memory_fts_documents:insert:memory_fts -- db-copy builds memory_fts itself after it copies agent_memory, with the same document functions (rebuilt in the report); proof: the e2e scenario data-copy (the copy reports the rebuilt rows, a keyword search on the copy finds the copied memory)
+391_task_search_documents:update:agent_tasks_fts_state -- the mark that starts the backfill of the task search documents on a migrated database; db-copy needs no backfill, as it builds the document of every copied task itself (agent_tasks_search in data-copy.ts), so the copied mark is correct; proof: packages/storage-postgres/test/data-copy.test.ts and the e2e scenario data-copy
+406_custom_roles_drop_code_running_verbs:delete:role_permissions -- SQLite migration 406 deletes the same rows before db-copy accepts the source at the matching migration head, so the copied custom roles already lack the three verbs (src/tests/migration-406-custom-roles-drop-code-running-verbs.test.ts).

@@ -1,8 +1,10 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { CronExpressionParser } from "cron-parser";
 import { z } from "zod";
+import { canWriteSchedule, workerWritesRestricted } from "@/be/worker-write-restriction";
 import { AssetKeyAuthorizationError } from "../be/asset-key-auth";
 import { resolveHttpAuditUserId, resolveHttpRequesterUserId } from "../be/audit-user";
+import { parseScheduleInstant } from "../be/date-utils";
 import {
   createScheduledTask,
   deleteScheduledTask,
@@ -30,7 +32,7 @@ import {
 } from "../be/schedules/validate";
 import { getScript } from "../be/scripts/db";
 import { can } from "../rbac";
-import { calculateNextRun, dispatchScheduleTarget } from "../scheduler/scheduler";
+import { calculateNextRun, dispatchManualSchedule } from "../scheduler/scheduler";
 import {
   AgentTaskSchema,
   AssetKeySchema,
@@ -43,7 +45,7 @@ import {
 import { getRequestAuth } from "../utils/request-auth-context";
 import { authorizeHttpAssetKeyWrite } from "./asset-key-write";
 import { resolveHttpFavoriteOwner } from "./favorite-owner";
-import { agentFirstPrincipal } from "./request-principal";
+import { agentFirstPrincipal, refuseRestrictedWrite, writePrincipal } from "./request-principal";
 import { route } from "./route-def";
 import { jsonError } from "./utils";
 
@@ -338,6 +340,7 @@ export async function handleSchedules(
   if (createSchedule.match(req.method, pathSegments)) {
     const parsed = await createSchedule.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
+    if (await refuseRestrictedWrite(req, res, myAgentId, "schedule.write.any")) return true;
     const body = parsed.body;
 
     const isOneTime = body.scheduleType === "one_time";
@@ -360,9 +363,16 @@ export async function handleSchedules(
         jsonError(res, "Provide either delayMs or runAt, not both.", 400);
         return true;
       }
-      if (body.runAt && new Date(body.runAt).getTime() <= Date.now()) {
-        jsonError(res, "runAt must be in the future.", 400);
-        return true;
+      if (body.runAt) {
+        const instant = parseScheduleInstant(body.runAt);
+        if (!instant) {
+          jsonError(res, "runAt must be a valid timestamp.", 400);
+          return true;
+        }
+        if (instant.getTime() <= Date.now()) {
+          jsonError(res, "runAt must be in the future.", 400);
+          return true;
+        }
       }
     } else {
       if (body.delayMs || body.runAt) {
@@ -468,11 +478,9 @@ export async function handleSchedules(
         throw error;
       }
       let nextRunAt: string | undefined;
-      if (body.enabled === false) {
-        nextRunAt = undefined;
-      } else if (isOneTime) {
+      if (isOneTime) {
         nextRunAt = body.delayMs ? new Date(Date.now() + body.delayMs).toISOString() : body.runAt;
-      } else {
+      } else if (body.enabled !== false) {
         const tempSchedule = {
           cronExpression: body.cronExpression || null,
           intervalMs: body.intervalMs || null,
@@ -559,29 +567,18 @@ export async function handleSchedules(
       return true;
     }
 
-    if (!schedule.enabled) {
-      jsonError(res, "Schedule is disabled", 400);
-      return true;
-    }
-
     try {
-      const { workflowRunIds, task } = await dispatchScheduleTarget(schedule, ["manual-run"]);
-
-      const now = new Date().toISOString();
-      if (schedule.scheduleType === "one_time") {
-        await updateScheduledTask(schedule.id, {
-          lastRunAt: now,
-          nextRunAt: null,
-          enabled: false,
-          lastUpdatedAt: now,
-        });
-      } else {
-        await updateScheduledTask(schedule.id, {
-          lastRunAt: now,
-          lastUpdatedAt: now,
-        });
+      const result = await dispatchManualSchedule(schedule);
+      if (!result) {
+        jsonError(
+          res,
+          schedule.enabled ? "Schedule is no longer pending" : "Schedule is disabled",
+          400,
+        );
+        return true;
       }
 
+      const { workflowRunIds, task } = result;
       const updatedSchedule = await getScheduledTaskById(parsed.params.id);
       runScheduleNow.respond(res, 200, { schedule: updatedSchedule, workflowRunIds, task });
     } catch (error) {
@@ -639,10 +636,20 @@ export async function handleSchedules(
       jsonError(res, "Schedule not found", 404);
       return true;
     }
-    // A deferral continues its owner's task, in that task's chat thread when
-    // it has one (src/scheduler/schedule-task.ts). An agent may change it only
-    // as its owner or a lead, as in the patch-schedule and update-schedule tools.
-    if (existing.taskType === "deferred") {
+    if (workerWritesRestricted()) {
+      const writer = await writePrincipal(getRequestAuth(req), myAgentId);
+      if (!canWriteSchedule(writer, existing, "http", parsed.body)) {
+        jsonError(
+          res,
+          "Forbidden: changing schedules requires a lead, operator, user, or the owner of a deferral.",
+          403,
+        );
+        return true;
+      }
+    } else if (existing.taskType === "deferred") {
+      // A deferral continues its owner's task, in that task's chat thread when
+      // it has one (src/scheduler/schedule-task.ts). An agent may change it only
+      // as its owner or a lead, as in the patch-schedule and update-schedule tools.
       const principal = await agentFirstPrincipal(req, myAgentId);
       if (
         principal.kind === "agent" &&
@@ -818,6 +825,10 @@ export async function handleSchedules(
       }
     }
 
+    if (typeof parsed.body.nextRunAt === "string" && !parseScheduleInstant(parsed.body.nextRunAt)) {
+      jsonError(res, "nextRunAt must be a valid timestamp.", 400);
+      return true;
+    }
     // Recalculate nextRunAt when timing fields or enabled status changes
     const newEnabled = parsed.body.enabled !== undefined ? parsed.body.enabled : existing.enabled;
     const cronTimezoneChanged =
@@ -825,8 +836,11 @@ export async function handleSchedules(
       parsed.body.timezone !== undefined &&
       parsed.body.timezone !== existing.timezone;
     if (existing.scheduleType === "one_time") {
-      if (!newEnabled) {
-        body.nextRunAt = null;
+      const deadline =
+        parsed.body.nextRunAt === undefined ? existing.nextRunAt : parsed.body.nextRunAt;
+      if (newEnabled && !deadline) {
+        jsonError(res, "Set nextRunAt to enable a one-time schedule without a deadline.", 400);
+        return true;
       }
     } else {
       if (!newEnabled) {
@@ -884,6 +898,22 @@ export async function handleSchedules(
   if (deleteSchedule.match(req.method, pathSegments)) {
     const parsed = await deleteSchedule.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
+    if (workerWritesRestricted()) {
+      const principal = await writePrincipal(getRequestAuth(req), myAgentId);
+      const existing = await getScheduledTaskById(parsed.params.id);
+      if (!existing) {
+        jsonError(res, "Schedule not found", 404);
+        return true;
+      }
+      if (!canWriteSchedule(principal, existing, "http")) {
+        jsonError(
+          res,
+          "Forbidden: changing schedules requires a lead, operator, user, or the owner of a deferral.",
+          403,
+        );
+        return true;
+      }
+    }
     const deleted = await deleteScheduledTask(parsed.params.id);
 
     if (!deleted) {

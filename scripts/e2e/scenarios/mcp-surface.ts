@@ -1,3 +1,4 @@
+import { sql } from "../db";
 import { asRecord, expect, expectStatus } from "../http";
 import type { Scenario } from "../run";
 
@@ -32,6 +33,12 @@ export const mcpSurface: Scenario = {
     try {
       const tools = await connection.listTools();
       expect(tools.length > 0, "MCP tools/list returned no tools");
+      for (const name of ["get-task-details", "store-progress"]) {
+        expect(
+          tools.find((tool) => tool.name === name)?._meta?.["anthropic/alwaysLoad"] === true,
+          `Expected ${name} to preload without a task manifest`,
+        );
+      }
       expect(
         tools.every((tool) => tool.inputSchema),
         "An MCP tool has no inputSchema",
@@ -129,8 +136,7 @@ export const mcpSurface: Scenario = {
         `task-action to_backlog returned isError: ${contentText(moved)}`,
       );
       const backlogRow = ctx.db.get<{ status: string }>(
-        "SELECT status FROM agent_tasks WHERE id = ?",
-        [backlogTaskId],
+        sql`SELECT status FROM agent_tasks WHERE id = ${backlogTaskId}`,
       );
       expect(backlogRow?.status === "backlog", `backlog task has status ${backlogRow?.status}`);
     } finally {

@@ -1,10 +1,10 @@
 {
   "repo": "desplega-ai/proxy",
-  "commit": "cc593585467a920dcb8731993d092639372dc7af",
+  "commit": "05728489bfdeb4fdee8050957ffeb59401de2421",
   "files": {
-    "types.gen.ts": "aa8a682f1d875515d63cf5bd3fa667dcb06cd851f8b2b798482a4c71cd775444",
-    "catalog.json": "595654f288ae2a7cbb265b6b2a72392acc33f5acde365d72829101912525a891",
-    "EVENTS.md": "51ee5491c633d684b163d727a369a08b5c1d3f4ba453277d840526449a0bad0c",
+    "types.gen.ts": "f0d6731693459bcd1168c48462759e2d4da1a551bcece67ca8b527a98fbe2cf0",
+    "catalog.json": "c0f92c5e5b1dea84045171ddb802665577d088a5a5537fd10beac0dd3caabac0",
+    "EVENTS.md": "261f61fef27b7d508a7465e93bd4703721e707128a7288b857971de511c9085c",
     "ranking/fixtures/expected.json": "6d506546f48d99a089666bed2a4c08752ebb63a029392c76ffd057e9520adc70",
     "ranking/fixtures/invalid/bad-category.json": "a4c36da6079c36d15e5e8c8e6322fc97b172de015a80a26cee8cab699f666236",
     "ranking/fixtures/invalid/bad-claim.json": "cee14d465545d057cfb61922301a5119187ba17d70efabb16528a5e305d7b065",

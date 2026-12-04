@@ -9,6 +9,7 @@ import {
   resetModelsSnapshotForTests,
   subscribeModelsSnapshot,
 } from "../../lib/models-snapshot";
+import type { GrantsState } from "../../lib/use-can";
 
 // The UI loads the models.dev snapshot lazily; these assertions read it.
 await loadModelsSnapshot();
@@ -20,6 +21,7 @@ GlobalRegistrator.register();
 // react-dom reads the DOM when it first loads: import it after the DOM exists
 // (a static import would load it first and leave later files without events).
 const { createRoot } = await import("react-dom/client");
+const { MemoryRouter } = await import("react-router-dom");
 // Radix picks a no-op layout effect when it first loads with no document.
 mock.module("@radix-ui/react-use-layout-effect", () => ({ useLayoutEffect }));
 afterAll(async () => {
@@ -133,9 +135,11 @@ mock.module("@/lib/acp-target-catalog", () => require("../../lib/acp-target-cata
 mock.module("@/lib/agent-runtime-models", () => require("../../lib/agent-runtime-models"));
 mock.module("@/lib/cost-format", () => require("../../lib/cost-format"));
 mock.module("@/lib/model-vendor", () => require("../../lib/model-vendor"));
+mock.module("@/lib/use-can", () => require("../../lib/use-can"));
 mock.module("@/lib/utils", () => require("../../lib/utils"));
 
 const { TooltipProvider } = await import("../ui/tooltip");
+const { GrantsContext } = await import("../../lib/use-can");
 const { AgentRuntimeSettings, configuredAcpCommand, configuredAcpInvocation } = await import(
   "./agent-runtime-settings"
 );
@@ -462,27 +466,38 @@ const ALL_KEYS = {
   DEEPSEEK_API_KEY: true,
 };
 
-async function mountSettings(harness: string) {
+/** A non-admin's grants; `undefined` mounts outside the provider (operator tab, admin). */
+let viewerGrants: GrantsState | undefined;
+
+async function mountSettings(harness: string, credStatus?: Agent["credStatus"]) {
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
   await act(async () => {
     root.render(
-      <TooltipProvider>
-        <AgentRuntimeSettings
-          agent={
-            {
-              id: "agent-1",
-              name: "Worker",
-              isLead: false,
-              status: "idle",
-              harnessProvider: harness,
-              createdAt: "",
-              lastUpdatedAt: "",
-            } as Agent
-          }
-        />
-      </TooltipProvider>,
+      // The profile select links to Settings > Models.
+      <MemoryRouter>
+        <GrantsContext.Provider
+          value={viewerGrants ?? { operatorTab: true, pending: false, grants: undefined }}
+        >
+          <TooltipProvider>
+            <AgentRuntimeSettings
+              agent={
+                {
+                  id: "agent-1",
+                  name: "Worker",
+                  isLead: false,
+                  status: "idle",
+                  harnessProvider: harness,
+                  credStatus,
+                  createdAt: "",
+                  lastUpdatedAt: "",
+                } as Agent
+              }
+            />
+          </TooltipProvider>
+        </GrantsContext.Provider>
+      </MemoryRouter>,
     );
   });
   return {
@@ -735,13 +750,66 @@ describe("AgentRuntimeSettings reasoning effort", () => {
     ];
     const view = await mountSettings("claude");
     expect(active(view.container)).toEqual(["X-High"]);
-    // Pi lands on its default OpenRouter model, which has no x-high.
     await pickSelect(view.container, "Claude", "Pi-Mono");
+    expect(view.container.textContent).toContain(
+      "Pi model options appear after the worker reports its catalog.",
+    );
     expect(active(view.container)).toEqual(["Auto"]);
     expect(enabled(view.container)).not.toContain("X-High");
     await save(view.container);
-    expect(saves.at(-1)).toMatchObject({ harnessProvider: "pi", reasoningEffort: null });
+    expect(saves.at(-1)).toMatchObject({
+      harnessProvider: "pi",
+      model: null,
+      reasoningEffort: null,
+    });
     await view.unmount();
+  });
+
+  test.each([
+    ["claude", "Claude Opus 5.5", "claude-opus-5-5"],
+    ["opencode", "DeepSeek V4.1 Flash", "openrouter/deepseek/deepseek-v4.1-flash"],
+  ])("%s keeps its own model options when the agent has a Pi catalog", async (harness, label, model) => {
+    resolvedConfigs = [{ key: "MODEL_OVERRIDE", value: model }];
+    const view = await mountSettings(harness, {
+      ready: true,
+      missing: [],
+      reportedAt: 1,
+      piModelIds: ["openrouter/google/gemini-3-flash-preview"],
+    });
+    try {
+      await pickModel(view.container, label, model);
+      await save(view.container);
+      expect(saves.at(-1)).toMatchObject({ harnessProvider: harness, model });
+    } finally {
+      await view.unmount();
+    }
+  });
+
+  test("switching to Pi immediately uses the worker's reported model catalog", async () => {
+    const reportedModel = "openrouter/google/gemini-3-flash-preview";
+    const view = await mountSettings("claude", {
+      ready: true,
+      missing: [],
+      reportedAt: 1,
+      piModelIds: [reportedModel],
+    });
+    try {
+      await pickSelect(view.container, "Claude", "Pi-Mono");
+      expect(view.container.textContent).not.toContain(
+        "Pi model options appear after the worker reports its catalog.",
+      );
+      const trigger = [...view.container.querySelectorAll('button[role="combobox"]')].find(
+        (button) => button.textContent?.includes("Gemini 3 Flash"),
+      );
+      await click(trigger);
+      const options = [...document.querySelectorAll("[cmdk-item]")]
+        .map((option) => option.textContent ?? "")
+        .filter((option) => option.includes("openrouter/"));
+      expect(options).toHaveLength(1);
+      expect(options[0]).toContain(reportedModel);
+    } finally {
+      await view.unmount();
+    }
   });
 
   test("switching the harness keeps an effort the new pair still takes", async () => {
@@ -896,6 +964,28 @@ describe("AgentRuntimeSettings model profile", () => {
     );
     expect(saveButton(view.container)?.disabled).toBe(false);
     await view.unmount();
+  });
+
+  test("Manage profiles links to Settings > Models for an admin only", async () => {
+    const manageLink = (container: HTMLElement) =>
+      [...container.querySelectorAll("a")].find((a) => a.textContent === "Manage profiles");
+    const admin = await mountSettings("claude");
+    expect(manageLink(admin.container)?.getAttribute("href")).toBe("/settings/models");
+    await admin.unmount();
+    // The route is admin-only: a non-admin would be sent to Appearance.
+    viewerGrants = {
+      operatorTab: false,
+      pending: false,
+      grants: { grantsAll: false, verbs: ["agents:update"], roles: ["requester"] },
+    };
+    try {
+      const viewer = await mountSettings("claude");
+      expect(viewer.container.textContent).toContain("Model profile");
+      expect(manageLink(viewer.container)).toBeUndefined();
+      await viewer.unmount();
+    } finally {
+      viewerGrants = undefined;
+    }
   });
 
   test("save sends the profile with no model, custom flag or effort", async () => {

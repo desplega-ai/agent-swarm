@@ -225,13 +225,3 @@ export function useCreateInvite() {
     },
   });
 }
-
-/** `GET /api/rbac/roles`: the role catalog (names, descriptions, verbs). */
-export function useRbacRoles(opts?: { enabled?: boolean }) {
-  return useQuery({
-    queryKey: ["rbac-roles"],
-    queryFn: () => api.fetchRbacRoles(),
-    staleTime: 5 * 60_000,
-    enabled: opts?.enabled ?? true,
-  });
-}

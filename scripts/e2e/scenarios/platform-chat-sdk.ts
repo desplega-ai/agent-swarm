@@ -1,3 +1,4 @@
+import { sql } from "../db";
 import { asRecord, asRecords, asString, expect, expectStatus, pollUntil } from "../http";
 import { listedMcpTools } from "../mcp";
 import type { Scenario } from "../run";
@@ -37,8 +38,7 @@ export const platformChatSdk: Scenario = {
     const key = threadId;
     const mappingRow = () =>
       ctx.db.get<{ value: string }>(
-        "SELECT value FROM kv_entries WHERE namespace = ? AND key = ?",
-        ["integrations:chat:channels", key],
+        sql`SELECT value FROM kv_entries WHERE namespace = ${"integrations:chat:channels"} AND key = ${key}`,
       );
     let configId: string | undefined;
     let taskId: string | undefined;
@@ -370,20 +370,13 @@ export const platformChatSdk: Scenario = {
               },
             },
           ),
-          [200],
-          "inject an invalid stored default through KV",
+          [403],
+          "generic KV writes cannot store an invalid default topic",
         );
-        const requestCount: number = calls.length;
-        expectToolError(
-          await callTool(lead, "chat-post", {
-            adapter: "telegram",
-            channelId: threadId,
-            text: ctx.nonce,
-          }),
-          "invalid stored default topic",
-          "topic",
+        expect(
+          JSON.parse(mappingRow()?.value ?? "null").defaultThreadId === defaultThreadId,
+          "A refused KV write preserves the saved default",
         );
-        expect(calls.length === requestCount, "An invalid saved default makes no platform request");
       }
       expectToolOk(
         await callTool(lead, "register-chat-channel", {

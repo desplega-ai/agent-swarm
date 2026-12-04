@@ -23,7 +23,7 @@ See [Team Collaboration](/docs/features/team-collaboration) and [Task lifecycle]
 
 See [Self-hosted SSO](/docs/guides/self-hosted-sso), [Secrets encryption](/docs/guides/secrets-encryption), [Scripts credential broker](/docs/guides/scripts-credential-broker) and [Script connections](/docs/guides/script-connections).
 
-**Limit.** Every new user is created as `admin`, and roles are assigned through the API only (`PUT /api/users/{id}/roles`), with no UI. RBAC gates requests made with user tokens; operator-key calls and agent calls are not affected. In oauth2-proxy mode every authenticated user holds the full operator key and has no per-user identity at the API or MCP layer. Treat a login proxy as a door, not as per-user authorization, and read the SSO guide before you widen access.
+**Limit.** Outside invites, new users receive the configured default role, with `admin` as the fallback when no other active user has full access. Assign roles through the API (`PUT /api/users/{id}/roles`). RBAC gates requests made with user tokens. Operator-key and agent calls retain their existing access. In oauth2-proxy mode every authenticated user holds the full operator key and has no per-user identity at the API or MCP layer. Treat a login proxy as a door, not as per-user authorization, and read the SSO guide before you widen access.
 
 ## Source-of-truth data
 

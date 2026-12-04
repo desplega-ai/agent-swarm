@@ -6,13 +6,14 @@ import { resolveUserToken } from "@/be/users";
 import { createUserServer } from "@/server-user";
 import type { User } from "@/types";
 import { setRequestAuth } from "@/utils/request-auth-context";
+import { isActiveUser } from "./auth";
 import {
   closeIdleMcpTransports,
   type McpTransportActivity,
   markMcpTransportActivity,
   respondNoMcpSession,
 } from "./mcp";
-import { MCP_BODY_TOO_LARGE, readMcpBody } from "./mcp-body";
+import { MCP_BODY_ANSWERED, readMcpBody } from "./mcp-body";
 
 function unauthorized(res: ServerResponse): true {
   res.writeHead(401, { "Content-Type": "application/json" });
@@ -33,7 +34,7 @@ async function resolveActiveUser(
   const token = extractBearer(req);
   if (!token) return null;
   const resolved = await resolveUserToken(token);
-  if (!resolved?.user || resolved.user.status !== "active") return null;
+  if (!resolved || !isActiveUser(resolved.user)) return null;
   return { user: resolved.user, tokenId: resolved.tokenId };
 }
 
@@ -64,7 +65,7 @@ export async function handleMcpUser(
 
   if (req.method === "POST") {
     const body = await readMcpBody(req, res);
-    if (body === MCP_BODY_TOO_LARGE) return true;
+    if (body === MCP_BODY_ANSWERED) return true;
 
     let transport: StreamableHTTPServerTransport;
 

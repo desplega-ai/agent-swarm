@@ -1,3 +1,4 @@
+import { sql } from "../db";
 // SystemOne in the workflow engine: the save warning and the run-start gate when a
 // provider is not configured, the `system-one-decide` tool, a decision with a human
 // review band (approved with an override, rejected, out of band), and the
@@ -216,6 +217,32 @@ export const workflowEngineSystemOne: Scenario = {
       expectStatus(stringNext, [400], "humanReview needs a port map next");
 
       // ── configured: the decide tool ─────────────────────────────────────────
+      cleanups.push(
+        await setGlobalConfig(ctx, "OPENAI_DECISIONS_API_KEY", "e2e-decisions-key", true),
+      );
+      cleanups.push(
+        await setGlobalConfig(ctx, "OPENAI_DECISIONS_BASE_URL", `${ctx.llm.origin}/gateway/v1/`),
+      );
+      const gatewayId = await track(`wf-gateway-${ctx.nonce}`, {
+        nodes: [decisionNode({ provider: "openai" })],
+      });
+      const gatewayRun = await triggerWorkflow(
+        ctx,
+        gatewayId,
+        { lead: marker },
+        { agentId: workerId },
+      );
+      const detail = await waitForRun(
+        ctx,
+        gatewayRun.runId,
+        "completed",
+        30_000,
+        "gateway decision",
+      );
+      expect(
+        asRecord(asRecord(outputOf(detail, "decide").answers).team).choice === "technical",
+        "workflow returns the gateway decision",
+      );
       cleanups.push(await pointLayaAtMock(ctx));
       ctx.llm.setSystemOneResponder((body) =>
         systemOneDecisionAnswer(body, { choice: { team: "technical" }, confidence: { team: 0.9 } }),
@@ -520,7 +547,12 @@ export const workflowEngineSystemOne: Scenario = {
         out?: Record<string, unknown>;
         error?: string;
       }> = [
-        { label: "null value, null span", field: textField, answer: nullAnswer, out: { value: null } },
+        {
+          label: "null value, null span",
+          field: textField,
+          answer: nullAnswer,
+          out: { value: null },
+        },
         {
           label: "null value, no span",
           field: textField,
@@ -630,8 +662,7 @@ export const workflowEngineSystemOne: Scenario = {
         `extraction step fails on its unresolved token: ${String(extractStep.error)}`,
       );
       const stepRow = ctx.db.get<{ nodeType: string }>(
-        "SELECT nodeType FROM workflow_run_steps WHERE runId = ? AND nodeId = 'extract'",
-        [extractRun.runId],
+        sql`SELECT "nodeType" FROM workflow_run_steps WHERE "runId" = ${extractRun.runId} AND "nodeId" = 'extract'`,
       );
       expect(stepRow?.nodeType === "system-one-extraction", "the step row has the extraction type");
       expect(

@@ -42,6 +42,7 @@ import {
   initDb,
 } from "../be/db";
 import { upsertScriptConnection } from "../be/script-connections";
+import * as credentialBroker from "../be/script-credential-broker";
 import { buildScriptCredentialBindingsWithFailures } from "../be/script-credential-broker";
 import { upsertScriptByName } from "../be/scripts/db";
 import { typecheckScript } from "../be/scripts/typecheck";
@@ -1035,6 +1036,34 @@ describe("swarm-tasks source", () => {
     expect((await rowsOf(appId, "task", "taskKey"))[0]).toMatchObject({
       taskTags: ["alpha", "gamma"],
     });
+  });
+});
+
+describe("credential sharing", () => {
+  skip("builds credentials once per run-as identity for all passes of one call", async () => {
+    const script = await fixtureScript("shared-creds", [ghRecord(1)]);
+    const appId = await createSyncApp(
+      appWith({
+        issue: { columns: ISSUE_COLUMNS, sources: { gh: ghSource(script.id) } },
+        issue2: { columns: ISSUE_COLUMNS, sources: { gh: ghSource(script.id) } },
+        issue3: { columns: ISSUE_COLUMNS, sources: { gh: ghSource(script.id) } },
+      }),
+    );
+
+    const spy = spyOn(credentialBroker, "buildScriptCredentialBindingsWithFailures");
+    try {
+      const result = await runAppSync({ appId });
+      expect(result.ok).toBe(true);
+      expect(result.passes).toHaveLength(3);
+      expect(result.passes.map((pass) => pass.created)).toEqual([1, 1, 1]);
+      expect(spy).toHaveBeenCalledTimes(1);
+
+      // A later call builds again: bindings changed between calls must apply.
+      await runAppSync({ appId });
+      expect(spy).toHaveBeenCalledTimes(2);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
 

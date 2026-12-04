@@ -29,6 +29,7 @@ CONSTANTS
   ReplayUnreadable,  \* TRUE: a sealed replay read may fail (#1926: missing or rotated key, corrupt ciphertext)
   ChildRunResume,    \* TRUE (#2030): every async branch is a `sub-workflow` step whose "task" is a child run
   TaskEndNoRetry,    \* TRUE: an agent task may also end cancelled or (#2571) skipped outside a run cancel ("nr"); its event and the recovery sweep fail the step with no retry
+  CheckpointThrows,  \* TRUE (#3851): a walk's checkpoint write after the claim may throw and roll back (e.g. a value Postgres jsonb refuses); executeStep's catch fails the row with no retry
   \* --- historical guards (CALIBRATION.md removes them) ---
   GuardActiveWalk,   \* bf12ab53 / #1584: recovery skips runs with a live walk
   GuardConvergeSeed, \* d4753302 lineage: walkGraph gates start nodes on predecessors
@@ -45,9 +46,12 @@ CONSTANTS
   FixParkSiblings,   \* F10 (#2957, #2966): a parked step pauses only its own branch; the walk keeps routing its siblings' successors and then runs its finalizer
   FixSuccessorDebt,  \* F11 (#2966, #2974): a walk holds its run from entry until just before its finalizer (a claim's hold is handed to the walk it starts); every run finalizer leaves a held run to the holder
   FixJoinRetryPending, \* F12 (#3019): a branch whose latest row is pending its retry holds the join: awaitedNodeIds counts it (seed filter and batch gate), and the batch gate does not count it as completed
-  FixTaskReclaim     \* F13 (#3215): with FixStepFence, an orphaned running agent-task row is re-claimed like a sub-workflow row; the executor parks on the task the attempt already dispatched (getTaskByWorkflowRunStepId) or dispatches it when there is none
+  FixTaskReclaim,    \* F13 (#3215): with FixStepFence, an orphaned running agent-task row is re-claimed like a sub-workflow row; the executor parks on the task the attempt already dispatched (getTaskByWorkflowRunStepId) or dispatches it when there is none
+  FixThrowSettles    \* F14 (#3851): with CheckpointThrows, executeStep's catch settles a claimed row whose checkpoint threw (fenced, no retry: step and run failed); off, the row stays `running` with no owner
 
 ASSUME MaxRetries >= 1 /\ BranchOutcomes \subseteq {"ok", "fail", "async"}
+\* #3851 settles a throw through the claim fence, so it exists only with F8.
+ASSUME CheckpointThrows => FixStepFence
 
 Nodes == {"T"} \cup Branches \cup (IF Converge THEN {"M"} ELSE {})
 Succ(n) == IF n = "T" THEN Branches
@@ -265,13 +269,18 @@ XDedup(t) ==
      ELSE NewStep(t, n)
   /\ UNCHANGED <<run, active, okCount, hbLeft, crashes>>
 
-\* F8 + CR sub-workflow.ts:90-138 SubWorkflowExecutor.run: the attempt's
+\* F8 + CR sub-workflow.ts:86-155 SubWorkflowExecutor.execute: the attempt's
 \* existing child (task # "none") is reused and settled: running parks, a
 \* finished child is a sync result. With none, createRunWithInitialState
-\* (engine.ts:281-322) starts one in a transaction that requires the attempt
+\* (engine.ts:337-399) starts one in a transaction that requires the attempt
 \* to still run (Fence, isParentStepAttemptCurrent) and finds a child another
 \* call of the same attempt started (unique (parentStepId, parentStepAttempt)).
 \* Not current: ParentStepNotCurrentError, the executor fails (fenced, stale).
+\* With "fail" in BranchOutcomes, a call that finds no child may also fail
+\* before the start (sub-workflow.ts:101-127: depth, recursion, a missing or
+\* disabled child workflow, and since #3494 a refused run principal). On the
+\* first call XRun / P5 already pick "fail"; this covers a re-claimed row
+\* (XChild), whose first call crashed before the refusal.
 ChildStart(t, okPc, failPc, waitPc) ==
   LET i == thr[t].sid
       tk == steps[i].task IN
@@ -280,8 +289,10 @@ ChildStart(t, okPc, failPc, waitPc) ==
        /\ UNCHANGED steps
   ELSE IF ~Fence(t)
   THEN SetT(t, [thr[t] EXCEPT !.pc = failPc]) /\ UNCHANGED steps
-  ELSE /\ steps' = [steps EXCEPT ![i].task = "run", ![i].tg = @ + 1]
-       /\ SetT(t, [thr[t] EXCEPT !.pc = waitPc])
+  ELSE \/ /\ steps' = [steps EXCEPT ![i].task = "run", ![i].tg = @ + 1]
+          /\ SetT(t, [thr[t] EXCEPT !.pc = waitPc])
+       \/ /\ "fail" \in BranchOutcomes
+          /\ SetT(t, [thr[t] EXCEPT !.pc = failPc]) /\ UNCHANGED steps
 
 \* F13 (#3215) agent-task.ts:71-90 AgentTaskExecutor.execute on a re-claimed
 \* row: the task already bound to the step (getTaskByWorkflowRunStepId) is
@@ -388,6 +399,28 @@ XFail(t) ==
                   !.edges = IF FixPendingRetryGate THEN @ \cup Edges({n}) ELSE @,
                   !.ex = @ \cup {n}])
      /\ UNCHANGED run
+  /\ UNCHANGED <<active, execLive, okCount, hbLeft, crashes>>
+
+\* XT (#3851) engine.ts:1029-1045 — CheckpointThrows: the checkpoint write
+\* (checkpointStep at xCkOk, checkpointStepWaiting at xCkWait) throws and its
+\* transaction rolls back, so the throw writes nothing. executeStep's catch
+\* then settles the claimed row with a fenced checkpointStepFailure and no
+\* retry policy (maxRetries 0): the exhausted XFail branch, step and run
+\* failed in one transaction. Stale: nothing is written. Either way executeStep
+\* rethrows and walkGraph's catch (engine.ts:627) reports "failed". Before
+\* #3851 (F14 off) the catch wrote nothing: the row stayed `running` with no
+\* owner, and recovery re-walked it every sweep (F13 re-claims an agent-task
+\* row; any other node gets a new row). The throw has no effect of its own,
+\* so it is fused with the catch.
+XCkThrow(t) ==
+  /\ CheckpointThrows
+  /\ thr[t].pc \in {"xCkOk", "xCkWait"}
+  /\ LET i == thr[t].sid IN
+     IF ~FixThrowSettles \/ ~Fence(t)
+     THEN StaleOut(t) /\ UNCHANGED <<steps, run>>
+     ELSE /\ steps' = [steps EXCEPT ![i].st = "failed", ![i].nra = FALSE]
+          /\ run' = "failed"
+          /\ StaleOut(t)
   /\ UNCHANGED <<active, execLive, okCount, hbLeft, crashes>>
 
 \* X5 engine.ts:729-732 + checkpoint.ts:82-104 — checkpointStepWaiting CAS.
@@ -518,7 +551,7 @@ RFRun(t) ==
   /\ UNCHANGED <<steps, active, execLive, okCount, hbLeft, crashes>>
 
 Walk(t) == WStart(t) \/ WPick(t) \/ XDedup(t) \/ XRun(t) \/ XChild(t) \/ XTaskIns(t) \/ XCkOk(t) \/ XFail(t)
-           \/ XCkWait(t) \/ WBatchEnd(t) \/ WFinal(t) \/ WRet(t)
+           \/ XCkWait(t) \/ XCkThrow(t) \/ WBatchEnd(t) \/ WFinal(t) \/ WRet(t)
            \/ WStartUnreadable(t) \/ XDedupUnreadable(t) \/ RFStep(t) \/ RFRun(t)
 
 ----------------------------------------------------------------------------

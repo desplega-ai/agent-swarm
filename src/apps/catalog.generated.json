@@ -28,6 +28,7 @@
     "Kbd",
     "Skeleton",
     "Spinner",
+    "OnEnter",
     "AvatarStack",
     "Section",
     "Chips",
@@ -47,6 +48,7 @@
     "ObjectEmbed",
     "DateRange",
     "Timeline",
+    "LogStream",
     "SchemaForm",
     "SessionThread",
     "PageFrame",
@@ -1675,6 +1677,22 @@
         "additionalProperties": false
       }
     },
+    "OnEnter": {
+      "description": "Renders nothing. Runs its `on.enter` chain once when mounted, and again each time the resolved `deps` value changes (`{ \"$state\": \"/route\" }` re-runs it on every page or route-param change). `everyMs` also re-runs it on an interval while the tab is visible, skipping a tick while the previous run is still going. Unlike `watch`, a state write by a step does not cancel the remaining steps.",
+      "props": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "deps": {},
+          "everyMs": {
+            "type": "integer",
+            "minimum": 1000,
+            "maximum": 9007199254740991
+          }
+        },
+        "additionalProperties": false
+      }
+    },
     "AvatarStack": {
       "description": "Overlapping initials avatars for `users` (display names), up to `max` (default 4) then a `+N` count; hover lists every name.",
       "props": {
@@ -2595,6 +2613,16 @@
           },
           "submitLabel": {
             "type": "string"
+          },
+          "initialValues": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          },
+          "resetKey": {
+            "type": ["string", "number"]
           },
           "onSubmit": {
             "type": "array",
@@ -3736,6 +3764,91 @@
         "additionalProperties": false
       }
     },
+    "LogStream": {
+      "description": "A log tail, not a table: one dense monospace line per entry, newest first, with the time (HH:mm:ss.SSS), a severity colour bar (OTel text or number), the service and the one-line body. Click a line to expand the full body, `attributesField` and `resourceField` as key/value lists, and a trace link that runs `onTrace` with `$row`. Virtualized and memoized, so tens of thousands of rows scroll smoothly; past `maxRows` (default 10,000) the oldest entries are dropped with a notice. `follow: true` keeps the newest entry in view; once the viewer scrolls down, a refresh that adds entries on top shows an \"N new\" pill. 480 px tall by default; `height` sets it, `fill: true` grows inside a `fill`-aware parent. Feed it from a query or an action result, and refresh with `OnEnter.everyMs` for a live tail.",
+      "props": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {}
+            }
+          },
+          "loading": {
+            "type": "boolean"
+          },
+          "timeField": {
+            "type": "string"
+          },
+          "bodyField": {
+            "type": "string"
+          },
+          "severityField": {
+            "type": "string"
+          },
+          "serviceField": {
+            "type": "string"
+          },
+          "attributesField": {
+            "type": "string"
+          },
+          "resourceField": {
+            "type": "string"
+          },
+          "traceField": {
+            "type": "string"
+          },
+          "keyField": {
+            "type": "string"
+          },
+          "follow": {
+            "type": "boolean"
+          },
+          "maxRows": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 100000
+          },
+          "height": {
+            "type": "string"
+          },
+          "fill": {
+            "type": "boolean"
+          },
+          "emptyMessage": {
+            "type": "string"
+          },
+          "onTrace": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "action": {
+                  "type": "string"
+                },
+                "params": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {}
+                }
+              },
+              "required": ["action"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": ["timeField", "bodyField"],
+        "additionalProperties": false
+      }
+    },
     "SchemaForm": {
       "description": "Schema-driven props panel. Walks `schema.properties` and renders one control per property — text input (or a select when `enum` is present), number input, or switch — labelled by key with the property `description` as tooltip. Each field seeds from `value?.[key] ?? property.default`. On every field commit the draft object is written to `/ui/<id>/value` and the `onChange` chain is dispatched with `$form` = the current values and `{ \"$value\": true }` = the value just written (the whole merged doc when `baseDoc` is set; never read `/ui/<id>/value` with `$state` in `onChange`, the renderer resolves it before the commit and it is one edit stale). The draft rebuilds whenever the bound `schema` identity changes. With `baseDoc` (a `{ root, elements }` doc) and `nodeKey`, it edits `baseDoc.elements[nodeKey].props` and `/ui/<id>/value` holds the whole doc with the edit merged in, ready for one `app.mutate` (pass it as `{ \"$value\": true }`). At most 100 fields and 200 enum options render, and a `baseDoc` over 5,000 elements is refused. `fill: true` grows the field list to fill a `fill`-aware parent and scrolls internally instead of sizing to content — pair it with a `fill` sibling (e.g. Tree) in the same column Stack to split the available height evenly between them.",
       "props": {
@@ -3791,7 +3904,7 @@
       }
     },
     "SessionThread": {
-      "description": "A chat on an app page, rendered as the dashboard's session conversation (the same turn timeline and composer as the \"Session about this page\" panel). The session is found by key, not stored in a row: the server keys each task an `app.action` step creates as `task:app:<appId>:<sessionKey>:user:<viewer>`, and the thread shows the viewer's newest session with that key. The viewer must have an identity: with none picked the composer is disabled. `scope: \"shared\"` (one session for everyone) comes in a follow-up PR and is rejected today. A person bubble shows the `message` of an app-action input (cut at 4,000 characters), not the whole agent prompt. Sending routes three ways: no session yet → run `onDispatch`, whose `app.action` creates the session's root task; a task in the session not finished → the shared composer steers the newest unfinished task on any agent (steering source `app-page`; Queue, or Interrupt where the harness supports it); every task finished → run `onDispatch` again, chaining off the newest task via `\"parentTaskId\": { \"$chain\": \"leafTaskId\" }`. `$chain.leafTaskId` is `null` when there is no session, and a null `$chain` key drops the param, so one `onDispatch` covers the first message and follow-ups. Each `app.action` step is sent with the session and `followUp: false` (unless it sets `followUp` itself), so the Lead adds no review task. A chain elsewhere can start the session for the viewer before the thread mounts: an `app.action` step with `session: { key: <this sessionKey> }` (e.g. a create form that sends the idea, then navigates here) creates the root, and the thread shows it as its first message with no second send. Messages are text only (no attachments or mic). After each send the composer stays busy until the new task shows up (at most 30 s). \"New session\" starts over: the next message creates a new root, and the older session is no longer shown. The composer draft is mirrored to `/ui/<id>/value` (namespaced per instance inside an element). The thread is 420 px tall; `fill: true` fills a `fill`-aware parent instead, with the timeline scrolling inside it and the composer pinned to the bottom.",
+      "description": "A chat on an app page, rendered as the dashboard's session conversation (the same turn timeline and composer as the \"Session about this page\" panel). The session is found by key, not stored in a row: the server keys each task an `app.action` step creates as `task:app:<appId>:<sessionKey>:user:<viewer>`, and the thread shows the viewer's newest session with that key. The viewer must have an identity: with none picked the composer is disabled. `scope: \"shared\"` (one session for everyone) comes in a follow-up PR and is rejected today. A person bubble shows the `message` of an app-action input (cut at 4,000 characters), not the whole agent prompt. Sending routes three ways: no session yet → run `onDispatch`, whose `app.action` creates the session's root task; a task in the session not finished → the shared composer steers the newest unfinished task on any agent (steering source `app-page`; Queue, or Interrupt where the harness supports it); every task finished → run `onDispatch` again, chaining off the newest task via `\"parentTaskId\": { \"$chain\": \"leafTaskId\" }`. `$chain.leafTaskId` is `null` when there is no session, and a null `$chain` key drops the param, so one `onDispatch` covers the first message and follow-ups. Each `app.action` step is sent with the session and `followUp: false` (unless it sets `followUp` itself), so the Lead adds no review task. A chain elsewhere can start the session for the viewer before the thread mounts: an `app.action` step with `session: { key: <this sessionKey> }` (e.g. a create form that sends the idea, then navigates here) creates the root, and the thread shows it as its first message with no second send. Messages are text only (no mic) unless `attachments` is set: then the composer takes files (attach button, drag and drop, paste) within its `accept`, `maxFiles` and `maxBytes`; a refused file gets an error line for its type, size or the count. On send the files upload create-only with the viewer's agent-fs key to `<dir>/<timestamp>-<id>-<n>-<name>`, then `onDispatch` runs with `$form = { message, attachments: [{ path, name, mimeType, size }] }`; a failed upload sends nothing and keeps the text and files. While the viewer's browser has no agent-fs key, a box above the composer gives the steps to connect, with a Connect Files button. A message with files always goes as a follow-up, never a steer. A person bubble shows the `attachments` of its app-action input as chips (images with a thumbnail) that open the file. After each send the composer stays busy until the new task shows up (at most 30 s). \"New session\" starts over: the next message creates a new root, and the older session is no longer shown. The composer draft is mirrored to `/ui/<id>/value` (namespaced per instance inside an element). The thread is 420 px tall; `fill: true` fills a `fill`-aware parent instead, with the timeline scrolling inside it and the composer pinned to the bottom.",
       "props": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "type": "object",
@@ -3834,6 +3947,37 @@
           },
           "fill": {
             "type": "boolean"
+          },
+          "attachments": {
+            "description": "Lets a message carry files. Without it a message is text only. Uploaded before the send; onDispatch then gets $form.attachments = [{ path, name, mimeType, size }].",
+            "type": "object",
+            "properties": {
+              "dir": {
+                "type": "string",
+                "description": "agent-fs folder the files upload to, with the viewer's own key: an absolute path without \"..\", literal or bound, e.g. { \"$join\": [[\"/projects/\", { \"$state\": \"/route/params/projectId\" }, \"/attachments\"], \"\"] }."
+              },
+              "accept": {
+                "description": "Allowed types: extensions (\".png\") or MIME types (\"application/pdf\", \"image/*\"). Default: the dashboard composer's list.",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "maxFiles": {
+                "description": "Files per message (default 10).",
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "maxBytes": {
+                "description": "Largest file in bytes (default 52428800, 50 MB).",
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": ["dir"],
+            "additionalProperties": false
           }
         },
         "required": ["id", "sessionKey"],
@@ -3841,7 +3985,7 @@
       }
     },
     "PageFrame": {
-      "description": "A live swarm Page: the same body `/pages/<pageId>` shows, clickable. An HTML page runs in a sandboxed iframe (scripts, forms and popups, never top navigation); a JSON page renders inline. It checks the page every 3 s and reloads by itself when the page changes (a new version, a restore, a theme switch), with no viewer action; a reload resets scroll and any state inside the page. Bind `pageId` to a row or route param (`{ \"$state\": \"/queries/<name>/data/0/pageId\" }`). The viewer needs read access to the page: an authed page launches a page session for them, a password page asks for the password. `device: \"mobile\"` narrows the frame to 390 px, so the page's own media queries see a phone (a JSON page follows the dashboard viewport instead). 640 px tall by default; `height` sets it, `fill: true` grows inside a `fill`-aware parent. An empty `pageId` shows \"No page selected\".",
+      "description": "A live swarm Page: the same body `/pages/<pageId>` shows, clickable. An HTML page runs in a sandboxed iframe (scripts, forms and popups, never top navigation); a JSON page renders inline. It checks the page every 3 s and reloads by itself when the page changes (a new version, a restore, a theme switch), with no viewer action; a reload resets scroll and any state inside the page. Bind `pageId` to a row or route param (`{ \"$state\": \"/queries/<name>/data/0/pageId\" }`). The viewer needs read access to the page: an authed page launches a page session for them, a password page asks for the password. `device: \"mobile\"` narrows the frame to 390 px, so the page's own media queries see a phone (a JSON page follows the dashboard viewport instead). 640 px tall by default; `height` sets it, `fill: true` grows inside a `fill`-aware parent. An empty `pageId` shows \"No page selected\". Inside an app, an HTML page gets `window.appContext` (see the apps skill, \"Pages inside an app\"): it reads the route, theme, `params` and the `expose`d state, runs the `actions` listed here as the viewer, navigates the app, and sends messages that run `on.message` with the message at `/ui/<id>/message`.",
       "props": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "type": "object",
@@ -3858,6 +4002,30 @@
           },
           "fill": {
             "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "params": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": ["string", "number", "boolean"]
+            }
+          },
+          "actions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "expose": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "required": ["pageId"],

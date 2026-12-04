@@ -113,6 +113,9 @@ export const sharedAlias = { "@": path.resolve(__dirname, "./src") };
 
 export default defineConfig({
   plugins: [react(), tailwindcss(), plausibleAnalytics(), buildVersionManifest(), devNotes()],
+  // `bun run ui:dev` points a cold start at a private optimizer cache (scripts/ui-dev). Unset,
+  // Vite's default `node_modules/.vite` applies.
+  cacheDir: process.env.VITE_CACHE_DIR || undefined,
   define: sharedDefine,
   resolve: {
     alias: sharedAlias,
@@ -132,6 +135,17 @@ export default defineConfig({
         changeOrigin: true,
       },
       "/status": {
+        target: process.env.VITE_PROXY_TARGET || "http://localhost:3013",
+        changeOrigin: true,
+      },
+      // Page bodies and the page Browser SDK proxy, for a dashboard whose API URL is this
+      // dev server's origin (`bun run ui:dev`): the page frame and its cookie stay same-origin.
+      // A regex key: a plain "/p" prefix would also catch the dashboard's /pages routes.
+      "^/p/": {
+        target: process.env.VITE_PROXY_TARGET || "http://localhost:3013",
+        changeOrigin: true,
+      },
+      "/@swarm/": {
         target: process.env.VITE_PROXY_TARGET || "http://localhost:3013",
         changeOrigin: true,
       },

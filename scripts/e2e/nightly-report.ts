@@ -25,6 +25,8 @@ export type ContractSummary = {
   scenarios: ScenarioResult[];
   coverage: E2eResult["coverage"];
   gates: E2eResult["gates"];
+  /** The job was killed mid-run: `scenarios` holds only what ran before that. */
+  partial?: E2eResult["partial"];
 };
 
 export type NightlyReport = {
@@ -81,6 +83,7 @@ export function buildNightlyReport(inputs: ReportInputs): NightlyReport {
         scenarios: contractResult.scenarios,
         coverage: contractResult.coverage,
         gates: contractResult.gates,
+        ...(contractResult.partial ? { partial: contractResult.partial } : {}),
       }
     : null;
   const legs = new Map<string, HarnessResult>();
@@ -100,7 +103,11 @@ export function buildNightlyReport(inputs: ReportInputs): NightlyReport {
 
   const warnings: string[] = [];
   if (!contract) warnings.push("The contract job produced no result file.");
-  else if (!contract.gates.passed) warnings.push("Coverage gates failed in the contract job.");
+  else if (contract.partial) {
+    warnings.push(
+      `The contract job stopped after ${contract.partial.lastScenario} (${contract.partial.completed} scenarios), before reruns and coverage: it hit its time limit or was killed.`,
+    );
+  } else if (!contract.gates.passed) warnings.push("Coverage gates failed in the contract job.");
   for (const provider of missingLegs) warnings.push(`${provider}: no result file from the leg.`);
   for (const leg of harness) {
     if (leg.attempts.length > 1) {

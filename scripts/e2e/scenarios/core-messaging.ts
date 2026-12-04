@@ -1,4 +1,5 @@
-import { asRecord, asRecords, expect, pollUntil } from "../http";
+import { sql } from "../db";
+import { asRecord, asRecords, expect, expectStatus, pollUntil } from "../http";
 import type { McpConnection } from "../mcp";
 import type { Scenario, ScenarioContext } from "../run";
 import {
@@ -18,15 +19,13 @@ type ChannelRow = { id: string; type: string; createdBy: string; participants: s
 
 function channelRow(ctx: ScenarioContext, name: string): ChannelRow | null {
   return ctx.db.get<ChannelRow>(
-    "SELECT id, type, createdBy, participants FROM channels WHERE name = ?",
-    [name],
+    sql`SELECT id, type, "createdBy", participants FROM channels WHERE name = ${name}`,
   );
 }
 
 function messageCount(ctx: ScenarioContext, channelId: string): number {
   return ctx.db.get<{ n: number }>(
-    "SELECT COUNT(*) AS n FROM channel_messages WHERE channelId = ?",
-    [channelId],
+    sql`SELECT COUNT(*) AS n FROM channel_messages WHERE "channelId" = ${channelId}`,
   )?.n as number;
 }
 
@@ -121,6 +120,39 @@ async function channels(
   return { name, channelId, firstMessageId };
 }
 
+/** GET /me?include=inbox: the reader's unread counts and its unread @mention preview. */
+async function inboxSummary(
+  ctx: ScenarioContext,
+  readerId: string,
+  posterId: string,
+  name: string,
+) {
+  const response = await ctx.api("GET", "/me?include=inbox", { agentId: readerId });
+  expectStatus(response, [200], "GET /me?include=inbox");
+  const inbox = asRecord(asRecord(response.json).inbox);
+  // Other scenarios may post to shared channels, but only this one mentions the reader.
+  expect(
+    Number(inbox.unreadCount) >= 2 && inbox.mentionsCount === 1,
+    `inbox counts are wrong: ${JSON.stringify(inbox)}`,
+  );
+  const recent = asRecords(inbox, "recentMentions");
+  expect(
+    recent.length === 1 &&
+      recent[0]?.channelName === name &&
+      recent[0]?.agentName === `core-poster-${ctx.nonce}` &&
+      recent[0]?.content === `first post ${ctx.nonce}`,
+    `inbox recentMentions are wrong: ${JSON.stringify(recent)}`,
+  );
+  // The poster's own posts are neither unread nor mentions for the poster.
+  const own = asRecord(
+    asRecord((await ctx.api("GET", "/me?include=inbox", { agentId: posterId })).json).inbox,
+  );
+  expect(
+    own.mentionsCount === 0 && asRecords(own, "recentMentions").length === 0,
+    `the poster's inbox counts its own posts: ${JSON.stringify(own)}`,
+  );
+}
+
 /** An @mention wakes the idle agent through the poll loop. */
 async function mentionTrigger(ctx: ScenarioContext, readerId: string, channelId: string) {
   const sim = await ctx.startAgent({ agentId: readerId });
@@ -196,8 +228,7 @@ async function reading(
   expect(asRecords(outcome.data, "messages").length === 0, "Reading did not mark the channel read");
   expect(
     ctx.db.get<{ n: number }>(
-      "SELECT COUNT(*) AS n FROM channel_read_state WHERE agentId = ? AND channelId = ?",
-      [readerId, channelId],
+      sql`SELECT COUNT(*) AS n FROM channel_read_state WHERE "agentId" = ${readerId} AND "channelId" = ${channelId}`,
     )?.n === 1,
     "channel_read_state lacks the reader",
   );
@@ -273,6 +304,7 @@ export const coreMessaging: Scenario = {
         await withMcp(ctx, readerId, async (reader) => {
           await withMcp(ctx, leadId, async (lead) => {
             const { name, channelId } = await channels(ctx, poster, posterId, readerId);
+            await inboxSummary(ctx, readerId, posterId, name);
             await mentionTrigger(ctx, readerId, channelId);
             await reading(ctx, reader, poster, readerId, name, channelId);
             await deletion(ctx, reader, lead, name, channelId);

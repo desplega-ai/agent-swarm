@@ -412,7 +412,12 @@ export function useCreateTask() {
 export function useRetryTask() {
   const queryClient = useQueryClient();
   return useMutation<TaskWithLogs, Error, { task: AgentTask; userId: string | null }>({
-    mutationFn: ({ task, userId }) => api.createTask(buildRetryInput(task, userId)),
+    mutationFn: async ({ task, userId }) => {
+      // Home supplies a slim list row: its prompt can be truncated and it omits
+      // session provenance needed to distinguish a reported model from a pin.
+      const fullTask = await api.fetchTask(task.id);
+      return api.createTask(buildRetryInput(fullTask, userId));
+    },
     onSuccess: (created, { task }) => {
       queryClient.setQueryData(["task", created.id], created);
       queryClient.invalidateQueries({ queryKey: ["tasks"] });
@@ -560,6 +565,8 @@ export interface SteerTaskInput {
   requestedByUserId?: string;
   /** Originating surface; the client defaults to "ui". App pages send "app-page". */
   source?: SteeringSource;
+  /** Attachments already uploaded to the task; the worker gets a fetch command for each. */
+  attachmentIds?: string[];
 }
 
 /**
@@ -571,8 +578,14 @@ export interface SteerTaskInput {
 export function useSteerTask() {
   const queryClient = useQueryClient();
   return useMutation<SteerResult, Error, SteerTaskInput, TaskMutationContext>({
-    mutationFn: ({ id, message, mode, requestedByUserId, source }) =>
-      api.steerTask(id, { message, mode, requestedByUserId, source }),
+    mutationFn: ({ id, message, mode, requestedByUserId, source, attachmentIds }) =>
+      api.steerTask(id, {
+        message,
+        mode,
+        requestedByUserId,
+        source,
+        ...(attachmentIds?.length ? { attachmentIds } : {}),
+      }),
     onMutate: async ({ id }) => {
       await queryClient.cancelQueries({ queryKey: ["task", id, "steering-messages"] });
       return snapshotTaskQueries(queryClient, id);

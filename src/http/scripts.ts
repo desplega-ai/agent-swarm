@@ -4,13 +4,14 @@ import { type AppValidationIssue, collectScriptReferences } from "../apps/defini
 import { getScriptAppTypes } from "../apps/script-types";
 import { listAppRecords } from "../apps/store";
 import { resolveHttpAuditUserId } from "../be/audit-user";
-import { getAgentById, getDbClient, recordInlineScriptRun, upsertKv } from "../be/db";
+import { getAgentById, getScriptRun, recordInlineScriptRun, upsertKv } from "../be/db";
 import { createEvent } from "../be/events";
 import {
   getScriptApiConnectionDescriptors,
   getScriptApiTypes,
   getScriptMcpConnectionDescriptors,
   getScriptMcpTypes,
+  loadScriptConnectionCatalog,
 } from "../be/script-connections";
 import { buildScriptCredentialBindingsWithFailures } from "../be/script-credential-broker";
 import {
@@ -35,12 +36,14 @@ import { searchScripts } from "../be/scripts/embeddings";
 import { extractArgsJsonSchema } from "../be/scripts/extract-schema";
 import { runScriptWithRunCredential } from "../be/scripts/run-credential";
 import { refuseSourceWithSecrets } from "../be/scripts/source-secrets";
+import { isDerivedRunToolCallKey, runToolCallKeyPrefix } from "../be/scripts/tool-call-idempotency";
 import {
   scriptSdkTypesWithGeneratedApis,
   scriptStdlibTypesWithGeneratedApis,
   typecheckScript,
 } from "../be/scripts/typecheck";
 import { toScriptSearchResults } from "../be/scripts/user-code-mode";
+import { getStorage } from "../be/storage";
 import { isScriptRunToken } from "../be/users";
 import { can } from "../rbac";
 import { isExecutorAllowedByDeployment } from "../scripts-runtime/executors/registry";
@@ -61,7 +64,7 @@ import {
   ScriptScopeSchema,
   ScriptVersionRecordSchema,
 } from "../types";
-import { getCurrentRunProvenance, getRequestAuth } from "../utils/request-auth-context";
+import { authUser, getCurrentRunProvenance, getRequestAuth } from "../utils/request-auth-context";
 import { scrubObject, scrubSecrets } from "../utils/secret-scrubber";
 import { refuseAgentTokenWithout } from "./request-principal";
 import { route, runtimeInstanceHeader } from "./route-def";
@@ -91,7 +94,20 @@ const runBodySchema = z
     scope: ScriptScopeSchema.optional(),
     fsMode: ScriptFsModeSchema.default("none"),
     executor: ScriptExecutorNameSchema.nullable().optional(),
-    idempotencyKey: z.string().max(200).optional(),
+    idempotencyKey: z
+      .string()
+      .max(200)
+      .optional()
+      .describe(
+        "Run key. A successful run saves its output to kv script:executions/{key} (a re-run overwrites it). Every ctx.swarm call in the run also derives its own key from it, so a re-run under the same key (same agent, within 7 days) replays the first run's tool-bridge writes (task_send, slack_post, ...) and workflow_trigger calls instead of repeating them, and a nested script_run inherits a derived key. Reads and REST-routed writes (kv_*, schedule_*) run again.",
+      ),
+    /**
+     * The run this one works for, so it joins that run's tree. A background
+     * run's `ctx.step.swarmScript` and `ctx.swarm.script_run` set it; a run
+     * token's own provenance wins. It must name a running run of the calling
+     * agent (404 otherwise).
+     */
+    parentScriptRunId: z.string().min(1).optional(),
   })
   .refine((body) => Boolean(body.name) !== Boolean(body.source), {
     message: "Provide exactly one of name or source",
@@ -312,7 +328,10 @@ const runRoute = route({
   responses: {
     200: { description: "Script run completed", schema: scriptRunResponseSchema },
     400: { description: "Validation error" },
-    404: { description: "Script not found" },
+    404: {
+      description:
+        "Script not found, or parentScriptRunId names no running run of the calling agent",
+    },
     409: { description: "Object busy, re-entry, or lease lost" },
     501: { description: "workspace-rw scripts are not supported in v1" },
   },
@@ -636,6 +655,17 @@ async function requireAgent(res: ServerResponse, agentId: string | undefined) {
   return agent;
 }
 
+// Route params arrive percent-encoded, and clients (the script-delete and
+// script-query-types tools) encode the name: decode it, or a spaced name never matches its row.
+function decodeScriptName(res: ServerResponse, raw: string): string | null {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    jsonError(res, "Validation error: name: malformed percent-encoding", 400);
+    return null;
+  }
+}
+
 function signatureJsonFor(source: string): string {
   return JSON.stringify(extractScriptSignature(source));
 }
@@ -812,6 +842,20 @@ export async function handleScripts(
       return true;
     }
 
+    // Same rule as POST /api/script-runs: a body-named parent is trusted only as
+    // the caller's own live run, and a user caller or a run token ignores it.
+    const parentScriptRunId =
+      authUser(getRequestAuth(req)) || callerProvenance?.sourceScriptRunId
+        ? undefined
+        : parsed.body.parentScriptRunId;
+    if (parentScriptRunId) {
+      const parent = await getScriptRun(parentScriptRunId);
+      if (parent?.agentId !== agent.id || parent.status !== "running") {
+        jsonError(res, "parentScriptRunId does not name a running run of this agent", 404);
+        return true;
+      }
+    }
+
     // Per-boot identity of the invoking worker process. Carried into the
     // script runtime as system context so SDK work-acquisition calls present
     // the same runtime the worker itself would — never script input.
@@ -895,16 +939,27 @@ export async function handleScripts(
       sourceScriptRunId: runId,
     };
     const credentials = await buildScriptCredentialBindingsWithFailures({ agentId: agent.id });
+    const connectionCatalog = await loadScriptConnectionCatalog();
     const runContext = {
       agentId: agent.id,
       runtimeInstanceId,
       sourceTaskId,
+      // A keyed run keys every ctx.swarm call it makes, nested script_run included.
+      ...(parsed.body.idempotencyKey
+        ? { toolCallKeyPrefix: runToolCallKeyPrefix(parsed.body.idempotencyKey) }
+        : {}),
       egressSecrets: credentials.egressSecrets,
       failedBindings: credentials.failedBindings,
       userConfig: credentials.userConfig,
       agentFs: credentials.agentFs,
-      apiConnections: getScriptApiConnectionDescriptors({ agentId: agent.id }),
-      mcpConnections: getScriptMcpConnectionDescriptors({ agentId: agent.id }),
+      apiConnections: await getScriptApiConnectionDescriptors(
+        { agentId: agent.id },
+        connectionCatalog,
+      ),
+      mcpConnections: await getScriptMcpConnectionDescriptors(
+        { agentId: agent.id },
+        connectionCatalog,
+      ),
     };
     let output: RunScriptOutput;
     let object: { id: string; stateVersion: number; destroyed: boolean } | undefined;
@@ -960,6 +1015,7 @@ export async function handleScripts(
           executor,
         },
         { ...provenance, depth: depth + 1 },
+        sourceTaskId ? "task" : "inline",
       );
     }
     const ok = output.exitCode === 0 && !output.error && !output.runtimeError;
@@ -979,7 +1035,7 @@ export async function handleScripts(
 
     // Persist output to KV when idempotencyKey is provided and run succeeded
     let kvSaved: { namespace: string; key: string } | undefined;
-    if (parsed.body.idempotencyKey && ok) {
+    if (parsed.body.idempotencyKey && ok && !isDerivedRunToolCallKey(parsed.body.idempotencyKey)) {
       const kvNamespace = `script:executions`;
       const kvKey = parsed.body.idempotencyKey;
       const kvValue = {
@@ -1053,6 +1109,7 @@ export async function handleScripts(
         error: runError,
         startedAt,
         finishedAt: new Date().toISOString(),
+        parentScriptRunId,
       });
     } catch {
       // swallow — the run already executed; persistence is observability only.
@@ -1132,8 +1189,8 @@ export async function handleScripts(
   // Must be matched before getScriptByIdRoute — its ["api", "scripts", null]
   // pattern would otherwise swallow the literal "type-defs" segment.
   if (typeDefsRoute.match(req.method, pathSegments)) {
-    const apiTypes = getScriptApiTypes();
-    const mcpTypes = getScriptMcpTypes();
+    const apiTypes = await getScriptApiTypes();
+    const mcpTypes = await getScriptMcpTypes();
     const appTypes = await getScriptAppTypes();
     typeDefsRoute.respond(res, 200, {
       sdkTypes: await scriptSdkTypesWithGeneratedApis(apiTypes, mcpTypes, appTypes),
@@ -1180,7 +1237,9 @@ export async function handleScripts(
     const agent = await requireAgent(res, agentId);
     if (!agent) return true;
 
-    const script = await resolveScript(parsed.params.name, agent.id, parsed.query.scope);
+    const name = decodeScriptName(res, parsed.params.name);
+    if (name === null) return true;
+    const script = await resolveScript(name, agent.id, parsed.query.scope);
     if (!script) {
       jsonError(res, "Script not found", 404);
       return true;
@@ -1191,13 +1250,13 @@ export async function handleScripts(
         ? (JSON.parse(script.argsJsonSchema) as Record<string, unknown>)
         : null,
       sdkTypes: await scriptSdkTypesWithGeneratedApis(
-        getScriptApiTypes({ agentId: agent.id }),
-        getScriptMcpTypes({ agentId: agent.id }),
+        await getScriptApiTypes({ agentId: agent.id }),
+        await getScriptMcpTypes({ agentId: agent.id }),
         await getScriptAppTypes({ agentId: agent.id }),
       ),
       stdlibTypes: await scriptStdlibTypesWithGeneratedApis(
-        getScriptApiTypes({ agentId: agent.id }),
-        getScriptMcpTypes({ agentId: agent.id }),
+        await getScriptApiTypes({ agentId: agent.id }),
+        await getScriptMcpTypes({ agentId: agent.id }),
         await getScriptAppTypes({ agentId: agent.id }),
       ),
     });
@@ -1225,8 +1284,10 @@ export async function handleScripts(
       }
     }
 
+    const name = decodeScriptName(res, parsed.params.name);
+    if (name === null) return true;
     const identity = {
-      name: parsed.params.name,
+      name,
       scope: parsed.query.scope,
       scopeId: parsed.query.scope === "agent" ? agent.id : null,
     };
@@ -1235,7 +1296,7 @@ export async function handleScripts(
     // definition referencing it would otherwise slip between a check outside
     // the transaction and the DELETE, leaving the app with a dangling
     // scriptId that only an operator can edit out.
-    const outcome = await getDbClient().transaction(async () => {
+    const outcome = await getStorage().transaction(async () => {
       const existing = await getScript(identity);
       if (existing) {
         // An app that wires this script as a source or a script action would be

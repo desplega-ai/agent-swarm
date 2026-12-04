@@ -51,7 +51,13 @@ export {
   useUsageSummary,
 } from "./use-costs";
 export { useCredentialMissingAgents } from "./use-credential-missing-agents";
-export { useDbQuery, useTableColumns, useTableList } from "./use-db-query";
+export {
+  defaultDebugSql,
+  useDbDialect,
+  useDbQuery,
+  useTableColumns,
+  useTableList,
+} from "./use-db-query";
 export type { FeatureGateResult } from "./use-feature-gate";
 export { useFeatureGate } from "./use-feature-gate";
 export type {
@@ -101,7 +107,13 @@ export {
   useUpdateMetric,
 } from "./use-metric-definitions";
 export { useMetrics } from "./use-metrics";
-export { useModelProfileCheck, useModelProfiles } from "./use-model-profiles";
+export {
+  useCreateModelProfile,
+  useDeleteModelProfile,
+  useModelProfileCheck,
+  useModelProfiles,
+  useUpdateModelProfile,
+} from "./use-model-profiles";
 export { useModelTiers } from "./use-model-tiers";
 export { useModelsCatalog } from "./use-models-catalog";
 export type { PromptTemplateFilters } from "./use-prompt-templates";
@@ -160,6 +172,7 @@ export {
 } from "./use-skills";
 export { useApiVersion, useHealth, useLogs, useStats, useSteeringEnabled } from "./use-stats";
 export { useStatus, useTestConnection } from "./use-status";
+export { useSwarmModelGroups } from "./use-swarm-model-groups";
 export type { UseTaskTemplatesOptions } from "./use-task-templates";
 export { useTaskTemplates } from "./use-task-templates";
 export type { SteerTaskInput, TaskFilters } from "./use-tasks";

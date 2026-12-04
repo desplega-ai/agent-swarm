@@ -1,8 +1,18 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { asRecord, asRecords, expect, expectStatus } from "../http";
+import { sql } from "../db";
+import { asRecord, asRecords, expect, expectStatus, pollUntil } from "../http";
 import type { Scenario, ScenarioContext } from "../run";
-import { type ComposedUser, createUser, userOf } from "./platform-helpers";
+import { createAssignedTask, retireAgent } from "./core-helpers";
+import {
+  type ComposedUser,
+  callTool,
+  createUser,
+  expectToolError,
+  expectToolOk,
+  registerAgent,
+  userOf,
+} from "./platform-helpers";
 
 // Users, identities, the unmapped-identity queue, merge and the identity-event timeline.
 // Existing scenarios (invites, connector-handoff) cover POST /api/users, invites and the
@@ -63,8 +73,13 @@ export const platformUsersLifecycle: Scenario = {
     const alice = await createUser(ctx, "alice", {
       email: `alice-${ctx.nonce}@example.com`,
       dailyBudgetUsd: 5,
+      title: "Engineer",
       identities: [{ kind: "slack", externalId: slackId }],
     });
+    expect(
+      alice.title === "Engineer" && alice.role === alice.title,
+      "create returns both title aliases",
+    );
     expect(alice.status === "active", `a new user is active, got ${alice.status}`);
     expect(alice.email === `alice-${ctx.nonce}@example.com`, "create keeps the email");
     expect(alice.dailyBudgetUsd === 5, "create keeps the daily budget");
@@ -77,16 +92,27 @@ export const platformUsersLifecycle: Scenario = {
       `create records identity_added and budget_changed, got ${eventTypes(alice)}`,
     );
     const budget = ctx.db.get<{ daily_budget_usd: number }>(
-      "SELECT daily_budget_usd FROM budgets WHERE scope = 'user' AND scope_id = ?",
-      [alice.id],
+      sql`SELECT daily_budget_usd FROM budgets WHERE scope = 'user' AND scope_id = ${alice.id}`,
     );
     expect(budget?.daily_budget_usd === 5, "the user budget is mirrored into the budgets table");
 
     const bob = await createUser(ctx, "bob", {
       email: `bob-${ctx.nonce}@example.com`,
       emailAliases: [`bob-alias-${ctx.nonce}@example.com`],
+      role: "Legacy editor",
       identities: [{ kind: "github", externalId: githubId }],
     });
+    expect(
+      bob.title === "Legacy editor" && bob.role === bob.title,
+      "create accepts the legacy role alias",
+    );
+    expectStatus(
+      await ctx.api("POST", "/api/users", {
+        body: { name: "Conflicting title", title: "editor", role: "viewer" },
+      }),
+      [400],
+      "create rejects conflicting aliases",
+    );
     expect(bob.emailAliases.length === 1, "create keeps the email aliases");
 
     expectStatus(
@@ -166,6 +192,7 @@ export const platformUsersLifecycle: Scenario = {
     const patched = await ctx.api("PATCH", `/api/users/${alice.id}`, {
       body: {
         name: renamed,
+        title: "Researcher",
         timezone: "Europe/Madrid",
         notes: "e2e notes",
         emailAliases: [`alice-alias-${ctx.nonce}@example.com`],
@@ -179,6 +206,38 @@ export const platformUsersLifecycle: Scenario = {
       afterPatch.name === renamed && afterPatch.timezone === "Europe/Madrid",
       "patch applies fields",
     );
+    expect(
+      afterPatch.title === "Researcher" && afterPatch.role === afterPatch.title,
+      "patch returns both title aliases",
+    );
+    const titleEvent = afterPatch.recentEvents.find(
+      (event) =>
+        event.eventType === "profile_changed" && asRecord(event.after).role === "Researcher",
+    );
+    expect(titleEvent, "the identity-event response uses the role key");
+    const storedEvent = ctx.db.get<{ data: string }>(
+      sql`SELECT CAST("afterJson" AS TEXT) AS data FROM user_identity_events WHERE id = ${titleEvent.id}`,
+    );
+    expect(
+      storedEvent && asRecord(JSON.parse(storedEvent.data)).role === "Researcher",
+      "title patch keeps the stored identity-event key",
+    );
+    const legacyPatch = await ctx.api("PATCH", `/api/users/${alice.id}`, {
+      body: { role: "Reviewer" },
+    });
+    expectStatus(legacyPatch, [200], "update with the legacy alias");
+    expect(userOf(legacyPatch.json).title === "Reviewer", "the legacy patch updates title");
+    expectStatus(
+      await ctx.api("PATCH", `/api/users/${alice.id}`, {
+        body: { title: "editor", role: "viewer" },
+      }),
+      [400],
+      "patch rejects conflicting aliases",
+    );
+    const same = await ctx.api("PATCH", `/api/users/${alice.id}`, {
+      body: { title: "Reviewer", role: "Reviewer" },
+    });
+    expectStatus(same, [200], "patch accepts matching aliases");
     expect(afterPatch.dailyBudgetUsd === null, "patch clears the budget with null");
     const types = (await getUser(ctx, alice.id, "?recentEvents=50")).recentEvents.map(
       (event) => event.eventType,
@@ -187,16 +246,82 @@ export const platformUsersLifecycle: Scenario = {
       expect(types.includes(expected), `patch records ${expected}, got ${types}`);
     }
     expect(
-      ctx.db.get("SELECT 1 AS one FROM budgets WHERE scope = 'user' AND scope_id = ?", [
-        alice.id,
-      ]) === null,
+      ctx.db.get(
+        sql`SELECT 1 AS one FROM budgets WHERE scope = 'user' AND scope_id = ${alice.id}`,
+      ) === null,
       "clearing the budget removes the budgets row",
     );
     expect(
-      ctx.db.get<{ name: string }>("SELECT name FROM users WHERE id = ?", [alice.id])?.name ===
+      ctx.db.get<{ name: string }>(sql`SELECT name FROM users WHERE id = ${alice.id}`)?.name ===
         renamed,
       "the rename is persisted",
     );
+
+    const lead = await registerAgent(ctx, "title-mcp", { lead: true });
+    const worker = await registerAgent(ctx, "title-poll");
+    const connection = await ctx.connectMcp(lead);
+    try {
+      const mcp = expectToolOk(
+        await callTool(connection, "manage-user", {
+          action: "update",
+          userId: alice.id,
+          title: "Lead reviewer",
+        }),
+        "MCP title update",
+      );
+      const mcpUser = asRecord(mcp.data.user);
+      expect(
+        mcpUser.title === "Lead reviewer" && mcpUser.role === mcpUser.title,
+        "MCP returns both title aliases",
+      );
+      const legacy = expectToolOk(
+        await callTool(connection, "manage-user", {
+          action: "update",
+          userId: alice.id,
+          role: "Operator",
+        }),
+        "MCP legacy update",
+      );
+      expect(
+        asRecord(legacy.data.user).title === "Operator",
+        "MCP legacy update changes the Title",
+      );
+      expectToolError(
+        await callTool(connection, "manage-user", {
+          action: "update",
+          userId: alice.id,
+          title: "viewer",
+          role: "admin",
+        }),
+        "MCP conflicting aliases",
+        "title and role must match",
+      );
+      const task = await createAssignedTask(ctx, worker, `Requester title ${ctx.nonce}`, {
+        requestedByUserId: alice.id,
+      });
+      const claimed = await pollUntil(async () => {
+        const polled = await ctx.api("GET", "/api/poll", { agentId: worker });
+        expectStatus(polled, [200], "poll requester title");
+        const trigger = asRecord(asRecord(polled.json).trigger ?? {});
+        if (trigger.taskId !== task) return false;
+        const requester = asRecord(trigger.requestedBy);
+        expect(
+          requester.title === "Operator" && requester.role === requester.title,
+          "poll carries both title aliases",
+        );
+        return true;
+      }, 15_000);
+      expect(claimed, "worker claimed the title task");
+      expectStatus(
+        await ctx.api("POST", `/api/tasks/${task}/cancel`, { body: {} }),
+        [200],
+        "cancel the title task",
+      );
+    } finally {
+      await connection.close();
+      await retireAgent(ctx, worker);
+      await retireAgent(ctx, lead);
+    }
 
     // comms merges into metadata.comms without touching sibling keys; null removes it.
     const withComms = userOf(
@@ -229,7 +354,9 @@ export const platformUsersLifecycle: Scenario = {
       (await getUser(ctx, alice.id, "?recentEvents=50")).recentEvents.some(
         (event) =>
           event.eventType === "profile_changed" &&
-          JSON.stringify(event.after) === JSON.stringify({ avatar }),
+          // afterJson is jsonb on Postgres (reorders keys): compare the parsed value
+          // (approved by Daniel, 2026-11-21).
+          Bun.deepEquals(event.after, { avatar }, true),
       ),
       "an avatar change records profile_changed",
     );
@@ -328,8 +455,7 @@ export const platformUsersLifecycle: Scenario = {
       "unlink for unknown user",
     );
     const identityRows = ctx.db.query<{ externalId: string }>(
-      "SELECT externalId FROM user_external_ids WHERE userId = ?",
-      [alice.id],
+      sql`SELECT "externalId" FROM user_external_ids WHERE "userId" = ${alice.id}`,
     );
     expect(
       identityRows.length === 1 && identityRows[0]?.externalId === slackId,
@@ -475,8 +601,7 @@ export const platformUsersLifecycle: Scenario = {
     );
     expect(
       ctx.db.get(
-        "SELECT 1 AS one FROM user_external_ids WHERE kind = 'github' AND externalId = ?",
-        [dismissA],
+        sql`SELECT 1 AS one FROM user_external_ids WHERE kind = 'github' AND "externalId" = ${dismissA}`,
       ) === null,
       "dismiss links the identity to no user",
     );
@@ -636,9 +761,17 @@ export const platformUsersLifecycle: Scenario = {
       expect(aliasList.includes(String(moved).toLowerCase()), `merge keeps ${moved} as an alias`);
     }
     expect(eventTypes(mergedUser).includes("manual_merge"), "merge records manual_merge");
+    const mergeEvent = ctx.db.get<{ beforeJson: string; afterJson: string }>(sql`
+      SELECT "beforeJson", "afterJson" FROM user_identity_events
+      WHERE "userId" = ${alice.id} AND "eventType" = 'manual_merge'`);
+    expect(mergeEvent, "manual merge snapshots exist");
+    for (const snapshot of [mergeEvent.beforeJson, mergeEvent.afterJson]) {
+      const stored = asRecord(typeof snapshot === "string" ? JSON.parse(snapshot) : snapshot);
+      expect("role" in stored && !("title" in stored), "merge snapshots store only the role key");
+    }
     expectStatus(await ctx.api("GET", `/api/users/${bob.id}`), [404], "the merge source is gone");
     expect(
-      ctx.db.get("SELECT 1 AS one FROM users WHERE id = ?", [bob.id]) === null,
+      ctx.db.get(sql`SELECT 1 AS one FROM users WHERE id = ${bob.id}`) === null,
       "the merge source row is deleted",
     );
 
@@ -696,6 +829,11 @@ export const platformUsersAccess: Scenario = {
       "operator key is kind operator",
     );
     expect(asRecord(operatorBody.grants).grantsAll === true, "operator grants everything");
+    const operatorSections = asRecord(operatorBody.grants).sections;
+    expect(
+      Array.isArray(operatorSections) && operatorSections.includes("roles"),
+      "operator sees the Roles page",
+    );
     expectStatus(await ctx.api("GET", "/api/whoami", { apiKey: null }), [401], "whoami unauth");
     expectStatus(
       await ctx.api("GET", "/api/whoami", { apiKey: "aswt_not-a-real-token" }),
@@ -734,8 +872,7 @@ export const platformUsersAccess: Scenario = {
       "reads never expose the plaintext",
     );
     const stored = ctx.db.get<{ tokenHash: string }>(
-      "SELECT tokenHash FROM user_tokens WHERE id = ?",
-      [String(summary.id)],
+      sql`SELECT "tokenHash" FROM user_tokens WHERE id = ${String(summary.id)}`,
     );
     expect(stored && stored.tokenHash !== plaintext, "only a hash of the token is stored");
 
@@ -748,7 +885,11 @@ export const platformUsersAccess: Scenario = {
     );
     expect(
       asRecord(principal.grants).grantsAll === true,
-      "RBAC is off, so a user token grants everything",
+      "the default admin role grants everything",
+    );
+    expect(
+      Bun.deepEquals(asRecord(principal.grants).sections, operatorSections),
+      "a grant-all user sees the same pages as the operator",
     );
     expect(
       (await getUser(ctx, user.id)).tokens.find((t) => t.id === String(summary.id))?.lastUsedAt,
@@ -879,17 +1020,23 @@ export const platformUsersAccess: Scenario = {
       "set roles replaces the role set",
     );
     const roleRows = ctx.db.query<{ name: string }>(
-      `SELECT r.name FROM principal_roles pr JOIN roles r ON r.id = pr.roleId
-       WHERE pr.principalType = 'user' AND pr.principalId = ?`,
-      [other.id],
+      sql`SELECT r.name FROM principal_roles pr JOIN roles r ON r.id = pr."roleId"
+       WHERE pr."principalType" = 'user' AND pr."principalId" = ${other.id}`,
     );
     expect(roleRows.map((r) => r.name).join() === "viewer", "the role change is persisted");
+    const directory = await ctx.api("GET", "/api/users");
+    expectStatus(directory, [200], "list users with RBAC role names");
+    const directoryUser = asRecords(directory.json, "users").find((row) => row.id === other.id);
+    expect(
+      Bun.deepEquals(directoryUser?.roles, ["viewer"]),
+      "directory row lists the user's RBAC roles",
+    );
     expect(
       (await getUser(ctx, other.id)).recentEvents.some(
         (e) =>
           e.eventType === "profile_changed" &&
-          JSON.stringify(e.before) === JSON.stringify({ rbacRoles: ["admin"] }) &&
-          JSON.stringify(e.after) === JSON.stringify({ rbacRoles: ["viewer"] }),
+          Bun.deepEquals(e.before, { rbacRoles: ["admin"] }, true) &&
+          Bun.deepEquals(e.after, { rbacRoles: ["viewer"] }, true),
       ),
       "the role change is on the identity timeline",
     );
@@ -958,9 +1105,8 @@ export const platformUsersAccess: Scenario = {
     expect(
       ctx.db
         .query<{ name: string }>(
-          `SELECT r.name FROM principal_roles pr JOIN roles r ON r.id = pr.roleId
-           WHERE pr.principalType = 'user' AND pr.principalId = ?`,
-          [invitedUser.id],
+          sql`SELECT r.name FROM principal_roles pr JOIN roles r ON r.id = pr."roleId"
+           WHERE pr."principalType" = 'user' AND pr."principalId" = ${invitedUser.id}`,
         )
         .map((r) => r.name)
         .join() === "viewer",

@@ -60,6 +60,17 @@ ServiceAccount name.
 {{- end }}
 
 {{/*
+Pool ServiceAccount name (workers and the lead).
+*/}}
+{{- define "agent-swarm.poolServiceAccountName" -}}
+{{- if .Values.poolServiceAccount.create }}
+{{- default (printf "%s-pool" (include "agent-swarm.fullname" .)) .Values.poolServiceAccount.name }}
+{{- else }}
+{{- default "default" .Values.poolServiceAccount.name }}
+{{- end }}
+{{- end }}
+
+{{/*
 Name of the credentials Secret. Returns auth.existingSecret if set, otherwise
 the chart-created Secret name.
 */}}
@@ -79,6 +90,25 @@ Name of the litestream credentials Secret.
 {{- .Values.litestream.s3.existingSecret }}
 {{- else }}
 {{- printf "%s-litestream-s3" (include "agent-swarm.fullname" .) }}
+{{- end }}
+{{- end }}
+
+{{/*
+Postgres engine selected: a database URL inline or in an existing Secret.
+Empty for SQLite (the default).
+*/}}
+{{- define "agent-swarm.postgres" -}}
+{{- if or .Values.database.url .Values.database.existingSecret }}true{{- end }}
+{{- end }}
+
+{{/*
+Name of the Secret that holds DATABASE_URL (and DATABASE_QUERY_URL).
+*/}}
+{{- define "agent-swarm.databaseSecretName" -}}
+{{- if .Values.database.existingSecret }}
+{{- .Values.database.existingSecret }}
+{{- else }}
+{{- printf "%s-database" (include "agent-swarm.fullname" .) }}
 {{- end }}
 {{- end }}
 

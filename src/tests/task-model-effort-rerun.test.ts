@@ -66,6 +66,13 @@ describe("taskModelPin", () => {
         claudeSessionId: "s1",
       }),
     ).toBe("latest:anthropic/opus");
+    expect(
+      taskModelPin({
+        model: "openai-codex/gpt-5.6-luna",
+        resolvedModel: "gpt-5.6-luna",
+        modelSource: "model",
+      }),
+    ).toBe("gpt-5.6-luna");
   });
 });
 

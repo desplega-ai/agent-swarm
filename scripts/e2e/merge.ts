@@ -41,7 +41,11 @@ export function mergeShardResults(
   const parts: E2eResult[] = [];
   for (const file of files) {
     if (!file.result) problems.push(`${file.path}: ${file.error ?? "no result"}`);
-    else if (!file.result.shard) problems.push(`${file.path}: not a --shard result`);
+    else if (file.result.partial) {
+      problems.push(
+        `${file.path}: the shard stopped after ${file.result.partial.lastScenario} (${file.result.partial.completed} scenarios)`,
+      );
+    } else if (!file.result.shard) problems.push(`${file.path}: not a --shard result`);
     else parts.push(file.result);
   }
   parts.sort((a, b) => (a.shard?.index ?? 0) - (b.shard?.index ?? 0));
@@ -68,6 +72,15 @@ export function mergeShardResults(
   } catch (error) {
     coverageError = `Coverage calculation failed: ${error instanceof Error ? error.message : String(error)}`;
     problems.push(coverageError);
+  }
+  // Every scenario runs in exactly one shard. Only checked on a full set of shards, where a
+  // miss is a split bug and not a lost shard (reported above).
+  if (problems.length === 0) {
+    const runs = new Map(knownScenarios.map((name) => [name, 0]));
+    for (const scenario of scenarios) runs.set(scenario.name, (runs.get(scenario.name) ?? 0) + 1);
+    for (const [name, count] of runs) {
+      if (count !== 1) problems.push(`${name}: ran in ${count} shards, want 1`);
+    }
   }
   const quarantineIssues = quarantineProblems(quarantine, new Set(knownScenarios), today);
   const gates = evaluateGates(coverage, coverageError, options);

@@ -23,6 +23,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   foreachChildSummary,
   foreachFailurePolicy,
+  foreachItemIndexOf,
   groupForeachAttempts,
 } from "@/components/workflows/foreach-step-group";
 import { effectiveChildStatus } from "@/components/workflows/graph-utils";
@@ -32,6 +33,7 @@ import { readStringParam, useUrlSearchState } from "@/hooks/use-url-search-state
 import { STATUS_LABELS } from "@/lib/status-labels";
 import { parseSyntheticStepId } from "@/lib/synthetic-step-id";
 import { cn, formatElapsed, formatSmartTime } from "@/lib/utils";
+import { scrollBehavior } from "../../../lib/scroll-behavior";
 
 /** A row in the Steps list: a plain step, or a `foreach` parent with its fanned-out children. */
 export type StepListEntry =
@@ -62,6 +64,8 @@ export interface MobileRunViewProps {
   foreachIds: ReadonlySet<string>;
   selectedNodeId: string | null;
   expandedStepIds: ReadonlySet<string>;
+  /** A linked step row (`?step=`), revealed inside its foreach group. */
+  focusStepId?: string;
   openGroups: Record<string, boolean>;
   statusCounts: Record<string, number>;
   duration: string | null;
@@ -130,7 +134,7 @@ export function MobileRunView(props: MobileRunViewProps) {
     const frame = requestAnimationFrame(() => {
       const target =
         scrollTarget === "__tabs" ? tabsRef.current : stepRefs.current.get(scrollTarget);
-      target?.scrollIntoView({ behavior: "smooth", block: "start" });
+      target?.scrollIntoView({ behavior: scrollBehavior(), block: "start" });
       setScrollTarget(null);
     });
     return () => cancelAnimationFrame(frame);
@@ -289,6 +293,7 @@ export function MobileRunView(props: MobileRunViewProps) {
                       onToggleOpen={() => props.onToggleGroup(entry.parent.nodeId)}
                       onToggleStep={props.onToggleStep}
                       registerStepRef={props.registerStepRef}
+                      focusStepId={props.focusStepId}
                     />
                   ) : (
                     <MobileStepRow
@@ -489,6 +494,7 @@ function MobileStepRow({
   inGroup = false,
   showItemKey = false,
   earlierAttempts = [],
+  focusStepId,
 }: {
   step: WorkflowRunStep;
   nodes: WorkflowNode[] | undefined;
@@ -500,6 +506,7 @@ function MobileStepRow({
   inGroup?: boolean;
   showItemKey?: boolean;
   earlierAttempts?: WorkflowRunStep[];
+  focusStepId?: string;
 }) {
   const { label, itemKey } = stepLabel(step, nodes, foreachIds);
   const displayStatus = itemKey ? effectiveChildStatus(step) : step.status;
@@ -588,6 +595,7 @@ function MobileStepRow({
             onToggleExpand={onToggle}
             inGroup={inGroup}
             earlierAttempts={earlierAttempts}
+            focusStepId={focusStepId}
           />
         </div>
       )}
@@ -608,6 +616,7 @@ function MobileForeachGroup({
   onToggleOpen,
   onToggleStep,
   registerStepRef,
+  focusStepId,
 }: {
   parent: WorkflowRunStep;
   childSteps: WorkflowRunStep[];
@@ -620,9 +629,11 @@ function MobileForeachGroup({
   onToggleOpen: () => void;
   onToggleStep: (nodeId: string) => void;
   registerStepRef: (nodeId: string, el: HTMLDivElement | null) => void;
+  focusStepId?: string;
 }) {
-  const [showAll, setShowAll] = useState(false);
+  const [showAllToggled, setShowAll] = useState(false);
   const items = groupForeachAttempts(childSteps);
+  const showAll = showAllToggled || foreachItemIndexOf(items, focusStepId) >= CHILD_PAGE_SIZE;
   const summary = foreachChildSummary(childSteps);
   const policy = foreachFailurePolicy(
     nodes?.find((n) => n.id === parent.nodeId),
@@ -683,6 +694,7 @@ function MobileForeachGroup({
               onToggle={() => onToggleStep(latest.nodeId)}
               rowRef={(el) => registerStepRef(latest.nodeId, el)}
               earlierAttempts={earlier}
+              focusStepId={focusStepId}
               inGroup
             />
           ))}

@@ -6,7 +6,7 @@ Quick index:
 
 - [Unit tests](#unit-tests)
 - [Black-box E2E](#black-box-e2e-bun-run-e2e)
-- [E2E with Docker](#e2e-with-docker) — full flow lives in the `swarm-local-e2e` skill
+- [E2E with Docker](#e2e-with-docker) — [full local Docker procedure](./runbooks/local-e2e.md)
 - [Docker entrypoint changes](#docker-entrypoint-changes)
 - [MCP tool testing over HTTP](#mcp-tool-testing-over-http)
 - [Dashboard UI](#dashboard-ui)
@@ -42,7 +42,7 @@ Conventions:
 - **No global retry.** `bunfig.toml` does not set `retry`; a test that is timing-sensitive by design opts in with `test(name, fn, { retry: 2 })` and a comment saying why, so flakes stay visible.
 - The pre-push hook (`prek.toml` -> `scripts/pre-push-tests.sh`) runs only the test files nearest to the change, picked by `scripts/pre-push-affected-tests.ts`: changed tests, then importers outward up to 40 test files per changed file (`PRE_PUSH_TESTS_BUDGET`), then tests that name a changed non-code file (and every `*migration*` test for a migration). It does not walk the whole `--changed` import graph, which reaches ~800 files from `src/types.ts`. It runs the full `--parallel=4` suite when `PRE_PUSH_FULL=1` is set, when the preload or its preload-only `hang-watchdog*.ts` helpers, `bunfig.toml` or `tsconfig.json` changed, or when `origin/main` is missing. The Biome and Oxlint hooks (`scripts/pre-push-lint.sh`) lint only changed files unless `PRE_PUSH_FULL=1` or a linter config, `package.json` or `bun.lock` changed. If its sandbox spawn probe exits 134, it skips the spawn-dependent tests described above. Only one run of `scripts/pre-push-tests.sh` (the hook, or the test step of `check:local`) executes at a time per user on a machine: it holds `/tmp/agent-swarm-pre-push-tests-<uid>.lock` (`flock`, or `lockf` on macOS), and a run from another worktree prints the owner and waits. Parallel agents that run the hook at the same time oversubscribe the CPU, and then tests that take 1 s alone exceed the 10 s timeout. Blocking; CI remains authoritative: PRs run the `--changed` set and the merge queue runs the full suite.
 
-Memory-system tests have their own required suite (see `src/be/memory/` changes in the root `CLAUDE.md`).
+Memory-system tests have their own required suite (see [the memory test suite](./runbooks/memory-system.md#tests)).
 
 Two RBAC suites spawn the **real** server as a subprocess (exception to the minimal-handler convention — the wire path IS what's under test):
 
@@ -62,12 +62,22 @@ It runs deterministic HTTP and MCP scenarios with simulated agents. It does not 
 The runner discovers route, MCP tool and workflow node-type coverage from the running server.
 It writes `./e2e-results.json` by default.
 
+`bun run e2e --only storage-recovery` recovers an acknowledged write from a historical SQLite database and its WAL after an API crash.
+`bun run e2e --engine postgres --only storage-recovery` also restores a live PostgreSQL backup into a fresh database.
+It checks decryption with the saved key and verifies that the API releases its original connections.
+Set `E2E_POSTGRES_URL` to a disposable PostgreSQL server with pgvector (CI runs 18; the API supports 16 or later). Put its matching `pg_dump` and `pg_restore` clients on `PATH`.
+With `--engine postgres`, the runner migrates one template database (`e2e_tpl_*`) per run and clones it for each API boot. Boots that run `db-copy` get an empty database. The runner drops the template at the end of the run.
+
+To verify a built API image, run `bash scripts/smoke-api-storage.sh <local-api-image>`.
+It writes a task on each engine, replaces both API containers, and reads the tasks from their original volumes.
+
 `bun run e2e --strict` is the CI contract: it fails when any route operation, MCP tool or
 workflow node type the server exposes is neither covered nor excluded with a reason in
 `scripts/e2e/coverage-manifest.json`, when an exclusion is stale or dead, or when a pinned
 flow did not pass. Inference is mocked (`scripts/e2e/mocks/llm.ts`: OpenAI chat + Responses
 + embeddings, SystemOne) and the SUT boots with every capability on. Latency is recorded per
-call; `bun run e2e:bench before.json after.json` diffs two runs. Operator guide:
+call; `bun run e2e:bench before.json after.json` diffs two runs, and `bun run e2e:bench --check`
+checks the PostgreSQL commit budget (`scripts/e2e/bench-budget.json`). Operator guide:
 [runbooks/e2e-blackbox.md](./runbooks/e2e-blackbox.md). Authoring guide:
 [scripts/e2e/README.md](./scripts/e2e/README.md).
 
@@ -208,7 +218,7 @@ Grok needs `XAI_API_KEY` and a preinstalled `grok` executable (`GROK_BINARY`), a
 Fx needs a preinstalled `fx` executable (worker-full ships the pinned release) and defaults to `openrouter/openai/gpt-5-mini` on `OPENROUTER_API_KEY`. A bare `E2E_MODEL_FX=gpt-5-mini` needs `OPENAI_API_KEY`, and `vercel/<vendor>/<id>` needs `AI_GATEWAY_API_KEY`. Run `bun run e2e --only health --harness fx`.
 Acp runs `HARNESS_PROVIDER=acp` with `ACP_TARGET=opencode`, needs a preinstalled `opencode` executable plus the opencode credentials, defaults to `openrouter/deepseek/deepseek-v4-flash`, and requires a cost record with input and output tokens. The nightly workflow has no acp leg.
 Dsh defaults to `openrouter/deepseek/deepseek-v4.1-flash` and needs `OPENROUTER_API_KEY`.
-Provision `npm install --global @deepseek-ai/dsh@0.2.2-rc.5` first, then run
+Provision `npm install --global @deepseek-ai/dsh@0.2.3-alpha.3` first, then run
 `DSH_BINARY=$(command -v dsh) bun run e2e --only health --harness dsh`.
 A native `E2E_MODEL_DSH=deepseek-flash` override instead requires `DEEPSEEK_API_KEY`.
 The nightly dsh leg installs that pin explicitly because its slim image omits dsh.
@@ -376,7 +386,7 @@ Once the endpoint exists, it answers `401` to a POST without the bearer and `200
 
 ## E2E with Docker
 
-Use the **`swarm-local-e2e` skill** — it owns the full flow (start API, build image, start lead + worker, create tasks, verify registration, check session logs, cleanup). Invoke it when:
+Use the [local Docker E2E procedure](./runbooks/local-e2e.md) — it owns the full flow (start API, build image, start lead + worker, create tasks, verify registration, check session logs, cleanup). Use this procedure for the following checks.
 
 - You changed code in `src/commands/runner.ts`, `src/providers/`, task-lifecycle paths, or `docker-entrypoint.sh`.
 - You need to verify log isolation between sequential tasks on the same agent.
@@ -555,6 +565,6 @@ Worktrees frequently race for ports. Standard resolution:
    - `MCP_BASE_URL` in `.env` (match the new port)
    - `MCP_BASE_URL` in `.env.docker` and `.env.docker-lead` (use `http://host.docker.internal:<new-port>`)
 2. **UI port (`APP_URL`, default 5274)**: `lsof -i :5274`, restart dev server with `--port <alt>`, update `APP_URL` in `.env` if UI is reachable from outside.
-3. **Docker mapped ports (3201 lead, 3203 worker)**: if another worktree's containers are up, use unique `-p <host>:3000` values and branch-specific `--name` suffixes (see the `swarm-local-e2e` skill).
+3. **Docker mapped ports (3201 lead, 3203 worker)**: if another worktree's containers are up, use unique `-p <host>:3000` values and branch-specific `--name` suffixes (see [local Docker E2E](./runbooks/local-e2e.md)).
 
 Always verify via `curl` before proceeding — mismatched `MCP_BASE_URL` between API and Docker env files is the #1 silent E2E failure.

@@ -8,13 +8,14 @@
  * API server only. Workers never import this file.
  */
 
-import { getDbClient } from "./be/db/runtime";
+import { getStorage } from "./be/storage";
 import {
   isTelemetryReady,
   setTelemetryFunctionResolver,
   setTelemetryRoleResolver,
   telemetry,
 } from "./telemetry";
+import { flushOrgActivity } from "./telemetry-activity";
 import type { PropsFor } from "./telemetry-contract";
 import {
   cachedUserFunction,
@@ -36,22 +37,10 @@ const ACTIVE_WINDOW_MS = 7 * 24 * 60 * 60_000;
 /** Identity kinds that get their own `users_linked_*` counter. Every other kind sums into `users_linked_other`. */
 const NAMED_LINK_KINDS = ["slack", "github", "gitlab", "linear", "jira"] as const;
 
-type CountRow = { n: number };
-
-async function count(sql: string, params: unknown[] = []): Promise<number> {
-  const row = await getDbClient().get<CountRow>(sql, params as never[]);
-  return Number(row?.n ?? 0);
-}
-
 /** Read-only aggregates over the user, token, identity, task and agent tables. */
 export async function collectOrgSnapshot(now = Date.now()): Promise<OrgSnapshot> {
-  const linked = async (kind: string) =>
-    count(
-      `SELECT COUNT(DISTINCT x.userId) AS n
-         FROM user_external_ids x JOIN users u ON u.id = x.userId
-        WHERE u.status = 'active' AND x.kind = ?`,
-      [kind],
-    );
+  const users = getStorage().repos.users;
+  const linked = (kind: string) => users.countActiveUsersLinked(kind);
   const since = new Date(now - ACTIVE_WINDOW_MS).toISOString();
   const [
     usersTotal,
@@ -67,40 +56,18 @@ export async function collectOrgSnapshot(now = Date.now()): Promise<OrgSnapshot>
     usersActive7d,
     agentsTotal,
   ] = await Promise.all([
-    count(`SELECT COUNT(*) AS n FROM users WHERE status = 'active'`),
-    count(`SELECT COUNT(*) AS n FROM users WHERE status = 'suspended'`),
-    count(
-      `SELECT COUNT(DISTINCT u.id) AS n
-         FROM users u
-         JOIN principal_roles pr ON pr.principalType = 'user' AND pr.principalId = u.id
-         JOIN roles r ON r.id = pr.roleId
-        WHERE u.status = 'active' AND r.grantsAll = 1`,
-    ),
-    count(
-      `SELECT COUNT(*) AS n
-         FROM users u
-        WHERE u.status = 'active'
-          AND ((u.email IS NOT NULL AND TRIM(u.email) <> '')
-               OR EXISTS (SELECT 1 FROM user_tokens t WHERE t.userId = u.id AND t.revokedAt IS NULL))`,
-    ),
+    users.countUsersByStatus("active"),
+    users.countUsersByStatus("suspended"),
+    users.countActiveGrantAllUsers(),
+    users.countActiveUsersWithLogin(),
     linked("slack"),
     linked("github"),
     linked("gitlab"),
     linked("linear"),
     linked("jira"),
-    count(
-      `SELECT COUNT(DISTINCT x.userId) AS n
-         FROM user_external_ids x JOIN users u ON u.id = x.userId
-        WHERE u.status = 'active' AND x.kind NOT IN (${NAMED_LINK_KINDS.map(() => "?").join(", ")})`,
-      [...NAMED_LINK_KINDS],
-    ),
-    count(
-      `SELECT COUNT(DISTINCT requestedByUserId) AS n
-         FROM agent_tasks
-        WHERE requestedByUserId IS NOT NULL AND createdAt >= ?`,
-      [since],
-    ),
-    count(`SELECT COUNT(*) AS n FROM agents`),
+    users.countActiveUsersLinkedOutside(NAMED_LINK_KINDS),
+    getStorage().repos.tasks.countDistinctRequestersSince(since),
+    getStorage().repos.agents.countAllAgents(),
   ]);
   return {
     users_total: usersTotal,
@@ -168,7 +135,8 @@ let firstTimer: ReturnType<typeof setTimeout> | null = null;
  * Start the API server's telemetry upkeep: the role resolver for
  * `context.user_role`, the org-domain recompute (at boot, on user changes, then
  * hourly) and the daily `org.snapshot` (60 s after boot, then whenever the
- * hourly tick finds 24 h have passed). One timer, no new cadence per feature.
+ * hourly tick finds 24 h have passed) and the hourly `org.activity` rollup.
+ * One timer, no new cadence per feature.
  * A no-op when telemetry is off.
  */
 export function startTelemetryTicker(deps: SnapshotDeps): void {
@@ -187,6 +155,7 @@ export function startTelemetryTicker(deps: SnapshotDeps): void {
       );
     }
     await emitOrgSnapshotIfDue(deps);
+    flushOrgActivity();
   };
 
   Promise.resolve(deps.getConfig(ORG_DOMAIN_KEY))

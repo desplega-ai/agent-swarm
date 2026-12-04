@@ -12,6 +12,7 @@ describe("visibleOnboardingSteps", () => {
     expect(ids(steps)).toEqual([
       "connect",
       "name",
+      "source",
       "ai",
       "agents",
       "memory",
@@ -24,7 +25,13 @@ describe("visibleOnboardingSteps", () => {
   test("an API without the files step hides it, even with a files signal", () => {
     const steps = visibleOnboardingSteps({ steps: withoutFiles }, { files: { enabled: true } });
     expect(ids(steps)).not.toContain("files");
-    expect(steps).toHaveLength(7);
+    expect(steps).toHaveLength(8);
+  });
+
+  test("an API without the source step hides it", () => {
+    const { source: _source, ...withoutSource } = allSteps;
+    expect(ids(visibleOnboardingSteps({ steps: withoutSource }, {}))).not.toContain("source");
+    expect(ids(visibleOnboardingSteps({ steps: allSteps }, {}))).toContain("source");
   });
 
   test("an API without the files signal hides it", () => {
@@ -38,7 +45,7 @@ describe("visibleOnboardingSteps", () => {
   });
 
   test("no payload yet: the always-on steps only", () => {
-    expect(ids(visibleOnboardingSteps(null, null))).toEqual(ids(withoutFilesList()));
+    expect(ids(visibleOnboardingSteps(null, null))).toEqual(ids(alwaysOnList()));
   });
 
   test("the same list returns the same array", () => {
@@ -48,6 +55,6 @@ describe("visibleOnboardingSteps", () => {
   });
 });
 
-function withoutFilesList() {
-  return ONBOARDING_STEPS.filter(({ id }) => id !== "files");
+function alwaysOnList() {
+  return ONBOARDING_STEPS.filter(({ id }) => id !== "files" && id !== "source");
 }

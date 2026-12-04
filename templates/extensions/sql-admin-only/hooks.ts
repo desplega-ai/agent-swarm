@@ -9,21 +9,22 @@ const SQL_TOOLS = new Set(["db-query"]);
 const manifest = {
   name: "sql-admin-only",
   description: "Blocks db-query tool calls on tasks created by a non-admin user",
-  version: "1.1.0",
+  version: "1.2.0",
   runtime: "api",
   assets: { hooks: "hooks.ts" },
   config,
 } as const;
 
-/**
- * The task's creator and that user's `users.role`, the role the swarm shows for a
- * requester (for example "Alice (admin)"). RBAC roles do not work here: every user is
- * created with the RBAC `admin` role.
- */
-export const CREATOR_SQL = `SELECT t.requestedByUserId, u.role
+/** The task creator and whether that user holds the built-in admin role. */
+export const CREATOR_SQL = `SELECT t."requestedByUserId", CASE WHEN EXISTS (
+  SELECT 1 FROM users u
+  JOIN principal_roles pr ON pr."principalId" = u.id AND pr."principalType" = 'user'
+  JOIN roles r ON r.id = pr."roleId"
+  WHERE u.id = t."requestedByUserId" AND u.status = 'active' AND u."mergedIntoUserId" IS NULL
+    AND r.id = 'rbac-role-admin'
+) THEN 1 ELSE 0 END AS "isAdmin"
 FROM agent_tasks t
-LEFT JOIN users u ON u.id = t.requestedByUserId
-WHERE t.id = ?`;
+WHERE t.id = $1`;
 
 type Envelope = { success?: boolean; data?: { rows?: unknown[] }; rows?: unknown[] } | null;
 
@@ -66,7 +67,7 @@ const extension: SwarmExtension<typeof manifest> = (api) => {
 
     // Creator lookup. A failed lookup blocks this SQL call only (fail closed).
     let creator: string;
-    let role: string;
+    let isAdmin: boolean;
     try {
       const q = (await withDeadline(
         ctx.swarm.db_query({ sql: CREATOR_SQL, params: [taskId] }),
@@ -80,7 +81,7 @@ const extension: SwarmExtension<typeof manifest> = (api) => {
       // allow, the same as a missing header. Errors and timeouts above still block.
       if (!row) return;
       creator = String(cell(row, 0, "requestedByUserId") ?? "");
-      role = String(cell(row, 1, "role") ?? "");
+      isAdmin = Number(cell(row, 1, "isAdmin")) === 1;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       const reason = `${tool} is restricted to admin task creators, and the creator of task ${taskId} could not be verified (${message}).`;
@@ -89,9 +90,9 @@ const extension: SwarmExtension<typeof manifest> = (api) => {
     }
 
     if (!creator) return;
-    if (role.trim().toLowerCase() === "admin") return;
+    if (isAdmin) return;
 
-    const reason = `${tool} is restricted to admin task creators. Task ${taskId} was created by user ${creator}, whose role is ${role ? `"${role}"` : "not set"}.`;
+    const reason = `${tool} is restricted to admin task creators. Task ${taskId} was created by user ${creator}, who does not hold the RBAC admin role.`;
     ctx.log.warn(reason, { tool, taskId, requestedByUserId: creator });
     return block(reason);
   });

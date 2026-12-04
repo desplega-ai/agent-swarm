@@ -20,6 +20,18 @@ async function removeDb(path: string): Promise<void> {
   }
 }
 
+/**
+ * Open a fully migrated file DB. The preload template already holds the full
+ * schema, so writing it to disk skips one replay of every migration: each
+ * upgrade test used to replay the chain twice and timed out on loaded CI runners.
+ */
+async function initMigratedFileDb(path: string): Promise<void> {
+  closeDb();
+  await removeDb(path);
+  if (globals.__savedAssetKeyTemplate) await Bun.write(path, globals.__savedAssetKeyTemplate);
+  initDb(path);
+}
+
 /** Migration 253's triggers read agent_tasks."key", so a pre-115 fixture predates them too. */
 function dropMigration253ForHistoricalFixture(): void {
   const db = getDb();
@@ -197,8 +209,7 @@ describe("asset namespace key migrations", () => {
       "SELECT \"notnull\", dflt_value FROM pragma_table_info('inbox_item_state') WHERE name = 'lastReadAt'",
     );
     expect(column).toEqual({ notnull: 0, dflt_value: null });
-    closeDb();
-    initDb(INBOX_UPGRADE_DB);
+    await initMigratedFileDb(INBOX_UPGRADE_DB);
     try {
       const user = await createUser({ name: "Upgrade User", email: "inbox-upgrade@example.com" });
       const readAt = "2026-01-01T00:00:00.000Z";
@@ -277,8 +288,7 @@ describe("asset namespace key migrations", () => {
   });
 
   test("migration 129 preserves existing history rows while widening entity types", async () => {
-    closeDb();
-    initDb(HISTORY_REBUILD_DB);
+    await initMigratedFileDb(HISTORY_REBUILD_DB);
 
     const historyId = crypto.randomUUID();
     const entityId = crypto.randomUUID();
@@ -366,8 +376,7 @@ describe("asset namespace key migrations", () => {
   });
 
   test("upgrades a historical database, backfills attachment mappings, and is repeatable", async () => {
-    closeDb();
-    initDb(HISTORICAL_DB);
+    await initMigratedFileDb(HISTORICAL_DB);
     dropMigration115ForHistoricalFixture();
 
     const now = new Date().toISOString();
@@ -431,8 +440,7 @@ describe("asset namespace key migrations", () => {
   });
 
   test("preserves asset keys when upgrading a legacy restrictive task status schema", async () => {
-    closeDb();
-    initDb(LEGACY_STATUS_DB);
+    await initMigratedFileDb(LEGACY_STATUS_DB);
     dropMigration115ForHistoricalFixture();
 
     const schema = getDb()

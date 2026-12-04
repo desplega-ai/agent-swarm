@@ -437,6 +437,7 @@ export const AA_UNMATCHED_CONFIG_IDS: Record<string, string> = {
   "claude-opus-5.5": "released after the 2026-06-12 AA snapshot",
   "claude-fable-5.1": "released after the 2026-06-12 AA snapshot",
   "pi-deepseek-v4.1-flash": "released after the 2026-06-12 AA snapshot",
+  "pi-deepseek-v4.1-flash-1017": "released after the 2026-06-12 AA snapshot",
   "pi-glm-5.3": "released after the 2026-06-12 AA snapshot",
   "pi-glm-5.3-flash": "released after the 2026-06-12 AA snapshot",
   "pi-qwen3.8-max-0902": "released after the 2026-06-12 AA snapshot",
@@ -466,6 +467,8 @@ export const AA_UNMATCHED_CONFIG_IDS: Record<string, string> = {
   "codex-6.1-sol": "released after the 2026-06-12 AA snapshot",
   "codex-5.6": "released after the 2026-06-12 AA snapshot",
   "codex-6.1-terra": "released after the 2026-06-12 AA snapshot",
+  "codex-6.2-sol": "released after the 2026-06-12 AA snapshot",
+  "codex-6.2-astra": "released after the 2026-06-12 AA snapshot",
 };
 
 /** Joined blocks, built eagerly so a mapping → missing-row typo fails at import. */

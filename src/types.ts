@@ -129,38 +129,38 @@ export const DEFAULT_MODEL_TIER_MAP: Record<ProviderName, Record<ModelTier, stri
     smol: "claude-haiku-5-5",
     regular: "claude-sonnet-5-5",
     smart: "claude-opus-5-5",
-    ultra: "claude-fable-5-1",
+    ultra: "claude-fable-5-2",
   },
   // The newest model of each GPT family (luna, terra, sol, astra) in the
   // catalog; apps/ui/src/lib/model-catalog-drift.test.ts fails when one ages.
   codex: {
     smol: "gpt-6-luna",
     regular: "gpt-6.1-terra",
-    smart: "gpt-6.1-sol",
-    ultra: "gpt-6-astra",
+    smart: "gpt-6.2-sol",
+    ultra: "gpt-6.2-astra",
   },
   pi: {
-    smol: "openrouter/deepseek/deepseek-v4.1-flash",
-    regular: "openrouter/deepseek/deepseek-v4.1-flash",
-    smart: "openrouter/deepseek/deepseek-v4-pro-0813",
+    smol: "openrouter/deepseek/deepseek-v4.1-flash-1017",
+    regular: "openrouter/deepseek/deepseek-v4.1-flash-1017",
+    smart: "openrouter/moonshotai/kimi-k3.1-pro",
     ultra: "openrouter/anthropic/claude-opus-5.5",
   },
   opencode: {
-    smol: "openrouter/deepseek/deepseek-v4.1-flash",
-    regular: "openrouter/deepseek/deepseek-v4.1-flash",
-    smart: "openrouter/deepseek/deepseek-v4-pro-0813",
+    smol: "openrouter/deepseek/deepseek-v4.1-flash-1017",
+    regular: "openrouter/deepseek/deepseek-v4.1-flash-1017",
+    smart: "openrouter/moonshotai/kimi-k3.1-pro",
     ultra: "openrouter/anthropic/claude-opus-5.5",
   },
   dsh: {
-    smol: "openrouter/deepseek/deepseek-v4.1-flash",
-    regular: "openrouter/deepseek/deepseek-v4.1-flash",
-    smart: "openrouter/deepseek/deepseek-v4-pro-0813",
+    smol: "openrouter/deepseek/deepseek-v4.1-flash-1017",
+    regular: "openrouter/deepseek/deepseek-v4.1-flash-1017",
+    smart: "openrouter/moonshotai/kimi-k3.1-pro",
     ultra: "openrouter/anthropic/claude-opus-5.5",
   },
   // Bare Cursor model ids (`Cursor.models.list()`); reasoning effort rides in
   // the model's own params (see src/providers/cursor-adapter.ts).
   cursor: {
-    smol: "gpt-5.4-mini",
+    smol: "gpt-5.6-luna",
     regular: "claude-sonnet-5-5",
     smart: "claude-opus-5-5",
     ultra: "claude-fable-5-1",
@@ -189,11 +189,12 @@ export const DEFAULT_MODEL_TIER_MAP: Record<ProviderName, Record<ModelTier, stri
     ultra: "grok-4.7",
   },
   // fx runs these on its `openrouter` custom connection (OPENROUTER_API_KEY),
-  // pi's tested OpenRouter set; each ran under fx 0.0.15 (2026-10-29 probe).
+  // pi's OpenRouter set. The 2026-10-29 fx 0.0.15 probe ran the earlier
+  // deepseek-v4.1-flash / v4-pro pair, not kimi-k3.1-pro or the -1017 flash.
   fx: {
-    smol: "openrouter/deepseek/deepseek-v4.1-flash",
-    regular: "openrouter/deepseek/deepseek-v4.1-flash",
-    smart: "openrouter/deepseek/deepseek-v4-pro-0813",
+    smol: "openrouter/deepseek/deepseek-v4.1-flash-1017",
+    regular: "openrouter/deepseek/deepseek-v4.1-flash-1017",
+    smart: "openrouter/moonshotai/kimi-k3.1-pro",
     ultra: "openrouter/anthropic/claude-opus-5.5",
   },
   // ACP has no portable tier-to-model mapping. Operators may set an explicit
@@ -495,6 +496,7 @@ export const AgentTaskSourceSchema = z.enum([
   "jira",
   "comb",
   "chat",
+  "alert",
 ]);
 export type AgentTaskSource = z.infer<typeof AgentTaskSourceSchema>;
 
@@ -552,6 +554,25 @@ export const ModelProfileCredentialsSchema = z.record(
 );
 export type ModelProfileCredentials = z.infer<typeof ModelProfileCredentialsSchema>;
 
+/** The columns a `<harness>-<tier>` seed writes; a PATCH with them resets the profile. */
+export const ModelProfileSeedDefaultsSchema = z.object({
+  model: z.string(),
+  effort: z.null(),
+  allowCustomModel: z.boolean(),
+  description: z.string(),
+  fallbacks: z.array(z.string()),
+  credentials: z.null(),
+});
+export type ModelProfileSeedDefaults = z.infer<typeof ModelProfileSeedDefaultsSchema>;
+
+/**
+ * `default`: every column is the seed's. `refresh-pending`: only the model
+ * differs and it is one the tier once shipped, so the next boot moves it.
+ * `edited`: anything else; the boot refresh leaves it alone.
+ */
+export const ModelProfileSeedStateSchema = z.enum(["default", "refresh-pending", "edited"]);
+export type ModelProfileSeedState = z.infer<typeof ModelProfileSeedStateSchema>;
+
 export const ModelProfileSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -572,6 +593,20 @@ export const ModelProfileSchema = z.object({
   fallbacks: z.array(z.string()),
   createdAt: z.string(),
   lastUpdatedAt: z.string(),
+  /**
+   * Seed status, on every REST response: null for a custom profile,
+   * `{ source: "agent-config" }` for migration 220's rows, and for a tier
+   * seed its tier, state and the seed's own column values.
+   */
+  seed: z
+    .object({
+      source: z.enum(["tier", "agent-config"]),
+      tier: ModelTierSchema.optional(),
+      state: ModelProfileSeedStateSchema.optional(),
+      defaults: ModelProfileSeedDefaultsSchema.optional(),
+    })
+    .nullable()
+    .optional(),
 });
 export type ModelProfile = z.infer<typeof ModelProfileSchema>;
 
@@ -590,6 +625,22 @@ export const ModelGroupSchema = z.object({
   members: z.array(z.string()),
   createdAt: z.string(),
   lastUpdatedAt: z.string(),
+  /**
+   * Seed status, on every REST response: null for a custom group. A tier seed's
+   * state is `default` while its description and member order match what the
+   * boot seed would write today, else `edited` (also when a new harness seed
+   * appeared after the group was seeded). PUT `defaults.members` and PATCH
+   * `defaults.description` reset it.
+   */
+  seed: z
+    .object({
+      source: z.literal("tier"),
+      tier: ModelTierSchema,
+      state: z.enum(["default", "edited"]),
+      defaults: z.object({ description: z.string(), members: z.array(z.string()) }),
+    })
+    .nullable()
+    .optional(),
 });
 export type ModelGroup = z.infer<typeof ModelGroupSchema>;
 
@@ -721,6 +772,26 @@ export const SteeringSourceSchema = z.enum([
 ]);
 export type SteeringSource = z.infer<typeof SteeringSourceSchema>;
 
+/**
+ * A file a steering message points at: a snapshot of one task attachment taken
+ * when the message was sent. `taskId` is the task the file lives on, which
+ * stays the same when the message is carried to a successor task.
+ */
+export const SteeringAttachmentSchema = z
+  .object({
+    id: z.string(),
+    taskId: z.string(),
+    name: z.string(),
+    mimeType: z.string().optional(),
+    sizeBytes: z.number().int().min(0).optional(),
+  })
+  .openapi("SteeringAttachment");
+export type SteeringAttachment = z.infer<typeof SteeringAttachmentSchema>;
+export const SteeringAttachmentsSchema = z.array(SteeringAttachmentSchema);
+
+/** At most this many files on one steering message. */
+export const MAX_STEERING_ATTACHMENTS = 20;
+
 export const SteeringMessageSchema = z
   .object({
     id: z.uuid(),
@@ -741,6 +812,8 @@ export const SteeringMessageSchema = z
     handledAt: z.iso.datetime().optional(),
     /** accept-steer's optional note describing how the steering was incorporated. */
     handledNote: z.string().optional(),
+    /** Files attached to the message. Absent: a text-only message. */
+    attachments: z.array(SteeringAttachmentSchema).optional(),
   })
   .openapi("SteeringMessage");
 export type SteeringMessage = z.infer<typeof SteeringMessageSchema>;
@@ -1319,12 +1392,23 @@ export type TaskAttachment = z.infer<typeof TaskAttachmentSchema>;
 // User Identity Types
 // ============================================================================
 
+export const UserTitleFields = {
+  title: z.string().optional().describe("Free-form profile title."),
+  role: z.string().optional().openapi({ deprecated: true }).describe("Deprecated alias for title."),
+};
+
+export function userTitleFieldsAgree({ title, role }: { title?: string; role?: string }): boolean {
+  return title === undefined || role === undefined || title === role;
+}
+
+export const USER_TITLE_CONFLICT = "title and role must match when both are provided";
+
 export const UserSchema = z
   .object({
     id: z.string(),
     name: z.string().min(1),
     email: z.string().optional(),
-    role: z.string().optional(),
+    ...UserTitleFields,
     notes: z.string().optional(),
     emailAliases: z.array(z.string()).default([]),
     preferredChannel: z.string().default("slack"),
@@ -1391,7 +1475,11 @@ export const RbacRoleSchema = z
     isBuiltin: z.boolean(),
     grantsAll: z.boolean(),
     primary: z.boolean(),
+    createdAt: z.string(),
     verbs: z.array(z.string()),
+    sections: z.array(z.string()),
+    areas: z.record(z.string(), z.enum(["none", "view", "manage"])).optional(),
+    holders: z.number(),
   })
   .openapi("RbacRole");
 
@@ -1915,6 +2003,8 @@ export const AgentCredStatusSchema = z
     bedrock: AgentBedrockStatusSchema.nullable().default(null),
     /** Pi-mono only: the `opencode-go` model ids the worker's pi-ai resolves. */
     opencodeGo: AgentOpencodeGoStatusSchema.nullable().default(null),
+    /** Provider-qualified Pi models available to the worker's model picker. */
+    piModelIds: z.array(z.string()).optional(),
     /** ACP options advertised by the most recently created session. */
     acp: AgentAcpStatusSchema.nullable().default(null),
   })
@@ -2284,6 +2374,8 @@ export const EventNameSchema = z.enum([
   "script.global_upsert",
   // Schedule events
   "schedule.deleted",
+  // Data events (data-query; the adoption metric reads these)
+  "data.query",
 ]);
 
 export const SwarmEventSchema = z
@@ -2868,7 +2960,19 @@ export type ExecutorMeta = z.infer<typeof ExecutorMetaSchema> & {
    * effect should forward it so a timed-out step stops instead of finishing.
    */
   signal?: AbortSignal;
+  /**
+   * Runtime-only. The swarm-script executor writes the script name it looked
+   * up and the source it ran here, so the attempt's history row records what
+   * ran even when the catalog changes or the step fails before any output.
+   */
+  scriptRun?: ScriptRunCapture;
 };
+
+/** What one swarm-script execution resolved; see `ExecutorMeta.scriptRun`. */
+export interface ScriptRunCapture {
+  scriptName?: string;
+  source?: string;
+}
 
 // --- Validation ---
 
@@ -3226,6 +3330,56 @@ export const WebhookDeliveryFilterSchema = z
   );
 export type WebhookDeliveryFilter = z.infer<typeof WebhookDeliveryFilterSchema>;
 
+/** Bus events that start workflows with a matching `event` trigger. */
+export const WORKFLOW_EVENT_TRIGGER_NAMES = [
+  "slack.message",
+  "azure-devops.work_item.assigned",
+  "azure-devops.work_item.commented",
+  "github.pull_request.opened",
+  "github.pull_request.ready_for_review",
+  "github.pull_request.synchronize",
+  "github.pull_request.closed",
+  "github.issue.opened",
+  "github.issue.assigned",
+  "github.issue.labeled",
+  "github.issue_comment.created",
+  "github.check_suite.completed",
+  "jira.issue.assigned",
+  "jira.issue.commented",
+  "jira.issue.transitioned",
+] as const;
+export type WorkflowEventTriggerName = (typeof WORKFLOW_EVENT_TRIGGER_NAMES)[number];
+
+const matchValue = (what: string) =>
+  z.string().trim().min(1).describe(`${what} Compared case-insensitively.`);
+
+export const EventTriggerMatchSchema = z
+  .object({
+    repo: matchValue("GitHub repository `owner/name` (payload `repo`)."),
+    project: matchValue("Jira project key (payload `project`)."),
+    label: matchValue(
+      "Label. On a `labeled` event, the label the event added; otherwise any current label (payload `labels`).",
+    ),
+    assignee: matchValue(
+      "Assignee. On an `assigned` event, the new assignee (GitHub login, Jira display name or accountId); otherwise any current assignee.",
+    ),
+    status: matchValue("Jira status the issue moved to (payload `status`)."),
+  })
+  .partial()
+  .strict()
+  .describe(
+    "Start a run only when every given field matches the event payload. A field the payload lacks never matches.",
+  );
+export type EventTriggerMatch = z.infer<typeof EventTriggerMatchSchema>;
+export type EventTriggerMatchField = keyof EventTriggerMatch;
+
+/** Match fields an event trigger accepts, by event family. */
+export function eventTriggerMatchFields(eventName: string): EventTriggerMatchField[] {
+  if (eventName.startsWith("github.")) return ["repo", "label", "assignee"];
+  if (eventName.startsWith("jira.")) return ["project", "label", "assignee", "status"];
+  return [];
+}
+
 export const TriggerConfigSchema = z
   .discriminatedUnion("type", [
     z.object({
@@ -3266,14 +3420,25 @@ export const TriggerConfigSchema = z
     }),
     z.object({
       type: z.literal("event"),
-      eventName: z.enum([
-        "slack.message",
-        "azure-devops.work_item.assigned",
-        "azure-devops.work_item.commented",
-      ]),
+      eventName: z.enum(WORKFLOW_EVENT_TRIGGER_NAMES),
+      match: EventTriggerMatchSchema.optional(),
     }),
   ])
   .superRefine((trigger, ctx) => {
+    if (trigger.type === "event" && trigger.match) {
+      const allowed = eventTriggerMatchFields(trigger.eventName);
+      for (const field of Object.keys(trigger.match)) {
+        if (!allowed.includes(field as EventTriggerMatchField)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: allowed.length
+              ? `match.${field} is not supported on ${trigger.eventName}; use ${allowed.join(", ")}`
+              : `${trigger.eventName} takes no match fields`,
+            path: ["match", field],
+          });
+        }
+      }
+    }
     if (trigger.type === "webhook" && trigger.verification && !trigger.hmacSecret) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
@@ -3899,6 +4064,10 @@ export const ScriptRunSchema = z
     requestedByUserId: z.string().optional(),
     /** Task whose session launched the run; the follow-up re-delegation guard reads it. */
     sourceTaskId: z.string().optional(),
+    /** Workflow step that ran this script (`workflowRunId` set) or whose script called it. */
+    sourceStepId: z.string().optional(),
+    /** Set only on the row of a workflow swarm-script step: the run that step belongs to. */
+    workflowRunId: z.string().optional(),
   })
   .openapi("ScriptRun");
 export type ScriptRun = z.infer<typeof ScriptRunSchema>;

@@ -24,9 +24,27 @@ export interface SpanOptions {
   kind?: SwarmSpanKind;
 }
 
+import { AsyncLocalStorage } from "node:async_hooks";
+import type { PostgresStats } from "@desplega/storage";
+import type { SwarmStateStats } from "./be/swarm-state-stats";
 // eslint-disable-next-line import/no-duplicates -- type-only import, no side-effects
 import type { SessionCostMetric } from "./otel-impl";
 export type { SessionCostMetric };
+
+export type DbSystem = "sqlite" | "postgresql";
+
+export interface DbStatementMetric {
+  system: DbSystem;
+  sql: string;
+  durationMs: number;
+}
+
+export interface DbTransactionMetric {
+  system: DbSystem;
+  attempts: number;
+  retries: readonly string[];
+  outcome: "commit" | "rollback" | "exhausted";
+}
 
 export interface DbRetentionSweepMetric {
   table: string;
@@ -79,6 +97,7 @@ let realWithRemoteContext:
   | (<T>(carrier: Record<string, unknown>, fn: () => Promise<T> | T) => Promise<T>)
   | undefined;
 let realWithSpanContext: (<T>(span: SwarmSpan, fn: () => T) => T) | undefined;
+let realRunDetached: (<T>(fn: () => T) => T) | undefined;
 let realInjectTraceContext:
   | ((headers: Record<string, string>) => Record<string, string>)
   | undefined;
@@ -89,6 +108,12 @@ let realRecordDbRetentionStatement:
   | ((table: string, dryRun: boolean, durationMs: number) => void)
   | undefined;
 let realRecordSlackReactionInvalidName: ((event: string) => void) | undefined;
+let realRecordDbStatement: ((m: DbStatementMetric) => void) | undefined;
+let realRecordDbTransaction: ((m: DbTransactionMetric) => void) | undefined;
+let realStartPostgresStatsMetrics:
+  | ((read: () => Promise<PostgresStats | null>) => void)
+  | undefined;
+let realStartSwarmStateMetrics: ((read: () => Promise<SwarmStateStats>) => void) | undefined;
 
 export function isOtelEnabled(): boolean {
   return otelConfigured();
@@ -103,9 +128,32 @@ export function isPollTracingEnabled(): boolean {
   return envFlagEnabled("OTEL_TRACE_POLL");
 }
 
+/** A span per database statement under the request span. Off by default: high volume. */
+export function isDbStatementTracingEnabled(): boolean {
+  return envFlagEnabled("OTEL_TRACE_DB_STATEMENTS");
+}
+
 /** Mirror the API's console output to the OTLP collector as log records. Off by default. */
 export function isApiLogExportEnabled(): boolean {
   return envFlagEnabled("OTEL_EXPORT_API_LOGS");
+}
+
+/**
+ * The API's Postgres `pg_stat_*` gauges. On by default: only `OTEL_PG_METRICS`
+ * set to false, 0, no or off turns them off. A no-op on SQLite either way.
+ */
+export function isPgMetricsEnabled(): boolean {
+  const v = (process.env.OTEL_PG_METRICS ?? "").trim().toLowerCase();
+  return !(v === "0" || v === "false" || v === "no" || v === "off");
+}
+
+/**
+ * The API's swarm state gauges (failed tasks, approvals, queue). On by default:
+ * only `OTEL_SWARM_METRICS` set to false, 0, no or off turns them off.
+ */
+export function isSwarmMetricsEnabled(): boolean {
+  const v = (process.env.OTEL_SWARM_METRICS ?? "").trim().toLowerCase();
+  return !(v === "0" || v === "false" || v === "no" || v === "off");
 }
 
 export async function initOtel(serviceRole = process.env.AGENT_ROLE || "api"): Promise<void> {
@@ -121,12 +169,17 @@ export async function initOtel(serviceRole = process.env.AGENT_ROLE || "api"): P
     realStartSpan = impl.startSpan;
     realWithRemoteContext = impl.withRemoteContext;
     realWithSpanContext = impl.withSpanContext;
+    realRunDetached = impl.runDetached;
     realInjectTraceContext = impl.injectTraceContext;
     realShutdown = impl.shutdown;
     realRecordSessionCost = impl.recordSessionCost;
     realRecordDbRetentionSweep = impl.recordDbRetentionSweep;
     realRecordDbRetentionStatement = impl.recordDbRetentionStatement;
     realRecordSlackReactionInvalidName = impl.recordSlackReactionInvalidName;
+    realRecordDbStatement = impl.recordDbStatement;
+    realRecordDbTransaction = impl.recordDbTransaction;
+    realStartPostgresStatsMetrics = impl.startPostgresStatsMetrics;
+    realStartSwarmStateMetrics = impl.startSwarmStateMetrics;
     console.log(`[OTel] enabled for ${impl.resolveServiceName(serviceRole)} (${serviceRole})`);
   } catch (error) {
     console.warn(`[OTel] disabled after initialization failure: ${error}`);
@@ -168,6 +221,20 @@ export async function withRemoteContext<T>(
   return realWithRemoteContext(carrier, fn);
 }
 
+// Taken at module load, where no request, span or DB transaction is active.
+const runContextFree = AsyncLocalStorage.snapshot();
+
+/**
+ * Run `fn` outside the caller's async context. A timer or interval armed inside
+ * `fn` fires with no request span (its work starts a new root trace) and no open
+ * DbClient transaction. Without it, a background loop armed from a request
+ * handler keeps parenting its spans to that request's trace for as long as the
+ * process lives. Wrap the arming call: `runDetached(() => setTimeout(...))`.
+ */
+export function runDetached<T>(fn: () => T): T {
+  return runContextFree(() => (realRunDetached ? realRunDetached(fn) : fn()));
+}
+
 export function injectTraceContext(headers: Record<string, string>): Record<string, string> {
   if (!otelConfigured() || !realInjectTraceContext) {
     return headers;
@@ -204,16 +271,47 @@ export function recordSlackReactionInvalidName(event: string): void {
   realRecordSlackReactionInvalidName(event);
 }
 
+/**
+ * Called after every database statement, so the disabled path is one variable
+ * check: no env read, no SQL parsing, no object allocation by the caller.
+ */
+export function recordDbStatement(system: DbSystem, sql: string, durationMs: number): void {
+  if (!realRecordDbStatement || !otelConfigured()) return;
+  realRecordDbStatement({ system, sql, durationMs });
+}
+
+export function recordDbTransaction(m: DbTransactionMetric): void {
+  if (!realRecordDbTransaction || !otelConfigured()) return;
+  realRecordDbTransaction(m);
+}
+
+/** Register the Postgres gauges over `read` (called once per metric export). No-op without OTLP. */
+export function startPostgresStatsMetrics(read: () => Promise<PostgresStats | null>): void {
+  if (!realStartPostgresStatsMetrics || !otelConfigured()) return;
+  realStartPostgresStatsMetrics(read);
+}
+
+/** Register the swarm state gauges over `read` (called once per metric export). No-op without OTLP. */
+export function startSwarmStateMetrics(read: () => Promise<SwarmStateStats>): void {
+  if (!realStartSwarmStateMetrics || !otelConfigured()) return;
+  realStartSwarmStateMetrics(read);
+}
+
 export function _resetOtelForTests() {
   initialized = false;
   realWithSpan = undefined;
   realStartSpan = undefined;
   realWithRemoteContext = undefined;
   realWithSpanContext = undefined;
+  realRunDetached = undefined;
   realInjectTraceContext = undefined;
   realShutdown = undefined;
   realRecordSessionCost = undefined;
   realRecordDbRetentionSweep = undefined;
   realRecordDbRetentionStatement = undefined;
   realRecordSlackReactionInvalidName = undefined;
+  realRecordDbStatement = undefined;
+  realRecordDbTransaction = undefined;
+  realStartPostgresStatsMetrics = undefined;
+  realStartSwarmStateMetrics = undefined;
 }

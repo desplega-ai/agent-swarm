@@ -1,6 +1,7 @@
+import { sql, sqlList } from "../db";
 import { asRecord, asRecords, expect, expectStatus, pollUntil } from "../http";
 import type { Scenario, ScenarioContext } from "../run";
-import { cleanupStack, putConfig, reloadConfig } from "./platform-helpers";
+import { cleanupStack, deleteConfig, putConfig, reloadConfig } from "./platform-helpers";
 
 // First-run onboarding: the state machine behind the dashboard setup flow, the embeddings
 // probe that saves a memory configuration, and the telemetry relay routes.
@@ -57,6 +58,7 @@ export const platformOnboarding: Scenario = {
       for (const name of [
         "connect",
         "name",
+        "source",
         "ai",
         "agents",
         "memory",
@@ -102,7 +104,7 @@ export const platformOnboarding: Scenario = {
       );
       expect(
         ctx.db.get<{ value: string }>(
-          "SELECT value FROM swarm_config WHERE key = 'onboarding_state'",
+          sql`SELECT value FROM swarm_config WHERE key = 'onboarding_state'`,
         ) !== null,
         "the state is stored in swarm_config",
       );
@@ -177,6 +179,7 @@ export const platformOnboarding: Scenario = {
           "a method of another step",
         ],
         [{ action: "skip", step: "connect" }, "skipping the connect step"],
+        [{ action: "complete", step: "source", method: "tiktok" }, "a source outside the enum"],
         [{ action: "fail", step: "ai", errorClass: "gremlins" }, "an unknown error class"],
         [{ action: "first_task", method: "suggestion" }, "first_task without a task id"],
         [{}, "an empty body"],
@@ -184,6 +187,59 @@ export const platformOnboarding: Scenario = {
       for (const [body, label] of invalid) {
         expectStatus(await ctx.api("PUT", "/api/onboarding", { body }), [400], `put ${label}`);
       }
+
+      // ── "How did you hear about us?" ───────────────────────────────────────
+      const sourceSkipped = await transition(
+        ctx,
+        { action: "skip", step: "source" },
+        "skip the source step",
+      );
+      expect(stepsOf(sourceSkipped).source?.status === "skipped", "the source step can be skipped");
+      // An answer saved anywhere else (the Home card, Settings) answers the skipped step.
+      const sourceRow = await putConfig(ctx, {
+        key: "SWARM_ORG_ACQUISITION_SOURCE",
+        value: "github",
+      });
+      cleanup.add("delete SWARM_ORG_ACQUISITION_SOURCE", () =>
+        deleteConfig(ctx, String(sourceRow.id)),
+      );
+      await reloadConfig(ctx);
+      expect(
+        await pollUntil(async () => {
+          const source = stepsOf(await onboarding(ctx)).source;
+          return source?.status === "done" && source.method === "github";
+        }, 5_000),
+        "a stored acquisition source completes the source step with its value",
+      );
+      const sourceAnswered = await transition(
+        ctx,
+        { action: "complete", step: "source", method: "other" },
+        "answer the source step",
+      );
+      expect(
+        stepsOf(sourceAnswered).source?.method === "other",
+        "a new answer replaces the method of the done step",
+      );
+      // The "Other" text: at most 120 characters.
+      expectStatus(
+        await ctx.api("PUT", "/api/config", {
+          body: {
+            scope: "global",
+            key: "SWARM_ORG_ACQUISITION_DETAIL",
+            value: "x".repeat(121),
+            isSecret: false,
+          },
+        }),
+        [400],
+        "an acquisition detail over 120 characters",
+      );
+      const detailRow = await putConfig(ctx, {
+        key: "SWARM_ORG_ACQUISITION_DETAIL",
+        value: "x".repeat(120),
+      });
+      cleanup.add("delete SWARM_ORG_ACQUISITION_DETAIL", () =>
+        deleteConfig(ctx, String(detailRow.id)),
+      );
 
       // The first task must exist.
       expectStatus(
@@ -219,8 +275,7 @@ export const platformOnboarding: Scenario = {
       const embeddingKeys = ["EMBEDDING_API_BASE_URL", "EMBEDDING_MODEL", "EMBEDDING_API_KEY"];
       const storedEmbeddingRows = () =>
         ctx.db.query<{ key: string }>(
-          "SELECT key FROM swarm_config WHERE scope = 'global' AND key IN (?, ?, ?)",
-          embeddingKeys,
+          sql`SELECT key FROM swarm_config WHERE scope = 'global' AND key IN (${sqlList(embeddingKeys)})`,
         );
       const before = storedEmbeddingRows().length;
       for (const [body, label] of [
@@ -422,6 +477,10 @@ export const platformTelemetry: Scenario = {
       );
       expect(first.source === "api-server", `the event comes from the api-server: ${first.source}`);
       expect(asRecord(first.properties).via === "settings", "the event names the `via` we sent");
+      expect(
+        asRecord(first.properties).db_engine === ctx.db.engine,
+        `an api-server event names the storage engine: got ${asRecord(first.properties).db_engine}, want ${ctx.db.engine}`,
+      );
       expect(
         typeof first.actor_anonymous_id === "string" &&
           first.actor_anonymous_id.startsWith("install_"),

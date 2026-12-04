@@ -576,6 +576,7 @@ export function mergeMcpConfig(
   taskId: string,
   contextKey?: string,
   runtimeInstanceId?: string,
+  traceHeaders?: Record<string, string>,
 ): { mcpServers: Record<string, unknown> } {
   const config: { mcpServers: Record<string, unknown> } = {
     mcpServers: { ...(baseConfig?.mcpServers ?? {}) },
@@ -607,6 +608,7 @@ export function mergeMcpConfig(
     if (runtimeInstanceId) {
       (server.headers as Record<string, string>)["X-Runtime-Instance-ID"] = runtimeInstanceId;
     }
+    Object.assign(server.headers as Record<string, string>, traceHeaders);
   }
 
   return config;
@@ -626,6 +628,7 @@ export async function createSessionMcpConfig(
   taskId: string,
   installedServers?: Record<string, Record<string, unknown>> | null,
   contextKey?: string,
+  traceHeaders?: Record<string, string>,
 ): Promise<string | null> {
   // Collect every .mcp.json from cwd up to filesystem root. Stopping at the first
   // match silently drops the swarm-managed /workspace/.mcp.json when the cloned
@@ -665,6 +668,7 @@ export async function createSessionMcpConfig(
       taskId,
       contextKey,
       swarmRuntimeInstanceId(),
+      traceHeaders,
     );
     const sessionConfigPath = `/tmp/mcp-${taskId}.json`;
     await writeFile(sessionConfigPath, JSON.stringify(config, null, 2));
@@ -741,7 +745,9 @@ export function buildClaudeCodeRuntimeEnv(
   return {
     ENABLE_TOOL_SEARCH: "true",
     CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING: "1",
-    CLAUDE_CODE_SKIP_PROMPT_HISTORY: "1",
+    // No CLAUDE_CODE_SKIP_PROMPT_HISTORY: it stops the session transcript the
+    // runner reads observedModel/observedReasoningEffort from. The runner
+    // deletes that transcript when the session ends.
     CLAUDE_CODE_DISABLE_ATTACHMENTS: "1",
     DISABLE_TELEMETRY: "1",
     DO_NOT_TRACK: "1",
@@ -1498,6 +1504,7 @@ export class ClaudeAdapter implements ProviderAdapter {
       config.taskId,
       installedServers,
       config.contextKey,
+      config.traceHeaders,
     );
 
     // Stage the system prompt on disk so it can be passed as a file path

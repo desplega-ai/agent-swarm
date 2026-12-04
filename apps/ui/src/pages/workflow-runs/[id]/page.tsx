@@ -20,19 +20,23 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { readStringParam, useUrlSearchState } from "@/hooks/use-url-search-state";
 import { foreachParentIds, parseSyntheticStepId } from "@/lib/synthetic-step-id";
 import { formatElapsed, formatSmartTime } from "@/lib/utils";
+import { scrollBehavior } from "../../../lib/scroll-behavior";
 import { MobileRunView, type StepListEntry } from "./mobile-run-view";
 
 export default function WorkflowRunDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { data: run, isLoading } = useWorkflowRun(id!);
-  const { data: workflow } = useWorkflow(run?.workflowId ?? "");
+  const { data: workflow, isError: workflowFailed } = useWorkflow(run?.workflowId ?? "");
   const retryRun = useRetryWorkflowRun();
   const isMobile = useIsMobile();
 
   const { searchParams, setParam, setParams } = useUrlSearchState();
   const selectedNodeId = readStringParam(searchParams, "node") || null;
   const expandedStepsParam = readStringParam(searchParams, "steps");
+  // A link to one stored step row (a script run's step link): node ids repeat across a retried
+  // foreach item's attempts, the row id does not.
+  const focusStepId = readStringParam(searchParams, "step") || undefined;
   const expandedStepIds = useMemo(
     () => new Set(expandedStepsParam.split(",").filter(Boolean)),
     [expandedStepsParam],
@@ -100,6 +104,27 @@ export default function WorkflowRunDetailPage() {
       return next;
     });
   }, [stepEntries, id]);
+
+  // Reveal the `?step=` row once per id: open its foreach group, expand its item (the attempt
+  // card opens its history when the row is an earlier attempt) and scroll to it. Only the
+  // definition says which nodes are foreach groups: before it arrives a child row parses as a
+  // plain step, so wait for it (or for its load to fail) before spending the one reveal.
+  const definitionSettled = workflow !== undefined || workflowFailed;
+  const revealedStepId = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!focusStepId || !definitionSettled || revealedStepId.current === focusStepId) return;
+    const target = steps.find((step) => step.id === focusStepId);
+    if (!target) return;
+    revealedStepId.current = focusStepId;
+    const { parentNodeId, itemKey } = parseSyntheticStepId(target.nodeId, foreachIds);
+    if (itemKey !== null) setGroupOpen(parentNodeId, true);
+    setParam("steps", [...new Set([...expandedStepIds, target.nodeId])].join(","));
+    requestAnimationFrame(() => {
+      stepRefs.current
+        .get(target.nodeId)
+        ?.scrollIntoView({ behavior: scrollBehavior(), block: "nearest" });
+    });
+  }, [focusStepId, definitionSettled, steps, foreachIds, expandedStepIds, setGroupOpen, setParam]);
 
   const setAllGroupsOpen = useCallback(
     (open: boolean) => {
@@ -184,7 +209,7 @@ export default function WorkflowRunDetailPage() {
       if (isMobile) return;
       requestAnimationFrame(() => {
         const el = stepRefs.current.get(ownStepIds[0] ?? nodeId);
-        el?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        el?.scrollIntoView({ behavior: scrollBehavior(), block: "nearest" });
       });
     },
     [
@@ -283,6 +308,7 @@ export default function WorkflowRunDetailPage() {
         foreachIds={foreachIds}
         selectedNodeId={selectedNodeId}
         expandedStepIds={expandedStepIds}
+        focusStepId={focusStepId}
         openGroups={openGroups}
         statusCounts={statusCounts}
         duration={duration}
@@ -469,6 +495,7 @@ export default function WorkflowRunDetailPage() {
                     onStepClick={handleStepClick}
                     onToggleStepExpand={toggleStep}
                     registerStepRef={registerStepRef}
+                    focusStepId={focusStepId}
                   />
                 ) : (
                   renderStepCard(entry.kind === "foreach" ? entry.parent : entry.step)

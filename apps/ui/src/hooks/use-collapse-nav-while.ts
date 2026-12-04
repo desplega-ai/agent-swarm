@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef } from "react";
 import { useSidebar } from "@/components/ui/sidebar";
+import { withNavInstant } from "../lib/nav-instant";
 
 // The app has one global nav, so every caller shares one count. The nav
 // expands again only when the last active caller lets go, and only if the
@@ -10,21 +11,11 @@ let collapsedByHolders = false;
 /**
  * Set the nav state with its width transition off. A route change or a
  * panel toggles the nav here, not the user, and route changes get no
- * animation (DESIGN.md § Motion). A click on the nav buttons or Cmd+B keeps
- * the 200ms transition. `.nav-instant` (globals.css) turns transitions off.
- * React commits the new width after `setOpen` returns, so the class stays for
- * two frames: the first paints the new width, then the class comes off.
+ * animation (DESIGN.md § Motion). A click on the nav buttons keeps the 200ms
+ * transition; Cmd+B is instant too (`components/ui/sidebar.tsx`).
  */
 function setNavOpenInstantly(setOpen: (open: boolean) => void, open: boolean) {
-  const root = document.documentElement;
-  root.classList.add("nav-instant");
-  setOpen(open);
-  requestAnimationFrame(() =>
-    requestAnimationFrame(() => {
-      void window.getComputedStyle(root).width;
-      root.classList.remove("nav-instant");
-    }),
-  );
+  withNavInstant(() => setOpen(open));
 }
 
 /**

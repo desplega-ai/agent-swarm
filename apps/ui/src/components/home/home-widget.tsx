@@ -1,6 +1,7 @@
 import { ChevronRight } from "lucide-react";
 import { type ReactNode, useCallback, useId, useState } from "react";
 import { Link } from "react-router-dom";
+import { useCanSeeHref } from "@/lib/command-palette/routes-context";
 import { cn } from "@/lib/utils";
 
 const COLLAPSE_KEY = "agent-swarm:home:collapsed:";
@@ -53,6 +54,7 @@ export function HomeWidget({
   bodyClassName,
   id,
   collapse,
+  actionHidden,
 }: {
   title: ReactNode;
   icon?: ReactNode;
@@ -68,6 +70,8 @@ export function HomeWidget({
   id?: string;
   /** Foldable: `id` keys the stored state, `defaultCollapsed` is the first-visit state. */
   collapse?: { id: string; defaultCollapsed?: boolean };
+  /** Fade the action out (TV mode while the pointer is idle); it stays in the layout. */
+  actionHidden?: boolean;
 }) {
   const titleId = useId();
   const bodyId = useId();
@@ -91,7 +95,8 @@ export function HomeWidget({
             aria-expanded={!collapsed}
             aria-controls={bodyId}
             aria-labelledby={titleId}
-            className="grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
+            data-slot="button"
+            className="grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 active:scale-[0.97] motion-reduce:active:scale-100"
           >
             <ChevronRight
               aria-hidden
@@ -104,7 +109,16 @@ export function HomeWidget({
           {title}
         </h2>
         {meta}
-        {action ? <div className="ml-auto flex shrink-0 items-center gap-1">{action}</div> : null}
+        {action ? (
+          <div
+            className={cn(
+              "ml-auto flex shrink-0 items-center gap-1 transition-opacity duration-200 ease-swift",
+              actionHidden && "pointer-events-none opacity-0",
+            )}
+          >
+            {action}
+          </div>
+        ) : null}
       </header>
       {children != null && children !== false && !collapsed ? (
         <div id={bodyId} className={cn("border-t border-border-subtle", bodyClassName)}>
@@ -122,6 +136,8 @@ export function HomeWidget({
 
 /** The header action of a widget: a quiet text link. */
 export function HomeWidgetLink({ to, children }: { to: string; children: ReactNode }) {
+  // An action that only opens a page the caller's role hides is left out.
+  if (!useCanSeeHref()(to)) return null;
   return (
     <Link
       to={to}

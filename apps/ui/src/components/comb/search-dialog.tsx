@@ -170,6 +170,7 @@ function SearchDialog({
     <Dialog open onOpenChange={(next) => (next ? undefined : onClose())}>
       <DialogContent
         showCloseButton={false}
+        instant
         className="top-[12vh] translate-y-0 gap-0 overflow-hidden p-0 sm:max-w-2xl"
         onOpenAutoFocus={(event) => {
           event.preventDefault();

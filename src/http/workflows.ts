@@ -1,11 +1,11 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { isConstraintViolation } from "@desplega/storage";
 import { z } from "zod";
 import { AssetKeyAuthorizationError } from "../be/asset-key-auth";
 import { resolveHttpAuditUserId, resolveHttpRequesterUserId } from "../be/audit-user";
 import {
   createWorkflow,
   deleteWorkflow,
-  getDbClient,
   getWorkflow,
   getWorkflowRun,
   getWorkflowRunStepsByRunId,
@@ -31,6 +31,7 @@ import {
   WORKFLOW_RUN_TREE_MAX_DEPTH,
   WorkflowRunTreeError,
 } from "../be/db/workflow-runs";
+import { getStorage } from "../be/storage";
 import {
   AssetKeySchema,
   AutomationIntegrationIdSchema,
@@ -70,6 +71,7 @@ import {
   readIdempotencyKey,
   replayAcceptedOperation,
 } from "./idempotency-key";
+import { refuseRestrictedWrite } from "./request-principal";
 import { route } from "./route-def";
 import { jsonError, parseBody, readWebhookBody, triggerSchemaErrorResponse } from "./utils";
 
@@ -191,6 +193,7 @@ const createWorkflowRoute = route({
     requires: z.array(AutomationIntegrationIdSchema).optional(),
     dir: z.string().min(1).startsWith("/").optional(),
     vcsRepo: z.string().min(1).optional(),
+    enabled: z.boolean().optional(),
   }),
   responses: {
     201: { description: "Workflow created", schema: WorkflowSaveResponseSchema },
@@ -358,10 +361,8 @@ const triggerWorkflowRoute = route({
     409: { description: "Idempotency-Key was already used for a different request" },
     410: { description: "The workflow triggered under this Idempotency-Key was deleted" },
   },
-  rbac: {
-    ungated:
-      "workflow runs: open to agents like the workflow tools; no verb covers them, so user roles need admin",
-  },
+  // Agents and the operator key pass (legacy policy); a user role needs the verb at admission.
+  rbac: { permission: "workflow.trigger" },
 });
 
 const validateTriggerRoute = route({
@@ -740,6 +741,7 @@ export async function handleWorkflows(
     if (idempotency === null) return true;
     const parsed = await createWorkflowRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
+    if (await refuseRestrictedWrite(req, res, myAgentId, "workflow.write.any")) return true;
     const claim: WorkflowIdempotencyClaim | undefined = idempotency && {
       ...idempotency,
       operation: "workflow.create",
@@ -800,6 +802,7 @@ export async function handleWorkflows(
       requires: parsed.body.requires,
       dir: parsed.body.dir,
       vcsRepo: parsed.body.vcsRepo,
+      enabled: parsed.body.enabled,
       createdByAgentId: myAgentId ?? undefined,
       createdBy: (await resolveHttpAuditUserId(req, myAgentId)) ?? undefined,
     };
@@ -815,7 +818,7 @@ export async function handleWorkflows(
     const warnings = await workflowSaveWarnings(parsed.body.definition, getExecutorRegistry());
     let saved: z.input<typeof WorkflowSaveResponseSchema>;
     try {
-      saved = await getDbClient().transaction(async () => {
+      saved = await getStorage().transaction(async () => {
         // Before the insert: a concurrent winner's workflow holds the same name.
         await assertWorkflowIdempotencyKeyUnused(claim);
         const workflow = await createWorkflow(data, "api");
@@ -829,7 +832,9 @@ export async function handleWorkflows(
       });
     } catch (err) {
       // A concurrent request with this key committed first; nothing of this one did.
-      if (err instanceof IdempotencyKeyTakenError) {
+      // On an engine with concurrent writers the loser can also fail on the
+      // winner's workflow name (a unique violation) before it sees the key.
+      if (err instanceof IdempotencyKeyTakenError || isConstraintViolation(err, "unique")) {
         if (await replayAcceptedOperation(res, claim, replayCreate)) return true;
       }
       throw err;
@@ -862,6 +867,7 @@ export async function handleWorkflows(
   if (patchWorkflowNodeRoute.match(req.method, pathSegments)) {
     const parsed = await patchWorkflowNodeRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
+    if (await refuseRestrictedWrite(req, res, myAgentId, "workflow.write.any")) return true;
     const { id, nodeId } = parsed.params;
 
     const updatedBy0 = (await resolveHttpAuditUserId(req, myAgentId)) ?? undefined;
@@ -900,6 +906,7 @@ export async function handleWorkflows(
   if (patchWorkflowRoute.match(req.method, pathSegments)) {
     const parsed = await patchWorkflowRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
+    if (await refuseRestrictedWrite(req, res, myAgentId, "workflow.write.any")) return true;
     const { id } = parsed.params;
 
     const updatedBy1 = await resolveHttpAuditUserId(req, myAgentId);
@@ -962,6 +969,7 @@ export async function handleWorkflows(
   if (updateWorkflowRoute.match(req.method, pathSegments)) {
     const parsed = await updateWorkflowRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
+    if (await refuseRestrictedWrite(req, res, myAgentId, "workflow.write.any")) return true;
     const { id } = parsed.params;
     const body = parsed.body;
 
@@ -1061,6 +1069,7 @@ export async function handleWorkflows(
   if (deleteWorkflowRoute.match(req.method, pathSegments)) {
     const parsed = await deleteWorkflowRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
+    if (await refuseRestrictedWrite(req, res, myAgentId, "workflow.write.any")) return true;
     try {
       const deleted = await deleteWorkflow(parsed.params.id, "api");
       res.writeHead(deleted ? 204 : 404);

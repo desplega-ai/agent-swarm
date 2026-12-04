@@ -367,6 +367,13 @@ export const configs: HarnessConfig[] = [
     provider: "pi",
     model: "openrouter/deepseek/deepseek-v4.1-flash",
   },
+  // 2026-10-17 dated DeepSeek V4.1 Flash release (the swarm's smol tier model).
+  {
+    id: "pi-deepseek-v4.1-flash-1017",
+    label: "pi-mono / DeepSeek V4.1 Flash 1017 (OpenRouter)",
+    provider: "pi",
+    model: "openrouter/deepseek/deepseek-v4.1-flash-1017",
+  },
   {
     id: "pi-glm-5.3",
     label: "pi-mono / GLM 5.3 (OpenRouter)",
@@ -827,6 +834,19 @@ export const configs: HarnessConfig[] = [
     label: "Codex / gpt-6.1-terra",
     provider: "codex",
     model: "gpt-6.1-terra",
+  },
+  // 2026-11-17 snapshot refresh: models.dev added gpt-6.2-sol and gpt-6.2-astra.
+  {
+    id: "codex-6.2-sol",
+    label: "Codex / gpt-6.2-sol",
+    provider: "codex",
+    model: "gpt-6.2-sol",
+  },
+  {
+    id: "codex-6.2-astra",
+    label: "Codex / gpt-6.2-astra",
+    provider: "codex",
+    model: "gpt-6.2-astra",
   },
 ];
 

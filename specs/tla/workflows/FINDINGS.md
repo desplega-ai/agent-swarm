@@ -21,6 +21,7 @@ handlers, user cancel, user retry, crash). Code map: `ACTIONS.md`. Calibration: 
 | Partly closed by #3019 (CX8 before the poller claims the retry; repro `CX8: the join does not fire while a branch is pending its retry`) | **1** |
 | Open counterexamples on `main` @ `1f28a0c91` (CX17, CX18, pre-existing, found by the new `JoinWaitsForRetry`) | **2**, no repro test yet |
 | Closed by #3215 (the `Long.cfg` crash trace: a crash between the task insert and the park dispatched a second task) | **1** |
+| Open counterexamples on `main` @ `22357a328` (CX19 from #3851) | **1**, no repro test yet |
 | Dropped as model drift | **0** (false-positive rate 0 / 7) |
 
 CX1-CX7 each have a repro in `src/tests/workflow-tla-races.test.ts`. The tests call the
@@ -1216,3 +1217,198 @@ Every config keeps its verdict and distinct-state count from the #3215 table abo
 `workflow-agent-task-retry` + `workflow-finalization-races` + `workflow-parallel-park` +
 `workflow-retry-v2`: 121 pass / 0 fail / 0 `test.failing`. #3476's e2e scenario
 `workflow-executable-config-sources` passes.
+
+## Sync with #3485, #3494 and #3562 (`main` @ `514621abb`)
+
+#3494 decides a run's principal from the pinned definition inside the run-creation transaction and
+stores it as one more column of the same INSERT, so `IStart` is unchanged. The `swarm-script` and
+`sub-workflow` executors now refuse with a failed result, before any side effect, when that
+principal is refused (a creator-owned workflow last edited by another non-lead agent). For
+`sub-workflow` the refusal sits next to the existing pre-start refusals (depth, recursion, a missing
+or disabled child workflow), after the read of the attempt's child and before the child start. The
+model had no such branch: `ChildStart` with no child always started one. It now may also go to the
+fenced `XFail` when `"fail"` is in `BranchOutcomes`. That is redundant on a first call (`XRun` / `P5`
+already pick `fail`) and new on a re-claimed row (`XChild`) whose first call crashed before the
+refusal. `Probe-child-run-refusal.cfg` (new) is `Probe-child-run-crash.cfg` with
+`BranchOutcomes = {"async", "fail"}` and holds. Only `Probe-child-run-unreadable.cfg` has both
+`ChildRunResume` and `"fail"`; it keeps its CX14 verdict.
+
+#3485 makes the approval resume route on the stored request bound to the step instead of the event
+payload; approval steps are a node kind the model does not have, so no action changes.
+
+#3562 adds Postgres as a second storage engine. No modelled guard, ordering or write path changes.
+Every guarded statement the model encodes (the step fence, the waiting park, the retry claim and
+drop, the due-retry scan with its run-status filter, the stuck-run and settled-child scans, the
+lineage walk, the attempt check of a child-run insert) moved verbatim into the shared workflows
+repository (`packages/storage/src/repositories/workflows.ts`), with dialect copies of the scans that
+read `rowid`; some list queries gained an explicit insertion-order `ORDER BY`, which no guard reads.
+Every transaction now goes through `getStorage().transaction`. On SQLite it is the same FIFO-locked
+`BEGIN IMMEDIATE` client, moved to `packages/storage-sqlite`. A callback may now run more than once
+(a Postgres serialization retry, the test-only `--tx-replay`), and the process-local marks a claim
+sets inside it (`executingSteps`, the successor hold) are given back on each rolled-back attempt
+(`onAttemptRollback`), so a committed attempt is still one atomic action and a rolled-back one
+leaves no state. The model checks the SQLite engine. On Postgres the database serializes the row
+writes, but the process-local reads inside a transaction (`hasOwedSuccessors`, `executingSteps`)
+are not part of that serialization; the model assumes them atomic with the transaction, as on
+SQLite.
+
+ACTIONS.md notes all three, re-pins every `src/workflows` line on `main`, and points the moved SQL
+at the repositories.
+
+Re-run with tla2tools 2026.11.19, BFS, `-workers 4 -deadlock` (`-workers 8` for
+`Probe-join-retry-sweep.cfg`). Every config keeps its verdict, and every config that holds keeps
+its distinct-state count (distinct states at a violation vary with worker scheduling).
+`src/tests/workflow-tla-races.test.ts` + `workflow-sub-workflow` + `workflow-cascade-cancel` +
+`workflow-agent-task-retry` + `workflow-finalization-races` + `workflow-parallel-park` +
+`workflow-retry-v2` + `workflow-hitl-routing` + `workflow-replay` + `workflow-definition-pinning`:
+168 pass / 0 fail / 0 `test.failing`.
+
+| Config | Result | Distinct states | Trace |
+|---|---|---|---|
+| `Workflows.cfg` | `JoinWaitsForBranches` violated (CX8) | 30,581 | 23 |
+| `Long.cfg` | `JoinWaitsForBranches` violated (CX8) | 2,234,071 | 27 |
+| `Fix-CX1` .. `Fix-CX7`, `Fix-CX11`, `Fix-CX13` | all hold | unchanged | - |
+| `Ctl-*`, calibration | same verdicts | - | - |
+| `Probe-child-run.cfg` / control | holds / CX12 found | 7,825,516 / 1,085,531 | - / 39 |
+| `Probe-child-run-crash.cfg` / control | holds / #2364 bug found | 10,704 / 547 | - / 18 |
+| `Probe-child-run-refusal.cfg` (new) | holds | 16,395 | - |
+| `Probe-child-run-unreadable.cfg` | CX14 found | 1,497 | 19 |
+| `Probe-orphan-sweep.cfg` | CX15 found | 7,186 | 36 |
+| `Probe-join-retry-sweep.cfg` | CX18 found | 17,844,527 | 42 |
+| other `Probe-*` | same verdicts; the holding ones keep their counts | - | - |
+
+## Sync with #3679 (`main` @ `680ee6320`)
+
+#3679 memoizes `getTaskById` and `getAgentById` per HTTP request. The memo is skipped inside a
+transaction, and every write to `agent_tasks` or `agents` bumps a process-wide epoch that
+invalidates it, so the reads the model encodes (the claim-time task binding check in
+`task-step-routing.ts`, which runs inside the claim transaction, and the scans that read SQL
+directly) see the same rows as before. The SQLite client gains `onCommit` hooks that run
+synchronously after COMMIT; their only caller bumps that epoch, so a committed attempt is still one
+atomic action. No guard, ordering or write path changes, and the `.tla` and `.cfg` files are
+unchanged. ACTIONS.md re-pins `runTransactionAttempt` (`client.ts:417`, +12) and notes the hook.
+
+Every config keeps its verdict and distinct-state count from the #3485 / #3494 / #3562 table above
+(tla2tools 2026.11.19, BFS, `-workers 4 -deadlock`, `-workers 8` for
+`Probe-join-retry-sweep.cfg`). The same ten test files: 168 pass / 0 fail / 0 `test.failing`.
+
+## Sync with #3690, #3705, #3715, #3725, #3727, #3729 and #3732 (`main` @ `0f0276701`)
+
+None of these PRs changes a modelled guard, ordering or write path, so the `.tla` and `.cfg` files
+are unchanged. The `src/be/db.ts` edits are outside the workflow functions the model encodes:
+cheaper Postgres reads for retention, budgets, mentions and connections (#3690), constant-statement
+inbox counts (#3705), steering-message attachments (#3715), multi-row session-log inserts (#3725),
+a Slack message epoch in the request memo (#3727) and batched per-agent reads (#3729). #3732 adds
+a read-only `pendingApprovalStats` count over `approval_requests`, a node kind the model does not
+have. ACTIONS.md re-pins every `db.ts` line (-16 around `getStepExecutionBlock`, -40 for the
+workflow helpers) and every `storage/workflows.ts` line (+7); the cited code is byte-identical.
+
+Every config keeps its verdict and distinct-state count from the #3485 / #3494 / #3562 table above
+(tla2tools 2026.11.19, BFS, `-workers 4 -deadlock`, `-workers 8` for
+`Probe-join-retry-sweep.cfg`). The same ten test files: 168 pass / 0 fail / 0 `test.failing`.
+
+## Sync with #3809 (`main` @ `e9745fcaf`)
+
+#3809 makes the two Slack activation helpers in `src/be/db.ts` read before they insert, and keys
+the process storage on a SQLite handle generation so repository read caches drop when the database
+reopens. Neither touches a workflow guard, ordering or write path, so the `.tla` and `.cfg` files
+are unchanged. ACTIONS.md re-pins every `db.ts` line: +7 from #3809, plus +2 the last re-pin
+missed on the workflow helpers; `getStepExecutionBlock` now points at its guard (`:2374-2376`).
+
+Every config keeps its verdict and distinct-state count from the #3485 / #3494 / #3562 table above
+(tla2tools 2026.11.19, BFS, `-workers 4 -deadlock`, `-workers 8` for
+`Probe-join-retry-sweep.cfg`). The same ten test files: 168 pass / 0 fail / 0 `test.failing`.
+
+## Sync with #3818, #3820 and #3844 (`main` @ `56e08f16d`)
+
+The three PRs edit `src/be/db.ts` outside the workflow functions the model encodes: custom RBAC
+roles and a configurable default role in the swarm-config upsert and the user reads (#3818),
+agent-token active-session writes scoped to the caller in SQL (#3820), and `AGENT_SWARM_API_KEY`
+reserved like `API_KEY` in the config reads (#3844). None touches a workflow guard, ordering or
+write path, so the `.tla` and `.cfg` files are unchanged. ACTIONS.md re-pins every `db.ts` line:
++5 for `getStepExecutionBlock` (imports), +25 for the workflow helpers; the cited code is
+byte-identical.
+
+Every config keeps its verdict and distinct-state count from the #3485 / #3494 / #3562 table above
+(tla2tools 2026.11.19, BFS, `-workers 4 -deadlock`, `-workers 8` for
+`Probe-join-retry-sweep.cfg`). The same ten test files: 168 pass / 0 fail / 0 `test.failing`.
+
+## Sync with #3659, #3843, #3851 and #3857 (`main` @ `22357a328`)
+
+#3851 adds one write path. When a checkpoint write throws after the claim (Postgres `jsonb`
+refused a lone UTF-16 surrogate in a node's output), its transaction rolls back and the row used
+to stay `running` with no owner; recovery then ran the node again in a new row every sweep.
+`executeStep`'s catch now settles the claimed row with a fenced `checkpointStepFailure` and no
+retry policy, the exhausted `XFail` write (step and run `failed` in one transaction, or nothing
+when the fence no longer holds). The model gains `XCkThrow`, enabled by the environment constant
+`CheckpointThrows` at `xCkOk` and `xCkWait`, and F14 `FixThrowSettles` (the settle; off is the
+code before #3851). Both are `FALSE` in every existing config, which keep their verdicts and
+state spaces. #3851's other change, a `jsonb`-safe display copy of the run context, touches no
+modelled state.
+
+#3857 passes an executor's missing port through to successor lookup on a retry and on a memoized
+completed node; the model has no ports and routes every successor already. #3659 lists a
+cancelled tree's pending approvals inside the cancel transaction for a telemetry rollup, and #3843
+adds a read of pending approvers; approvals are not modelled. ACTIONS.md re-pins every
+`src/workflows` line in the four touched files, `db.ts` and `storage/workflows.ts`.
+
+### CX19 (opened by #3851): a settled throw leaves a dispatched task running, and a revived run dispatches a second one
+
+`A` and `B` are agent tasks (leaves). `A` parks. `B`'s executor dispatches its task, then the
+park write (`checkpointStepWaiting`) throws. Meanwhile `A`'s task completed and its event read
+the run as `waiting`. The catch fails `B`'s row and the run; `B`'s task keeps running. `A`'s claim
+(`E2`) re-checks only the step and the cancelled lineage, so it completes `A` and sets the failed
+run back to `running`. A heartbeat sweep re-walks the run; `B`'s latest row is `failed` with no
+retry pending, so the walk inserts a new row and dispatches a second task while the first still
+runs. Before #3851 the row stayed `running`, F13 re-claimed it and parked on the task it already
+had.
+
+- Invariant: `AtMostOneExecuting` (Inv2). `Probe-checkpoint-throw-sweep.cfg`, 188,706 distinct states, 28-state trace.
+- Trace: `… XCkOk (T) → WBatchEnd → WPick → XDedup (A) → XRun → TaskFinish (A ok) → XCkWait (A waiting) → WPick → XDedup (B) → XRun (B task dispatched) → E1 (A, run waiting) → XCkThrow (B failed, run failed) → WBatchEnd → WRet → E2 (A completed, run running) → H1 → H2 → H3 → WStart → WPick → XDedup (new B) → XRun (second B task)`
+- With F14 off (`Probe-checkpoint-throw-sweep-control.cfg`) the shortest `AtMostOneExecuting`
+  trace is CX12 at depth 38, so BFS shows the depth-28 trace needs F14. The control instead
+  finds the bug #3851 fixes: `CompletedRunQuiescent` at depth 29 (`T`'s checkpoint throws, the
+  sweep runs `T` in a new row, and the run completes over the stale `running` row). With F14 on,
+  no `CompletedRunQuiescent` trace exists up to depth 38 (checked with that invariant alone; TLC
+  then stops on CX12 as `ExecutesOnce`).
+- `Probe-checkpoint-throw.cfg` (join graph, no sweeps, user cancel) holds with F14 on: 1,569,285
+  distinct states, including `TerminalNeverFails` (the fenced settle never fails a cancelled run).
+
+Re-run with tla2tools 2026.11.19, BFS, `-workers 4 -deadlock` (`-workers 8` for
+`Probe-join-retry-sweep.cfg`). Every existing config keeps its verdict, and every config that
+holds keeps its distinct-state count from the #3485 / #3494 / #3562 table above. The same ten test
+files: 168 pass / 0 fail / 0 `test.failing`.
+
+| Config | Result | Distinct states | Trace |
+|---|---|---|---|
+| `Probe-checkpoint-throw.cfg` (new) | holds | 1,569,285 | - |
+| `Probe-checkpoint-throw-sweep.cfg` (new) | CX19 found (`AtMostOneExecuting`) | 188,706 | 28 |
+| `Probe-checkpoint-throw-sweep-control.cfg` (new, F14 off) | `CompletedRunQuiescent` violated (pre-#3851 stale `running` row) | 224,846 | 29 |
+
+## Sync with #3895 (`main` @ `410ba2c82`)
+
+#3895 passes a retried node's input aliases to its executor and its step validator
+(`executionCtx` in the retry poller), as the first attempt in `executeStep` already did; only the
+run context is checkpointed. The model has no run context and no aliases, so no guard, ordering
+or write path changes and the `.tla` and `.cfg` files are unchanged. ACTIONS.md re-pins every
+`retry-poller.ts` line after the three added lines (+3) and the `P5Unreadable` catch lines, which
+were three lines short.
+
+Every config keeps its verdict, and every config that holds keeps its distinct-state count, from
+the #3659 / #3843 / #3851 / #3857 run (tla2tools 2026.11.19, BFS, `-workers 4 -deadlock`,
+`-workers 8` for `Probe-join-retry-sweep.cfg`; the `.tla`, `.cfg` and jar hashes are unchanged,
+so every verdict comes from the cache). The same ten test files: 168 pass / 0 fail / 0
+`test.failing`.
+
+## Sync with #3907 (`main` @ `325a536fb`)
+
+#3907 keeps at least one active admin and rechecks access on live connections. In `src/be/db.ts`
+it adds one import, refuses to delete the last active admin (`assertNotLastAdmin` in
+`deleteUser`), and publishes a user access topic after a user is deactivated or deleted. None of
+it touches a workflow guard, ordering or write path, so the `.tla` and `.cfg` files are unchanged.
+ACTIONS.md re-pins every `db.ts` line (+1 from the import); the cited code is byte-identical.
+
+Every config keeps its verdict, and every config that holds keeps its distinct-state count, from
+the #3895 run (tla2tools 2026.11.19, BFS, `-workers 4 -deadlock`, `-workers 8` for
+`Probe-join-retry-sweep.cfg`; the `.tla`, `.cfg` and jar hashes are unchanged, so every verdict
+comes from the cache). The same ten test files: 168 pass / 0 fail / 0 `test.failing`.

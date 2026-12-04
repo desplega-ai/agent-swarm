@@ -1,3 +1,4 @@
+import { sql } from "../db";
 import { asRecord, asRecords, expect, expectStatus } from "../http";
 import type { Scenario, ScenarioContext } from "../run";
 import {
@@ -41,7 +42,7 @@ async function events(ctx: ScenarioContext, agentId: string, taskId: string) {
     `Unexpected stored event ${response.text}`,
   );
   expect(
-    ctx.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM events WHERE id = ?", [String(stored.id)])
+    ctx.db.get<{ n: number }>(sql`SELECT COUNT(*) AS n FROM events WHERE id = ${String(stored.id)}`)
       ?.n === 1,
     "events table lacks the stored event",
   );
@@ -230,8 +231,7 @@ async function maintenance(ctx: ScenarioContext) {
   expectStatus(response, [200], "advance the cursor");
   expect(
     ctx.db.get<{ lastSeenTs: string }>(
-      "SELECT lastSeenTs FROM channel_activity_cursors WHERE channelId = ?",
-      [channelId],
+      sql`SELECT "lastSeenTs" FROM channel_activity_cursors WHERE "channelId" = ${channelId}`,
     )?.lastSeenTs === "1700000000.000200",
     "The cursor was not advanced in place",
   );
@@ -259,8 +259,10 @@ async function metricDefinitions(ctx: ScenarioContext, agentId: string, otherId:
   const definition = {
     version: 1,
     widgets: [
-      widget("stat", "SELECT COUNT(*) AS n FROM agents WHERE id = ?", ["{{agent}}"]),
-      widget("rows", "SELECT id, status FROM agent_tasks WHERE agentId = ? LIMIT 5", ["{{agent}}"]),
+      widget("stat", "SELECT COUNT(*) AS n FROM agents WHERE id = $1", ["{{agent}}"]),
+      widget("rows", 'SELECT id, status FROM agent_tasks WHERE "agentId" = $1 LIMIT 5', [
+        "{{agent}}",
+      ]),
     ],
     variables: [{ key: "agent", label: "Agent", type: "text", defaultValue: agentId }],
   };
@@ -343,13 +345,20 @@ async function metricDefinitions(ctx: ScenarioContext, agentId: string, otherId:
   // PUT: bumps the version and snapshots the previous one.
   response = await ctx.api("PUT", `/api/metrics/definitions/${metricId}`, {
     agentId,
-    body: { title: `Renamed metric ${ctx.nonce}`, description: null },
+    body: {
+      title: `Renamed metric ${ctx.nonce}`,
+      description: null,
+      definition: { ...definition, widgets: definition.widgets.slice(0, 1) },
+    },
   });
   expectStatus(response, [200], "update the metric");
   expect(asRecord(response.json).version === 2, `Update version ${response.text}`);
+  response = await ctx.api("GET", `/api/metrics/definitions/${metricId}`);
+  expectStatus(response, [200], "read the updated metric");
+  const updatedMetric = asRecord(response.json);
   expect(
-    asRecord((await ctx.api("GET", `/api/metrics/definitions/${metricId}`)).json).title ===
-      `Renamed metric ${ctx.nonce}`,
+    updatedMetric.title === `Renamed metric ${ctx.nonce}` &&
+      asRecords(updatedMetric.definition, "widgets").length === 1,
     "Update not applied",
   );
   response = await ctx.api("GET", `/api/metrics/definitions/${metricId}/versions`);
@@ -384,9 +393,19 @@ async function metricDefinitions(ctx: ScenarioContext, agentId: string, otherId:
   let run = asRecord(response.json);
   expect(asRecord(run.variables).agent === agentId, "The default variable was not applied");
   let widgets = asRecords(run, "widgets");
-  expect(widgets.length === 2, "Run returned the wrong number of widgets");
+  expect(
+    widgets.length === 1 && asRecord(widgets[0]?.widget).id === "stat",
+    "Run the updated widget",
+  );
   let rows = asRecords(asRecord(widgets[0]?.result), "rows");
   expect(rows[0]?.n === 1, `The stat widget should count the agent once: ${JSON.stringify(rows)}`);
+  const stored = ctx.db.get<{ definition: string }>(
+    sql`SELECT CAST(definition AS TEXT) AS definition FROM metrics WHERE id = ${metricId}`,
+  );
+  expect(
+    stored !== null && typeof JSON.parse(stored.definition) === "object",
+    "The updated definition must be stored as a JSON object",
+  );
   response = await ctx.api("POST", `/api/metrics/definitions/${metricId}/run`, {
     body: { variables: { agent: otherId } },
   });
@@ -437,6 +456,26 @@ async function metricDefinitions(ctx: ScenarioContext, agentId: string, otherId:
       {
         title: "Rejected",
         definition: { version: 1, widgets: [widget("rows", "UPDATE agents SET name = 'x'")] },
+      },
+      "Metric query rejected",
+    );
+    // Saved options SQL follows the same rule as widget SQL.
+    await expectToolError(
+      conn,
+      "create_metric",
+      {
+        title: "Rejected options",
+        definition: {
+          version: 1,
+          widgets: [widget("stat", "SELECT COUNT(*) AS n FROM agents")],
+          variables: [
+            {
+              key: "pick",
+              type: "select",
+              optionsQuery: { sql: "SELECT id FROM agents; DELETE FROM agents", valueKey: "id" },
+            },
+          ],
+        },
       },
       "Metric query rejected",
     );

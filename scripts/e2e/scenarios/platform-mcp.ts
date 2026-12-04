@@ -1,3 +1,4 @@
+import { sql } from "../db";
 import { asRecord, asRecords, expect, expectStatus } from "../http";
 import type { Scenario } from "../run";
 import {
@@ -58,7 +59,9 @@ function startAuthorizationServer() {
         token_endpoint: `${server.origin}/token`,
         registration_endpoint: `${server.origin}/register`,
         revocation_endpoint: `${server.origin}/revoke`,
-        scopes_supported: ["read", "write"],
+        // Only the authorization server advertises offline_access; the resource does not.
+        scopes_supported: ["read", "write", "offline_access"],
+        grant_types_supported: ["authorization_code", "refresh_token"],
         token_endpoint_auth_methods_supported: ["client_secret_basic", "client_secret_post"],
       });
     }
@@ -197,7 +200,7 @@ export const platformMcpServers: Scenario = {
       });
       expect(stdio.command === "echo" && stdio.url === null, "a stdio server keeps its command");
       expect(
-        ctx.db.get<{ name: string }>("SELECT name FROM mcp_servers WHERE id = ?", [http.id])
+        ctx.db.get<{ name: string }>(sql`SELECT name FROM mcp_servers WHERE id = ${http.id}`)
           ?.name === http.name,
         "the server is persisted",
       );
@@ -345,10 +348,9 @@ export const platformMcpServers: Scenario = {
         "install links the agent and the server",
       );
       expect(
-        ctx.db.get("SELECT 1 AS one FROM agent_mcp_servers WHERE agentId = ? AND mcpServerId = ?", [
-          agentId,
-          http.id,
-        ]) !== null,
+        ctx.db.get(
+          sql`SELECT 1 AS one FROM agent_mcp_servers WHERE "agentId" = ${agentId} AND "mcpServerId" = ${http.id}`,
+        ) !== null,
         "the install is persisted",
       );
       const installCountOf = async () =>
@@ -519,7 +521,11 @@ export const platformMcpServers: Scenario = {
           found.revocationUrl === `${as.origin}/revoke` &&
           found.registrationEndpoint === `${as.origin}/register` &&
           found.dcrSupported === true &&
-          JSON.stringify(found.scopes) === JSON.stringify(["read", "write"]) &&
+          // offline_access joins the default request: without it this server issues no
+          // refresh token, and the connection ends when the first access token expires.
+          JSON.stringify(found.scopes) === JSON.stringify(["read", "write", "offline_access"]) &&
+          JSON.stringify(found.availableScopes) ===
+            JSON.stringify(["read", "write", "offline_access"]) &&
           JSON.stringify(found.bearerMethodsSupported) === JSON.stringify(["header"]) &&
           Array.isArray(found.tokenEndpointAuthMethodsSupported) &&
           found.tokenEndpointAuthMethodsSupported.includes("client_secret_basic"),
@@ -576,7 +582,7 @@ export const platformMcpServers: Scenario = {
         `${dcrProvider.origin}${dcrProvider.pathname}` === `${as.origin}/authorize` &&
           dcrParams.get("client_id") === "dcr-1" &&
           dcrParams.get("response_type") === "code" &&
-          dcrParams.get("scope") === "read write" &&
+          dcrParams.get("scope") === "read write offline_access" &&
           dcrParams.get("resource") === `${as.origin}/mcp` &&
           dcrParams.get("code_challenge_method") === "S256" &&
           (dcrParams.get("redirect_uri") ?? "").endsWith(callbackSuffix),
@@ -588,7 +594,7 @@ export const platformMcpServers: Scenario = {
         registrations.length === 1 &&
           registration.client_name === `agent-swarm (${oauthServer.name})` &&
           registration.token_endpoint_auth_method === "client_secret_basic" &&
-          registration.scope === "read write" &&
+          registration.scope === "read write offline_access" &&
           Array.isArray(registration.grant_types) &&
           registration.grant_types.includes("refresh_token") &&
           Array.isArray(registration.redirect_uris) &&
@@ -678,6 +684,26 @@ export const platformMcpServers: Scenario = {
       expect(
         !/at-\d|rt-\d|dcr-secret/.test(live.text),
         "status never carries the tokens or the client secret",
+      );
+      // The token above was granted "read write" only. A reconnect still asks for
+      // offline_access, with the same client, and is then abandoned like the attempt above.
+      const reconnect = await ctx.api("GET", `/api/mcp-oauth/${oauthId}/authorize-url`);
+      expectStatus(reconnect, [200], "build the authorize url for a reconnect");
+      const reconnectParams = new URL(String(asRecord(reconnect.json).providerUrl)).searchParams;
+      expect(
+        reconnectParams.get("scope") === "read write offline_access" &&
+          reconnectParams.get("client_id") === "dcr-1" &&
+          registeredClients() === 1,
+        `a reconnect keeps requesting offline_access: ${reconnectParams}`,
+      );
+      expectStatus(
+        await ctx.api(
+          "GET",
+          `/api/mcp-oauth/callback?state=${encodeURIComponent(String(reconnectParams.get("state")))}&error=access_denied`,
+          { apiKey: null, redirect: "manual" },
+        ),
+        [302],
+        "the abandoned reconnect is denied",
       );
       const oauthAgent = await registerAgent(ctx, "mcp-oauth");
       expectStatus(
@@ -894,8 +920,7 @@ export const platformMcpServers: Scenario = {
         "authorize redirects to the provider with a fresh state",
       );
       const pendingRows = ctx.db.query<{ state: string }>(
-        "SELECT p.state FROM oauth_pending p JOIN oauth_apps a ON a.id = p.appId WHERE p.flow = 'mcp' AND a.mcpServerId = ?",
-        [http.id],
+        sql`SELECT p.state FROM oauth_pending p JOIN oauth_apps a ON a.id = p."appId" WHERE p.flow = 'mcp' AND a."mcpServerId" = ${http.id}`,
       );
       expect(
         pendingRows.length >= 2 && pendingRows.some((r) => r.state === state),
@@ -1059,10 +1084,9 @@ export const platformMcpServerTools: Scenario = {
       );
       expect(created.message.includes(serverId), "the create message names the server id");
       expect(
-        ctx.db.get("SELECT 1 AS one FROM agent_mcp_servers WHERE agentId = ? AND mcpServerId = ?", [
-          ownerId,
-          serverId,
-        ]) !== null,
+        ctx.db.get(
+          sql`SELECT 1 AS one FROM agent_mcp_servers WHERE "agentId" = ${ownerId} AND "mcpServerId" = ${serverId}`,
+        ) !== null,
         "the creator is installed automatically",
       );
       expectToolError(
@@ -1152,10 +1176,9 @@ export const platformMcpServerTools: Scenario = {
         "self-install",
       );
       expect(
-        ctx.db.get("SELECT 1 AS one FROM agent_mcp_servers WHERE agentId = ? AND mcpServerId = ?", [
-          otherId,
-          serverId,
-        ]) !== null,
+        ctx.db.get(
+          sql`SELECT 1 AS one FROM agent_mcp_servers WHERE "agentId" = ${otherId} AND "mcpServerId" = ${serverId}`,
+        ) !== null,
         "the self-install is persisted",
       );
       expectToolError(
@@ -1299,12 +1322,13 @@ export const platformMcpServerTools: Scenario = {
       );
       expect(deleted.message.includes(name), "the delete message names the server");
       expect(
-        ctx.db.get("SELECT 1 AS one FROM mcp_servers WHERE id = ?", [serverId]) === null,
+        ctx.db.get(sql`SELECT 1 AS one FROM mcp_servers WHERE id = ${serverId}`) === null,
         "the server row is gone",
       );
       expect(
-        ctx.db.get("SELECT 1 AS one FROM agent_mcp_servers WHERE mcpServerId = ?", [serverId]) ===
-          null,
+        ctx.db.get(
+          sql`SELECT 1 AS one FROM agent_mcp_servers WHERE "mcpServerId" = ${serverId}`,
+        ) === null,
         "deleting a server drops its installs",
       );
     } finally {

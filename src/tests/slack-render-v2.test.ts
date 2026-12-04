@@ -48,6 +48,7 @@ import {
   upsertSwarmConfig,
 } from "../be/db";
 import { getSlackProcessingThreads } from "../be/db/slack-trees";
+import { getStorage } from "../be/storage";
 import { upsertTaskCitations } from "../be/task-citations";
 import { upsertTaskUiSpec } from "../be/task-ui-spec";
 import { createStandaloneScheduleTask } from "../scheduler/schedule-task";
@@ -91,6 +92,7 @@ let startStreamFailuresRemaining = 0;
 // A `chat.update` that answers with a Slack verdict other than 404 — the
 // permanent, non-retryable class (`cant_update_message`, `channel_not_found`).
 let rejectedUpdateTs: string | undefined;
+let rejectedDeleteTs: string | undefined;
 let rejectedUpdateCode = "cant_update_message";
 let rejectedUpdateMessages: string[] = [];
 // A `chat.stopStream` that answers with a Slack API verdict (e.g. the
@@ -299,6 +301,12 @@ const mockApiCall = mock(async (method: string, payload: Record<string, unknown>
     message.text = String(payload.text ?? "");
     return { ok: true };
   }
+  if (method === "chat.delete") {
+    if (rejectedDeleteTs === payload.ts) throw { data: { error: "cant_delete_message" } };
+    const key = remoteKey(String(payload.channel), String(payload.ts));
+    if (!remoteMessages.delete(key)) throw { data: { error: "message_not_found" } };
+    return { ok: true };
+  }
   if (method === "auth.test") return { ok: true, team_id: "T_TEST" };
   return { ok: true };
 });
@@ -338,6 +346,8 @@ beforeAll(() => {
 beforeEach(async () => {
   clearVolatileSecretsForTesting();
   process.env.SLACK_RENDER_V2_DELEGATION = "false";
+  // On by default; the block-order assertions here predate the 👍/👎 row.
+  process.env.SLACK_FEEDBACK_BUTTONS = "false";
   closeDb();
   await removeDbFiles();
   initDb(TEST_DB_PATH);
@@ -353,6 +363,7 @@ beforeEach(async () => {
   missingMessageTs = undefined;
   updateFailuresRemaining = 0;
   rejectedUpdateTs = undefined;
+  rejectedDeleteTs = undefined;
   rejectedUpdateCode = "cant_update_message";
   rejectedUpdateMessages = [];
   rejectedStopTs = undefined;
@@ -372,6 +383,15 @@ afterAll(async () => {
   closeDb();
   await removeDbFiles();
 });
+
+/**
+ * Raw SQL edits of slack_render_v2_state bypass the repository's 30 s read cache, and a
+ * render pass no longer writes the row, so nothing else drops it. The ensure call does
+ * (its INSERT is a no-op when the row exists).
+ */
+async function dropRenderV2StateCache(): Promise<void> {
+  await getStorage().repos.slack.ensureRenderV2Activation(new Date().toISOString());
+}
 
 describe("Slack error classification", () => {
   test.each([
@@ -744,6 +764,7 @@ describe("Slack renderer v2", () => {
              reconcile_cursors = '{}' WHERE id = 1`,
           ["2000-01-01T00:00:00.000Z", "2000-01-01T00:00:00.000Z"],
         );
+        await dropRenderV2StateCache();
         const insert = getDb().query(`INSERT INTO agent_tasks
           (id, task, status, source, agentId, taskType, parentTaskId, slackChannelId, slackThreadTs,
            output, createdAt, lastUpdatedAt, finishedAt)
@@ -942,6 +963,7 @@ describe("Slack renderer v2", () => {
       ["2025-01-01T00:00:00.000Z", "2025-01-01T00:01:00.000Z", ask.id],
     );
     await getDbClient().run(`DELETE FROM slack_render_v2_state`);
+    await dropRenderV2StateCache();
     calls.length = 0;
 
     await processSlackRenderV2();
@@ -1016,6 +1038,7 @@ describe("Slack renderer v2", () => {
     await getDbClient().run(`UPDATE slack_render_v2_state SET activated_at = ? WHERE id = 1`, [
       "2026-01-01T00:00:00.000Z",
     ]);
+    await dropRenderV2StateCache();
     const newAsk = await createTaskExtended("new ask in the existing thread", {
       agentId: lead.id,
       source: "slack",
@@ -1061,6 +1084,7 @@ describe("Slack renderer v2", () => {
     await getDbClient().run(`UPDATE slack_render_v2_state SET activated_at = ? WHERE id = 1`, [
       "2026-01-01T00:00:00.000Z",
     ]);
+    await dropRenderV2StateCache();
     const activeAsk = await createTaskExtended("new active ask in the old thread", {
       agentId: lead.id,
       source: "slack",
@@ -2673,10 +2697,53 @@ describe("Slack renderer v2", () => {
     expect((await getSlackOutcomeMessage(ask.id))?.finalizedAt).toBeDefined();
   });
 
-  test("collapses the outcome card to a minimal form when the agent already replied", async () => {
+  test("posts no outcome card when the agent already replied, and still settles the reaction", async () => {
     const lead = await createAgent({ name: "Reply Lead", isLead: true, status: "idle" });
     const { channelId, threadTs } = uniqueSlackAddress("C_RENDER_REPLY_SENT");
+    const triggerTs = `${slackAddressSequence}.2`;
     const ask = await createTaskExtended("ask with an inline reply", {
+      agentId: lead.id,
+      source: "slack",
+      slackChannelId: channelId,
+      slackThreadTs: threadTs,
+      slackTriggerMessageTs: triggerTs,
+      contextKey: slackContextKey({ channelId, threadTs }),
+    });
+    await startTask(ask.id);
+    await ensureSlackThreadTree([ask.id]);
+    await markTaskSlackReplySent(ask.id);
+    await completeTask(ask.id, "PRIVATE OUTPUT ALREADY POSTED VIA SLACK-REPLY, MUST NOT REPEAT");
+    calls.length = 0;
+    _resetSlackRenderV2ForTests();
+
+    await processSlackRenderV2();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(calls.some((call) => call.method === "chat.startStream")).toBe(false);
+    expect(calls.some((call) => call.method === "chat.postMessage")).toBe(false);
+    expect(JSON.stringify(calls)).not.toContain("PRIVATE OUTPUT");
+    expect(calls).toContainEqual({
+      method: "reactions.add",
+      payload: { channel: channelId, name: "white_check_mark", timestamp: triggerTs },
+    });
+    const card = await getSlackOutcomeMessage(ask.id);
+    expect(card?.finalizedAt).toBeUndefined();
+    expect(card?.deliveryAbandonedAt).toBeDefined();
+    expect(card?.deliveryLastError).toStartWith("slack_reply_sent:");
+
+    calls.length = 0;
+    _resetSlackRenderV2ForTests();
+    await processSlackRenderV2();
+    expect(calls.some((call) => call.method === "chat.startStream")).toBe(false);
+  });
+
+  test.each([
+    { status: "failed", expected: "❌ **Failed:** build broke" },
+    { status: "cancelled", expected: "🚫 **Cancelled:** stopped by the requester" },
+  ] as const)("still posts the $status card after a slack-reply", async ({ status, expected }) => {
+    const lead = await createAgent({ name: `Reply ${status} Lead`, isLead: true, status: "idle" });
+    const { channelId, threadTs } = uniqueSlackAddress(`C_RENDER_REPLY_${status.toUpperCase()}`);
+    const ask = await createTaskExtended(`ask that ends ${status} after a reply`, {
       agentId: lead.id,
       source: "slack",
       slackChannelId: channelId,
@@ -2685,6 +2752,39 @@ describe("Slack renderer v2", () => {
     });
     await startTask(ask.id);
     await ensureSlackThreadTree([ask.id]);
+    await markTaskSlackReplySent(ask.id);
+    if (status === "failed") await failTask(ask.id, "build broke");
+    else await cancelTask(ask.id, "stopped by the requester");
+    calls.length = 0;
+    _resetSlackRenderV2ForTests();
+
+    await processSlackRenderV2();
+
+    const started = calls.find((call) => call.method === "chat.startStream");
+    expect(started?.payload.markdown_text).toBe(expected);
+    expect((await getSlackOutcomeMessage(ask.id))?.finalizedAt).toBeDefined();
+  });
+
+  test("keeps the minimal card when the agent replied but the task has an output attachment", async () => {
+    const lead = await createAgent({ name: "Reply Attachment Lead", isLead: true, status: "idle" });
+    const { channelId, threadTs } = uniqueSlackAddress("C_RENDER_REPLY_ATTACHMENT");
+    const ask = await createTaskExtended("ask with an inline reply and a file", {
+      agentId: lead.id,
+      source: "slack",
+      slackChannelId: channelId,
+      slackThreadTs: threadTs,
+      contextKey: slackContextKey({ channelId, threadTs }),
+    });
+    await startTask(ask.id);
+    await ensureSlackThreadTree([ask.id]);
+    await insertTaskAttachment({
+      taskId: ask.id,
+      agentId: lead.id,
+      kind: "url",
+      name: "report.md",
+      url: "https://example.com/report.md",
+      isPrimary: true,
+    });
     await markTaskSlackReplySent(ask.id);
     await completeTask(ask.id, "PRIVATE OUTPUT ALREADY POSTED VIA SLACK-REPLY, MUST NOT REPEAT");
     calls.length = 0;
@@ -2698,19 +2798,9 @@ describe("Slack renderer v2", () => {
       username: getAgentDisplayName(lead),
       icon_emoji: getAgentEmoji(lead),
     });
-    expect(started?.payload.markdown_text).not.toContain("PRIVATE OUTPUT");
     const stopped = calls.find((call) => call.method === "chat.stopStream")!;
-    const completedAsk = (await getTaskById(ask.id))!;
-    const duration = formatV2Duration(
-      new Date(completedAsk.createdAt),
-      new Date(completedAsk.finishedAt ?? completedAsk.lastUpdatedAt),
-    );
-    expect(stopped.payload.blocks).toEqual([
-      {
-        type: "context",
-        elements: [{ type: "mrkdwn", text: `${duration} · ${lead.name} · ${getTaskLink(ask.id)}` }],
-      },
-    ]);
+    expect(JSON.stringify(stopped.payload.blocks)).toContain("https://example.com/report.md");
+    expect(JSON.stringify(calls)).not.toContain("PRIVATE OUTPUT");
     expect((await getSlackOutcomeMessage(ask.id))?.finalizedAt).toBeDefined();
   });
 
@@ -3196,7 +3286,7 @@ describe("Slack renderer v2", () => {
    * Sets up a deferral card whose wake-up has already settled, so the next
    * tick is the one that tries to rewrite the card in place.
    */
-  async function resolvableDeferralCard(label: string) {
+  async function resolvableDeferralCard(label: string, { slackReply = false } = {}) {
     const lead = await createAgent({ name: `${label} Lead`, isLead: true, status: "idle" });
     const { channelId, threadTs } = uniqueSlackAddress(label);
     const ask = await createTaskExtended("answer when the build is done", {
@@ -3228,9 +3318,47 @@ describe("Slack renderer v2", () => {
     });
     const wake = await createStandaloneScheduleTask(schedule);
     await startTask(wake.id);
+    if (slackReply) await markTaskSlackReplySent(wake.id);
     await completeTask(wake.id, "The build passed.");
     return { askId: ask.id, wakeId: wake.id, ts: card!.ts };
   }
+
+  test("a deferral card whose wake-up answered with slack-reply is deleted, not rewritten", async () => {
+    const card = await resolvableDeferralCard("C_DEFER_REPLIED", { slackReply: true });
+    calls.length = 0;
+    await processSlackRenderV2();
+
+    expect(calls).toContainEqual({
+      method: "chat.delete",
+      payload: { channel: expect.any(String), ts: card.ts },
+    });
+    expect(
+      calls.filter((call) => call.method === "chat.update" && call.payload.ts === card.ts),
+    ).toHaveLength(0);
+    const resolved = await getSlackOutcomeMessage(card.askId);
+    expect(resolved?.deferralResolvedAt).toBeTruthy();
+    expect(resolved?.deferralAbandonedAt).toBeUndefined();
+    // The reply is the answer: the wake-up posts no card of its own either.
+    expect(calls.filter((call) => call.method === "chat.startStream")).toHaveLength(0);
+    expect(await getSlackOutcomeMessage(card.wakeId)).toBeNull();
+
+    calls.length = 0;
+    await processSlackRenderV2();
+    expect(calls.filter((call) => call.method === "chat.delete")).toHaveLength(0);
+  });
+
+  test("a replied deferral card that Slack will not delete is rewritten instead", async () => {
+    const card = await resolvableDeferralCard("C_DEFER_NO_DELETE", { slackReply: true });
+    rejectedDeleteTs = card.ts;
+    calls.length = 0;
+    await processSlackRenderV2();
+
+    const rewrite = calls.find(
+      (call) => call.method === "chat.update" && call.payload.ts === card.ts,
+    );
+    expect(String(rewrite?.payload.text)).toEndWith("completed");
+    expect((await getSlackOutcomeMessage(card.askId))?.deferralResolvedAt).toBeTruthy();
+  });
 
   test("a deferral card Slack refuses for good stops being retried", async () => {
     const card = await resolvableDeferralCard("C_DEFER_REJECTED");
@@ -3856,6 +3984,91 @@ describe("Slack renderer v2 delegation (SLACK_RENDER_V2_DELEGATION)", () => {
     expect(await getSlackOutcomeMessage(child.id)).toBeNull();
   });
 
+  test("a render pass reads the thread's outcome cards and tasks once, not once per member", async () => {
+    const lead = await createAgent({ name: "Batch Lead", isLead: true, status: "idle" });
+    const worker = await createAgent({ name: "Batch Worker", isLead: false, status: "idle" });
+    const { channelId, threadTs } = uniqueSlackAddress("C_BATCH_READS");
+    const ask = await createTaskExtended("ask with many children", {
+      agentId: lead.id,
+      source: "slack",
+      slackChannelId: channelId,
+      slackThreadTs: threadTs,
+      contextKey: slackContextKey({ channelId, threadTs }),
+    });
+    await startTask(ask.id);
+    const children: AgentTask[] = [];
+    for (let i = 0; i < 8; i++) {
+      const child = await createTaskExtended(`child ${i}`, {
+        agentId: worker.id,
+        source: "mcp",
+        parentTaskId: ask.id,
+        followUpConfig: { disabled: true },
+      });
+      await startTask(child.id);
+      // Three finish (one tick's child-card cap), five keep running.
+      if (i < 3) await completeTask(child.id, `child ${i} result`);
+      children.push(child);
+    }
+    await processSlackRenderV2();
+    expect(await getSlackTreeMessageByThread(channelId, threadTs)).not.toBeNull();
+    for (const child of children.slice(0, 3)) {
+      expect((await getSlackOutcomeMessage(child.id))?.finalizedAt).toBeDefined();
+    }
+
+    const repos = getStorage().repos;
+    const perMemberCards = spyOn(repos.slack, "findSlackOutcomeByTask");
+    const batchedCards = spyOn(repos.slack, "findSlackOutcomesByTaskIds");
+    const taskReads = spyOn(repos.tasks, "findTaskById");
+    const threadListings = spyOn(repos.tasks, "listTasksInSlackThread");
+    const visibilityReads = spyOn(repos.slack, "getTreeVisibility");
+    try {
+      markSlackThreadDirty(channelId, threadTs);
+      await flushSlackRenderV2DirtyThreads();
+      // Before: one card read per member per loop, one task read per thread task,
+      // and the listing and visibility read again by the tree path.
+      expect(perMemberCards).not.toHaveBeenCalled();
+      expect(batchedCards).toHaveBeenCalledTimes(1);
+      expect(taskReads).not.toHaveBeenCalled();
+      // The second listing is the status sync after closeSlackTreeIfSettled, whose
+      // UPDATE names agent_tasks and so moves the task write epoch.
+      expect(threadListings).toHaveBeenCalledTimes(2);
+      expect(visibilityReads).toHaveBeenCalledTimes(1);
+    } finally {
+      for (const spy of [perMemberCards, batchedCards, taskReads, threadListings, visibilityReads])
+        spy.mockRestore();
+    }
+  });
+
+  test("a repeat pass on a quiet thread writes no activation row and reads its tree once", async () => {
+    const lead = await createAgent({ name: "Quiet Lead", isLead: true, status: "idle" });
+    const { channelId, threadTs } = uniqueSlackAddress("C_QUIET_PASS");
+    const ask = await createTaskExtended("ask that keeps running", {
+      agentId: lead.id,
+      source: "slack",
+      slackChannelId: channelId,
+      slackThreadTs: threadTs,
+      contextKey: slackContextKey({ channelId, threadTs }),
+    });
+    await startTask(ask.id);
+    await processSlackRenderV2();
+    expect(await getSlackTreeMessageByThread(channelId, threadTs)).not.toBeNull();
+
+    const repos = getStorage().repos;
+    const activationWrites = spyOn(repos.slack, "ensureRenderV2Activation");
+    const treeReads = spyOn(repos.slack, "findSlackTreeByThread");
+    try {
+      markSlackThreadDirty(channelId, threadTs);
+      await flushSlackRenderV2DirtyThreads();
+      // Before: one INSERT ... ON CONFLICT DO NOTHING per pass (it also dropped the state
+      // cache, so the activation read after it hit the database), and the tree row read twice.
+      expect(activationWrites).not.toHaveBeenCalled();
+      expect(treeReads).toHaveBeenCalledTimes(1);
+    } finally {
+      activationWrites.mockRestore();
+      treeReads.mockRestore();
+    }
+  });
+
   test("re-reads slackReplySent inside streamOutcomeCard so a child card doesn't duplicate a late Slack reply", async () => {
     const lead = await createAgent({
       name: "Child Stale Snapshot Lead",
@@ -4040,6 +4253,7 @@ describe("Slack renderer v2 delegation (SLACK_RENDER_V2_DELEGATION)", () => {
       `UPDATE slack_render_v2_state SET delegation_activated_at = ? WHERE id = 1`,
       ["2099-01-01T00:00:00.000Z"],
     );
+    await dropRenderV2StateCache();
 
     await processSlackRenderV2();
     expect((await getSlackOutcomeMessage(ask.id))?.finalizedAt).toBeDefined();
@@ -4903,7 +5117,7 @@ describe("Slack outcome card from a task uiSpec", () => {
     await storeUiSpec(ask.id, fixture);
     await completeTask(ask.id, "Deploys are up.");
     await backdateLastUpdated([ask.id], 20);
-    delete process.env.UI_SPEC_ENABLED;
+    process.env.UI_SPEC_ENABLED = "false";
     calls.length = 0;
     await processSlackRenderV2();
 
@@ -5350,6 +5564,52 @@ describe("optional Slack V2 task tree", () => {
     expect(calls.filter((call) => call.method === "chat.postMessage")).toHaveLength(1);
   });
 
+  test("an off/on during outcome delivery keeps the new tree cutoff, so no tree is backfilled", async () => {
+    process.env.SLACK_RENDER_V2_TASK_TREE_ENABLED = "true";
+    await syncSlackTreeVisibility();
+    const { task, channelId, threadTs } = await runningAsk("toggle during outcome");
+    await completeTask(task.id, "answer before toggle");
+    let toggled = false;
+    apiCallGate = async (method) => {
+      if (method !== "chat.startStream" || toggled) return;
+      toggled = true;
+      process.env.SLACK_RENDER_V2_TASK_TREE_ENABLED = "false";
+      await syncSlackTreeVisibility();
+      await Bun.sleep(5);
+      process.env.SLACK_RENDER_V2_TASK_TREE_ENABLED = "true";
+      expect(await syncSlackTreeVisibility()).not.toBeNull();
+    };
+    await processSlackRenderV2();
+    expect(toggled).toBe(true);
+    expect((await getSlackOutcomeMessage(task.id))?.finalizedAt).toBeDefined();
+    expect(await getSlackTreeMessageByThread(channelId, threadTs)).toBeNull();
+  });
+
+  test("an off/on while one thread delivers keeps the new cutoff for the next thread too", async () => {
+    process.env.SLACK_RENDER_V2_TASK_TREE_ENABLED = "true";
+    await syncSlackTreeVisibility();
+    const first = await runningAsk("toggle first thread");
+    const second = await runningAsk("toggle second thread");
+    await completeTask(first.task.id, "first answer");
+    await completeTask(second.task.id, "second answer");
+    let toggled = false;
+    apiCallGate = async (method) => {
+      if (method !== "chat.startStream" || toggled) return;
+      toggled = true;
+      process.env.SLACK_RENDER_V2_TASK_TREE_ENABLED = "false";
+      await syncSlackTreeVisibility();
+      await Bun.sleep(5);
+      process.env.SLACK_RENDER_V2_TASK_TREE_ENABLED = "true";
+      expect(await syncSlackTreeVisibility()).not.toBeNull();
+    };
+    await processSlackRenderV2();
+    expect(toggled).toBe(true);
+    for (const ask of [first, second]) {
+      expect((await getSlackOutcomeMessage(ask.task.id))?.finalizedAt).toBeDefined();
+      expect(await getSlackTreeMessageByThread(ask.channelId, ask.threadTs)).toBeNull();
+    }
+  });
+
   test("hidden delegation delivers child cards before conclusions", async () => {
     process.env.SLACK_RENDER_V2_TASK_TREE_ENABLED = "false";
     process.env.SLACK_RENDER_V2_DELEGATION = "true";
@@ -5584,5 +5844,128 @@ describe("Slack outcome window across closures, deliveries and wakes", () => {
     expect(await getSlackOutcomeMessage(wake.id)).toBeNull();
     expect(await getSlackOutcomeMessage(ask.id)).toBeNull();
     expect(streamTexts()).toHaveLength(0);
+  });
+});
+
+describe("quiet Lead threads (SLACK_RENDER_V2_QUIET_LEAD_THREADS)", () => {
+  beforeEach(() => {
+    process.env.SLACK_RENDER_V2_QUIET_LEAD_THREADS = "true";
+  });
+  afterEach(() => {
+    delete process.env.SLACK_RENDER_V2_QUIET_LEAD_THREADS;
+  });
+
+  async function leadAsk(label: string) {
+    const lead = await createAgent({ name: `${label} Lead`, isLead: true, status: "idle" });
+    const { channelId, threadTs } = uniqueSlackAddress(label);
+    const triggerTs = `${slackAddressSequence}.2`;
+    const ask = await createTaskExtended("answer when the review is in", {
+      agentId: lead.id,
+      source: "slack",
+      slackChannelId: channelId,
+      slackThreadTs: threadTs,
+      slackTriggerMessageTs: triggerTs,
+      contextKey: slackContextKey({ channelId, threadTs }),
+    });
+    await startTask(ask.id);
+    return { lead, ask, channelId, threadTs, triggerTs };
+  }
+
+  test("a Lead deferral posts no waiting card, and its wake-up still answers", async () => {
+    const { lead, ask, channelId, triggerTs } = await leadAsk("C_QUIET_DEFER");
+    await completeTask(ask.id, "Waiting on Reviewer — or today at 18:38 at the latest", {
+      addTags: ["deferred"],
+      deferredAt: new Date().toISOString(),
+    });
+    await backdateLastUpdated([ask.id], 20);
+    calls.length = 0;
+    await processSlackRenderV2();
+
+    expect(calls.filter((call) => call.method === "chat.startStream")).toHaveLength(0);
+    expect((await getSlackOutcomeMessage(ask.id))?.deliveryAbandonedAt).toBeTruthy();
+    const doneReaction = {
+      method: "reactions.add",
+      payload: { channel: channelId, name: "white_check_mark", timestamp: triggerTs },
+    };
+    expect(calls).not.toContainEqual(doneReaction);
+
+    const schedule = await createScheduledTask({
+      name: "quiet-wake",
+      scheduleType: "one_time",
+      taskTemplate: "Deliver the result",
+      taskType: "deferred",
+      tags: ["deferred"],
+      parentTaskId: ask.id,
+      targetAgentId: lead.id,
+      createdByAgentId: lead.id,
+      nextRunAt: new Date().toISOString(),
+    });
+    const wake = await createStandaloneScheduleTask(schedule);
+    await startTask(wake.id);
+    await completeTask(wake.id, "The review passed.");
+    calls.length = 0;
+    await processSlackRenderV2();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const streams = calls.filter((call) => call.method === "chat.startStream");
+    expect(streams.map((call) => call.payload.markdown_text)).toEqual(["✅ The review passed."]);
+    expect(calls).toContainEqual(doneReaction);
+  });
+
+  test("a Lead follow-up that ends without a reply posts no card; a failed one still does", async () => {
+    const { lead, ask, channelId, threadTs } = await leadAsk("C_QUIET_FOLLOW_UP");
+    await completeTask(ask.id, "Asked two workers.");
+    await processSlackRenderV2();
+    calls.length = 0;
+
+    const followUps = [];
+    for (const status of ["completed", "failed"] as const) {
+      const followUp = await createTaskExtended(`[Follow-up] ${status}`, {
+        agentId: lead.id,
+        source: "system",
+        taskType: "follow-up",
+        parentTaskId: ask.id,
+        slackChannelId: channelId,
+        slackThreadTs: threadTs,
+        followUpConfig: { disabled: true },
+      });
+      await startTask(followUp.id);
+      if (status === "completed") {
+        await completeTask(followUp.id, "I posted nothing in Slack: one worker is still running.");
+      } else {
+        await failTask(followUp.id, "Could not read the worker result.");
+      }
+      followUps.push(followUp);
+    }
+    await processSlackRenderV2();
+
+    const streams = calls.filter((call) => call.method === "chat.startStream");
+    expect(streams.map((call) => call.payload.markdown_text)).toEqual([
+      "❌ **Failed:** Could not read the worker result.",
+    ]);
+    expect((await getSlackOutcomeMessage(followUps[0]!.id))?.deliveryAbandonedAt).toBeTruthy();
+  });
+
+  test("a Lead resume that answers without a reply still posts its card", async () => {
+    const { lead, ask, channelId, threadTs } = await leadAsk("C_QUIET_RESUME");
+    await failTask(ask.id, "The worker restarted.");
+    await processSlackRenderV2();
+    calls.length = 0;
+
+    const resume = await createTaskExtended("[Resume] answer when the review is in", {
+      agentId: lead.id,
+      source: "system",
+      taskType: "resume",
+      parentTaskId: ask.id,
+      slackChannelId: channelId,
+      slackThreadTs: threadTs,
+      followUpConfig: { disabled: true },
+    });
+    await startTask(resume.id);
+    await completeTask(resume.id, "The review passed.");
+    await processSlackRenderV2();
+
+    const streams = calls.filter((call) => call.method === "chat.startStream");
+    expect(streams.map((call) => call.payload.markdown_text)).toEqual(["✅ The review passed."]);
   });
 });

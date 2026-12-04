@@ -256,8 +256,11 @@ Who may answer (`POST /api/approval-requests/{id}/respond`, permission `approval
   `aseph_` session token, the shared key with `X-Agent-ID`, or a page session with no signed-in
   user. The body's `respondedBy` is stored as an unverified `claimedRespondedBy`, never as
   `resolvedBy`.
-- `approvers.users` entries match a user's id or email; `approvers.roles` entries match the user's
-  `role`. With neither set, any person may answer. The operator may answer any request.
+- `approvers.users` entries match a user's ID or email. `approvers.roles` entries match assigned RBAC role names.
+  The user must hold `approval.respond`. Built-in `requester` and `viewer` lack that permission.
+  With neither list set, any person with permission may answer. The operator may answer any request.
+- Run `agent-swarm rbac match-titles` to find stored approval entries that name unknown roles or roles
+  without `approval.respond`. The report covers workflow nodes and pending approval requests.
 - `policy`: a rejection resolves the request at once. `any` resolves on the first approval,
   `{ min: N }` on N distinct responders, `all` when every listed user has approved (one approval
   when no users are listed). Until then the request stays `pending` and each answer is kept in
@@ -344,7 +347,7 @@ completion, foreach drives and restart recovery.
 - `deleteWorkflow` collects the distinct hashes of its runs before deleting them. In the
   same transaction, it checks only those snapshots in batches of 100 and removes each one
   only if no remaining run references it, regardless of status. Shared snapshots and
-  unrelated orphans stay untouched. Opt-in `WORKFLOW_RUNS_RETENTION_DAYS` applies the same cleanup when terminal
+  unrelated orphans stay untouched. `WORKFLOW_RUNS_RETENTION_DAYS` (30 on a new install, off on an existing one) applies the same cleanup when terminal
   runs expire, measured from `finishedAt`. Entire trees must be expired before
   parents are removed, followed by children in bounded batches. Tasks and accepted
   trigger keys survive; deleted run links return 404. See [database retention](./db-retention.md)
@@ -512,7 +515,7 @@ The node runs as the workflow's `createdByAgentId`. A workflow with no creator (
 | A `sub-workflow` node | the parent's principal (its creator, else its stamped agent); `agentId` in `inputs` is plain data |
 | Webhook or event trigger | none: the `workflow` sentinel with no agent token, global scripts only |
 
-Any agent can edit a workflow, so the creator stays the principal only while the workflow's `updatedByAgentId` is the creator, a lead, or empty (a person's edit). After another agent's edit, `swarm-script` and `sub-workflow` nodes fail with an error that names the editor, until the creator or a lead saves the workflow again. The run decides this once, from the definition it pins at start, and stores it on the run row (`workflow_runs.principal`, migration 367): an edit or re-save while the run is in flight does not change it. Runs created before migration 367 decide from the live row.
+Workers can edit workflows by default. With `RESTRICT_WORKER_WRITES=true`, workflow edits require a lead, operator or authorized user. The creator stays the principal only while the workflow's `updatedByAgentId` is the creator, a lead, or empty (a person's edit). After another agent's edit, `swarm-script` and `sub-workflow` nodes fail with an error that names the editor, until the creator or a lead saves the workflow again. The run decides this once, from the definition it pins at start, and stores it on the run row (`workflow_runs.principal`, migration 367): an edit or re-save while the run is in flight does not change it. Runs created before migration 367 decide from the live row.
 
 Retries and resumes reuse the run row, so they keep its principal. `trigger.agentId` remains ordinary trigger data for interpolation. Agent-scoped lookup uses the same principal; with none, only global scripts resolve. A seeded workflow should pin `scope: "global"` on every node so the starting agent cannot swap a script for its own copy.
 
@@ -965,8 +968,8 @@ The validator (`src/workflows/json-schema-validator.ts`) supports a deliberately
 - `type` — `"object"`, `"string"`, `"number"`, `"boolean"`, `"array"`
 - `required` — array of required property names (objects only)
 - `properties` — map of property name → schema (recursive)
-- `enum` — array of allowed primitive values (strict equality)
-- `const` — a single allowed value (strict equality)
+- `enum` accepts any listed value with the same JSON serialization.
+- `const` accepts a value with the same JSON serialization as the configured constant.
 - `items` — schema applied to every element of an array (recursive)
 
 **All other keywords (`oneOf`, `anyOf`, `$ref`, `pattern`, `format`, `additionalProperties`, …) are silently ignored.** Authoring tools should surface this caveat near the editor, and reviewers should reject schemas that depend on unsupported keywords for correctness.
@@ -1238,3 +1241,7 @@ Two valid patterns:
 ### Multi-instance limitation
 
 `workflowEventBus` is an in-process `EventEmitter` (`src/workflows/event-bus.ts`). With multiple API replicas, a signal emitted on instance A will not reach a wait paused on instance B. Single-instance only for v1; cross-instance fan-out (Redis pub/sub, etc.) is a separate plan.
+
+## OpenAI Decisions gateway
+
+Set `OPENAI_DECISIONS_BASE_URL` in **Settings → Configuration** to a versioned base such as `https://gateway.example.com/v1`. The server appends `/decisions` and uses the global secret `OPENAI_DECISIONS_API_KEY` for bearer authentication. The setting applies to workflows and the Slack reply gate when they select the OpenAI provider. To evaluate the gate, use `{"provider":"openai","mode":"shadow"}`. A global setting overrides the deployment environment. The default is `https://api.openai.com/v1`.

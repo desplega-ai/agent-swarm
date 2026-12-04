@@ -3,9 +3,11 @@ import type { TaskSteerEvent } from "../extensions/contract";
 import {
   type Agent,
   type AgentTask,
+  MAX_STEERING_ATTACHMENTS,
   type OnUnsupported,
   PROVIDER_STEER_CAPABILITIES,
   type ProviderName,
+  type SteeringAttachment,
   type SteeringMessage,
   type SteeringSource,
   type SteerMode,
@@ -13,18 +15,20 @@ import {
 } from "../types";
 import { scrubSecrets } from "../utils/secret-scrubber";
 import { isSteeringEnabled as readSteeringEnabled } from "../utils/steering-enabled";
+import { steeringAttachmentsSection } from "../utils/task-attachment-links";
 import {
   createLogEntry,
   createSteeringMessage,
   createTaskExtended,
   getAgentById,
-  getDbClient,
   getPendingSteeringForTask,
   getSteeringMessageById,
+  getTaskAttachments,
   getTaskById,
   markSteeringPromoted,
   resumeTask,
 } from "./db";
+import { getStorage } from "./storage";
 
 /** 409 body for a worker callback about a row that moved to a successor task. */
 export const STEERING_MOVED_ERROR = "Steering message moved to another task";
@@ -69,6 +73,47 @@ export interface RequestSteeringArgs {
   createdByAgentId?: string;
   messageTimestamps?: string[];
   slack?: TaskSteerEvent["slack"];
+  /**
+   * Ids of attachments already uploaded to the task (`POST
+   * /api/fs/tasks/{id}/files`). The message carries a snapshot of each.
+   */
+  attachmentIds?: string[];
+}
+
+/**
+ * Resolve attachment ids against the task's own attachments. An id the task
+ * does not have is a 400: a steer never points at another task's files.
+ */
+async function resolveSteeringAttachments(
+  taskId: string,
+  attachmentIds: string[] | undefined,
+): Promise<SteeringAttachment[] | undefined> {
+  const ids = [...new Set(attachmentIds ?? [])];
+  if (ids.length === 0) return undefined;
+  if (ids.length > MAX_STEERING_ATTACHMENTS) {
+    throw new SteeringRequestError(
+      `A steering message carries at most ${MAX_STEERING_ATTACHMENTS} attachments`,
+      400,
+    );
+  }
+  const byId = new Map((await getTaskAttachments(taskId)).map((a) => [a.id, a]));
+  const missing = ids.filter((id) => !byId.has(id));
+  if (missing.length > 0) {
+    throw new SteeringRequestError(
+      `Attachment(s) not found on this task: ${missing.join(", ")}`,
+      400,
+    );
+  }
+  return ids.map((id) => {
+    const a = byId.get(id)!;
+    return {
+      id: a.id,
+      taskId: a.taskId,
+      name: a.name,
+      ...(a.mimeType ? { mimeType: a.mimeType } : {}),
+      ...(a.sizeBytes !== undefined ? { sizeBytes: a.sizeBytes } : {}),
+    };
+  });
 }
 
 /**
@@ -129,15 +174,7 @@ export async function getTaskSteeringFieldsForTasks(
   const agents = new Map<string, SteeringAgent>();
   for (let i = 0; i < agentIds.length; i += AGENT_ID_CHUNK) {
     const ids = agentIds.slice(i, i + AGENT_ID_CHUNK);
-    const rows = await getDbClient().query<{
-      id: string;
-      isLead: number;
-      provider: string | null;
-      harness_provider: string | null;
-    }>(
-      `SELECT id, isLead, provider, harness_provider FROM agents WHERE id IN (${ids.map(() => "?").join(",")})`,
-      ids,
-    );
+    const rows = await getStorage().repos.agents.listSteeringFieldsByIds(ids);
     for (const row of rows) {
       // Same mapping as rowToAgent for these three fields.
       agents.set(row.id, {
@@ -174,7 +211,8 @@ export async function promoteSteeringToTask(
   task: AgentTask,
   message: SteeringMessage,
 ): Promise<AgentTask> {
-  return await createTaskExtended(message.body, {
+  // The follow-up's text names the files, so its worker can fetch them.
+  return await createTaskExtended(message.body + steeringAttachmentsSection(message.attachments), {
     agentId: task.agentId,
     routingReason: task.agentId ? "continuity" : undefined,
     routingSource: task.agentId ? "engine_default" : undefined,
@@ -237,7 +275,7 @@ export async function markSteeringUndeliverable(
     throw new SteeringRequestError("Undeliverable reason must not be empty", 400);
   }
 
-  return await getDbClient().transaction(async () => {
+  return await getStorage().transaction(async () => {
     const message = await getSteeringMessageById(id);
     if (!message) {
       throw new SteeringRequestError("Steering message not found", 404);
@@ -291,14 +329,11 @@ export async function carryUnhandledSteering(
   successorTaskId: string,
 ): Promise<string[]> {
   try {
-    const rows = await getDbClient().query<{ id: string }>(
-      `UPDATE task_steering_messages
-         SET task_id = ?, status = 'pending', delivered_mode = NULL, delivered_at = NULL
-         WHERE task_id = ? AND status IN ('pending', 'delivered')
-         RETURNING id`,
-      [successorTaskId, predecessorTaskId],
+    const ids = await getStorage().repos.tasks.carrySteeringMessages(
+      predecessorTaskId,
+      successorTaskId,
     );
-    for (const { id } of rows) {
+    for (const id of ids) {
       try {
         await createLogEntry({
           eventType: "task_steering",
@@ -308,7 +343,7 @@ export async function carryUnhandledSteering(
         });
       } catch {}
     }
-    return rows.map((row) => row.id);
+    return ids;
   } catch (error) {
     console.error(
       `[steering] Failed to carry steering from ${predecessorTaskId} to ${successorTaskId}:`,
@@ -335,6 +370,8 @@ export async function requestSteering(args: RequestSteeringArgs): Promise<SteerR
   if (!args.message.trim()) {
     throw new SteeringRequestError("Steering message must not be empty", 400);
   }
+  // Before any side effect: a bad id must not resume a paused task.
+  const attachments = await resolveSteeringAttachments(task.id, args.attachmentIds);
 
   const requestedMode = args.mode ?? "queue";
   const onUnsupported = args.onUnsupported ?? "degrade";
@@ -414,6 +451,7 @@ export async function requestSteering(args: RequestSteeringArgs): Promise<SteerR
     createdByKind: args.createdByKind ?? "system",
     createdByUserId: args.createdByUserId,
     createdByAgentId: args.createdByAgentId,
+    attachments,
   });
 
   const canReachLiveSession =

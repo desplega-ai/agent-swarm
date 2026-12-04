@@ -754,6 +754,14 @@ export const SYSTEM_ONE_SETUP: AiProvider[] = [
         placeholder: "sk-...",
         help: SECRETS_NOTE,
       },
+      {
+        key: "OPENAI_DECISIONS_BASE_URL",
+        label: "Decisions base URL",
+        kind: "text",
+        optional: true,
+        placeholder: "https://api.openai.com/v1",
+        help: "For a custom gateway, enter its versioned base URL. The server appends /decisions.",
+      },
     ],
   },
 ];

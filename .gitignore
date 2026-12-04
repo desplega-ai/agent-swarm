@@ -27,7 +27,7 @@ apps/ui/.dev-notes/
 
 # local-fs file-storage provider root (task attachments; AGENT_FS_LOCAL_DIR
 # defaults to ./data/fs when the server runs from the repo root)
-data/
+/data/
 
 # dependencies (bun install)
 node_modules
@@ -118,3 +118,6 @@ __pycache__/
 # Bun compile scratch files
 *.bun-build
 .e2e-state
+
+# bun run ui:dev --api local state (database, log, api-key)
+.ui-dev/

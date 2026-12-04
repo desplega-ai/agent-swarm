@@ -2180,6 +2180,9 @@
     "description": {
       "pending": "unassigned: no batch yet scrubs this writer"
     },
+    "sections": {
+      "exempt": "enum or fixed-format value"
+    },
     "createdAt": {
       "exempt": "timestamp"
     },
@@ -2653,6 +2656,9 @@
       "exempt": "identifier"
     },
     "parentScriptRunId": {
+      "exempt": "identifier"
+    },
+    "workflowRunId": {
       "exempt": "identifier"
     },
     "objectScriptId": {
@@ -3557,6 +3563,9 @@
       "exempt": "timestamp"
     },
     "handled_note": {
+      "pending": "unassigned: no batch yet scrubs this writer"
+    },
+    "attachments": {
       "pending": "unassigned: no batch yet scrubs this writer"
     }
   },

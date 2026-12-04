@@ -4,7 +4,6 @@ import {
   cancelTask,
   getApprovalRequestById,
   getCompletedStepNodeIds,
-  getDbClient,
   getPendingEventWaitNames,
   getPendingWaitsByEvent,
   getRunWorkflow,
@@ -13,6 +12,7 @@ import {
   getWorkflowRun,
   getWorkflowRunStep,
   getWorkflowRunStepsByRunId,
+  listApprovalRequests,
   listCancelledApprovalRequestsForStep,
   resolveWaitState,
   updateWorkflowRun,
@@ -32,6 +32,8 @@ import {
   getWorkflowRunTreeIds,
   workflowRunTreeHasOpenWork,
 } from "../be/db/workflow-runs";
+import { getStorage } from "../be/storage";
+import { recordHitlSettled } from "../telemetry-activity";
 import {
   type RetryPolicy,
   RetryPolicySchema,
@@ -313,7 +315,7 @@ export async function finalizeOrWait(runId: string): Promise<void> {
   // Snapshot and status write must commit together: a concurrent branch can
   // move a step into `waiting` between the read and the write, and a run
   // finalized from a stale snapshot strands that branch.
-  await getDbClient().transaction(async () => {
+  await getStorage().transaction(async () => {
     // A cancel (or another finalizer) that committed after the caller's claim
     // wins: a terminal run is never re-parked or completed from here.
     const status = await getWorkflowRunStatus(runId);
@@ -560,7 +562,7 @@ export async function retryFailedRun(runId: string, registry: ExecutorRegistry):
   // (HTTP route + MCP tool) both pass the guard above, and a double reset
   // walks the same failed node twice.
   const ctx = (run.context ?? {}) as Record<string, unknown>;
-  const attempts = await getDbClient().transaction(async () => {
+  const attempts = await getStorage().transaction(async () => {
     const current = await getWorkflowRun(runId);
     if (!current || current.status !== "failed") return null;
     // A failed run inside a cancelled tree keeps its failure; the cancel
@@ -736,7 +738,7 @@ export async function cancelWorkflowRunRows(
   // gaining new work, so the answer still holds when this returns.
   // Its run ids still go back, so the caller retries Slack posts an earlier
   // cancel could not deliver.
-  const settledTree = await getDbClient().transaction(
+  const settledTree = await getStorage().transaction(
     async () => {
       if ((await getWorkflowRunStatus(runId)) !== "cancelled") return null;
       const ids = await getWorkflowRunTreeIds(runId);
@@ -750,7 +752,7 @@ export async function cancelWorkflowRunRows(
   // step that commits first is in the snapshot; one that commits after sees
   // the cancelled rows in its own guard (getRunLineageBlock and the step
   // claims) and is refused.
-  return await getDbClient().transaction(async () => {
+  return await getStorage().transaction(async () => {
     const rootStatus = await getWorkflowRunStatus(runId);
     if (!rootStatus || (TERMINAL_RUN_STATUSES.has(rootStatus) && rootStatus !== "cancelled")) {
       return { cancelled: false, runIds: [] };
@@ -769,9 +771,28 @@ export async function cancelWorkflowRunRows(
         statusKind: "workflow",
       });
     }
+    // The step-cancel trigger (migration 140) closes a cancelled HITL step's
+    // pending approval in SQL, past the settle hooks in db.ts, so the
+    // org.activity rollup counts those here. Every pending approval of the
+    // tree is cancelled below, by the trigger or by the run-level cancel.
+    const pendingApprovals: ApprovalRequest[] = [];
+    for (const id of runIds) {
+      pendingApprovals.push(
+        ...(await listApprovalRequests({ workflowRunId: id, status: "pending", limit: 10_000 })),
+      );
+    }
     await cancelOpenWorkflowTreeSteps(runIds, cancelReason, now);
     await disarmWorkflowTreeRetries(runIds, now);
-    for (const id of runIds) await cancelPendingApprovalRequestsForRun(id, cancelReason);
+    const cancelledByRun = new Set<string>();
+    for (const id of runIds) {
+      for (const approval of await cancelPendingApprovalRequestsForRun(id, cancelReason)) {
+        cancelledByRun.add(approval.id);
+      }
+    }
+    const cancelledByTrigger = pendingApprovals
+      .filter((approval) => !cancelledByRun.has(approval.id))
+      .map((approval) => ({ ...approval, status: "cancelled" as const, resolvedAt: now }));
+    getStorage().afterCommit(() => recordHitlSettled(cancelledByTrigger));
     // Descendants' parent steps were just cancelled, so only the root's own
     // parent (when the root is a child) needs the child-finished wake-up.
     await cancelLiveWorkflowTreeRuns(runIds.slice(1), cancelReason, now);
@@ -858,8 +879,7 @@ export async function cancelWorkflowRunStep(
   slackClient?: ApprovalSlackClient,
 ): Promise<void> {
   const now = new Date().toISOString();
-  let persistedReason = reason;
-  await getDbClient().transaction(async () => {
+  const persistedReason = await getStorage().transaction(async () => {
     const step = await getWorkflowRunStep(stepId);
     if (!step) throw new Error("Workflow run step not found");
     if (step.nodeType !== "human-in-the-loop") {
@@ -868,10 +888,7 @@ export async function cancelWorkflowRunStep(
     if (["completed", "failed", "skipped"].includes(step.status)) {
       throw new Error(`Cannot cancel step in '${step.status}' state`);
     }
-    if (step.status === "cancelled") {
-      persistedReason = step.error ?? reason;
-      return;
-    }
+    if (step.status === "cancelled") return step.error ?? reason;
 
     const task = await getTaskByWorkflowRunStepId(stepId);
     if (task) await cancelTask(task.id, reason, { statusKind: "workflow" });
@@ -880,6 +897,7 @@ export async function cancelWorkflowRunStep(
       error: reason,
       finishedAt: now,
     });
+    return reason;
   });
 
   const approvals = await listCancelledApprovalRequestsForStep(stepId);
@@ -1145,7 +1163,7 @@ export async function resumeFromChildRun(
     // The step's attempt, that attempt's child and the claim share one
     // transaction: a retry that re-parks the step under a newer attempt in
     // between must not be settled by the previous attempt's child.
-    const routing = await getDbClient().transaction(async () => {
+    const routing = await getStorage().transaction(async () => {
       const current = await getWorkflowRunStep(step.id);
       if (!current || current.status !== "waiting") return null;
       // Inside a cancelled tree a child's end settles nothing and queues no retry.

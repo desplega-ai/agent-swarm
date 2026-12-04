@@ -11,6 +11,7 @@ import {
   getDbClient,
   getMcpServerById,
   initDb,
+  updateMcpServer,
   upsertSwarmConfig,
 } from "../be/db";
 import {
@@ -50,7 +51,17 @@ type CapturedMcpRequest = {
   tool: string | undefined;
   secretHeader: string | null;
   staticHeader: string | null;
+  hiddenHeaders: Array<string | null>;
 };
+
+// Config rows the API keeps for itself (API-only and internal keys). A server's
+// headerConfigKeys can name them, but their values never go out as headers.
+const HIDDEN_CONFIG_HEADERS = [
+  { header: "X-Hidden-0", key: "API_AGENT_FS_API_KEY", value: "hidden-af-key-1234567890" },
+  { header: "X-Hidden-1", key: "SLACK_SIGNING_SECRET", value: "hidden-signing-1234567890" },
+  { header: "X-Hidden-2", key: "TRANSCRIPTION_API_KEY", value: "hidden-transcribe-1234567890" },
+  { header: "X-Hidden-3", key: "onboarding_state", value: "hidden-onboarding-state-1234" },
+];
 
 async function removeDbFiles(path: string): Promise<void> {
   for (const suffix of ["", "-wal", "-shm"]) {
@@ -93,6 +104,7 @@ function startFakeMcpServer(opts: { failList?: boolean; jsonRpcListError?: boole
         tool: body.params?.name,
         secretHeader: req.headers.get("x-test-secret"),
         staticHeader: req.headers.get("x-static-header"),
+        hiddenHeaders: HIDDEN_CONFIG_HEADERS.map(({ header }) => req.headers.get(header)),
       });
 
       if (body.method === "initialize") {
@@ -307,7 +319,7 @@ describe("script MCP connections", () => {
         (candidate) => candidate.slug === "external",
       );
       expect(connection).toBeDefined();
-      const descriptor = getScriptMcpConnectionDescriptors({ agentId: lead.id }).find(
+      const descriptor = (await getScriptMcpConnectionDescriptors({ agentId: lead.id })).find(
         (candidate) => candidate.slug === "external",
       );
       expect(descriptor).toEqual(
@@ -463,6 +475,15 @@ describe("script MCP connections", () => {
       const lead = await createAgent({ name: "mcp-lead", isLead: true, status: "idle" });
       const worker = await createAgent({ name: "mcp-worker", isLead: false, status: "idle" });
       const mcpServer = await seedExternalMcpServer(fake.url);
+      for (const { key, value } of HIDDEN_CONFIG_HEADERS) {
+        await upsertSwarmConfig({ scope: "global", key, value, isSecret: true });
+      }
+      await updateMcpServer(mcpServer.id, {
+        headerConfigKeys: JSON.stringify({
+          "X-Test-Secret": "MCP_TEST_SECRET",
+          ...Object.fromEntries(HIDDEN_CONFIG_HEADERS.map(({ header, key }) => [header, key])),
+        }),
+      });
       const connection = await upsertScriptConnection({
         slug: "proxyExternal",
         kind: "mcp",
@@ -494,6 +515,10 @@ describe("script MCP connections", () => {
       expect(echoed.secret).toContain("[REDACTED");
       expect(JSON.stringify(body)).not.toContain(SECRET_VALUE);
       expect(fake.requests.some((request) => request.method === "tools/call")).toBe(true);
+      // API-only and internal config rows never go out as headers, even when named.
+      expect([...new Set(fake.requests.flatMap((request) => request.hiddenHeaders))]).toEqual([
+        null,
+      ]);
 
       const unauthenticated = await dispatchProxyApi(
         `/api/script-connections/${connection.id}/mcp-call`,
@@ -688,7 +713,7 @@ describe("script MCP connections", () => {
         mcpServerId: mcpServer.id,
         agentId: lead.id,
       });
-      const before = getScriptMcpConnectionDescriptors({ agentId: lead.id }).find(
+      const before = (await getScriptMcpConnectionDescriptors({ agentId: lead.id })).find(
         (candidate) => candidate.slug === "refreshable",
       );
       expect(before?.tools.map((tool) => tool.name)).toEqual(["echo-tool"]);
@@ -697,7 +722,7 @@ describe("script MCP connections", () => {
       const refreshed = await refreshScriptConnection(connection.id);
 
       expect(refreshed?.generationError).toBeNull();
-      const after = getScriptMcpConnectionDescriptors({ agentId: lead.id }).find(
+      const after = (await getScriptMcpConnectionDescriptors({ agentId: lead.id })).find(
         (candidate) => candidate.slug === "refreshable",
       );
       expect(after?.tools.map((tool) => tool.name)).toEqual(["echo-tool", "new-tool"]);

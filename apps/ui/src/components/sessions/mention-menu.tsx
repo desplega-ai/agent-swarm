@@ -6,7 +6,8 @@
  * editor's suggestion plugin.
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useAgents } from "@/api/hooks/use-agents";
 import { useVersionGate } from "@/api/hooks/use-feature-gate";
 import { useOptionalStatusContext } from "@/app/status-context";
 import { SEARCH_PROVIDERS, type SearchProvider } from "@/components/command-palette/providers";
@@ -16,7 +17,8 @@ import { navRequirementMet } from "@/lib/agent-fs/state";
 import { rankResults } from "@/lib/command-palette/match";
 import type { SearchProviderId } from "@/lib/command-palette/route-meta";
 import type { MentionChar } from "@/lib/composer-mentions";
-import { useIsAdmin } from "@/lib/use-can";
+import { formatRecentOrStamp } from "@/lib/relative-time";
+import { canSeeWithGrants, useGrantsState } from "@/lib/use-can";
 
 /** Rows per group. */
 const LIMIT = 4;
@@ -45,12 +47,12 @@ export interface MentionMenuState {
  * gets agents and tasks instead of a crash.
  */
 export function useMentionProviders(char: MentionChar): SearchProviderId[] {
-  const isAdmin = useIsAdmin();
+  const grants = useGrantsState();
   const versionOk = useVersionGate();
   const status = useOptionalStatusContext();
   const open = (gate: SearchProvider["gate"]) => {
     if (!gate) return true;
-    if (gate.adminOnly && !isAdmin) return false;
+    if (!canSeeWithGrants(grants.grants, gate.section, grants)) return false;
     if (gate.minVersion && !versionOk(gate.minVersion)) return false;
     // Files need Comb, and the app shell's agent-fs provider that comes with the status one.
     if (gate.requires)
@@ -79,29 +81,64 @@ function MentionGroup({
   // A few extra rows: the client matcher can drop some.
   const state = provider.useSearch(query, LIMIT + 3);
   const rows = rankResults(state.results, query, provider.clientMatch).slice(0, LIMIT);
+  const { data: agents } = useAgents();
+  const agentName = useMemo(
+    () => new Map((agents ?? []).map((agent) => [agent.id, agent.name])),
+    [agents],
+  );
   useEffect(() => {
     onCount(id, rows.length);
     return () => onCount(id, 0);
   }, [id, rows.length, onCount]);
   if (rows.length === 0) return null;
   const Icon = provider.icon;
+  // A file's folder keeps its tail ("…/pitchmarket/oss"): the start of a deep path tells files apart least.
+  const isFile = id === "files-name";
   return (
     <CommandGroup heading={provider.label}>
-      {rows.map(({ result }) => (
-        <CommandItem
-          key={result.id}
-          value={`${id}:${result.id}`}
-          onSelect={() => onPick({ href: result.href, label: result.title })}
-        >
-          <Icon />
-          <span className="min-w-0 truncate font-medium">{result.title}</span>
-          {result.detail ? (
-            <span className="ml-auto min-w-0 shrink-0 truncate text-xs text-muted-foreground max-w-[40%]">
-              {result.detail}
-            </span>
-          ) : null}
-        </CommandItem>
-      ))}
+      {rows.map(({ result }) => {
+        const detail = [
+          result.detail,
+          result.agentId && agentName.get(result.agentId),
+          result.updatedAt && formatRecentOrStamp(result.updatedAt),
+        ]
+          .filter(Boolean)
+          .join(" · ");
+        return (
+          <CommandItem
+            key={result.id}
+            value={`${id}:${result.id}`}
+            title={isFile ? result.id : [result.title, detail].filter(Boolean).join(" · ")}
+            onSelect={() => onPick({ href: result.href, label: result.title })}
+          >
+            <Icon />
+            {isFile ? (
+              <>
+                <span className="min-w-0 flex-1 truncate font-medium">{result.title}</span>
+                {detail ? (
+                  <span
+                    dir="rtl"
+                    className="min-w-0 max-w-[40%] shrink-0 truncate text-xs text-muted-foreground"
+                  >
+                    <span dir="ltr">{detail}</span>
+                  </span>
+                ) : null}
+              </>
+            ) : (
+              // Below md the detail gets its own line: at 40% of a phone-wide row a
+              // task's time is cut, and touch has no hover tooltip to read it.
+              <span className="flex min-w-0 flex-1 flex-col md:flex-row md:items-center md:gap-2">
+                <span className="truncate font-medium md:min-w-0 md:flex-1">{result.title}</span>
+                {detail ? (
+                  <span className="truncate text-xs text-muted-foreground md:min-w-0 md:max-w-[40%] md:shrink-0">
+                    {detail}
+                  </span>
+                ) : null}
+              </span>
+            )}
+          </CommandItem>
+        );
+      })}
     </CommandGroup>
   );
 }
@@ -177,10 +214,12 @@ export function MentionMenu({
         side="bottom"
         align="start"
         sideOffset={4}
+        collisionPadding={16}
         hideWhenDetached
         // Opened by typing: no open or close motion (apps/ui/docs/motion.md).
         // Hidden, not unmounted, while nothing matches: the groups keep searching.
-        className={hasRows ? "w-80 p-1 animate-none!" : "hidden"}
+        // Wide enough for long task titles and deep file paths; never past the viewport.
+        className={hasRows ? "w-[min(42rem,calc(100vw-2rem))] p-1 animate-none!" : "hidden"}
         onOpenAutoFocus={(event) => event.preventDefault()}
         onCloseAutoFocus={(event) => event.preventDefault()}
         // A click on a row keeps the focus (and the caret) in the editor.

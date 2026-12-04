@@ -1,6 +1,8 @@
 # MCP tool results
 
-> **Maintained doc — current logic only (no history).** This runbook is the canonical reference for the `SwarmToolResult` contract every MCP tool returns and the per-harness evidence behind it. Keep it in sync with the code: when you change any of this, update this file in the same PR (enforced by the CLAUDE.md rule). It documents *current* behavior — do not turn it into a changelog.
+> This runbook owns the MCP result contract and its evidence from harnesses.
+> Update it in the same PR when behavior changes. Reviewers enforce this documentation requirement.
+> Describe current behavior here. Keep the change history in PRs.
 
 Owner code: `src/tools/utils.ts` (contract + registrar finalize pipeline), `src/http/mcp-bridge.ts` (server-authored script-call origin), `src/scripts-runtime/response-limit.ts` (script SDK hard response guard), `src/tools/script-common.ts` (`proxyScriptsApi` — the reference honest-failure-detection implementation), `src/providers/pi-mono-adapter.ts` (`mcpToolsToDefinitions` — the pi-side `isError` propagation), `src/tests/swarm-tool-result-gate.test.ts` (the validation gate).
 
@@ -10,22 +12,8 @@ Owner code: `src/tools/utils.ts` (contract + registrar finalize pipeline), `src/
 
 Every MCP tool handler returns a `SwarmToolResult`, never a raw `CallToolResult`:
 
-```ts
-type SwarmToolResult<TData> = {
-  ok: boolean;        // truthful outcome — becomes isError = !ok and structuredContent.success
-  message: string;    // required, non-empty one-line summary — the first thing every harness shows the model
-  details?: string;   // model-needed payload rendering (tables, diagnostics, stderr) — appended to text
-  data?: TData;        // structured payload, spread into structuredContent alongside the envelope keys
-  nudge?: string;      // single-sentence conditional steer, appended to BOTH channels
-  truncation?: {       // registrar-owned overflow pointer; tools do not set this
-    truncated: true;
-    fullValueAt: string;
-    originalBytes: number;
-    limitBytes: number;
-    retrieval: string;
-  };
-};
-```
+The exported [SwarmToolResult type](../src/tools/utils.ts) owns the field definitions.
+Use `message` for the outcome and `details` for the payload the model needs. The registrar owns overflow metadata.
 
 Build one with `toolOk(message, extras?)` / `toolErr(message, extras?)` (`src/tools/utils.ts`). Tools never construct `{ content: [...], structuredContent: ..., isError: ... }` by hand — `createToolRegistrar`'s wrapper calls `finalizeSwarmToolResult(toolName, outcome)` on whatever the callback returns, so the wire-level `CallToolResult` is composed in exactly one place for every tool.
 
@@ -163,12 +151,7 @@ Rules for any tool that declares an `outputSchema`:
 
 ## 6. `NUDGES` map
 
-Central, keyed by tool name. The source of truth is `NUDGES` in `src/tools/utils.ts`; read it there for the current entries. One entry, for shape:
-
-```ts
-"defer-task": (r) =>
-  r.ok ? "Stop working on this task now; the wake-up task will carry your note." : undefined,
-```
+The source of truth is `NUDGES` in [src/tools/utils.ts](../src/tools/utils.ts).
 
 The `nudgeMiddleware` stage applies `NUDGES[toolName]?.(result)` only when the tool didn't already set an explicit `nudge` — an explicit nudge always wins. Keep entries to a single conditional sentence, and derive them only from fields on the (already-scrubbed) result — never from closure state, since the middleware runs after `scrubMiddleware` specifically so nudges can't leak unscrubbed data.
 

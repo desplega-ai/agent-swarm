@@ -7,6 +7,7 @@ GlobalRegistrator.register();
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const { createRoot } = await import("react-dom/client");
 let role = "";
+let identityState = "ready";
 let userEmail: string | undefined = "ada@acme.com";
 let orgDomain = "acme.com";
 let apiUrl = "https://swarm.example";
@@ -88,7 +89,11 @@ mock.module("@/api/hooks/use-company-profile", () =>
 );
 mock.module("@/lib/company-profile", () => require("../../lib/company-profile"));
 mock.module("@/contexts/current-user-context", () => ({
-  useCurrentUser: () => ({ state: "ready", userId: "admin", user: { role, email: userEmail } }),
+  useCurrentUser: () => ({
+    state: identityState,
+    userId: "admin",
+    user: { role, email: userEmail },
+  }),
 }));
 mock.module("@/hooks/use-config", () => ({ useConfig: () => ({ config: { apiUrl } }) }));
 mock.module("@/hooks/use-other-dialog-open", () => require("../../hooks/use-other-dialog-open"));
@@ -98,7 +103,6 @@ mock.module("@/app/status-context", () => ({
   }),
 }));
 mock.module("@/lib/utils", () => require("../../lib/utils"));
-mock.module("@/lib/user-role", () => require("../../lib/user-role"));
 mock.module("@/lib/use-can", () => require("../../lib/use-can"));
 mock.module("@/components/shared/image-preview", () => require("./image-preview"));
 mock.module("@/components/shared/animated-reveal", () => ({
@@ -155,7 +159,7 @@ const { OrganizationNameDialog } = await import("./organization-name-dialog");
 const { GrantsContext } = await import("../../lib/use-can");
 type GrantsState = import("../../lib/use-can").GrantsState;
 // The default is an operator tab: every check passes.
-let grants: GrantsState = { operatorTab: true, pending: false, grants: undefined };
+let grants: GrantsState = { operatorTab: true, pending: false, grants: undefined, fresh: true };
 const { promptShownThisLoad } = await import("../../hooks/use-other-dialog-open");
 let cleanup: (() => Promise<void>) | undefined;
 async function mount() {
@@ -191,7 +195,8 @@ afterEach(async () => {
   perkGate = null;
   inviteFails = false;
   role = "";
-  grants = { operatorTab: true, pending: false, grants: undefined };
+  identityState = "ready";
+  grants = { operatorTab: true, pending: false, grants: undefined, fresh: true };
   userEmail = "ada@acme.com";
   orgDomain = "acme.com";
   apiUrl = "https://swarm.example";
@@ -239,25 +244,41 @@ test("stays closed on a persisted profile until a fresh read lands", async () =>
   expect((await mount()).querySelector('[role="dialog"]')).toBeNull();
 });
 
-test("members never see the prompt", async () => {
+test("the Title decides nothing: the grants open the prompt", async () => {
   role = "member";
+  expect((await mount()).querySelector('[role="dialog"]')).not.toBeNull();
+});
+
+test("waits until the person is known", async () => {
+  identityState = "pending";
   expect((await mount()).querySelector('[role="dialog"]')).toBeNull();
 });
 
-test("a role that cannot write config never sees the prompt, also with no legacy role", async () => {
+test("a role that cannot write config never sees the prompt", async () => {
   grants = {
     operatorTab: false,
     pending: false,
+    fresh: true,
     grants: { grantsAll: false, roles: [], verbs: ["fs.join.own", "favorite.write.own"] },
   };
   expect((await mount()).querySelector('[role="dialog"]')).toBeNull();
   await cleanup?.();
-  grants = { operatorTab: false, pending: true, grants: undefined };
+  grants = { operatorTab: false, pending: true, grants: undefined, fresh: true };
+  expect((await mount()).querySelector('[role="dialog"]')).toBeNull();
+  await cleanup?.();
+  // Grants restored from the cache, before this page load's whoami answers.
+  grants = {
+    operatorTab: false,
+    pending: false,
+    fresh: false,
+    grants: { grantsAll: true, roles: ["admin"], verbs: [] },
+  };
   expect((await mount()).querySelector('[role="dialog"]')).toBeNull();
   await cleanup?.();
   grants = {
     operatorTab: false,
     pending: false,
+    fresh: true,
     grants: { grantsAll: false, roles: [], verbs: ["config.write.any"] },
   };
   expect((await mount()).querySelector('[role="dialog"]')).not.toBeNull();

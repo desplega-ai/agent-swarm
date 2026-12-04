@@ -1,14 +1,10 @@
 import { telemetry } from "../telemetry";
 import { ProviderNameSchema, TERMINAL_TASK_STATUSES } from "../types";
+import { COMPANY_ACQUISITION_SOURCES } from "../utils/company-profile";
 import { getCurrentRequestUserId } from "../utils/request-auth-context";
 import { z } from "../utils/zod-openapi";
-import {
-  deleteSwarmConfigByKey,
-  getDbClient,
-  getSwarmConfigs,
-  getTaskById,
-  upsertSwarmConfig,
-} from "./db";
+import { deleteSwarmConfigByKey, getSwarmConfigs, getTaskById, upsertSwarmConfig } from "./db";
+import { getStorage } from "./storage";
 import { validateConfigValue } from "./swarm-config-guard";
 
 const ONBOARDING_CONFIG_KEY = "onboarding_state";
@@ -16,6 +12,7 @@ const ONBOARDING_CONFIG_KEY = "onboarding_state";
 export const OnboardingStepIdSchema = z.enum([
   "connect",
   "name",
+  "source",
   "ai",
   "agents",
   "memory",
@@ -41,6 +38,8 @@ export type OnboardingErrorClass = z.infer<typeof OnboardingErrorClassSchema>;
 export const OnboardingStepStatusSchema = z.enum(["todo", "done", "skipped", "failed"]);
 export const OnboardingConnectMethodSchema = z.enum(["api_key"]);
 export const OnboardingNameMethodSchema = z.enum(["custom_name", "default_name"]);
+/** The answer to "How did you hear about us?" (`SWARM_ORG_ACQUISITION_SOURCE`). */
+export const OnboardingSourceMethodSchema = z.enum(COMPANY_ACQUISITION_SOURCES);
 export const OnboardingAiMethodSchema = z.enum([
   "claude_setup_token",
   "claude_api_key",
@@ -88,6 +87,7 @@ export const OnboardingFirstTaskMethodSchema = z.enum(["suggestion", "free_form"
 export const OnboardingStepMethodSchema = z.union([
   OnboardingConnectMethodSchema,
   OnboardingNameMethodSchema,
+  OnboardingSourceMethodSchema,
   OnboardingAiMethodSchema,
   OnboardingAgentsMethodSchema,
   OnboardingMemoryPresetSchema,
@@ -115,6 +115,7 @@ function onboardingStepStateSchema<T extends z.ZodEnum>(method: T) {
 
 const OnboardingConnectStepStateSchema = onboardingStepStateSchema(OnboardingConnectMethodSchema);
 const OnboardingNameStepStateSchema = onboardingStepStateSchema(OnboardingNameMethodSchema);
+const OnboardingSourceStepStateSchema = onboardingStepStateSchema(OnboardingSourceMethodSchema);
 const OnboardingAiStepStateSchema = onboardingStepStateSchema(OnboardingAiMethodSchema);
 const OnboardingAgentsStepStateSchema = onboardingStepStateSchema(OnboardingAgentsMethodSchema);
 const OnboardingMemoryStepStateSchema = onboardingStepStateSchema(OnboardingMemoryPresetSchema);
@@ -138,6 +139,7 @@ export const OnboardingStateSchema = z.object({
   steps: z.object({
     connect: OnboardingConnectStepStateSchema,
     name: OnboardingNameStepStateSchema,
+    source: OnboardingSourceStepStateSchema,
     ai: OnboardingAiStepStateSchema,
     agents: OnboardingAgentsStepStateSchema,
     memory: OnboardingMemoryStepStateSchema,
@@ -222,6 +224,13 @@ export const OnboardingActionSchema = z.union([
   z
     .object({
       action: z.literal("complete"),
+      step: z.literal("source"),
+      method: OnboardingSourceMethodSchema,
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal("complete"),
       step: z.literal("ai"),
       method: OnboardingAiMethodSchema,
     })
@@ -250,7 +259,16 @@ export const OnboardingActionSchema = z.union([
   z
     .object({
       action: z.literal("skip"),
-      step: z.enum(["name", "ai", "agents", "memory", "integrations", "files", "first_task"]),
+      step: z.enum([
+        "name",
+        "source",
+        "ai",
+        "agents",
+        "memory",
+        "integrations",
+        "files",
+        "first_task",
+      ]),
     })
     .strict(),
   z
@@ -375,6 +393,7 @@ function freshState(now: string, autoCompleted: boolean): OnboardingState {
     steps: {
       connect: emptyStep(),
       name: emptyStep(),
+      source: emptyStep(),
       ai: emptyStep(),
       agents: emptyStep(),
       memory: emptyStep(),
@@ -432,7 +451,7 @@ function queueTelemetry(events: PendingTelemetry[]): void {
   // may run after it has moved on. Null for an operator (API key) request.
   const actor = { userId: getCurrentRequestUserId() ?? null };
   for (const item of events) {
-    getDbClient().afterCommit(() => telemetry.onboarding(item.event, item.properties, actor));
+    getStorage().afterCommit(() => telemetry.onboarding(item.event, item.properties, actor));
   }
 }
 
@@ -442,17 +461,7 @@ function queueTelemetry(events: PendingTelemetry[]): void {
  * task status does not matter: failed or pending work is use too.
  */
 async function isExistingInstall(): Promise<boolean> {
-  const row = await getDbClient().get<{ existing: number }>(
-    `SELECT CASE WHEN
-       EXISTS (SELECT 1 FROM users LIMIT 1)
-       OR EXISTS (
-         SELECT 1 FROM agent_tasks
-         WHERE taskType IS NULL OR taskType NOT IN ('boot-triage', 'heartbeat-checklist')
-         LIMIT 1
-       )
-     THEN 1 ELSE 0 END AS existing`,
-  );
-  return row?.existing === 1;
+  return getStorage().repos.tasks.hasUserOrNonSystemTask();
 }
 
 async function loadState(
@@ -569,29 +578,7 @@ const FIRST_TASK_SETTLE_MS = 10_000;
  * gives its answer in a later task of the same tree.
  */
 async function isTaskTreeSettled(rootId: string): Promise<boolean> {
-  const terminal = TERMINAL_TASK_STATUSES.map(() => "?").join(", ");
-  // UNION (not UNION ALL) drops repeated ids, so a parentTaskId cycle ends the walk.
-  const row = await getDbClient().get<{
-    open: number;
-    deferred: number;
-    lastFinishedAt: string | null;
-  }>(
-    `WITH RECURSIVE tree(id) AS (
-       SELECT ?
-       UNION
-       SELECT t.id FROM agent_tasks t JOIN tree ON t.parentTaskId = tree.id
-     )
-     SELECT
-       COALESCE(SUM(t.status NOT IN (${terminal})), 0) AS open,
-       EXISTS (
-         SELECT 1 FROM scheduled_tasks s
-         WHERE s.parentTaskId IN (SELECT id FROM tree)
-           AND s.taskType = 'deferred' AND s.enabled = 1
-       ) AS deferred,
-       MAX(COALESCE(t.finishedAt, t.lastUpdatedAt)) AS lastFinishedAt
-     FROM tree JOIN agent_tasks t ON t.id = tree.id`,
-    [rootId, ...TERMINAL_TASK_STATUSES],
-  );
+  const row = await getStorage().repos.tasks.taskTreeSettlement(rootId, TERMINAL_TASK_STATUSES);
   if (!row || row.open > 0 || row.deferred || !row.lastFinishedAt) return false;
   return Date.now() - Date.parse(row.lastFinishedAt) >= FIRST_TASK_SETTLE_MS;
 }
@@ -614,6 +601,13 @@ async function deriveState(
   const orgName = process.env.SWARM_ORG_NAME?.trim();
   if (state.steps.name.status !== "done" && orgName && orgName !== "Your Swarm") {
     changed = completeStep(state, "name", "custom_name", true, events) || changed;
+  }
+  // An answer saved anywhere (setup, the Home card, the feedback popup, Settings) answers the step.
+  const source = OnboardingSourceMethodSchema.safeParse(
+    process.env.SWARM_ORG_ACQUISITION_SOURCE?.trim(),
+  );
+  if (state.steps.source.status !== "done" && source.success) {
+    changed = completeStep(state, "source", source.data, true, events) || changed;
   }
   if (
     state.steps.ai.status !== "done" &&
@@ -729,16 +723,16 @@ export async function readOrUpdateOnboarding(
   loadSignals: SignalLoader,
   action?: OnboardingAction,
 ): Promise<{ state: OnboardingState; signals: OnboardingSignals }> {
-  const client = getDbClient();
+  const storage = getStorage();
   if (!action) {
-    const read = await client.transaction(async () => await loadAndDerive(loadSignals, []), {
+    const read = await storage.transaction(async () => await loadAndDerive(loadSignals, []), {
       readOnly: true,
     });
     if (!read.dirty)
       return { state: presentState(read.state, read.signals), signals: read.signals };
   }
 
-  return await client.transaction(async () => {
+  return await storage.transaction(async () => {
     const events: PendingTelemetry[] = [];
     const loaded = await loadAndDerive(loadSignals, events);
     const state = loaded.state;
@@ -788,7 +782,7 @@ export async function updateOnboardingMemory(
   result: { ok: true } | { ok: false; errorClass: OnboardingErrorClass },
   change?: MemoryConfigChange,
 ): Promise<boolean> {
-  return await getDbClient().transaction(async () => {
+  return await getStorage().transaction(async () => {
     const events: PendingTelemetry[] = [];
     const loaded = await loadState(events);
     let dirty = loaded.dirty;
@@ -841,7 +835,7 @@ export async function updateOnboardingMemory(
 export async function updateOnboardingAiFromCodexDevice(
   result: { status: "complete" } | { status: "failed"; errorClass: OnboardingErrorClass },
 ): Promise<boolean> {
-  return await getDbClient().transaction(async () => {
+  return await getStorage().transaction(async () => {
     const rows = await getSwarmConfigs({ scope: "global", key: ONBOARDING_CONFIG_KEY });
     const stored = rows[0];
     if (!stored) return false;

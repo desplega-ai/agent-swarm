@@ -1,3 +1,4 @@
+import { sql } from "../db";
 // Workflow engine, async executors: wait (time, run-scoped event, global event, timeout),
 // agent-task, foreach over agent-tasks, sub-workflow and human-in-the-loop, all parked
 // at once in one run that fans out, then released one by one from outside.
@@ -23,6 +24,7 @@ export const workflowEngineAsyncNodes: Scenario = {
   order: 320,
   async run(ctx) {
     const marker = `async-${ctx.nonce}`;
+    const wrongTypeEvent = `e2e.wait-type.${ctx.nonce}`;
     const workerId = await registerWorker(ctx, "wf-async");
 
     // The simulated worker settles every workflow task the engine pins to it.
@@ -130,7 +132,13 @@ export const workflowEngineAsyncNodes: Scenario = {
         {
           id: "n-wait-timeout",
           type: "wait",
-          config: { mode: "event", eventName: `e2e.never.${ctx.nonce}`, timeoutMs: 1000 },
+          config: {
+            mode: "event",
+            eventName: wrongTypeEvent,
+            filter: { items: [] },
+            scope: "run",
+            timeoutMs: 4000,
+          },
           next: { event: "n-never-event", timeout: "n-timed-out" },
         },
         { id: "n-never-event", type: "script", config: { runtime: "bash", script: "echo never" } },
@@ -224,6 +232,15 @@ export const workflowEngineAsyncNodes: Scenario = {
       workflowId,
       { kind: "async", items },
       { agentId: workerId },
+    );
+
+    await waitForStep(ctx, runId, "n-wait-timeout", "waiting");
+    expectStatus(
+      await ctx.api("POST", `/api/workflow-runs/${runId}/events`, {
+        body: { name: wrongTypeEvent, payload: { items: {} } },
+      }),
+      [200],
+      "signal with an object where the wait expects an array",
     );
 
     // Everything async parks; the instant tail of each branch has not run yet.
@@ -373,7 +390,10 @@ export const workflowEngineAsyncNodes: Scenario = {
     expect(outputOf(detail, "n-after-global").stdout === "after-global", "global wait branch");
 
     // wait: timeout port
-    expect(stepOf(detail, "n-wait-timeout").nextPort === "timeout", "wait timed out");
+    expect(
+      stepOf(detail, "n-wait-timeout").nextPort === "timeout",
+      "a plain object must not satisfy an array wait filter",
+    );
     expect(outputOf(detail, "n-timed-out").stdout === "timed-out", "timeout branch ran");
     expect(!detail.steps.some((s) => s.nodeId === "n-never-event"), "event branch did not run");
 
@@ -396,8 +416,7 @@ export const workflowEngineAsyncNodes: Scenario = {
       workflowRunStepId: string;
       tags: string;
     }>(
-      "SELECT source, agentId, status, priority, workflowRunStepId, tags FROM agent_tasks WHERE id = ?",
-      [String(agent.taskId)],
+      sql`SELECT source, "agentId", status, priority, "workflowRunStepId", tags FROM agent_tasks WHERE id = ${String(agent.taskId)}`,
     );
     expect(
       agentTask?.source === "workflow" &&
@@ -427,8 +446,7 @@ export const workflowEngineAsyncNodes: Scenario = {
     const note = outputOf(detail, "n-after-foreach");
     expect(note.message === "foreach ok=3 failed=0", "foreach aggregate reached the next node");
     const workflowTasks = ctx.db.query<{ id: string }>(
-      "SELECT id FROM agent_tasks WHERE workflowRunId = ? AND source = 'workflow'",
-      [runId],
+      sql`SELECT id FROM agent_tasks WHERE "workflowRunId" = ${runId} AND source = 'workflow'`,
     );
     expect(workflowTasks.length === 4, `expected 4 workflow tasks, got ${workflowTasks.length}`);
 
@@ -488,8 +506,7 @@ export const workflowEngineAsyncNodes: Scenario = {
     const types = new Set(
       ctx.db
         .query<{ nodeType: string }>(
-          "SELECT DISTINCT nodeType FROM workflow_run_steps WHERE runId = ?",
-          [runId],
+          sql`SELECT DISTINCT "nodeType" FROM workflow_run_steps WHERE "runId" = ${runId}`,
         )
         .map((row) => row.nodeType),
     );

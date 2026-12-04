@@ -25,6 +25,8 @@ export interface StepCardProps {
   inGroup?: boolean;
   /** A foreach item's earlier attempt rows, oldest first. `step` is the latest attempt. */
   earlierAttempts?: WorkflowRunStep[];
+  /** A linked step row (`?step=`): an earlier attempt it names opens and is marked. */
+  focusStepId?: string;
 }
 
 /** Format a byte count as a human-readable string (B, KB, MB). */
@@ -65,6 +67,7 @@ export const StepCard = forwardRef<HTMLDivElement, StepCardProps>(
       onToggleExpand,
       inGroup,
       earlierAttempts = [],
+      focusStepId,
     },
     ref,
   ) => {
@@ -267,7 +270,12 @@ export const StepCard = forwardRef<HTMLDivElement, StepCardProps>(
             <StepOutput step={step} node={node} />
 
             {earlierAttempts.length > 0 && (
-              <AttemptHistory attempts={earlierAttempts} node={node} />
+              <AttemptHistory
+                attempts={earlierAttempts}
+                node={node}
+                focusStepId={focusStepId}
+                defaultOpen={earlierAttempts.some((attempt) => attempt.id === focusStepId)}
+              />
             )}
           </div>
         )}
@@ -370,7 +378,7 @@ export function HitlOutput({ step, node }: { step: WorkflowRunStep; node?: Workf
       return (
         <div className="flex items-center gap-2 text-xs text-status-active-strong py-1">
           <span className="relative flex h-2 w-2">
-            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-status-active opacity-75" />
+            <span className="animate-ping motion-reduce:animate-none absolute inline-flex h-full w-full rounded-full bg-status-active opacity-75" />
             <span className="relative inline-flex rounded-full h-2 w-2 bg-status-active" />
           </span>
           <span>Awaiting approval</span>
@@ -861,7 +869,7 @@ function PendingReview({ step, node }: { step: WorkflowRunStep; node?: WorkflowN
   return (
     <div className="flex items-center gap-2 text-xs text-status-active-strong py-1 flex-wrap">
       <span className="relative flex h-2 w-2">
-        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-status-active opacity-75" />
+        <span className="animate-ping motion-reduce:animate-none absolute inline-flex h-full w-full rounded-full bg-status-active opacity-75" />
         <span className="relative inline-flex rounded-full h-2 w-2 bg-status-active" />
       </span>
       <span>{request ? request.title : "Awaiting approval"}</span>
@@ -983,10 +991,13 @@ export function AttemptHistory({
   attempts,
   node,
   defaultOpen = false,
+  focusStepId,
 }: {
   attempts: WorkflowRunStep[];
   node?: WorkflowNode;
   defaultOpen?: boolean;
+  /** The linked attempt row, outlined. */
+  focusStepId?: string;
 }) {
   const [open, setOpen] = useState(defaultOpen);
   return (
@@ -1007,7 +1018,11 @@ export function AttemptHistory({
           {attempts.map((attempt, i) => (
             <div
               key={attempt.id}
-              className="rounded-md border border-border/50 px-3 py-2 space-y-2"
+              data-focused={attempt.id === focusStepId || undefined}
+              className={cn(
+                "rounded-md border border-border/50 px-3 py-2 space-y-2",
+                attempt.id === focusStepId && "border-primary ring-1 ring-primary/40",
+              )}
             >
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="text-xs font-medium">attempt {i + 1}</span>
@@ -1207,7 +1222,7 @@ function CollapsibleOutput({ label, data }: { label: string; data: unknown }) {
 
 // --- Raw JSON Toggle ---
 
-function RawJsonToggle({ data }: { data: unknown }) {
+export function RawJsonToggle({ data }: { data: unknown }) {
   const [showRaw, setShowRaw] = useState(false);
 
   return (
@@ -1225,7 +1240,11 @@ function RawJsonToggle({ data }: { data: unknown }) {
       </button>
       {showRaw && (
         <pre className="mt-1 whitespace-pre-wrap text-xs font-mono leading-relaxed rounded-md bg-muted p-3 text-muted-foreground max-h-[300px] overflow-y-auto">
-          {typeof data === "string" ? data : JSON.stringify(data, null, 2)}
+          {data === undefined
+            ? "No output"
+            : typeof data === "string"
+              ? data
+              : JSON.stringify(data, null, 2)}
         </pre>
       )}
     </div>

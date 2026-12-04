@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { isHarnessCatalogModel, modelFamilyKey } from "@desplega/model-catalog";
+import snapshot from "../../../src/be/modelsdev-cache.json";
 import { configs } from "../configs/index.ts";
 import {
   CONFIG_PRESETS,
@@ -21,6 +23,7 @@ import {
   type CheckResult,
   type DeterministicCheck,
   type DimensionSpec,
+  type HarnessConfig,
   type Scenario,
   scenarioWorkerCount,
 } from "./types.ts";
@@ -243,13 +246,13 @@ describe("CONFIG_PRESETS (v7.7 item 1 — frozen contract)", () => {
     expect(weekly?.configIds).toEqual([
       "claude-opus-5.5",
       "claude-sonnet-5.5",
-      "codex-6.1-sol",
-      "codex-6.1-terra",
+      "codex-6.2-sol",
+      "codex-6.2-astra",
       "codex-6-luna",
-      "pi-deepseek-v4.1-flash",
+      "pi-deepseek-v4.1-flash-1017",
     ]);
     expect(nightly?.runDefaults).toEqual({ attemptsPerCell: 3, maxMeteredUsd: 4.5 });
-    expect(weekly?.runDefaults).toEqual({ attemptsPerCell: 5, maxMeteredUsd: 25 });
+    expect(weekly?.runDefaults).toEqual({ attemptsPerCell: 5, maxMeteredUsd: 32 });
     const helmcode = CONFIG_PRESETS.find((p) => p.id === "helmcode");
     expect(helmcode?.configIds.length).toBe(5);
     expect(helmcode?.runDefaults).toEqual({ attemptsPerCell: 3, maxMeteredUsd: 20 });
@@ -300,7 +303,7 @@ describe("CONFIG_PRESETS (v7.7 item 1 — frozen contract)", () => {
     });
     expect(presetRunDefaults(["budget", "weekly-matrix"])).toEqual({
       attemptsPerCell: 5,
-      maxMeteredUsd: 25,
+      maxMeteredUsd: 32,
     });
     expect(presetRunDefaults(["nightly-canary", "weekly-matrix"])).toEqual({
       attemptsPerCell: 3,
@@ -319,6 +322,85 @@ describe("CONFIG_PRESETS (v7.7 item 1 — frozen contract)", () => {
       expect(preset.label.trim().length).toBeGreaterThan(0);
       expect(preset.description.trim().length).toBeGreaterThan(0);
     }
+  });
+
+  test("scheduled presets pin the newest snapshot release of each model family", () => {
+    // A catalog refresh that adds a newer release of a pinned family (gpt-6.2-sol
+    // after gpt-6.1-sol, deepseek-v4.1-flash-1017 after deepseek-v4.1-flash) fails
+    // here until the scheduled preset moves to it, with or without an eval config.
+    type Model = { release_date?: string; status?: string; reasoning?: boolean };
+    const sections = snapshot as unknown as Record<
+      string,
+      { models?: Record<string, Model> } | undefined
+    >;
+    // The snapshot section and id a config's model lives under.
+    const locate = (c: HarnessConfig): [string, string] => {
+      const model = c.model ?? "";
+      if (model.startsWith("openrouter/")) return ["openrouter", model.slice("openrouter/".length)];
+      return [
+        c.provider === "codex" ? "openai" : c.provider === "claude" ? "anthropic" : "",
+        model,
+      ];
+    };
+    // Same filters as the harness model pickers; OpenRouter drops `~` moving aliases.
+    const eligible = (section: string, id: string, m: Model) =>
+      section === "openrouter"
+        ? !id.startsWith("~") && m.status !== "deprecated"
+        : isHarnessCatalogModel(section === "openai" ? "codex" : "claude", id, m);
+    // `deepseek-v4.1-flash-1017` -> `deepseek-flash`, like `gpt-6.2-sol` -> `gpt-sol`.
+    const family = (id: string) => modelFamilyKey(id.replace(/-v(?=\d)/g, "-"));
+    const stalePins = (presets: { id: string; configIds: string[] }[], catalog = configs) =>
+      presets.flatMap((preset) =>
+        preset.configIds.flatMap((id) => {
+          const pinned = catalog.find((c) => c.id === id);
+          const [section, modelId] = pinned ? locate(pinned) : ["", ""];
+          const models = sections[section]?.models ?? {};
+          const date = models[modelId]?.release_date;
+          if (!pinned || !date) return [`${preset.id}: ${id} has no release date in the snapshot`];
+          const newest = Object.entries(models)
+            .filter(
+              ([other, m]) =>
+                family(other) === family(modelId) &&
+                (m.release_date ?? "") > date &&
+                eligible(section, other, m),
+            )
+            .sort(([, a], [, b]) => ((b.release_date ?? "") > (a.release_date ?? "") ? 1 : -1))[0];
+          if (!newest) return [];
+          const model = section === "openrouter" ? `openrouter/${newest[0]}` : newest[0];
+          const config = catalog.find((c) => c.provider === pinned.provider && c.model === model);
+          return [`${preset.id}: ${id} -> ${config?.id ?? `${model} (no eval config)`}`];
+        }),
+      );
+    const scheduled = CONFIG_PRESETS.filter((p) => SCHEDULED_PRESET_IDS.includes(p.id));
+    expect(stalePins(scheduled)).toEqual([]);
+    // Positive controls: the lineups this check replaced are flagged, and so is a
+    // newer release that has no eval config yet.
+    expect(
+      stalePins([
+        {
+          id: "old",
+          configIds: [
+            "codex-6.1-sol",
+            "claude-opus-5",
+            "pi-deepseek-flash",
+            "pi-deepseek-v4.1-flash",
+          ],
+        },
+      ]),
+    ).toEqual([
+      "old: codex-6.1-sol -> codex-6.2-sol",
+      "old: claude-opus-5 -> claude-opus-5.5",
+      "old: pi-deepseek-flash -> pi-deepseek-v4.1-flash-1017",
+      "old: pi-deepseek-v4.1-flash -> pi-deepseek-v4.1-flash-1017",
+    ]);
+    expect(
+      stalePins(
+        [{ id: "old", configIds: ["pi-deepseek-v4.1-flash"] }],
+        configs.filter((c) => c.id !== "pi-deepseek-v4.1-flash-1017"),
+      ),
+    ).toEqual([
+      "old: pi-deepseek-v4.1-flash -> openrouter/deepseek/deepseek-v4.1-flash-1017 (no eval config)",
+    ]);
   });
 
   test("every preset config id resolves in the catalog", () => {

@@ -34,6 +34,9 @@ sheet. A plan, diagram or map to think through is a board. Both are editable
 agent-fs files; see the `boards-and-sheets` skill. To show one inside a page,
 embed it with `<swarm-object>` (section below).
 
+Data from CSV, Parquet or xlsx files on the drive: query it with `data-query`
+(the `data` skill), save the result with `sheet: {path}`, then embed that sheet.
+
 Do **not** use pages for:
 
 - In-flight progress notes: use `store-progress.progress`
@@ -622,6 +625,8 @@ Before publishing:
 
 To check a page by screenshot, open it from an origin its data endpoints allow. A page that fetches live data from a CORS-restricted endpoint falls back to its baked values when opened from any other origin (for example an internal service hostname), so a screenshot there proves layout only, never the live numbers. Check every element you changed and its neighbours at the viewport readers use.
 
+To see a page inside the dashboard, run `agent-swarm ui-dev --page <id|slug>` in the background and open the `url` of its `UI_DEV_READY {json}` line. It needs no repo checkout; when you change dashboard code, `bun run ui:dev` from an agent-swarm checkout does the same with hot reload. It works for every content type and auth mode: the local server proxies `/p/*` and `/@swarm/*` on its own origin, so authed pages get their session and SDK calls. A password page still asks for the password. It acts with your swarm key: in prod, do not submit forms unless the task asks. Runbook: `runbooks/app-and-page-dev.md`.
+
 ## Auth Modes
 
 | Mode | URL behavior | When to use |
@@ -641,6 +646,7 @@ To check a page by screenshot, open it from an origin its data endpoints allow. 
 |---|---|---|
 | `app_url` | `${APP_URL}/pages/:id` | SPA route. Renders HTML in a sandboxed iframe, JSON via `@json-render/react`. Needs a dashboard login: a logged-out visitor is sent to `/setup`. Share target for signed-in dashboard users. |
 | `app_url` (full mode) | `${APP_URL}/pages/:id?mode=full` | Same SPA route, maximized: hides the SPA sidebar/header so the page body gets the full viewport. Slim header with title + Exit-Full button. Useful for embeds + standalone dashboards. |
+| `app_url` (chromeless) | `${APP_URL}/pages/:id?mode=chromeless` | Same SPA route, the page body alone: no header, no border, the whole viewport. For a link opened on a phone, or an embed. |
 | `api_url` | `${PUBLIC_MCP_BASE_URL}/p/:id` | Direct API render on the public API origin. HTML inlines and serves; JSON 302-redirects to `app_url`. Share target for a `public` or `password` page read by anyone without a dashboard login. |
 
 `${APP_URL}` is the deployment's SPA origin and `${MCP_BASE_URL}` is its API
@@ -660,7 +666,8 @@ sharing the link.
 **Default**: pick by reader.
 
 - Signed-in dashboard users: share `app_url`. Append `?mode=full` when they
-  should see ONLY the page (no surrounding swarm chrome).
+  should see ONLY the page (no surrounding swarm chrome), or `?mode=chromeless`
+  for the page with no title bar at all (a phone, an embed).
 - Anyone else (a client, a public post, a logged-out teammate) reading a
   `public` page: share `api_url`. Also use `api_url` when you need a link
   that bypasses the SPA (e.g. embedding in Slack, where the unfurl preview

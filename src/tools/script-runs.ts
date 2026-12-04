@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
 import { createToolRegistrar } from "@/tools/utils";
 import { ScriptRunStatusSchema } from "@/types";
+import { getBridgedScriptRunId, getCurrentRunProvenance } from "@/utils/request-auth-context";
 import { proxyScriptsApi, scriptNameSchema, scriptToolOutputSchema } from "./script-common";
 
 export const LAUNCH_SCRIPT_RUN_DESCRIPTION =
@@ -68,7 +69,9 @@ function renderRunsList(data: unknown): string | undefined {
       const run = entry as Record<string, unknown>;
       const name = typeof run.scriptName === "string" && run.scriptName ? ` ${run.scriptName}` : "";
       const error = typeof run.error === "string" && run.error ? ` — ${run.error}` : "";
-      return `- ${String(run.id ?? "?")}${name}: ${String(run.status ?? "unknown")}${error}`;
+      const step =
+        typeof run.workflowRunId === "string" ? ` [workflow run ${run.workflowRunId}]` : "";
+      return `- ${String(run.id ?? "?")}${name}${step}: ${String(run.status ?? "unknown")}${error}`;
     })
     .join("\n");
 }
@@ -106,11 +109,15 @@ export const registerScriptRunsTools = (server: McpServer) => {
       }),
       outputSchema: scriptToolOutputSchema,
     },
-    async (args, requestInfo) =>
-      proxyScriptsApi({
+    async (args, requestInfo) => {
+      // The proxy below calls with the swarm key, which drops the calling
+      // run's token: carry its run id so the launched run joins its tree.
+      const parentScriptRunId =
+        getCurrentRunProvenance()?.sourceScriptRunId ?? getBridgedScriptRunId();
+      return proxyScriptsApi({
         method: "POST",
         path: "/api/script-runs",
-        body: { ...args, background: true },
+        body: { ...args, background: true, ...(parentScriptRunId ? { parentScriptRunId } : {}) },
         requestInfo,
         successMessage: (data) => {
           const id =
@@ -119,7 +126,8 @@ export const registerScriptRunsTools = (server: McpServer) => {
               : "unknown";
           return `Script run launched: ${id}.`;
         },
-      }),
+      });
+    },
   );
 
   register(
@@ -162,15 +170,22 @@ export const registerScriptRunsTools = (server: McpServer) => {
       inputSchema: z.object({
         status: ScriptRunStatusSchema.optional().describe("Optional script run status filter."),
         agentId: z.string().optional().describe("Optional agent ID filter."),
+        source: z
+          .enum(["workflow", "direct"])
+          .optional()
+          .describe(
+            "Optional origin filter: 'workflow' = rows of workflow swarm-script steps (output stays on the step), 'direct' = every other run.",
+          ),
         limit: z.number().int().min(1).max(500).default(50).describe("Maximum runs to return."),
         offset: z.number().int().min(0).default(0).describe("Pagination offset."),
       }),
       outputSchema: scriptToolOutputSchema,
     },
-    async ({ status, agentId, limit, offset }, requestInfo) => {
+    async ({ status, agentId, source, limit, offset }, requestInfo) => {
       const params = new URLSearchParams();
       if (status) params.set("status", status);
       if (agentId) params.set("agentId", agentId);
+      if (source) params.set("source", source);
       params.set("limit", String(limit));
       params.set("offset", String(offset));
       return proxyScriptsApi({

@@ -8,6 +8,7 @@ import {
   ensureSlackDelegationActivation,
   ensureSlackRenderV2Activation,
   getAgentById,
+  getChildTasks,
   getResolvableDeferralOutcomes,
   getSlackDelegationActivatedAt,
   getSlackMessageByChannelTs,
@@ -17,6 +18,7 @@ import {
   getSlackTreeMessage,
   getSlackTreeMessageByThread,
   getTaskById,
+  getTasksDispatchedFrom,
   isPendingSlackMessage,
   isSettledSlackMessage,
   markSlackDeferralResolved,
@@ -29,11 +31,13 @@ import {
 } from "../be/db";
 import {
   getLatestSlackOutcomeGroupHost,
+  getSlackOutcomeCardOf,
   getSlackOutcomeGroupOf,
   isMergedSlackMessageTs,
   recordMergedSlackOutcome,
   type SlackOutcomeGroupHost,
 } from "../be/db/slack-card-groups";
+import { getSlackOutcomeMessages } from "../be/db/slack-messages";
 import {
   closeSlackTreeIfSettled,
   getSlackProcessingThreads,
@@ -43,8 +47,10 @@ import {
   slackThreadHasBotReplySince,
   slackThreadHasOutcomeWork,
 } from "../be/db/slack-trees";
+import { requestMemoEpoch, withRequestMemo } from "../be/request-memo";
 import { getTaskCitations } from "../be/task-citations";
 import { getTaskUiSpec } from "../be/task-ui-spec";
+import { runDetached, withSpan } from "../otel";
 import { slackContextKey } from "../tasks/context-key";
 import type { AgentTask } from "../types";
 import { taskUiSpecSlackBlocks } from "../ui-spec/slack";
@@ -66,6 +72,7 @@ import {
   type SlackReactionChoice,
 } from "./ack";
 import { getSlackApp } from "./app";
+import { slackAskAncestorId, slackAskOf } from "./ask-chain";
 import {
   buildCaptionBlock,
   getTaskLink,
@@ -77,6 +84,7 @@ import {
 import { buildAskClosure, type ClosureState, closureState } from "./closure";
 import { isSlackReplyFooterEnabled } from "./config";
 import { getChannelBlockReason } from "./external-channel";
+import { slackFeedbackBlocks } from "./feedback";
 import {
   completedStatusIcon,
   iconPrefix,
@@ -101,7 +109,6 @@ import {
 } from "./session-status";
 import { getSlackOutputAttachments } from "./task-attachments";
 import { isAwaitingWake, isDeferredTask, slackTaskOutput } from "./task-output";
-
 import {
   assertSlackTreeCurrent,
   canPresentSlackTree,
@@ -154,6 +161,11 @@ export function isSlackRenderV2Enabled(): boolean {
 
 export function isSlackDelegationEnabled(): boolean {
   return isEnvFlagEnabled("SLACK_RENDER_V2_DELEGATION", false);
+}
+
+/** Lead threads post the Lead's replies, not its waiting cards or unreplied follow-up results. */
+export function isSlackQuietLeadThreadsEnabled(): boolean {
+  return isEnvFlagEnabled("SLACK_RENDER_V2_QUIET_LEAD_THREADS", false);
 }
 
 function sleep(ms: number): Promise<void> {
@@ -211,6 +223,11 @@ const outcomeDeliveryNextAttemptAt = new Map<string, number>();
 // outcomeDeliveryNextAttemptAt; worst case that just reverts to today's
 // reconciliation behavior for the one row in flight.
 const outcomeReservedWithoutAttempt = new Set<string>();
+// Answered Lead wake-ups whose trigger reaction this process already settled.
+// They keep no outcome row, so nothing else stops a render pass repeating it.
+// Oldest first out: an evicted wake-up in a still-open thread settles once more.
+const ANSWERED_WAKES_SETTLED_MAX = 1_000;
+const answeredWakeReactionsSettled = new Set<string>();
 
 function outcomeDeliveryGate(taskId: string, card: SlackMessageRecord | null): boolean {
   if (card?.deliveryAbandonedAt) return false;
@@ -383,6 +400,15 @@ function slackTreeStallMinutes(): number {
 
 function slackConclusionSettleSeconds(): number {
   return positiveEnvNumber(process.env.SLACK_CONCLUSION_SETTLE_SEC, 10);
+}
+
+/**
+ * A Lead follow-up that finishes within this long of the previous card's first
+ * post edits that card. Slack sends no notification for an edit, so a later
+ * one posts its answer as a new reply and the previous card is deleted.
+ */
+function slackCardMergeWindowMs(): number {
+  return positiveEnvNumber(process.env.SLACK_CARD_MERGE_WINDOW_SEC, 120) * 1000;
 }
 
 function slackConclusionTimeoutMinutes(): number {
@@ -574,6 +600,18 @@ function normalizeV2Text(value: string): string {
 }
 
 /**
+ * True when the work last to end in a settled thread was cancelled, even if the
+ * ask itself finished first and only its delegated work was stopped. A tie with
+ * any other outcome, or a task with no finish time, reads as not stopped.
+ */
+function endedByCancel(tasks: AgentTask[]): boolean {
+  if (tasks.some((task) => !task.finishedAt)) return false;
+  const ends = tasks.map((task) => Date.parse(task.finishedAt!));
+  const last = Math.max(...ends);
+  return tasks.every((task, index) => ends[index] !== last || task.status === "cancelled");
+}
+
+/**
  * The tree's first line, replacing the old constant "🧵 worked for <duration>".
  * A timed-out ask closure outranks a stalled member outranks plain activity —
  * each of those states implies a non-terminal member is still sitting there,
@@ -593,6 +631,7 @@ function threadHeaderText(tasks: AgentTask[], now: Date, duration: string): stri
     return `🧵 🔄 working — ${duration}`;
   // A parked deferral is stored `completed`, but the ask is not answered yet.
   if (tasks.some((task) => isAwaitingWake(task, tasks))) return `🧵 ⏳ waiting — ${duration}`;
+  if (endedByCancel(tasks)) return `🧵 🚫 stopped — ${duration}`;
   const hasFailure = tasks.some((task) => task.status === "failed");
   return hasFailure
     ? `🧵 ❌ done with failures — ${duration}`
@@ -849,10 +888,13 @@ async function createThreadTree(
 export async function ensureSlackThreadPresentation(
   taskIds: string[],
   statusBudget?: StatusBudget,
+  reads?: ThreadPassReads,
 ): Promise<SlackMessageRecord | null> {
-  const task = (await Promise.all(taskIds.map(getTaskById))).find(
-    (candidate): candidate is AgentTask => !!candidate,
-  );
+  const task =
+    reads?.tasks[0] ??
+    (await Promise.all(taskIds.map(getTaskById))).find(
+      (candidate): candidate is AgentTask => !!candidate,
+    );
   if (!task?.slackChannelId || !task.slackThreadTs) return null;
   // Every accepted ask passes through here: start Slack's own "working" state
   // with the tree. A no-op when the thread is already showing it. The native
@@ -861,11 +903,12 @@ export async function ensureSlackThreadPresentation(
   // the old guarantee that the status write has finished before a tree
   // failure propagates.
   const [tree] = await Promise.allSettled([
-    presentThreadTree(task, taskIds, statusBudget),
+    presentThreadTree(task, taskIds, statusBudget, reads),
     reconcileSlackSessionStatus({
       channelId: task.slackChannelId,
       threadTs: task.slackThreadTs,
       budget: statusBudget,
+      loadTasks: reads && (() => passThreadTasks(reads.channelId, reads.threadTs, reads)),
     }),
   ]);
   if (tree.status === "rejected") {
@@ -882,14 +925,15 @@ async function presentThreadTree(
   task: AgentTask,
   taskIds: string[],
   statusBudget?: StatusBudget,
+  reads?: ThreadPassReads,
 ): Promise<SlackMessageRecord | null> {
-  const visibility = syncSlackTreeVisibility();
+  const visibility = passTreeCutoff(reads);
   const generation = slackTreeGeneration();
   const cutoff = await visibility;
   if (!task.slackChannelId || !task.slackThreadTs) return null;
-  const tasks = await getSlackTasksInThread(task.slackChannelId, task.slackThreadTs);
+  const tasks = await passThreadTasks(task.slackChannelId, task.slackThreadTs, reads);
   if (isSlackTaskTreeEnabled()) assertSlackTreeCurrent(generation);
-  const activatedAt = await getSlackRenderV2ActivatedAt();
+  const activatedAt = reads ? reads.activatedAt : await getSlackRenderV2ActivatedAt();
   // Old asks prevent a new tree, but never suppress newer outcomes in the thread.
   if (
     activatedAt &&
@@ -962,19 +1006,21 @@ function scheduleSlackTreeUpdate(
   if (existing) clearTimeout(existing);
   pendingTreeUpdates.set(
     tree.id,
-    setTimeout(
-      () => {
-        pendingTreeUpdates.delete(tree.id);
-        if (generation !== slackTreeGeneration() || !isSlackTaskTreeEnabled()) return;
-        void updateThreadTree(tree).catch((error) => {
-          if (error instanceof SlackTreeSuppressed) return;
-          console.error(
-            `[Slack] Failed to run debounced v2 tree update ${tree.id}:`,
-            scrubSecrets(String(error)),
-          );
-        });
-      },
-      Math.max(0, delayMs),
+    runDetached(() =>
+      setTimeout(
+        () => {
+          pendingTreeUpdates.delete(tree.id);
+          if (generation !== slackTreeGeneration() || !isSlackTaskTreeEnabled()) return;
+          void updateThreadTree(tree).catch((error) => {
+            if (error instanceof SlackTreeSuppressed) return;
+            console.error(
+              `[Slack] Failed to run debounced v2 tree update ${tree.id}:`,
+              scrubSecrets(String(error)),
+            );
+          });
+        },
+        Math.max(0, delayMs),
+      ),
     ),
   );
 }
@@ -1014,19 +1060,20 @@ async function updateThreadTree(
   tree: SlackMessageRecord,
   bypassThrottle = false,
   statusBudget?: StatusBudget,
+  reads?: ThreadPassReads,
 ): Promise<boolean> {
   const generation = slackTreeGeneration();
   const result = await withTreeUpdateLock(tree.channelId, tree.threadTs, async () => {
     assertSlackTreeCurrent(generation);
-    const cutoff = await syncSlackTreeVisibility();
+    const cutoff = await passTreeCutoff(reads);
     const app = getSlackApp();
     if (!app) return "unchanged" as const;
-    const current = await getSlackTreeMessageByThread(tree.channelId, tree.threadTs);
+    const current = await passThreadTree(tree.channelId, tree.threadTs, reads);
     if (!current || current.id !== tree.id) return "unchanged" as const;
     if (isPendingSlackMessage(current)) return "pending" as const;
 
     const renderedThrough = new Date().toISOString();
-    const tasks = await getSlackTasksInThread(current.channelId, current.threadTs);
+    const tasks = await passThreadTasks(current.channelId, current.threadTs, reads);
     if (tasks.length === 0 || !canPresentSlackTree(tasks, cutoff)) return "unchanged" as const;
     const text = await renderThreadTree(tasks);
     assertSlackTreeCurrent(generation);
@@ -1203,34 +1250,6 @@ async function isSlackContinuation(task: AgentTask): Promise<boolean> {
 
 /** Lead review tasks the engine creates when a worker finishes or a session resumes. */
 const SLACK_LEAD_FOLLOW_UP_TYPES = new Set(["follow-up", "resume"]);
-/** Guards the ancestor walk against a corrupt parent cycle or a pathological chain. */
-const SLACK_ANCESTOR_WALK_LIMIT = 50;
-
-/** The nearest task in `task`'s parent chain a person started in Slack, or undefined. */
-async function slackAskAncestorId(
-  task: AgentTask,
-  threadTasks: readonly AgentTask[],
-): Promise<string | undefined> {
-  const byId = new Map(threadTasks.map((candidate) => [candidate.id, candidate]));
-  const seen = new Set<string>([task.id]);
-  let parentId = task.parentTaskId;
-  while (parentId && !seen.has(parentId) && seen.size <= SLACK_ANCESTOR_WALK_LIMIT) {
-    seen.add(parentId);
-    const parent = byId.get(parentId) ?? (await getTaskById(parentId));
-    if (!parent) return undefined;
-    if (parent.source === "slack") return parent.id;
-    parentId = parent.parentTaskId;
-  }
-  return undefined;
-}
-
-/** The Slack ask a task answers: itself when a person started it in Slack, else its nearest such ancestor. */
-async function slackAskOf(
-  task: AgentTask,
-  threadTasks: readonly AgentTask[],
-): Promise<string | undefined> {
-  return task.source === "slack" ? task.id : await slackAskAncestorId(task, threadTasks);
-}
 
 /** True for a Lead review task the engine created (a worker completion or a session resume). */
 function isLeadFollowUpTask(task: AgentTask): boolean {
@@ -1242,7 +1261,7 @@ function isLeadFollowUpTask(task: AgentTask): boolean {
  * started in Slack is "eligible": its output is the answer the thread waits
  * for, so it gets an outcome card like the ask did. Before this, the thread
  * stayed silent until someone asked "status?". A Lead follow-up with Slack
- * context but no Slack ask in its parent chain is an "orphan": it posts
+ * context but no Slack ask in its parent or dispatch chain is an "orphan": it posts
  * nothing, and its card is settled so the thread does not wait on it.
  */
 async function classifyLeadFollowUp(
@@ -1263,10 +1282,10 @@ async function classifyLeadFollowUp(
 }
 
 /**
- * Settles a Lead follow-up's card as abandoned without posting anything, so
+ * Settles a task's card as abandoned without posting anything, so
  * slackThreadHasOutcomeWork stops counting it and the thread can close.
  */
-async function settleLeadFollowUpWithoutCard(task: AgentTask, reason: string): Promise<void> {
+async function settleOutcomeWithoutCard(task: AgentTask, reason: string): Promise<void> {
   if (!task.slackChannelId || !task.slackThreadTs) return;
   // A bound card is a stream Slack already holds; it keeps its own bounded
   // recovery. A pending one has no bound message, so it is settled here.
@@ -1305,7 +1324,7 @@ async function mayPostLeadFollowUpCard(
   if ((await getTaskById(task.id))?.slackReplySent ?? task.slackReplySent) {
     // A reservation left by a failed delivery would keep the thread open.
     if (await getSlackOutcomeMessage(task.id)) {
-      await settleLeadFollowUpWithoutCard(task, "slack_reply_sent: Lead follow-up not posted");
+      await settleOutcomeWithoutCard(task, "slack_reply_sent: Lead follow-up not posted");
     }
     return false;
   }
@@ -1328,7 +1347,7 @@ async function mayPostLeadFollowUpCard(
     // reply. A reply under the ask or a sibling's task does not count: in a
     // fan-out, every sibling follow-up shares those. The reconcile SQL counts
     // this task as outcome work until its card is settled, so always settle it.
-    await settleLeadFollowUpWithoutCard(task, "agent_reply_in_thread: Lead follow-up not posted");
+    await settleOutcomeWithoutCard(task, "agent_reply_in_thread: Lead follow-up not posted");
     return false;
   }
   const askId = ownerAskId.get(task.id);
@@ -1341,15 +1360,45 @@ async function mayPostLeadFollowUpCard(
   ) {
     return false;
   }
+  if (
+    isSlackQuietLeadThreadsEnabled() &&
+    task.taskType === "follow-up" &&
+    task.status === "completed" &&
+    !isDeferredTask(task)
+  ) {
+    // A follow-up's output is a note when the Lead did not reply; a resume's output may be the only answer.
+    await settleOutcomeWithoutCard(task, "quiet_lead_threads: Lead follow-up not posted");
+    return false;
+  }
   const app = getSlackApp();
   if (!app || !task.slackChannelId || !task.slackThreadTs) return false;
   const blockReason = await getChannelBlockReason(app.client, task.slackChannelId);
   if (blockReason === "external") {
     // "unverified" is not settled: it retries on the next tick.
-    await settleLeadFollowUpWithoutCard(task, "external_channel: Lead follow-up not posted");
+    await settleOutcomeWithoutCard(task, "external_channel: Lead follow-up not posted");
     return false;
   }
   return blockReason === null;
+}
+
+/**
+ * True when the task's card would only say "<agent> completed": the agent
+ * already answered with `slack-reply`, the task did not defer, and the card
+ * has no ui-spec card, sources or links to add. That card notifies the
+ * person and tells them nothing, so it is not posted, as for a Lead follow-up.
+ */
+async function cardOnlyRepeatsSlackReply(task: AgentTask): Promise<boolean> {
+  if (task.status !== "completed" || isDeferredTask(task)) return false;
+  if (!((await getTaskById(task.id))?.slackReplySent ?? task.slackReplySent)) return false;
+  if (await outcomeUiSpec(task)) return false;
+  const content = await outcomeContent(task, true);
+  return (await outcomeCaptionBlocks(task, content)).length === 0;
+}
+
+/** A Lead deferral that, with quiet Lead threads on, posts no ⏳ card. */
+async function isQuietLeadDeferral(task: AgentTask): Promise<boolean> {
+  if (!isSlackQuietLeadThreadsEnabled() || !isDeferredTask(task) || !task.agentId) return false;
+  return !!(await getAgentById(task.agentId))?.isLead;
 }
 
 /**
@@ -1539,7 +1588,7 @@ type OutcomeUiSpec = { blocks: unknown[]; fallbackText: string };
  * `blocks` is empty when the stored spec no longer converts.
  */
 async function outcomeUiSpec(task: AgentTask): Promise<OutcomeUiSpec | null> {
-  if (!isEnvFlagEnabled("UI_SPEC_ENABLED", false)) return null;
+  if (!isEnvFlagEnabled("UI_SPEC_ENABLED", true)) return null;
   const stored = await getTaskUiSpec(task.id);
   if (!stored) return null;
   return { blocks: taskUiSpecSlackBlocks(stored, task.id), fallbackText: stored.fallbackText };
@@ -1562,15 +1611,81 @@ async function withUiSpecBlockFallback<T>(
   taskId: string,
   send: (withCard: boolean) => Promise<T>,
 ): Promise<T> {
-  if (!uiSpec?.blocks.length) return await send(false);
+  return await withBlockRejectionFallback(
+    !!uiSpec?.blocks.length,
+    `the card of task ${taskId}; retrying with its fallback text`,
+    send,
+  );
+}
+
+/** Sends with the optional blocks, and once more without them when Slack refuses the blocks. */
+async function withBlockRejectionFallback<T>(
+  hasBlocks: boolean,
+  what: string,
+  send: (withBlocks: boolean) => Promise<T>,
+): Promise<T> {
+  if (!hasBlocks) return await send(false);
   try {
     return await send(true);
   } catch (error) {
     const code = slackErrorCode(error);
     if (!code || !UI_SPEC_BLOCK_REJECTION_CODES.has(code)) throw error;
-    console.warn(`[Slack] ${code} for the card of task ${taskId}; retrying with its fallback text`);
+    console.warn(`[Slack] ${code} for ${what}`);
     return await send(false);
   }
+}
+
+/**
+ * Slack's 👍/👎 under a final answer (`SLACK_FEEDBACK_BUTTONS`), never under a
+ * card whose answer is still to come: a ⏳ deferral, a timeout conclusion, or
+ * an ack whose delegated work is still running. The result that later
+ * replaces an ack carries the buttons.
+ */
+async function outcomeFeedbackBlocks(
+  task: AgentTask,
+  conclusionKind?: SlackConclusionKind,
+): Promise<unknown[]> {
+  if (conclusionKind === "timeout" || isDeferredTask(task)) return [];
+  if (await hasLiveDelegatedWork(task)) return [];
+  return slackFeedbackBlocks(task.id);
+}
+
+/**
+ * True while a task `task` handed to another agent (by parentTaskId or by
+ * send-task) is not finished, so its result is still to come. A new Slack
+ * ask in the thread and the task's own resumes do not count.
+ */
+async function hasLiveDelegatedWork(task: AgentTask): Promise<boolean> {
+  const children = [
+    ...(await getChildTasks(task.id)),
+    ...(await getTasksDispatchedFrom([task.id])),
+  ];
+  return children.some(
+    (child) =>
+      child.source !== "slack" &&
+      child.agentId !== task.agentId &&
+      !isTerminalTreeStatus(child.status),
+  );
+}
+
+/**
+ * `send` with the feedback buttons and the task's card. Each time Slack refuses
+ * the blocks it drops the buttons first, and only then the card: the card is
+ * the outer fallback, so a refusal never costs the card while the buttons stay.
+ */
+async function withOutcomeBlockFallback<T>(
+  uiSpec: OutcomeUiSpec | null,
+  feedback: unknown[],
+  taskId: string,
+  send: (withCard: boolean, withFeedback: boolean) => Promise<T>,
+): Promise<T> {
+  return await withUiSpecBlockFallback(uiSpec, taskId, (withCard) =>
+    withBlockRejectionFallback(
+      feedback.length > 0,
+      `the feedback buttons of task ${taskId}; retrying without them`,
+      (withFeedback) => send(withCard, withFeedback),
+    ),
+  );
 }
 
 /** The answer, with the card's fallback text under it when the card blocks are not sent. */
@@ -1784,8 +1899,12 @@ export async function streamOutcomeCard(
   // The task's own card goes first in the blocks, under the answer. The
   // streamed text stays the answer alone.
   const uiSpec = await outcomeUiSpec(task);
-  const blocksFor = (withCard: boolean) =>
-    withCard && uiSpec ? [...uiSpec.blocks, ...captions] : captions;
+  const feedback = await outcomeFeedbackBlocks(task, options?.conclusionKind);
+  const blocksFor = (withCard: boolean, withFeedback: boolean) => [
+    ...(withCard && uiSpec ? uiSpec.blocks : []),
+    ...captions,
+    ...(withFeedback ? feedback : []),
+  ];
 
   const startPayload: Record<string, unknown> = {
     channel: task.slackChannelId,
@@ -1857,16 +1976,21 @@ export async function streamOutcomeCard(
           `[Slack] chat.startStream failed for task ${task.id}; falling back to chat.postMessage:`,
           error,
         );
-        started = await withUiSpecBlockFallback(uiSpec, task.id, (withCard) => {
-          const text = withUiSpecFallbackText(presentation, uiSpec, withCard);
-          return callSlackWithRetry(app.client, "chat.postMessage", {
-            channel: task.slackChannelId,
-            thread_ts: task.slackThreadTs,
-            text,
-            blocks: [{ type: "markdown", text }, ...blocksFor(withCard)],
-            ...persona,
-          });
-        });
+        started = await withOutcomeBlockFallback(
+          uiSpec,
+          feedback,
+          task.id,
+          (withCard, withFeedback) => {
+            const text = withUiSpecFallbackText(presentation, uiSpec, withCard);
+            return callSlackWithRetry(app.client, "chat.postMessage", {
+              channel: task.slackChannelId,
+              thread_ts: task.slackThreadTs,
+              text,
+              blocks: [{ type: "markdown", text }, ...blocksFor(withCard, withFeedback)],
+              ...persona,
+            });
+          },
+        );
         deliveredViaFallback = true;
       }
     }
@@ -1881,7 +2005,7 @@ export async function streamOutcomeCard(
   }
   if (!deliveredViaFallback) {
     try {
-      await withUiSpecBlockFallback(uiSpec, task.id, (withCard) =>
+      await withOutcomeBlockFallback(uiSpec, feedback, task.id, (withCard, withFeedback) =>
         callSlackWithRetry(app.client, "chat.stopStream", {
           channel: task.slackChannelId,
           ts: outcome.ts,
@@ -1889,7 +2013,7 @@ export async function streamOutcomeCard(
           ...(uiSpec?.fallbackText && !withCard
             ? { markdown_text: `\n\n${uiSpec.fallbackText}` }
             : {}),
-          blocks: blocksFor(withCard),
+          blocks: blocksFor(withCard, withFeedback),
         }),
       );
     } catch (error) {
@@ -1903,13 +2027,13 @@ export async function streamOutcomeCard(
       // slackReplySent snapshot may have since changed. The stream is closed
       // now, so chat.update is allowed: overwrite the text and the caption
       // blocks with the freshly computed presentation.
-      await withUiSpecBlockFallback(uiSpec, task.id, (withCard) => {
+      await withOutcomeBlockFallback(uiSpec, feedback, task.id, (withCard, withFeedback) => {
         const text = withUiSpecFallbackText(presentation, uiSpec, withCard);
         return callSlackWithRetry(app.client, "chat.update", {
           channel: task.slackChannelId,
           ts: outcome.ts,
           text,
-          blocks: [{ type: "markdown", text }, ...blocksFor(withCard)],
+          blocks: [{ type: "markdown", text }, ...blocksFor(withCard, withFeedback)],
         });
       });
     }
@@ -1975,14 +2099,20 @@ export async function refreshSlackOutcomeCard(taskId: string): Promise<boolean> 
     ...(await outcomeFooter([task], tasks, duration)),
   ];
   const uiSpec = await outcomeUiSpec(task);
-  await withUiSpecBlockFallback(uiSpec, task.id, (withCard) => {
+  const feedback = await outcomeFeedbackBlocks(task, card.conclusionKind);
+  await withOutcomeBlockFallback(uiSpec, feedback, task.id, (withCard, withFeedback) => {
     const text = withUiSpecFallbackText(presentation, uiSpec, withCard);
     const cardBlocks = withCard && uiSpec ? uiSpec.blocks : [];
     return callSlackWithRetry(app.client, "chat.update", {
       channel: task.slackChannelId,
       ts: card.ts,
       text,
-      blocks: [{ type: "markdown", text }, ...cardBlocks, ...captions],
+      blocks: [
+        { type: "markdown", text },
+        ...cardBlocks,
+        ...captions,
+        ...(withFeedback ? feedback : []),
+      ],
     });
   });
   return true;
@@ -2040,7 +2170,7 @@ async function outcomeGroupMembers(
 async function renderOutcomeGroup(
   members: readonly AgentTask[],
   tasks: AgentTask[],
-): Promise<{ text: string; blocks: unknown[] } | null> {
+): Promise<{ text: string; blocks: unknown[]; feedback: unknown[] } | null> {
   // A reverse loop, not findLast: the extension-types bundle targets ES2022.
   let newestFollowUp: AgentTask | undefined;
   for (let i = members.length - 1; i >= 0 && !newestFollowUp; i--) {
@@ -2071,7 +2201,13 @@ async function renderOutcomeGroup(
     tasks,
     formatV2Duration(new Date(start), new Date(end)),
   );
-  return { text, blocks: [{ type: "markdown", text }, ...captions, ...footer] };
+  // The votes go to the newest answer shown: the one the card ends with.
+  const last = shown.at(-1);
+  return {
+    text,
+    blocks: [{ type: "markdown", text }, ...captions, ...footer],
+    feedback: last ? await outcomeFeedbackBlocks(last) : [],
+  };
 }
 
 /** Edits the host card of `group` to show every task in `members`. Returns whether Slack was called. */
@@ -2084,51 +2220,85 @@ async function updateOutcomeGroupCard(
 ): Promise<boolean> {
   const rendered = await renderOutcomeGroup(members, tasks);
   if (!rendered) return false;
-  await callSlackWithRetry(client, "chat.update", {
-    channel: channelId,
-    ts: group.ts,
-    text: rendered.text,
-    blocks: rendered.blocks,
-  });
+  await withBlockRejectionFallback(
+    rendered.feedback.length > 0,
+    `the feedback buttons of merged card ${group.ts}; retrying without them`,
+    (withFeedback) =>
+      callSlackWithRetry(client, "chat.update", {
+        channel: channelId,
+        ts: group.ts,
+        text: rendered.text,
+        blocks: [...rendered.blocks, ...(withFeedback ? rendered.feedback : [])],
+      }),
+  );
   return true;
 }
 
 /**
- * Merges a Lead follow-up's answer into the previous card in the thread, so
- * one ask keeps one live card: the newest follow-up replaces the older one's
- * answer (see renderOutcomeGroup), however long the worker took. The edit
- * sends no notification, so the merge is only allowed when all of these are
- * true:
- * - the task is a completed Lead follow-up or resume that did not defer,
- * - the newest card in the thread is from the same agent, completed, not a
- *   deferral, conclusion or delegation child card,
- * - both answer the same Slack ask,
- * - no message (a person's or a bot's) came after that card, so the card is
- *   still the last thing in the thread,
- * - neither task has a ui-spec card, and the merged text fits one card.
- *
- * Returns false, with nothing changed, when the merge does not apply or the
- * edit fails: the caller then posts a card as usual. An error after the edit
- * propagates, and the next tick merges again: the edit is idempotent.
+ * The previous card a Lead follow-up replaces, and the tasks that card shows.
+ * `interrupted`: another message came after the card, so it is no longer the
+ * last thing in the thread and an edit would land out of order.
  */
-async function mergeLeadFollowUpCard(
+type LeadFollowUpMergeTarget = {
+  group: SlackOutcomeGroupHost;
+  members: AgentTask[];
+  interrupted: boolean;
+};
+
+/**
+ * The Lead task whose card a Lead follow-up answers: the task that dispatched
+ * the worker it reviews, or, for a resume, the task it resumes. The dispatch
+ * edge wins over the worker's parentTaskId, which can point at an older task
+ * the worker continues (and from there at an older ask in the thread).
+ */
+async function leadFollowUpOwner(
+  task: AgentTask,
+  tasks: readonly AgentTask[],
+): Promise<AgentTask | undefined> {
+  const load = async (id: string) =>
+    tasks.find((candidate) => candidate.id === id) ?? (await getTaskById(id)) ?? undefined;
+  const parent = task.parentTaskId ? await load(task.parentTaskId) : undefined;
+  if (!parent) return undefined;
+  if (parent.agentId === task.agentId) return parent;
+  const ownerId = parent.dispatchedByTaskId ?? parent.parentTaskId;
+  const owner = ownerId ? await load(ownerId) : undefined;
+  return owner?.agentId === task.agentId ? owner : undefined;
+}
+
+/**
+ * The card a Lead follow-up's answer replaces, so one ask leaves one message:
+ * the card of the Lead task that dispatched the work (its ack), or, when that
+ * task has no card, the newest card in the thread if it answers the same
+ * Slack ask. With two asks running at once in one thread, each result finds
+ * its own ack. Null unless all of these are true:
+ * - the task is a completed or failed Lead follow-up or resume that did not defer,
+ * - that card is from the same agent, completed, not a deferral, conclusion
+ *   or delegation child card,
+ * - neither task has a ui-spec card.
+ * The caller edits the card in place only for a quick, completed follow-up
+ * whose card is still the last message (see isQuickLeadFollowUp), because an
+ * edit sends no notification. Otherwise the follow-up posts a new reply and
+ * the card is deleted (retireCardSkippedByNewReply).
+ */
+async function leadFollowUpMergeTarget(
   task: AgentTask,
   tasks: AgentTask[],
-  statusBudget: StatusBudget,
-): Promise<boolean> {
+): Promise<LeadFollowUpMergeTarget | null> {
   if (task.source !== "system" || !SLACK_LEAD_FOLLOW_UP_TYPES.has(task.taskType ?? "")) {
-    return false;
+    return null;
   }
-  if (task.status !== "completed" || isDeferredTask(task)) return false;
+  if ((task.status !== "completed" && task.status !== "failed") || isDeferredTask(task)) {
+    return null;
+  }
   const app = getSlackApp();
   const { agentId, slackChannelId: channelId, slackThreadTs: threadTs } = task;
-  if (!app || !agentId || !channelId || !threadTs) return false;
-
-  let group: SlackOutcomeGroupHost;
-  let members: AgentTask[];
+  if (!app || !agentId || !channelId || !threadTs) return null;
   try {
-    const host = await getLatestSlackOutcomeGroupHost(channelId, threadTs);
-    if (!host || host.conclusionKind) return false;
+    const owner = await leadFollowUpOwner(task, tasks);
+    const ownerRow = owner ? await getSlackOutcomeMessage(owner.id) : null;
+    const ownerCard = ownerRow ? await getSlackOutcomeCardOf(ownerRow.id) : null;
+    const host = ownerCard ?? (await getLatestSlackOutcomeGroupHost(channelId, threadTs));
+    if (!host || host.conclusionKind) return null;
     const existing = await outcomeGroupMembers(host, tasks);
     const hostTask = existing[0];
     if (
@@ -2142,21 +2312,47 @@ async function mergeLeadFollowUpCard(
       (await outcomeUiSpec(hostTask)) ||
       (await outcomeUiSpec(task))
     ) {
-      return false;
+      return null;
     }
-    const ask = await slackAskOf(task, tasks);
-    if (!ask || ask !== (await slackAskOf(hostTask, tasks))) return false;
-    if (await slackThreadHasMessageAfter(app.client, channelId, threadTs, host.ts)) return false;
-    group = host;
-    members = [...existing, task];
+    if (!ownerCard) {
+      const ask = await slackAskOf(task, tasks);
+      if (!ask || ask !== (await slackAskOf(hostTask, tasks))) return null;
+    }
+    const interrupted = await slackThreadHasMessageAfter(app.client, channelId, threadTs, host.ts);
+    // The newest card is only a guess at the ack: once anything follows it, leave it alone.
+    if (!ownerCard && interrupted) return null;
+    return { group: host, members: [...existing, task], interrupted };
   } catch (error) {
     console.error(
       `[Slack] Could not check a card merge for task ${task.id}; posting a new card:`,
       scrubSecrets(String(error)),
     );
-    return false;
+    return null;
   }
+}
 
+/** True when `task` finished within the merge window of `group`'s first post. */
+function isQuickLeadFollowUp(task: AgentTask, group: SlackOutcomeGroupHost): boolean {
+  const finishedAt = Date.parse(task.finishedAt ?? task.lastUpdatedAt);
+  return finishedAt - Date.parse(group.postedAt) < slackCardMergeWindowMs();
+}
+
+/**
+ * Merges a quick Lead follow-up's answer into the card `target` names.
+ * Returns false, with nothing changed, when the merged text does not fit one
+ * card or the edit fails: the caller then posts a card as usual. An error
+ * after the edit propagates, and the next tick merges again: the edit is
+ * idempotent.
+ */
+async function mergeLeadFollowUpCard(
+  task: AgentTask,
+  { group, members }: LeadFollowUpMergeTarget,
+  tasks: AgentTask[],
+  statusBudget: StatusBudget,
+): Promise<boolean> {
+  const app = getSlackApp();
+  const { slackChannelId: channelId, slackThreadTs: threadTs } = task;
+  if (!app || !channelId || !threadTs) return false;
   try {
     if (!(await updateOutcomeGroupCard(app.client, channelId, group, members, tasks))) {
       return false;
@@ -2174,6 +2370,51 @@ async function mergeLeadFollowUpCard(
     `[Slack] Merged the card of task ${task.id.slice(0, 8)} into the card of task ${group.taskId.slice(0, 8)}`,
   );
   return true;
+}
+
+/**
+ * Removes the card a Lead follow-up replaced with a new reply (slow, failed,
+ * or no longer last in the thread), once that reply is posted. When Slack
+ * refuses the delete, the card is edited down to a pointer at the new reply
+ * instead. Best effort: the new reply already carries the answer, so a
+ * failure only logs.
+ */
+async function retireCardSkippedByNewReply(
+  task: AgentTask,
+  group: SlackOutcomeGroupHost,
+): Promise<void> {
+  const app = getSlackApp();
+  if (!app || !task.slackChannelId) return;
+  try {
+    await callSlackWithRetry(app.client, "chat.delete", {
+      channel: task.slackChannelId,
+      ts: group.ts,
+    });
+    console.log(
+      `[Slack] Deleted the card of task ${group.taskId}: the reply of task ${task.id} replaces it`,
+    );
+    return;
+  } catch (error) {
+    if (isSlackMessageNotFound(error)) return;
+    console.warn(
+      `[Slack] Could not delete the card of task ${group.taskId}; pointing it at the reply of task ${task.id} instead:`,
+      slackErrorSummary(error),
+    );
+  }
+  const text = task.status === "failed" ? "❌ Failed ↓" : "✅ Done ↓";
+  try {
+    await callSlackWithRetry(app.client, "chat.update", {
+      channel: task.slackChannelId,
+      ts: group.ts,
+      text,
+      blocks: [{ type: "markdown", text }],
+    });
+  } catch (error) {
+    console.error(
+      `[Slack] Could not point the card of task ${group.taskId} at the reply of task ${task.id}:`,
+      scrubSecrets(String(error)),
+    );
+  }
 }
 
 function onTaskUiSpecUpdated(data: unknown): void {
@@ -2278,6 +2519,32 @@ export function slackErrorSummary(error: unknown): string {
   return detail.messages.length ? `${head}: ${detail.messages.join(" | ")}` : head;
 }
 
+/**
+ * Deletes a ⏳ deferral card whose wake-up answered with `slack-reply`.
+ * Rewritten, the card would only say "<agent> completed" above that reply.
+ * A card with a ui-spec card, sources or links is rewritten as before.
+ * Returns false, with the card untouched, when it is not deleted.
+ */
+async function removeDeferralCardAnsweredByReply(
+  client: WebClient,
+  card: SlackMessageRecord,
+  wake: AgentTask,
+): Promise<boolean> {
+  if (!(await cardOnlyRepeatsSlackReply(wake))) return false;
+  try {
+    await callSlackWithRetry(client, "chat.delete", { channel: card.channelId, ts: card.ts });
+  } catch (error) {
+    if (slackErrorCode(error) === "message_not_found") return true;
+    console.warn(
+      `[Slack] Could not delete answered deferral card ${card.id}; rewriting it instead:`,
+      slackErrorSummary(error),
+    );
+    return false;
+  }
+  console.log(`[Slack] Deleted deferral card ${card.id}: its wake-up answered in the thread`);
+  return true;
+}
+
 // Everything else reaching the catch has no Slack verdict attached (a socket
 // reset, a DNS blip, a local read that threw), so it is worth retrying — but
 // only a bounded number of times. Without a ceiling a card that fails for a
@@ -2291,7 +2558,8 @@ const deferralRefreshAttempts = new Map<string, number>();
  * Runs after the tree loop and independently of it: resolution needs only
  * the retained outcome `ts`, so it must not be skipped when the thread has
  * no other pending render work. Re-defers update the same card; the final
- * result marks it resolved (`deferral_resolved_at`).
+ * result marks it resolved (`deferral_resolved_at`). A final result that was
+ * already sent with `slack-reply` deletes the card instead.
  *
  * The marker is also burned when Slack refuses the rewrite for good, and when
  * an unclassifiable failure has used up its attempts — a card that can never
@@ -2306,14 +2574,24 @@ export async function refreshResolvedDeferralCards(): Promise<void> {
     try {
       const wake = await getTaskById(wakeTaskId);
       if (!wake) continue;
-      const content = await resolvedDeferralContent(wake);
-      await withUiSpecBlockFallback(content.uiSpec, wake.id, (withCard) =>
-        callSlackWithRetry(app.client, "chat.update", {
-          channel: card.channelId,
-          ts: card.ts,
-          ...content.build(withCard),
-        }),
-      );
+      if (!(await removeDeferralCardAnsweredByReply(app.client, card, wake))) {
+        const content = await resolvedDeferralContent(wake);
+        const feedback = await outcomeFeedbackBlocks(wake);
+        await withOutcomeBlockFallback(
+          content.uiSpec,
+          feedback,
+          wake.id,
+          (withCard, withFeedback) => {
+            const built = content.build(withCard);
+            return callSlackWithRetry(app.client, "chat.update", {
+              channel: card.channelId,
+              ts: card.ts,
+              text: built.text,
+              blocks: [...built.blocks, ...(withFeedback ? feedback : [])],
+            });
+          },
+        );
+      }
       if (isDeferredTask(wake)) {
         await updateSlackMessageRecord(card.id, {});
       } else {
@@ -2353,7 +2631,96 @@ type RenderPassContext = {
   delegationActivatedAt: string | null;
   outcomeWindow: SlackOutcomeWindow;
   statusTick: ReturnType<typeof beginSlackStatusTick>;
+  /** isSlackTaskTreeEnabled() and syncSlackTreeVisibility() at the start of the pass. */
+  treeEnabled: boolean;
+  treeCutoff: string | null;
+  /** slackTreeGeneration() when treeCutoff was taken: any later visibility transition moves it. */
+  treeGeneration: number;
 };
+
+/**
+ * Reads a render pass already made for one thread, so its tree path reuses them
+ * instead of reading them again. Only this process writes the database (the API
+ * server owns it), so a write epoch that has not moved means the rows are current.
+ */
+type ThreadPassReads = SlackThreadAddress &
+  Pick<RenderPassContext, "activatedAt" | "treeEnabled" | "treeCutoff" | "treeGeneration"> & {
+    tasks: AgentTask[];
+    /** requestMemoEpoch("task") taken before `tasks` was read. */
+    tasksEpoch: number;
+    /** The thread's tree row as the pass read it, and requestMemoEpoch("slack") from before that read. */
+    tree: SlackMessageRecord | null;
+    treeEpoch: number;
+  };
+
+/**
+ * The pass's tree visibility, or a fresh read when the flag flipped since (that read also
+ * invalidates). The generation check catches an off/on that ends on the same boolean but
+ * persisted a new cutoff.
+ */
+function passTreeCutoff(reads: ThreadPassReads | undefined): Promise<string | null> {
+  if (
+    reads &&
+    reads.treeEnabled === isSlackTaskTreeEnabled() &&
+    reads.treeGeneration === slackTreeGeneration()
+  ) {
+    return Promise.resolve(reads.treeCutoff);
+  }
+  return syncSlackTreeVisibility();
+}
+
+/** The pass's tree row for the thread while no slack_messages write landed since, else a fresh read. */
+async function passThreadTree(
+  channelId: string,
+  threadTs: string,
+  reads: ThreadPassReads | undefined,
+): Promise<SlackMessageRecord | null> {
+  if (
+    reads &&
+    reads.channelId === channelId &&
+    reads.threadTs === threadTs &&
+    reads.treeEpoch === requestMemoEpoch("slack")
+  ) {
+    return reads.tree;
+  }
+  return getSlackTreeMessageByThread(channelId, threadTs);
+}
+
+/** The pass's thread listing while no task write landed since, else a fresh one. */
+function passThreadTasks(
+  channelId: string,
+  threadTs: string,
+  reads: ThreadPassReads | undefined,
+): Promise<AgentTask[]> {
+  if (
+    reads &&
+    reads.channelId === channelId &&
+    reads.threadTs === threadTs &&
+    reads.tasksEpoch === requestMemoEpoch("task")
+  ) {
+    return Promise.resolve(reads.tasks);
+  }
+  return getSlackTasksInThread(channelId, threadTs);
+}
+
+/**
+ * Outcome card lookup for one thread's tasks: one IN read, reused until this
+ * process writes slack_messages again, then read once more. Replaces one
+ * getSlackOutcomeMessage per member per loop.
+ */
+function threadOutcomeReader(
+  taskIds: readonly string[],
+): (taskId: string) => Promise<SlackMessageRecord | null> {
+  const ids = new Set(taskIds);
+  let loaded: { epoch: number; cards: Promise<Map<string, SlackMessageRecord>> } | undefined;
+  return async (taskId) => {
+    if (!ids.has(taskId)) return getSlackOutcomeMessage(taskId);
+    // The epoch is taken before the read starts, so a write during the read forces another.
+    const epoch = requestMemoEpoch("slack");
+    if (loaded?.epoch !== epoch) loaded = { epoch, cards: getSlackOutcomeMessages(taskIds) };
+    return (await loaded.cards).get(taskId) ?? null;
+  };
+}
 
 /**
  * See SlackOutcomeWindow. A card may post for one conclusion timeout after
@@ -2396,10 +2763,16 @@ async function processSlackThread(
     delegationActivatedAt,
     outcomeWindow,
     statusTick,
+    treeEnabled,
+    treeCutoff,
+    treeGeneration,
   }: RenderPassContext,
 ): Promise<"stop" | "open" | "closed"> {
   if (!isSlackRenderV2Enabled()) return "stop";
+  const tasksEpoch = requestMemoEpoch("task");
   const tasks = await getSlackTasksInThread(thread.channelId, thread.threadTs);
+  const outcomeOf = threadOutcomeReader(tasks.map((task) => task.id));
+  const treeEpoch = requestMemoEpoch("slack");
   const existingTree = await getSlackTreeMessageByThread(thread.channelId, thread.threadTs);
   if (
     !existingTree &&
@@ -2432,7 +2805,7 @@ async function processSlackThread(
     const closure = closuresByAskId.get(askId) ?? [];
     let count = 0;
     for (const member of closure) {
-      if (await getSlackOutcomeMessage(member.id)) count++;
+      if (await outcomeOf(member.id)) count++;
     }
     childCardCounts.set(askId, count);
     return count;
@@ -2450,7 +2823,7 @@ async function processSlackThread(
   for (const task of tasks) {
     if (!isSlackRenderV2Enabled()) return "stop";
     if (task.source === "slack") continue;
-    const card = await getSlackOutcomeMessage(task.id);
+    const card = await outcomeOf(task.id);
     if (card && isSettledSlackMessage(card)) continue;
     if (!card && endedBefore(task, outcomeWindow.finishedAfter)) continue;
     if (!delegationEnabled || delegationActivatedAt === null) continue;
@@ -2491,11 +2864,11 @@ async function processSlackThread(
       !endedBefore(task, outcomeWindow.finishedAfter)
     ) {
       // The reconcile SQL cannot walk the parent chain, so it counts this one.
-      await settleLeadFollowUpWithoutCard(task, "no_slack_ask: Lead follow-up not posted");
+      await settleOutcomeWithoutCard(task, "no_slack_ask: Lead follow-up not posted");
       continue;
     }
     if (!(await taskNeedsDirectOutcome(task, activatedAt, leadFollowUp))) continue;
-    const card = await getSlackOutcomeMessage(task.id);
+    const card = await outcomeOf(task.id);
     if (card && isSettledSlackMessage(card)) continue;
     if (await isAnsweredByDeferralCard(task, tasks)) continue;
     // A pending card has no bound Slack message, so its retry would create
@@ -2517,14 +2890,40 @@ async function processSlackThread(
       // its trigger reaction still settles.
       if (!card && (await isSlackContinuation(task)) && (await isWakeAnsweredByReply(task))) {
         // The reply is the answer; settle the reaction the card would have settled.
-        await finalizeTerminalSlackReactions([task]);
+        if (!answeredWakeReactionsSettled.has(task.id)) {
+          if (answeredWakeReactionsSettled.size >= ANSWERED_WAKES_SETTLED_MAX) {
+            const [oldest] = answeredWakeReactionsSettled;
+            if (oldest !== undefined) answeredWakeReactionsSettled.delete(oldest);
+          }
+          answeredWakeReactionsSettled.add(task.id);
+          await finalizeTerminalSlackReactions([task]);
+        }
         continue;
       }
       // An in-flight card keeps its bounded retries; only a new card is refused.
       if (!card && endedBefore(task, outcomeWindow.finishedAfter)) continue;
+      if ((!card || isPendingSlackMessage(card)) && (await cardOnlyRepeatsSlackReply(task))) {
+        await settleOutcomeWithoutCard(task, "slack_reply_sent: completed card not posted");
+        await finalizeTerminalSlackReactions([task]);
+        continue;
+      }
+      if ((!card || isPendingSlackMessage(card)) && (await isQuietLeadDeferral(task))) {
+        // The tree shows the wait; the ask keeps 👀 until a wake-up answers.
+        await settleOutcomeWithoutCard(task, "quiet_lead_threads: deferral card not posted");
+        continue;
+      }
       if (!(await checkOutcomeDeliveryGate(task, card, statusTick.budget))) continue;
       try {
-        if (!card && (await mergeLeadFollowUpCard(task, tasks, statusTick.budget))) {
+        // shortcut: only a first attempt looks for the previous card, so a retried
+        // slow follow-up leaves that card in place; check pending cards too if that shows up.
+        const mergeTarget = card ? null : await leadFollowUpMergeTarget(task, tasks);
+        if (
+          mergeTarget &&
+          !mergeTarget.interrupted &&
+          task.status === "completed" &&
+          isQuickLeadFollowUp(task, mergeTarget.group) &&
+          (await mergeLeadFollowUpCard(task, mergeTarget, tasks, statusTick.budget))
+        ) {
           noteOutcomeDeliverySuccess(task.id);
           await finalizeTerminalSlackReactions([task]);
           outcomeCreated = true;
@@ -2534,6 +2933,8 @@ async function processSlackThread(
         if (outcome) {
           noteOutcomeDeliverySuccess(task.id);
           await finalizeTerminalSlackReactions([task]);
+          // One message per ask: the new reply replaces the card it did not edit.
+          if (mergeTarget) await retireCardSkippedByNewReply(task, mergeTarget.group);
         }
         outcomeCreated ||= !!outcome;
       } catch (error) {
@@ -2555,7 +2956,7 @@ async function processSlackThread(
       // Once the per-ask cap is reached, remaining terminal children are
       // represented in the conclusion digest rather than blocking it.
       if (existingChildCards >= CHILD_CARDS_PER_ASK) break;
-      const memberCard = await getSlackOutcomeMessage(member.id);
+      const memberCard = await outcomeOf(member.id);
       // The child pass never starts a card past the cutoff, so do not wait
       // for one; an in-flight card is still awaited.
       if (!memberCard && endedBefore(member, outcomeWindow.finishedAfter)) continue;
@@ -2600,13 +3001,25 @@ async function processSlackThread(
       await noteOutcomeDeliveryFailure(task, error, statusTick.budget);
     }
   }
+  const reads: ThreadPassReads = {
+    ...thread,
+    activatedAt,
+    treeEnabled,
+    treeCutoff,
+    treeGeneration,
+    tasks,
+    tasksEpoch,
+    tree: existingTree,
+    treeEpoch,
+  };
   try {
     const tree = await ensureSlackThreadPresentation(
       tasks.map((task) => task.id),
       statusTick.budget,
+      reads,
     );
     if (tree) {
-      await updateThreadTree(tree, outcomeCreated, statusTick.budget);
+      await updateThreadTree(tree, outcomeCreated, statusTick.budget, reads);
       await closeSlackTreeIfSettled(tree.id);
     }
   } catch (error) {
@@ -2614,7 +3027,9 @@ async function processSlackThread(
       console.error("[Slack] Failed to present v2 tree:", scrubSecrets(String(error)));
     }
   }
-  await statusTick.reconcile(thread.channelId, thread.threadTs);
+  await statusTick.reconcile(thread.channelId, thread.threadTs, () =>
+    passThreadTasks(thread.channelId, thread.threadTs, reads),
+  );
   return (await slackThreadHasOutcomeWork(thread, outcomeWindow)) ? "open" : "closed";
 }
 
@@ -2658,12 +3073,15 @@ function scheduleDirtyFlush(delayMs: number): void {
   if (dirtyFlushTimer && dirtyFlushAt <= at) return;
   if (dirtyFlushTimer) clearTimeout(dirtyFlushTimer);
   dirtyFlushAt = at;
-  dirtyFlushTimer = setTimeout(() => {
-    dirtyFlushTimer = null;
-    void flushSlackRenderV2DirtyThreads().catch((error) => {
-      console.error("[Slack] Event-driven v2 render failed:", error);
-    });
-  }, delayMs);
+  // Detached: task events fire inside request handlers.
+  dirtyFlushTimer = runDetached(() =>
+    setTimeout(() => {
+      dirtyFlushTimer = null;
+      void flushSlackRenderV2DirtyThreads().catch((error) => {
+        console.error("[Slack] Event-driven v2 render failed:", error);
+      });
+    }, delayMs),
+  );
 }
 
 /** Queue one thread for the event-driven render. */
@@ -2709,21 +3127,29 @@ export function stopSlackRenderV2Events(): void {
  * waits for the running pass and does not start its own, so two passes never
  * interleave their Slack writes.
  */
-function runExclusive(work: () => Promise<void>): Promise<void> {
+function runExclusive(kind: "dirty" | "reconcile", work: () => Promise<void>): Promise<void> {
   if (renderInFlight) return renderInFlight;
-  const run = (async () => {
-    try {
-      await work();
-    } finally {
-      renderInFlight = null;
-    }
-  })();
+  // Each pass is its own root trace, whoever triggered it.
+  const run = runDetached(() =>
+    // A pass is detached, so it has no request scope: give it one, or every card
+    // re-reads the same agent and task rows.
+    withRequestMemo(() =>
+      withSpan("slack.render.pass", () => work(), { "slack.render.kind": kind }),
+    ),
+  ).finally(() => {
+    renderInFlight = null;
+  });
   renderInFlight = run;
   return run;
 }
 
 async function beginRenderPass(): Promise<RenderPassContext> {
-  await syncSlackTreeVisibility();
+  const treeEnabled = isSlackTaskTreeEnabled();
+  const visibility = syncSlackTreeVisibility();
+  // Taken before the await: a transition queued behind this read moves it, so the
+  // cutoff is never reused past one.
+  const treeGeneration = slackTreeGeneration();
+  const treeCutoff = await visibility;
   const activatedAt = await ensureSlackRenderV2Activation();
   const delegationEnabled = isSlackDelegationEnabled();
   const delegationActivatedAt = delegationEnabled ? await ensureSlackDelegationActivation() : null;
@@ -2733,6 +3159,9 @@ async function beginRenderPass(): Promise<RenderPassContext> {
     delegationActivatedAt,
     outcomeWindow: slackOutcomeWindow(delegationEnabled),
     statusTick: beginSlackStatusTick(),
+    treeEnabled,
+    treeCutoff,
+    treeGeneration,
   };
 }
 
@@ -2747,7 +3176,7 @@ export async function flushSlackRenderV2DirtyThreads(): Promise<void> {
     await renderInFlight;
     if (dirtyTaskIds.size === 0 && dirtyThreads.size === 0) return;
   }
-  await runExclusive(renderDirtyThreads);
+  await runExclusive("dirty", renderDirtyThreads);
 }
 
 /**
@@ -2757,7 +3186,7 @@ export async function flushSlackRenderV2DirtyThreads(): Promise<void> {
  */
 export function processSlackRenderV2(): Promise<void> {
   if (!isSlackRenderV2Enabled()) return Promise.resolve();
-  return runExclusive(reconcileAllThreads);
+  return runExclusive("reconcile", reconcileAllThreads);
 }
 
 async function reconcileAllThreads(): Promise<void> {
@@ -2814,6 +3243,7 @@ export function _resetSlackRenderV2ForTests(): void {
   cachedTeamId = undefined;
   outcomeDeliveryNextAttemptAt.clear();
   outcomeReservedWithoutAttempt.clear();
+  answeredWakeReactionsSettled.clear();
   dirtyTaskIds.clear();
   dirtyThreads.clear();
   renderInFlight = null;

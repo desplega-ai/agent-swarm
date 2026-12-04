@@ -26,6 +26,8 @@ export interface AcpTargetCatalogEntry {
   }>;
 }
 
+const PROXY_ENV_KEYS = ["HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY"] as const;
+
 /**
  * Dashboard-safe metadata for the ACP targets supported by the worker.
  * Runtime-only fallback behavior remains in acp-targets.ts.
@@ -53,6 +55,7 @@ export const ACP_TARGET_CATALOG: readonly AcpTargetCatalogEntry[] = [
       "OPENCODE_CONFIG_DIR",
       "XDG_CONFIG_HOME",
       "XDG_DATA_HOME",
+      ...PROXY_ENV_KEYS,
     ],
     knobs: [{ id: "model", label: "Model", category: "model" }],
   },
@@ -72,6 +75,7 @@ export const ACP_TARGET_CATALOG: readonly AcpTargetCatalogEntry[] = [
       "GOOGLE_GEMINI_BASE_URL",
       "GOOGLE_VERTEX_BASE_URL",
       "GEMINI_CLI_HOME",
+      ...PROXY_ENV_KEYS,
     ],
     knobs: [{ id: "model", label: "Model", category: "model" }],
   },
@@ -103,9 +107,7 @@ export const ACP_TARGET_CATALOG: readonly AcpTargetCatalogEntry[] = [
       "COPILOT_PROVIDER_MAX_PROMPT_TOKENS",
       "COPILOT_PROVIDER_MAX_OUTPUT_TOKENS",
       "COPILOT_PROVIDER_HEADERS",
-      "HTTP_PROXY",
-      "HTTPS_PROXY",
-      "NO_PROXY",
+      ...PROXY_ENV_KEYS,
     ],
     knobs: [{ id: "model", label: "Model", category: "model" }],
   },
@@ -131,9 +133,7 @@ export const ACP_TARGET_CATALOG: readonly AcpTargetCatalogEntry[] = [
       "GOOGLE_APPLICATION_CREDENTIALS",
       "DASHSCOPE_API_KEY",
       "QWEN_HOME",
-      "HTTP_PROXY",
-      "HTTPS_PROXY",
-      "NO_PROXY",
+      ...PROXY_ENV_KEYS,
     ],
     knobs: [{ id: "model", label: "Model", category: "model" }],
   },
@@ -144,7 +144,7 @@ export const ACP_TARGET_CATALOG: readonly AcpTargetCatalogEntry[] = [
       "Kiro CLI's ACP server, launched with `kiro-cli acp`. Needs a KIRO_API_KEY, which only paid Kiro plans can create.",
     command: "kiro-cli",
     args: ["acp"],
-    envKeys: ["KIRO_API_KEY", "KIRO_HOME", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY"],
+    envKeys: ["KIRO_API_KEY", "KIRO_HOME", ...PROXY_ENV_KEYS],
     knobs: [{ id: "model", label: "Model", category: "model" }],
   },
   {
@@ -169,9 +169,7 @@ export const ACP_TARGET_CATALOG: readonly AcpTargetCatalogEntry[] = [
       "GOOGLE_API_KEY",
       "XDG_CONFIG_HOME",
       "XDG_DATA_HOME",
-      "HTTP_PROXY",
-      "HTTPS_PROXY",
-      "NO_PROXY",
+      ...PROXY_ENV_KEYS,
     ],
     knobs: [{ id: "model", label: "Model", category: "model" }],
   },

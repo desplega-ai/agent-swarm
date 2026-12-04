@@ -1,3 +1,4 @@
+import { sql } from "../db";
 import { asRecord, expect, expectStatus } from "../http";
 import type { Scenario, ScenarioContext } from "../run";
 import { expectRunOk, registerAgent, runScript, upsertScript } from "./script-helpers";
@@ -87,6 +88,79 @@ export const scriptLimits: Scenario = {
       asRecord(cappedQuick.truncated).stdout === true &&
         String(cappedQuick.stdout).length === STDOUT_CAP_BYTES,
       "quickjs must cap stdout at 1 MiB too",
+    );
+
+    // ── quickjs caps the argument bytes a run's pending host calls hold (128 MiB) ──
+    // 40 unawaited 4 MiB writes total 160 MiB, so the last calls must be refused
+    // before they queue. Once the burst settles, the budget is free again.
+    const argBurst = await runScript(ctx, agentId, {
+      source: `export default async function (_args, ctx) {
+  const big = "x".repeat(4 * 1024 * 1024);
+  const calls = [];
+  for (let i = 0; i < 40; i++) {
+    calls.push(ctx.fs.writeFile("/tmp/arg-burst.txt", big).then(() => "ok", (e) => "err:" + e.message));
+  }
+  const results = await Promise.all(calls);
+  const after = await ctx.fs.writeFile("/tmp/arg-burst.txt", big).then(() => "ok", (e) => "err:" + e.message);
+  return {
+    ok: results.filter((r) => r === "ok").length,
+    rejected: results.filter((r) => r !== "ok"),
+    after,
+  };
+}`,
+      executor: "quickjs",
+      intent: `e2e quickjs host-call arg budget ${ctx.nonce}`,
+    });
+    expectRunOk(argBurst, "quickjs host-call arg budget run");
+    const burst = asRecord(argBurst.result);
+    const rejected = Array.isArray(burst.rejected) ? burst.rejected.map(String) : [];
+    expect(
+      rejected.length > 0 &&
+        rejected.every((r) => r.includes("Pending host call arguments in one script run exceed")) &&
+        Number(burst.ok) > 0 &&
+        Number(burst.ok) + rejected.length === 40 &&
+        burst.after === "ok",
+      `quickjs must refuse host calls past the pending argument budget and free it on settle: ${JSON.stringify(
+        { ...burst, rejected: rejected.slice(0, 2), rejectedCount: rejected.length },
+      )}`,
+    );
+
+    // ── quickjs parses a host call's arguments only once a slot admits it ──
+    // Parsed arguments can take ~24x their JSON length, so a queued call must
+    // hold only the budgeted JSON string. 16 calls fill the concurrency slots;
+    // the 17th carries malformed JSON. Parsed at call time it throws at once;
+    // parsed after admission it fails only once an earlier call frees a slot.
+    const deferredParse = await runScript(ctx, agentId, {
+      source: `export default async function (_args, ctx) {
+  const settled = [];
+  const held = Array.from({ length: 16 }, (_, i) =>
+    ctx.swarm.kv_get({ key: "e2e-arg-parse-" + i }).then(() => settled.push(i), () => settled.push(i)),
+  );
+  let threwAtCall = null;
+  let queued;
+  try {
+    queued = globalThis.__host_call("swarm.kv_get", "[{not json");
+  } catch (e) {
+    threwAtCall = String(e && e.name);
+  }
+  let error = null;
+  let settledBefore = -1;
+  if (queued) {
+    const envelope = JSON.parse(await queued);
+    settledBefore = settled.length;
+    error = envelope.error ? envelope.error.name : null;
+  }
+  await Promise.all(held);
+  return { threwAtCall, error, settledBefore };
+}`,
+      executor: "quickjs",
+      intent: `e2e quickjs deferred host-call arg parse ${ctx.nonce}`,
+    });
+    expectRunOk(deferredParse, "quickjs deferred host-call arg parse run");
+    const parsed = asRecord(deferredParse.result);
+    expect(
+      parsed.threwAtCall === null && parsed.error === "SyntaxError" && Number(parsed.settledBefore) > 0,
+      `quickjs must parse a queued host call's arguments only after a slot admits it: ${JSON.stringify(parsed)}`,
     );
 
     // ── both executors run a trivial script and report the same envelope shape ──
@@ -293,8 +367,7 @@ export default async function (args: { url: string }) {
 
     // timeouts leave the failed run recorded as an inline run row
     const failedRows = ctx.db.query<{ status: string }>(
-      "SELECT status FROM script_runs WHERE agentId = ? AND status = 'failed'",
-      [agentId],
+      sql`SELECT status FROM script_runs WHERE "agentId" = ${agentId} AND status = 'failed'`,
     );
     expect(failedRows.length >= 1, "timed-out endpoint runs must be recorded as failed runs");
 

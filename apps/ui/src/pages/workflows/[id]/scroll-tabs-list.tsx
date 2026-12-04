@@ -1,6 +1,7 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { TabsList } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
+import { scrollBehavior } from "../../../lib/scroll-behavior";
 
 /**
  * `TabsList` for a phone: a row that scrolls sideways inside its own strip,
@@ -41,7 +42,7 @@ export function ScrollTabsList({
     const active = el.querySelector<HTMLElement>('[role="tab"][data-state="active"]');
     if (active) {
       const left = active.offsetLeft - (el.clientWidth - active.offsetWidth) / 2;
-      el.scrollTo({ left: Math.max(0, left), behavior: "smooth" });
+      el.scrollTo({ left: Math.max(0, left), behavior: scrollBehavior() });
     }
     measure();
   }, [activeValue, measure]);

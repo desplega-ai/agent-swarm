@@ -1,11 +1,5 @@
 import { scrubSecrets } from "../utils/secret-scrubber";
-import {
-  createLogEntry,
-  getActivePricingRow,
-  getDbClient,
-  type InsertPricingRowInput,
-  insertPricingRow,
-} from "./db";
+import { createLogEntry, getActivePricingRow } from "./db";
 import {
   applyOverlayPricingRows,
   buildCatalogEntries,
@@ -19,6 +13,7 @@ import {
 } from "./model-catalog-store";
 import type { ModelsDevCache } from "./modelsdev-cache";
 import { buildModelsDevSeedRows, type PricingSeedRow } from "./seed-pricing";
+import { getStorage } from "./storage";
 
 const MODELSDEV_API_URL = "https://models.dev/api.json";
 export const PRICING_REFRESH_INTERVAL_MS = 12 * 60 * 60 * 1000;
@@ -56,8 +51,9 @@ function logPricingRefreshError(message: string, err: unknown): void {
 }
 
 /**
- * The per-row reads and writes go through the async client helpers; inside the
- * transaction callback they are routed into the same open BEGIN.
+ * The per-row reads go through the async client helpers; inside the transaction
+ * callback they are routed into the same open BEGIN. The changed rows are
+ * written in multi-row INSERTs, not one statement per row.
  */
 async function insertChangedPricingRows(
   rows: PricingSeedRow[],
@@ -66,48 +62,31 @@ async function insertChangedPricingRows(
   inserted: number;
   unchanged: number;
 }> {
-  return await getDbClient().transaction(async () => {
-    let inserted = 0;
-    let unchanged = 0;
-
+  return await getStorage().transaction(async () => {
+    const changed: PricingSeedRow[] = [];
     for (const row of rows) {
       const existing = await getActivePricingRow(row.provider, row.model, row.tokenClass, now);
-      if (existing?.pricePerMillionUsd === row.pricePerMillionUsd) {
-        unchanged += 1;
-        continue;
-      }
-
-      const input: InsertPricingRowInput = {
-        ...row,
-        effectiveFrom: now,
-      };
-      await insertPricingRow(input);
-      inserted += 1;
+      if (existing?.pricePerMillionUsd !== row.pricePerMillionUsd) changed.push(row);
     }
 
-    return { inserted, unchanged };
+    const createdAt = Date.now();
+    await getStorage().repos.sessions.insertPricingRows(
+      changed.map((row) => ({
+        provider: row.provider,
+        model: row.model,
+        token_class: row.tokenClass,
+        effective_from: now,
+        price_per_million_usd: row.pricePerMillionUsd,
+        createdAt,
+        lastUpdatedAt: createdAt,
+      })),
+    );
+    return { inserted: changed.length, unchanged: rows.length - changed.length };
   });
 }
 
 async function prunePricingHistory(keepLatest = 2): Promise<number> {
-  const result = await getDbClient().run(
-    `DELETE FROM pricing
-     WHERE rowid IN (
-       SELECT rowid
-       FROM (
-         SELECT
-           rowid,
-           ROW_NUMBER() OVER (
-             PARTITION BY provider, model, token_class
-             ORDER BY effective_from DESC
-           ) AS rn
-         FROM pricing
-       )
-       WHERE rn > ?
-     )`,
-    [keepLatest],
-  );
-  return result.changes;
+  return getStorage().repos.sessions.prunePricingHistory(keepLatest);
 }
 
 async function auditPricingRefresh(result: PricingRefreshResult): Promise<void> {

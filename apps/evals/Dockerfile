@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1
 FROM oven/bun:1.4.4
 
 WORKDIR /app
@@ -26,8 +27,13 @@ COPY apps/templates-ui/package.json ./apps/templates-ui/
 COPY apps/evals/package.json ./apps/evals/
 COPY packages/model-catalog/package.json ./packages/model-catalog/
 COPY packages/model-routing/package.json ./packages/model-routing/
+COPY packages/storage/package.json ./packages/storage/
+COPY packages/storage-sqlite/package.json ./packages/storage-sqlite/
+COPY packages/storage-postgres/package.json ./packages/storage-postgres/
 # Retry transient extraction failures with a clean dependency tree.
-RUN for attempt in 1 2 3; do \
+# The cache mount keeps downloaded packages across local rebuilds and never lands in a layer.
+RUN --mount=type=cache,id=bun-install-cache,target=/tmp/bun-cache,sharing=locked \
+    for attempt in 1 2 3; do \
         bun install --frozen-lockfile && break; \
         if [ "$attempt" -eq 3 ]; then exit 1; fi; \
         rm -rf node_modules && sleep 2 || exit 1; \
@@ -35,15 +41,18 @@ RUN for attempt in 1 2 3; do \
 COPY packages/model-catalog ./packages/model-catalog
 COPY packages/model-routing ./packages/model-routing
 
-COPY apps/evals ./apps/evals
-COPY src/e2b ./src/e2b
-COPY src/utils ./src/utils
-COPY src/providers/codex-oauth ./src/providers/codex-oauth
-COPY src/extensions/bundle-path.ts ./src/extensions/bundle-path.ts
-COPY src/be/modelsdev-cache.json ./src/be/modelsdev-cache.json
-
+# The dashboard bundle reads only apps/evals/ui, so build it before the rest of the
+# sources: an edit to the runner, scenarios or root src/ keeps this layer cached.
+COPY apps/evals/ui ./apps/evals/ui
 WORKDIR /app/apps/evals
 RUN bun run ui:build
+
+COPY apps/evals /app/apps/evals
+COPY src/e2b /app/src/e2b
+COPY src/utils /app/src/utils
+COPY src/providers/codex-oauth /app/src/providers/codex-oauth
+COPY src/extensions/bundle-path.ts /app/src/extensions/bundle-path.ts
+COPY src/be/modelsdev-cache.json /app/src/be/modelsdev-cache.json
 
 ENV NODE_ENV=production
 

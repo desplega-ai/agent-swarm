@@ -83,12 +83,16 @@ test(
     const fixture = join(directory, "spawns-child.test.ts");
     const pidFile = join(directory, "child.pid");
     // Same shape as the suites that boot `bun src/http.ts`: inherited env, stopped in afterAll.
+    // The child writes its own PID once its code runs: Bun arms the parent-death hook at
+    // startup, so a PID written by the parent right after spawn let the kill land before it.
+    // Write then rename: the file can exist before writeFileSync fills it, and an empty read
+    // is PID 0, which `process.kill(0, 0)` resolves to this run's own process group.
+    const childSource = `const fs = require("node:fs"); fs.writeFileSync(${JSON.stringify(`${pidFile}.tmp`)}, String(process.pid)); fs.renameSync(${JSON.stringify(`${pidFile}.tmp`)}, ${JSON.stringify(pidFile)}); setInterval(() => {}, 1000);`;
     await Bun.write(
       fixture,
       `import { test } from "bun:test";
 test("holds a child open", async () => {
-  const child = Bun.spawn(["bun", "-e", "setInterval(() => {}, 1000)"], { env: { ...process.env } });
-  await Bun.write(${JSON.stringify(pidFile)}, String(child.pid));
+  Bun.spawn(["bun", "-e", ${JSON.stringify(childSource)}], { env: { ...process.env } });
   await new Promise(() => {});
 }, 60_000);
 `,
@@ -106,6 +110,7 @@ test("holds a child open", async () => {
       const deadline = Date.now() + CHILD_PROCESS_TIMEOUT_MS;
       while (Date.now() < deadline && !(await Bun.file(pidFile).exists())) await Bun.sleep(50);
       childPid = Number(await Bun.file(pidFile).text());
+      expect(childPid).toBeGreaterThan(0);
       expect(isAlive(childPid)).toBe(true);
 
       run.kill("SIGKILL");

@@ -1,5 +1,4 @@
 import {
-  getDbClient,
   getRetryableSteps,
   getRunWorkflow,
   getWorkflowRun,
@@ -7,7 +6,9 @@ import {
   updateWorkflowRun,
 } from "../be/db";
 import { disarmWorkflowTreeRetries, getRunLineageBlock } from "../be/db/workflow-runs";
-import type { RetryPolicy } from "../types";
+import { getStorage } from "../be/storage";
+import { recordWorkflowStep } from "../telemetry-activity";
+import type { RetryPolicy, ScriptRunCapture } from "../types";
 import {
   adoptStoredContext,
   checkpointStep,
@@ -26,6 +27,7 @@ import type { ExecutorRegistry } from "./executors/registry";
 import { FOREACH_ITEMS_WAIT_FOR, parkAndDriveForeach, runForeachDrive } from "./foreach-driver";
 import { resolveForeachParent } from "./foreach-join";
 import { runWithNodeDeadline } from "./node-timeout";
+import { recordSettledScriptStep, type ScriptStepAttempt } from "./script-step-runs";
 import { rebuildNodeExecutionInput } from "./step-input";
 import { hasOwedSuccessors } from "./successor-routing";
 import { runStepValidation, validateOutputSchema } from "./validation";
@@ -50,6 +52,7 @@ export function startRetryPoller(registry: ExecutorRegistry, intervalMs = 5000):
 
       for (const step of retryableSteps) {
         let release: (() => void) | undefined;
+        let scriptAttempt: ScriptStepAttempt | undefined;
         try {
           const run = await getWorkflowRun(step.runId);
           if (!run) continue;
@@ -86,6 +89,9 @@ export function startRetryPoller(registry: ExecutorRegistry, intervalMs = 5000):
           // the run were read outside it: a cancel committing in between must
           // win, or the step re-executes inside a cancelled run.
           if (!(await claimRetry(run.id, step.id))) continue;
+          // The committed claim starts a new attempt of the same row: count it as
+          // a workflow step, as a first run is counted at its step insert.
+          recordWorkflowStep(node.type);
           // Every result write below is fenced on this claim, so a cancel or
           // another settle that commits while the executor runs wins.
           const fence = { retryCount: step.retryCount };
@@ -114,6 +120,9 @@ export function startRetryPoller(registry: ExecutorRegistry, intervalMs = 5000):
 
           // Get executor and re-run
           const executor = registry.get(node.type);
+          // As on the first attempt, aliases shadow run-context keys for this
+          // node and its validator. Only the run context is checkpointed.
+          const executionCtx = { ...ctx, ...inputCtx };
           const meta = {
             runId: run.id,
             stepId: step.id,
@@ -122,12 +131,23 @@ export function startRetryPoller(registry: ExecutorRegistry, intervalMs = 5000):
             dryRun: false,
             requestedByUserId: run.createdBy,
             inputCtx,
+            scriptRun: node.type === "swarm-script" ? ({} as ScriptRunCapture) : undefined,
           };
 
+          if (meta.scriptRun) {
+            scriptAttempt = {
+              runId: run.id,
+              stepId: step.id,
+              config: interpolatedConfig,
+              capture: meta.scriptRun,
+              startedAt: new Date().toISOString(),
+              requestedByUserId: run.createdBy,
+            };
+          }
           try {
             const result = await runWithNodeDeadline(node, executor, {
               config: interpolatedConfig,
-              context: ctx,
+              context: executionCtx,
               meta,
             });
 
@@ -212,7 +232,7 @@ export function startRetryPoller(registry: ExecutorRegistry, intervalMs = 5000):
                   registry,
                   node,
                   result.output,
-                  ctx,
+                  executionCtx,
                   meta,
                 );
 
@@ -258,8 +278,10 @@ export function startRetryPoller(registry: ExecutorRegistry, intervalMs = 5000):
                 continue;
               }
 
-              const port = result.nextPort || "default";
-              const successors = getSuccessors(workflow.definition, step.nodeId, port);
+              // Record the attempt before walking on: the walk can run for long.
+              if (scriptAttempt) await recordSettledScriptStep(scriptAttempt);
+              scriptAttempt = undefined;
+              const successors = getSuccessors(workflow.definition, step.nodeId, result.nextPort);
               if (successors.length > 0) {
                 await walkGraph(
                   workflow.definition,
@@ -286,6 +308,8 @@ export function startRetryPoller(registry: ExecutorRegistry, intervalMs = 5000):
           if (await failRunOnUnreadableReplay(step.runId, err, step.id)) continue;
           console.error(`[workflows] Retry failed for step ${step.id}:`, err);
         } finally {
+          // Every other settle of a swarm-script attempt, after its write.
+          if (scriptAttempt) await recordSettledScriptStep(scriptAttempt);
           release?.();
         }
       }
@@ -321,7 +345,7 @@ async function claimRetry(
   stepId: string,
   options: { requeueForeachChild?: boolean } = {},
 ): Promise<boolean> {
-  return getDbClient().transaction(async () => {
+  return getStorage().transaction(async () => {
     const run = await getWorkflowRun(runId);
     if (!run || !RETRYABLE_RUN_STATUSES.has(run.status)) return false;
     if (await getRunLineageBlock(runId)) {
@@ -329,22 +353,13 @@ async function claimRetry(
       return false;
     }
     if (options.requeueForeachChild && run.status === "failed") {
-      await getDbClient().run(
-        `UPDATE workflow_run_steps SET nextRetryAt = NULL, finishedAt = ?
-          WHERE id = ? AND runId = ? AND status = 'failed' AND nextRetryAt IS NOT NULL`,
-        [new Date().toISOString(), stepId, runId],
-      );
+      await getStorage().repos.workflows.dropStepRetry(runId, stepId, new Date().toISOString());
       return false;
     }
-    const set = options.requeueForeachChild
-      ? "status = 'pending', nextRetryAt = NULL, error = NULL"
-      : "status = 'running', nextRetryAt = NULL";
-    const claimed = await getDbClient().get<{ id: string }>(
-      `UPDATE workflow_run_steps
-          SET ${set}
-        WHERE id = ? AND runId = ? AND status = 'failed' AND nextRetryAt IS NOT NULL
-        RETURNING id`,
-      [stepId, runId],
+    const claimed = await getStorage().repos.workflows.claimStepRetry(
+      runId,
+      stepId,
+      options.requeueForeachChild === true,
     );
     if (!claimed) return false;
     if (run.status === "failed") {
@@ -360,7 +375,7 @@ async function claimRetry(
  * walkGraph finalizer.
  */
 async function completeRunIfSettled(runId: string, ctx: Record<string, unknown>): Promise<void> {
-  await getDbClient().transaction(async () => {
+  await getStorage().transaction(async () => {
     const run = await getWorkflowRun(runId);
     if (!run || (run.status !== "running" && run.status !== "waiting")) return;
     if (await getRunLineageBlock(runId)) return;

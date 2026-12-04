@@ -1,6 +1,6 @@
 import type { ScriptRunStatus } from "../../types";
 import { openSealedJson } from "../sealed-json";
-import { getDbClient } from "./runtime";
+import { getStorage } from "../storage";
 
 /**
  * The exact args a run executes with, or `undefined` when the run has no row.
@@ -8,11 +8,19 @@ import { getDbClient } from "./runtime";
  * on `ScriptRun.args`.
  */
 export async function getScriptRunExecutionArgs(id: string): Promise<unknown> {
-  const row = await getDbClient().get<{ args: string }>(
-    "SELECT args FROM script_runs WHERE id = ?",
-    [id],
-  );
+  const row = await getStorage().repos.scripts.getScriptRunArgs(id);
   return row ? openSealedJson(row.args) : undefined;
+}
+
+/**
+ * A run and its descendants over `parentScriptRunId`, root first (no rows when
+ * it does not exist). `truncated` is true when the tree goes past either bound.
+ */
+export async function listScriptRunTree(
+  rootId: string,
+  bounds: { maxRows: number; maxDepth: number },
+) {
+  return await getStorage().repos.scripts.listScriptRunTree(rootId, bounds);
 }
 
 /** A durable run's follow-up re-delegation guard decision (see migration 266). */
@@ -21,21 +29,15 @@ export type ScriptRunFollowUpGuard = "passed" | "same-work" | "loop-cap";
 export async function getScriptRunFollowUpGuard(
   runId: string,
 ): Promise<ScriptRunFollowUpGuard | null> {
-  const row = await getDbClient().get<{ followUpGuard: ScriptRunFollowUpGuard | null }>(
-    "SELECT followUpGuard FROM script_runs WHERE id = ?",
-    [runId],
-  );
-  return row?.followUpGuard ?? null;
+  const row = await getStorage().repos.scripts.getScriptRunFollowUpGuard(runId);
+  return (row?.followUpGuard as ScriptRunFollowUpGuard | null | undefined) ?? null;
 }
 
 export async function setScriptRunFollowUpGuard(
   runId: string,
   decision: ScriptRunFollowUpGuard,
 ): Promise<void> {
-  await getDbClient().run("UPDATE script_runs SET followUpGuard = ? WHERE id = ?", [
-    decision,
-    runId,
-  ]);
+  await getStorage().repos.scripts.setScriptRunFollowUpGuard(runId, decision);
 }
 
 /** Filters shared by the script-runs list and count queries. */
@@ -47,25 +49,6 @@ export type ScriptRunFilter = {
   objectScriptId?: string;
   /** Exact object id; pair it with `objectScriptId`. */
   objectId?: string;
+  /** `workflow`: rows of workflow swarm-script steps; `direct`: every other run. */
+  source?: "workflow" | "direct";
 };
-
-export function scriptRunFilterSql(opts?: ScriptRunFilter): {
-  conditions: string[];
-  params: string[];
-} {
-  const conditions: string[] = [];
-  const params: string[] = [];
-  const columns = [
-    ["status", opts?.status],
-    ["agentId", opts?.agentId],
-    ["scriptName", opts?.scriptName],
-    ["objectScriptId", opts?.objectScriptId],
-    ["objectId", opts?.objectId],
-  ] as const;
-  for (const [column, value] of columns) {
-    if (!value) continue;
-    conditions.push(`${column} = ?`);
-    params.push(value);
-  }
-  return { conditions, params };
-}

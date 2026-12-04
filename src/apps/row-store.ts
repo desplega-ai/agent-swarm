@@ -1,16 +1,28 @@
-import { deleteKv, getDbClient, getKv, kvPrefixUpperBound, listKv, upsertKv } from "../be/db";
+import {
+  deleteKv,
+  getKv,
+  kvPrefixUpperBound,
+  listKv,
+  literalPrefixPattern,
+  upsertKv,
+} from "../be/db";
+import { deleteKvMany, getKvMany, upsertKvMany } from "../be/db/kv";
 import { kvKeyAfter } from "../be/db/kv-windows";
 import { isInTransaction } from "../be/db-client";
+import { getStorage } from "../be/storage";
+import { removeNamespaceFamilyRooms } from "../realtime/rooms";
 import {
   AppDefinitionSchema,
   type AppValidationIssue,
   type ColumnDef,
+  isIso8601Date,
   isValidColumnValue,
   jsonColumnSizeLabel,
   jsonColumnValueIssue,
   type ModelDef,
 } from "./definition";
 import { upgradeAppDefinition } from "./format-upgrades";
+import { publishAppRowsChanged } from "./realtime-events";
 
 export type AppRow = {
   id: string;
@@ -208,6 +220,18 @@ function prepareValues(
 }
 
 /**
+ * One DbClient transaction for the KV writes of one request: a row key plus its
+ * index keys, or every row of a bulk request. Each autocommit write is its own
+ * commit, and a commit on Postgres waits for a WAL flush. Call it only while the
+ * mutation lock is held (see the lock ordering below). A Postgres serialization
+ * failure runs the callback again, whole, so the callback must have no side
+ * effect outside the database.
+ */
+function inRowTransaction<T>(operation: () => Promise<T>): Promise<T> {
+  return getStorage().transaction(operation);
+}
+
+/**
  * Lock ordering: this per-app/model lock is always acquired BEFORE the DbClient
  * transaction lock, never the other way round. Awaiting `withMutationLock` (or
  * anything that calls it, such as `purgeAppRows`) from inside an open client
@@ -220,41 +244,51 @@ export function withMutationLock<T>(
 ): Promise<T> {
   const lockKey = `${appId}:${model}`;
   const previous = mutationChains.get(lockKey) ?? Promise.resolve();
-  const current = previous.catch(() => undefined).then(operation);
+  // Every row write runs under this lock: tell open app surfaces once it lands.
+  const current = previous
+    .catch(() => undefined)
+    .then(operation)
+    .then((result) => {
+      if (model !== "*") publishAppRowsChanged(appId, model);
+      return result;
+    });
   mutationChains.set(lockKey, current);
   return current.finally(() => {
     if (mutationChains.get(lockKey) === current) mutationChains.delete(lockKey);
   });
 }
 
-async function writeRow(
-  appId: string,
+type KvWrite = Parameters<typeof upsertKvMany>[0][number];
+
+function indexEntry(namespace: string, key: string): KvWrite {
+  return { namespace, key, value: "1", valueType: "json" };
+}
+
+/** The row key plus its index keys, for one multi-row upsert. */
+function rowEntries(
+  namespace: string,
   model: string,
   definition: ModelDef,
   row: AppRow,
-): Promise<AppRow> {
-  const namespace = appsNamespace(appId);
-  await upsertKv({ namespace, key: rowKey(model, row.id), value: row, valueType: "json" });
-  for (const key of indexKeys(model, definition, row)) {
-    await upsertKv({ namespace, key, value: "1", valueType: "json" });
-  }
-  return row;
+): KvWrite[] {
+  return [
+    { namespace, key: rowKey(model, row.id), value: row, valueType: "json" },
+    ...indexKeys(model, definition, row).map((key) => indexEntry(namespace, key)),
+  ];
 }
 
-async function appExists(appId: string): Promise<boolean> {
-  const row = await getDbClient().get<{ present: number }>(
-    "SELECT 1 AS present FROM apps WHERE id = ?",
-    [appId],
-  );
-  return row !== null;
+/**
+ * Whether the app row exists. A caller that writes many rows in one
+ * transaction (sync chunks) reads it once and passes the answer down.
+ */
+export async function appExists(appId: string): Promise<boolean> {
+  return getStorage().repos.pages.appExists(appId);
 }
 
 async function currentModelDefinition(appId: string, model: string): Promise<ModelDef | null> {
-  const row = await getDbClient().get<{ definition: string }>(
-    "SELECT definition FROM apps WHERE id = ?",
-    [appId],
-  );
-  if (!row) return null;
+  const definitionJson = await getStorage().repos.pages.getAppDefinition(appId);
+  if (definitionJson === null) return null;
+  const row = { definition: definitionJson };
   try {
     const definition = AppDefinitionSchema.safeParse(
       upgradeAppDefinition(JSON.parse(row.definition)),
@@ -267,6 +301,21 @@ async function currentModelDefinition(appId: string, model: string): Promise<Mod
   }
 }
 
+function newRow(prepared: Record<string, unknown>, options: AppRowWriteOptions): AppRow {
+  const issuedMs = Math.max(Date.now(), lastCreatedAtMs + 1);
+  lastCreatedAtMs = issuedMs;
+  const now = new Date(issuedMs).toISOString();
+  const actor = options.actor;
+  return {
+    id: crypto.randomUUID(),
+    createdAt: now,
+    updatedAt: now,
+    ...(actor !== undefined ? { createdBy: actor, updatedBy: actor } : {}),
+    ...prepared,
+    ...sourceEnvelope(options),
+  };
+}
+
 async function createRowUnlocked(
   appId: string,
   model: string,
@@ -274,30 +323,26 @@ async function createRowUnlocked(
   prepared: Record<string, unknown>,
   options: AppRowWriteOptions,
 ): Promise<AppRow> {
-  const issuedMs = Math.max(Date.now(), lastCreatedAtMs + 1);
-  lastCreatedAtMs = issuedMs;
-  const now = new Date(issuedMs).toISOString();
-  const actor = options.actor;
-  return writeRow(appId, model, definition, {
-    id: crypto.randomUUID(),
-    createdAt: now,
-    updatedAt: now,
-    ...(actor !== undefined ? { createdBy: actor, updatedBy: actor } : {}),
-    ...prepared,
-    ...sourceEnvelope(options),
-  });
+  const row = newRow(prepared, options);
+  await upsertKvMany(rowEntries(appsNamespace(appId), model, definition, row));
+  return row;
 }
 
-/** Caller must already hold the app/model mutation lock. */
+/**
+ * Caller must already hold the app/model mutation lock. `appPresent` is an
+ * `appExists` answer read earlier in the same transaction; without it the
+ * check runs here.
+ */
 export async function createAppRowUnlocked(
   appId: string,
   model: string,
   definition: ModelDef,
   values: Record<string, unknown>,
   options: AppRowWriteOptions = {},
+  appPresent?: boolean,
 ): Promise<AppRow> {
   const prepared = prepareValues(definition, values, "create", options);
-  if (!(await appExists(appId))) throw new AppRowAppNotFoundError(appId);
+  if (!(appPresent ?? (await appExists(appId)))) throw new AppRowAppNotFoundError(appId);
   return createRowUnlocked(appId, model, definition, prepared, options);
 }
 
@@ -312,10 +357,16 @@ export function createAppRow(
     const currentDefinition = await currentModelDefinition(appId, model);
     if (!currentDefinition) throw new AppRowAppNotFoundError(appId);
     const prepared = prepareValues(currentDefinition, values, "create", options);
-    return createRowUnlocked(appId, model, currentDefinition, prepared, options);
+    return inRowTransaction(() =>
+      createRowUnlocked(appId, model, currentDefinition, prepared, options),
+    );
   });
 }
 
+/**
+ * All or nothing: the rows are validated before the first write, and the writes
+ * share one transaction, so a database error leaves no row of the request.
+ */
 export function createAppRows(
   appId: string,
   model: string,
@@ -329,11 +380,15 @@ export function createAppRows(
     const prepared = rows.map((values) =>
       prepareValues(currentDefinition, values, "create", options),
     );
-    const created: AppRow[] = [];
-    for (const values of prepared) {
-      created.push(await createRowUnlocked(appId, model, currentDefinition, values, options));
-    }
-    return created;
+    return inRowTransaction(async () => {
+      // A retried attempt starts again with new row ids and timestamps.
+      const created = prepared.map((values) => newRow(values, options));
+      const namespace = appsNamespace(appId);
+      await upsertKvMany(
+        created.flatMap((row) => rowEntries(namespace, model, currentDefinition, row)),
+      );
+      return created;
+    });
   });
 }
 
@@ -342,16 +397,13 @@ export async function getAppRow(
   model: string,
   rowId: string,
 ): Promise<AppRow | null> {
-  const entry = await getKv(appsNamespace(appId), rowKey(model, rowId));
-  if (
-    !entry ||
-    typeof entry.value !== "object" ||
-    entry.value === null ||
-    Array.isArray(entry.value)
-  ) {
-    return null;
-  }
-  return entry.value as AppRow;
+  return asAppRow((await getKv(appsNamespace(appId), rowKey(model, rowId)))?.value);
+}
+
+/** A stored row value, or null when it is not a JSON object. */
+function asAppRow(value: unknown): AppRow | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  return value as AppRow;
 }
 
 /** Rows one `listAppRows` statement scans. A full-model scan was one 0.5 s+ sync stall. */
@@ -379,17 +431,16 @@ async function indexedRowIds(
     const definition = Object.hasOwn(columns, column) ? columns[column] : undefined;
     if (!definition || !isIndexed(definition)) continue;
     const prefix = appIndexKey(model, column, value, "");
-    const keys = await getDbClient().query<{ key: string }>(
-      `SELECT key FROM kv_entries
-          WHERE namespace = ? AND key >= ? AND key < ?
-            AND (expires_at IS NULL OR expires_at > ?)
-          ORDER BY key
-          LIMIT ?`,
-      [namespace, prefix, kvPrefixUpperBound(prefix)!, Date.now(), INDEX_LIST_MAX_KEYS + 1],
+    const keys = await getStorage().repos.kv.listLiveKeys(
+      namespace,
+      prefix,
+      kvPrefixUpperBound(prefix)!,
+      Date.now(),
+      INDEX_LIST_MAX_KEYS + 1,
     );
     if (keys.length > INDEX_LIST_MAX_KEYS) continue;
     if (best === null || keys.length < best.length) {
-      best = keys.map((entry) => entry.key.slice(entry.key.lastIndexOf("/") + 1));
+      best = keys.map((key) => key.slice(key.lastIndexOf("/") + 1));
     }
   }
   return best;
@@ -420,12 +471,10 @@ export async function listAppRows(
     const rows: AppRow[] = [];
     for (let start = 0; start < ids.length; start += INDEX_FETCH_BATCH) {
       const batch = ids.slice(start, start + INDEX_FETCH_BATCH);
-      const entries = await getDbClient().query<{ value: string; value_type: string }>(
-        `SELECT value, value_type FROM kv_entries
-            WHERE namespace = ? AND key IN (${batch.map(() => "?").join(",")})
-              AND (expires_at IS NULL OR expires_at > ?)
-            ORDER BY key`,
-        [namespace, ...batch.map((id) => rowKey(model, id)), Date.now()],
+      const entries = await getStorage().repos.kv.listLiveValues(
+        namespace,
+        batch.map((id) => rowKey(model, id)),
+        Date.now(),
       );
       for (const entry of entries) {
         if (entry.value_type !== "json") continue;
@@ -469,6 +518,114 @@ export async function listAppRows(
   return rows;
 }
 
+/** System fields a stored row carries besides its model columns, with their value check. */
+const IMPORT_SYSTEM_FIELDS: Record<string, (value: unknown) => boolean> = {
+  createdBy: (value) => typeof value === "string",
+  updatedBy: (value) => typeof value === "string",
+  source: (value) => typeof value === "string",
+  syncedAt: (value) => typeof value === "string" && isIso8601Date(value),
+  stale: (value) => typeof value === "boolean",
+};
+const IMPORT_ROW_ID = /^[A-Za-z0-9_-]{1,128}$/;
+
+/**
+ * Check rows copied from another swarm (an app bundle) against a model, keeping
+ * their ids, timestamps and provenance. Unlike `createAppRows` it does not
+ * apply defaults, required checks or the source-managed column guard: the rows
+ * are a snapshot of stored state, not a new write. Keys the model does not
+ * declare are dropped and counted. Throws `AppRowValidationError` on a bad row.
+ */
+export function prepareImportedRows(
+  model: string,
+  definition: ModelDef,
+  rows: readonly unknown[],
+): { rows: AppRow[]; droppedKeys: number } {
+  const issues: AppValidationIssue[] = [];
+  const prepared: AppRow[] = [];
+  const seen = new Set<string>();
+  let droppedKeys = 0;
+  const now = new Date().toISOString();
+  rows.forEach((raw, index) => {
+    const path = `rows.${model}.${index}`;
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+      issues.push({ path, message: "row must be an object" });
+      return;
+    }
+    const input = raw as Record<string, unknown>;
+    const id = input.id;
+    if (typeof id !== "string" || !IMPORT_ROW_ID.test(id)) {
+      issues.push({ path: `${path}.id`, message: "row id must be 1-128 of [A-Za-z0-9_-]" });
+      return;
+    }
+    if (seen.has(id)) {
+      issues.push({ path: `${path}.id`, message: `duplicate row id "${id}"` });
+      return;
+    }
+    seen.add(id);
+    const row: AppRow = { id, createdAt: now, updatedAt: now };
+    for (const field of ["createdAt", "updatedAt"] as const) {
+      const value = input[field];
+      if (value === undefined) continue;
+      if (typeof value !== "string" || !isIso8601Date(value)) {
+        issues.push({ path: `${path}.${field}`, message: "must be an ISO-8601 date" });
+      } else {
+        row[field] = value;
+      }
+    }
+    for (const [name, value] of Object.entries(input)) {
+      if (name === "id" || name === "createdAt" || name === "updatedAt") continue;
+      if (value === null || value === undefined) continue;
+      const systemCheck = Object.hasOwn(IMPORT_SYSTEM_FIELDS, name)
+        ? IMPORT_SYSTEM_FIELDS[name]
+        : undefined;
+      if (systemCheck) {
+        if (systemCheck(value)) row[name] = value;
+        else issues.push({ path: `${path}.${name}`, message: `invalid ${name}` });
+        continue;
+      }
+      const column = Object.hasOwn(definition.columns, name) ? definition.columns[name] : undefined;
+      if (!column) {
+        droppedKeys++;
+        continue;
+      }
+      const ok =
+        column.kind === "json" ? jsonColumnValueIssue(value) === null : validValue(column, value);
+      if (ok) row[name] = value;
+      else
+        issues.push({ path: `${path}.${name}`, message: `must be a valid ${column.kind} value` });
+    }
+    prepared.push(row);
+  });
+  if (issues.length > 0) throw new AppRowValidationError(issues.slice(0, 50));
+  return { rows: prepared, droppedKeys };
+}
+
+const IMPORT_WRITE_BATCH = 500;
+
+/**
+ * Write rows from `prepareImportedRows` as they are, ids included, with their
+ * index keys. One transaction per batch with a yield between batches, so a
+ * large import does not hold the event loop or one giant transaction. Not all
+ * or nothing across batches: the importer deletes the app when a batch fails.
+ */
+export function writeImportedAppRows(
+  appId: string,
+  model: string,
+  definition: ModelDef,
+  rows: readonly AppRow[],
+): Promise<void> {
+  return withMutationLock(appId, model, async () => {
+    const namespace = appsNamespace(appId);
+    for (let start = 0; start < rows.length; start += IMPORT_WRITE_BATCH) {
+      const batch = rows.slice(start, start + IMPORT_WRITE_BATCH);
+      await inRowTransaction(() =>
+        upsertKvMany(batch.flatMap((row) => rowEntries(namespace, model, definition, row))),
+      );
+      await yieldToEventLoop();
+    }
+  });
+}
+
 const MIGRATION_KV_BATCH_SIZE = 1000;
 
 /** Caller must already hold the app/model mutation lock. */
@@ -485,13 +642,13 @@ export async function listAllAppRowsForMigrationUnlocked(
   // skipped row on each page. Same rows, order and TTL filter as `listKv`.
   let afterKey = "";
   while (true) {
-    const page = await getDbClient().query<{ key: string; value: string; value_type: string }>(
-      `SELECT key, value, value_type FROM kv_entries
-          WHERE namespace = ? AND key >= ? AND key < ? AND key > ?
-            AND (expires_at IS NULL OR expires_at > ?)
-          ORDER BY key
-          LIMIT ?`,
-      [namespace, prefix, upper, afterKey, Date.now(), MIGRATION_KV_BATCH_SIZE],
+    const page = await getStorage().repos.kv.listLiveEntriesAfter(
+      namespace,
+      prefix,
+      upper,
+      afterKey,
+      Date.now(),
+      MIGRATION_KV_BATCH_SIZE,
     );
     for (const entry of page) {
       if (entry.value_type !== "json") continue;
@@ -525,7 +682,9 @@ export function patchAppRow(
     const currentDefinition = await currentModelDefinition(appId, model);
     if (!currentDefinition) throw new AppRowAppNotFoundError(appId);
     const prepared = prepareValues(currentDefinition, values, "patch", options);
-    return patchPreparedRowUnlocked(appId, model, currentDefinition, rowId, prepared, options);
+    return inRowTransaction(() =>
+      patchPreparedRowUnlocked(appId, model, currentDefinition, rowId, prepared, options),
+    );
   });
 }
 
@@ -537,10 +696,17 @@ async function patchPreparedRowUnlocked(
   prepared: Record<string, unknown>,
   options: AppRowWriteOptions,
 ): Promise<AppRow | null> {
-  if (!(await appExists(appId))) return null;
-  const existing = await getAppRow(appId, model, rowId);
-  if (!existing) return null;
-  const oldKeys = new Set(indexKeys(model, definition, existing));
+  const [updated] = await patchPreparedRowsUnlocked(appId, model, definition, [
+    { rowId, prepared, options },
+  ]);
+  return updated ?? null;
+}
+
+function patchedRow(
+  existing: AppRow,
+  prepared: Record<string, unknown>,
+  options: AppRowWriteOptions,
+): AppRow {
   const previousMs = Date.parse(existing.updatedAt);
   const updatedAt =
     options.skipUpdatedAt === true
@@ -558,27 +724,101 @@ async function patchPreparedRowUnlocked(
     }
   }
   Object.assign(updated, sourceEnvelope(options));
-  const newKeys = new Set(indexKeys(model, definition, updated));
-  const namespace = appsNamespace(appId);
-  for (const key of oldKeys) if (!newKeys.has(key)) await deleteKv(namespace, key);
-  await upsertKv({ namespace, key: rowKey(model, rowId), value: updated, valueType: "json" });
-  for (const key of newKeys) {
-    if (!oldKeys.has(key)) await upsertKv({ namespace, key, value: "1", valueType: "json" });
-  }
   return updated;
 }
 
-/** Caller must already hold the app/model mutation lock. */
-export async function patchAppRowUnlocked(
+type PreparedRowPatch = {
+  rowId: string;
+  prepared: Record<string, unknown>;
+  options: AppRowWriteOptions;
+  prior?: AppRow;
+};
+
+/**
+ * Patch rows with one read for the rows that came without a `prior`, at most
+ * one index delete and one multi-row upsert (chunked by the KV helpers).
+ * Results follow `patches`; null marks a missing row or app. A row patched
+ * twice starts its second patch from the first one's result.
+ */
+async function patchPreparedRowsUnlocked(
   appId: string,
   model: string,
   definition: ModelDef,
-  rowId: string,
-  values: Record<string, unknown>,
-  options: AppRowWriteOptions = {},
-): Promise<AppRow | null> {
-  const prepared = prepareValues(definition, values, "patch", options);
-  return patchPreparedRowUnlocked(appId, model, definition, rowId, prepared, options);
+  patches: readonly PreparedRowPatch[],
+  appPresent?: boolean,
+): Promise<Array<AppRow | null>> {
+  if (patches.length === 0) return [];
+  if (!(appPresent ?? (await appExists(appId)))) return patches.map(() => null);
+  const namespace = appsNamespace(appId);
+  const stored = await getKvMany(
+    namespace,
+    patches.filter((patch) => patch.prior === undefined).map((patch) => rowKey(model, patch.rowId)),
+  );
+  const current = new Map<string, AppRow | null>();
+  const storedIndexKeys = new Map<string, Set<string>>();
+  const results = patches.map((patch) => {
+    let existing: AppRow | null | undefined = current.get(patch.rowId);
+    if (!current.has(patch.rowId)) {
+      existing = patch.prior ?? asAppRow(stored.get(rowKey(model, patch.rowId))?.value);
+      if (existing)
+        storedIndexKeys.set(patch.rowId, new Set(indexKeys(model, definition, existing)));
+    }
+    const updated = existing ? patchedRow(existing, patch.prepared, patch.options) : null;
+    current.set(patch.rowId, updated);
+    return updated;
+  });
+  const staleIndexKeys: string[] = [];
+  const writes: KvWrite[] = [];
+  for (const [rowId, row] of current) {
+    const oldKeys = storedIndexKeys.get(rowId);
+    if (!row || !oldKeys) continue;
+    const newKeys = new Set(indexKeys(model, definition, row));
+    staleIndexKeys.push(...[...oldKeys].filter((key) => !newKeys.has(key)));
+    writes.push(
+      { namespace, key: rowKey(model, rowId), value: row, valueType: "json" },
+      ...[...newKeys].filter((key) => !oldKeys.has(key)).map((key) => indexEntry(namespace, key)),
+    );
+  }
+  await deleteKvMany(namespace, staleIndexKeys);
+  await upsertKvMany(writes);
+  return results;
+}
+
+/** One row of a `patchAppRowsUnlocked` batch. */
+export interface AppRowPatch {
+  rowId: string;
+  values: Record<string, unknown>;
+  options?: AppRowWriteOptions;
+  /**
+   * The stored row, when the caller read it under the same mutation lock. Every
+   * write to an app namespace holds that lock (generic KV writes to `apps:*` are
+   * refused), so the row cannot have moved; without it the batch reads it.
+   */
+  prior?: AppRow;
+}
+
+/**
+ * Caller must already hold the app/model mutation lock, and run the batch in
+ * one transaction when it must be all or nothing. Every value is validated
+ * before the first write. `appPresent`: as in `createAppRowUnlocked`.
+ */
+export async function patchAppRowsUnlocked(
+  appId: string,
+  model: string,
+  definition: ModelDef,
+  patches: readonly AppRowPatch[],
+  appPresent?: boolean,
+): Promise<Array<AppRow | null>> {
+  const prepared = patches.map((patch) => {
+    const options = patch.options ?? {};
+    return {
+      rowId: patch.rowId,
+      prepared: prepareValues(definition, patch.values, "patch", options),
+      options,
+      ...(patch.prior === undefined ? {} : { prior: patch.prior }),
+    };
+  });
+  return patchPreparedRowsUnlocked(appId, model, definition, prepared, appPresent);
 }
 
 /**
@@ -636,15 +876,41 @@ export function deleteAppRow(
   rowId: string,
   matches?: (row: AppRow) => boolean,
 ): Promise<boolean> {
+  return deleteAppRows(appId, model, _definition, [rowId], matches).then((count) => count > 0);
+}
+
+/**
+ * Delete rows under one lock and in one transaction; returns how many went.
+ * `matches` re-checks each row under the lock; a row that no longer matches is kept.
+ */
+export function deleteAppRows(
+  appId: string,
+  model: string,
+  _definition: ModelDef,
+  rowIds: readonly string[],
+  matches?: (row: AppRow) => boolean,
+): Promise<number> {
   return withMutationLock(appId, model, async () => {
     const currentDefinition = await currentModelDefinition(appId, model);
-    if (!currentDefinition) return false;
-    const namespace = appsNamespace(appId);
-    const row = await getAppRow(appId, model, rowId);
-    if (!row || (matches && !matches(row))) return false;
-    for (const key of indexKeys(model, currentDefinition, row)) await deleteKv(namespace, key);
-    await deleteKv(namespace, rowKey(model, rowId));
-    return true;
+    if (!currentDefinition) return 0;
+    return inRowTransaction(async () => {
+      const namespace = appsNamespace(appId);
+      const ids = [...new Set(rowIds)];
+      const stored = await getKvMany(
+        namespace,
+        ids.map((rowId) => rowKey(model, rowId)),
+      );
+      const keys: string[] = [];
+      let deleted = 0;
+      for (const rowId of ids) {
+        const row = asAppRow(stored.get(rowKey(model, rowId))?.value);
+        if (!row || (matches && !matches(row))) continue;
+        keys.push(...indexKeys(model, currentDefinition, row), rowKey(model, rowId));
+        deleted++;
+      }
+      await deleteKvMany(namespace, keys);
+      return deleted;
+    });
   });
 }
 
@@ -659,13 +925,28 @@ const PURGE_BATCH_SIZE = 1000;
 async function purgeNamespace(appId: string): Promise<void> {
   const namespace = appsNamespace(appId);
   while (true) {
-    const result = await getDbClient().run(
-      `DELETE FROM kv_entries
-          WHERE namespace = ?
-            AND key IN (SELECT key FROM kv_entries WHERE namespace = ? ORDER BY key LIMIT ?)`,
-      [namespace, namespace, PURGE_BATCH_SIZE],
+    const changes = await getStorage().repos.kv.deleteNamespaceBatch(namespace, PURGE_BATCH_SIZE);
+    if (changes === 0) return;
+    await yieldToEventLoop();
+  }
+}
+
+/**
+ * Drops the app's page presence rooms (`presence:app:<appId>:<page>`): the
+ * live rooms first, so no pending flush writes a row back, then every
+ * persisted room row. Run it after the app row is gone, so no new join passes
+ * the app check.
+ */
+export async function purgeAppPresenceRooms(appId: string): Promise<void> {
+  const prefix = `presence:app:${appId}:`;
+  removeNamespaceFamilyRooms(prefix);
+  const pattern = literalPrefixPattern(prefix);
+  while (true) {
+    const changes = await getStorage().repos.kv.deleteNamespacesLikeBatch(
+      pattern,
+      PURGE_BATCH_SIZE,
     );
-    if (result.changes === 0) return;
+    if (changes === 0) return;
     await yieldToEventLoop();
   }
 }

@@ -20,11 +20,17 @@ mock.module("@/components/dashboard/add-to-ranking-button", () => ({
   AddToRankingButton: stub("ranking"),
 }));
 mock.module("@/components/dashboard/dashboard-nudges", () => ({ DashboardNudges: stub("nudges") }));
+mock.module("@/components/home/acquisition-source-card", () => ({
+  AcquisitionSourceCard: stub("acquisition"),
+}));
 mock.module("@/components/home/needs-you", () => ({ NeedsYou: stub("needs-you") }));
 mock.module("@/components/home/favorites", () => ({ Favorites: stub("favorites") }));
 mock.module("@/components/home/home-metrics", () => ({ HomeMetrics: stub("metrics") }));
 mock.module("@/components/home/activity-density", () => ({ ActivityDensity: stub("density") }));
-mock.module("@/components/ui/segmented-control", () => ({ SegmentedControl: () => null }));
+mock.module("@/components/home/activity-view", () => ({
+  useActivityView: () => ({ view: "density", toggle: null }),
+  ActivityTvLink: () => null,
+}));
 mock.module("@/components/checklist/post-onboarding-checklist-card", () => ({
   PostOnboardingChecklistCard: stub("checklist"),
   useSetupComplete: () => false,
@@ -54,13 +60,14 @@ function widgets(html: string): string[] {
   return [...html.matchAll(/data-widget="([^"]+)"/g)].map((m) => m[1]);
 }
 
-test("nudges and metrics on top; main column: Needs you, activity; side: ranking, Favorites, Getting started", () => {
+test("nudges and metrics on top; main column: Needs you, activity; side: question, ranking, Favorites, Getting started", () => {
   const html = render();
   expect(widgets(html)).toEqual([
     "nudges",
     "metrics",
     "needs-you",
     "density",
+    "acquisition",
     "ranking",
     "favorites",
     "checklist",

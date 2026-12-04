@@ -10,6 +10,7 @@ import {
   toolErr,
   toolOk,
 } from "@/tools/utils";
+import { denyUnless } from "@/tools/write-gate";
 import {
   AssetKeySchema,
   CooldownConfigSchema,
@@ -118,6 +119,12 @@ export const registerUpdateWorkflowTool = (server: McpServer) => {
       },
       requestInfo,
     ) => {
+      const denied = await denyUnless(
+        requestInfo,
+        "workflow.write.any",
+        "Changing workflows requires a lead agent, operator, or user.",
+      );
+      if (denied) return denied;
       try {
         // Check workflow exists
         const existing = await getWorkflow(id);

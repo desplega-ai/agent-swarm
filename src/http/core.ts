@@ -1,5 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { SerializationFailureError } from "@desplega/storage";
 import { z } from "zod";
+import { getStorage } from "@/be/storage";
 import { initAgentMail, resetAgentMail } from "../agentmail";
 import {
   initAzureDevOps,
@@ -11,7 +13,6 @@ import {
 } from "../azure-devops";
 import {
   getAgentById,
-  getDbClient,
   getInboxSummary,
   getInjectableGlobalConfigs,
   getRecentlyCancelledTasksForAgent,
@@ -40,6 +41,7 @@ import { initGitLab, isGitLabEnabled, resetGitLab } from "../gitlab";
 import { restartChatSdkIfConfigChanged } from "../integrations/chat-sdk/runtime";
 import { initJira, resetJira } from "../jira";
 import { initLinear, resetLinear } from "../linear";
+import { runDetached } from "../otel";
 import { can, decideAdmission, isRbacEnabled } from "../rbac";
 import { startSlackApp, stopSlackAppUnderLifecycleLock } from "../slack";
 import { runSlackLifecycleExclusive } from "../slack/lifecycle-lock";
@@ -322,29 +324,33 @@ export function scheduleIntegrationsReload(delayMs = AUTO_RELOAD_DEBOUNCE_MS): v
   if (pendingReloadTimer) {
     clearTimeout(pendingReloadTimer);
   }
-  pendingReloadTimer = setTimeout(() => {
-    pendingReloadTimer = null;
-    autoReloadInvocations += 1;
-    inFlightReload = reloadGlobalConfigsAndIntegrations()
-      .then((r) => {
-        console.log(
-          `[auto-reload] Loaded ${r.configsLoaded} config(s), re-initialized: ${r.integrationsReinitialized.join(", ") || "none"}`,
-        );
-        return r;
-      })
-      .catch((err) => {
-        const message = err instanceof Error ? err.message : String(err);
-        console.error("[auto-reload] Failed:", message);
-        return undefined;
-      })
-      .finally(() => {
-        inFlightReload = null;
-        if (reloadRerunRequested) {
-          reloadRerunRequested = false;
-          scheduleIntegrationsReload(delayMs);
-        }
-      });
-  }, delayMs);
+  // Detached: the reload starts the Slack watcher and other long-lived loops,
+  // which would otherwise parent every span they emit to this request's trace.
+  pendingReloadTimer = runDetached(() =>
+    setTimeout(() => {
+      pendingReloadTimer = null;
+      autoReloadInvocations += 1;
+      inFlightReload = reloadGlobalConfigsAndIntegrations()
+        .then((r) => {
+          console.log(
+            `[auto-reload] Loaded ${r.configsLoaded} config(s), re-initialized: ${r.integrationsReinitialized.join(", ") || "none"}`,
+          );
+          return r;
+        })
+        .catch((err) => {
+          const message = err instanceof Error ? err.message : String(err);
+          console.error("[auto-reload] Failed:", message);
+          return undefined;
+        })
+        .finally(() => {
+          inFlightReload = null;
+          if (reloadRerunRequested) {
+            reloadRerunRequested = false;
+            scheduleIntegrationsReload(delayMs);
+          }
+        });
+    }, delayMs),
+  );
 }
 
 /**
@@ -430,6 +436,13 @@ const pingRoute = route({
     204: { description: "Liveness recorded (or accepted as a no-op)" },
     400: { description: "Missing X-Agent-ID header" },
     404: { description: "Agent not found" },
+    503: {
+      description:
+        "Liveness update conflicted after retries. Retry after the delay in `Retry-After`.",
+      headers: z.object({
+        "Retry-After": z.int().nonnegative().describe("Seconds to wait before retrying the ping."),
+      }),
+    },
   },
 });
 
@@ -642,6 +655,9 @@ export async function handleCore(
 
   // POST /internal/reload-config — re-read swarm_config into process.env and re-init integrations
   if (req.method === "POST" && req.url === "/internal/reload-config") {
+    // Lazy import: ./config imports this module.
+    const { ensureConfigReloadAllowed } = await import("./config");
+    if (!(await ensureConfigReloadAllowed(req, res))) return true;
     try {
       const result = await reloadGlobalConfigsAndIntegrations();
       console.log(
@@ -768,40 +784,49 @@ export async function handleCore(
     const runtimeInstanceId = singleHeader(req, "x-runtime-instance-id");
     const multiRuntime = isMultiRuntimeEnabled();
 
-    const found = await getDbClient().transaction(async () => {
-      const agent = await getAgentById(myAgentId);
+    let found: boolean;
+    try {
+      found = await getStorage().transaction(async () => {
+        const agent = await getAgentById(myAgentId);
 
-      if (!agent) {
-        return false;
-      }
-
-      if (multiRuntime) {
-        // Prove the identity before touching the agent: the status ladder
-        // below resolves `offline` to `idle`, so an anonymous, unknown, or
-        // already-closed runtime could otherwise revive an agent whose
-        // runtimes have all exited. Failing that check is a no-op rather
-        // than an error — ping is non-destructive, and rejecting it would
-        // break workers that predate the flag.
-        if (!runtimeInstanceId || !(await touchRuntimeInstance(runtimeInstanceId, agent.id))) {
-          return true;
+        if (!agent) {
+          return false;
         }
-      }
 
-      let status: AgentStatus = "idle";
+        if (multiRuntime) {
+          // Prove the identity before touching the agent: the status ladder
+          // below resolves `offline` to `idle`, so an anonymous, unknown, or
+          // already-closed runtime could otherwise revive an agent whose
+          // runtimes have all exited. Failing that check is a no-op rather
+          // than an error — ping is non-destructive, and rejecting it would
+          // break workers that predate the flag.
+          if (!runtimeInstanceId || !(await touchRuntimeInstance(runtimeInstanceId, agent.id))) {
+            return true;
+          }
+        }
 
-      if (agent.status === "busy") {
-        status = "busy";
-      } else if (agent.status === "waiting_for_credentials") {
-        // Preserve the waiting state — only the worker's own credential-wait
-        // tick (POST /api/agents/:id/credential-status) clears it once creds
-        // resolve. The pinger must not stomp it back to idle.
-        status = "waiting_for_credentials";
-      }
+        let status: AgentStatus = "idle";
 
-      await updateAgentStatus(agent.id, status);
+        if (agent.status === "busy") {
+          status = "busy";
+        } else if (agent.status === "waiting_for_credentials") {
+          // Preserve the waiting state — only the worker's own credential-wait
+          // tick (POST /api/agents/:id/credential-status) clears it once creds
+          // resolve. The pinger must not stomp it back to idle.
+          status = "waiting_for_credentials";
+        }
 
+        // An unchanged status only bumps `lastUpdatedAt`: no re-read, no agent_log row.
+        await updateAgentStatus(agent.id, status, { previous: agent });
+
+        return true;
+      });
+    } catch (error) {
+      if (!(error instanceof SerializationFailureError)) throw error;
+      res.setHeader("Retry-After", "1");
+      jsonError(res, "Liveness update temporarily unavailable", 503);
       return true;
-    });
+    }
 
     if (!found) {
       res.writeHead(404, { "Content-Type": "application/json" });
@@ -845,7 +870,7 @@ export async function handleCore(
     );
     if (!parsed) return true;
 
-    const found = await getDbClient().transaction(async () => {
+    const found = await getStorage().transaction(async () => {
       const agent = await getAgentById(myAgentId);
 
       if (!agent) {

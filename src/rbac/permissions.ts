@@ -25,6 +25,10 @@ export const PERMISSIONS = {
     description: "Update another agent's profile.",
     namespace: "agent",
   },
+  "agent.setup-script.write": {
+    description: "Write an agent's setup script, which its worker runs as bash at boot.",
+    namespace: "agent",
+  },
   "agent.act.any": {
     description: "Act on another agent's scope over HTTP.",
     namespace: "agent",
@@ -75,6 +79,11 @@ export const PERMISSIONS = {
   },
   "task.create.own": {
     description: "Create a task the caller owns.",
+    namespace: "task",
+  },
+  "task.slack.thread.bind": {
+    description:
+      "Create a task bound to a Slack thread over HTTP: its agent posts progress and outcome in that thread.",
     namespace: "task",
   },
   "task.requester.assign": {
@@ -151,6 +160,10 @@ export const PERMISSIONS = {
       "Write or move a memory key under a lead-maintained /longterm root (company-story, entities, timeline).",
     namespace: "memory",
   },
+  "memory.index": {
+    description: "Index memory for oneself, or for any agent as lead, operator, or user.",
+    namespace: "memory",
+  },
   "memory.read.any": {
     description:
       "List every agent's memories, beyond the caller's own and swarm-scoped entries (lead, operator, or user).",
@@ -187,6 +200,11 @@ export const PERMISSIONS = {
   "heartbeat.trigger": {
     description: "Run the heartbeat sweep or the heartbeat checklist check on demand.",
     namespace: "heartbeat",
+  },
+  "budget.write": {
+    description:
+      "Create, change, or delete a global, agent, or user daily budget that claim admission enforces.",
+    namespace: "budget",
   },
   "integration.kapso.manage": {
     description: "Register or unregister a Kapso inbound number.",
@@ -406,6 +424,11 @@ export const PERMISSIONS = {
     description: "Create, update, delete, or roll back apps, and inspect app version history.",
     namespace: "app",
   },
+  "app.read": {
+    description:
+      "View an app: definition, rows, queries and live updates. No writes, sync or actions.",
+    namespace: "app",
+  },
   "app.use": {
     description: "View an app and act through it: queries, rows, and actions.",
     namespace: "app",
@@ -425,6 +448,27 @@ export const PERMISSIONS = {
   "script.run": {
     description: "Run a global or inline script as yourself from the user MCP.",
     namespace: "script",
+  },
+  "script.run.durable": {
+    description:
+      "Launch a durable script run over HTTP. A user caller names a global script listed in SCRIPT_RUN_USER_ALLOWLIST, which runs as its owning agent.",
+    namespace: "script",
+  },
+  "script.run.cancel": {
+    description: "Cancel a durable script run (a user caller: only runs it launched).",
+    namespace: "script",
+  },
+  "workflow.write.any": {
+    description: "Create, change, or delete workflow definitions.",
+    namespace: "workflow",
+  },
+  "workflow.trigger": {
+    description: "Trigger a workflow run over HTTP.",
+    namespace: "workflow",
+  },
+  "workflow.run.event": {
+    description: "Send an event to waiting workflow runs (run-scoped or global).",
+    namespace: "workflow",
   },
   "script.api.read.secrets": {
     description: "Reveal an external script API endpoint bearer token.",
@@ -453,6 +497,10 @@ export const PERMISSIONS = {
   "schedule.target.update.any": {
     description:
       "Change what a schedule the caller did not create runs (its target, task template, workflow, script, script args or params).",
+    namespace: "schedule",
+  },
+  "schedule.write.any": {
+    description: "Create, change, or delete schedules.",
     namespace: "schedule",
   },
   "schedule.run.any": {

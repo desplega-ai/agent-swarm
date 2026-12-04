@@ -12,7 +12,6 @@ import {
   createWorkflowRunStep,
   getCompletedStepNodeIds,
   getCurrentStepForNode,
-  getDbClient,
   getLatestStepForNode,
   getStepByIdempotencyKey,
   getStepCountForNode,
@@ -27,9 +26,17 @@ import {
   getRunLineageBlock,
   isParentStepAttemptCurrent,
 } from "../be/db/workflow-runs";
+import { getStorage } from "../be/storage";
 import { WorkflowReplayStateError } from "../be/workflow-replay";
 import { telemetry } from "../telemetry";
-import type { Workflow, WorkflowDefinition, WorkflowNode, WorkflowRunStep } from "../types";
+import type {
+  ScriptRunCapture,
+  Workflow,
+  WorkflowDefinition,
+  WorkflowNode,
+  WorkflowRunStep,
+} from "../types";
+import { scrubSecrets } from "../utils/secret-scrubber";
 import {
   adoptStoredContext,
   checkpointStep,
@@ -60,6 +67,7 @@ import { getMaxWorkflowStepsPerRun } from "./limits";
 import { runWithNodeDeadline } from "./node-timeout";
 import { findWorkflowReadinessProblems, formatReadinessRunError } from "./readiness";
 import { decideWorkflowRunPrincipal } from "./run-principal";
+import { recordSettledScriptStep } from "./script-step-runs";
 import {
   hasOwedSuccessors,
   holdSuccessorRouting,
@@ -158,7 +166,7 @@ export async function startWorkflowExecution(
     await getAutomationSetupStates(),
   );
   if (preflight.state === "needs_setup" && !options.parentStepId) {
-    const { runId, recorded } = await getDbClient().transaction(async () => {
+    const { runId, recorded } = await getStorage().transaction(async () => {
       const failure = await recordWorkflowPreflightFailure({
         workflowId: workflow.id,
         triggerType: options.triggerType ?? "manual",
@@ -347,7 +355,7 @@ async function createRunWithInitialState(
   preflightAlert?: boolean;
   status?: InitialRunState["status"];
 }> {
-  return getDbClient().transaction(async () => {
+  return getStorage().transaction(async () => {
     const { parentStepId } = options;
     const attempt = options.parentStepAttempt ?? 0;
     if (parentStepId) {
@@ -416,6 +424,17 @@ const activeWalks = new Map<string, number>();
 // yet. Process-local like activeWalks: a crash clears it, so a `running` row
 // left behind is not mistaken for a live execution.
 const executingSteps = new Set<string>();
+
+/**
+ * Mark a step as executed by this process, inside the claim transaction. An
+ * attempt that rolls back gives the mark back, also when the client runs the
+ * callback again (decision D6): a kept mark would make the next attempt read
+ * its own claim as another walker's.
+ */
+function claimExecutingStep(stepId: string): void {
+  executingSteps.add(stepId);
+  getStorage().onAttemptRollback(() => executingSteps.delete(stepId));
+}
 
 /**
  * Fail closed when a run's sealed replay state cannot be opened. Resuming from
@@ -701,7 +720,7 @@ async function walkGraphOwned(
   // overwritten from a stale snapshot, resurrecting the run as `completed` or
   // parking it in `waiting` with no waiting step left to ever finalize it.
   routed();
-  await getDbClient().transaction(async () => {
+  await getStorage().transaction(async () => {
     const run = await getWorkflowRun(runId);
     if (!run || run.status !== "running") return;
     // Inside a cancelled tree the run's outcome is the cancel, not its steps.
@@ -892,7 +911,6 @@ async function executeStep(
   // rides the INSERT itself — so the UNIQUE(idempotencyKey) index arbitrates
   // concurrent executions of the same node instead of an orphan step row
   // committing before a follow-up key UPDATE throws.
-  let claimedStepId: string | undefined;
   const claimStep = async () => {
     const run = await getWorkflowRun(runId);
     if (!run || (run.status !== "running" && run.status !== "waiting")) {
@@ -921,8 +939,7 @@ async function executeStep(
       // executor reconnects to the child run or task it already started (a
       // crash between the insert and the step parking) instead of a second one.
       if (current && (node.type === "sub-workflow" || node.type === "agent-task")) {
-        claimedStepId = current.id;
-        executingSteps.add(current.id);
+        claimExecutingStep(current.id);
         return {
           existingStep: current,
           stepId: current.id,
@@ -976,17 +993,12 @@ async function executeStep(
     }
     // Registered before the transaction commits, so no other walker can see
     // this `running` row without also seeing it owned.
-    claimedStepId = stepId;
-    executingSteps.add(stepId);
+    claimExecutingStep(stepId);
     const fence = { retryCount: reusableForeachStep?.retryCount ?? 0 };
     return { existingStep, stepId, fence, deduped: false };
   };
-  const dedup = await getDbClient()
-    .transaction(claimStep)
-    .catch((err) => {
-      if (claimedStepId) executingSteps.delete(claimedStepId);
-      throw err;
-    });
+  // A claim whose transaction fails gives its mark back (claimExecutingStep).
+  const dedup = await getStorage().transaction(claimStep);
 
   if ("halted" in dedup) return { outcome: "completed", successors: [] };
   if ("current" in dedup && dedup.current) {
@@ -1001,14 +1013,15 @@ async function executeStep(
     if (dedup.existingStep.status === "completed") {
       // Inject stored output into context
       ctx[node.id] = dedup.existingStep.output;
-      // For memoized steps, return all successors (no port — use default)
-      const successors = getSuccessors(def, node.id);
+      const successors = getSuccessors(def, node.id, dedup.existingStep.nextPort);
       return { outcome: "completed", successors };
     }
     // Step already exists and is waiting for async completion (e.g., agent-task).
     // Don't create a duplicate — just report as waiting.
     return { outcome: "waiting", successors: [] };
   }
+  const attemptStartedAt = new Date().toISOString();
+  const scriptRun: ScriptRunCapture = {};
   try {
     return await runClaimedStep(
       def,
@@ -1021,14 +1034,38 @@ async function executeStep(
       dedup.fence,
       workflowId,
       options,
+      node.type === "swarm-script" ? scriptRun : undefined,
     );
   } catch (err) {
     if (await failRunOnUnreadableReplay(runId, err, dedup.stepId)) {
       return { outcome: "failed", successors: [] };
     }
+    // A write that threw (a checkpoint the database refused) left the step
+    // `running`. Recovery reads that as a crash orphan and runs the node again
+    // in a new step, every sweep, so settle it here. The fence makes this a
+    // no-op for a step the throwing path already settled.
+    const errorMsg = err instanceof Error ? err.message : String(err);
+    const settled = await checkpointStepFailure(runId, dedup.stepId, errorMsg, 0, undefined, {
+      fence: dedup.fence,
+    }).catch(() => undefined);
+    if (settled && !settled.stale) {
+      console.error(`[workflow] Step ${node.id} of run ${runId} threw: ${scrubSecrets(errorMsg)}`);
+    }
     throw err;
   } finally {
     executingSteps.delete(dedup.stepId);
+    // After the step settled and persisted, outside its deadline: the history
+    // row reads the stored outcome and never changes it.
+    if (node.type === "swarm-script") {
+      await recordSettledScriptStep({
+        runId,
+        stepId: dedup.stepId,
+        config: node.config,
+        capture: scriptRun,
+        startedAt: attemptStartedAt,
+        requestedByUserId: options.requestedByUserId,
+      });
+    }
   }
 }
 
@@ -1048,6 +1085,7 @@ async function runClaimedStep(
   fence: StepFence,
   workflowId?: string,
   options: WorkflowExecutionOptions = {},
+  scriptRun?: ScriptRunCapture,
 ): Promise<StepResult> {
   const stale: StepResult = { outcome: "failed", successors: [] };
   // 3. Get executor
@@ -1130,6 +1168,7 @@ async function runClaimedStep(
     dryRun: false,
     requestedByUserId: options.requestedByUserId,
     inputCtx: interpolationCtx,
+    scriptRun,
   };
 
   let result: Awaited<ReturnType<typeof executor.run>>;
@@ -1279,9 +1318,7 @@ async function runClaimedStep(
   // 10. Determine successors based on nextPort
   // If executor returned a specific port, use it. Otherwise, get all successors
   // (fan-out behavior for non-branching nodes with record-based `next`).
-  const successors = result.nextPort
-    ? getSuccessors(def, node.id, result.nextPort)
-    : getSuccessors(def, node.id);
+  const successors = getSuccessors(def, node.id, result.nextPort);
   return { outcome: "completed", successors };
 }
 
