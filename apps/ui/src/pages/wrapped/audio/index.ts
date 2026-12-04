@@ -68,6 +68,8 @@ export function useWrappedAudio(): WrappedAudio {
   /** Rises on every start and stop: a track that loads late for an old start stays silent. */
   const playRef = useRef(0);
   const sfxCache = useRef(new Map<SfxName, AudioBuffer>());
+  /** True from `start` to `stop`: the tune plays or is loading. */
+  const wantTuneRef = useRef(false);
 
   const fadeOutTune = useCallback(() => {
     playRef.current++;
@@ -113,6 +115,9 @@ export function useWrappedAudio(): WrappedAudio {
       masterRef.current = master;
     }
     void ctx.resume();
+    // Already playing or loading: a second start must not restart the tune.
+    if (wantTuneRef.current) return;
+    wantTuneRef.current = true;
     fadeOutTune();
     const play = playRef.current;
     const live = ctx;
@@ -134,6 +139,7 @@ export function useWrappedAudio(): WrappedAudio {
       .catch(() => {
         // No track (offline, blocked): the story runs with the sound effects only.
         trackRef.current = null;
+        wantTuneRef.current = false;
       });
   }, [fadeOutTune]);
 
@@ -152,9 +158,31 @@ export function useWrappedAudio(): WrappedAudio {
     src.start();
   }, []);
 
+  const stop = useCallback(() => {
+    wantTuneRef.current = false;
+    fadeOutTune();
+  }, [fadeOutTune]);
+
+  // A reload in the middle of the story skips the Start click, and a browser
+  // plays no sound before a gesture. So the first tap or key anywhere starts
+  // the tune (silent when muted). `stop` runs only when the story unmounts.
+  useEffect(() => {
+    const onGesture = () => {
+      if (!wantTuneRef.current) start();
+      else void ctxRef.current?.resume();
+    };
+    window.addEventListener("pointerdown", onGesture, true);
+    window.addEventListener("keydown", onGesture, true);
+    return () => {
+      window.removeEventListener("pointerdown", onGesture, true);
+      window.removeEventListener("keydown", onGesture, true);
+    };
+  }, [start]);
+
   useEffect(() => {
     const cache = sfxCache.current;
     return () => {
+      wantTuneRef.current = false;
       playRef.current++;
       tuneRef.current?.src.stop();
       tuneRef.current = null;
@@ -166,5 +194,5 @@ export function useWrappedAudio(): WrappedAudio {
     };
   }, []);
 
-  return { muted, toggleMuted, start, stop: fadeOutTune, sfx };
+  return { muted, toggleMuted, start, stop, sfx };
 }
