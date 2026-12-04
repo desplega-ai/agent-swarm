@@ -436,8 +436,15 @@ function AntigravitySignIn() {
       </Section>
       <Section title="Other ways to sign in">
         <p className="text-sm text-muted-foreground">
-          No `agy` CLI on the API server, or prefer local browser sign-in? Run this on a machine
-          with `agy` installed.
+          No{" "}
+          <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-foreground">
+            agy
+          </code>{" "}
+          CLI on the API server, or prefer local browser sign-in? Run this on a machine with{" "}
+          <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-foreground">
+            agy
+          </code>{" "}
+          installed.
         </p>
         <div className="flex items-start gap-2">
           <code className="min-w-0 flex-1 rounded-md border border-border bg-muted px-3 py-2 font-mono text-xs break-all">

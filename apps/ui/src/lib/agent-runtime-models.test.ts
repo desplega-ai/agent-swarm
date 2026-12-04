@@ -693,7 +693,9 @@ describe("antigravity harness models", () => {
     expect(geminiDisabled?.enabled).toBe(false);
     expect(claudeDisabled?.enabled).toBe(false);
     expect(geminiDisabled?.models.some((m) => m.id === "gemini-4-neon")).toBe(true);
+    expect(geminiDisabled?.models.every((m) => m.providerId === "google")).toBe(true);
     expect(claudeDisabled?.models.some((m) => m.id === "claude-opus-5-5")).toBe(true);
+    expect(claudeDisabled?.models.every((m) => m.providerId === "anthropic")).toBe(true);
     // Every ModelOption.provider must match its enclosing ModelGroup.provider so Save enables.
     for (const group of disabled) {
       expect(group.models.every((m) => m.provider === group.provider)).toBe(true);
@@ -739,6 +741,7 @@ describe("antigravity harness models", () => {
     expect(findKnownModel("gemini-4-neon")).toMatchObject({
       id: "gemini-4-neon",
       provider: "Google Antigravity",
+      providerId: "google",
     });
   });
 

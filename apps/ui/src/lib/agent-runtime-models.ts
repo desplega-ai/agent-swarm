@@ -73,6 +73,7 @@ export interface ModelOption {
 /** Every glyph `ProviderIcon` draws; each OpenAI-compatible registry id needs one. */
 export type ProviderIconKey =
   | "anthropic"
+  | "google"
   | "openai"
   | "openrouter"
   | "amazon-bedrock"
@@ -1023,7 +1024,7 @@ function antigravityModelGroups(
       id: entry.id,
       label: entry.label,
       provider: isAnthropic ? "Google Antigravity (Claude)" : "Google Antigravity",
-      providerId: isAnthropic ? "anthropic" : null,
+      providerId: isAnthropic ? "anthropic" : "google",
       requiredKey: "ANTIGRAVITY_OAUTH",
       ...(row ? catalogFacts(row) : { contextWindow: entry.contextWindow }),
       reasoningLevels: [...entry.reasoningLevels],
@@ -1272,7 +1273,7 @@ export function findKnownModel(
       id: antigravityEntry.id,
       label: antigravityEntry.label,
       provider: "Google Antigravity",
-      providerId: antigravityEntry.vendor === "anthropic" ? "anthropic" : null,
+      providerId: antigravityEntry.vendor === "anthropic" ? "anthropic" : "google",
       requiredKey: "ANTIGRAVITY_OAUTH",
       contextWindow: antigravityEntry.contextWindow,
       reasoningLevels: [...antigravityEntry.reasoningLevels],
@@ -1318,6 +1319,7 @@ function liveModelOption(
 ): ModelOption {
   const iconByProvider: Partial<Record<string, ProviderIconKey>> = {
     anthropic: "anthropic",
+    google: "google",
     openai: "openai",
     openrouter: "openrouter",
     "amazon-bedrock": "amazon-bedrock",

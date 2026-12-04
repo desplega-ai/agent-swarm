@@ -400,7 +400,8 @@
         "key-window-usage",
         "platform-pool-keys",
         "platform-codex-accounts",
-        "platform-antigravity-accounts"
+        "platform-antigravity-accounts",
+        "antigravity-emulate-oauth"
       ]
     },
     "extension-lead-gating": {
