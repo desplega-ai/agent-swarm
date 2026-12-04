@@ -23,6 +23,7 @@ import { can } from "../rbac";
 import { signPageSession } from "../utils/page-session";
 import { setRequestAuth } from "../utils/request-auth-context";
 import {
+  PORT_IN_USE_LOG,
   PortInUseError,
   SERVER_BOOT_HOOK_TIMEOUT_MS,
   startOnFreePort,
@@ -33,7 +34,8 @@ let BASE = "";
 const TEST_DB_PATH = `/tmp/test-page-guest-${Date.now()}.sqlite`;
 const API_KEY = "example-test-page-guest-key-12345";
 const PAGE_SECRET = "example-test-page-guest-secret-67890";
-let serverProc: Subprocess;
+/** Every child spawned, kept so cleanup stops it even when its boot hook failed or timed out. */
+const booted: Subprocess[] = [];
 const agentId = randomUUID();
 
 const exp = () => Math.floor(Date.now() / 1000) + 3600;
@@ -80,9 +82,9 @@ let userCookie = "";
 
 /**
  * getFreePort() releases the port before the child binds it, so under --parallel another
- * test's server can take it. Its unauthenticated /health then answers our wait, and it
- * dies when that test ends: the next call is ECONNREFUSED. An authed call proves the
- * answering server is ours; otherwise retry on a new port.
+ * test's server can take it, and that server answers /health too. Readiness is trusted
+ * only after this child logs that it bound the port; a child that lost the port is
+ * started again on a new one. A failed attempt is killed before its error propagates.
  */
 async function bootServer(port: number): Promise<void> {
   BASE = `http://localhost:${port}`;
@@ -103,17 +105,35 @@ async function bootServer(port: number): Promise<void> {
       GITHUB_WEBHOOK_SECRET: "",
       AGENTMAIL_API_KEY: "",
     },
-    stdout: "ignore",
-    stderr: "ignore",
+    stdout: "pipe",
+    stderr: "pipe",
   });
-  await waitForServer(`${BASE}/health`);
-  const owned = await api("/api/config?scope=global").catch(() => null);
-  if (owned?.status !== 200 || proc.exitCode !== null) {
+  booted.push(proc);
+  // Drain both pipes from the start so a full buffer cannot stall the server.
+  let out = "";
+  void (async () => {
+    const decoder = new TextDecoder();
+    for await (const chunk of proc.stdout) out += decoder.decode(chunk, { stream: true });
+  })();
+  const err = new Response(proc.stderr).text();
+  try {
+    const bound = `MCP HTTP server running on http://localhost:${port}/mcp`;
+    const deadline = Date.now() + SERVER_BOOT_HOOK_TIMEOUT_MS / 2;
+    while (!out.includes(bound)) {
+      if (proc.exitCode !== null) {
+        const log = `${out}\n${await err}`;
+        const message = `src/http.ts exited ${proc.exitCode} before listening:\n${log.slice(-2000)}`;
+        throw PORT_IN_USE_LOG.test(log) ? new PortInUseError(message) : new Error(message);
+      }
+      if (Date.now() > deadline) throw new Error("src/http.ts did not log that it bound its port");
+      await Bun.sleep(50);
+    }
+    await waitForServer(`${BASE}/health`);
+  } catch (error) {
     proc.kill("SIGKILL");
     await proc.exited;
-    throw new PortInUseError(`port ${port} is owned by another server`);
+    throw error;
   }
-  serverProc = proc;
 }
 
 beforeAll(async () => {
@@ -153,8 +173,10 @@ beforeAll(async () => {
 }, SERVER_BOOT_HOOK_TIMEOUT_MS);
 
 afterAll(async () => {
-  serverProc?.kill();
-  await serverProc?.exited.catch(() => {});
+  for (const proc of booted) {
+    proc.kill();
+    await proc.exited.catch(() => {});
+  }
   for (const suffix of ["", "-wal", "-shm"])
     await unlink(`${TEST_DB_PATH}${suffix}`).catch(() => {});
 });
