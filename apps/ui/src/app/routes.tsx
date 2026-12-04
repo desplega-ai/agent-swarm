@@ -28,6 +28,7 @@ import {
   MessagesSquare,
   Network,
   Palette,
+  PartyPopper,
   PiggyBank,
   Plus,
   ShieldCheck,
@@ -168,6 +169,8 @@ const SetupPage = lazyRoute(withModelsSnapshot(() => import("@/pages/setup/page"
 const ConnectPage = lazyRoute(() => import("@/pages/connect/page"));
 const FsContinuePage = lazyRoute(() => import("@/pages/fs-continue/page"));
 const JoinPage = lazyRoute(() => import("@/pages/join/page"));
+const WrappedPage = lazyRoute(() => import("@/pages/wrapped/page"));
+const FunStuffPage = lazyRoute(() => import("@/pages/settings/fun-stuff-page"));
 const ActivityTvPage = lazyRoute(() => import("@/pages/activity-tv/page"));
 
 /**
@@ -304,6 +307,20 @@ export const appRoutes: RouteObject[] = [
       </Suspense>
     ),
     handle: unlisted("invite link outside the app shell"),
+  },
+  // Swarm Wrapped, the year in review: full screen, outside the app shell.
+  // `/wrapped` (no year) redirects to this season's year inside the page, and
+  // the page checks access itself.
+  {
+    path: "/wrapped/:year?",
+    element: (
+      <Suspense fallback={<HiveLoadingScreen fullPage />}>
+        <WrappedPage />
+      </Suspense>
+    ),
+    handle: unlisted("year in review outside the app shell, opened from its own entry points", {
+      searchOptOut: "one page per year, not an entity list",
+    }),
   },
   // TV mode: the swarm activity alone, full viewport, for a wall screen.
   {
@@ -736,6 +753,19 @@ export const appRoutes: RouteObject[] = [
               parent: "Settings",
               keywords: ["sql"],
               section: "debug",
+            }),
+          },
+          // Swarm Wrapped reads with SQL, which needs a grants-all role: the
+          // same gate as Models. The page explains an install without SQL.
+          {
+            path: "fun-stuff",
+            element: guard(ADMIN_ONLY_PAGE, <FunStuffPage />),
+            handle: nav({
+              title: "Fun stuff",
+              icon: PartyPopper,
+              parent: "Settings",
+              keywords: ["wrapped", "year in review"],
+              section: ADMIN_ONLY_PAGE,
             }),
           },
         ],

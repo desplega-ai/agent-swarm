@@ -43,9 +43,10 @@ export function useDbQuery() {
 }
 
 /** SQL dialect of the API's storage engine, read from a probe that runs on both engines. */
-export function useDbDialect() {
+export function useDbDialect(enabled = true) {
   return useQuery({
     queryKey: ["db-dialect"],
+    enabled,
     // An API from before the `dialect` field runs SQLite only.
     queryFn: async (): Promise<DbQueryDialect> =>
       (await api.dbQuery("SELECT 1 AS ok")).dialect ?? "sqlite",

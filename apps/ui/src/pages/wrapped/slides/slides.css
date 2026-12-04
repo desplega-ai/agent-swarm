@@ -1,0 +1,571 @@
+/*
+ * Swarm Wrapped slides only. DESIGN.md § Wrapped allows this module
+ * decorative motion and longer animations. Transform and opacity only.
+ */
+
+/* One heat-map cell pops in. `--d` is its delay. */
+@keyframes wrapped-cell-in {
+  from {
+    opacity: 0;
+    transform: scale(0.2);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes wrapped-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.wrapped-cell {
+  animation: wrapped-cell-in 560ms cubic-bezier(0.32, 0.72, 0, 1) both;
+  animation-delay: var(--d, 0ms);
+}
+
+/* A soft pulse around the hottest cell, three times, then still. */
+@keyframes wrapped-ping {
+  0% {
+    opacity: 0.7;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(2.4);
+  }
+}
+
+.wrapped-ping {
+  animation: wrapped-ping 1.4s cubic-bezier(0.2, 0, 0, 1) 3 both;
+  animation-delay: var(--d, 0ms);
+}
+
+/* Stars on the dreaming slide twinkle a few times. */
+@keyframes wrapped-twinkle {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.25;
+  }
+}
+
+.wrapped-twinkle {
+  animation: wrapped-twinkle 1.8s ease-in-out 3;
+  animation-delay: var(--d, 0ms);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wrapped-cell {
+    animation-name: wrapped-fade-in;
+  }
+  .wrapped-ping {
+    animation: none;
+    opacity: 0;
+  }
+  .wrapped-twinkle {
+    animation: none;
+  }
+}
+
+/*
+ * The setup beat before a slide's data (intro.tsx, mascots.tsx). Every move
+ * runs on CSS keyframes so one attribute pauses it with the story. `--d` is a
+ * delay, `--t` a duration, other custom properties carry each element's target.
+ */
+.wrapped-intro[data-paused],
+.wrapped-intro[data-paused] * {
+  animation-play-state: paused;
+}
+
+/* The shatter hexagons turn and scale around their own center. */
+.wi-c {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.wi-word {
+  display: inline-block;
+  animation: wi-word 620ms var(--ease-swift) both;
+  animation-delay: var(--d, 0ms);
+}
+
+@keyframes wi-word {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/*
+ * The setup mascot (mascots.tsx). `.wm-run` plays one entrance named inline,
+ * `.wm-loop` the idle loop that starts when the entrance ends. The contact
+ * shadow plays a matching pair, so the mascot always stands on the floor.
+ * Mascots turn around their feet.
+ */
+.wm-run,
+.wm-loop {
+  transform-origin: 50% 100%;
+  animation-duration: var(--t, 700ms);
+  animation-delay: var(--d, 0ms);
+  animation-fill-mode: both;
+}
+
+.wm-run {
+  animation-timing-function: cubic-bezier(0.33, 1, 0.68, 1);
+}
+
+.wm-loop {
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite;
+  animation-direction: alternate;
+}
+
+/* Falls in, squashes on the floor, springs back. */
+@keyframes wm-drop {
+  0% {
+    opacity: 0;
+    transform: translateY(-300px);
+    animation-timing-function: cubic-bezier(0.55, 0, 1, 0.45);
+  }
+  10% {
+    opacity: 1;
+  }
+  50% {
+    transform: translateY(0);
+  }
+  62% {
+    transform: scale(1.14, 0.84);
+  }
+  77% {
+    transform: translateY(-14px) scale(0.96, 1.05);
+  }
+  90% {
+    transform: translateY(0) scale(1.03, 0.97);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes wm-drop-shadow {
+  0% {
+    opacity: 0;
+    transform: scale(0.3);
+    animation-timing-function: cubic-bezier(0.55, 0, 1, 0.45);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  62% {
+    transform: scale(1.14, 1);
+  }
+  77% {
+    transform: scale(0.88);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Grows from nothing with a little overshoot. The shadow uses it too. */
+@keyframes wm-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.2);
+  }
+  55% {
+    opacity: 1;
+    transform: scale(1.12);
+  }
+  78% {
+    transform: scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes wm-spin {
+  0% {
+    opacity: 0;
+    transform: rotate(-300deg) scale(0.1);
+  }
+  60% {
+    opacity: 1;
+    transform: rotate(14deg) scale(1.06);
+  }
+  80% {
+    transform: rotate(-5deg) scale(0.98);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Floats down slowly and sways once. */
+@keyframes wm-float {
+  0% {
+    opacity: 0;
+    transform: translateY(-130px) rotate(-5deg);
+  }
+  60% {
+    opacity: 1;
+    transform: translateY(6px) rotate(2deg);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes wm-float-shadow {
+  0% {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(1.05);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Comes up through the floor: the eyes first, a look around, then all of it. */
+@keyframes wm-peek {
+  0% {
+    transform: translateY(100%);
+  }
+  30%,
+  55% {
+    transform: translateY(58%);
+  }
+  78% {
+    transform: translateY(-6%);
+  }
+  90% {
+    transform: translateY(2%);
+  }
+  100% {
+    transform: none;
+  }
+}
+
+@keyframes wm-peek-shadow {
+  0% {
+    opacity: 0;
+    transform: scale(0.5);
+  }
+  30%,
+  55% {
+    opacity: 0.6;
+    transform: scale(0.75);
+  }
+  78% {
+    opacity: 1;
+    transform: scale(1.05);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Slides in leaning into the move, brakes, and rocks back upright. */
+@keyframes wm-from-left {
+  0% {
+    opacity: 0;
+    transform: translateX(-340px) rotate(8deg);
+  }
+  15% {
+    opacity: 1;
+  }
+  65% {
+    transform: translateX(10px) rotate(-5deg);
+  }
+  83% {
+    transform: translateX(-3px) rotate(2deg);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes wm-from-left-shadow {
+  0% {
+    opacity: 0;
+    transform: translateX(-340px);
+  }
+  15% {
+    opacity: 1;
+  }
+  65% {
+    transform: translateX(10px);
+  }
+  83% {
+    transform: translateX(-3px);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes wm-from-right {
+  0% {
+    opacity: 0;
+    transform: translateX(340px) rotate(-8deg);
+  }
+  15% {
+    opacity: 1;
+  }
+  65% {
+    transform: translateX(-10px) rotate(5deg);
+  }
+  83% {
+    transform: translateX(3px) rotate(-2deg);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes wm-from-right-shadow {
+  0% {
+    opacity: 0;
+    transform: translateX(340px);
+  }
+  15% {
+    opacity: 1;
+  }
+  65% {
+    transform: translateX(-10px);
+  }
+  83% {
+    transform: translateX(3px);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Idle loops. Each starts from the resting pose, so the hand-over is seamless. */
+@keyframes wm-bob {
+  to {
+    transform: translateY(-10px);
+  }
+}
+
+@keyframes wm-bob-shadow {
+  to {
+    opacity: 0.65;
+    transform: scale(0.85);
+  }
+}
+
+@keyframes wm-tilt {
+  50% {
+    transform: rotate(3deg);
+  }
+  100% {
+    transform: rotate(-3deg);
+  }
+}
+
+@keyframes wm-breathe {
+  to {
+    transform: scale(0.98, 1.03);
+  }
+}
+
+@keyframes wm-hop {
+  35% {
+    transform: translateY(-22px);
+  }
+  60% {
+    transform: scale(1.06, 0.94);
+  }
+  75%,
+  100% {
+    transform: none;
+  }
+}
+
+@keyframes wm-hop-shadow {
+  35% {
+    opacity: 0.55;
+    transform: scale(0.72);
+  }
+  60% {
+    transform: scale(1.05);
+  }
+  75%,
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Accents. Dreaming: z's drift up from the nightcap. */
+.wm-z {
+  animation: wm-z 1500ms ease-out infinite;
+  animation-delay: var(--d, 0ms);
+  animation-fill-mode: backwards;
+}
+
+@keyframes wm-z {
+  0% {
+    opacity: 0;
+    transform: translate(0, 0) scale(0.6);
+  }
+  25% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(34px, -80px) scale(1.3);
+  }
+}
+
+/* Together: confetti over the party. */
+.wm-confetti {
+  animation: wm-confetti var(--t, 1600ms) linear infinite;
+  animation-delay: var(--d, 0ms);
+  animation-fill-mode: backwards;
+}
+
+@keyframes wm-confetti {
+  0% {
+    opacity: 0;
+    transform: translate(0, 0) rotate(0deg);
+  }
+  10% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(var(--x, 0px), 300px) rotate(var(--r, 360deg));
+  }
+}
+
+/* Tokens: each reel lands on its digit. */
+.wm-reel {
+  animation: wm-reel var(--t, 1200ms) cubic-bezier(0.12, 0.7, 0.2, 1.04) both;
+  animation-delay: var(--d, 0ms);
+}
+
+@keyframes wm-reel {
+  from {
+    transform: translateY(0);
+  }
+  to {
+    transform: translateY(var(--to));
+  }
+}
+
+/* The reveal curtains: they cover the card for a beat, then let the data through. */
+.wi-iris {
+  animation: wi-iris 820ms var(--ease-snappy) both;
+}
+
+@keyframes wi-iris {
+  0% {
+    opacity: 1;
+    transform: scale(0);
+  }
+  45% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.15);
+  }
+}
+
+.wi-wipe {
+  animation: wi-wipe 760ms var(--ease-snappy) both;
+}
+
+@keyframes wi-wipe {
+  0% {
+    transform: translateX(-120%) skewX(-12deg);
+  }
+  45% {
+    transform: translateX(0) skewX(-12deg);
+  }
+  100% {
+    transform: translateX(120%) skewX(-12deg);
+  }
+}
+
+.wi-shard {
+  animation: wi-shard 760ms var(--ease-swift) both;
+  animation-delay: var(--d, 0ms);
+}
+
+@keyframes wi-shard {
+  0% {
+    transform: scale(0) rotate(-30deg);
+  }
+  35% {
+    transform: scale(1.08) rotate(0deg);
+  }
+  55% {
+    transform: scale(1.08) rotate(0deg);
+  }
+  100% {
+    transform: scale(0) rotate(30deg);
+  }
+}
+
+.wi-burst {
+  animation: wi-burst 700ms var(--ease-snappy) both;
+}
+
+@keyframes wi-burst {
+  from {
+    opacity: 1;
+    transform: scale(0.1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(7);
+  }
+}
+
+/* The setup's clock: it only times the beat (stories.tsx), so it pauses with the story. */
+.wrapped-intro-clock {
+  animation: wrapped-intro-clock var(--wrapped-intro-ms, 2600ms) linear both;
+}
+
+@keyframes wrapped-intro-clock {
+  from {
+    transform: scale(1);
+  }
+  to {
+    transform: scale(0.5);
+  }
+}

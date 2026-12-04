@@ -127,6 +127,7 @@ describe("SettingsLayout", () => {
       "Extensions",
       "Repos",
       "Debug",
+      "Fun stuff",
       "Secrets",
       "Templates",
       "Playground",
