@@ -2246,5 +2246,88 @@ export function tasksContract(engine: ContractEngine): void {
         "Invalid task SQL alias",
       );
     });
+
+    test("findTaskStatusesByIds batches lookups and lockTasksForDependencyCheck serializes concurrent cancel vs create", async () => {
+      await seedTask(storage, { id: "dep-b", status: "pending" });
+      await seedTask(storage, { id: "dep-a", status: "completed" });
+      await seedTask(storage, { id: "dep-c", status: "skipped" });
+
+      const map = await repo.findTaskStatusesByIds(["dep-b", "dep-a", "dep-c", "dep-b", "missing"]);
+      expect(map.size).toBe(3);
+      expect(map.get("dep-a")).toBe("completed");
+      expect(map.get("dep-b")).toBe("pending");
+      expect(map.get("dep-c")).toBe("skipped");
+      expect((await repo.findTaskStatusesByIds([])).size).toBe(0);
+
+      // Stable ascending lock order regardless of input order.
+      const locked = await storage.transaction(() =>
+        repo.lockTasksForDependencyCheck(["dep-c", "dep-a", "dep-b"]),
+      );
+      expect(locked.map((r) => r.id)).toEqual(["dep-a", "dep-b", "dep-c"]);
+
+      // Commit order 1: creator locks prerequisite before cancel runs -> cancel blocks until
+      // child is committed, so listDependentTasks sees the new child immediately after update.
+      await seedTask(storage, { id: "p-order-1", status: "pending" });
+      let releaseCreate!: () => void;
+      const createLocked = new Promise<void>((r) => {
+        releaseCreate = r;
+      });
+      let unlockCreate!: () => void;
+      const allowCreateCommit = new Promise<void>((r) => {
+        unlockCreate = r;
+      });
+
+      const createTx1 = storage.transaction(async () => {
+        const rows = await repo.lockTasksForDependencyCheck(["p-order-1"]);
+        expect(rows[0]?.status).toBe("pending");
+        releaseCreate();
+        await allowCreateCommit;
+        await seedTask(storage, {
+          id: "c-order-1",
+          status: "unassigned",
+          dependsOn: JSON.stringify(["p-order-1"]),
+        });
+      });
+
+      await createLocked;
+      const cancelTx1 = storage.transaction(async () => {
+        await storage.executor.run(
+          sql`UPDATE agent_tasks SET status = 'cancelled' WHERE id = 'p-order-1'`,
+        );
+        return repo.listDependentTasks("p-order-1");
+      });
+      unlockCreate();
+      const [, seenDependents] = await Promise.all([createTx1, cancelTx1]);
+      expect(seenDependents.map((r) => r.id)).toContain("c-order-1");
+
+      // Commit order 2: cancel updates prerequisite before creator locks -> creator sees
+      // committed 'cancelled' status once cancel commits.
+      await seedTask(storage, { id: "p-order-2", status: "pending" });
+      let signalCancelLocked!: () => void;
+      const cancelLocked = new Promise<void>((r) => {
+        signalCancelLocked = r;
+      });
+      let allowCancelCommit!: () => void;
+      const releaseCancelCommit = new Promise<void>((r) => {
+        allowCancelCommit = r;
+      });
+
+      const cancelTx2 = storage.transaction(async () => {
+        await storage.executor.run(
+          sql`UPDATE agent_tasks SET status = 'cancelled' WHERE id = 'p-order-2'`,
+        );
+        signalCancelLocked();
+        await releaseCancelCommit;
+      });
+
+      await cancelLocked;
+      const createTx2 = storage.transaction(async () => {
+        const rows = await repo.lockTasksForDependencyCheck(["p-order-2"]);
+        return rows[0]?.status;
+      });
+      allowCancelCommit();
+      const [, observedStatus] = await Promise.all([cancelTx2, createTx2]);
+      expect(observedStatus).toBe("cancelled");
+    });
   });
 }

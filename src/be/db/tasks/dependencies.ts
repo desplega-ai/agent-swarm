@@ -12,12 +12,17 @@ function parseDependsOn(raw: string | null | undefined): string[] {
   }
 }
 
+/** Maximum number of direct prerequisites a single task may declare. */
+export const MAX_TASK_DEPENDS_ON = 100;
+
 /**
  * Validates `dependsOn` prerequisites for a task being created (or updated):
- * 1. Rejects self-dependencies.
- * 2. Rejects unknown / nonexistent prerequisite task IDs.
- * 3. Rejects already-failed or cancelled prerequisites.
- * 4. Rejects dependency cycles across the transitive prerequisite graph.
+ * 1. Enforces a maximum prerequisite count (`MAX_TASK_DEPENDS_ON`).
+ * 2. Rejects self-dependencies.
+ * 3. Locks direct prerequisites in stable ID order (`FOR UPDATE` on Postgres)
+ *    through the caller's transaction so concurrent fail/cancel cannot race the insert.
+ * 4. Rejects unknown / nonexistent and already-failed or cancelled prerequisites.
+ * 5. Rejects dependency cycles across the transitive prerequisite graph.
  *
  * Returns the deduplicated dependency ID list when valid.
  */
@@ -27,15 +32,26 @@ export async function validateTaskDependencies(
 ): Promise<string[]> {
   if (!dependsOn || dependsOn.length === 0) return [];
 
-  const unique = [...new Set(dependsOn)];
-  const tasks = getStorage().repos.tasks;
-  const directDeps = new Map<string, string[]>();
+  if (dependsOn.length > MAX_TASK_DEPENDS_ON) {
+    throw new TaskDependencyValidationError(
+      `Task cannot declare more than ${MAX_TASK_DEPENDS_ON} dependencies (received ${dependsOn.length}).`,
+    );
+  }
 
+  const unique = [...new Set(dependsOn)];
   for (const depId of unique) {
     if (depId === taskId) {
       throw new TaskDependencyValidationError(`Task cannot depend on itself ("${depId}").`);
     }
-    const depRow = await tasks.findTaskById(depId);
+  }
+
+  const tasks = getStorage().repos.tasks;
+  const lockedRows = await tasks.lockTasksForDependencyCheck(unique);
+  const lockedById = new Map(lockedRows.map((row) => [row.id, row]));
+  const directDeps = new Map<string, string[]>();
+
+  for (const depId of unique) {
+    const depRow = lockedById.get(depId);
     if (!depRow) {
       throw new TaskDependencyValidationError(`Dependency task "${depId}" not found.`);
     }

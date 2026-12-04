@@ -389,7 +389,7 @@ const createTask = route({
       taskType: z.string().optional(),
       tags: z.array(z.string()).optional(),
       priority: z.number().int().min(0).max(100).optional(),
-      dependsOn: z.array(z.string()).optional(),
+      dependsOn: z.array(z.string()).max(100).optional(),
       offeredTo: z.string().optional(),
       dir: z.string().optional(),
       vcsRepo: z

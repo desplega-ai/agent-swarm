@@ -43168,7 +43168,8 @@
                     "type": "array",
                     "items": {
                       "type": "string"
-                    }
+                    },
+                    "maxItems": 100
                   },
                   "offeredTo": {
                     "type": "string"

@@ -3047,12 +3047,14 @@ export async function checkDependencies(taskId: string): Promise<{
     return { ready: true, blockedBy: [] };
   }
 
+  const uniqueDeps = [...new Set(task.dependsOn)];
+  const statuses = await getStorage().repos.tasks.findTaskStatusesByIds(uniqueDeps);
   const blockedBy: string[] = [];
-  for (const depId of task.dependsOn) {
-    const depTask = await getTaskById(depId);
+  for (const depId of uniqueDeps) {
+    const status = statuses.get(depId);
     // A skipped dependency settled without work to hand on; it does not
     // block, the same as a completed one.
-    if (!depTask || (depTask.status !== "completed" && depTask.status !== "skipped")) {
+    if (status !== "completed" && status !== "skipped") {
       blockedBy.push(depId);
     }
   }
