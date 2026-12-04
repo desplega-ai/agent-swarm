@@ -420,6 +420,68 @@ export const coreTaskDependencies: Scenario = {
               String(asRecord(tooDeepRes.json).error).toLowerCase().includes("maximum depth"),
               `expected maximum depth error, got ${JSON.stringify(tooDeepRes.json)}`,
             );
+
+            // 6. B2: 101 repeated copies of 1 valid prerequisite are deduplicated and accepted
+            // across POST /api/tasks, MCP send-task, and MCP task-action create, while 101 unique IDs are rejected.
+            const dedupPrereq = await createPoolTask(creator, `dedup prereq ${ctx.nonce}`);
+            cleanup.push(dedupPrereq);
+            const repeated101 = Array.from({ length: 101 }, () => dedupPrereq);
+            const unique101 = Array.from({ length: 101 }, () => crypto.randomUUID());
+
+            const restRepeated = await ctx.api("POST", "/api/tasks", {
+              body: { task: `rest repeated 101 ${ctx.nonce}`, dependsOn: repeated101 },
+            });
+            expectStatus(restRepeated, [201], "POST /api/tasks accepts 101 copies of 1 valid ID");
+            const restRepeatedId = String(asRecord(restRepeated.json).id);
+            cleanup.push(restRepeatedId);
+            expect(
+              JSON.stringify((await readTask(ctx, restRepeatedId)).dependsOn) ===
+                JSON.stringify([dedupPrereq]),
+              "POST /api/tasks deduplicated 101 repeated copies to 1 entry",
+            );
+            expectStatus(
+              await ctx.api("POST", "/api/tasks", {
+                body: { task: `rest unique 101 ${ctx.nonce}`, dependsOn: unique101 },
+              }),
+              [400],
+              "POST /api/tasks rejects 101 unique IDs",
+            );
+
+            const sendTaskRepeated = await expectToolOk(creator, "send-task", {
+              task: `send-task repeated 101 ${ctx.nonce}`,
+              dependsOn: repeated101,
+            });
+            const sendTaskRepeatedId = String(asRecord(sendTaskRepeated.data.task).id);
+            cleanup.push(sendTaskRepeatedId);
+            expect(
+              JSON.stringify((await readTask(ctx, sendTaskRepeatedId)).dependsOn) ===
+                JSON.stringify([dedupPrereq]),
+              "send-task deduplicated 101 repeated copies to 1 entry",
+            );
+            const sendTaskUnique101 = await creator.callTool("send-task", {
+              task: `send-task unique 101 ${ctx.nonce}`,
+              dependsOn: unique101,
+            });
+            expect(sendTaskUnique101.isError === true, "send-task rejects 101 unique IDs");
+
+            const taskActionRepeated = await expectToolOk(creator, "task-action", {
+              action: "create",
+              task: `task-action repeated 101 ${ctx.nonce}`,
+              dependsOn: repeated101,
+            });
+            const taskActionRepeatedId = String(asRecord(taskActionRepeated.data.task).id);
+            cleanup.push(taskActionRepeatedId);
+            expect(
+              JSON.stringify((await readTask(ctx, taskActionRepeatedId)).dependsOn) ===
+                JSON.stringify([dedupPrereq]),
+              "task-action create deduplicated 101 repeated copies to 1 entry",
+            );
+            const taskActionUnique101 = await creator.callTool("task-action", {
+              action: "create",
+              task: `task-action unique 101 ${ctx.nonce}`,
+              dependsOn: unique101,
+            });
+            expect(taskActionUnique101.isError === true, "task-action rejects 101 unique IDs");
           });
         });
       });

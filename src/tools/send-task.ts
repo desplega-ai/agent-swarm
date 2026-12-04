@@ -117,7 +117,13 @@ export const sendTaskInputSchema = z
         "Structured authorization constraint for merge or other privileged work. Only Lead agents may be assigned, offered, or claim it; never inferred from task text.",
       ),
     priority: z.number().int().min(0).max(100).optional().describe("Priority 0-100 (default: 50)."),
-    dependsOn: z.array(z.uuid()).max(100).optional().describe("Task IDs this task depends on."),
+    dependsOn: z
+      .array(z.uuid())
+      .refine((arr) => new Set(arr).size <= 100, {
+        message: "Task cannot declare more than 100 unique dependencies.",
+      })
+      .optional()
+      .describe("Task IDs this task depends on (max 100 unique IDs)."),
     parentTaskId: z
       .uuid()
       .optional()
