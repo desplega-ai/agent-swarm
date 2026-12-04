@@ -28,7 +28,7 @@ The task carries `slackChannelId` and `slackThreadTs` in its metadata. A follow-
 | `slack-post` | post to a channel, optional `threadTs` (lead) |
 | `slack-start-thread` | post a top-level message and get its `ts` (lead) |
 | `slack-read` | read a thread by `taskId` or `inboxMessageId`, or a channel by `channelId` (lead) |
-| `slack-list-channels` | channels the bot is a member of |
+| `slack-list-channels` | channels visible to the bot. Use `name` to look up a channel ID and pass `nextCursor` as `cursor` to continue |
 | `slack-upload-file` | upload a file to a thread or channel, up to 1 GB |
 | `slack-download-file` | attach a Slack file (by ID or URL) to your task; run the `fetchCommand` it returns to get the bytes |
 | `slack-update` | edit your own message |

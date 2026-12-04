@@ -1,4 +1,5 @@
 import { DEFAULT_OPENROUTER_BASE_URL, getOpenRouterBaseUrl } from "../../utils/openrouter-base-url";
+import { LOOPBACK_HOSTS, systemOneEndpointFromBase } from "../../utils/system-one-url";
 import type { ExecutorDependencies } from "./base";
 import { CLOUDFLARE_EXTRACT_WIRE, type SystemOneExtractWire } from "./system-one-extract-wire";
 import { OPENAI_DECISIONS_WIRE } from "./system-one-openai-wire";
@@ -39,6 +40,7 @@ export interface SystemOneConfiguredEndpoint {
   readonly configKey: string;
   /** Route under the base URL, starting with `/`. */
   readonly path: string;
+  readonly defaultBase?: string;
 }
 
 /**
@@ -263,7 +265,11 @@ export const SYSTEM_ONE_HOSTS = {
     keyName: OPENAI_DECISIONS_KEY,
     readKey: ({ db }) => readGlobalConfig(db, OPENAI_DECISIONS_KEY),
     decide: {
-      endpoint: "https://api.openai.com/v1/decisions",
+      endpoint: {
+        configKey: "OPENAI_DECISIONS_BASE_URL",
+        path: "/decisions",
+        defaultBase: "https://api.openai.com/v1",
+      },
       defaultModel: "gpt-6-luna",
       // OpenAI's own field; it is not the top probability.
       confidenceField: "confidence",
@@ -553,27 +559,6 @@ function hasWhitespaceOrControl(value: string): boolean {
   return false;
 }
 
-const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
-
-/**
- * The full request URL for a configured server, or null when the value is not
- * usable. The credential is sent to this URL, so it must be https (http only for
- * loopback, for local development) and carry no userinfo, query, or fragment.
- */
-export function systemOneEndpointFromBase(base: string, path: string): string | null {
-  let url: URL;
-  try {
-    url = new URL(base.trim());
-  } catch {
-    return null;
-  }
-  const secure = url.protocol === "https:";
-  const loopback = url.protocol === "http:" && LOOPBACK_HOSTS.has(url.hostname);
-  if (!secure && !loopback) return null;
-  if (url.username || url.password || url.search || url.hash) return null;
-  return `${url.origin}${url.pathname.replace(/\/+$/, "")}${path}`;
-}
-
 export type SystemOneTarget =
   | {
       ok: true;
@@ -635,6 +620,9 @@ export async function resolveSystemOneTarget(
       errors.push(systemOneUrlUnreadableMessage(id, capability));
     }
     if (readable) {
+      if (!base?.trim() && "defaultBase" in service.endpoint) {
+        base = ctx.env[configKey]?.trim() || service.endpoint.defaultBase;
+      }
       if (!base || base.trim() === "") {
         errors.push(systemOneUrlMissingMessage(id, capability));
       } else {

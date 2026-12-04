@@ -308,6 +308,11 @@ test.describe("organization name gate", () => {
         expect(configs.find((row) => row.key === "SWARM_ORG_NAME")?.value).toBe("Product");
         expect(configs.find((row) => row.key === "SWARM_ORG_WEBSITE")?.value).toBe("product.com");
       } finally {
+        // The `/api/users` handler can still be reading a response body when the
+        // test ends. Playwright then throws "Response has been disposed" from the
+        // handler and fails an otherwise green test. Drop the routes and let
+        // in-flight handlers finish without reporting errors.
+        await page.unrouteAll({ behavior: "ignoreErrors" });
         const { configs } = await api.get<Rows>("/api/config?scope=global");
         for (const row of configs) {
           if (before.has(row.key)) continue;

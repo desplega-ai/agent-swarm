@@ -1,4 +1,5 @@
 import type { AgentTask } from "@/api/types";
+import { taskModelPin } from "../../../../src/tasks/model-pin";
 
 /** The `POST /api/tasks` body that runs a task again. */
 interface RetryTaskInput {
@@ -11,26 +12,49 @@ interface RetryTaskInput {
   priority?: number;
   model?: string;
   modelTier?: string;
+  profile?: string;
+  modelGroup?: string;
+  continueModelGroup?: true;
   effort?: string;
   requestedByUserId?: string;
   source: "ui";
 }
 
 /**
- * A copy of `task` as a new child task: the same prompt, agent, model and
- * settings, with `parentTaskId` = the original. The model is the one the task
- * asked for (`model`, `modelTier`), not `resolvedModel`, so the server
- * resolves it the same way again. The server copies the parent's Slack
- * thread, VCS, `dir` and `contextKey`.
+ * Replay task-level selection, not a previous execution's model or profile.
+ * Session reporting overwrites `model`; `taskModelPin` recovers the original
+ * pin (including aliases) from the claim record. Agent defaults resolve again.
+ * The server copies the parent's Slack thread, VCS, `dir` and `contextKey`.
  */
 export function buildRetryInput(
   task: Pick<
     AgentTask,
-    "id" | "task" | "agentId" | "taskType" | "tags" | "priority" | "model" | "modelTier" | "effort"
+    | "id"
+    | "task"
+    | "agentId"
+    | "taskType"
+    | "tags"
+    | "priority"
+    | "model"
+    | "modelTier"
+    | "modelSource"
+    | "modelAlias"
+    | "resolvedModel"
+    | "claudeSessionId"
+    | "profile"
+    | "modelGroup"
+    | "effort"
   >,
   userId: string | null | undefined,
 ): RetryTaskInput {
   const agentId = task.agentId ?? undefined;
+  // A fallback row's group/history comes from the authorized parent on the
+  // server, separately from the mutually exclusive create-time selector.
+  const selection = task.profile
+    ? { profile: task.profile, ...(task.modelGroup ? { continueModelGroup: true as const } : {}) }
+    : task.modelGroup
+      ? { modelGroup: task.modelGroup }
+      : { model: taskModelPin(task), modelTier: task.modelTier };
   return {
     task: task.task,
     agentId,
@@ -40,8 +64,7 @@ export function buildRetryInput(
     taskType: task.taskType,
     tags: task.tags,
     priority: task.priority,
-    model: task.model,
-    modelTier: task.modelTier,
+    ...selection,
     effort: task.effort,
     requestedByUserId: userId ?? undefined,
     source: "ui",

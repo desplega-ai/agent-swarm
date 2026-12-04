@@ -37,6 +37,7 @@ src/commands/seat-mismatch-report.ts  # worker runtime helper imported by the ru
 src/commands/templates.ts  # runner trigger prompt templates, worker runtime
 src/commands/worktree-reaper.ts  # worker runtime helper imported by the runner
 src/utils/runtime-model-catalog.ts  # the Codex subprocess regression seeds a live-only model in the worker parent and checks the isolated child
+src/utils/config-env-export.ts  # key list the worker entrypoint copies; its entrypoint test checks the copy stays complete
 src/tests/vcs-provider.test.ts  # worker VCS detection needs a remote URL and deployment env matrix the black-box API suite cannot drive
 src/tests/pi-mono-adapter.test.ts  # checking offline and refreshed model resolution needs control of the worker's Pi SDK catalog and session factory, which the contract E2E suite never starts
 src/providers/  # harness adapters, worker runtime
@@ -59,6 +60,7 @@ src/utils/pr-body-leaks.ts  # PR body leak rule corpus
 src/be/migrations/  # migration runner and SQL files
 
 # Escape hatch: races and budgets that need injected readers and limits no route exposes.
+src/tests/scheduler-occurrence.test.ts  # replaying a timer's stale snapshot while a manual script is paused or after it throws requires in-process control of dispatch and polling
 src/tests/primitives-object-webhooks.test.ts  # interleaved applyFileChange races, reindex byte/time budgets and replica ensure races need injected readers, gates and limits; the HTTP paths are in scripts/e2e/scenarios/knowledge-objects.ts
 src/tests/link-preview.test.ts  # fetch failures, a DNS answer that rebinds to a private address and a redirect to loopback need an injected fetch and resolver no route exposes; the route's literal-host refusals are in scripts/e2e/scenarios/link-preview.ts
 src/tests/spend-cap-credentials.test.ts  # resolveCredentialPools runs only inside the worker harness, which the contract e2e suite never starts
@@ -108,3 +110,4 @@ src/tests/tool-call-idempotency.test.ts  # lease ownership of keyed bridge calls
 src/be/seed-scripts/catalog/workflow-suggest-scan.ts  # repeat grouping needs a requester's asks spread over several days; the black-box API stamps createdAt at insert, so a scenario cannot create that history
 src/tests/script-runs-scrub.test.ts  # an executor that throws on start needs setScriptRunExecutor injected in-process; the black-box API always runs the real local executor, so a scenario cannot make a durable run fail to spawn and then check its run token was revoked
 src/tests/pretty-print-error-label.test.ts  # the worker pretty printer runs only inside the harness CLI, which the black-box e2e suite never starts; the result label never crosses an HTTP boundary
+src/tests/workflow-script-step-runs.test.ts  # a workflow step history write that is slow or refused needs setScriptStepRunWriterForTests injected in-process; the black-box API always uses the real database, so a scenario cannot delay or reject that insert and check the step outcome

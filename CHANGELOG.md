@@ -6,6 +6,65 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.16.7] - 2026-12-04
+
+### Added
+- Extensions: `pre.credential.select` hook filters and reorders the pooled keys a worker may draw (#3927).
+- Approvals: `allowOther` on single-select and multi-select questions adds an Other choice with a free-text answer, in the dashboard and on Slack cards (#3919).
+- Workflows: `OPENAI_DECISIONS_BASE_URL` points OpenAI Decisions requests at a custom https gateway (#3904).
+- Onboarding: an optional "Found us" setup step and Home card store `SWARM_ORG_ACQUISITION_SOURCE` (#3928).
+
+### Changed
+- agent-fs pins bumped 0.18.44 -> 0.18.45.
+- Worker image: Bun comes from the pinned image and the NodeSource apt source is added directly (#3909); claude-code, grok, qwen, amp and the ACP SDK bumped (#3916, #3923).
+- Dependencies: vulnerable docs-site dependencies bumped (#3918).
+- Docs: TLA+ specs synced with main (#3915); the Kubernetes guide notes that workers drop API-only keys.
+
+### Fixed
+- Worker: the entrypoint unsets API-only keys (`SECRETS_ENCRYPTION_KEY`, integration signing secrets) shared through one Secret or env file (#3922); worker-owned dirs stay off the entrypoint's root PATH (#3917).
+- RBAC: the last active admin cannot be suspended or deleted, role writes re-check access inside the write, open realtime sockets re-check access on role changes, and every route is swept by role (#3907).
+- agent-fs proxy: public pages default to a sandbox CSP and `nosniff` (#3929).
+- Workflows: wait filters tell arrays from objects (#3914).
+
+## [2.16.6] - 2026-12-03
+
+### Changed
+- RBAC: writing an agent setup script, a repo's `url`, `clonePath` or `hooks`, and extensions now needs an admin-only verb (`agent.setup-script.write`, `repo.exec-config.write`); migration 406 drops these code-running verbs from stored custom roles (#3884).
+- Worker image: the bun install cache lives on the workspace volume (`BUN_INSTALL_CACHE_DIR=/workspace/personal/.bun-cache`) so worktrees hardlink `node_modules` (#3896); root npm installs skip dependency lifecycle scripts (#3905); claude-code, codex, claude-managed, gemini, grok, qwen, kiro, amp and copilot bumped (#3891, #3898).
+- Docs: production sizing guidance for `RUNNER_PREP_CONCURRENCY` (#3885, #3903); TLA+ specs synced with main (#3890); seeded skill patches (#3888).
+
+### Fixed
+- Scheduler: manual one-time runs are claimed before dispatch (#3893).
+- Workflows: a failed schedule binding no longer affects the others (#3872); retry validation resolves input aliases (#3895).
+- MCP proxy: API-owned config rows stay out of MCP header resolution (#3847).
+- UI: retrying a task keeps the model selection intent (#3826); person detail stays out of the persisted query cache (#3901); a cold dev start gets its own Vite optimizer cache (#3908).
+
+## [2.16.5] - 2026-12-02
+
+### Added
+- Runner: `RUNNER_PREP_CONCURRENCY` (default `1`) lets a worker prepare several claimed tasks in parallel before their sessions start (#3867).
+- RBAC: workflow approvals match RBAC roles, and the profile title replaces the profile role; new `rbac match-titles [--apply]` CLI command (#3843). The dashboard shows each role only the pages it lists (#3850), and the people page shows the title (#3873).
+- UI: Settings > Models page with model profile editing (#3817).
+- Telemetry: hourly `org.activity` rollup of script runs, HITL requests and workflow steps (#3659).
+- Extensions: `slack-agent-router` template (#3866).
+
+### Changed
+- agent-fs pins bumped 0.18.43 -> 0.18.44.
+- Worker image: claude-code, claude-managed, cursor, amp, grok, kiro and copilot bumped (#3854, #3870); the glab package is verified against a pinned SHA-256 (#3852).
+- Dependencies: 38 minor and patch updates (#3877).
+- Docs: Portless prerequisite for the HTTP inspector (#3861); TLA+ specs synced with main (#3855).
+
+### Fixed
+- Config: API-owned keys are hidden from config by-id reads and the config MCP tools (#3845).
+- MCP OAuth: `offline_access` is requested by default and the dashboard can pick scopes (#3860).
+- Workflows: a step whose checkpoint throws settles instead of re-running every sweep (#3851); fan-out survives a portless retry (#3857); the predicate deadline starts after sandbox setup (#3878).
+- Schedules: pending one-time deadlines survive a pause (#3871).
+- Poll: workers keep claiming pool work after a requester hits their budget (#3859).
+- Models: the catalog refresh writes multi-row INSERTs (#3863).
+- Amp: Amp's own error is kept when stdin breaks on a dying process (#3876).
+- UI: `.html` attachments are allowed in the session composer (#3875); Slack code stays inside its thread message in Sessions prompts (#3874).
+- CI and tests: Postgres client downloads retry (#3862); flaky UI e2e, migration fixture and orphan-PID tests fixed (#3864, #3865, #3886).
+
 ## [2.16.4] - 2026-12-01
 
 ### Added

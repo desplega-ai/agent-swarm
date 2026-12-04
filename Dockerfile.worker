@@ -4,7 +4,7 @@
 # worker agent.
 #
 # Stage graph (see runbooks/docker-images.md):
-#   prek, builder                — pinned tool + compiled agent-swarm binary
+#   prek, bun, builder           — pinned tools + compiled agent-swarm binary
 #   worker-base                  — minimal system + ALL four harness CLIs
 #   worker-slim  (target)        — worker-base + repo artifacts. For CI + E2E.
 #   worker-full-base             — worker-base + dev toolchain, Playwright
@@ -29,6 +29,10 @@ FROM ghcr.io/j178/prek:v${PREK_VERSION} AS prek
 # the johnvansickle.com tarball (single host; its outage blocked deploys).
 # Bump the tag and the multi-arch index digest together.
 FROM mwader/static-ffmpeg:7.0.2@sha256:d9b22f65c2049d73bf8ae556bb4c5c7d45e9fb85939d87951ed98f22b0f19105 AS ffmpeg
+
+# The runtime Bun binary for worker-base, from the same pinned image as the
+# builder. A separate stage so worker-base does not wait for the compile.
+FROM oven/bun:1.4.4 AS bun
 
 # ─── Stage: builder ──────────────────────────────────────────────────────────
 FROM oven/bun:1.4.4 AS builder
@@ -78,6 +82,9 @@ FROM ubuntu:24.04 AS worker-base
 
 # Bump on each Node security release.
 ARG NODE_VERSION=22.23.5-1nodesource1
+# NodeSource apt signing key (NSolid <nsolid-gpg@nodesource.com>). The build fails
+# when the served key file holds any other primary key.
+ARG NODESOURCE_GPG_FPR=6F71F525282841EEDAF851B42F59B5F99B1BE0B4
 
 # Prevent interactive prompts during package installation
 ENV DEBIAN_FRONTEND=noninteractive
@@ -93,7 +100,13 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # PGDG: Ubuntu 24.04 ships only PostgreSQL 16. The client is 18 here (pg_dump
 # refuses a newer server), and worker-full-base installs the 18 server from it.
 RUN apt-get update && apt-get install -y curl ca-certificates gnupg \
-    && curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
+    && curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key \
+       -o /usr/share/keyrings/nodesource.asc \
+    && test "$(GNUPGHOME="$(mktemp -d)" gpg --show-keys --with-colons /usr/share/keyrings/nodesource.asc \
+       | awk -F: '$1 == "pub" { p = 1; next } $1 == "fpr" && p { print $10; p = 0 } $1 == "sub" { p = 0 }')" \
+       = "${NODESOURCE_GPG_FPR}" \
+    && echo "deb [signed-by=/usr/share/keyrings/nodesource.asc] https://deb.nodesource.com/node_22.x nodistro main" \
+       > /etc/apt/sources.list.d/nodesource.list \
     && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
        | dd of=/usr/share/keyrings/githubcli-archive-keyring.gpg \
     && chmod go+r /usr/share/keyrings/githubcli-archive-keyring.gpg \
@@ -117,9 +130,11 @@ RUN apt-get update && apt-get install -y curl ca-certificates gnupg \
     && rm -rf /var/lib/apt/lists/*
 
 # Install Bun once, system-wide at /usr/local/bin (shared by root and worker —
-# runbook rule 4: never install a toolchain twice). Runtime `bun i -g` for the
-# worker user still lands in ~/.bun via the BUN_INSTALL ENV set below.
-RUN curl -fsSL https://bun.sh/install | BUN_INSTALL=/usr/local bash -s "bun-v1.4.4"
+# runbook rule 4: never install a toolchain twice), copied from the pinned Bun
+# image like the API image does. Runtime `bun i -g` for the worker user still
+# lands in ~/.bun via the BUN_INSTALL ENV set below.
+COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
+RUN ln -s bun /usr/local/bin/bunx
 
 # Create non-root user for runtime execution.
 # NOTE: Container entrypoint runs as root (setup, chown, privileged mounts).
@@ -154,10 +169,18 @@ RUN if ! gh extension install github/gh-stack; then \
     fi
 
 # Install Claude CLI (pinned version — bump ARG to update)
-ARG CLAUDE_CODE_VERSION=2.1.333
+# Every npm install that runs as root in this file passes --ignore-scripts, so
+# no dependency's lifecycle script runs as root (enforced by
+# src/tests/dockerfile-npm-install-scripts.test.ts). A pinned top-level package
+# whose own install step is needed runs it by path afterwards: claude-code's
+# install.cjs copies its platform binary over the bin/claude.exe placeholder.
+# The path is literal (as in PI_PACKAGE_DIR): a bare `npm root -g` here runs as
+# root without HOME=/root and leaves root-owned logs in /home/worker/.npm.
+ARG CLAUDE_CODE_VERSION=2.1.336
 USER root
 RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache \
-    npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} \
+    npm install -g --ignore-scripts @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} \
+    && cd /usr/lib/node_modules/@anthropic-ai/claude-code && node install.cjs \
     && rm -rf /tmp/npm-cache /root/.npm
 USER worker
 # Verify claude binary is findable after install
@@ -171,7 +194,7 @@ ENV PATH="/home/worker/.local/bin:$PATH"
 ARG PI_CODING_AGENT_VERSION=1.7.0
 USER root
 RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache \
-    npm install -g @earendil-works/pi-coding-agent@${PI_CODING_AGENT_VERSION} \
+    npm install -g --ignore-scripts @earendil-works/pi-coding-agent@${PI_CODING_AGENT_VERSION} \
     && rm -rf /tmp/npm-cache /root/.npm
 USER worker
 RUN mkdir -p /home/worker/.pi/agent
@@ -180,10 +203,10 @@ ENV PI_PACKAGE_DIR=/usr/lib/node_modules/@earendil-works/pi-coding-agent
 # Install Codex CLI (alternative harness, selected via HARNESS_PROVIDER=codex)
 # Pinned version must match direct @openai/codex in package.json. Enforced by
 # scripts/check-codex-default-model.sh and the CI merge gate.
-ARG CODEX_VERSION=0.172.0
+ARG CODEX_VERSION=0.174.0
 USER root
 RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache \
-    npm install -g @openai/codex@${CODEX_VERSION} \
+    npm install -g --ignore-scripts @openai/codex@${CODEX_VERSION} \
     && rm -rf /tmp/npm-cache /root/.npm
 USER worker
 RUN which codex && codex --version
@@ -219,7 +242,7 @@ RUN mkdir -p /home/worker/.codex && \
 # build). The CLI, needed only by the ACP target, must run its postinstall to
 # fetch its platform binary, so it installs as `worker` into ~/.opencode.
 # One version for both: they ship from the same release.
-ARG OPENCODE_VERSION=2.4.3
+ARG OPENCODE_VERSION=2.4.4
 RUN NPM_CONFIG_CACHE=/tmp/npm-cache-worker \
     npm install -g --prefix /home/worker/.opencode @opencode/cli@${OPENCODE_VERSION} \
     && rm -rf /tmp/npm-cache-worker /home/worker/.npm \
@@ -247,7 +270,7 @@ ARG SKILLS_CLI_VERSION
 # agent-fs version pins BOTH the skill source tag (here) and the CLI in
 # /opt/global-deps (below). Bump with `bun run bump:agent-fs` so the chart,
 # Compose, and docs pins move in lockstep with this ARG.
-ARG AGENT_FS_VERSION=0.18.43
+ARG AGENT_FS_VERSION=0.18.45
 RUN npx -y skills@${SKILLS_CLI_VERSION} add desplega-ai/agent-fs@v${AGENT_FS_VERSION} --skill agent-fs -g -a claude-code -y \
     && test -e /home/worker/.claude/skills/agent-fs/SKILL.md \
     && rm -rf /home/worker/.npm
@@ -377,7 +400,7 @@ EOF
 # without the inline override npm would dump ~/.npm into /home/worker as
 # root-owned files (see runbook rule 2). Caches cleaned in the SAME RUN.
 RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache \
-    sh -c 'cd /opt/global-deps && npm install --no-audit --no-fund \
+    sh -c 'cd /opt/global-deps && npm install --ignore-scripts --no-audit --no-fund \
       && for bin in /opt/global-deps/node_modules/.bin/*; do \
            ln -sf "$bin" "/usr/local/bin/$(basename "$bin")"; \
          done' \
@@ -395,6 +418,9 @@ ENV LEAD_SYSTEM_PROMPT=""
 ENV LEAD_SYSTEM_PROMPT_FILE=""
 ENV STARTUP_SCRIPT_STRICT=false
 ENV TEMPLATE_REGISTRY_URL=https://templates.agent-swarm.dev
+# Bun hardlinks node_modules from its cache only when both sit on one mount;
+# agent worktrees live under /workspace/personal, so the cache must too.
+ENV BUN_INSTALL_CACHE_DIR=/workspace/personal/.bun-cache
 ENV PATH="/home/worker/.local/bin:/home/worker/.bun/bin:$PATH"
 
 VOLUME ["/logs"]
@@ -466,7 +492,7 @@ RUN mkdir -p /home/worker/.config/opencode && \
 # Workspace directories (bind-mounted or volume-backed at runtime) + entrypoint
 RUN mkdir -p /workspace/personal /workspace/shared /logs && \
     chown worker:worker /workspace /logs
-COPY --chown=worker:worker --chmod=755 docker-entrypoint.sh /docker-entrypoint.sh
+COPY --chmod=755 docker-entrypoint.sh /docker-entrypoint.sh
 
 # Copy binary from builder.
 # --chmod avoids a separate `RUN chmod` layer that would duplicate the binary.
@@ -628,10 +654,13 @@ EOF
 # which previously required a `chown -R worker:worker /home/worker` step that
 # re-wrote the entire HOME as a 5+ GB duplicate layer. By keeping HOME=/root
 # and the npm cache in /tmp, then cleaning them in the same RUN, the chown
-# becomes unnecessary.
+# becomes unnecessary. The install skips lifecycle scripts (see the Claude CLI
+# install); agent-browser's own postinstall, which links its platform binary
+# into bin/ (the `test -x` below), runs by path instead.
 RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache \
     sh -c 'mkdir -p /opt/playwright \
-      && cd /opt/global-deps-full && npm install --no-audit --no-fund \
+      && cd /opt/global-deps-full && npm install --ignore-scripts --no-audit --no-fund \
+      && node node_modules/agent-browser/scripts/postinstall.js \
       && for bin in /opt/global-deps-full/node_modules/.bin/*; do \
            ln -sf "$bin" "/usr/local/bin/$(basename "$bin")"; \
          done \
@@ -713,9 +742,9 @@ RUN case "$TARGETARCH" in \
 # pinned SHA-512 and unpack it with node's zlib instead. The adapter disables
 # the auto-updater per session (GROK_DISABLE_AUTOUPDATER). Bump GROK_VERSION
 # and both pins together.
-ARG GROK_VERSION=1.0.97
-ARG GROK_SHA512_AMD64=4f60beddb0bb62af7a8a1fc3f0788b9384a5743c41dd4f3cd4d621d04464234080b5edc1a7e2b204188ddd431603a62490a3ec46bf6226ac85d58fe0ba0d77af
-ARG GROK_SHA512_ARM64=701db48b59e621fa1728b2b636058edb0a584b2f3a9f38ef3d6a35a20a340c667b4ee9c19476161fe03a8c395de97703300529ba5ec855c36df1d824cd41fdda
+ARG GROK_VERSION=1.0.100
+ARG GROK_SHA512_AMD64=0a54dde5686da663d511a2de6f1286599f8286f11662daf17ab65c4b40680f6298899976316bfa82eb1e50c3f875dfca7890fccae65965cf216e3c6b269fbe6f
+ARG GROK_SHA512_ARM64=ea41a9fb53526a83a0496ff9f3d7e1145e4267d732dc794daca36a2d5a52f95ebb46089bcb988c1a7fbd2db1a7ba53025fa19bcc87309a5380fa12cbd82491e4
 RUN case "$TARGETARCH" in \
       amd64) grok_platform=linux-x64; grok_sha512="$GROK_SHA512_AMD64" ;; \
       arm64) grok_platform=linux-arm64; grok_sha512="$GROK_SHA512_ARM64" ;; \
@@ -731,7 +760,7 @@ RUN case "$TARGETARCH" in \
 # Gemini CLI (Apache-2.0) for HARNESS_PROVIDER=acp with ACP_TARGET=gemini; the
 # adapter launches `gemini --acp`. Its own prefix keeps the ~100 MB install out
 # of the shared global-deps layer. Lifecycle scripts are not needed for ACP.
-ARG GEMINI_CLI_VERSION=0.71.1
+ARG GEMINI_CLI_VERSION=0.72.0
 RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
       --prefix /opt/gemini-cli --ignore-scripts --no-audit --no-fund \
       "@google/gemini-cli@${GEMINI_CLI_VERSION}" \
@@ -743,7 +772,7 @@ RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
 # carries its JS. Its native helpers (ripgrep, tree-sitter) ship in a platform
 # package the binary cannot embed, so install it here and point the SDK at it.
 # Bump CURSOR_SDK_VERSION with package.json and src/providers/cursor-adapter.ts.
-ARG CURSOR_SDK_VERSION=1.5.3
+ARG CURSOR_SDK_VERSION=1.5.4
 RUN case "$TARGETARCH" in \
       amd64) cursor_platform="linux-x64" ;; \
       arm64) cursor_platform="linux-arm64" ;; \
@@ -796,9 +825,9 @@ RUN case "$TARGETARCH" in \
 # (`kiro-cli-chat` is gone), and only that binary is extracted. Bump
 # KIRO_CLI_VERSION and both pins together. Proprietary (AWS): confirm its
 # licence before publishing.
-ARG KIRO_CLI_VERSION=3.8.0
-ARG KIRO_CLI_SHA256_AMD64=cc29d30feb327c05b87f92abdc71396125936e97a00c36f734e26252a3a5178c
-ARG KIRO_CLI_SHA256_ARM64=550f7c1558a2c07746e77d2a979434431c3e63cf1240e69efd6a22251503301b
+ARG KIRO_CLI_VERSION=3.8.2
+ARG KIRO_CLI_SHA256_AMD64=70f35929ff171198e99e498ef405c50f3a589b393c832623a4fe7a90b9963aa1
+ARG KIRO_CLI_SHA256_ARM64=9c7845697cb20c2024dcba38e73f330336a6d9aaad44b955da0495f7aff0c7b7
 RUN case "$TARGETARCH" in \
       amd64) kiro_arch=x86_64; kiro_sha256="$KIRO_CLI_SHA256_AMD64" ;; \
       arm64) kiro_arch=aarch64; kiro_sha256="$KIRO_CLI_SHA256_ARM64" ;; \
@@ -816,9 +845,9 @@ RUN case "$TARGETARCH" in \
 # than the CLI, with that licence included. npm keeps LICENSE.md in the
 # package dir; the copy under /usr/share/doc makes it easy to find. The adapter
 # sets COPILOT_AUTO_UPDATE=false, so the pinned binary is the one that runs.
-ARG COPILOT_CLI_VERSION=1.0.118
+ARG COPILOT_CLI_VERSION=1.0.120
 RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
-      --prefix /opt/copilot-cli --no-audit --no-fund "@github/copilot@${COPILOT_CLI_VERSION}" \
+      --prefix /opt/copilot-cli --ignore-scripts --no-audit --no-fund "@github/copilot@${COPILOT_CLI_VERSION}" \
     && ln -sf /opt/copilot-cli/node_modules/.bin/copilot /usr/local/bin/copilot \
     && mkdir -p /usr/share/doc/github-copilot-cli \
     && cp /opt/copilot-cli/node_modules/@github/copilot/LICENSE.md /usr/share/doc/github-copilot-cli/LICENSE.md \
@@ -827,8 +856,8 @@ RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
 
 # Qwen Code (Apache-2.0), the `qwen` ACP target (`qwen --acp`). Its own prefix
 # keeps the ~120 MB bundle out of the shared global-deps layer. Lifecycle
-# scripts are not needed for ACP (verified on 0.29.1), so none run as root.
-ARG QWEN_CODE_VERSION=0.29.1
+# scripts are not needed for ACP (verified on 0.29.4), so none run as root.
+ARG QWEN_CODE_VERSION=0.29.4
 RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
       --prefix /opt/qwen-code --ignore-scripts --no-audit --no-fund \
       "@qwen-code/qwen-code@${QWEN_CODE_VERSION}" \
@@ -842,9 +871,9 @@ RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
 # "disabled". Bump AMP_VERSION, both SHA-512 pins and AMP_PACKAGE in
 # src/providers/amp-adapter.ts together. The vendor licence is proprietary
 # (https://ampcode.com/terms): confirm it before publishing this image.
-ARG AMP_VERSION=0.0.1796126448-gd31b65
-ARG AMP_SHA512_AMD64=2092cf3bda37cb50f2bc65ce62922d1ab802a58fab9ff6651e9324583b054c5d0b991c4c382ac0b93d493ff6794e5265b908e832a90b12d6f3176a98666e1fb3
-ARG AMP_SHA512_ARM64=8985ab57db8c863f185353567e9da1926522be91444ace2a4bda1b61b68fd12b99a753c2d08018c37822731ccfa2761a421db0d543ce4d2bcac0a62e2e1301fb
+ARG AMP_VERSION=0.0.1796356840-gef8b1b
+ARG AMP_SHA512_AMD64=676a2c9f69d78a42b191f3d6daa07b2f7d8f5f6b5c4a949d74db277fae4f19c2ffbbae80e6b5ed3fdf178466388ca72470ef0a871cc7b3f49cf73ba38e64a6eb
+ARG AMP_SHA512_ARM64=098227ebc2046b97b0c8fffcf36ea2bd7e931c052d449355c6ef95531a5e94d99da6145f88c6d61e6aeb7439fc280e74e7d8f5bc2a1c04c8248c8b862dbed82f
 RUN case "$TARGETARCH" in \
       amd64) amp_platform=linux-x64; amp_sha512="$AMP_SHA512_AMD64" ;; \
       arm64) amp_platform=linux-arm64; amp_sha512="$AMP_SHA512_ARM64" ;; \
@@ -919,7 +948,7 @@ RUN mkdir -p /home/worker/.config/opencode && \
 # Workspace directories (bind-mounted or volume-backed at runtime) + entrypoint
 RUN mkdir -p /workspace/personal /workspace/shared /logs && \
     chown worker:worker /workspace /logs
-COPY --chown=worker:worker --chmod=755 docker-entrypoint.sh /docker-entrypoint.sh
+COPY --chmod=755 docker-entrypoint.sh /docker-entrypoint.sh
 
 # Copy binary from builder.
 # --chmod avoids a separate `RUN chmod` layer that would duplicate the binary.

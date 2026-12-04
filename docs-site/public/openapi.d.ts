@@ -3705,6 +3705,15 @@ export interface paths {
                         };
                     };
                 };
+                /** @description A person without 'agent.setup-script.write' changed the setup script */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
                 /** @description Agent not found, or changedByAgentId names no agent */
                 404: {
                     headers: {
@@ -4744,6 +4753,8 @@ export interface paths {
                                     }[];
                                     minSelections?: number;
                                     maxSelections?: number;
+                                    /** @description Select questions only: also offer "Other" with a free-text answer, stored as the typed string (one extra entry in a multi-select array) */
+                                    allowOther?: boolean;
                                     defaultValue?: boolean;
                                     /** @description Config question settings. Answers are written to swarm_config and replaced by a result that never holds a secret value. */
                                     config?: {
@@ -4903,6 +4914,8 @@ export interface paths {
                             }[];
                             minSelections?: number;
                             maxSelections?: number;
+                            /** @description Select questions only: also offer "Other" with a free-text answer, stored as the typed string (one extra entry in a multi-select array) */
+                            allowOther?: boolean;
                             defaultValue?: boolean;
                             /** @description Config question settings. Answers are written to swarm_config and replaced by a result that never holds a secret value. */
                             config?: {
@@ -4983,6 +4996,8 @@ export interface paths {
                                     }[];
                                     minSelections?: number;
                                     maxSelections?: number;
+                                    /** @description Select questions only: also offer "Other" with a free-text answer, stored as the typed string (one extra entry in a multi-select array) */
+                                    allowOther?: boolean;
                                     defaultValue?: boolean;
                                     /** @description Config question settings. Answers are written to swarm_config and replaced by a result that never holds a secret value. */
                                     config?: {
@@ -5080,6 +5095,8 @@ export interface paths {
                                     };
                                 };
                             };
+                            /** @description Listed roles that cannot respond. */
+                            warnings?: string[];
                         };
                     };
                 };
@@ -5157,6 +5174,8 @@ export interface paths {
                                     }[];
                                     minSelections?: number;
                                     maxSelections?: number;
+                                    /** @description Select questions only: also offer "Other" with a free-text answer, stored as the typed string (one extra entry in a multi-select array) */
+                                    allowOther?: boolean;
                                     defaultValue?: boolean;
                                     /** @description Config question settings. Answers are written to swarm_config and replaced by a result that never holds a secret value. */
                                     config?: {
@@ -5336,6 +5355,8 @@ export interface paths {
                                     }[];
                                     minSelections?: number;
                                     maxSelections?: number;
+                                    /** @description Select questions only: also offer "Other" with a free-text answer, stored as the typed string (one extra entry in a multi-select array) */
+                                    allowOther?: boolean;
                                     defaultValue?: boolean;
                                     /** @description Config question settings. Answers are written to swarm_config and replaced by a result that never holds a secret value. */
                                     config?: {
@@ -5533,6 +5554,8 @@ export interface paths {
                                     }[];
                                     minSelections?: number;
                                     maxSelections?: number;
+                                    /** @description Select questions only: also offer "Other" with a free-text answer, stored as the typed string (one extra entry in a multi-select array) */
+                                    allowOther?: boolean;
                                     defaultValue?: boolean;
                                     /** @description Config question settings. Answers are written to swarm_config and replaced by a result that never holds a secret value. */
                                     config?: {
@@ -7562,6 +7585,7 @@ export interface paths {
                     scopeId?: string;
                     model?: "fable" | "opus" | "sonnet" | "haiku";
                     keySuffixes?: string;
+                    taskId?: string;
                 };
                 header?: never;
                 path?: never;
@@ -7591,6 +7615,8 @@ export interface paths {
                             /** @enum {string} */
                             selectionStrategy: "pace" | "usage";
                             activeSessions: number[];
+                            extensionOrdered?: boolean;
+                            extensionDroppedIndices?: number[];
                         };
                     };
                 };
@@ -11194,6 +11220,15 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
+                /** @description Caller may not read this namespace */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
                 /** @description KV entry not found or expired */
                 404: {
                     headers: {
@@ -11450,6 +11485,15 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
+                /** @description Caller may not read this namespace */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
             };
         };
         put?: never;
@@ -11505,6 +11549,15 @@ export interface paths {
                 };
                 /** @description Validation error, unresolvable namespace, or invalid view path */
                 400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Caller may not read this namespace */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -11757,6 +11810,15 @@ export interface paths {
                 };
                 /** @description Validation error or unresolvable namespace */
                 400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Caller may not read this namespace */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -15918,7 +15980,7 @@ export interface paths {
                                 /** Format: date-time */
                                 startedAt: string;
                                 /** @enum {string} */
-                                currentStep: "connect" | "name" | "ai" | "agents" | "memory" | "integrations" | "files" | "first_task";
+                                currentStep: "connect" | "name" | "source" | "ai" | "agents" | "memory" | "integrations" | "files" | "first_task";
                                 /** Format: date-time */
                                 minimizedAt: string | null;
                                 /** Format: date-time */
@@ -15945,6 +16007,16 @@ export interface paths {
                                         at: string | null;
                                         /** @enum {string|null} */
                                         method: "custom_name" | "default_name" | null;
+                                        /** @enum {string|null} */
+                                        errorClass: "auth" | "network" | "timeout" | "dimension" | "model" | "endpoint" | "not_enabled" | "expired" | "unknown" | null;
+                                    };
+                                    source: {
+                                        /** @enum {string} */
+                                        status: "todo" | "done" | "skipped" | "failed";
+                                        /** Format: date-time */
+                                        at: string | null;
+                                        /** @enum {string|null} */
+                                        method: "search" | "github" | "social" | "colleague" | "newsletter" | "event" | "ai_assistant" | "hacker_news" | "other" | null;
                                         /** @enum {string|null} */
                                         errorClass: "auth" | "network" | "timeout" | "dimension" | "model" | "endpoint" | "not_enabled" | "expired" | "unknown" | null;
                                     };
@@ -16071,7 +16143,7 @@ export interface paths {
                         /** @enum {string} */
                         action: "view";
                         /** @enum {string} */
-                        step: "connect" | "name" | "ai" | "agents" | "memory" | "integrations" | "files" | "first_task";
+                        step: "connect" | "name" | "source" | "ai" | "agents" | "memory" | "integrations" | "files" | "first_task";
                     } | {
                         /** @enum {string} */
                         action: "complete";
@@ -16086,6 +16158,13 @@ export interface paths {
                         step: "name";
                         /** @enum {string} */
                         method: "custom_name" | "default_name";
+                    } | {
+                        /** @enum {string} */
+                        action: "complete";
+                        /** @enum {string} */
+                        step: "source";
+                        /** @enum {string} */
+                        method: "search" | "github" | "social" | "colleague" | "newsletter" | "event" | "ai_assistant" | "hacker_news" | "other";
                     } | {
                         /** @enum {string} */
                         action: "complete";
@@ -16118,12 +16197,12 @@ export interface paths {
                         /** @enum {string} */
                         action: "skip";
                         /** @enum {string} */
-                        step: "name" | "ai" | "agents" | "memory" | "integrations" | "files" | "first_task";
+                        step: "name" | "source" | "ai" | "agents" | "memory" | "integrations" | "files" | "first_task";
                     } | {
                         /** @enum {string} */
                         action: "fail";
                         /** @enum {string} */
-                        step: "connect" | "name" | "ai" | "agents" | "memory" | "integrations" | "files" | "first_task";
+                        step: "connect" | "name" | "source" | "ai" | "agents" | "memory" | "integrations" | "files" | "first_task";
                         /** @enum {string} */
                         errorClass: "auth" | "network" | "timeout" | "dimension" | "model" | "endpoint" | "not_enabled" | "expired" | "unknown";
                     } | {
@@ -16158,7 +16237,7 @@ export interface paths {
                                 /** Format: date-time */
                                 startedAt: string;
                                 /** @enum {string} */
-                                currentStep: "connect" | "name" | "ai" | "agents" | "memory" | "integrations" | "files" | "first_task";
+                                currentStep: "connect" | "name" | "source" | "ai" | "agents" | "memory" | "integrations" | "files" | "first_task";
                                 /** Format: date-time */
                                 minimizedAt: string | null;
                                 /** Format: date-time */
@@ -16185,6 +16264,16 @@ export interface paths {
                                         at: string | null;
                                         /** @enum {string|null} */
                                         method: "custom_name" | "default_name" | null;
+                                        /** @enum {string|null} */
+                                        errorClass: "auth" | "network" | "timeout" | "dimension" | "model" | "endpoint" | "not_enabled" | "expired" | "unknown" | null;
+                                    };
+                                    source: {
+                                        /** @enum {string} */
+                                        status: "todo" | "done" | "skipped" | "failed";
+                                        /** Format: date-time */
+                                        at: string | null;
+                                        /** @enum {string|null} */
+                                        method: "search" | "github" | "social" | "colleague" | "newsletter" | "event" | "ai_assistant" | "hacker_news" | "other" | null;
                                         /** @enum {string|null} */
                                         errorClass: "auth" | "network" | "timeout" | "dimension" | "model" | "endpoint" | "not_enabled" | "expired" | "unknown" | null;
                                     };
@@ -17177,6 +17266,8 @@ export interface paths {
                         effort?: "off" | "low" | "medium" | "high" | "xhigh" | "max";
                         profile?: string;
                         modelGroup?: string;
+                        /** @description Retry a terminal parent's current profile on the same agent, preserving its model group and fallback history. Requires parentTaskId, profile and agentId matching that parent; exclusive with model, modelTier, modelGroup and offeredTo. Continuation state is read from the authorized parent, never supplied by the caller. */
+                        continueModelGroup?: boolean;
                         draft?: boolean;
                         /** @description Slack channel the task's progress and outcome post to. Set together with `slackThreadTs`. Needs `task.slack.thread.bind`. */
                         slackChannelId?: string;
@@ -20854,7 +20945,7 @@ export interface paths {
                         "application/json": components["schemas"]["SwarmRepo"];
                     };
                 };
-                /** @description Only the lead, the operator or a user can change allowMerge, mergePolicy, url, clonePath or hooks */
+                /** @description Only the lead, the operator or a user can change allowMerge or mergePolicy. A url, clonePath or hooks change needs the lead, the operator or an admin */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -21007,7 +21098,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Only the lead, the operator or a user can turn allowMerge on, set a mergePolicy or enable hooks */
+                /** @description Only the lead, the operator or a user can turn allowMerge on or set a mergePolicy. A person needs admin to create a repo, and an agent needs the lead to enable hooks */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -30458,6 +30549,15 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
+                /** @description last_admin: the last active admin must stay active */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
             };
         };
         trace?: never;
@@ -34984,6 +35084,8 @@ export interface components {
             idempotencyKey?: string;
             requestedByUserId?: string;
             sourceTaskId?: string;
+            sourceStepId?: string;
+            workflowRunId?: string;
         };
         ScriptRunJournalEntry: {
             /** Format: uuid */
@@ -38298,6 +38400,7 @@ export interface operations {
                 scriptName?: string;
                 objectScriptId?: string;
                 objectId?: string;
+                source?: "workflow" | "direct";
                 limit?: number;
                 offset?: number | null;
             };
@@ -38333,6 +38436,8 @@ export interface operations {
                             lastHeartbeatAt?: string;
                             idempotencyKey?: string;
                             requestedByUserId?: string;
+                            sourceStepId?: string;
+                            workflowRunId?: string;
                         }[];
                         total: number;
                     };
@@ -39831,7 +39936,7 @@ export interface operations {
                             levels: ("none" | "view" | "manage")[];
                             viewLabel?: string;
                         }[];
-                        /** @description The role of people created outside invites. `effective` is admin when the configured role does not exist or cannot be a default. A person still gets admin while no other active admin exists. */
+                        /** @description The role of people created outside invites. `effective` is viewer when the configured role does not exist or cannot be a default. A person still gets admin while no other active admin exists. */
                         defaultRole: {
                             configured: string;
                             effective: string;
@@ -40038,12 +40143,13 @@ export interface operations {
                         "usage-budgets"?: "none" | "view" | "manage";
                     };
                     sections?: ("home" | "sessions" | "files" | "pages" | "apps" | "schedules" | "workflows" | "approvals" | "channels" | "tools" | "ai-providers" | "agents" | "tasks" | "skills" | "memory" | "scripts" | "usage" | "people" | "roles" | "configuration" | "extensions" | "runtime-pools" | "repos" | "debug" | "secrets" | "templates" | "playground" | "fetch-credentials")[];
-                    /** @description The access the caller read. Other stored access fails with 409. */
+                    /** @description The access and optional description the caller read. A mismatch fails with 409. */
                     expected?: {
                         areas: {
                             [key: string]: "none" | "view" | "manage";
                         };
                         sections: string[];
+                        description?: string | null;
                     };
                 };
             };
@@ -40094,7 +40200,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description `role_changed`: the stored access is not `expected` */
+            /** @description `role_changed`: the stored access or description differs from `expected` */
             409: {
                 headers: {
                     [name: string]: unknown;

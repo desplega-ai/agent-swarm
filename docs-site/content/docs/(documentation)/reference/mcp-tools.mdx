@@ -452,7 +452,16 @@ Archive a Slack channel. Already-archived channels are a successful no-op, while
 
 ### slack-list-channels
 
-List Slack channels the bot is a member of.
+List channels visible to the bot. Use `name` to find a channel ID by exact name, ignoring case and an optional leading `#`.
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `types` | array | Filter by public, private, dm, or mpim. Defaults to all types. |
+| `limit` | integer | Channels to scan per invocation. Defaults to 100, maximum 1000. |
+| `name` | string | Return only the matching channel. |
+| `cursor` | string | Resume from a previous `nextCursor`. |
+
+The result includes `channels` and `nextCursor`. Each channel preserves Slack’s explicit membership value. When Slack omits it, public and private channels report `isMember: false`, and DMs and group DMs omit `isMember`. An empty cursor after a successful listing means the last page was reached. If Slack interrupts pagination, the tool returns the partial result and the cursor for the failed page.
 
 ### slack-upload-file
 

@@ -54,6 +54,7 @@ export function HomeWidget({
   bodyClassName,
   id,
   collapse,
+  actionHidden,
 }: {
   title: ReactNode;
   icon?: ReactNode;
@@ -69,6 +70,8 @@ export function HomeWidget({
   id?: string;
   /** Foldable: `id` keys the stored state, `defaultCollapsed` is the first-visit state. */
   collapse?: { id: string; defaultCollapsed?: boolean };
+  /** Fade the action out (TV mode while the pointer is idle); it stays in the layout. */
+  actionHidden?: boolean;
 }) {
   const titleId = useId();
   const bodyId = useId();
@@ -106,7 +109,16 @@ export function HomeWidget({
           {title}
         </h2>
         {meta}
-        {action ? <div className="ml-auto flex shrink-0 items-center gap-1">{action}</div> : null}
+        {action ? (
+          <div
+            className={cn(
+              "ml-auto flex shrink-0 items-center gap-1 transition-opacity duration-200 ease-swift",
+              actionHidden && "pointer-events-none opacity-0",
+            )}
+          >
+            {action}
+          </div>
+        ) : null}
       </header>
       {children != null && children !== false && !collapsed ? (
         <div id={bodyId} className={cn("border-t border-border-subtle", bodyClassName)}>

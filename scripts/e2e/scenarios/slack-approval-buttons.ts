@@ -343,6 +343,152 @@ export const slackApprovalButtons: Scenario = {
     );
     await waitForCardOutcome(ctx, denyCard.ts, /Rejected/, "rejected card");
 
+    // ── Other: a single-select with allowOther takes a typed answer ──────────
+    const otherTitle = `Inline other ${ctx.nonce}`;
+    const otherId = await createWorkflow(
+      ctx,
+      "inline-other",
+      workflow(otherTitle, [
+        {
+          id: "env",
+          type: "single-select",
+          label: "Where?",
+          options: [
+            { value: "staging", label: "Staging" },
+            { value: "prod", label: "Production" },
+          ],
+          allowOther: true,
+        },
+      ]),
+      {},
+      workerId,
+    );
+    const otherRun = await triggerWorkflow(ctx, otherId, {}, { agentId: workerId });
+    const otherAsk = await waitForApproval(ctx, otherRun.runId);
+    const otherCard = await waitForCard(ctx, otherTitle);
+    ctx.markThread("other", CHANNEL, otherCard.ts);
+    expect(
+      otherCard.raw.includes('"hitl_answer:0"') &&
+        otherCard.raw.includes('"hitl_answer:1"') &&
+        otherCard.raw.includes('"hitl_answer:o"') &&
+        otherCard.raw.includes("Other…"),
+      `the card offers both options and Other: ${otherCard.raw.slice(0, 1500)}`,
+    );
+    const viewsBefore = ctx.slack.apiCalls("views.open").length;
+    await ctx.slack.clickButton({
+      channel: CHANNEL,
+      ts: otherCard.ts,
+      action_id: "hitl_answer:o",
+      value: String(otherAsk.id),
+      user: approverSlackId,
+    });
+    expect(
+      await pollUntil(() => ctx.slack.apiCalls("views.open").length > viewsBefore, 15_000),
+      "Other opens the answer modal",
+    );
+    await ctx.slack.submitView({
+      callback_id: "hitl_answer_modal",
+      user: approverSlackId,
+      values: { answer: { text: { type: "plain_text_input", value: "  the canary pool " } } },
+    });
+    await waitForRun(ctx, otherRun.runId, "completed", 30_000, "inline other");
+    const otherRow = await getApproval(ctx, String(otherAsk.id));
+    expect(
+      asRecord(otherRow.responses).env === "the canary pool",
+      `the typed answer is stored as the value: ${JSON.stringify(otherRow.responses)}`,
+    );
+
+    // ── Other on a multi-select: a form with checkboxes plus one typed answer ─
+    const pickOptions = [
+      { value: "eu", label: "Europe" },
+      { value: "us", label: "Americas" },
+      { value: "ap", label: "Asia" },
+    ];
+    const multiTitle = `Inline multi ${ctx.nonce}`;
+    const multiId = await createWorkflow(
+      ctx,
+      "inline-multi",
+      workflow(multiTitle, [
+        {
+          id: "regions",
+          type: "multi-select",
+          label: "Which regions?",
+          options: pickOptions,
+          minSelections: 2,
+          allowOther: true,
+        },
+      ]),
+      {},
+      workerId,
+    );
+    const multiRun = await triggerWorkflow(ctx, multiId, {}, { agentId: workerId });
+    const multiAsk = await waitForApproval(ctx, multiRun.runId);
+    const multiCard = await waitForCard(ctx, multiTitle);
+    ctx.markThread("multi-other", CHANNEL, multiCard.ts);
+    expect(
+      multiCard.raw.includes('"hitl_answer:m"') && multiCard.raw.includes("Answer…"),
+      `the card offers the multi-select form: ${multiCard.raw.slice(0, 1500)}`,
+    );
+    const multiViews = ctx.slack.apiCalls("views.open").length;
+    await ctx.slack.clickButton({
+      channel: CHANNEL,
+      ts: multiCard.ts,
+      action_id: "hitl_answer:m",
+      value: String(multiAsk.id),
+      user: approverSlackId,
+    });
+    expect(
+      await pollUntil(() => ctx.slack.apiCalls("views.open").length > multiViews, 15_000),
+      "Answer… opens the form",
+    );
+    const formView = JSON.stringify(ctx.slack.apiCalls("views.open").at(-1)?.args ?? {});
+    expect(
+      formView.includes('"checkboxes"') &&
+        formView.includes("Asia") &&
+        formView.includes('"Other"'),
+      `the form has the options as checkboxes and an Other field: ${formView.slice(0, 1500)}`,
+    );
+    await ctx.slack.submitView({
+      callback_id: "hitl_answer_modal",
+      user: approverSlackId,
+      values: {
+        picks: {
+          options: {
+            type: "checkboxes",
+            selected_options: [{ value: "0" }, { value: "2" }],
+          },
+        },
+        answer: { text: { type: "plain_text_input", value: " Antarctica " } },
+      },
+    });
+    await waitForRun(ctx, multiRun.runId, "completed", 30_000, "inline multi");
+    const multiRow = await getApproval(ctx, String(multiAsk.id));
+    expect(
+      JSON.stringify(asRecord(multiRow.responses).regions) === '["eu","ap","Antarctica"]',
+      `the checked options plus the typed answer are stored: ${JSON.stringify(multiRow.responses)}`,
+    );
+
+    // A multi-select without Other keeps the dashboard-only card.
+    const plainTitle = `Inline plain multi ${ctx.nonce}`;
+    const plainId = await createWorkflow(
+      ctx,
+      "inline-plain-multi",
+      workflow(plainTitle, [
+        { id: "regions", type: "multi-select", label: "Which regions?", options: pickOptions },
+      ]),
+      {},
+      workerId,
+    );
+    const plainRun = await triggerWorkflow(ctx, plainId, {}, { agentId: workerId });
+    const plainAsk = await waitForApproval(ctx, plainRun.runId);
+    const plainCard = await waitForCard(ctx, plainTitle);
+    expect(
+      !plainCard.raw.includes("hitl_answer:"),
+      `a multi-select without Other has no inline buttons: ${plainCard.raw.slice(0, 1500)}`,
+    );
+    await respondApproval(ctx, String(plainAsk.id), { regions: ["eu"] });
+    await waitForRun(ctx, plainRun.runId, "completed", 30_000, "plain multi");
+
     // ── Complex request: dashboard only; a click after a UI answer re-renders ─
     const formTitle = `Inline form ${ctx.nonce}`;
     const formId = await createWorkflow(

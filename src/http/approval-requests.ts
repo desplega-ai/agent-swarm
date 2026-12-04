@@ -29,7 +29,7 @@ import {
   recordApprovalVotes,
   resolveApprovalRequest,
 } from "../be/db";
-import { getUserGrant } from "../be/rbac-roles";
+import { approvalRoleWarnings, getUserGrant } from "../be/rbac-roles";
 import { getStorage } from "../be/storage";
 import { DefaultRoleConfigError } from "../be/swarm-config-guard";
 import { findUserById } from "../be/users";
@@ -43,6 +43,7 @@ import {
   dispatchApprovalNotifications,
 } from "../workflows/approval-notifications";
 import { workflowEventBus } from "../workflows/event-bus";
+import { isActiveUser } from "./auth";
 import { ensureConfigAdmin, ensureHumanOnlyConfigWrite, runConfigWriteSideEffects } from "./config";
 import { type ApprovalResponder, approvalResponder, responderKey } from "./person-responder";
 import { agentFirstPrincipal, authUserId } from "./request-principal";
@@ -73,6 +74,12 @@ const QuestionSchema = z.object({
     .optional(),
   minSelections: z.number().int().min(0).optional(),
   maxSelections: z.number().int().min(1).optional(),
+  allowOther: z
+    .boolean()
+    .optional()
+    .describe(
+      'Select questions only: also offer "Other" with a free-text answer, stored as the typed string (one extra entry in a multi-select array)',
+    ),
   defaultValue: z.boolean().optional(),
   config: ConfigQuestionSettingsSchema.optional().describe(
     "Config question settings. Answers are written to swarm_config and replaced by a result that never holds a secret value.",
@@ -320,6 +327,15 @@ export async function getWorkflowApprovalUnavailableReason(
   return null;
 }
 
+function isOption(question: ApprovalQuestion, value: unknown): boolean {
+  return !question.options || question.options.some((option) => option.value === value);
+}
+
+/** A free-text "Other" answer: offered by the question and not blank. */
+function isOtherAnswer(question: ApprovalQuestion, value: unknown): boolean {
+  return question.allowOther === true && typeof value === "string" && value.trim() !== "";
+}
+
 function hasRequiredResponse(question: ApprovalQuestion, response: unknown): boolean {
   switch (question.type) {
     case "approval":
@@ -334,7 +350,7 @@ function hasRequiredResponse(question: ApprovalQuestion, response: unknown): boo
       return (
         typeof response === "string" &&
         response.length > 0 &&
-        (!question.options || question.options.some((option) => option.value === response))
+        (isOption(question, response) || isOtherAnswer(question, response))
       );
     case "multi-select": {
       if (!Array.isArray(response)) return false;
@@ -343,11 +359,10 @@ function hasRequiredResponse(question: ApprovalQuestion, response: unknown): boo
       if (question.maxSelections !== undefined && response.length > question.maxSelections) {
         return false;
       }
-      return response.every(
-        (value) =>
-          typeof value === "string" &&
-          (!question.options || question.options.some((option) => option.value === value)),
-      );
+      if (!response.every((value) => typeof value === "string")) return false;
+      // At most one free-text "Other" entry, and only when the question offers it.
+      const others = response.filter((value) => !isOption(question, value));
+      return others.length === 0 || (others.length === 1 && isOtherAnswer(question, others[0]));
     }
     case "boolean":
       return typeof response === "boolean";
@@ -442,7 +457,10 @@ const createRoute = route({
   responses: {
     201: {
       description: "Approval request created",
-      schema: z.object({ approvalRequest: ApprovalRequestSchema }),
+      schema: z.object({
+        approvalRequest: ApprovalRequestSchema,
+        warnings: z.array(z.string()).optional().describe("Listed roles that cannot respond."),
+      }),
     },
     400: { description: "Validation error" },
     403: { description: "Slack notifications require a lead agent" },
@@ -701,24 +719,30 @@ export async function answerApprovalRequest(
       if (!current || current.status !== "pending")
         return { kind: "unavailable" as const, configWrites };
       const currentApprovers = current.approvers as ApproversShape;
-      if (currentApprovers.roles?.length && responder.kind === "user") {
+      if (responder.kind === "user") {
         const user = await findUserById(responderId);
-        if (!user || user.status !== "active" || user.mergedIntoUserId) {
+        if (!isActiveUser(user)) {
           return { kind: "forbidden" as const, configWrites };
         }
-        const grant = await getUserGrant(responderId);
-        if (!grant.grantsAll && !grant.verbs.has("approval.respond")) {
-          return { kind: "forbidden" as const, configWrites };
+        // The verb check follows admission (approvalResponder): RBAC on. A role list
+        // keeps its check with RBAC off too, as before.
+        if (isRbacEnabled() || currentApprovers.roles?.length) {
+          const grant = await getUserGrant(responderId);
+          if (!grant.grantsAll && !grant.verbs.has("approval.respond")) {
+            return { kind: "forbidden" as const, configWrites };
+          }
         }
-        const rows = await getStorage().repos.rbac.listUserRoleNames([responderId]);
-        if (
-          !isListedApprover(
-            currentApprovers,
-            { kind: "user", user },
-            rows.map(({ name }) => name),
-          )
-        ) {
-          return { kind: "forbidden" as const, configWrites };
+        if (currentApprovers.roles?.length) {
+          const rows = await getStorage().repos.rbac.listUserRoleNames([responderId]);
+          if (
+            !isListedApprover(
+              currentApprovers,
+              { kind: "user", user },
+              rows.map(({ name }) => name),
+            )
+          ) {
+            return { kind: "forbidden" as const, configWrites };
+          }
         }
       }
       const prior = current.approvals ?? [];
@@ -979,6 +1003,7 @@ export async function handleApprovalRequests(
       return true;
     }
     const questions = normalized.questions;
+    const warnings = await approvalRoleWarnings(parsed.body.approvers);
 
     const id = crypto.randomUUID();
     // Prefer a trusted authenticated user (never client-controlled); else fall
@@ -1022,6 +1047,7 @@ export async function handleApprovalRequests(
 
     createRoute.respond(res, 201, {
       approvalRequest: await toApprovalRequestResponse(request),
+      ...(warnings.length > 0 ? { warnings } : {}),
     });
     return true;
   }

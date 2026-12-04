@@ -254,6 +254,7 @@ const footerNav: FooterItem[] = [
       },
       { title: "Repos", path: "/settings/repos", section: "repos" },
       { title: "Debug", path: "/settings/debug", section: "debug" },
+      { title: "Fun stuff", path: "/settings/fun-stuff", section: ADMIN_ONLY_PAGE },
       { title: "Secrets", path: "/settings/secrets", section: "secrets", advanced: true },
       { title: "Templates", path: "/templates", section: "templates", advanced: true },
       {

@@ -21,6 +21,10 @@ mock.module("@/api/hooks/use-config-api", () => ({
   useConfigs: () => ({ data: configs }),
 }));
 mock.module("@/api/hooks/use-ui-telemetry", () => require("./use-ui-telemetry"));
+mock.module("@/api/hooks/use-status", () => ({
+  useStatus: () => ({ data: statusData }),
+}));
+// `use-ui-telemetry` imports it.
 mock.module("@/app/status-context", () => ({
   useStatusContext: () => ({ data: statusData }),
 }));

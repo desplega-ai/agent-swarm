@@ -198,13 +198,30 @@ PollStart(w, t) ==
     /\ UNCHANGED <<own, offTo, par, gen, pin, ver, alive, cl, acc, hb, rb, apiUp,
                    wc, ac, liveKill, badAcc, bt, cut>>
 
-\* runner.ts POST /api/active-sessions (before provider spawn)
+\* runner.ts claimActiveSession: POST /api/active-sessions at the claim, before prep and spawn
 RegisterSession(w, t) ==
     /\ apiUp /\ alive[w] /\ t \in running[w] /\ sess[t] = "none"
     /\ st[t] \notin Terminal
     /\ sess' = [sess EXCEPT ![t] = "live"]
     /\ UNCHANGED <<st, own, offTo, par, gen, pin, ver, stale, touched, running,
                    alive, cl, acc, hb, rb, apiUp, wc, ac, liveKill, badAcc, bt, cut>>
+
+\* claimActiveSession (#3867): the runner registers the session at the claim
+\* and starts the task only once the row is confirmed. Refused (4xx: the task
+\* or its row is not this runner's) or unconfirmed (no answer, the POST may
+\* have landed): the runner drops the task without a terminal write and
+\* leaves it to orphan recovery. A landed row nobody beats is `dead`;
+\* releaseUnconfirmedSessions deletes it once the API answers, as
+\* CleanupSession does. No apiUp guard: an unconfirmed claim is the API being
+\* down. Each drop spends the worker crash budget, as a SIGKILL of that one
+\* task would.
+ClaimUnconfirmed(w, t) ==
+    /\ alive[w] /\ t \in running[w] /\ sess[t] = "none" /\ wc < MaxWorkerCrashes
+    /\ running' = [running EXCEPT ![w] = @ \ {t}]
+    /\ sess' \in {sess, [sess EXCEPT ![t] = "dead"]}
+    /\ wc' = wc + 1
+    /\ UNCHANGED <<st, own, offTo, par, gen, pin, ver, stale, touched, alive,
+                   cl, acc, hb, rb, apiUp, ac, liveKill, badAcc, bt, cut>>
 
 \* PostToolUse hook -> PUT /api/active-sessions/heartbeat (tool activity), or
 \* POST /api/session-logs {taskId} -> refreshActiveSessionOnActivity (provider output, #1879)
@@ -593,6 +610,7 @@ BootTriage ==
 Next ==
     \/ \E w \in Workers, t \in Tasks :
          ClaimRead(w, t) \/ AcceptRead(w, t) \/ PollStart(w, t) \/ RegisterSession(w, t)
+         \/ ClaimUnconfirmed(w, t)
          \/ SessionBeat(w, t) \/ Progress(w, t) \/ Complete(w, t) \/ AbortTerminal(w, t) \/ ReOffer(t, w)
          \/ AutoAssign(t, w) \/ DrainHandoff(w, t)
     \/ \E w \in Workers : ClaimWrite(w) \/ AcceptWrite(w) \/ WorkerCrash(w) \/ WorkerRestart(w)

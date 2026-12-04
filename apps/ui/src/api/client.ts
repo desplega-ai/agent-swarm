@@ -901,6 +901,10 @@ class ApiClient {
       contextKey?: string;
       model?: string;
       modelTier?: string;
+      profile?: string;
+      modelGroup?: string;
+      /** Continue a parent's group fallback state while retrying its current profile. */
+      continueModelGroup?: boolean;
       effort?: string;
       /** A registered repo (`owner/repo` or its URL); the server stores the repo path. */
       vcsRepo?: string;

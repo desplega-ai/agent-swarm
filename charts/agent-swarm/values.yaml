@@ -31,10 +31,18 @@ workerImage:
   # -- Worker image tag. Defaults to .Chart.AppVersion when unset.
   tag: ""
 
-# ServiceAccount for every pod managed by this chart.
+# ServiceAccount for the API and agent-fs pods.
 # Annotations are useful for cloud workload identity (GKE Workload Identity,
 # IRSA, AKS Pod Identity) — set them via `serviceAccount.annotations`.
 serviceAccount:
+  create: true
+  annotations: {}
+  name: ""
+
+# ServiceAccount for every pool pod (workers and the lead). Kept separate so a
+# cloud role bound to `serviceAccount` stays off the agent pods. Annotate it
+# only with a role the agents themselves need. Default name: <fullname>-pool.
+poolServiceAccount:
   create: true
   annotations: {}
   name: ""
@@ -326,7 +334,7 @@ agentFs:
     registry: ghcr.io
     repository: desplega-ai/agent-fs
     pullPolicy: IfNotPresent
-    tag: 0.18.43
+    tag: 0.18.45
   port: 7433
   # -- Blob storage backend for agent-fs. `s3` (default) stores objects in
   # the bucket configured below. `local` stores objects on the agent-fs PVC

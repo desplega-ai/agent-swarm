@@ -24,7 +24,7 @@ describe("matchDetailShortcut", () => {
     expect(matchDetailShortcut({ key: " ", target: page })).toEqual({ type: "toggle" });
     expect(matchDetailShortcut({ key: "?", target: page })).toEqual({ type: "help" });
     expect(matchDetailShortcut({ key: "Escape", target: page })).toEqual({ type: "back" });
-    expect(matchDetailShortcut({ key: "0", target: page })).toBeNull();
+    expect(matchDetailShortcut({ key: "0", target: page })).toEqual({ type: "other" });
   });
 
   test("never fires single-key shortcuts inside a text field", () => {
