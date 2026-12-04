@@ -32,9 +32,9 @@ import { can, isRbacEnabled } from "../rbac";
 import { lintWorkflowLabels } from "../script-workflows/label-lint";
 import { scriptRunMaxAgentTasks, scriptRunMaxSteps } from "../script-workflows/limits";
 import {
-  abortScriptRunLimit,
   DURABLE_RUNS_NATIVE_REFUSED,
   durableScriptRunsAllowed,
+  markScriptRunAbortedLimit,
   startScriptRunProcess,
   terminateScriptRunProcess,
 } from "../script-workflows/supervisor";
@@ -499,23 +499,27 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function assertRunWithinLimits(
+/**
+ * Reads the run's counts and returns the limit decision. No side effect: it
+ * runs inside the journal transaction, so the caller stops the process after
+ * COMMIT (the stop waits 250 ms between SIGTERM and SIGKILL).
+ */
+async function checkRunWithinLimits(
   runId: string,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const maxSteps = scriptRunMaxSteps();
   const stepCount = await countScriptRunJournalSteps(runId);
   if (stepCount > maxSteps) {
-    const error = `SCRIPT_RUN_MAX_STEPS exceeded (${stepCount}/${maxSteps})`;
-    await abortScriptRunLimit(runId, error);
-    return { ok: false, error };
+    return { ok: false, error: `SCRIPT_RUN_MAX_STEPS exceeded (${stepCount}/${maxSteps})` };
   }
 
   const maxAgentTasks = scriptRunMaxAgentTasks();
   const agentTaskCount = await countScriptRunJournalAgentTaskSteps(runId);
   if (agentTaskCount > maxAgentTasks) {
-    const error = `SCRIPT_RUN_MAX_AGENT_TASKS exceeded (${agentTaskCount}/${maxAgentTasks})`;
-    await abortScriptRunLimit(runId, error);
-    return { ok: false, error };
+    return {
+      ok: false,
+      error: `SCRIPT_RUN_MAX_AGENT_TASKS exceeded (${agentTaskCount}/${maxAgentTasks})`,
+    };
   }
 
   return { ok: true };
@@ -838,9 +842,21 @@ export async function handleScriptRuns(
         error: parsed.body.error === undefined ? undefined : scrubSecrets(parsed.body.error),
         durationMs: parsed.body.durationMs,
       });
-      return assertRunWithinLimits(run.id);
+      const checked = await checkRunWithinLimits(run.id);
+      // The over-limit step and the terminal status commit together: a
+      // failed process stop below cannot leave the run running. The commit
+      // clears `pid`, so the stop below takes the PID captured here.
+      if (checked.ok) return { ...checked, pid: null };
+      return { ...checked, pid: await markScriptRunAbortedLimit(run.id, checked.error) };
     });
     if (!limit.ok) {
+      // After COMMIT: the process stop waits on signals, not on the database.
+      await terminateScriptRunProcess(run.id, limit.pid).catch((err: unknown) => {
+        console.error(
+          `[script-runs] could not stop over-limit run ${run.id}:`,
+          scrubSecrets(err instanceof Error ? err.message : String(err)),
+        );
+      });
       json(res, { error: "script_run_limit", message: limit.error }, 429);
       return true;
     }

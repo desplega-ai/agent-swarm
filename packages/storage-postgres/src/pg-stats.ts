@@ -19,7 +19,11 @@ const DEFAULT_STATEMENT_TIMEOUT_MS = 2_000;
 
 type DatabaseRow = Omit<
   PostgresStats,
-  "connectionsByState" | "longestQuerySeconds" | "longestTransactionSeconds" | "tables" | "statements"
+  | "connectionsByState"
+  | "longestQuerySeconds"
+  | "longestTransactionSeconds"
+  | "tables"
+  | "statements"
 >;
 type ActivityRow = {
   state: string;
@@ -33,7 +37,10 @@ export async function readPostgresStats(
   options: PostgresStatsOptions = {},
 ): Promise<PostgresStats> {
   const topTables = Math.max(1, Math.floor(options.topTables ?? DEFAULT_TOP_TABLES));
-  const timeoutMs = Math.max(1, Math.floor(options.statementTimeoutMs ?? DEFAULT_STATEMENT_TIMEOUT_MS));
+  const timeoutMs = Math.max(
+    1,
+    Math.floor(options.statementTimeoutMs ?? DEFAULT_STATEMENT_TIMEOUT_MS),
+  );
   return client.transaction(
     async (tx) => {
       await tx.run(`SET LOCAL statement_timeout = ${timeoutMs}`);
