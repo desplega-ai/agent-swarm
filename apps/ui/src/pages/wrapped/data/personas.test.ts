@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { PersonaId } from "../types";
-import { type PersonaInput, pickPersona } from "./personas";
+import { type MixShares, type PersonaInput, personaMix, pickPersona } from "./personas";
 
 /** A person with no habit above any threshold. */
 const base: PersonaInput = {
@@ -167,4 +167,98 @@ test("too few asks give no persona, and unknown signals pass no rule", () => {
   };
   expect(pickPersona(unknown)?.id).toBe("steady-hand");
   expect(pickPersona(unknown)?.facts.length).toBeGreaterThanOrEqual(2);
+});
+
+/** No channel or kind stands out. */
+const flat: MixShares = {
+  ticket: 0,
+  inbox: 0,
+  dashboard: 5,
+  terminal: 10,
+  noRepo: 50,
+  research: 5,
+  bug: 5,
+};
+
+test("channel, kind and coach personas win on their own signal", () => {
+  const cases: [Partial<MixShares>, PersonaId][] = [
+    [{ ticket: 70 }, "ticket-master"],
+    [{ inbox: 50 }, "inbox-hero"],
+    [{ dashboard: 80 }, "dashboard-pilot"],
+    [{ terminal: 90 }, "terminal-dweller"],
+    [{ noRepo: 95 }, "strategist"],
+    [{ research: 50 }, "researcher"],
+    [{ bug: 40 }, "bug-hunter"],
+  ];
+  for (const [change, id] of cases) {
+    const mix = { person: { ...flat, ...change }, team: flat, handAsks: 500 };
+    expect({ change, id: pickPersona({ ...base, mix })?.id }).toEqual({ change, id });
+  }
+  expect(pickPersona({ ...base, steering: 150 })?.id).toBe("coach");
+  // Fewer than 20 messages is not a habit, whatever the rate.
+  const quiet = { ...base, directAsks: 100, biggestDay: { date: "2026-03-04", tasks: 5 } };
+  expect(pickPersona({ ...quiet, steering: 19 })?.id).toBe("steady-hand");
+  expect(pickPersona({ ...quiet, steering: 20 })?.id).toBe("coach");
+});
+
+test("a habit the whole team shares names nobody", () => {
+  const person = { ...flat, noRepo: 95 };
+  // The rest of the team is at 90%: 95% is not 10 points above it.
+  expect(
+    pickPersona({ ...base, mix: { person, team: { ...flat, noRepo: 90 }, handAsks: 500 } })?.id,
+  ).toBe("steady-hand");
+  // No team to compare with (a one-person swarm): the share alone decides.
+  expect(pickPersona({ ...base, mix: { person, team: null, handAsks: 500 } })?.id).toBe(
+    "strategist",
+  );
+  // The Strategist needs 30 hand-typed asks.
+  expect(pickPersona({ ...base, mix: { person, team: flat, handAsks: 29 } })?.id).toBe(
+    "steady-hand",
+  );
+});
+
+test("the mix compares a person with the rest of the team", () => {
+  const row = (source: string, bucket: string, asks: number, noRepo: number) => ({
+    source,
+    bucket,
+    asks,
+    noRepo,
+    chars: 0,
+    words: 0,
+  });
+  const mine = [
+    row("linear", "other", 60, 60),
+    row("slack", "other", 30, 0),
+    row("schedule", "auto", 10, 10),
+  ];
+  const swarm = [...mine.map((r) => ({ ...r, asks: r.asks + 0 })), row("slack", "bug", 100, 100)];
+  const mix = personaMix(mine, swarm);
+  expect(mix?.person.ticket).toBe(60);
+  expect(mix?.handAsks).toBe(90);
+  // Hand-typed only: the scheduled asks leave the kind shares.
+  expect(mix?.person.noRepo).toBeCloseTo(66.67, 1);
+  expect(mix?.team).toMatchObject({ ticket: 0, bug: 100, noRepo: 100 });
+  expect(personaMix(mine, [row("slack", "bug", 5, 5), ...mine])?.team).toBeNull();
+  expect(personaMix(null, swarm)).toBeNull();
+  expect(pickPersona({ ...base, mix })?.id).toBe("ticket-master");
+});
+
+test("new persona reasons and facts follow the same rules", () => {
+  const inputs: PersonaInput[] = [
+    { ...base, steering: 150 },
+    ...(["ticket", "inbox", "dashboard", "terminal", "noRepo", "research", "bug"] as const).map(
+      (field) => ({
+        ...base,
+        mix: { person: { ...flat, [field]: 96 }, team: flat, handAsks: 500 },
+      }),
+    ),
+  ];
+  for (const input of inputs) {
+    const persona = pickPersona(input);
+    const reason = persona?.reason ?? "";
+    expect({ reason, ok: wordCount(reason) <= 9 }).toEqual({ reason, ok: true });
+    expect(reason).toMatch(/\d/);
+    expect(persona?.facts.length).toBeGreaterThanOrEqual(2);
+    for (const fact of persona?.facts ?? []) expect(wordCount(fact.label)).toBeLessThanOrEqual(3);
+  }
 });

@@ -43,14 +43,14 @@ export function rowObjects(columns: readonly string[], rows: readonly unknown[][
 // ---- Shared SQL fragments ----
 
 /** `createdAt` of `alias` inside [from, to). Params 1 and 2. */
-const WINDOW = {
+export const WINDOW = {
   sqlite: (alias = "") => `${alias}"createdAt" >= ?1 AND ${alias}"createdAt" < ?2`,
   postgres: (alias = "") =>
     `${alias}"createdAt" >= $1::timestamptz AND ${alias}"createdAt" < $2::timestamptz`,
 };
 
 /** `createdAt` of `alias` as a local timestamp, offset in param `p`. */
-const LOCAL = {
+export const LOCAL = {
   sqlite: (p: number, alias = "") => `datetime(${alias}"createdAt", ?${p} || ' minutes')`,
   postgres: (p: number, alias = "") =>
     `((${alias}"createdAt" AT TIME ZONE 'UTC') + make_interval(mins => $${p}::int))`,
@@ -68,13 +68,13 @@ const WEEKDAY_HOUR = {
   postgres: "EXTRACT(DOW FROM l)::int AS weekday, EXTRACT(HOUR FROM l)::int AS hour",
 };
 
-const NOT_HUMAN_FREE = {
+export const NOT_HUMAN_FREE = {
   sqlite: (alias = "") => `COALESCE(${alias}"isHumanFree", 0) = 0`,
   postgres: (alias = "") => `NOT COALESCE(${alias}"isHumanFree", false)`,
 };
 
 /** A task the user in param `p` started directly: not inherited, not human-free. */
-const DIRECT_ASK = {
+export const DIRECT_ASK = {
   sqlite: (p: number) =>
     `"requestedByUserId" = ?${p} AND COALESCE("requestedByUserIdInherited", 0) = 0 AND ${NOT_HUMAN_FREE.sqlite()}`,
   postgres: (p: number) =>
@@ -86,7 +86,7 @@ const PR_URL =
   "(lower(a.url) LIKE '%github.com/%/pull/%' OR lower(a.url) LIKE '%/-/merge!_requests/%' ESCAPE '!')";
 
 /** One Slack thread per (channel, thread ts); null when either is null. */
-const SLACK_THREAD = `"slackChannelId" || ':' || "slackThreadTs"`;
+export const SLACK_THREAD = `"slackChannelId" || ':' || "slackThreadTs"`;
 
 // ---- Swarm queries ----
 
@@ -144,7 +144,7 @@ export interface TaskStatsRow {
   biggestCrew: number | null;
 }
 
-const TASK_HOURS = {
+export const TASK_HOURS = {
   sqlite: `(julianday("finishedAt") - julianday("createdAt")) * 24.0`,
   postgres: `EXTRACT(EPOCH FROM ("finishedAt" - "createdAt")) / 3600.0`,
 };
@@ -196,7 +196,12 @@ export const humanFree: WrappedSql<HumanFreeRow> = {
 };
 
 export interface SessionRow {
+  /** The root task's own title. */
   title: string | null;
+  /** The first titled task of the session. */
+  memberTitle: string | null;
+  /** The first 300 characters of the root ask, raw. */
+  head: string | null;
   source: string | null;
   tasks: number;
   hours: number | null;
@@ -209,11 +214,19 @@ const SESSION_HOURS = {
 
 /** A session needs at least this many tasks to count as long. */
 const MIN_SESSION_TASKS = 2;
+/** Characters of an ask read for a title: the first line is enough. */
+export const HEAD_CHARS = 300;
+
+/** A text column that is null when blank. */
+export function textOrNull(value: unknown): string | null {
+  return typeof value === "string" && value.trim() ? value.trim() : null;
+}
 
 // The top 3 come from the narrow summaries table first; only those 3 rows read the wide task table.
 function longestSessionsSql(d: DbQueryDialect): string {
   const top = `SELECT s."rootId" AS "rootId", s.source AS source, s."chainCount" AS tasks, ${SESSION_HOURS[d]} AS hours FROM session_summaries s WHERE ${WINDOW[d]("s.")} AND s."chainCount" >= ${MIN_SESSION_TASKS} ORDER BY s."chainCount" DESC, s."rootId" LIMIT 3`;
-  return `SELECT t.title AS title, top.source AS source, top.tasks AS tasks, top.hours AS hours FROM (${top}) AS top LEFT JOIN agent_tasks t ON t.id = top."rootId" ORDER BY top.tasks DESC, top."rootId"`;
+  const memberTitle = `(SELECT c.title FROM session_members m JOIN agent_tasks c ON c.id = m."taskId" WHERE m."rootId" = top."rootId" AND c.title IS NOT NULL AND c.title <> '' ORDER BY c."createdAt", c.id LIMIT 1)`;
+  return `SELECT t.title AS title, ${memberTitle} AS "memberTitle", substr(t.task, 1, ${HEAD_CHARS}) AS head, top.source AS source, top.tasks AS tasks, top.hours AS hours FROM (${top}) AS top LEFT JOIN agent_tasks t ON t.id = top."rootId" ORDER BY top.tasks DESC, top."rootId"`;
 }
 
 /** The 3 sessions that started in the year with the most tasks. Fails on an API without `session_summaries`. */
@@ -224,7 +237,9 @@ export const longestSessions: WrappedSql<SessionRow> = {
   parse: (r) => {
     const hours = numOrNull(r.hours);
     return {
-      title: typeof r.title === "string" && r.title.trim() ? r.title.trim() : null,
+      title: textOrNull(r.title),
+      memberTitle: textOrNull(r.memberTitle),
+      head: textOrNull(r.head),
       source: strOrNull(r.source),
       tasks: num(r.tasks),
       hours: hours === null ? null : Math.max(0, hours),

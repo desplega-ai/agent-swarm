@@ -13,6 +13,7 @@ import type {
   WrappedDay,
   WrappedWindow,
 } from "../types";
+import { buildMemory, buildModels, buildRecords, buildTogether, commentsRecord } from "./chapters";
 import {
   castCost,
   castTasks,
@@ -29,6 +30,19 @@ import {
   tasksDaily,
   tasksHourly,
 } from "./queries";
+import {
+  buddyPairs,
+  buildRecords as buildRecordsQuery,
+  combComments,
+  dreamingLedger,
+  harnessMix,
+  memoryFacts,
+  memoryRatings,
+  modelsByQuarter,
+  skillRecords,
+  taskRecords,
+  threadsTogether,
+} from "./queries-extra";
 import { runWrappedSql } from "./run-query";
 import {
   busiestDay,
@@ -40,6 +54,8 @@ import {
   summarizeHours,
   wrappedWindow,
 } from "./series";
+import { pickTitle } from "./text";
+import { loadUsers, nameOf } from "./users";
 
 /** Below this many tasks in the year, every chapter is null. */
 export const MIN_YEAR_TASKS = 20;
@@ -101,7 +117,8 @@ async function loadAutomation(
   }
 }
 
-async function loadAgents(): Promise<Map<string, Agent>> {
+/** Agents by id. Empty when the list cannot be read. */
+export async function loadAgents(): Promise<Map<string, Agent>> {
   try {
     const { agents } = await api.fetchAgents(false);
     return new Map(agents.map((agent) => [agent.id, agent]));
@@ -135,6 +152,18 @@ export async function loadSwarmWrapped(
     subscriptions,
     automation,
     agents,
+    modelRows,
+    harnessRows,
+    threadRows,
+    pairRows,
+    taskRecordRows,
+    buildRecordRows,
+    skillRecordRows,
+    commentRows,
+    memoryRows,
+    ratingRows,
+    dreamRows,
+    users,
   ] = await Promise.all([
     runWrappedSql(tasksDaily, dialect, values),
     runWrappedSql(tasksHourly, dialect, values),
@@ -152,13 +181,36 @@ export async function loadSwarmWrapped(
     loadSubscriptions(window),
     loadAutomation(window, nowMs),
     loadAgents(),
+    runWrappedSql(modelsByQuarter, dialect, values),
+    runWrappedSql(harnessMix, dialect, values),
+    runWrappedSql(threadsTogether, dialect, values),
+    runWrappedSql(buddyPairs, dialect, values),
+    runWrappedSql(taskRecords, dialect, values),
+    runWrappedSql(buildRecordsQuery, dialect, values),
+    runWrappedSql(skillRecords, dialect, values),
+    runWrappedSql(combComments, dialect, values),
+    runWrappedSql(memoryFacts, dialect, values),
+    runWrappedSql(memoryRatings, dialect, values),
+    runWrappedSql(dreamingLedger, dialect, values),
+    loadUsers(),
   ]);
 
   // Both core queries failed: the year could not be read. That is not a quiet swarm.
   if (!daily && !stats) throw new Error("Swarm Wrapped could not read the tasks of this year");
   const totalTasks = daily ? sum(daily.map((d) => d.tasks)) : null;
   if (totalTasks !== null && totalTasks < MIN_YEAR_TASKS) {
-    return { window, climb: null, savings: null, cast: null, shipLog: null, rhythm: null };
+    return {
+      window,
+      climb: null,
+      savings: null,
+      cast: null,
+      shipLog: null,
+      rhythm: null,
+      models: null,
+      together: null,
+      memory: null,
+      records: null,
+    };
   }
   const summary = stats?.[0] ?? null;
 
@@ -258,9 +310,31 @@ export async function loadSwarmWrapped(
       peakHour: hours.peakHour,
       busiestWeekday: hours.busiestWeekday,
       humanFreePct: hf && hf.total > 0 ? (hf.humanFree / hf.total) * 100 : null,
-      longestSessions: sessionRows ?? [],
+      longestSessions: (sessionRows ?? []).map((row) => ({
+        ...pickTitle(row.title, row.memberTitle, row.head),
+        source: row.source,
+        tasks: row.tasks,
+        hours: row.hours,
+      })),
     };
   }
 
-  return { window, climb, savings, cast, shipLog, rhythm };
+  const name = nameOf(users);
+  return {
+    window,
+    climb,
+    savings,
+    cast,
+    shipLog,
+    rhythm,
+    models: buildModels(modelRows, harnessRows),
+    together: buildTogether(threadRows?.[0] ?? null, pairRows, name),
+    memory: buildMemory(memoryRows, ratingRows, dreamRows),
+    records: buildRecords([
+      ...(taskRecordRows ?? []),
+      ...(buildRecordRows ?? []),
+      ...(skillRecordRows ?? []),
+      commentsRecord(commentRows),
+    ]),
+  };
 }

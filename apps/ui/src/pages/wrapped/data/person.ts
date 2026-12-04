@@ -1,18 +1,26 @@
 // The personal part of the Wrapped: the people picker and one person's year.
 
-import { api } from "@/api/client";
-import type { DbQueryDialect, MediaIcon } from "@/api/types";
+import type { DbQueryDialect } from "@/api/types";
 import type { PersonWrapped, WrappedDay, WrappedPerson } from "../types";
-import { pickPersona } from "./personas";
+import { buildExtras, sourceTotals } from "./chapters";
+import { personaMix, pickPersona } from "./personas";
 import {
   people,
   personAttachments,
   personDaily,
   personHourly,
-  personSources,
   personStats,
   personValue,
 } from "./queries";
+import {
+  buddyPairs,
+  combComments,
+  personAskMix,
+  personEngagement,
+  personModels,
+  personTopAgent,
+  swarmAskMix,
+} from "./queries-extra";
 import { runWrappedSql } from "./run-query";
 import {
   busiestDay,
@@ -22,22 +30,8 @@ import {
   windowDays,
   wrappedWindow,
 } from "./series";
-
-interface UserCard {
-  name: string;
-  avatar: MediaIcon | null;
-}
-
-async function loadUsers(): Promise<Map<string, UserCard>> {
-  try {
-    const users = await api.listUsers();
-    return new Map(
-      users.map((user) => [user.id, { name: user.name, avatar: user.avatar ?? null }]),
-    );
-  } catch {
-    return new Map();
-  }
-}
+import { loadAgents } from "./swarm";
+import { loadUsers, nameOf } from "./users";
 
 /** A name for a user the users list does not have: never the raw id. */
 const fallbackName = (userId: string) => `User ${userId.slice(0, 8)}`;
@@ -75,15 +69,39 @@ export async function loadPersonWrapped(
 ): Promise<PersonWrapped> {
   const window = wrappedWindow(year, offsetMinutes, nowMs);
   const values = { from: window.from, to: window.to, offset: offsetMinutes, user: userId };
-  const [daily, hourly, stats, sources, attachments, valueRows, users] = await Promise.all([
+  const [
+    daily,
+    hourly,
+    stats,
+    mixRows,
+    attachments,
+    valueRows,
+    users,
+    swarmMixRows,
+    modelRows,
+    topAgentRows,
+    engagementRows,
+    commentRows,
+    pairRows,
+    agents,
+  ] = await Promise.all([
     runWrappedSql(personDaily, dialect, values),
     runWrappedSql(personHourly, dialect, values),
     runWrappedSql(personStats, dialect, values),
-    runWrappedSql(personSources, dialect, values),
+    runWrappedSql(personAskMix, dialect, values),
     runWrappedSql(personAttachments, dialect, values),
     runWrappedSql(personValue, dialect, values),
     loadUsers(),
+    runWrappedSql(swarmAskMix, dialect, values),
+    runWrappedSql(personModels, dialect, values),
+    runWrappedSql(personTopAgent, dialect, values),
+    runWrappedSql(personEngagement, dialect, values),
+    runWrappedSql(combComments, dialect, values),
+    runWrappedSql(buddyPairs, dialect, values),
+    loadAgents(),
   ]);
+  // The ask mix replaces the old per-source query: the same counts, summed by source.
+  const sources = mixRows ? sourceTotals(mixRows) : null;
 
   // Every headline number comes from this query: without it, zeros would read as real.
   if (!daily) throw new Error("Swarm Wrapped could not read the asks of this person");
@@ -95,6 +113,8 @@ export async function loadPersonWrapped(
   const attached = attachments?.[0] ?? null;
   const top = sources ? topSource(sources) : null;
   const activeDays = days.filter((d) => d.tasks > 0).length;
+  const engagement = engagementRows?.[0] ?? null;
+  const topAgent = topAgentRows?.[0];
   const facts = {
     directAsks,
     // Without the stats row, the direct asks are the only tasks known.
@@ -125,6 +145,24 @@ export async function loadPersonWrapped(
       ...facts,
       windowDays: windowDays(window),
       slackPct: top ? top.slackPct : null,
+      mix: personaMix(mixRows, swarmMixRows),
+      steering: engagement?.steering ?? null,
+    }),
+    extras: buildExtras({
+      userId,
+      models: modelRows,
+      topAgent: topAgent
+        ? {
+            name: agents.get(topAgent.agentId)?.name ?? "An agent",
+            tasks: topAgent.tasks,
+          }
+        : null,
+      totalTasks: facts.totalTasks,
+      pairs: pairRows,
+      engagement,
+      comments: commentRows,
+      mix: mixRows,
+      nameOf: nameOf(users),
     }),
   };
 }

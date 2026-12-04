@@ -131,11 +131,23 @@ export interface ShipLogChapter {
   items: ShipItem[];
 }
 
+/**
+ * Where a title came from. `title`: the task's own title. `session`: the first
+ * titled task of the same session. `message`: the first line of the ask, with
+ * Slack markup, ids and emails removed.
+ */
+export type TitleSource = "title" | "session" | "message";
+
 /** One session (a root task and every task that followed it). */
 export interface SessionLine {
-  /** The root task's title. Null when it has none. Never on the receipt: it is free text. */
+  /**
+   * The best title found, at most 80 characters: see `titleSource`. Null when
+   * none of the three has text. Never on the receipt: it is free text.
+   */
   title: string | null;
-  /** The root task's source (for example "slack"). */
+  /** Where `title` came from. Null when `title` is null. */
+  titleSource: TitleSource | null;
+  /** The root task's source (`AgentTaskSourceSchema`, for example "slack"): the brand mark. */
   source: string | null;
   /** Tasks in the session. */
   tasks: number;
@@ -158,6 +170,200 @@ export interface RhythmChapter {
   longestSessions: SessionLine[];
 }
 
+/** One model, after its aliases and spellings are merged ("anthropic/claude-sonnet-4.6" is "claude-sonnet-4-6"). */
+export interface ModelLine {
+  /** Canonical id, lower case, no route prefix or date suffix. Show it with `modelDisplayName`. */
+  model: string;
+  /** The maker, for the brand mark (`modelVendor`). Null when unknown. */
+  vendor: string | null;
+  /** All tokens of its sessions in the window: input, output, cache read and cache write. */
+  tokens: number;
+  /** Sessions in the window. */
+  sessions: number;
+  /** Share of all tokens of the year, 0 to 100. */
+  sharePct: number;
+}
+
+/** The top model of one quarter: a step of the model journey. */
+export interface ModelStep {
+  /** 1 to 4, in the viewer's time zone. */
+  quarter: number;
+  model: string;
+  vendor: string | null;
+  /** Share of that quarter's tokens, 0 to 100. */
+  sharePct: number;
+}
+
+/** One harness (Claude Code, Codex, pi, ...) and its share of the tasks. */
+export interface HarnessLine {
+  /** `agent_tasks.provider`, for example "claude" or "codex". */
+  harness: string;
+  tasks: number;
+  /** 0 to 100. */
+  sharePct: number;
+}
+
+/**
+ * Chapter: The models. Null below 2 distinct models with tokens in the year,
+ * or when `session_costs` cannot be read.
+ */
+export interface ModelsChapter {
+  /** Headline: distinct models (after the merge) with tokens in the year. At least 2. */
+  distinctModels: number;
+  /** At most 5 models, most tokens first. */
+  top: ModelLine[];
+  /**
+   * The top model of each quarter that has data, first quarter first. Null when
+   * the top model never changes (fewer than 2 distinct steps).
+   */
+  journey: ModelStep[] | null;
+  /** Harnesses with 1% of the tasks or more, most first. Empty when unknown. */
+  harnesses: HarnessLine[];
+  /** Parent and child tasks that ran on different harnesses. Null below 1 or when unknown. */
+  handoffs: number | null;
+}
+
+/** A person in a thread or a pair: display name only, never an id, email or Slack id. */
+export interface TogetherPerson {
+  userId: string;
+  name: string;
+}
+
+/** Two people who worked with the swarm in the same Slack threads. */
+export interface BuddyPair {
+  a: TogetherPerson;
+  b: TogetherPerson;
+  /** Slack threads where both asked the swarm. At least `MIN_BUDDY_THREADS` (5). */
+  threads: number;
+}
+
+/** The Slack thread with the most people. */
+export interface CrowdedThread {
+  /** People who asked the swarm in it. At least 2. */
+  people: number;
+  /** Tasks in the thread. */
+  tasks: number;
+  /** Their display names, most tasks first. */
+  names: string[];
+  /** First task title of the thread, else its first message (see `TitleSource`). At most 80 characters. Slide only. */
+  title: string | null;
+  titleSource: TitleSource | null;
+  /** Always "slack" today: the brand mark. */
+  source: string;
+}
+
+/**
+ * Chapter: Together. People counted are the humans behind the tasks of a
+ * Slack thread. Null below `MIN_SHARED_THREADS` (5) threads with 2 or more
+ * people, and on swarms without Slack.
+ */
+export interface TogetherChapter {
+  /** Headline: Slack threads with 2 or more people. */
+  sharedThreads: number;
+  /** All Slack threads with a person behind them. */
+  threads: number;
+  /** Share of those threads with one person only, 0 to 100. */
+  soloPct: number;
+  crowdedThread: CrowdedThread | null;
+  /** Pairs with 5 or more shared threads, most first, at most 3. */
+  buddies: BuddyPair[];
+}
+
+/** One named memory and a number. */
+export interface MemoryPick {
+  /** The memory's name, at most 80 characters. Slide only: free text. */
+  title: string;
+  /** See the field that holds it for the unit. */
+  value: number;
+}
+
+/** Facts of the nightly dreaming workflow, read from its ledger. */
+export interface DreamingFacts {
+  /** Headline: nights with a ledger in the window. At least 3. */
+  nights: number;
+  /** Changes applied and verified, all kinds. */
+  changes: number;
+  /** Memories written on purpose. */
+  memoriesCreated: number;
+  /** Memories fixed, merged or moved (edit and rename). */
+  memoriesEdited: number;
+  /** Memories deleted: superseded, duplicate, or moved into a skill. */
+  memoriesForgotten: number;
+  /** Skill fixes and new skills. */
+  skillChanges: number;
+  /** Instruction edits (agent profile files). */
+  instructionEdits: number;
+  /** Characters of instructions removed, net of the ones added. 0 when the nights added more. */
+  instructionCharsCut: number;
+}
+
+/**
+ * Chapter: Memory. Null below 20 live memories, or when `agent_memory`
+ * cannot be read. Each field below is null when its own source is missing
+ * or below its gate.
+ */
+export interface MemoryChapter {
+  /** Headline: memories alive at the end of the window. */
+  memories: number;
+  /** Of those, memories created in the window. */
+  learnedThisYear: number;
+  /** Memories in the curated `/longterm` tree. Null when 0. */
+  curated: number | null;
+  /** Rating events in the window, all raters. Null below 100. */
+  ratings: number | null;
+  /** Implicit citation: share of shown memories the agent then cited, 0 to 100. Null below 100 events. */
+  citedPct: number | null;
+  /** Self-rating: share the agents called useful, 0 to 100. Null below 20 events. Next to `citedPct` it is the "ask vs watch" twist. */
+  selfUsefulPct: number | null;
+  /** The live memory recalled the most times (all time). `value`: recalls. Null below 10, or when it is also `mostUseful`. */
+  mostRecalled: MemoryPick | null;
+  /** The live memory with the highest alpha (Beta posterior). `value`: rating events that called it helpful. Null below 5. */
+  mostUseful: MemoryPick | null;
+  /** The live memory with the lowest Beta mean, 12 or more rating weight. `value`: rating events against it. Null below 5. */
+  leastUseful: MemoryPick | null;
+  /** Null when dreaming is off or ran fewer than 3 nights in the window. */
+  dreaming: DreamingFacts | null;
+}
+
+/** One record of the reel. Each has its label and unit in `RECORD_LABELS` (ship-labels.ts). */
+export type RecordId =
+  | "most-viewed-page"
+  | "complex-app"
+  | "fast-skill"
+  | "forgotten-skill"
+  | "top-schedule"
+  | "longest-task"
+  | "fastest-task"
+  | "costliest-task"
+  | "agent-fs-comments"
+  | "versions";
+
+export interface WrappedRecord {
+  id: RecordId;
+  /** The number, in the unit of `RECORD_LABELS[id].unit`. */
+  value: number;
+  /** The page, app, skill, schedule or task name, at most 80 characters. Slide only: free text, never on the receipt. */
+  title: string | null;
+  /** Where `title` came from, for task records. Null for the others. */
+  titleSource: TitleSource | null;
+  /**
+   * A second number. complex-app: models. fast-skill: all-time uses.
+   * forgotten-skill: whole days since its last use. costliest-task: sessions.
+   * Null for the other records.
+   */
+  detail: number | null;
+  /** Task source for the brand mark ("slack", "github", ...). Null when not a task record. */
+  source: string | null;
+}
+
+/**
+ * Chapter: Records, a reel of superlatives. Each record passes its own gate
+ * (see `RECORD_LABELS`). Null below 3 records. At most 6, in a fixed order.
+ */
+export interface RecordsChapter {
+  records: WrappedRecord[];
+}
+
 export interface SwarmWrapped {
   window: WrappedWindow;
   climb: ClimbChapter | null;
@@ -165,6 +371,10 @@ export interface SwarmWrapped {
   cast: CastChapter | null;
   shipLog: ShipLogChapter | null;
   rhythm: RhythmChapter | null;
+  models: ModelsChapter | null;
+  together: TogetherChapter | null;
+  memory: MemoryChapter | null;
+  records: RecordsChapter | null;
 }
 
 export type PersonaId =
@@ -177,7 +387,15 @@ export type PersonaId =
   | "sprinter"
   | "pr-machine"
   | "slack-whisperer"
-  | "steady-hand";
+  | "steady-hand"
+  | "ticket-master"
+  | "inbox-hero"
+  | "dashboard-pilot"
+  | "terminal-dweller"
+  | "strategist"
+  | "researcher"
+  | "bug-hunter"
+  | "coach";
 
 /** One short fact under the persona, chosen for that persona. */
 export interface PersonaFact {
@@ -239,6 +457,40 @@ export interface PersonWrapped {
   /** List-price value of the work this person started. */
   listValueUsd: number | null;
   persona: Persona | null;
+  /** Extra facts about this person, strongest first, at most 6. Empty when none passes its gate. */
+  extras: PersonExtra[];
+}
+
+/** One kind of personal fact. Labels live in `EXTRA_LABELS` (ship-labels.ts). */
+export type PersonExtraId =
+  | "top-model"
+  | "favourite-agent"
+  | "buddy"
+  | "steering"
+  | "approvals"
+  | "agent-fs-comments"
+  | "words-typed";
+
+/**
+ * One fact about a person, already gated. Gates: top-model 10+ sessions,
+ * favourite-agent 10+ tasks, buddy 5+ shared Slack threads, steering 5+
+ * messages, approvals 5+ answered, agent-fs-comments 5+ comments sent to the
+ * swarm, words-typed 10+ dashboard or chat asks.
+ */
+export interface PersonExtra {
+  id: PersonExtraId;
+  /**
+   * The number. top-model: share of the person's tokens, 0 to 100.
+   * favourite-agent: tasks. buddy: shared threads. steering: messages.
+   * approvals: answered. agent-fs-comments: comments. words-typed: words.
+   */
+  value: number;
+  /** A model id, an agent name or a buddy's display name. Null for pure counts. Slide only. */
+  title: string | null;
+  /** The model's maker or a task source, for a brand mark. Null otherwise. */
+  source: string | null;
+  /** How strong the fact is, 0 to 1, for the order. */
+  strength: number;
 }
 
 /** Why the Wrapped is or is not reachable for the current caller. */

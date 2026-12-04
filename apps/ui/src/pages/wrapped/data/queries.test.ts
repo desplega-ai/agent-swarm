@@ -10,6 +10,13 @@ import {
   shipTasks,
   taskStats,
 } from "./queries";
+import {
+  dreamingLedger,
+  EXTRA_QUERIES,
+  memoryFacts,
+  taskRecords,
+  threadsTogether,
+} from "./queries-extra";
 
 test("values parse from numbers and from PostgreSQL bigint text", () => {
   expect(num("81750")).toBe(81750);
@@ -40,36 +47,101 @@ test("rows parse by column name", () => {
 });
 
 test("each dialect uses exactly the params the query lists", () => {
-  for (const query of ALL_QUERIES) {
+  for (const query of [...ALL_QUERIES, ...EXTRA_QUERIES]) {
     const n = query.params.length;
     const sqlite = new Set([...query.sql.sqlite.matchAll(/\?(\d+)/g)].map((m) => Number(m[1])));
     const postgres = new Set([...query.sql.postgres.matchAll(/\$(\d+)/g)].map((m) => Number(m[1])));
     const expected = new Set(Array.from({ length: n }, (_, i) => i + 1));
     expect({ name: query.name, params: sqlite }).toEqual({ name: query.name, params: expected });
     expect({ name: query.name, params: postgres }).toEqual({ name: query.name, params: expected });
-    expect(query.sql.sqlite).not.toContain("$");
+    // `$` alone is a JSON path (`$.models`); `$1` would be a PostgreSQL param.
+    expect(query.sql.sqlite).not.toMatch(/\$\d/);
     expect(query.sql.postgres).not.toMatch(/\?\d/);
   }
 });
 
 test("a session row keeps a real title and never a negative duration", () => {
   const [blank, clock] = rowObjects(
-    ["title", "source", "tasks", "hours"],
+    ["title", "memberTitle", "head", "source", "tasks", "hours"],
     [
-      ["   ", "slack", "41", "2.5"],
-      [" Ship it ", "", 7, -0.01],
+      ["   ", null, "hi there", "slack", "41", "2.5"],
+      [" Ship it ", "Later title", null, "", 7, -0.01],
     ],
   );
   expect(longestSessions.parse(blank)).toEqual({
     title: null,
+    memberTitle: null,
+    head: "hi there",
     source: "slack",
     tasks: 41,
     hours: 2.5,
   });
   expect(longestSessions.parse(clock)).toEqual({
     title: "Ship it",
+    memberTitle: "Later title",
+    head: null,
     source: null,
     tasks: 7,
     hours: 0,
   });
+});
+
+test("the later chapter rows parse from PostgreSQL text and nulls", () => {
+  const [thread] = rowObjects(
+    ["threads", "shared", "people", "tasks", "users", "title", "head"],
+    [["120", "9", null, null, null, " ", null]],
+  );
+  expect(threadsTogether.parse(thread)).toEqual({
+    threads: 120,
+    shared: 9,
+    people: null,
+    tasks: null,
+    users: null,
+    title: null,
+    head: null,
+  });
+  const [record] = rowObjects(
+    ["kind", "title", "head", "source", "value", "detail"],
+    [["costliest-task", null, "Fix it", "slack", "12.5", "3"]],
+  );
+  expect(taskRecords.parse(record)).toEqual({
+    kind: "costliest-task",
+    title: null,
+    head: "Fix it",
+    source: "slack",
+    value: 12.5,
+    detail: 3,
+  });
+  const [fact] = rowObjects(
+    ["kind", "title", "value", "extra", "extra2"],
+    [["stats", null, "40", "12", null]],
+  );
+  expect(memoryFacts.parse(fact)).toEqual({
+    kind: "stats",
+    title: null,
+    value: 40,
+    extra: 12,
+    extra2: null,
+  });
+  const [night] = rowObjects(
+    ["kind", "changes", "charsCut", "charsAdded", "nights"],
+    [["identity", "4", "-120.5", "30", "5"]],
+  );
+  expect(dreamingLedger.parse(night)).toEqual({
+    kind: "identity",
+    changes: 4,
+    charsCut: -120.5,
+    charsAdded: 30,
+    nights: 5,
+  });
+});
+
+test("UNION arms type their NULLs, so PostgreSQL can resolve each column", () => {
+  for (const query of EXTRA_QUERIES) {
+    if (!query.sql.postgres.includes("UNION ALL")) continue;
+    expect({ name: query.name, bare: /, NULL AS /.test(query.sql.postgres) }).toEqual({
+      name: query.name,
+      bare: false,
+    });
+  }
 });
