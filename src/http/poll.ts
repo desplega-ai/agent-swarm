@@ -26,6 +26,7 @@ import {
   updateAgentStatusFromCapacity,
   upsertChannelActivityCursor,
 } from "../be/db";
+import { isMaintenancePaused } from "../be/maintenance-pause";
 import { resolveGroupForAgent } from "../be/model-group-resolution";
 import { checkProfileForAgent } from "../be/model-profile-check";
 import {
@@ -457,7 +458,8 @@ export async function handlePoll(
         // A draining API dispatches nothing: offers, assignments and pool claims
         // wait for the next API. Workers learn to hand off from the
         // X-Swarm-Draining header the HTTP pipeline adds (src/be/api-drain.ts).
-        if (isApiDraining()) {
+        // A maintenance pause holds the same way until an operator resumes.
+        if (isApiDraining() || (await isMaintenancePaused())) {
           return { trigger: null };
         }
 
@@ -913,6 +915,7 @@ export async function handlePoll(
       result.trigger === null &&
       !runtimeDraining &&
       !isApiDraining() &&
+      !(await isMaintenancePaused()) &&
       isLeadChannelMonitoringEnabled() &&
       Date.now() - lastChannelActivityCheckAt >= CHANNEL_ACTIVITY_INTERVAL_MS
     ) {

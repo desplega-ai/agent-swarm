@@ -9001,6 +9001,235 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/maintenance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Maintenance pause state and readiness for profile changes
+         * @description Whether the swarm is paused, and what still blocks a safe profile change: active sessions, runtimes not confirmed stopped (offline with no `terminateError`), and agents whose latest final profile sync receipt failed or was followed by a worker profile write.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Pause state and readiness */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            pause: {
+                                pausedAt: string;
+                                reason: string | null;
+                            } | null;
+                            /** @description True while paused with no active session, every runtime confirmed stopped, and no agent whose latest final profile sync failed or was followed by a worker write. */
+                            ready: boolean;
+                            activeSessions: components["schemas"]["ActiveSession"][];
+                            runtimesNotStopped: {
+                                id: string;
+                                agentId: string;
+                                /** @enum {string} */
+                                status: "active" | "offline" | "provisioning";
+                                poolId?: string | null;
+                                controllerId?: string | null;
+                                provisionAttempts?: number;
+                                provisionError?: string | null;
+                                terminateError?: string | null;
+                                provisionRequestedAt?: string | null;
+                                draining?: boolean;
+                                idleSince?: string | null;
+                                leaseExpiresAt?: string | null;
+                                taskId?: string | null;
+                                workspaceSlot?: number | null;
+                                reportedSlots: number;
+                                credentialReady?: boolean | null;
+                                /** Format: date-time */
+                                lastSeenAt: string;
+                                /** Format: date-time */
+                                createdAt: string;
+                                /** Format: date-time */
+                                updatedAt: string;
+                            }[];
+                            syncBlockers: {
+                                agentId: string;
+                                agentName: string;
+                                /** @enum {string} */
+                                reason: "failed" | "late-write";
+                                receiptCreatedAt: string;
+                            }[];
+                        };
+                    };
+                };
+                /** @description Caller may not read swarm-wide sessions and runtimes */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/maintenance/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Pause new work for maintenance
+         * @description Persistently stops task claims and offers on every poll and MCP claim, stops runtime pool provisioning, and drains pool runtimes. The profile PUT keeps working. Idempotent: a second call keeps the first pause. Survives an API restart.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        reason?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Paused */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            pause: {
+                                pausedAt: string;
+                                reason: string | null;
+                            } | null;
+                            /** @description True while paused with no active session, every runtime confirmed stopped, and no agent whose latest final profile sync failed or was followed by a worker write. */
+                            ready: boolean;
+                            activeSessions: components["schemas"]["ActiveSession"][];
+                            runtimesNotStopped: {
+                                id: string;
+                                agentId: string;
+                                /** @enum {string} */
+                                status: "active" | "offline" | "provisioning";
+                                poolId?: string | null;
+                                controllerId?: string | null;
+                                provisionAttempts?: number;
+                                provisionError?: string | null;
+                                terminateError?: string | null;
+                                provisionRequestedAt?: string | null;
+                                draining?: boolean;
+                                idleSince?: string | null;
+                                leaseExpiresAt?: string | null;
+                                taskId?: string | null;
+                                workspaceSlot?: number | null;
+                                reportedSlots: number;
+                                credentialReady?: boolean | null;
+                                /** Format: date-time */
+                                lastSeenAt: string;
+                                /** Format: date-time */
+                                createdAt: string;
+                                /** Format: date-time */
+                                updatedAt: string;
+                            }[];
+                            syncBlockers: {
+                                agentId: string;
+                                agentName: string;
+                                /** @enum {string} */
+                                reason: "failed" | "late-write";
+                                receiptCreatedAt: string;
+                            }[];
+                        };
+                    };
+                };
+                /** @description Caller may not pause the swarm */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/maintenance/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resume work after a maintenance pause */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Resumed; `resumed` is false when the swarm was not paused */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            resumed: boolean;
+                        };
+                    };
+                };
+                /** @description Caller may not resume the swarm */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/events": {
         parameters: {
             query?: never;

@@ -21,6 +21,7 @@ import { registerVolatileSecret, scrubSecrets } from "../../utils/secret-scrubbe
 import { workflowEventBus } from "../../workflows/event-bus";
 import { canClaim } from "../budget-admission";
 import { checkDependencies, failTask, getResolvedConfig, getTaskById } from "../db";
+import { isMaintenancePaused } from "../maintenance-pause";
 import {
   getRuntimeInstanceById,
   insertProvisioningRuntime,
@@ -594,7 +595,7 @@ export async function reapPoolRuntimes(
           if (!runtime.draining) {
             await repo().setRuntimeDraining(runtime.id, true);
           } else {
-            await terminateRuntime(runtime, controller, "Pool disabled");
+            await terminateRuntime(runtime, controller, "Pool disabled or swarm paused");
             remaining.set(runtime.agentId, (remaining.get(runtime.agentId) ?? 1) - 1);
           }
           return;
@@ -769,8 +770,10 @@ async function reconcilePools(
         controller ??
         [...poolControllerIds].map((id) => controllers.get(id)).find((c) => c?.traits.canProvision);
       if (!existingController) continue;
+      // A maintenance pause drains and stops pool runtimes the way a disabled pool does.
+      const paused = await isMaintenancePaused();
       await reapPoolRuntimes(
-        pool,
+        paused ? { ...pool, enabled: false } : pool,
         await listRuntimeInstancesForPool(pool.id),
         existingController,
         now,
@@ -782,7 +785,7 @@ async function reconcilePools(
       );
       await renewPoolLeases(pool, controllers, now);
       if (signal.aborted) return;
-      if (!controller?.traits.canProvision) continue;
+      if (paused || !controller?.traits.canProvision) continue;
       const currentPool = await getRuntimePool(pool.id);
       const agents = await listAgentsForPool(pool.id);
       const demands: AgentDemand[] = [];

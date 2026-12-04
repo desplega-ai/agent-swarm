@@ -28,6 +28,7 @@ import {
   updateTaskClaudeSessionId,
 } from "@/be/db";
 import { modelGroupRefError, modelProfileRefError, taskProfileError } from "@/be/db/model-profiles";
+import { isMaintenancePaused } from "@/be/maintenance-pause";
 import { explicitModelErrorForAgent } from "@/be/model-validation";
 import { touchRuntimeInstance } from "@/be/multi-runtime";
 import { getStorage } from "@/be/storage";
@@ -205,6 +206,13 @@ function apiDrainingResult(action: "claim" | "accept"): TaskActionResult {
   return {
     success: false,
     message: `The API is draining for a restart and dispatches no new work, so this ${action} was not made. Retry shortly.`,
+  };
+}
+
+function maintenancePausedResult(action: "claim" | "accept"): TaskActionResult {
+  return {
+    success: false,
+    message: `The swarm is paused for maintenance and dispatches no new work, so this ${action} was not made. Retry after it resumes.`,
   };
 }
 
@@ -397,6 +405,7 @@ export async function taskActionHandler(
         const staleClaimRuntime = await staleRuntimeResult(ctx, agentId);
         if (staleClaimRuntime) return staleClaimRuntime;
         if (isApiDraining()) return apiDrainingResult("claim");
+        if (await isMaintenancePaused()) return maintenancePausedResult("claim");
         // Check capacity before claiming
         if (!(await hasCapacity(agentId))) {
           const activeCount = await getActiveTaskCount(agentId);
@@ -507,6 +516,7 @@ export async function taskActionHandler(
         const staleAcceptRuntime = await staleRuntimeResult(ctx, agentId);
         if (staleAcceptRuntime) return staleAcceptRuntime;
         if (isApiDraining()) return apiDrainingResult("accept");
+        if (await isMaintenancePaused()) return maintenancePausedResult("accept");
         const existingTask = await getTaskById(taskId);
         if (!existingTask) {
           return { success: false, message: `Task "${taskId}" not found.` };

@@ -26180,6 +26180,500 @@
         }
       }
     },
+    "/api/maintenance": {
+      "get": {
+        "summary": "Maintenance pause state and readiness for profile changes",
+        "description": "Whether the swarm is paused, and what still blocks a safe profile change: active sessions, runtimes not confirmed stopped (offline with no `terminateError`), and agents whose latest final profile sync receipt failed or was followed by a worker profile write.",
+        "tags": [
+          "Maintenance"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Pause state and readiness",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "pause": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "pausedAt": {
+                          "type": "string"
+                        },
+                        "reason": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "pausedAt",
+                        "reason"
+                      ]
+                    },
+                    "ready": {
+                      "type": "boolean",
+                      "description": "True while paused with no active session, every runtime confirmed stopped, and no agent whose latest final profile sync failed or was followed by a worker write."
+                    },
+                    "activeSessions": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ActiveSession"
+                      }
+                    },
+                    "runtimesNotStopped": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "agentId": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "active",
+                              "offline",
+                              "provisioning"
+                            ]
+                          },
+                          "poolId": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "controllerId": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "provisionAttempts": {
+                            "type": "integer"
+                          },
+                          "provisionError": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "terminateError": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "provisionRequestedAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "draining": {
+                            "type": "boolean"
+                          },
+                          "idleSince": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "leaseExpiresAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "taskId": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "workspaceSlot": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          },
+                          "reportedSlots": {
+                            "type": "integer"
+                          },
+                          "credentialReady": {
+                            "type": [
+                              "boolean",
+                              "null"
+                            ]
+                          },
+                          "lastSeenAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "createdAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "updatedAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "agentId",
+                          "status",
+                          "reportedSlots",
+                          "lastSeenAt",
+                          "createdAt",
+                          "updatedAt"
+                        ]
+                      }
+                    },
+                    "syncBlockers": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "agentId": {
+                            "type": "string"
+                          },
+                          "agentName": {
+                            "type": "string"
+                          },
+                          "reason": {
+                            "type": "string",
+                            "enum": [
+                              "failed",
+                              "late-write"
+                            ]
+                          },
+                          "receiptCreatedAt": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "agentId",
+                          "agentName",
+                          "reason",
+                          "receiptCreatedAt"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "pause",
+                    "ready",
+                    "activeSessions",
+                    "runtimesNotStopped",
+                    "syncBlockers"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller may not read swarm-wide sessions and runtimes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/maintenance/pause": {
+      "post": {
+        "summary": "Pause new work for maintenance",
+        "description": "Persistently stops task claims and offers on every poll and MCP claim, stops runtime pool provisioning, and drains pool runtimes. The profile PUT keeps working. Idempotent: a second call keeps the first pause. Survives an API restart.",
+        "tags": [
+          "Maintenance"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "reason": {
+                    "type": "string",
+                    "maxLength": 500
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Paused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "pause": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "pausedAt": {
+                          "type": "string"
+                        },
+                        "reason": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "pausedAt",
+                        "reason"
+                      ]
+                    },
+                    "ready": {
+                      "type": "boolean",
+                      "description": "True while paused with no active session, every runtime confirmed stopped, and no agent whose latest final profile sync failed or was followed by a worker write."
+                    },
+                    "activeSessions": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ActiveSession"
+                      }
+                    },
+                    "runtimesNotStopped": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "agentId": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "active",
+                              "offline",
+                              "provisioning"
+                            ]
+                          },
+                          "poolId": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "controllerId": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "provisionAttempts": {
+                            "type": "integer"
+                          },
+                          "provisionError": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "terminateError": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "provisionRequestedAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "draining": {
+                            "type": "boolean"
+                          },
+                          "idleSince": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "leaseExpiresAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "taskId": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "workspaceSlot": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          },
+                          "reportedSlots": {
+                            "type": "integer"
+                          },
+                          "credentialReady": {
+                            "type": [
+                              "boolean",
+                              "null"
+                            ]
+                          },
+                          "lastSeenAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "createdAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "updatedAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "agentId",
+                          "status",
+                          "reportedSlots",
+                          "lastSeenAt",
+                          "createdAt",
+                          "updatedAt"
+                        ]
+                      }
+                    },
+                    "syncBlockers": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "agentId": {
+                            "type": "string"
+                          },
+                          "agentName": {
+                            "type": "string"
+                          },
+                          "reason": {
+                            "type": "string",
+                            "enum": [
+                              "failed",
+                              "late-write"
+                            ]
+                          },
+                          "receiptCreatedAt": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "agentId",
+                          "agentName",
+                          "reason",
+                          "receiptCreatedAt"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "pause",
+                    "ready",
+                    "activeSessions",
+                    "runtimesNotStopped",
+                    "syncBlockers"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller may not pause the swarm",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/maintenance/resume": {
+      "post": {
+        "summary": "Resume work after a maintenance pause",
+        "tags": [
+          "Maintenance"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Resumed; `resumed` is false when the swarm was not paused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "resumed": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "resumed"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller may not resume the swarm",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/events": {
       "post": {
         "summary": "Store a single event",
