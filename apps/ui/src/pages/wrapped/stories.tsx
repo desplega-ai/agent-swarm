@@ -23,8 +23,9 @@ import { MusicBar } from "./music-bar";
 import { PageFrame } from "./page-frame";
 import { SNAPPY, SWIFT } from "./parts";
 import { SideDancers } from "./side-dancers";
-import { INTRO_MS, IntroBeat, RevealCurtain, SlideBody } from "./slides/intro";
+import { IntroBeat, RevealCurtain, SlideBody } from "./slides/intro";
 import type { SlideIntro } from "./slides/intros";
+import { fitSlideMs, INTRO_MS, SETTLE_MS } from "./timing";
 
 /** The hover lean of the card, in degrees at the edge. */
 const MAX_TILT_DEG = 2;
@@ -92,7 +93,6 @@ interface Beat {
 /** The stage is designed at this size and scaled to fit the window. */
 const STAGE_W = 420;
 const STAGE_H = 746;
-const SLIDE_MS = 7200;
 
 /** Focus in one of these types text: arrow keys and Space belong to it. */
 const TYPING_TARGET =
@@ -185,6 +185,11 @@ export function Stories({
   const slide = slides[index];
   const last = slides.length - 1;
   const autoAdvance = !reduced && !slide?.wait && index < last;
+  // The pace fits the song: it ends, and starts again, on the last slide.
+  const slideMs = fitSlideMs(
+    slides.filter((s, i) => !s.wait && i < last).map((s) => ({ intro: Boolean(s.intro) })),
+    slides.filter((s, i) => s.wait && i > 0 && i < last).length,
+  );
 
   // The setup plays every time the viewer lands on a slide, also on back and
   // forward. The beat is set during render, so the data never mounts (and
@@ -238,8 +243,15 @@ export function Stories({
     if (autoAdvance) setPaused((p) => !p);
   };
 
+  // When this slide's data came on: an image waits for the entrance to end.
+  const shownAt = useRef(0);
+  const shownKey = slide && !inSetup ? slide.key : null;
+  useEffect(() => {
+    if (shownKey !== null) shownAt.current = performance.now();
+  }, [shownKey]);
+
   // The slide as an image. The timer stops first, so the slide in the image
-  // is the slide on screen.
+  // is the slide on screen. A click during the entrance waits for the full slide.
   const [exporting, setExporting] = useState<"download" | "copy" | null>(null);
   const canCopy = canCopyImage();
   const exportSlide = async (how: "download" | "copy") => {
@@ -247,7 +259,13 @@ export function Stories({
     if (!stage || exporting || !slide || inSetup) return;
     if (autoAdvance) setPaused(true);
     setExporting(how);
-    const png = slidePng(stage, STAGE_W, STAGE_H);
+    const wait = shownAt.current + SETTLE_MS - performance.now();
+    const png =
+      wait > 0
+        ? new Promise<void>((done) => window.setTimeout(done, wait)).then(() =>
+            slidePng(stage, STAGE_W, STAGE_H),
+          )
+        : slidePng(stage, STAGE_W, STAGE_H);
     try {
       if (how === "copy") {
         // The clipboard takes the promise: Safari allows the write only inside the click.
@@ -269,8 +287,8 @@ export function Stories({
     }
   };
 
-  const latest = useRef({ next, prev, togglePause });
-  latest.current = { next, prev, togglePause };
+  const latest = useRef({ next, prev, togglePause, toggleMuted: audio.toggleMuted });
+  latest.current = { next, prev, togglePause, toggleMuted: audio.toggleMuted };
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       if (event.defaultPrevented || event.isComposing || event.repeat) return;
@@ -282,6 +300,7 @@ export function Stories({
       if (event.key === "ArrowRight") keys.next();
       else if (event.key === "ArrowLeft") keys.prev();
       else if (event.key === " " && !target?.closest(CONTROL_TARGET)) keys.togglePause();
+      else if (event.key === "m" || event.key === "M") keys.toggleMuted();
       else return;
       event.preventDefault();
     }
@@ -406,7 +425,7 @@ export function Stories({
                       )}
                       style={
                         {
-                          "--wrapped-slide-ms": `${SLIDE_MS + (current?.setup ? INTRO_MS : 0)}ms`,
+                          "--wrapped-slide-ms": `${slideMs + (current?.setup ? INTRO_MS : 0)}ms`,
                           animationDelay: current?.skipped ? `-${INTRO_MS}ms` : undefined,
                           animationPlayState: paused || hidden ? "paused" : "running",
                         } as CSSProperties
@@ -480,7 +499,7 @@ export function Stories({
                   <span aria-hidden="true" className="size-8" />
                 )}
                 <ChromeButton
-                  label={audio.muted ? "Turn sound on" : "Turn sound off"}
+                  label={audio.muted ? "Turn sound on (M)" : "Turn sound off (M)"}
                   amber={amber}
                   onClick={audio.toggleMuted}
                 >

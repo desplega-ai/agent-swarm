@@ -7,7 +7,7 @@ import trackUrl from "./track.mp3";
 export type SfxName = "tick" | "print" | "reveal" | "fanfare";
 
 export interface WrappedAudio {
-  /** Persisted across visits. Starts unmuted. */
+  /** Persisted across visits. Starts unmuted. Muted, the song stops where it is. */
   muted: boolean;
   toggleMuted(): void;
   /** Call from a click handler (autoplay policy). Loads the track and loops it. */
@@ -56,6 +56,8 @@ export function useWrappedAudio(): WrappedAudio {
   const tuneRef = useRef<{ el: HTMLAudioElement; gain: GainNode } | null>(null);
   /** The pause that follows a fade out. A new start cancels it. */
   const pauseTimer = useRef<number | undefined>(undefined);
+  /** The pause that follows the mute ramp: the song holds its place. */
+  const muteTimer = useRef<number | undefined>(undefined);
   const sfxCache = useRef(new Map<SfxName, AudioBuffer>());
   /** True from `start` to `stop`: the tune plays or is loading. */
   const wantTuneRef = useRef(false);
@@ -87,6 +89,17 @@ export function useWrappedAudio(): WrappedAudio {
       master.gain.cancelScheduledValues(t);
       master.gain.setValueAtTime(master.gain.value, t);
       master.gain.linearRampToValueAtTime(next ? 0 : 1, t + RAMP);
+    }
+    // Mute stops the song, it does not let it run on in silence.
+    const el = tuneRef.current?.el;
+    window.clearTimeout(muteTimer.current);
+    if (!el) return;
+    if (next) {
+      muteTimer.current = window.setTimeout(() => el.pause(), RAMP * 1000 + 20);
+    } else if (wantTuneRef.current) {
+      el.play().catch(() => {
+        wantTuneRef.current = false;
+      });
     }
   }, []);
 
@@ -123,6 +136,8 @@ export function useWrappedAudio(): WrappedAudio {
     tune.gain.gain.cancelScheduledValues(t);
     tune.gain.gain.setValueAtTime(tune.gain.gain.value, t);
     tune.gain.gain.linearRampToValueAtTime(TRACK_GAIN, t + 0.4);
+    // Muted: the song waits for the unmute.
+    if (mutedRef.current) return;
     // No track (offline, blocked) or no gesture yet: the next tap tries again.
     tune.el.play().catch(() => {
       wantTuneRef.current = false;
@@ -191,6 +206,7 @@ export function useWrappedAudio(): WrappedAudio {
     return () => {
       wantTuneRef.current = false;
       window.clearTimeout(pauseTimer.current);
+      window.clearTimeout(muteTimer.current);
       tuneRef.current?.el.pause();
       tuneRef.current?.el.removeAttribute("src");
       tuneRef.current = null;

@@ -6,9 +6,6 @@ import type { RevealKind, SlideIntro } from "./intros";
 import { IntroMascot } from "./mascots";
 import "./slides.css";
 
-/** How long the setup holds before the data. The story timer adds it to the slide. */
-export const INTRO_MS = 2600;
-
 /** Each reveal kind: how the setup leaves. */
 const LEAVE: Record<RevealKind, TargetAndTransition> = {
   zoom: { scale: 2.4, opacity: 0, transition: { duration: 0.42, ease: SNAPPY } },
