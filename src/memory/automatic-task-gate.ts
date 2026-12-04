@@ -14,7 +14,9 @@ export interface MemoryGateTask {
   taskType?: string | null;
   tags?: string[] | null;
   requestedByUserId?: string | null;
-  slackParticipants?: { people: { trust: string; newest?: boolean }[] } | null;
+  slackParticipants?: {
+    people: { trust: string; newest?: boolean; asked?: boolean }[];
+  } | null;
 }
 
 // Message channels whose sender resolves to a user only when known and authenticated.
@@ -42,14 +44,20 @@ export function isAutomaticOrRecurringTaskCompletion(task: MemoryGateTask): bool
 }
 
 /**
- * The message that triggered the task came from someone the swarm does not
+ * A message that triggered the task came from someone the swarm does not
  * trust: a Slack sender marked external or unknown, or an email or chat sender
  * that did not resolve to a user. Their text is information for this task
  * only, so it must not outlive it as recalled memory.
+ *
+ * Slack batches and folds several messages into one task, so every sender
+ * (`newest` or `asked`) counts, not only the last one. People listed only as
+ * thread context are not senders of this task.
  */
 export function isUntrustedSenderTask(task: MemoryGateTask): boolean {
-  const newest = task.slackParticipants?.people.find((person) => person.newest);
-  if (newest && newest.trust !== "internal") return true;
+  const untrustedSlackSender = task.slackParticipants?.people.some(
+    (person) => (person.newest || person.asked) && person.trust !== "internal",
+  );
+  if (untrustedSlackSender) return true;
   return SENDER_RESOLVED_SOURCES.has(task.source ?? "") && !task.requestedByUserId;
 }
 

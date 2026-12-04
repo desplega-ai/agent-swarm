@@ -203,6 +203,36 @@ describe("Self-Improvement Mechanisms", () => {
       expect(shouldPersistTaskCompletionMemory(await slackTask("internal"))).toBe(true);
       expect(shouldPersistTaskCompletionMemory(await slackTask("external"))).toBe(false);
       expect(shouldPersistTaskCompletionMemory(await slackTask("unknown"))).toBe(false);
+
+      // A batched or folded external message keeps `asked` but not `newest`.
+      const batched = await createTaskExtended("[Slack] batched external sender", {
+        agentId: leadId,
+        source: "slack",
+        requestedByUserId: user.id,
+        slackParticipants: {
+          people: [
+            { slackUserId: "UEXT0001", trust: "external", asked: true },
+            { slackUserId: "UINT0001", trust: "internal", newest: true, asked: true },
+            { slackUserId: "UCTX0001", trust: "unknown" },
+          ],
+          more: 0,
+        },
+      });
+      expect(shouldPersistTaskCompletionMemory(batched)).toBe(false);
+      // Someone listed only as thread context does not taint the task.
+      const contextOnly = await createTaskExtended("[Slack] context-only external", {
+        agentId: leadId,
+        source: "slack",
+        requestedByUserId: user.id,
+        slackParticipants: {
+          people: [
+            { slackUserId: "UCTX0001", trust: "external", starter: true },
+            { slackUserId: "UINT0001", trust: "internal", newest: true, asked: true },
+          ],
+          more: 0,
+        },
+      });
+      expect(shouldPersistTaskCompletionMemory(contextOnly)).toBe(true);
     });
 
     test("scheduled task completions skip memory by default", async () => {
