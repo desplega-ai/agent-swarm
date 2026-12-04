@@ -5221,7 +5221,8 @@ export async function getInjectableGlobalConfigs(): Promise<SwarmConfig[]> {
       (row) =>
         !isInternalConfigKey(row.key) &&
         !isApiProcessControlEnvKey(row.key) &&
-        !invalidConfigKeyError(row.key),
+        !invalidConfigKeyError(row.key) &&
+        !/^(?:codex|antigravity)_oauth(?:_\d+)?$/.test(row.key),
     )
     .map(rowToSwarmConfig);
 }

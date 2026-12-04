@@ -106,6 +106,12 @@ export async function validateProviderDependencies(
         "Use worker-full, install @ampcode/cli, or set AMP_BINARY to a trusted executable.",
       );
       return;
+    case "antigravity":
+      requireExecutable(
+        env.AGY_BINARY || env.ANTIGRAVITY_BINARY || "agy",
+        "Use worker-full, install the pinned Antigravity CLI (Dockerfile.worker AGY_VERSION), or set AGY_BINARY.",
+      );
+      return;
     case "grok":
     case "fx":
     case "acp": {

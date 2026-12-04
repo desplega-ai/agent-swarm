@@ -1,0 +1,499 @@
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { chmodSync, mkdtempSync, rmSync } from "node:fs";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Readable } from "node:stream";
+import { createEmulator } from "emulate";
+import {
+  closeDb,
+  createAgent,
+  getDbClient,
+  initDb,
+  recordKeyUsage,
+  upsertSwarmConfig,
+} from "../be/db";
+import { mintAgentToken } from "../be/users";
+import {
+  type AntigravityAccountsResponse,
+  handleAntigravityOAuthAccounts,
+} from "../http/antigravity-oauth-accounts";
+import {
+  handleAntigravityOAuthAuth,
+  resetAntigravityAuthFlowsForTesting,
+} from "../http/antigravity-oauth-auth";
+import { _resetAutoReloadForTests, handleCore } from "../http/core";
+import { getPathSegments, parseQueryParams } from "../http/utils";
+import {
+  countAntigravityOAuthPoolSlots,
+  hasAntigravityOAuthPoolSlots,
+  isAntigravityOAuthConfigKey,
+  stripAntigravityOAuthPoolKeys,
+} from "../providers/antigravity-oauth/env-keys";
+import {
+  parseAntigravityAuthorizationInput,
+  resolveAntigravityOAuthBaseUrl,
+} from "../providers/antigravity-oauth/flow";
+import {
+  deriveAntigravityKeySuffix,
+  parseAntigravityCredentials,
+  redactAntigravityTokens,
+} from "../providers/antigravity-oauth/token-file";
+import type { AntigravityOAuthCredentials } from "../providers/antigravity-oauth/types";
+
+const API_KEY = "example-antigravity-oauth-operator";
+let workerToken: string;
+let workerId: string;
+const tempDirs: string[] = [];
+
+function makeTempDir(prefix = "antigravity-oauth-test-"): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+function makeCreds(email: string, suffix = "1"): AntigravityOAuthCredentials {
+  return {
+    token: {
+      access_token: `ya29.access-token-${suffix}`,
+      token_type: "Bearer",
+      refresh_token: `1//refresh-token-${suffix}`,
+      expiry: new Date(Date.now() + 3_600_000).toISOString(),
+    },
+    auth_method: "consumer",
+    id_token_email: email,
+  };
+}
+
+async function apiRequest(
+  path: string,
+  opts: {
+    method?: string;
+    body?: unknown;
+    bearer?: string;
+    agentId?: string;
+  } = {},
+): Promise<Response> {
+  const method = opts.method ?? "GET";
+  const bearer = opts.bearer ?? API_KEY;
+  const rawBody = opts.body !== undefined ? JSON.stringify(opts.body) : "";
+  const req = Object.assign(Readable.from(rawBody ? [Buffer.from(rawBody)] : []), {
+    method,
+    url: path,
+    headers: {
+      authorization: `Bearer ${bearer}`,
+      ...(rawBody ? { "content-type": "application/json" } : {}),
+      ...(opts.agentId ? { "x-agent-id": opts.agentId } : {}),
+    },
+  }) as IncomingMessage;
+
+  let status = 200;
+  let body = "";
+  const res = {
+    setHeader: () => {},
+    writeHead: (code: number) => {
+      status = code;
+    },
+    end: (chunk?: string) => {
+      body += chunk ?? "";
+    },
+  } as unknown as ServerResponse;
+
+  const segments = getPathSegments(path);
+  const query = parseQueryParams(path);
+
+  if (!(await handleCore(req, res, opts.agentId, API_KEY))) {
+    const handled =
+      (await handleAntigravityOAuthAccounts(req, res, segments, query)) ||
+      (await handleAntigravityOAuthAuth(req, res, segments, query));
+    expect(handled).toBe(true);
+  }
+  return new Response(body, { status });
+}
+
+/**
+ * Parse the first HTML `<form>` from Vercel `emulate`'s Google Sign-In consent
+ * page and submit it with `redirect: "manual"` to obtain the real OAuth
+ * callback URL (`Location` header containing `?code=...&state=...`).
+ */
+async function approveEmulateGoogleConsent(
+  emulateOrigin: string,
+  authorizationUrl: string,
+): Promise<string> {
+  const pageRes = await fetch(authorizationUrl, { redirect: "manual" });
+  expect(pageRes.status).toBe(200);
+  const html = await pageRes.text();
+
+  const actionMatch = html.match(/<form[^>]*action="([^"]+)"/);
+  expect(actionMatch?.[1]).toBeTruthy();
+
+  const form = new URLSearchParams();
+  for (const match of html.matchAll(/<input[^>]*name="([^"]+)"[^>]*value="([^"]*)"/g)) {
+    form.set(match[1]!, match[2]!);
+  }
+
+  const submitRes = await fetch(new URL(actionMatch![1]!, emulateOrigin), {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: form,
+    redirect: "manual",
+  });
+  expect(submitRes.status).toBe(302);
+  const location = submitRes.headers.get("location");
+  expect(location).toBeTruthy();
+  return location!;
+}
+
+beforeAll(async () => {
+  initDb(":memory:");
+  workerId = (await createAgent({ name: "agy-worker", isLead: false, status: "idle" })).id;
+  workerToken = (await mintAgentToken(workerId)).plaintext;
+});
+
+beforeEach(async () => {
+  await getDbClient().run("DELETE FROM swarm_config");
+  await getDbClient().run("DELETE FROM api_key_status");
+  await getDbClient().run("DELETE FROM kv_entries");
+  await resetAntigravityAuthFlowsForTesting();
+  delete process.env.ANTIGRAVITY_OAUTH_BASE_URL;
+  delete process.env.AGY_BINARY;
+});
+
+afterEach(async () => {
+  await resetAntigravityAuthFlowsForTesting();
+  _resetAutoReloadForTests();
+  delete process.env.ANTIGRAVITY_OAUTH_BASE_URL;
+  delete process.env.AGY_BINARY;
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop()!;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+afterAll(() => {
+  _resetAutoReloadForTests();
+  closeDb();
+});
+
+describe("Antigravity OAuth helpers", () => {
+  test("env-keys classifies, counts, and strips Antigravity OAuth keys", () => {
+    expect(isAntigravityOAuthConfigKey("antigravity_oauth")).toBe(true);
+    expect(isAntigravityOAuthConfigKey("antigravity_oauth_0")).toBe(true);
+    expect(isAntigravityOAuthConfigKey("antigravity_oauth_12")).toBe(true);
+    expect(isAntigravityOAuthConfigKey("antigravity_oauth_foo")).toBe(false);
+    expect(isAntigravityOAuthConfigKey("codex_oauth_0")).toBe(false);
+
+    expect(countAntigravityOAuthPoolSlots([])).toBe(0);
+    expect(
+      countAntigravityOAuthPoolSlots([
+        { key: "antigravity_oauth_0", value: "{}" },
+        { key: "antigravity_oauth_1", value: "{}" },
+        { key: "antigravity_oauth", value: "{}" },
+      ]),
+    ).toBe(2);
+    expect(hasAntigravityOAuthPoolSlots({ ANTIGRAVITY_OAUTH_POOL_SLOTS: "1" })).toBe(true);
+
+    const stripped = stripAntigravityOAuthPoolKeys({
+      antigravity_oauth: "secret",
+      antigravity_oauth_0: "secret0",
+      GEMINI_API_KEY: "keep",
+    });
+    expect(stripped).toEqual({ GEMINI_API_KEY: "keep" });
+  });
+
+  test("token-file parses nested & flat shapes, derives stable suffix, and redacts secrets", () => {
+    const nested = parseAntigravityCredentials(makeCreds("taras@desplega.sh", "abc"));
+    expect(nested?.id_token_email).toBe("taras@desplega.sh");
+    const suffix = deriveAntigravityKeySuffix(nested!, 0);
+    expect(suffix).toHaveLength(5);
+    expect(deriveAntigravityKeySuffix(nested!, 0)).toBe(suffix);
+    expect(deriveAntigravityKeySuffix(nested!, 1)).not.toBe(suffix);
+
+    const flat = parseAntigravityCredentials(
+      JSON.stringify({
+        access_token: "ya29.flat-token",
+        refresh_token: "1//flat-refresh",
+        email: "flat@example.test",
+      }),
+    );
+    expect(flat?.token.access_token).toBe("ya29.flat-token");
+    expect(flat?.id_token_email).toBe("flat@example.test");
+
+    const redacted = redactAntigravityTokens("failed for ya29.secret123 and 1//ref456", [
+      "ya29.secret123",
+      "1//ref456",
+    ]);
+    expect(redacted).not.toContain("ya29.secret123");
+    expect(redacted).not.toContain("1//ref456");
+  });
+
+  test("resolveAntigravityOAuthBaseUrl allows only loopback http origins", () => {
+    expect(resolveAntigravityOAuthBaseUrl("http://127.0.0.1:4321/extra")).toBe(
+      "http://127.0.0.1:4321",
+    );
+    expect(resolveAntigravityOAuthBaseUrl("http://localhost:8080")).toBe("http://localhost:8080");
+    expect(resolveAntigravityOAuthBaseUrl("https://evil.example")).toBeNull();
+    expect(resolveAntigravityOAuthBaseUrl("http://10.0.0.5:8080")).toBeNull();
+  });
+
+  test("parseAntigravityAuthorizationInput accepts full redirect URL, query string, or bare code", () => {
+    expect(
+      parseAntigravityAuthorizationInput(
+        "https://antigravity.google/oauth-callback?code=4/abc123&state=xyz",
+      ),
+    ).toEqual({ code: "4/abc123", state: "xyz" });
+    expect(parseAntigravityAuthorizationInput("?code=4/query&state=s1")).toEqual({
+      code: "4/query",
+      state: "s1",
+    });
+    expect(parseAntigravityAuthorizationInput("4/bare-code")).toEqual({ code: "4/bare-code" });
+  });
+});
+
+describe("Antigravity OAuth end-to-end with Vercel emulate (google service)", () => {
+  test("completes real Google OAuth2 PKCE S256 sign-in, lists slot without secrets, and deletes slot", async () => {
+    const emulator = await createEmulator({ service: "google", port: 0 });
+    try {
+      process.env.ANTIGRAVITY_OAUTH_BASE_URL = emulator.url;
+
+      // 1. Start OAuth flow.
+      const startRes = await apiRequest("/api/antigravity-oauth/auth", {
+        method: "POST",
+        body: {},
+      });
+      expect(startRes.status).toBe(200);
+      const started = (await startRes.json()) as {
+        flowId: string;
+        mode: string;
+        authorizationUrl: string;
+        expiresAt: string;
+      };
+      expect(started.mode).toBe("direct");
+      expect(started.authorizationUrl).toStartWith(`${emulator.url}/o/oauth2/v2/auth`);
+
+      // 2. Drive the real Google emulator consent screen to get the callback redirect URL.
+      const redirectUrl = await approveEmulateGoogleConsent(emulator.url, started.authorizationUrl);
+      expect(redirectUrl).toContain("code=");
+      expect(redirectUrl).toContain("state=");
+
+      // 3. Complete flow by pasting the full callback URL (real PKCE S256 token exchange + userinfo).
+      const completeRes = await apiRequest(
+        `/api/antigravity-oauth/auth/${started.flowId}/complete`,
+        {
+          method: "POST",
+          body: { code: redirectUrl },
+        },
+      );
+      expect(completeRes.status).toBe(200);
+      const completed = (await completeRes.json()) as {
+        status: string;
+        slot: number;
+        email: string | null;
+      };
+      expect(completed).toEqual({
+        status: "complete",
+        slot: 0,
+        email: "testuser@gmail.com",
+      });
+
+      // 4. List accounts: verify metadata is returned and no raw OAuth tokens leak.
+      const listRes = await apiRequest("/api/antigravity-oauth/accounts");
+      expect(listRes.status).toBe(200);
+      const listText = await listRes.text();
+      expect(listText).not.toContain("access_token");
+      expect(listText).not.toContain("refresh_token");
+      const listJson = JSON.parse(listText) as AntigravityAccountsResponse;
+      expect(listJson.accounts).toEqual([
+        {
+          slot: 0,
+          configKey: "antigravity_oauth_0",
+          suffix: expect.stringMatching(/^[A-Za-z0-9_-]{5}$/),
+          email: "testuser@gmail.com",
+          authMethod: "consumer",
+          tier: null,
+          status: "ok",
+        },
+      ]);
+
+      // 5. Delete slot 0 and confirm empty list.
+      const delRes = await apiRequest("/api/antigravity-oauth/accounts/0", {
+        method: "DELETE",
+      });
+      expect(delRes.status).toBe(200);
+      const afterDel = (await (
+        await apiRequest("/api/antigravity-oauth/accounts")
+      ).json()) as AntigravityAccountsResponse;
+      expect(afterDel.accounts).toEqual([]);
+    } finally {
+      await emulator.close();
+    }
+  });
+
+  test("rejects mismatched OAuth state on /complete", async () => {
+    const emulator = await createEmulator({ service: "google", port: 0 });
+    try {
+      process.env.ANTIGRAVITY_OAUTH_BASE_URL = emulator.url;
+      const startRes = await apiRequest("/api/antigravity-oauth/auth", {
+        method: "POST",
+        body: {},
+      });
+      const started = (await startRes.json()) as { flowId: string };
+
+      const badRes = await apiRequest(`/api/antigravity-oauth/auth/${started.flowId}/complete`, {
+        method: "POST",
+        body: {
+          code: "https://antigravity.google/oauth-callback?code=some-code&state=wrong-state",
+        },
+      });
+      expect(badRes.status).toBe(400);
+      expect(await badRes.text()).toContain("state mismatch");
+    } finally {
+      await emulator.close();
+    }
+  });
+});
+
+describe("Antigravity OAuth CLI-backed flow and accounts RBAC", () => {
+  test("drives fake `agy acp --login`, completes on pasted code, and cancels cleanly", async () => {
+    const dir = makeTempDir("fake-agy-login-");
+    const fakeAgy = join(dir, "agy");
+    const bunPath = process.execPath;
+
+    const script = `#!${bunPath}
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+// Verify API secrets never leak into the spawned agy login process env.
+if (process.env.SECRETS_ENCRYPTION_KEY || process.env.API_KEY) {
+  console.error("LEAKED_API_SECRET");
+  process.exit(99);
+}
+
+console.log("Open this URL to sign in:");
+console.log("https://accounts.google.com/o/oauth2/auth?client_id=test&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&response_type=code&state=cli-st");
+
+const decoder = new TextDecoder();
+let input = "";
+for await (const chunk of Bun.stdin.stream()) {
+  input += decoder.decode(chunk, { stream: true });
+  if (input.includes("\\n")) break;
+}
+
+const code = input.trim();
+if (!code) process.exit(1);
+
+const tokenDir = join(process.env.HOME || "", ".gemini", "antigravity-cli");
+mkdirSync(tokenDir, { recursive: true });
+writeFileSync(
+  join(tokenDir, "antigravity-oauth-token"),
+  JSON.stringify({
+    token: {
+      access_token: "ya29.cli-access-" + code,
+      token_type: "Bearer",
+      refresh_token: "1//cli-refresh-" + code,
+      expiry: new Date(Date.now() + 3600_000).toISOString(),
+    },
+    auth_method: "consumer",
+    id_token_email: "cli-user@example.test",
+  }),
+);
+process.exit(0);
+`;
+    await Bun.write(fakeAgy, script);
+    chmodSync(fakeAgy, 0o755);
+    process.env.AGY_BINARY = fakeAgy;
+    process.env.SECRETS_ENCRYPTION_KEY = "super-secret-api-encryption-key";
+    try {
+      // 1. Start CLI-backed flow and complete it.
+      const startRes = await apiRequest("/api/antigravity-oauth/auth", {
+        method: "POST",
+        body: {},
+      });
+      expect(startRes.status).toBe(200);
+      const started = (await startRes.json()) as {
+        flowId: string;
+        mode: string;
+        authorizationUrl: string;
+      };
+      expect(started.mode).toBe("cli");
+      expect(started.authorizationUrl).toContain("https://accounts.google.com/o/oauth2/auth?");
+
+      const completeRes = await apiRequest(
+        `/api/antigravity-oauth/auth/${started.flowId}/complete`,
+        {
+          method: "POST",
+          body: { code: "4/cli-code-99", slot: 2 },
+        },
+      );
+      expect(completeRes.status).toBe(200);
+      const completed = (await completeRes.json()) as {
+        status: string;
+        slot: number;
+        email: string | null;
+      };
+      expect(completed).toEqual({
+        status: "complete",
+        slot: 2,
+        email: "cli-user@example.test",
+      });
+
+      // 2. Start another flow and cancel it via DELETE.
+      const start2 = (await (
+        await apiRequest("/api/antigravity-oauth/auth", { method: "POST", body: {} })
+      ).json()) as { flowId: string };
+      const cancelRes = await apiRequest(`/api/antigravity-oauth/auth/${start2.flowId}`, {
+        method: "DELETE",
+      });
+      expect(cancelRes.status).toBe(200);
+      const afterCancel = await apiRequest(
+        `/api/antigravity-oauth/auth/${start2.flowId}/complete`,
+        {
+          method: "POST",
+          body: { code: "4/late" },
+        },
+      );
+      expect(afterCancel.status).toBe(404);
+    } finally {
+      delete process.env.SECRETS_ENCRYPTION_KEY;
+    }
+  });
+
+  test("lists accounts in numeric slot order and rejects worker tokens", async () => {
+    const secondCreds = makeCreds("second@example.test", "2");
+    await upsertSwarmConfig({
+      scope: "global",
+      key: "antigravity_oauth_10",
+      value: JSON.stringify(makeCreds("tenth@example.test", "10")),
+      isSecret: true,
+    });
+    await upsertSwarmConfig({
+      scope: "global",
+      key: "antigravity_oauth_2",
+      value: JSON.stringify(secondCreds),
+      isSecret: true,
+    });
+    await recordKeyUsage("ANTIGRAVITY_OAUTH", deriveAntigravityKeySuffix(secondCreds, 2), 2, null);
+
+    const listRes = await apiRequest("/api/antigravity-oauth/accounts");
+    expect(listRes.status).toBe(200);
+    const data = (await listRes.json()) as AntigravityAccountsResponse;
+    expect(data.accounts.map((a) => a.slot)).toEqual([2, 10]);
+    expect(data.accounts[0]?.status).toBe("ok");
+    expect(data.accounts[1]?.status).toBe("unchecked");
+
+    // Worker tokens are blocked from operator OAuth endpoints.
+    const workerList = await apiRequest("/api/antigravity-oauth/accounts", {
+      bearer: workerToken,
+      agentId: workerId,
+    });
+    expect(workerList.status).toBe(403);
+
+    const workerStart = await apiRequest("/api/antigravity-oauth/auth", {
+      method: "POST",
+      body: {},
+      bearer: workerToken,
+      agentId: workerId,
+    });
+    expect(workerStart.status).toBe(403);
+  });
+});

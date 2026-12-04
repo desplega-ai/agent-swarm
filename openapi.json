@@ -608,7 +608,8 @@
               "amp",
               "cursor",
               "grok",
-              "fx"
+              "fx",
+              "antigravity"
             ]
           },
           "providerMeta": {
@@ -683,7 +684,8 @@
               "amp",
               "cursor",
               "grok",
-              "fx"
+              "fx",
+              "antigravity"
             ]
           },
           "capabilities": {
@@ -842,7 +844,8 @@
               "amp",
               "cursor",
               "grok",
-              "fx"
+              "fx",
+              "antigravity"
             ]
           },
           "harnessProvider": {
@@ -863,6 +866,7 @@
               "cursor",
               "grok",
               "fx",
+              "antigravity",
               null
             ]
           },
@@ -1176,6 +1180,7 @@
               "cursor",
               "grok",
               "fx",
+              "antigravity",
               null
             ],
             "default": null
@@ -4234,6 +4239,7 @@
               "cursor",
               "grok",
               "fx",
+              "antigravity",
               "system-one"
             ]
           },
@@ -4844,6 +4850,7 @@
               "cursor",
               "grok",
               "fx",
+              "antigravity",
               null
             ]
           },
@@ -13656,7 +13663,8 @@
                       "amp",
                       "cursor",
                       "grok",
-                      "fx"
+                      "fx",
+                      "antigravity"
                     ]
                   },
                   "harness_provider": {
@@ -13673,7 +13681,8 @@
                       "amp",
                       "cursor",
                       "grok",
-                      "fx"
+                      "fx",
+                      "antigravity"
                     ]
                   },
                   "runtimeInstanceId": {
@@ -14026,7 +14035,8 @@
                       "amp",
                       "cursor",
                       "grok",
-                      "fx"
+                      "fx",
+                      "antigravity"
                     ]
                   }
                 },
@@ -14249,7 +14259,8 @@
                       "amp",
                       "cursor",
                       "grok",
-                      "fx"
+                      "fx",
+                      "antigravity"
                     ]
                   },
                   "model": {
@@ -15512,6 +15523,7 @@
                         "cursor",
                         "grok",
                         "fx",
+                        "antigravity",
                         null
                       ]
                     },
@@ -15533,6 +15545,7 @@
                         "cursor",
                         "grok",
                         "fx",
+                        "antigravity",
                         null
                       ]
                     },
@@ -15711,6 +15724,7 @@
                               "cursor",
                               "grok",
                               "fx",
+                              "antigravity",
                               null
                             ]
                           },
@@ -15732,6 +15746,7 @@
                               "cursor",
                               "grok",
                               "fx",
+                              "antigravity",
                               null
                             ]
                           },
@@ -21495,6 +21510,520 @@
           },
           "409": {
             "description": "Caller does not hold the slot's refresh lock",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/antigravity-oauth/auth": {
+      "post": {
+        "summary": "Start an Antigravity Google OAuth sign-in flow",
+        "tags": [
+          "Antigravity OAuth"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-rbac": {
+          "permission": "config.write.any"
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {}
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OAuth sign-in flow started",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "flowId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "authorizationUrl": {
+                      "type": "string",
+                      "format": "uri"
+                    },
+                    "expiresAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "mode": {
+                      "type": "string",
+                      "enum": [
+                        "cli",
+                        "direct"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "flowId",
+                    "authorizationUrl",
+                    "expiresAt",
+                    "mode"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Config administration required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Interactive Antigravity sign-in is unavailable on this API host",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Failed to start Antigravity sign-in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/antigravity-oauth/auth/{flowId}/complete": {
+      "post": {
+        "summary": "Complete an Antigravity Google OAuth flow with the pasted authorization code or URL",
+        "tags": [
+          "Antigravity OAuth"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-rbac": {
+          "permission": "config.write.any"
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "flowId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "slot": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100
+                  }
+                },
+                "required": [
+                  "code"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Antigravity OAuth completion status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "complete",
+                        "failed",
+                        "expired"
+                      ]
+                    },
+                    "slot": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "email": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "status"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid code or state mismatch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Config administration required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown sign-in flow",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Google token exchange failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/antigravity-oauth/auth/{flowId}": {
+      "delete": {
+        "summary": "Cancel an in-progress Antigravity Google OAuth flow",
+        "tags": [
+          "Antigravity OAuth"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-rbac": {
+          "permission": "config.write.any"
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "flowId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Flow cancelled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "cancelled": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "cancelled"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Config administration required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/antigravity-oauth/accounts": {
+      "get": {
+        "summary": "List stored Antigravity Google accounts",
+        "tags": [
+          "Antigravity OAuth"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-rbac": {
+          "permission": "config.read.secrets"
+        },
+        "responses": {
+          "200": {
+            "description": "Stored account metadata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "accounts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "slot": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "configKey": {
+                            "type": "string"
+                          },
+                          "suffix": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "email": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "authMethod": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "enum": [
+                              "consumer",
+                              "enterprise",
+                              null
+                            ]
+                          },
+                          "tier": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "ok",
+                              "needs_login",
+                              "unchecked"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "slot",
+                          "configKey",
+                          "suffix",
+                          "email",
+                          "authMethod",
+                          "tier",
+                          "status"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "accounts"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller cannot read all secrets",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/antigravity-oauth/accounts/{slot}": {
+      "delete": {
+        "summary": "Remove a stored Antigravity Google account",
+        "tags": [
+          "Antigravity OAuth"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-rbac": {
+          "permission": "config.delete.any"
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 100
+            },
+            "required": false,
+            "name": "slot",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Remaining accounts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "accounts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "slot": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "configKey": {
+                            "type": "string"
+                          },
+                          "suffix": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "email": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "authMethod": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "enum": [
+                              "consumer",
+                              "enterprise",
+                              null
+                            ]
+                          },
+                          "tier": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "ok",
+                              "needs_login",
+                              "unchecked"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "slot",
+                          "configKey",
+                          "suffix",
+                          "email",
+                          "authMethod",
+                          "tier",
+                          "status"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "accounts"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Config administration and permission to read all secrets required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Account slot does not exist",
             "content": {
               "application/json": {
                 "schema": {
@@ -35201,7 +35730,8 @@
                 "amp",
                 "cursor",
                 "grok",
-                "fx"
+                "fx",
+                "antigravity"
               ]
             },
             "required": false,
@@ -35242,7 +35772,8 @@
                               "amp",
                               "cursor",
                               "grok",
-                              "fx"
+                              "fx",
+                              "antigravity"
                             ]
                           },
                           "model": {
@@ -35439,7 +35970,8 @@
                       "amp",
                       "cursor",
                       "grok",
-                      "fx"
+                      "fx",
+                      "antigravity"
                     ]
                   },
                   "model": {
@@ -35533,7 +36065,8 @@
                         "amp",
                         "cursor",
                         "grok",
-                        "fx"
+                        "fx",
+                        "antigravity"
                       ]
                     },
                     "model": {
@@ -35766,7 +36299,8 @@
                         "amp",
                         "cursor",
                         "grok",
-                        "fx"
+                        "fx",
+                        "antigravity"
                       ]
                     },
                     "model": {
@@ -36044,7 +36578,8 @@
                         "amp",
                         "cursor",
                         "grok",
-                        "fx"
+                        "fx",
+                        "antigravity"
                       ]
                     },
                     "model": {
@@ -36480,7 +37015,8 @@
                               "amp",
                               "cursor",
                               "grok",
-                              "fx"
+                              "fx",
+                              "antigravity"
                             ]
                           },
                           "tier": {
@@ -39204,7 +39740,8 @@
                               "amp",
                               "cursor",
                               "grok",
-                              "fx"
+                              "fx",
+                              "antigravity"
                             ]
                           },
                           "providers": {
@@ -39226,7 +39763,8 @@
                                     "amp",
                                     "cursor",
                                     "grok",
-                                    "fx"
+                                    "fx",
+                                    "antigravity"
                                   ]
                                 },
                                 "state": {
@@ -39653,7 +40191,8 @@
                       "amp",
                       "cursor",
                       "grok",
-                      "fx"
+                      "fx",
+                      "antigravity"
                     ]
                   }
                 },
@@ -40367,7 +40906,8 @@
                                   "amp",
                                   "cursor",
                                   "grok",
-                                  "fx"
+                                  "fx",
+                                  "antigravity"
                                 ]
                               },
                               "state": {
@@ -41635,7 +42175,8 @@
                                   "amp",
                                   "cursor",
                                   "grok",
-                                  "fx"
+                                  "fx",
+                                  "antigravity"
                                 ]
                               },
                               "state": {
@@ -42919,7 +43460,8 @@
                                   "amp",
                                   "cursor",
                                   "grok",
-                                  "fx"
+                                  "fx",
+                                  "antigravity"
                                 ]
                               },
                               "requestedByUserId": {
@@ -43506,7 +44048,8 @@
                           "amp",
                           "cursor",
                           "grok",
-                          "fx"
+                          "fx",
+                          "antigravity"
                         ]
                       },
                       "model": {
@@ -44700,7 +45243,8 @@
                               "amp",
                               "cursor",
                               "grok",
-                              "fx"
+                              "fx",
+                              "antigravity"
                             ]
                           },
                           "requestedByUserId": {
@@ -44951,7 +45495,8 @@
                       "amp",
                       "cursor",
                       "grok",
-                      "fx"
+                      "fx",
+                      "antigravity"
                     ]
                   }
                 },
@@ -49023,6 +49568,7 @@
                 "cursor",
                 "grok",
                 "fx",
+                "antigravity",
                 "system-one"
               ]
             },
@@ -49113,6 +49659,7 @@
                 "cursor",
                 "grok",
                 "fx",
+                "antigravity",
                 "system-one"
               ]
             },
@@ -49233,6 +49780,7 @@
                 "cursor",
                 "grok",
                 "fx",
+                "antigravity",
                 "system-one"
               ]
             },
@@ -49324,6 +49872,7 @@
                 "cursor",
                 "grok",
                 "fx",
+                "antigravity",
                 "system-one"
               ]
             },
@@ -60323,6 +60872,7 @@
                       "cursor",
                       "grok",
                       "fx",
+                      "antigravity",
                       null
                     ]
                   },
@@ -60461,6 +61011,7 @@
                       "cursor",
                       "grok",
                       "fx",
+                      "antigravity",
                       "system-one"
                     ]
                   },
@@ -63814,7 +64365,8 @@
                                       "amp",
                                       "cursor",
                                       "grok",
-                                      "fx"
+                                      "fx",
+                                      "antigravity"
                                     ]
                                   },
                                   "requestedByUserId": {
@@ -82981,7 +83533,8 @@
                       "amp",
                       "cursor",
                       "grok",
-                      "fx"
+                      "fx",
+                      "antigravity"
                     ]
                   },
                   "maxTasks": {

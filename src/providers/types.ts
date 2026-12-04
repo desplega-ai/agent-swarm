@@ -78,7 +78,8 @@ export interface CostData {
     | "cursor"
     | "amp"
     | "grok"
-    | "fx";
+    | "fx"
+    | "antigravity";
 }
 
 import type { ProviderName, SteerMode } from "../types";
@@ -197,6 +198,12 @@ export interface ProviderSessionConfig {
    * uses this slot for token refresh write-back instead of defaulting to slot 0.
    */
   codexSlot?: number;
+  /**
+   * Antigravity OAuth pool slot selected for this task. When set, the
+   * Antigravity adapter materializes that slot's token file and writes back any
+   * token refresh to the same slot.
+   */
+  antigravitySlot?: number;
   /**
    * Resolved reasoning/effort level for this session (task field, when one
    * exists, → agent-scoped `REASONING_EFFORT_OVERRIDE` → undefined). Resolved

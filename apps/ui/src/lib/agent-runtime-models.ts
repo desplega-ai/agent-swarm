@@ -1,4 +1,7 @@
 import {
+  ANTIGRAVITY_MODELS,
+  antigravityCatalogRef,
+  antigravityKnownEffortLevels,
   buildClaudeShortnameMap,
   CHATGPT_SUBSCRIPTION_PROVIDER,
   chatgptSubscriptionModelId,
@@ -35,7 +38,8 @@ export type LocalHarnessProvider =
   | "cursor"
   | "amp"
   | "grok"
-  | "fx";
+  | "fx"
+  | "antigravity";
 
 /** USD per 1M tokens, as models.dev names the rates. Cache rates are absent for models without prompt caching. */
 export interface ModelCost {
@@ -225,6 +229,10 @@ export function effortLevelsFor(
     const ref = fxCatalogRef(modelId);
     if (!ref) return [];
     ({ providerId, modelId: catalogId } = ref);
+  } else if (harness === "antigravity") {
+    const known = antigravityKnownEffortLevels(modelId);
+    if (known !== null) return known;
+    ({ providerId, modelId: catalogId } = antigravityCatalogRef(modelId));
   } else {
     // The id may hold more slashes (`openrouter/google/gemini-3-flash-preview`).
     const slash = modelId.indexOf("/");
@@ -285,6 +293,7 @@ export const LOCAL_HARNESSES: LocalHarnessProvider[] = [
   "cursor",
   "grok",
   "fx",
+  "antigravity",
   "acp",
 ];
 
@@ -344,6 +353,7 @@ export const HARNESS_LABEL: Record<ProviderName | string, string> = {
   cursor: "Cursor",
   grok: "Grok",
   fx: "fx",
+  antigravity: "Antigravity",
 } satisfies Record<ProviderName, string>;
 
 export function harnessSupportsModelSelection(harness: LocalHarnessProvider): boolean {
@@ -470,6 +480,8 @@ const FALLBACK_MODEL: Record<LocalHarnessProvider, string> = {
   grok: "grok-4.3",
   // The fx regular-tier default (DEFAULT_MODEL_TIER_MAP.fx in src/types.ts).
   fx: "openrouter/deepseek/deepseek-v4.1-flash-1017",
+  // The antigravity regular-tier default (DEFAULT_MODEL_TIER_MAP.antigravity in src/types.ts).
+  antigravity: "gemini-4-carbon",
   acp: "",
 };
 
@@ -653,6 +665,7 @@ export function modelGroupsForHarness(
   if (harness === "cursor") return cursorModelGroups(configs, envPresence, liveCatalog);
   if (harness === "grok") return grokModelGroups(configs, envPresence, liveCatalog);
   if (harness === "fx") return fxModelGroups(configs, envPresence, liveCatalog);
+  if (harness === "antigravity") return antigravityModelGroups(configs, envPresence, liveCatalog);
 
   const snapshotGroups = SNAPSHOT_ORDER.map((providerId) => {
     const meta = SNAPSHOT_META[providerId];
@@ -970,6 +983,60 @@ function fxModelGroups(
   ];
 }
 
+/**
+ * Antigravity native CLI (`agy models`) serves Google Gemini models (via Google
+ * OAuth or GEMINI_API_KEY) and Antigravity-hosted Claude models (via Google OAuth).
+ */
+function hasTruthyFlagConfig(
+  key: string,
+  configs: SwarmConfig[] | undefined,
+  envPresence: Record<string, boolean> | undefined,
+): boolean {
+  const row = configs?.find((c) => c.key === key);
+  if (row) {
+    const normalized = row.value.trim().toLowerCase();
+    return normalized === "true" || normalized === "1";
+  }
+  return Boolean(envPresence?.[key]);
+}
+
+function antigravityModelGroups(
+  configs: SwarmConfig[] | undefined,
+  envPresence: Record<string, boolean> | undefined,
+  liveCatalog?: LiveModelsCatalog | null,
+): ModelGroup[] {
+  const googleCatalog = runtimeSectionModels("google", liveCatalog);
+  const anthropicCatalog = runtimeSectionModels("anthropic", liveCatalog);
+  const hasOAuth =
+    Boolean(
+      configs?.some((c) => /^antigravity_oauth(_\d+)?$/.test(c.key) && Boolean(c.value?.trim())),
+    ) || hasRuntimeCredential("ANTIGRAVITY_OAUTH", configs, envPresence);
+  const hasApiKey = hasRuntimeCredential("GEMINI_API_KEY", configs, envPresence);
+  const hasAdc = hasTruthyFlagConfig("AGY_ADC_AUTH", configs, envPresence);
+
+  const models: ModelOption[] = ANTIGRAVITY_MODELS.map((entry) => {
+    const row = entry.vendor === "anthropic" ? anthropicCatalog[entry.id] : googleCatalog[entry.id];
+    return {
+      id: entry.id,
+      label: entry.label,
+      provider: "Google Antigravity",
+      providerId: entry.vendor === "anthropic" ? "anthropic" : null,
+      requiredKey: "ANTIGRAVITY_OAUTH",
+      ...(row ? catalogFacts(row) : { contextWindow: entry.contextWindow }),
+      reasoningLevels: [...entry.reasoningLevels],
+    };
+  });
+
+  return [
+    {
+      provider: "Google Antigravity",
+      models,
+      requiredKey: "ANTIGRAVITY_OAUTH",
+      enabled: hasOAuth || hasApiKey || hasAdc,
+    },
+  ];
+}
+
 /** Cursor serves every model through one key; see `src/providers/cursor-adapter.ts`. */
 function cursorModelGroups(
   configs: SwarmConfig[] | undefined,
@@ -1174,6 +1241,23 @@ export function findKnownModel(
       requiredKey: meta.requiredKey,
     };
   }
+  // Antigravity-native models not present in the bundled models.dev snapshot
+  // (e.g. gemini-4-neon, gemini-4-carbon, gemini-4-hydrogen). Checked after
+  // SNAPSHOT_ORDER so prefixed Anthropic/OpenAI ids keep their snapshot pricing.
+  const antigravityEntry = ANTIGRAVITY_MODELS.find(
+    (entry) => entry.id === model || `google/${entry.id}` === model,
+  );
+  if (antigravityEntry) {
+    return {
+      id: antigravityEntry.id,
+      label: antigravityEntry.label,
+      provider: "Google Antigravity",
+      providerId: antigravityEntry.vendor === "anthropic" ? "anthropic" : null,
+      requiredKey: "ANTIGRAVITY_OAUTH",
+      contextWindow: antigravityEntry.contextWindow,
+      reasoningLevels: [...antigravityEntry.reasoningLevels],
+    };
+  }
   // Reverse-label fallback. Some adapters report a human label (e.g.
   // pi-mono historically reported `"DeepSeek: DeepSeek V4 Flash"`) instead
   // of a slug. Match against snapshot `name` directly, and against the
@@ -1315,6 +1399,7 @@ export function isLocalHarness(
     value === "cursor" ||
     value === "grok" ||
     value === "fx" ||
+    value === "antigravity" ||
     value === "acp"
   );
 }

@@ -60,7 +60,8 @@ export type PoolKeyCheck = z.infer<typeof PoolKeyCheckSchema>;
 const poolVar = z
   .string()
   .refine(
-    (key) => key !== "CODEX_OAUTH" && CREDENTIAL_POOL_VARS.includes(key),
+    (key) =>
+      key !== "CODEX_OAUTH" && key !== "ANTIGRAVITY_OAUTH" && CREDENTIAL_POOL_VARS.includes(key),
     "Choose a credential pool variable.",
   );
 const getPoolKeys = route({

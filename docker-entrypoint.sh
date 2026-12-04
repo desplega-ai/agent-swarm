@@ -31,7 +31,8 @@ API_ONLY_ENV_KEYS="SECRETS_ENCRYPTION_KEY SECRETS_ENCRYPTION_KEY_FILE \
 SLACK_APP_TOKEN SLACK_SIGNING_SECRET GITHUB_APP_PRIVATE_KEY GITHUB_WEBHOOK_SECRET \
 GITLAB_WEBHOOK_SECRET LINEAR_CLIENT_SECRET LINEAR_SIGNING_SECRET JIRA_CLIENT_SECRET \
 JIRA_WEBHOOK_TOKEN AZURE_DEVOPS_WEBHOOK_SECRET BITBUCKET_WEBHOOK_SECRET \
-AGENTMAIL_WEBHOOK_SECRET API_AGENT_FS_API_KEY TRANSCRIPTION_API_KEY"
+AGENTMAIL_WEBHOOK_SECRET API_AGENT_FS_API_KEY TRANSCRIPTION_API_KEY \
+ANTIGRAVITY_OAUTH_CLIENT_SECRET"
 for api_only_key in $API_ONLY_ENV_KEYS; do
     unset "$api_only_key"
 done
@@ -310,6 +311,37 @@ elif [ "$HARNESS_PROVIDER" = "codex" ]; then
     if [ ! -f "$WORKER_CODEX_HOME/auth.json" ]; then
         echo "Warning: codex provider has no auth.json yet (no OPENAI_API_KEY, no codex_oauth in config store, no pre-existing ~/.codex/auth.json). Worker will park in credential-wait until creds appear in swarm_config."
     fi
+elif [ "$HARNESS_PROVIDER" = "antigravity" ]; then
+    WORKER_AGY_DIR="/home/worker/.gemini/antigravity-cli"
+    WORKER_AGY_TOKEN="$WORKER_AGY_DIR/antigravity-oauth-token"
+    if [ ! -f "$WORKER_AGY_TOKEN" ]; then
+        AGY_OAUTH_SEED=""
+        if [ -n "$API_KEY" ] && [ -n "$MCP_URL" ]; then
+            AGY_OAUTH_SEED=$(curl -sf -H "Authorization: Bearer ${API_KEY}" \
+                "${MCP_URL}/api/config/resolved?includeSecrets=true" \
+                2>/dev/null | jq -r '
+                  (.configs[] | select(.key == "antigravity_oauth_0") | .value // empty),
+                  (.configs[] | select(.key == "antigravity_oauth") | .value // empty)
+                ' 2>/dev/null | head -1)
+        fi
+        if [ -z "$AGY_OAUTH_SEED" ] && [ -n "${ANTIGRAVITY_OAUTH:-}" ]; then
+            AGY_OAUTH_SEED="$ANTIGRAVITY_OAUTH"
+            echo "[entrypoint] No antigravity_oauth_0 in config store; seeding from ANTIGRAVITY_OAUTH env var"
+        fi
+        if [ -n "$AGY_OAUTH_SEED" ]; then
+            if echo "$AGY_OAUTH_SEED" | jq '.' >/dev/null 2>&1; then
+                (umask 077 && mkdir -p "$WORKER_AGY_DIR" && printf '%s\n' "$AGY_OAUTH_SEED" > "$WORKER_AGY_TOKEN")
+                chown -R worker:worker /home/worker/.gemini 2>/dev/null || true
+                chmod 600 "$WORKER_AGY_TOKEN"
+                echo "[entrypoint] Seeded antigravity OAuth credentials (slot 0)"
+            else
+                echo "Warning: antigravity_oauth source is not valid JSON, skipping" >&2
+            fi
+        fi
+    fi
+    if [ ! -f "$WORKER_AGY_TOKEN" ] && [ -z "${GEMINI_API_KEY:-}" ] && [ -z "${AGY_ADC_AUTH:-}" ]; then
+        echo "Warning: antigravity provider has no credentials yet (antigravity_oauth, GEMINI_API_KEY, or AGY_ADC_AUTH). Worker will park in credential-wait until creds appear in swarm_config."
+    fi
 else
     # Claude auth (default) — soft check; TS-level loop blocks if missing.
     # Gateway (ANTHROPIC_AUTH_TOKEN) and cloud (CLAUDE_CODE_USE_*) routes count too.
@@ -399,7 +431,7 @@ echo "=========================="
 #   - rows with exportToEnv=false: they stay server-side (connections, script
 #     credential bindings). An API without the field exports everything.
 swarm_config_env_lines() {
-    jq -r '.configs[] | select((.key | test("^codex_oauth(_[0-9]+)?$") | not) and .key != "HARNESS_PROVIDER" and .key != "CLAUDE_TRANSPORT") | select(.key | test("^[A-Za-z_][A-Za-z0-9_]*$")) | select(.exportToEnv != false) | "\(.key)=" + (.value | @sh)' "$1"
+    jq -r '.configs[] | select((.key | test("^(codex|antigravity)_oauth(_[0-9]+)?$") | not) and .key != "HARNESS_PROVIDER" and .key != "CLAUDE_TRANSPORT") | select(.key | test("^[A-Za-z_][A-Za-z0-9_]*$")) | select(.exportToEnv != false) | "\(.key)=" + (.value | @sh)' "$1"
 }
 
 # Names of exportToEnv=false rows, so a copy in the container env is dropped too.
@@ -418,7 +450,7 @@ if [ -n "$AGENT_ID" ]; then
         CONFIG_COUNT=$(jq '.configs | length' /tmp/swarm_config.json 2>/dev/null || echo "0")
         if [ "$CONFIG_COUNT" -gt 0 ]; then
             echo "Found $CONFIG_COUNT config entries, exporting as env vars..."
-            SKIPPED_NONIDENT=$(jq -r '.configs[] | select((.key | test("^codex_oauth(_[0-9]+)?$") | not) and .key != "HARNESS_PROVIDER" and .key != "CLAUDE_TRANSPORT") | select(.key | test("^[A-Za-z_][A-Za-z0-9_]*$") | not) | .key' /tmp/swarm_config.json 2>/dev/null || true)
+            SKIPPED_NONIDENT=$(jq -r '.configs[] | select((.key | test("^(codex|antigravity)_oauth(_[0-9]+)?$") | not) and .key != "HARNESS_PROVIDER" and .key != "CLAUDE_TRANSPORT") | select(.key | test("^[A-Za-z_][A-Za-z0-9_]*$") | not) | .key' /tmp/swarm_config.json 2>/dev/null || true)
             if [ -n "$SKIPPED_NONIDENT" ]; then
                 echo "[entrypoint] debug: skipping non-identifier config keys (not valid POSIX shell variable names, still available via headerConfigKeys): $(echo "$SKIPPED_NONIDENT" | tr '\n' ' ')"
             fi
@@ -983,7 +1015,7 @@ elif [ -n "$AGENT_ID" ] && [ -n "$API_KEY" ] && [ -n "$MCP_BASE_URL" ]; then
             if [ -n "$SKILL_NAME" ] && [ "$SKILL_NAME" != "null" ]; then
                 # Same rule as the runner-side writer (src/utils/skill-fs-writer.ts).
                 SKILL_NAME=$(printf '%s' "$SKILL_NAME" | tr -c 'a-zA-Z0-9_-' '_')
-                for skill_dir in "$SKILL_HOME/.claude/skills/$SKILL_NAME" "$SKILL_HOME/.pi/agent/skills/$SKILL_NAME" "$SKILL_HOME/.codex/skills/$SKILL_NAME"; do
+                for skill_dir in "$SKILL_HOME/.claude/skills/$SKILL_NAME" "$SKILL_HOME/.pi/agent/skills/$SKILL_NAME" "$SKILL_HOME/.codex/skills/$SKILL_NAME" "$SKILL_HOME/.gemini/config/skills/$SKILL_NAME"; do
                     # The skill trees are worker-owned, so skip a path that resolves through a symlink.
                     if [ "$(realpath -m -- "$skill_dir/SKILL.md")" != "$skill_dir/SKILL.md" ]; then
                         echo "[entrypoint] Warning: not syncing ${skill_dir}/SKILL.md: it resolves through a symlink"
@@ -1018,6 +1050,7 @@ fi
 chown -R worker:worker /home/worker/.claude/skills 2>/dev/null || true
 chown -R worker:worker /home/worker/.pi/agent/skills 2>/dev/null || true
 chown -R worker:worker /home/worker/.codex/skills 2>/dev/null || true
+chown -R worker:worker /home/worker/.gemini 2>/dev/null || true
 chown -R worker:worker /home/worker/.agents/skills 2>/dev/null || true
 
 echo ""
