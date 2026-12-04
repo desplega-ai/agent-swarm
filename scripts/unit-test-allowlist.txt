@@ -45,6 +45,8 @@ src/hooks/  # harness hooks, worker runtime
 src/prompts/  # prompt-template registry, worker runtime
 src/claude.ts  # Claude CLI launcher, worker runtime
 src/tests/acp-adapter.test.ts  # the ACP subprocess environment is built inside the worker harness, which the contract E2E suite never starts
+src/tests/antigravity-adapter.test.ts  # the Antigravity CLI adapter runs inside the worker harness with a fake agy subprocess, which the contract E2E suite never starts
+src/tests/antigravity-login.test.ts  # interactive CLI login command driven with a fake agy binary and local emulate Google OAuth server, which the black-box API suite never runs
 
 # Tooling and packages.
 packages/  # workspace packages with their own unit suites
@@ -113,3 +115,4 @@ src/tests/pretty-print-error-label.test.ts  # the worker pretty printer runs onl
 src/tests/script-runs-limit-stop.test.ts  # a process stop that rejects after the over-limit journal commit needs an injected script executor whose terminatePid fails; the black-box API runs the real executor and cannot make SIGTERM fail
 src/tests/memory-batch-embed-commit.test.ts  # counting embedBatch calls from a batch indexed inside a transaction that rolls back needs a spy on the in-process provider and a caller-owned transaction; the black-box API exposes neither
 src/tests/workflow-script-step-runs.test.ts  # a workflow step history write that is slow or refused needs setScriptStepRunWriterForTests injected in-process; the black-box API always uses the real database, so a scenario cannot delay or reject that insert and check the step outcome
+src/tests/antigravity-oauth.test.ts  # OAuth PKCE/exchange and CLI auth flows are exercised against an ephemeral in-process emulate Google OAuth server (ANTIGRAVITY_OAUTH_BASE_URL) and fake agy binary (AGY_BINARY), which the black-box E2E SUT cannot swap per case because its env is fixed at boot
