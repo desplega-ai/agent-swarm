@@ -19,6 +19,7 @@ import type { WrappedAudio } from "./audio";
 import { Backdrop, moodFor } from "./backdrop";
 import { BrandLogo } from "./brand";
 import { canCopyImage, copyPng, downloadBlob, slidePng } from "./export";
+import { MusicBar } from "./music-bar";
 import { PageFrame } from "./page-frame";
 import { SNAPPY, SWIFT } from "./parts";
 import { SideDancers } from "./side-dancers";
@@ -176,7 +177,7 @@ export function Stories({
 }) {
   const reduced = useReducedMotion() ?? false;
   // The full-screen page keeps room for its title bar above the card.
-  const scale = useStageScale(variant === "page" ? 168 : 64);
+  const scale = useStageScale(variant === "page" ? 196 : 92);
   const location = useLocation();
   const hidden = useDocumentHidden();
   const [paused, setPaused] = useState(false);
@@ -605,6 +606,7 @@ export function Stories({
           </span>
         )}
       </div>
+      <MusicBar audio={audio} width={STAGE_W * scale} />
     </div>
   );
 }

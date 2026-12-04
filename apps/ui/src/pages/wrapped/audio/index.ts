@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { renderSfx, SFX_SAMPLE_RATE } from "./synth";
-// A 64 s instrumental made with ElevenLabs Music. Vite emits it as its own
-// file: the browser fetches it only on Start.
+// The Wrapped song (3:26, made with Suno). Vite emits it as its own file: the
+// browser fetches it only on Start, and streams it through an audio element.
 import trackUrl from "./track.mp3";
 
 export type SfxName = "tick" | "print" | "reveal" | "fanfare";
@@ -13,6 +13,10 @@ export interface WrappedAudio {
   /** Call from a click handler (autoplay policy). Loads the track and loops it. */
   start(): void;
   stop(): void;
+  /** Where the song is, in seconds. Null until the browser knows its length. */
+  tuneTime(): { time: number; duration: number } | null;
+  /** Jump to a point of the song, 0 (the start) to 1. Call from a click or key handler. */
+  seek(fraction: number): void;
   /** No-op when muted or before `start`. */
   sfx(name: SfxName): void;
 }
@@ -36,8 +40,6 @@ function writeMuted(muted: boolean) {
   }
 }
 
-/** The track fades over its last seconds, so the loop point is not a hard cut. */
-const LOOP_FADE_S = 1.5;
 const TRACK_GAIN = 0.7;
 
 function toBuffer(ctx: AudioContext, data: Float32Array, rate: number): AudioBuffer {
@@ -46,46 +48,31 @@ function toBuffer(ctx: AudioContext, data: Float32Array, rate: number): AudioBuf
   return buf;
 }
 
-async function loadTrack(ctx: AudioContext): Promise<AudioBuffer> {
-  const res = await fetch(trackUrl);
-  if (!res.ok) throw new Error(`Wrapped track: ${res.status}`);
-  const buf = await ctx.decodeAudioData(await res.arrayBuffer());
-  const fade = Math.min(buf.length, Math.round(LOOP_FADE_S * buf.sampleRate));
-  for (let c = 0; c < buf.numberOfChannels; c++) {
-    const data = buf.getChannelData(c);
-    for (let i = 0; i < fade; i++) data[data.length - 1 - i] *= i / fade;
-  }
-  return buf;
-}
-
 export function useWrappedAudio(): WrappedAudio {
   const [muted, setMuted] = useState(readMuted);
   const mutedRef = useRef(muted);
   const ctxRef = useRef<AudioContext | null>(null);
   const masterRef = useRef<GainNode | null>(null);
-  const tuneRef = useRef<{ src: AudioBufferSourceNode; gain: GainNode } | null>(null);
-  const trackRef = useRef<Promise<AudioBuffer> | null>(null);
-  /** Rises on every start and stop: a track that loads late for an old start stays silent. */
-  const playRef = useRef(0);
+  const tuneRef = useRef<{ el: HTMLAudioElement; gain: GainNode } | null>(null);
+  /** The pause that follows a fade out. A new start cancels it. */
+  const pauseTimer = useRef<number | undefined>(undefined);
   const sfxCache = useRef(new Map<SfxName, AudioBuffer>());
   /** True from `start` to `stop`: the tune plays or is loading. */
   const wantTuneRef = useRef(false);
 
   const fadeOutTune = useCallback(() => {
-    playRef.current++;
     const ctx = ctxRef.current;
     const tune = tuneRef.current;
-    tuneRef.current = null;
     if (!ctx || !tune) return;
     const t = ctx.currentTime;
     tune.gain.gain.cancelScheduledValues(t);
     tune.gain.gain.setValueAtTime(tune.gain.gain.value, t);
     tune.gain.gain.linearRampToValueAtTime(0, t + 0.25);
-    tune.src.stop(t + 0.3);
-    tune.src.onended = () => {
-      tune.src.disconnect();
-      tune.gain.disconnect();
-    };
+    window.clearTimeout(pauseTimer.current);
+    pauseTimer.current = window.setTimeout(() => {
+      tune.el.pause();
+      tune.el.currentTime = 0;
+    }, 300);
   }, []);
 
   const toggleMuted = useCallback(() => {
@@ -117,31 +104,30 @@ export function useWrappedAudio(): WrappedAudio {
     void ctx.resume();
     // Already playing or loading: a second start must not restart the tune.
     if (wantTuneRef.current) return;
+    const master = masterRef.current;
+    if (!master) return;
     wantTuneRef.current = true;
-    fadeOutTune();
-    const play = playRef.current;
-    const live = ctx;
-    trackRef.current ??= loadTrack(live);
-    trackRef.current
-      .then((buffer) => {
-        const master = masterRef.current;
-        if (play !== playRef.current || ctxRef.current !== live || !master) return;
-        const src = live.createBufferSource();
-        src.buffer = buffer;
-        src.loop = true;
-        const gain = live.createGain();
-        gain.gain.value = 0;
-        gain.gain.linearRampToValueAtTime(TRACK_GAIN, live.currentTime + 0.4);
-        src.connect(gain).connect(master);
-        src.start();
-        tuneRef.current = { src, gain };
-      })
-      .catch(() => {
-        // No track (offline, blocked): the story runs with the sound effects only.
-        trackRef.current = null;
-        wantTuneRef.current = false;
-      });
-  }, [fadeOutTune]);
+    window.clearTimeout(pauseTimer.current);
+    let tune = tuneRef.current;
+    if (!tune) {
+      const el = new Audio(trackUrl);
+      el.loop = true;
+      el.preload = "auto";
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      ctx.createMediaElementSource(el).connect(gain).connect(master);
+      tune = { el, gain };
+      tuneRef.current = tune;
+    }
+    const t = ctx.currentTime;
+    tune.gain.gain.cancelScheduledValues(t);
+    tune.gain.gain.setValueAtTime(tune.gain.gain.value, t);
+    tune.gain.gain.linearRampToValueAtTime(TRACK_GAIN, t + 0.4);
+    // No track (offline, blocked) or no gesture yet: the next tap tries again.
+    tune.el.play().catch(() => {
+      wantTuneRef.current = false;
+    });
+  }, []);
 
   const sfx = useCallback((name: SfxName) => {
     const ctx = ctxRef.current;
@@ -163,6 +149,27 @@ export function useWrappedAudio(): WrappedAudio {
     fadeOutTune();
   }, [fadeOutTune]);
 
+  const tuneTime = useCallback(() => {
+    const el = tuneRef.current?.el;
+    if (!el || !Number.isFinite(el.duration) || el.duration <= 0) return null;
+    return { time: el.currentTime, duration: el.duration };
+  }, []);
+
+  const seek = useCallback(
+    (fraction: number) => {
+      start();
+      const el = tuneRef.current?.el;
+      if (!el) return;
+      const jump = () => {
+        el.currentTime = Math.max(0, Math.min(1, fraction)) * el.duration;
+      };
+      // Before the length is known there is nothing to jump to yet.
+      if (el.readyState >= 1) jump();
+      else el.addEventListener("loadedmetadata", jump, { once: true });
+    },
+    [start],
+  );
+
   // A reload in the middle of the story skips the Start click, and a browser
   // plays no sound before a gesture. So the first tap or key anywhere starts
   // the tune (silent when muted). `stop` runs only when the story unmounts.
@@ -183,10 +190,10 @@ export function useWrappedAudio(): WrappedAudio {
     const cache = sfxCache.current;
     return () => {
       wantTuneRef.current = false;
-      playRef.current++;
-      tuneRef.current?.src.stop();
+      window.clearTimeout(pauseTimer.current);
+      tuneRef.current?.el.pause();
+      tuneRef.current?.el.removeAttribute("src");
       tuneRef.current = null;
-      trackRef.current = null;
       cache.clear();
       void ctxRef.current?.close();
       ctxRef.current = null;
@@ -194,5 +201,5 @@ export function useWrappedAudio(): WrappedAudio {
     };
   }, []);
 
-  return { muted, toggleMuted, start, stop, sfx };
+  return { muted, toggleMuted, start, stop, sfx, tuneTime, seek };
 }
