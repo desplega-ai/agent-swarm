@@ -2194,6 +2194,9 @@ export interface ScriptRun {
   objectScriptId?: string;
   objectId?: string;
   objectMethod?: string;
+  /** Set on a workflow swarm-script step's row: its run and step (output stays on the step). */
+  workflowRunId?: string;
+  sourceStepId?: string;
 }
 
 export type ScriptRunListItem = Omit<ScriptRun, "source" | "args" | "output">;
@@ -4578,6 +4581,7 @@ export type AppRow = Record<string, unknown> & {
 export type OnboardingStepId =
   | "connect"
   | "name"
+  | "source"
   | "ai"
   | "agents"
   | "memory"
@@ -4709,6 +4713,7 @@ export type OnboardingAction =
   | { action: "view"; step: OnboardingStepId }
   | { action: "complete"; step: "connect"; method: "api_key" }
   | { action: "complete"; step: "name"; method: "custom_name" | "default_name" }
+  | { action: "complete"; step: "source"; method: AcquisitionSource }
   | { action: "complete"; step: "ai"; method: OnboardingAiMethod }
   | { action: "complete"; step: "agents"; method: OnboardingAgentsMethod }
   | { action: "complete"; step: "integrations"; method: OnboardingIntegrationMethod }

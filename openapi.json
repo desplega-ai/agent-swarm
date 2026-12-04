@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Agent Swarm API",
-    "version": "2.16.6",
+    "version": "2.16.7",
     "description": "Multi-agent orchestration API for Claude Code, Codex, and Gemini CLI. Enables task distribution, agent communication, and service discovery.\n\nMCP tools are documented separately in [MCP.md](./MCP.md)."
   },
   "servers": [
@@ -4684,6 +4684,12 @@
             "type": "string"
           },
           "sourceTaskId": {
+            "type": "string"
+          },
+          "sourceStepId": {
+            "type": "string"
+          },
+          "workflowRunId": {
             "type": "string"
           }
         },
@@ -39745,6 +39751,7 @@
                           "enum": [
                             "connect",
                             "name",
+                            "source",
                             "ai",
                             "agents",
                             "memory",
@@ -39868,6 +39875,69 @@
                                   "enum": [
                                     "custom_name",
                                     "default_name",
+                                    null
+                                  ]
+                                },
+                                "errorClass": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ],
+                                  "enum": [
+                                    "auth",
+                                    "network",
+                                    "timeout",
+                                    "dimension",
+                                    "model",
+                                    "endpoint",
+                                    "not_enabled",
+                                    "expired",
+                                    "unknown",
+                                    null
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "status",
+                                "at",
+                                "method",
+                                "errorClass"
+                              ]
+                            },
+                            "source": {
+                              "type": "object",
+                              "properties": {
+                                "status": {
+                                  "type": "string",
+                                  "enum": [
+                                    "todo",
+                                    "done",
+                                    "skipped",
+                                    "failed"
+                                  ]
+                                },
+                                "at": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ],
+                                  "format": "date-time"
+                                },
+                                "method": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ],
+                                  "enum": [
+                                    "search",
+                                    "github",
+                                    "social",
+                                    "colleague",
+                                    "newsletter",
+                                    "event",
+                                    "ai_assistant",
+                                    "hacker_news",
+                                    "other",
                                     null
                                   ]
                                 },
@@ -40253,6 +40323,7 @@
                           "required": [
                             "connect",
                             "name",
+                            "source",
                             "ai",
                             "agents",
                             "memory",
@@ -40526,6 +40597,7 @@
                         "enum": [
                           "connect",
                           "name",
+                          "source",
                           "ai",
                           "agents",
                           "memory",
@@ -40590,6 +40662,43 @@
                         "enum": [
                           "custom_name",
                           "default_name"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "step",
+                      "method"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "complete"
+                        ]
+                      },
+                      "step": {
+                        "type": "string",
+                        "enum": [
+                          "source"
+                        ]
+                      },
+                      "method": {
+                        "type": "string",
+                        "enum": [
+                          "search",
+                          "github",
+                          "social",
+                          "colleague",
+                          "newsletter",
+                          "event",
+                          "ai_assistant",
+                          "hacker_news",
+                          "other"
                         ]
                       }
                     },
@@ -40745,6 +40854,7 @@
                         "type": "string",
                         "enum": [
                           "name",
+                          "source",
                           "ai",
                           "agents",
                           "memory",
@@ -40774,6 +40884,7 @@
                         "enum": [
                           "connect",
                           "name",
+                          "source",
                           "ai",
                           "agents",
                           "memory",
@@ -40908,6 +41019,7 @@
                           "enum": [
                             "connect",
                             "name",
+                            "source",
                             "ai",
                             "agents",
                             "memory",
@@ -41031,6 +41143,69 @@
                                   "enum": [
                                     "custom_name",
                                     "default_name",
+                                    null
+                                  ]
+                                },
+                                "errorClass": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ],
+                                  "enum": [
+                                    "auth",
+                                    "network",
+                                    "timeout",
+                                    "dimension",
+                                    "model",
+                                    "endpoint",
+                                    "not_enabled",
+                                    "expired",
+                                    "unknown",
+                                    null
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "status",
+                                "at",
+                                "method",
+                                "errorClass"
+                              ]
+                            },
+                            "source": {
+                              "type": "object",
+                              "properties": {
+                                "status": {
+                                  "type": "string",
+                                  "enum": [
+                                    "todo",
+                                    "done",
+                                    "skipped",
+                                    "failed"
+                                  ]
+                                },
+                                "at": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ],
+                                  "format": "date-time"
+                                },
+                                "method": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ],
+                                  "enum": [
+                                    "search",
+                                    "github",
+                                    "social",
+                                    "colleague",
+                                    "newsletter",
+                                    "event",
+                                    "ai_assistant",
+                                    "hacker_news",
+                                    "other",
                                     null
                                   ]
                                 },
@@ -41416,6 +41591,7 @@
                           "required": [
                             "connect",
                             "name",
+                            "source",
                             "ai",
                             "agents",
                             "memory",
@@ -58694,6 +58870,18 @@
           },
           {
             "schema": {
+              "type": "string",
+              "enum": [
+                "workflow",
+                "direct"
+              ]
+            },
+            "required": false,
+            "name": "source",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "integer",
               "minimum": 1,
               "maximum": 500
@@ -58784,6 +58972,12 @@
                             "type": "string"
                           },
                           "requestedByUserId": {
+                            "type": "string"
+                          },
+                          "sourceStepId": {
+                            "type": "string"
+                          },
+                          "workflowRunId": {
                             "type": "string"
                           }
                         },
