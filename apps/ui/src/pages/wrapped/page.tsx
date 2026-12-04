@@ -33,7 +33,6 @@ import { ModelsSlide } from "./slides/models";
 import { hasNight, NightSlide } from "./slides/night";
 import { PersonNumbersSlide, PersonPending } from "./slides/person";
 import { PersonaSlide } from "./slides/persona";
-import { PERSONA_IDS } from "./slides/persona-visuals";
 import { hasRecords, RecordsSlide } from "./slides/records";
 import { RhythmSlide } from "./slides/rhythm";
 import { SavingsSlide, savingsHeadline } from "./slides/savings";
@@ -46,7 +45,7 @@ import { TypeSlide } from "./slides/type";
 import { WordsSlide } from "./slides/words";
 import { YearSlide } from "./slides/year";
 import { Stories, type StorySlide } from "./stories";
-import type { PersonaId, PersonWrapped, WrappedWindow } from "./types";
+import type { WrappedWindow } from "./types";
 import "./wrapped.css";
 
 /** No swarm ran before this year. */
@@ -62,20 +61,6 @@ function lastDayIndex(window: WrappedWindow, year: number): number {
   const end = new Date(new Date(window.to).getTime() - 1);
   const day = new Date(end.getFullYear(), end.getMonth(), end.getDate()).getTime();
   return Math.round((day - new Date(year, 0, 1).getTime()) / 86_400_000);
-}
-
-/**
- * Dev only: `?persona=<id>` shows that persona's slide for the picked person,
- * to review every drawing against real data. Production ignores it.
- */
-function withPersonaPreview(person: PersonWrapped | null, id: string | null): PersonWrapped | null {
-  if (!import.meta.env.DEV || !person?.persona || !id) return person;
-  if (!(PERSONA_IDS as string[]).includes(id)) return person;
-  const title = `The ${id
-    .split("-")
-    .map((w) => (w === "pr" ? "PR" : w.charAt(0).toUpperCase() + w.slice(1)))
-    .join(" ")}`;
-  return { ...person, persona: { ...person.persona, id: id as PersonaId, title } };
 }
 
 /**
@@ -158,7 +143,7 @@ export function WrappedStories({
 
   const swarm = swarmQuery.data;
   const people = peopleQuery.data ?? [];
-  const person = withPersonaPreview(personQuery.data ?? null, searchParams.get("persona"));
+  const person = personQuery.data ?? null;
   const personName = person?.name ?? people.find((p) => p.userId === userId)?.name ?? "this person";
   const lastMonth = swarm ? lastMonthOf(swarm.window) : 11;
   // A swarm below the data minimum has no chapter: the cover says so and nothing follows.

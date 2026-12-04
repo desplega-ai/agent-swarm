@@ -316,10 +316,10 @@ Vendored per-icon into `src/components/icons/`: we own the files; they run on `m
 
 ## 8. Scoped exception: Swarm Wrapped
 
-Swarm Wrapped (`src/pages/wrapped/`) is the year in review: a separate full-screen surface outside the app shell, opened on purpose, made to celebrate. Only inside that module, three rules relax:
+Swarm Wrapped (`src/pages/wrapped/`) is the year in review: a separate surface, full screen or as an overlay on the dashboard, made to celebrate. The viewer opens it from the header button, and it opens once by itself in its season. Only inside that module, three rules relax:
 
-- **Decorative motion** is allowed: count-ups, bars that grow, hex cells that light up, the receipt that prints.
-- **Animation length** may pass the 300ms budget (slide fades, count-ups of about 1.3s, the 6s story timer, which is linear because it is a timer).
+- **Decorative motion** is allowed: count-ups, bars that grow, hex cells that light up, the receipt that prints, the joke beat before a slide, the 3D mascot renders and the dancers beside the card.
+- **Animation length** may pass the 300ms budget (slide fades, count-ups of about 1.3s, the story timer of 5.5 to 7.2s per slide, which is linear because it is a timer).
 - **Amber on decoration** is allowed: glows, the amber persona slide, the receipt stamp.
 
-Everything else still applies: semantic tokens only (`check:tokens`), `transform` and `opacity` only, reduced motion (fades only, no auto-advance), WCAG 2.2.2 (a pause control for the auto-advance), focus rings, and accessible names. The receipt paper and ink are the one local color set: CSS variables in `src/pages/wrapped/wrapped.css`. The exception does not extend to any other surface, including the Wrapped entry points in the header and Settings.
+Everything else still applies: semantic tokens only (`check:tokens`), `transform` and `opacity` only, reduced motion (fades only, no auto-advance), WCAG 2.2.2 (a pause control for the auto-advance), focus rings, and accessible names. The receipt paper and ink are the one local color set: CSS variables in `src/pages/wrapped/wrapped.css`. The module also ships its own media (a song, mascot renders, dancer loops): the browser fetches them only when Wrapped opens. The exception does not extend to any other surface, including the Wrapped entry points in the header and Settings.
