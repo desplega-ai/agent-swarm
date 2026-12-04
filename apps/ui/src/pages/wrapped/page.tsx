@@ -433,6 +433,7 @@ export function WrappedStories({
           swarm={swarm}
           person={person}
           swarmName={swarmName}
+          mine={userId !== null && userId === meId}
           sfx={(name) => audio.sfx(name)}
           onReplay={() => goTo(0)}
         />

@@ -31,10 +31,10 @@ function titleLines(title: string): string[] {
  * A title that always fits the stage width: an estimate from the longest
  * line, then a measured shrink when a wide glyph still overflows.
  */
-function PersonaTitle({ title }: { title: string }) {
+export function PersonaTitle({ title, max = TITLE_MAX }: { title: string; max?: number }) {
   const lines = titleLines(title);
   const longest = Math.max(...lines.map((line) => line.length));
-  const estimate = Math.min(TITLE_MAX, Math.floor(TITLE_WIDTH / (longest * 0.52)));
+  const estimate = Math.min(max, Math.floor(TITLE_WIDTH / (longest * 0.52)));
   const [size, setSize] = useState(estimate);
   const ref = useRef<HTMLHeadingElement>(null);
 
@@ -65,7 +65,7 @@ function PersonaTitle({ title }: { title: string }) {
 }
 
 /** The facts under the persona: from the data layer, else three generic ones. */
-function personaFacts(person: PersonWrapped, persona: Persona): PersonaFact[] {
+export function personaFacts(person: PersonWrapped, persona: Persona): PersonaFact[] {
   if (Array.isArray(persona.facts) && persona.facts.length > 0) return persona.facts.slice(0, 3);
   return [
     person.peakHour != null ? { label: "Peak hour", value: fmtHour(person.peakHour) } : null,

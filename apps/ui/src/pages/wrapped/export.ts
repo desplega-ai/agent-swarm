@@ -22,6 +22,23 @@ export async function receiptPng(node: HTMLElement): Promise<Blob> {
   );
 }
 
+/** The profile card is a square: drawn at this size, exported at `PROFILE_PNG`. */
+export const PROFILE_SIZE = 420;
+export const PROFILE_PNG = 1080;
+
+/** The profile card node as a 1080 x 1080 PNG, like the receipt. */
+export async function profilePng(node: HTMLElement): Promise<Blob> {
+  await document.fonts.ready;
+  return withFontImports(() =>
+    domToBlob(node, {
+      width: PROFILE_SIZE,
+      height: PROFILE_SIZE,
+      scale: PROFILE_PNG / PROFILE_SIZE,
+      type: "image/png",
+    }),
+  );
+}
+
 /** A story slide exports at the Stories size: 1080 px wide, 9:16. */
 export const SLIDE_PNG_W = 1080;
 /** The viewer's controls carry this attribute: they stay out of the image. */

@@ -50,7 +50,11 @@ const BODY = "absolute inset-0 flex flex-col px-7 pt-[84px] pb-[30px]";
  * every keyframe with the story.
  */
 export function IntroBeat({ intro, paused }: { intro: SlideIntro; paused: boolean }) {
-  const words = intro.line.split(" ");
+  // One box per sentence: the line breaks between sentences before it breaks inside one.
+  let count = 0;
+  const sentences = intro.line
+    .split(/(?<=[.?!])\s+/)
+    .map((sentence) => sentence.split(" ").map((word) => ({ word, i: count++ })));
   return (
     <motion.div
       aria-hidden="true"
@@ -60,10 +64,19 @@ export function IntroBeat({ intro, paused }: { intro: SlideIntro; paused: boolea
       style={{ transformPerspective: 1000 }}
     >
       <p className="text-balance text-[34px] font-semibold leading-[1.12] tracking-[-0.025em] text-foreground">
-        {words.map((word, i) => (
-          <span key={i} className="wi-word" style={{ "--d": `${120 + i * 80}ms` } as CSSProperties}>
-            {word}
-            {i < words.length - 1 ? " " : null}
+        {sentences.map((words, s) => (
+          <span key={words[0]?.i} className="inline-block">
+            {words.map(({ word, i }, w) => (
+              <span
+                key={i}
+                className="wi-word"
+                style={{ "--d": `${120 + i * 80}ms` } as CSSProperties}
+              >
+                {word}
+                {w < words.length - 1 ? " " : null}
+              </span>
+            ))}
+            {s < sentences.length - 1 ? " " : null}
           </span>
         ))}
       </p>
