@@ -1,6 +1,6 @@
 /**
- * PNG export of the receipt share card, with `modern-screenshot` like the
- * page screenshot of the session panel.
+ * PNG export of the receipt share card and of one story slide, with
+ * `modern-screenshot` like the page screenshot of the session panel.
  */
 import { domToBlob } from "modern-screenshot";
 import { withFontImports } from "@/components/session-panel/page-screenshot";
@@ -19,6 +19,38 @@ export async function receiptPng(node: HTMLElement): Promise<Blob> {
   await document.fonts.ready;
   return withFontImports(() =>
     domToBlob(node, { width: RECEIPT_W, height: RECEIPT_H, scale: 1, type: "image/png" }),
+  );
+}
+
+/** A story slide exports at the Stories size: 1080 px wide, 9:16. */
+export const SLIDE_PNG_W = 1080;
+/** The viewer's controls carry this attribute: they stay out of the image. */
+export const EXPORT_HIDE_ATTR = "data-export-hide";
+/** Text that only the image shows (the year, the site) carries this one. */
+export const EXPORT_ONLY_ATTR = "data-export-only";
+
+/**
+ * The story stage as a PNG, 1080 px wide. The stage sits scaled and rounded
+ * in the page: the copy is drawn at its design size with square corners, so
+ * the image fills its frame. Controls are left out and the export-only text
+ * turns visible.
+ */
+export async function slidePng(stage: HTMLElement, width: number, height: number): Promise<Blob> {
+  await document.fonts.ready;
+  return withFontImports(() =>
+    domToBlob(stage, {
+      width,
+      height,
+      scale: SLIDE_PNG_W / width,
+      type: "image/png",
+      style: { transform: "none", borderRadius: "0", borderColor: "transparent" },
+      filter: (node) => !(node instanceof Element && node.hasAttribute(EXPORT_HIDE_ATTR)),
+      onCloneEachNode: (cloned) => {
+        if (cloned instanceof HTMLElement && cloned.hasAttribute(EXPORT_ONLY_ATTR)) {
+          cloned.style.opacity = "1";
+        }
+      },
+    }),
   );
 }
 

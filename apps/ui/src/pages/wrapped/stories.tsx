@@ -1,4 +1,4 @@
-import { Maximize2, Pause, Play, Volume2, VolumeX, X } from "lucide-react";
+import { Copy, Download, Maximize2, Pause, Play, Volume2, VolumeX, X } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion, useSpring } from "motion/react";
 import {
   type CSSProperties,
@@ -11,12 +11,14 @@ import {
   useState,
 } from "react";
 import { Link, useLocation } from "react-router-dom";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { cn } from "@/lib/utils";
 import type { WrappedAudio } from "./audio";
 import { Backdrop, moodFor } from "./backdrop";
 import { BrandLogo } from "./brand";
+import { canCopyImage, copyPng, downloadBlob, slidePng } from "./export";
 import { PageFrame } from "./page-frame";
 import { SNAPPY, SWIFT } from "./parts";
 import { SideDancers } from "./side-dancers";
@@ -193,6 +195,37 @@ export function Stories({
     if (autoAdvance) setPaused((p) => !p);
   };
 
+  // The slide as an image. The timer stops first, so the slide in the image
+  // is the slide on screen.
+  const [exporting, setExporting] = useState<"download" | "copy" | null>(null);
+  const canCopy = canCopyImage();
+  const exportSlide = async (how: "download" | "copy") => {
+    const stage = stageRef.current;
+    if (!stage || exporting || !slide) return;
+    if (autoAdvance) setPaused(true);
+    setExporting(how);
+    const png = slidePng(stage, STAGE_W, STAGE_H);
+    try {
+      if (how === "copy") {
+        // The clipboard takes the promise: Safari allows the write only inside the click.
+        await copyPng(png);
+        toast.success("Slide copied");
+      } else {
+        const fileName = `swarm-wrapped-${year}-${slide.key}.png`;
+        downloadBlob(await png, fileName);
+        toast.success(`Saved ${fileName}`);
+      }
+    } catch {
+      toast.error(
+        how === "copy"
+          ? "Could not copy the image. Download it instead."
+          : "Could not make the image. Try again.",
+      );
+    } finally {
+      setExporting(null);
+    }
+  };
+
   const latest = useRef({ next, prev, togglePause });
   latest.current = { next, prev, togglePause };
   useEffect(() => {
@@ -316,7 +349,7 @@ export function Stories({
               amber ? "text-primary-foreground" : "text-foreground",
             )}
           >
-            <div className="flex gap-1" aria-hidden="true">
+            <div className="flex gap-1" aria-hidden="true" data-export-hide>
               {slides.map((s, i) => (
                 <span
                   key={s.key}
@@ -358,8 +391,16 @@ export function Stories({
               <div className="flex items-center gap-2 text-xs font-semibold">
                 <BrandLogo size={22} />
                 Swarm Wrapped
+                {/* Only the exported image shows the year here. */}
+                <span
+                  data-export-only
+                  aria-hidden="true"
+                  className={cn("font-mono opacity-0", !amber && "text-primary")}
+                >
+                  {year}
+                </span>
               </div>
-              <div className="pointer-events-auto flex items-center gap-1">
+              <div className="pointer-events-auto flex items-center gap-1" data-export-hide>
                 {paused && autoAdvance ? (
                   <span
                     className={cn(
@@ -433,6 +474,17 @@ export function Stories({
               {slide.content}
             </motion.article>
           </AnimatePresence>
+          {/* Only the exported image shows where the slide comes from. */}
+          <p
+            data-export-only
+            aria-hidden="true"
+            className={cn(
+              "pointer-events-none absolute inset-x-0 bottom-2.5 z-30 text-center font-mono text-[9px] tracking-[0.08em] opacity-0",
+              amber ? "text-primary-foreground/70" : "text-muted-foreground",
+            )}
+          >
+            agent-swarm.dev
+          </p>
         </section>
       </motion.div>
 
@@ -449,6 +501,31 @@ export function Stories({
             <span aria-hidden="true">·</span>
             <Kbd aria-hidden="true">Space</Kbd>
             <span>to pause</span>
+          </span>
+        )}
+        {/* A slide that waits for the viewer holds controls, not a picture. */}
+        {slide.wait ? null : (
+          <span className="ml-2 inline-flex items-center gap-1">
+            <ExportButton
+              label="Download this slide as a PNG"
+              busy={exporting === "download"}
+              disabled={exporting !== null}
+              onClick={() => void exportSlide("download")}
+            >
+              <Download />
+              PNG
+            </ExportButton>
+            {canCopy ? (
+              <ExportButton
+                label="Copy this slide as an image"
+                busy={exporting === "copy"}
+                disabled={exporting !== null}
+                onClick={() => void exportSlide("copy")}
+              >
+                <Copy />
+                Copy
+              </ExportButton>
+            ) : null}
           </span>
         )}
       </div>
@@ -497,6 +574,38 @@ function ChromeButton({
     >
       {children}
     </Button>
+  );
+}
+
+/** A small text button under the stage: the slide as an image. */
+function ExportButton({
+  label,
+  busy,
+  disabled,
+  onClick,
+  children,
+}: {
+  label: string;
+  busy: boolean;
+  disabled: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      aria-busy={busy}
+      disabled={disabled}
+      onClick={onClick}
+      className={cn(
+        "inline-flex h-5 items-center gap-1 rounded-sm border border-border bg-muted/60 px-1.5 font-mono text-[10px] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 disabled:opacity-50 [&_svg]:size-3",
+        busy && "animate-pulse",
+      )}
+    >
+      {children}
+    </button>
   );
 }
 
