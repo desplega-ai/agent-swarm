@@ -6912,7 +6912,7 @@ export interface paths {
                 };
                 cookie?: never;
             };
-            requestBody?: {
+            requestBody: {
                 content: {
                     "application/json": {
                         code: string;
@@ -6956,6 +6956,15 @@ export interface paths {
                 };
                 /** @description Unknown sign-in flow */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Antigravity sign-in flow was cancelled */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -7087,7 +7096,7 @@ export interface paths {
                 path?: never;
                 cookie?: never;
             };
-            requestBody?: {
+            requestBody: {
                 content: {
                     "application/json": {
                         credentials: string | {

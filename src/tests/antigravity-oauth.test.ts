@@ -693,6 +693,19 @@ process.exit(0);
     );
     expect(afterCliReplace.spendCappedIndices).toEqual([]);
     expect(afterCliReplace.availableIndices).toEqual([0]);
+    // Verify the previous account's suffix AND an index-only query have no active cap.
+    const priorAAfterCli = await getAvailableKeyIndices(
+      "ANTIGRAVITY_OAUTH",
+      1,
+      "global",
+      null,
+      undefined,
+      [suffixA],
+    );
+    expect(priorAAfterCli.spendCappedIndices).toEqual([]);
+    const indexOnlyAfterCli = await getAvailableKeyIndices("ANTIGRAVITY_OAUTH", 1, "global", null);
+    expect(indexOnlyAfterCli.spendCappedIndices).toEqual([]);
+    expect(indexOnlyAfterCli.availableIndices).toEqual([0]);
     const listAfterCli = (await (
       await apiRequest("/api/antigravity-oauth/accounts")
     ).json()) as AntigravityAccountsResponse;
@@ -753,8 +766,132 @@ process.exit(0);
       );
       expect(afterDashReplace.spendCappedIndices).toEqual([]);
       expect(afterDashReplace.availableIndices).toEqual([0]);
+      // Verify previous suffix B AND an index-only query have no active cap.
+      const priorBAfterDash = await getAvailableKeyIndices(
+        "ANTIGRAVITY_OAUTH",
+        1,
+        "global",
+        null,
+        undefined,
+        [suffixB],
+      );
+      expect(priorBAfterDash.spendCappedIndices).toEqual([]);
+      const indexOnlyAfterDash = await getAvailableKeyIndices(
+        "ANTIGRAVITY_OAUTH",
+        1,
+        "global",
+        null,
+      );
+      expect(indexOnlyAfterDash.spendCappedIndices).toEqual([]);
+      expect(indexOnlyAfterDash.availableIndices).toEqual([0]);
     } finally {
       await server.close();
+    }
+  });
+
+  test("keeps concurrency reservation during async cancel teardown until agy exits", async () => {
+    const dir = makeTempDir("agy-slow-cancel-");
+    const fakeAgy = join(dir, "fake-agy-slow-cancel");
+    // Trap SIGTERM and delay 250ms before exiting so cancel teardown is observably async.
+    const script = `#!/usr/bin/env bun
+process.on("SIGTERM", () => {
+  setTimeout(() => process.exit(0), 250);
+});
+console.log("Open: https://accounts.google.com/o/oauth2/auth?client_id=test&state=slowcancel");
+await Bun.sleep(30_000);
+`;
+    await Bun.write(fakeAgy, script);
+    chmodSync(fakeAgy, 0o755);
+    process.env.AGY_BINARY = fakeAgy;
+
+    // Fill all 8 slots.
+    const started = await Promise.all(
+      Array.from({ length: 8 }, async () => {
+        const res = await apiRequest("/api/antigravity-oauth/auth", { method: "POST", body: {} });
+        expect(res.status).toBe(200);
+        return (await res.json()) as { flowId: string };
+      }),
+    );
+
+    // Start cancelling all 8 simultaneously (each takes 250ms to exit on SIGTERM).
+    const cancels = started.map((flow) =>
+      apiRequest(`/api/antigravity-oauth/auth/${flow.flowId}`, { method: "DELETE" }),
+    );
+    await Bun.sleep(30);
+
+    // While all 8 processes are still shutting down, a 9th start must be rejected with 429.
+    const duringTeardown = await apiRequest("/api/antigravity-oauth/auth", {
+      method: "POST",
+      body: {},
+    });
+    expect(duringTeardown.status).toBe(429);
+
+    const cancelResults = await Promise.all(cancels);
+    expect(cancelResults.every((r) => r.status === 200)).toBe(true);
+
+    // Once teardown finishes and all processes exited, a new start succeeds.
+    const afterTeardown = await apiRequest("/api/antigravity-oauth/auth", {
+      method: "POST",
+      body: {},
+    });
+    expect(afterTeardown.status).toBe(200);
+  });
+
+  test("honors cancellation during in-flight Google token exchange without saving the account", async () => {
+    let tokenRequestStarted!: () => void;
+    const tokenStarted = new Promise<void>((resolve) => {
+      tokenRequestStarted = resolve;
+    });
+    const slowOAuth = Bun.serve({
+      port: 0,
+      async fetch(req) {
+        const url = new URL(req.url);
+        if (url.pathname === "/oauth2/token") {
+          tokenRequestStarted();
+          await Bun.sleep(300);
+          return Response.json({
+            access_token: "ya29.cancelled-access",
+            refresh_token: "1//cancelled-refresh",
+            token_type: "Bearer",
+            expires_in: 3600,
+          });
+        }
+        if (url.pathname === "/oauth2/v2/userinfo") {
+          return Response.json({ email: "must-not-save@example.test" });
+        }
+        return new Response("Not Found", { status: 404 });
+      },
+    });
+    process.env.ANTIGRAVITY_OAUTH_BASE_URL = `http://127.0.0.1:${slowOAuth.port}`;
+    try {
+      const startRes = await apiRequest("/api/antigravity-oauth/auth", {
+        method: "POST",
+        body: {},
+      });
+      expect(startRes.status).toBe(200);
+      const started = (await startRes.json()) as { flowId: string; authorizationUrl: string };
+      const state = new URL(started.authorizationUrl).searchParams.get("state")!;
+
+      const completePromise = apiRequest(`/api/antigravity-oauth/auth/${started.flowId}/complete`, {
+        method: "POST",
+        body: { code: `https://antigravity.google/oauth-callback?code=4/slow&state=${state}` },
+      });
+      await tokenStarted;
+
+      const cancelRes = await apiRequest(`/api/antigravity-oauth/auth/${started.flowId}`, {
+        method: "DELETE",
+      });
+      expect(cancelRes.status).toBe(200);
+      expect((await cancelRes.json()) as { cancelled: boolean }).toEqual({ cancelled: true });
+
+      const completeRes = await completePromise;
+      expect(completeRes.status).toBe(409);
+
+      const listRes = await apiRequest("/api/antigravity-oauth/accounts");
+      expect(listRes.status).toBe(200);
+      expect(((await listRes.json()) as AntigravityAccountsResponse).accounts).toEqual([]);
+    } finally {
+      slowOAuth.stop(true);
     }
   });
 });

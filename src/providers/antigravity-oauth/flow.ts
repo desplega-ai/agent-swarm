@@ -232,8 +232,11 @@ export async function exchangeDirectGoogleAuthCode(params: {
   clientSecret: string;
   tokenUrl?: string;
   userInfoUrl?: string;
+  signal?: AbortSignal;
 }): Promise<AntigravityOAuthCredentials> {
   const tokenUrl = params.tokenUrl ?? DEFAULT_GOOGLE_TOKEN_URL;
+  const timeoutSignal = AbortSignal.timeout(UPSTREAM_TIMEOUT_MS);
+  const signal = params.signal ? AbortSignal.any([timeoutSignal, params.signal]) : timeoutSignal;
   const response = await fetch(tokenUrl, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -245,7 +248,7 @@ export async function exchangeDirectGoogleAuthCode(params: {
       code_verifier: params.verifier,
       redirect_uri: params.redirectUri,
     }),
-    signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+    signal,
   });
 
   if (!response.ok) {

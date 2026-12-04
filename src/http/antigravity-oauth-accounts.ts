@@ -64,6 +64,7 @@ const createAccount = route({
   summary: "Store an Antigravity Google account, allocating the first free slot atomically",
   tags: ["Antigravity OAuth"],
   rbac: { permission: "config.write.any" },
+  bodyRequired: true,
   body: z.object({
     credentials: z.union([z.string().min(1), z.record(z.string(), z.unknown())]),
     slot: z.number().int().min(0).max(MAX_ANTIGRAVITY_OAUTH_SLOT).optional(),

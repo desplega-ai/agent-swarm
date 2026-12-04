@@ -21652,6 +21652,7 @@
           }
         ],
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
@@ -21734,6 +21735,16 @@
           },
           "404": {
             "description": "Unknown sign-in flow",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Antigravity sign-in flow was cancelled",
             "content": {
               "application/json": {
                 "schema": {
@@ -21929,6 +21940,7 @@
           "permission": "config.write.any"
         },
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {

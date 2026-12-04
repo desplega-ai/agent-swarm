@@ -74,6 +74,7 @@ const completeAuthFlow = route({
   tags: ["Antigravity OAuth"],
   rbac: { permission: "config.write.any" },
   params: z.object({ flowId: z.string().uuid() }),
+  bodyRequired: true,
   body: z.object({
     code: z.string().min(1),
     slot: z.number().int().min(0).max(MAX_ANTIGRAVITY_OAUTH_SLOT).optional(),
@@ -83,6 +84,7 @@ const completeAuthFlow = route({
     400: { description: "Invalid code or state mismatch" },
     403: { description: "Config administration required" },
     404: { description: "Unknown sign-in flow" },
+    409: { description: "Antigravity sign-in flow was cancelled" },
     502: { description: "Google token exchange failed" },
   },
 });
@@ -106,12 +108,24 @@ type ActiveFlow =
       kind: "starting";
       expiresAt: number;
       timer: ReturnType<typeof setTimeout>;
+      cancelled: boolean;
+      waitDone: () => Promise<void>;
     }
   | {
       kind: "completing";
       expiresAt: number;
       timer: ReturnType<typeof setTimeout>;
       session?: AgyCliOAuthSession;
+      cancelled: boolean;
+      persisting: boolean;
+      abortController: AbortController;
+      waitDone: () => Promise<void>;
+    }
+  | {
+      kind: "cancelling";
+      expiresAt: number;
+      timer: ReturnType<typeof setTimeout>;
+      waitTeardown: () => Promise<void>;
     }
   | {
       kind: "cli";
@@ -128,43 +142,90 @@ type ActiveFlow =
 
 const activeFlows = new Map<string, ActiveFlow>();
 
-function evictOldestReadyFlow(): boolean {
+/**
+ * Transition a live CLI flow to `cancelling` and keep its slot occupied in
+ * `activeFlows` until `session.cancel()` finishes shutting down the subprocess.
+ */
+function beginCliTeardown(flowId: string, entry: ActiveFlow): Promise<void> {
+  if (entry.kind === "cancelling") return entry.waitTeardown();
+  clearTimeout(entry.timer);
+  const session =
+    entry.kind === "cli" ? entry.session : entry.kind === "completing" ? entry.session : undefined;
+  if (!session) {
+    activeFlows.delete(flowId);
+    return Promise.resolve();
+  }
+  const teardown = session.cancel().finally(() => {
+    if (activeFlows.get(flowId)?.kind === "cancelling") {
+      activeFlows.delete(flowId);
+    }
+  });
+  activeFlows.set(flowId, {
+    kind: "cancelling",
+    expiresAt: entry.expiresAt,
+    timer: entry.timer,
+    waitTeardown: () => teardown,
+  });
+  return teardown;
+}
+
+async function evictOldestReadyFlow(): Promise<boolean> {
   for (const [id, entry] of activeFlows) {
-    if (entry.kind === "starting" || entry.kind === "completing") continue;
-    const evicted = takeActiveFlow(id);
-    if (evicted?.kind === "cli") void evicted.session.cancel();
+    if (entry.kind === "starting" || entry.kind === "completing" || entry.kind === "cancelling") {
+      continue;
+    }
+    if (entry.kind === "direct") {
+      takeActiveFlow(id);
+      return true;
+    }
+    // Keep the evicted CLI flow reserved as `cancelling` until the old process
+    // has actually exited so a new spawn never overlaps with its shutdown.
+    await beginCliTeardown(id, entry);
     return true;
   }
   return false;
 }
 
-function cancelEntrySession(entry: ActiveFlow): Promise<void> | undefined {
-  if (entry.kind === "cli") return entry.session.cancel();
-  if (entry.kind === "completing" && entry.session) return entry.session.cancel();
-  return undefined;
-}
-
-function registerActiveFlow(
+async function registerActiveFlow(
   flowId: string,
   entry:
-    | { kind: "starting"; expiresAt: number }
-    | { kind: "completing"; expiresAt: number; session?: AgyCliOAuthSession }
+    | { kind: "starting"; expiresAt: number; cancelled: boolean; waitDone: () => Promise<void> }
+    | {
+        kind: "completing";
+        expiresAt: number;
+        session?: AgyCliOAuthSession;
+        cancelled: boolean;
+        persisting: boolean;
+        abortController: AbortController;
+        waitDone: () => Promise<void>;
+      }
     | { kind: "cli"; expiresAt: number; session: AgyCliOAuthSession }
     | { kind: "direct"; expiresAt: number; flow: DirectGoogleOAuthFlow },
-): boolean {
+): Promise<boolean> {
   const existing = activeFlows.get(flowId);
   if (existing) {
     clearTimeout(existing.timer);
     activeFlows.delete(flowId);
   }
   while (activeFlows.size >= MAX_CONCURRENT_FLOWS) {
-    if (!evictOldestReadyFlow()) return false;
+    if (!(await evictOldestReadyFlow())) return false;
   }
   const timer = setTimeout(() => {
     const current = activeFlows.get(flowId);
-    if (!current) return;
-    activeFlows.delete(flowId);
-    void cancelEntrySession(current);
+    if (!current || current.kind === "cancelling") return;
+    if (current.kind === "starting") {
+      current.cancelled = true;
+      return;
+    }
+    if (current.kind === "completing") {
+      if (!current.persisting) {
+        current.cancelled = true;
+        current.abortController.abort();
+        if (current.session) void current.session.cancel();
+      }
+      return;
+    }
+    void beginCliTeardown(flowId, current);
   }, FLOW_TTL_MS);
   timer.unref?.();
   activeFlows.set(flowId, { ...entry, timer });
@@ -182,22 +243,48 @@ function takeActiveFlow(flowId: string): ActiveFlow | undefined {
 function sweepExpiredFlows(): void {
   const now = Date.now();
   for (const [id, entry] of activeFlows) {
+    if (entry.kind === "cancelling") continue;
     if (entry.expiresAt <= now) {
-      activeFlows.delete(id);
-      clearTimeout(entry.timer);
-      void cancelEntrySession(entry);
+      if (entry.kind === "starting") {
+        entry.cancelled = true;
+        continue;
+      }
+      if (entry.kind === "completing") {
+        if (!entry.persisting) {
+          entry.cancelled = true;
+          entry.abortController.abort();
+          if (entry.session) void entry.session.cancel();
+        }
+        continue;
+      }
+      void beginCliTeardown(id, entry);
     }
   }
 }
 
 /** Test hook: clear any pending Antigravity OAuth flows and kill spawned sessions. */
 export async function resetAntigravityAuthFlowsForTesting(): Promise<void> {
-  const entries = [...activeFlows.values()];
-  activeFlows.clear();
-  for (const entry of entries) {
+  const entries = [...activeFlows.entries()];
+  for (const [id, entry] of entries) {
     clearTimeout(entry.timer);
-    await cancelEntrySession(entry);
+    if (entry.kind === "starting") {
+      entry.cancelled = true;
+      await entry.waitDone().catch(() => {});
+      activeFlows.delete(id);
+    } else if (entry.kind === "completing") {
+      entry.cancelled = true;
+      entry.abortController.abort();
+      if (entry.session) await entry.session.cancel();
+      await entry.waitDone().catch(() => {});
+      activeFlows.delete(id);
+    } else if (entry.kind === "cancelling") {
+      await entry.waitTeardown().catch(() => {});
+      activeFlows.delete(id);
+    } else {
+      await beginCliTeardown(id, entry);
+    }
   }
+  activeFlows.clear();
 }
 
 function firstFreeSlot(configKeys: Set<string>): number | null {
@@ -295,7 +382,7 @@ export async function handleAntigravityOAuthAuth(
     // or explicit OAuth client secret); otherwise spawn `agy acp --login`.
     const directFlow = await createDirectGoogleOAuthFlow(process.env);
     if (directFlow) {
-      if (!registerActiveFlow(flowId, { kind: "direct", expiresAt, flow: directFlow })) {
+      if (!(await registerActiveFlow(flowId, { kind: "direct", expiresAt, flow: directFlow }))) {
         jsonError(
           res,
           "Too many Antigravity sign-in flows are starting concurrently. Retry shortly.",
@@ -327,9 +414,21 @@ export async function handleAntigravityOAuthAuth(
       return true;
     }
 
-    // Reserve capacity synchronously BEFORE spawning `agy` so overlapping
-    // requests cannot exceed MAX_CONCURRENT_FLOWS while waiting for the URL.
-    if (!registerActiveFlow(flowId, { kind: "starting", expiresAt })) {
+    // Reserve capacity BEFORE spawning `agy` so overlapping requests cannot
+    // exceed MAX_CONCURRENT_FLOWS while waiting for the URL or while evicting.
+    let resolveStartDone!: () => void;
+    const startDone = new Promise<void>((resolve) => {
+      resolveStartDone = resolve;
+    });
+    if (
+      !(await registerActiveFlow(flowId, {
+        kind: "starting",
+        expiresAt,
+        cancelled: false,
+        waitDone: () => startDone,
+      }))
+    ) {
+      resolveStartDone();
       jsonError(
         res,
         "Too many Antigravity sign-in flows are starting concurrently. Retry shortly.",
@@ -341,13 +440,14 @@ export async function handleAntigravityOAuthAuth(
     try {
       const session = await startAgyCliOAuthSession({ binary: agyBinary, remote: true });
       const reserved = activeFlows.get(flowId);
-      if (!reserved || reserved.kind !== "starting") {
-        // Cancelled or reset while starting: immediately kill the spawned CLI.
+      if (!reserved || reserved.kind !== "starting" || reserved.cancelled) {
+        // Cancelled or reset while starting: hold slot until the spawned CLI exits.
         await session.cancel();
+        takeActiveFlow(flowId);
         jsonError(res, "Antigravity sign-in flow was cancelled while starting.", 409);
         return true;
       }
-      registerActiveFlow(flowId, { kind: "cli", expiresAt, session });
+      await registerActiveFlow(flowId, { kind: "cli", expiresAt, session });
       startAuthFlow.respond(res, 200, {
         flowId,
         authorizationUrl: session.authorizationUrl,
@@ -358,6 +458,8 @@ export async function handleAntigravityOAuthAuth(
       takeActiveFlow(flowId);
       const message = error instanceof Error ? error.message : String(error);
       jsonError(res, scrubSecrets(message).slice(0, 300), 502);
+    } finally {
+      resolveStartDone();
     }
     return true;
   }
@@ -369,7 +471,12 @@ export async function handleAntigravityOAuthAuth(
 
     sweepExpiredFlows();
     const existing = activeFlows.get(parsed.params.flowId);
-    if (!existing || existing.kind === "starting" || existing.kind === "completing") {
+    if (
+      !existing ||
+      existing.kind === "starting" ||
+      existing.kind === "completing" ||
+      existing.kind === "cancelling"
+    ) {
       jsonError(res, "Antigravity sign-in flow not found or expired. Start sign-in again.", 404);
       return true;
     }
@@ -377,20 +484,31 @@ export async function handleAntigravityOAuthAuth(
     const rawInput = parsed.body.code.trim();
     const extracted = parseAntigravityAuthorizationInput(rawInput);
     if (!extracted.code) {
-      const removed = takeActiveFlow(parsed.params.flowId);
-      if (removed?.kind === "cli") void removed.session.cancel();
+      await beginCliTeardown(parsed.params.flowId, existing);
       jsonError(res, "Paste the authorization code or the full callback URL.", 400);
       return true;
     }
     registerVolatileSecret(extracted.code, "antigravity-auth-code");
 
-    // Hold the concurrency reservation until the CLI subprocess exits so
-    // overlapping completions + new starts cannot exceed MAX_CONCURRENT_FLOWS.
-    registerActiveFlow(parsed.params.flowId, {
-      kind: "completing",
+    // Hold the concurrency reservation until the CLI subprocess exits (or the
+    // direct exchange finishes), and honor cancellation before persisting.
+    let resolveCompleteDone!: () => void;
+    const completeDone = new Promise<void>((resolve) => {
+      resolveCompleteDone = resolve;
+    });
+    const abortController = new AbortController();
+    const completingState = {
+      kind: "completing" as const,
       expiresAt: existing.expiresAt,
       session: existing.kind === "cli" ? existing.session : undefined,
-    });
+      cancelled: false,
+      persisting: false,
+      abortController,
+      waitDone: () => completeDone,
+    };
+    await registerActiveFlow(parsed.params.flowId, completingState);
+    const liveEntry = activeFlows.get(parsed.params.flowId);
+    const activeCompleting = liveEntry?.kind === "completing" ? liveEntry : completingState;
 
     let creds: AntigravityOAuthCredentials;
     try {
@@ -407,31 +525,45 @@ export async function handleAntigravityOAuthAuth(
           clientSecret: existing.flow.clientSecret,
           tokenUrl: existing.flow.tokenUrl,
           userInfoUrl: existing.flow.userInfoUrl,
+          signal: abortController.signal,
         });
       } else {
         creds = await existing.session.complete(rawInput);
       }
+
+      if (activeCompleting.cancelled) {
+        jsonError(res, "Antigravity sign-in flow was cancelled.", 409);
+        return true;
+      }
+
+      // Past the point of no return: any concurrent DELETE now sees persisting=true
+      // and reports cancelled: false instead of claiming success while saving.
+      activeCompleting.persisting = true;
+      try {
+        const { slot, configKey } = await persistCredentials(creds, parsed.body.slot);
+        await runConfigWriteSideEffects("global", configKey, JSON.stringify(creds));
+        completeAuthFlow.respond(res, 200, {
+          status: "complete",
+          slot,
+          email: creds.id_token_email ?? null,
+        });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        jsonError(res, scrubSecrets(message).slice(0, 300), 500);
+      }
+      return true;
     } catch (error) {
+      if (activeCompleting.cancelled) {
+        jsonError(res, "Antigravity sign-in flow was cancelled.", 409);
+        return true;
+      }
       const message = error instanceof Error ? error.message : String(error);
       jsonError(res, scrubSecrets(message).slice(0, 300), 502);
       return true;
     } finally {
       takeActiveFlow(parsed.params.flowId);
+      resolveCompleteDone();
     }
-
-    try {
-      const { slot, configKey } = await persistCredentials(creds, parsed.body.slot);
-      await runConfigWriteSideEffects("global", configKey, JSON.stringify(creds));
-      completeAuthFlow.respond(res, 200, {
-        status: "complete",
-        slot,
-        email: creds.id_token_email ?? null,
-      });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      jsonError(res, scrubSecrets(message).slice(0, 300), 500);
-    }
-    return true;
   }
 
   if (cancelAuthFlow.match(req.method, pathSegments)) {
@@ -439,13 +571,37 @@ export async function handleAntigravityOAuthAuth(
     if (!parsed) return true;
     if (!(await ensureConfigAdmin(req, res, "config.write.any"))) return true;
 
-    const entry = takeActiveFlow(parsed.params.flowId);
-    if (entry) {
-      await cancelEntrySession(entry);
+    const entry = activeFlows.get(parsed.params.flowId);
+    if (!entry) {
+      cancelAuthFlow.respond(res, 200, { cancelled: false });
+      return true;
+    }
+    if (entry.kind === "cancelling") {
+      await entry.waitTeardown();
+      cancelAuthFlow.respond(res, 200, { cancelled: false });
+      return true;
+    }
+    if (entry.kind === "starting") {
+      entry.cancelled = true;
+      await entry.waitDone();
       cancelAuthFlow.respond(res, 200, { cancelled: true });
       return true;
     }
-    cancelAuthFlow.respond(res, 200, { cancelled: false });
+    if (entry.kind === "completing") {
+      if (entry.persisting) {
+        await entry.waitDone();
+        cancelAuthFlow.respond(res, 200, { cancelled: false });
+        return true;
+      }
+      entry.cancelled = true;
+      entry.abortController.abort();
+      if (entry.session) void entry.session.cancel();
+      await entry.waitDone();
+      cancelAuthFlow.respond(res, 200, { cancelled: true });
+      return true;
+    }
+    await beginCliTeardown(parsed.params.flowId, entry);
+    cancelAuthFlow.respond(res, 200, { cancelled: true });
     return true;
   }
 
