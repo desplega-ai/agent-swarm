@@ -276,6 +276,8 @@ export function rowToAgentTask(row: AgentTaskRow): AgentTask {
     priority: row.priority ?? 50,
     dependsOn: row.dependsOn ? JSON.parse(row.dependsOn) : [],
     onDependencyFailed: parseOnDependencyFailed(row.onDependencyFailed),
+    claimEpoch: row.claimEpoch ?? 0,
+    reopenCount: row.reopenCount ?? 0,
     offeredTo: row.offeredTo ?? undefined,
     offeredAt: row.offeredAt ?? undefined,
     acceptedAt: row.acceptedAt ?? undefined,

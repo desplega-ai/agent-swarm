@@ -238,6 +238,16 @@
             "default": "cascade",
             "description": "Policy when a dependency in `dependsOn` fails or is cancelled: `cascade` (default) cascade-fails this task; `hold` leaves this task open so reopening and completing the failed dependency can unblock it."
           },
+          "claimEpoch": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Monotonic claim/reopen epoch incremented on each start, claim, and reopen."
+          },
+          "reopenCount": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Number of times this task has been reopened in place after failure."
+          },
           "offeredTo": {
             "type": "string"
           },
@@ -44961,6 +44971,10 @@
                   "progress": {
                     "type": "string",
                     "minLength": 1
+                  },
+                  "claimEpoch": {
+                    "type": "integer",
+                    "minimum": 0
                   }
                 },
                 "required": [
@@ -45004,6 +45018,16 @@
           },
           "404": {
             "description": "Task not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale task claim epoch",
             "content": {
               "application/json": {
                 "schema": {
@@ -45079,6 +45103,10 @@
                       "grok",
                       "fx"
                     ]
+                  },
+                  "claimEpoch": {
+                    "type": "integer",
+                    "minimum": 0
                   }
                 },
                 "required": [

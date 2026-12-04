@@ -815,6 +815,7 @@ export async function updateSlackMessageRecord(
   updates: {
     permalink?: string;
     finalized?: boolean;
+    refinalize?: boolean;
     streamChunksAppended?: number;
     conclusionKind?: SlackConclusionKind;
     actorId?: string;
@@ -825,6 +826,7 @@ export async function updateSlackMessageRecord(
   const row = await getStorage().repos.slack.updateSlackMessageRecord(id, {
     permalink: updates.permalink ?? null,
     finalize: !!updates.finalized,
+    refinalize: !!updates.refinalize,
     streamChunksAppended: updates.streamChunksAppended ?? null,
     conclusionKind: updates.conclusionKind ?? null,
     touch: updates.touchUpdatedAt !== false,

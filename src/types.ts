@@ -989,6 +989,18 @@ export const AgentTaskSchema = z
     onDependencyFailed: TaskDependencyFailurePolicySchema.default("cascade").describe(
       "Policy when a dependency in `dependsOn` fails or is cancelled: `cascade` (default) cascade-fails this task; `hold` leaves this task open so reopening and completing the failed dependency can unblock it.",
     ),
+    claimEpoch: z
+      .number()
+      .int()
+      .min(0)
+      .optional()
+      .describe("Monotonic claim/reopen epoch incremented on each start, claim, and reopen."),
+    reopenCount: z
+      .number()
+      .int()
+      .min(0)
+      .optional()
+      .describe("Number of times this task has been reopened in place after failure."),
 
     // Acceptance tracking
     offeredTo: z.string().optional(), // Agent the task was offered to

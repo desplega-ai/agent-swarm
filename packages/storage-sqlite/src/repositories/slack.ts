@@ -69,6 +69,12 @@ const TREE_NEEDS_RENDER = sql`(${TREE_VISIBLE} AND (
            AND task."createdAt" >= state.activated_at
            AND (
              (outcome.finalized_at IS NULL AND outcome.delivery_abandoned_at IS NULL)
+             OR (
+               outcome.finalized_at IS NOT NULL
+               AND outcome.delivery_abandoned_at IS NULL
+               AND task."finishedAt" IS NOT NULL
+               AND outcome.finalized_at < task."finishedAt"
+             )
              OR outcome.updated_at > tree.updated_at
            )
          )
@@ -180,7 +186,7 @@ export class SqliteSlackRepository extends BaseSlackRepository {
           SELECT 1 FROM slack_messages outcome
           WHERE outcome.kind = 'outcome'
           AND outcome.task_id = task.id
-          AND (outcome.finalized_at IS NOT NULL OR outcome.delivery_abandoned_at IS NOT NULL)
+          AND ((outcome.finalized_at IS NOT NULL AND (task."finishedAt" IS NULL OR outcome.finalized_at >= task."finishedAt")) OR outcome.delivery_abandoned_at IS NOT NULL)
         )
       ) OR EXISTS (
         SELECT 1 FROM slack_messages outcome
@@ -234,7 +240,7 @@ export class SqliteSlackRepository extends BaseSlackRepository {
        )
        AND NOT EXISTS (SELECT 1 FROM slack_messages card WHERE card.kind = 'outcome'
          AND card.task_id = task.id
-         AND (card.finalized_at IS NOT NULL OR card.delivery_abandoned_at IS NOT NULL))) AS eligible
+         AND ((card.finalized_at IS NOT NULL AND (task."finishedAt" IS NULL OR card.finalized_at >= task."finishedAt")) OR card.delivery_abandoned_at IS NOT NULL))) AS eligible
       FROM candidates task, slack_render_v2_state state WHERE state.id = 1 ORDER BY task.id`);
       case "outcome":
         return this.db.query<SlackReconcileCandidate>(sql`

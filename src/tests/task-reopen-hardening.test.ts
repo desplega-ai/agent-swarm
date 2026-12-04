@@ -1,0 +1,296 @@
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
+import {
+  closeDb,
+  completeTask,
+  createAgent,
+  createScheduledTask,
+  createTaskExtended,
+  failTask,
+  getAllTasks,
+  getDbClient,
+  getLogsByTaskIdAndEventType,
+  getSlackOutcomeMessage,
+  getTaskById,
+  initDb,
+  recordSlackMessage,
+  startTask,
+  updateSlackMessageRecord,
+} from "../be/db";
+import {
+  getLatestSlackOutcomeGroupHost,
+  recordMergedSlackOutcome,
+} from "../be/db/slack-card-groups";
+import { reopenTask } from "../be/db/tasks/reopen";
+import { getStorage } from "../be/storage";
+import { DEFERRED_WAIT_WOKE_EVENT } from "../scheduler/deferred-task-waits";
+import * as slackApp from "../slack/app";
+import { processSlackRenderV2 } from "../slack/render-v2";
+import { createWorkerTaskFollowUp } from "../tasks/worker-follow-up";
+
+const slackCalls: Array<{ method: string; payload: Record<string, unknown> }> = [];
+
+const mockApiCall = mock(async (method: string, payload: Record<string, unknown>) => {
+  slackCalls.push({ method, payload });
+  if (method === "chat.getPermalink") {
+    return { ok: true, permalink: `https://workspace.slack.com/archives/${payload.channel}/p1` };
+  }
+  if (method === "auth.test") {
+    return { ok: true, team_id: "T_TEST" };
+  }
+  return { ok: true, ts: String(payload.ts ?? "1700000001.000100") };
+});
+
+let getSlackAppSpy: ReturnType<typeof spyOn> | null = null;
+
+describe("task reopen Slack outcome refresh (B4) and deferred wake settlement matching (B5)", () => {
+  beforeEach(() => {
+    slackCalls.length = 0;
+    mockApiCall.mockClear();
+    getSlackAppSpy = spyOn(slackApp, "getSlackApp").mockReturnValue({
+      client: {
+        apiCall: mockApiCall,
+        chat: {
+          postMessage: (payload: Record<string, unknown>) =>
+            mockApiCall("chat.postMessage", payload),
+        },
+        reactions: {
+          add: (payload: Record<string, unknown>) => mockApiCall("reactions.add", payload),
+          remove: (payload: Record<string, unknown>) => mockApiCall("reactions.remove", payload),
+        },
+      },
+    } as never);
+    initDb(":memory:");
+  });
+
+  afterEach(() => {
+    getSlackAppSpy?.mockRestore();
+    getSlackAppSpy = null;
+    closeDb();
+  });
+
+  test("B4: completing a reopened Slack task refreshes its finalized single outcome card and advances finalizedAt", async () => {
+    const leadId = crypto.randomUUID();
+    await createAgent({ id: leadId, name: "Slack Lead", isLead: true, status: "idle" });
+
+    // Enable Slack render v2 and activate before task creation.
+    const pastIso = new Date(Date.now() - 60_000).toISOString();
+    await getDbClient().run(
+      `INSERT INTO slack_render_v2_state (id, activated_at, delegation_activated_at, updated_at)
+       VALUES (1, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET activated_at = excluded.activated_at, delegation_activated_at = excluded.delegation_activated_at`,
+      [pastIso, pastIso, pastIso],
+    );
+
+    const task = await createTaskExtended("Fix production bug", {
+      agentId: leadId,
+      source: "slack",
+      slackChannelId: "C_REOPEN",
+      slackThreadTs: "1700000000.000100",
+      followUpConfig: { disabled: true },
+    });
+    await startTask(task.id);
+    await failTask(task.id, "initial transient failure");
+
+    // Seed a finalized failure outcome card for attempt 1.
+    const card = await recordSlackMessage({
+      contextKey: task.contextKey ?? `slack:C_REOPEN:1700000000.000100`,
+      channelId: "C_REOPEN",
+      threadTs: "1700000000.000100",
+      ts: "1700000000.000200",
+      kind: "outcome",
+      taskId: task.id,
+    });
+    const finalizedBefore = new Date(Date.now() - 5_000).toISOString();
+    await getDbClient().run(
+      `UPDATE slack_messages SET finalized_at = ?, updated_at = ? WHERE id = ?`,
+      [finalizedBefore, finalizedBefore, card.id],
+    );
+
+    // Reopen, reclaim, and complete with a new finishedAt strictly after finalized_at.
+    const reopened = await reopenTask(task.id, { reason: "retry after transient failure" });
+    expect(reopened.ok).toBe(true);
+    await startTask(task.id);
+    await Bun.sleep(15);
+    const completed = await completeTask(task.id, "Recovered and deployed fix");
+    expect(completed?.status).toBe("completed");
+
+    await processSlackRenderV2();
+
+    const updates = slackCalls.filter((c) => c.method === "chat.update");
+    expect(updates.length).toBeGreaterThanOrEqual(1);
+    const updatePayload = updates[0]!.payload;
+    expect(updatePayload.channel).toBe("C_REOPEN");
+    expect(updatePayload.ts).toBe("1700000000.000200");
+    expect(String(updatePayload.text)).toContain("Recovered and deployed fix");
+
+    // Card finalizedAt advanced >= task.finishedAt so a second render tick does not update again.
+    const refreshedCard = await getSlackOutcomeMessage(task.id);
+    expect(refreshedCard?.finalizedAt).toBeDefined();
+    expect(Date.parse(refreshedCard!.finalizedAt!)).toBeGreaterThanOrEqual(
+      Date.parse(completed!.finishedAt!),
+    );
+
+    slackCalls.length = 0;
+    await processSlackRenderV2();
+    expect(slackCalls.filter((c) => c.method === "chat.update")).toHaveLength(0);
+  });
+
+  test("B4: completing a reopened task merged into a grouped Slack outcome card refreshes the group host card", async () => {
+    const leadId = crypto.randomUUID();
+    await createAgent({ id: leadId, name: "Slack Lead Group", isLead: true, status: "idle" });
+
+    const pastIso = new Date(Date.now() - 60_000).toISOString();
+    await getDbClient().run(
+      `INSERT INTO slack_render_v2_state (id, activated_at, delegation_activated_at, updated_at)
+       VALUES (1, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET activated_at = excluded.activated_at, delegation_activated_at = excluded.delegation_activated_at`,
+      [pastIso, pastIso, pastIso],
+    );
+
+    const hostTask = await createTaskExtended("First task in group", {
+      agentId: leadId,
+      source: "slack",
+      slackChannelId: "C_GROUP",
+      slackThreadTs: "1700000010.000100",
+      followUpConfig: { disabled: true },
+    });
+    await startTask(hostTask.id);
+    await completeTask(hostTask.id, "First task done");
+
+    const hostCard = await recordSlackMessage({
+      contextKey: hostTask.contextKey ?? `slack:C_GROUP:1700000010.000100`,
+      channelId: "C_GROUP",
+      threadTs: "1700000010.000100",
+      ts: "1700000010.000200",
+      kind: "outcome",
+      taskId: hostTask.id,
+    });
+    await updateSlackMessageRecord(hostCard.id, { finalized: true });
+
+    const memberTask = await createTaskExtended("Second grouped task", {
+      agentId: leadId,
+      source: "slack",
+      parentTaskId: hostTask.id,
+      slackChannelId: "C_GROUP",
+      slackThreadTs: "1700000010.000100",
+      followUpConfig: { disabled: true },
+    });
+    await startTask(memberTask.id);
+    await failTask(memberTask.id, "second task failed initially");
+
+    const groupHost = await getLatestSlackOutcomeGroupHost("C_GROUP", "1700000010.000100");
+    expect(groupHost).not.toBeNull();
+    const merged = await recordMergedSlackOutcome({
+      host: groupHost!,
+      channelId: "C_GROUP",
+      threadTs: "1700000010.000100",
+      taskId: memberTask.id,
+    });
+    expect(merged).toBe(true);
+    const memberCard = await getSlackOutcomeMessage(memberTask.id);
+    expect(memberCard).not.toBeNull();
+    const finalizedBefore = new Date(Date.now() - 5_000).toISOString();
+    await getDbClient().run(
+      `UPDATE slack_messages SET finalized_at = ?, updated_at = ? WHERE id IN (?, ?)`,
+      [finalizedBefore, finalizedBefore, hostCard.id, memberCard!.id],
+    );
+
+    // Reopen and complete the grouped member task.
+    const reopened = await reopenTask(memberTask.id, { reason: "retry grouped member" });
+    expect(reopened.ok).toBe(true);
+    await startTask(memberTask.id);
+    await Bun.sleep(15);
+    const completed = await completeTask(memberTask.id, "Grouped member recovered");
+    expect(completed?.status).toBe("completed");
+
+    await processSlackRenderV2();
+
+    const updates = slackCalls.filter((c) => c.method === "chat.update");
+    expect(updates.length).toBeGreaterThanOrEqual(1);
+    expect(updates[0]!.payload.ts).toBe("1700000010.000200");
+    expect(String(updates[0]!.payload.text)).toContain("Grouped member recovered");
+  });
+
+  test("B5: deferred Lead wake on attempt 1 failure retains history and does not suppress attempt 2 success follow-up", async () => {
+    const leadId = crypto.randomUUID();
+    const workerId = crypto.randomUUID();
+    await createAgent({ id: leadId, name: "Lead", isLead: true, status: "idle" });
+    await createAgent({ id: workerId, name: "Worker", isLead: false, status: "idle" });
+
+    const leadTask = await createTaskExtended("Lead orchestrating work", {
+      agentId: leadId,
+      source: "api",
+      followUpConfig: { disabled: true },
+    });
+    const workerTask = await createTaskExtended("Worker subtask", {
+      agentId: workerId,
+      creatorAgentId: leadId,
+      parentTaskId: leadTask.id,
+      source: "mcp",
+    });
+
+    // Lead defers waiting on workerTask settling.
+    const schedule = await createScheduledTask({
+      name: `defer-wait-${workerTask.id.slice(0, 8)}`,
+      scheduleType: "one_time",
+      taskTemplate: "Resume lead after worker settles",
+      targetAgentId: leadId,
+      parentTaskId: leadTask.id,
+      nextRunAt: new Date(Date.now() + 3_600_000).toISOString(),
+    });
+    await getStorage().repos.tasks.insertDeferredTaskWait({
+      scheduleId: schedule.id,
+      eventName: "settled",
+      mode: "all",
+      userId: null,
+    });
+    await getStorage().repos.tasks.insertDeferredTaskWaitMember(schedule.id, workerTask.id, null);
+
+    // Attempt 1 fails -> wakes deferred Lead and suppresses duplicate Lead follow-up.
+    await startTask(workerTask.id);
+    const failedAttempt1 = await failTask(workerTask.id, "attempt 1 crashed");
+    expect(failedAttempt1?.status).toBe("failed");
+
+    const followUp1 = await createWorkerTaskFollowUp({
+      task: failedAttempt1!,
+      status: "failed",
+      failureReason: "attempt 1 crashed",
+    });
+    expect(followUp1).toBeNull();
+
+    // Prior wake log must be recorded with attempt 1's settlement metadata.
+    const wakeLogsAfter1 = await getLogsByTaskIdAndEventType(
+      workerTask.id,
+      DEFERRED_WAIT_WOKE_EVENT,
+    );
+    expect(wakeLogsAfter1).toHaveLength(1);
+
+    // Reopen workerTask, reclaim, and succeed on attempt 2.
+    const reopened = await reopenTask(workerTask.id, { reason: "retry worker" });
+    expect(reopened.ok).toBe(true);
+    await startTask(workerTask.id);
+    await Bun.sleep(15);
+    const completedAttempt2 = await completeTask(workerTask.id, "attempt 2 succeeded cleanly");
+    expect(completedAttempt2?.status).toBe("completed");
+    expect((await getTaskById(workerTask.id))?.reopenCount).toBe(1);
+
+    // Attempt 2's success MUST create a Lead follow-up (not suppressed by attempt 1's wake!).
+    const followUp2 = await createWorkerTaskFollowUp({
+      task: completedAttempt2!,
+      status: "completed",
+      output: "attempt 2 succeeded cleanly",
+    });
+    expect(followUp2).not.toBeNull();
+    expect(followUp2?.agentId).toBe(leadId);
+
+    // Attempt 1's wake history is still retained in agent_log.
+    const wakeLogsAfter2 = await getLogsByTaskIdAndEventType(
+      workerTask.id,
+      DEFERRED_WAIT_WOKE_EVENT,
+    );
+    expect(wakeLogsAfter2).toHaveLength(1);
+
+    const allTasks = await getAllTasks({ limit: 50 });
+    expect(allTasks.some((t) => t.id === followUp2!.id)).toBe(true);
+  });
+});

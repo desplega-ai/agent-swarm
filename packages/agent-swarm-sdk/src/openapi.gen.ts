@@ -648,6 +648,10 @@ export interface components {
              * @enum {string}
              */
             onDependencyFailed: "cascade" | "hold";
+            /** @description Monotonic claim/reopen epoch incremented on each start, claim, and reopen. */
+            claimEpoch?: number;
+            /** @description Number of times this task has been reopened in place after failure. */
+            reopenCount?: number;
             offeredTo?: string;
             /** Format: date-time */
             offeredAt?: string;

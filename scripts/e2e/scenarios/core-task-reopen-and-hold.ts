@@ -29,18 +29,11 @@ export const coreTaskReopenAndHold: Scenario = {
 
     try {
       // 1. Default "cascade" still cascade-fails dependents when prerequisite fails.
-      const cascadePrereq = await createAssignedTask(
-        ctx,
-        workerA,
-        `cascade prereq ${ctx.nonce}`,
-      );
+      const cascadePrereq = await createAssignedTask(ctx, workerA, `cascade prereq ${ctx.nonce}`);
       cleanup.push(cascadePrereq);
-      const cascadeDep = await createAssignedTask(
-        ctx,
-        workerA,
-        `cascade dependent ${ctx.nonce}`,
-        { dependsOn: [cascadePrereq] },
-      );
+      const cascadeDep = await createAssignedTask(ctx, workerA, `cascade dependent ${ctx.nonce}`, {
+        dependsOn: [cascadePrereq],
+      });
       cleanup.push(cascadeDep);
       expect(
         (await readTask(ctx, cascadeDep)).onDependencyFailed === "cascade",
@@ -241,6 +234,22 @@ export const coreTaskReopenAndHold: Scenario = {
         "unassigned held dependent should remain unassigned when prereq fails",
       );
 
+      // B1: An idle worker polling the pool MUST NOT claim the held task while its prerequisite is still failed.
+      const blockedPollRes = await ctx.api("GET", "/api/poll", { agentId: workerB });
+      expectStatus(blockedPollRes, [200], "poll while held dependent's prerequisite is failed");
+      const blockedPollTrigger = asRecord(blockedPollRes.json).trigger as
+        | Record<string, unknown>
+        | null
+        | undefined;
+      expect(
+        blockedPollTrigger == null || blockedPollTrigger.taskId !== mcpHeldId,
+        `idle worker must not claim held task ${mcpHeldId} while prereq is failed, got ${JSON.stringify(blockedPollTrigger)}`,
+      );
+      expect(
+        (await readTask(ctx, mcpHeldId)).status === "unassigned",
+        "held dependent must stay unassigned after pool poll while prereq is failed",
+      );
+
       // Reopen via MCP task-action with unassign: true -> transitions to unassigned.
       const mcpReopen = await expectToolOk(leadConn, "task-action", {
         action: "reopen",
@@ -253,6 +262,8 @@ export const coreTaskReopenAndHold: Scenario = {
           asRecord(mcpReopen.data.task).agentId === null,
         `expected unassigned after MCP reopen with unassign=true, got ${JSON.stringify(mcpReopen.data.task)}`,
       );
+      await cancelQuietly(ctx, mcpRootId);
+      await cancelQuietly(ctx, mcpHeldId);
 
       // 3e. Hold on cancel, explicit agentId override, validation errors, and deleted-agent fallback.
       const cancelPrereq = await createAssignedTask(ctx, workerA, `cancel prereq ${ctx.nonce}`);
@@ -337,9 +348,194 @@ export const coreTaskReopenAndHold: Scenario = {
         "reopening leadOnly task onto non-lead worker must return 403",
       );
 
+      // B3: Reassigning to a worker missing declared capabilities returns 403; incompatible harness model returns 400.
+      const capTaskRes = await expectToolOk(leadConn, "task-action", {
+        action: "create",
+        task: `capability gated reopen ${ctx.nonce}`,
+        requiredCapabilities: ["gpu-reopen-cap"],
+      });
+      const capTaskId = String(asRecord(capTaskRes.data.task).id);
+      cleanup.push(capTaskId);
+      const gpuWorker = await registerWorker(ctx, "reopen-gpu-worker");
+      expectStatus(
+        await ctx.api("PUT", `/api/agents/${gpuWorker}/profile`, {
+          body: { capabilities: ["gpu-reopen-cap"] },
+        }),
+        [200],
+        "set gpu-reopen-cap on gpuWorker profile",
+      );
+      const gpuWorkerConn = await ctx.connectMcp(gpuWorker);
+      try {
+        await expectToolOk(gpuWorkerConn, "task-action", {
+          action: "claim",
+          taskId: capTaskId,
+        });
+        expectStatus(
+          await ctx.api("POST", `/api/tasks/${capTaskId}/finish`, {
+            agentId: gpuWorker,
+            body: { status: "failed", failureReason: "gpu OOM" },
+          }),
+          [200],
+          "fail capability-gated task",
+        );
+        expectStatus(
+          await ctx.api("POST", `/api/tasks/${capTaskId}/reopen`, {
+            agentId: leadId,
+            body: { agentId: workerB },
+          }),
+          [403],
+          "reopening capability-gated task onto worker lacking capability must return 403",
+        );
+        expectStatus(
+          await ctx.api("POST", `/api/tasks/${capTaskId}/reopen`, {
+            agentId: leadId,
+            body: { agentId: gpuWorker },
+          }),
+          [200],
+          "reopening capability-gated task onto capable worker succeeds",
+        );
+      } finally {
+        await gpuWorkerConn.close();
+        await cancelQuietly(ctx, capTaskId);
+        await retireAgent(ctx, gpuWorker);
+      }
+
+      // B3 (harness/model compatibility): a task pinned to an Anthropic model cannot be reopened onto a Codex worker.
+      const claudeWorker = await registerWorker(ctx, "reopen-claude-worker", {
+        harness_provider: "claude",
+      });
+      const codexWorker = await registerWorker(ctx, "reopen-codex-worker", {
+        harness_provider: "codex",
+      });
+      try {
+        const pinnedModelRes = await ctx.api("POST", "/api/tasks", {
+          body: {
+            task: `model pinned reopen ${ctx.nonce}`,
+            agentId: claudeWorker,
+            routingReason: "skill",
+            model: "claude-sonnet-4-6",
+          },
+        });
+        expectStatus(pinnedModelRes, [201], "create task pinned to claude model");
+        const pinnedModelTaskId = String(asRecord(pinnedModelRes.json).id);
+        cleanup.push(pinnedModelTaskId);
+        await claimTask(ctx, claudeWorker, pinnedModelTaskId);
+        expectStatus(
+          await ctx.api("POST", `/api/tasks/${pinnedModelTaskId}/finish`, {
+            agentId: claudeWorker,
+            body: { status: "failed", failureReason: "claude timeout" },
+          }),
+          [200],
+          "fail model-pinned task",
+        );
+        expectStatus(
+          await ctx.api("POST", `/api/tasks/${pinnedModelTaskId}/reopen`, {
+            agentId: leadId,
+            body: { agentId: codexWorker },
+          }),
+          [400],
+          "reopening claude-pinned task onto codex worker must return 400",
+        );
+        await cancelQuietly(ctx, pinnedModelTaskId);
+      } finally {
+        await retireAgent(ctx, claudeWorker);
+        await retireAgent(ctx, codexWorker);
+      }
+
+      // B2: Delayed /finish from attempt 1 (stale claimEpoch OR omitted claimEpoch) is rejected with 409
+      // after the same worker reclaims the reopened task on attempt 2.
+      const epochTaskId = await createAssignedTask(ctx, workerA, `claim epoch reopen ${ctx.nonce}`);
+      cleanup.push(epochTaskId);
+      const attempt1 = await claimTask(ctx, workerA, epochTaskId);
+      const epoch1 = Number(attempt1.claimEpoch);
+      expect(
+        epoch1 >= 1,
+        `expected attempt 1 claimEpoch >= 1, got ${JSON.stringify(attempt1.claimEpoch)}`,
+      );
+      expectStatus(
+        await ctx.api("POST", `/api/tasks/${epochTaskId}/finish`, {
+          agentId: workerA,
+          body: { status: "failed", failureReason: "attempt 1 failed", claimEpoch: epoch1 },
+        }),
+        [200],
+        "attempt 1 finishes with its claimEpoch",
+      );
+      expectStatus(
+        await ctx.api("POST", `/api/tasks/${epochTaskId}/reopen`, {
+          agentId: leadId,
+          body: { reason: "retry same worker" },
+        }),
+        [200],
+        "reopen epoch task for attempt 2",
+      );
+      const attempt2 = await claimTask(ctx, workerA, epochTaskId);
+      const epoch2 = Number(attempt2.claimEpoch);
+      expect(epoch2 > epoch1, `expected attempt 2 claimEpoch (${epoch2}) > attempt 1 (${epoch1})`);
+
+      // Replay attempt 1's /finish with stale claimEpoch -> 409, task stays in_progress.
+      expectStatus(
+        await ctx.api("POST", `/api/tasks/${epochTaskId}/finish`, {
+          agentId: workerA,
+          body: {
+            status: "failed",
+            failureReason: "delayed attempt 1 failure",
+            claimEpoch: epoch1,
+          },
+        }),
+        [409],
+        "delayed /finish with attempt 1 claimEpoch must be rejected with 409",
+      );
+      // Replay /finish with NO claimEpoch on a reopened task -> 409, task stays in_progress.
+      expectStatus(
+        await ctx.api("POST", `/api/tasks/${epochTaskId}/finish`, {
+          agentId: workerA,
+          body: { status: "failed", failureReason: "un-epoched stale finish" },
+        }),
+        [409],
+        "un-epoched /finish on reopened task must be rejected with 409",
+      );
+      // Replay /progress with stale claimEpoch and with NO claimEpoch -> 409, progress unchanged.
+      expectStatus(
+        await ctx.api("POST", `/api/tasks/${epochTaskId}/progress`, {
+          agentId: workerA,
+          body: { progress: "stale attempt 1 progress", claimEpoch: epoch1 },
+        }),
+        [409],
+        "delayed /progress with attempt 1 claimEpoch must be rejected with 409",
+      );
+      expectStatus(
+        await ctx.api("POST", `/api/tasks/${epochTaskId}/progress`, {
+          agentId: workerA,
+          body: { progress: "un-epoched stale progress" },
+        }),
+        [409],
+        "un-epoched /progress on reopened task must be rejected with 409",
+      );
+      expect(
+        (await readTask(ctx, epochTaskId)).status === "in_progress",
+        "reopened task must stay in_progress after stale /finish rejections",
+      );
+      // Attempt 2's own claimEpoch succeeds cleanly.
+      expectStatus(
+        await ctx.api("POST", `/api/tasks/${epochTaskId}/finish`, {
+          agentId: workerA,
+          body: { status: "completed", output: "attempt 2 succeeded", claimEpoch: epoch2 },
+        }),
+        [200],
+        "attempt 2 finishes with its current claimEpoch",
+      );
+      expect(
+        (await readTask(ctx, epochTaskId)).status === "completed",
+        "reopened task completed cleanly on attempt 2",
+      );
+
       // Deleted assignee falls back to unassigned on reopen.
       const ephemeralWorker = await registerWorker(ctx, "reopen-ephemeral");
-      const orphanTask = await createAssignedTask(ctx, ephemeralWorker, `deleted assignee ${ctx.nonce}`);
+      const orphanTask = await createAssignedTask(
+        ctx,
+        ephemeralWorker,
+        `deleted assignee ${ctx.nonce}`,
+      );
       cleanup.push(orphanTask);
       await claimTask(ctx, ephemeralWorker, orphanTask);
       expectStatus(

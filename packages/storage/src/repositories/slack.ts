@@ -276,6 +276,7 @@ export interface SlackRepository {
     u: {
       permalink: string | null;
       finalize: boolean;
+      refinalize?: boolean;
       streamChunksAppended: number | null;
       conclusionKind: string | null;
       touch: boolean;
@@ -782,6 +783,7 @@ export abstract class BaseSlackRepository implements SlackRepository {
     u: {
       permalink: string | null;
       finalize: boolean;
+      refinalize?: boolean;
       streamChunksAppended: number | null;
       conclusionKind: string | null;
       touch: boolean;
@@ -789,7 +791,11 @@ export abstract class BaseSlackRepository implements SlackRepository {
       now: string;
     },
   ): Promise<SlackMessageRow | null> {
-    const finalized = u.finalize ? sql`COALESCE(finalized_at, ${u.now})` : sql`finalized_at`;
+    const finalized = u.refinalize
+      ? sql`${u.now}`
+      : u.finalize
+        ? sql`COALESCE(finalized_at, ${u.now})`
+        : sql`finalized_at`;
     const updated = u.touch ? sql`${u.now}` : sql`updated_at`;
     return this.db.get<SlackMessageRow>(sql`
       UPDATE slack_messages SET

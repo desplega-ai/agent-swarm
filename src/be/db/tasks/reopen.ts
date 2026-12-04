@@ -1,9 +1,12 @@
+import { taskModelPin } from "../../../tasks/model-pin";
 import type { AgentTask } from "../../../types";
 import { scrubSecrets } from "../../../utils/secret-scrubber";
 import { createLogEntry } from "../../db";
+import { explicitModelErrorForAgent } from "../../model-validation";
 import { getStorage } from "../../storage";
 import { publishPoolWorkNudge, publishWorkerNudge } from "../../worker-nudges";
 import { getAgentById, isAgentEligibleForTask, isExtensionAgent } from "../agents";
+import { taskProfileError } from "../model-profiles";
 import { getTaskById, rowToAgentTask } from "./read";
 
 export interface ReopenTaskOptions {
@@ -26,7 +29,8 @@ export type ReopenTaskResult =
         | "invalid_options"
         | "agent_not_found"
         | "extension_agent"
-        | "routing_affinity";
+        | "routing_affinity"
+        | "model_incompatible";
       message: string;
     };
 
@@ -92,14 +96,39 @@ export async function reopenTask(
           message: `Cannot assign task to extension identity "${targetAgent.id}".`,
         };
       }
-      if (
-        (oldTask.routingAffinity?.leadOnly || oldTask.routingAffinityInvalid) &&
-        !isAgentEligibleForTask(targetAgent, oldTask)
-      ) {
+      if (!isAgentEligibleForTask(targetAgent, oldTask)) {
         return {
           ok: false,
           code: "routing_affinity",
-          message: `Agent "${targetAgent.id}" is not eligible for task "${id}" due to routing affinity.`,
+          message: `Agent "${targetAgent.id}" is not eligible for task "${id}" due to routing affinity or required capabilities.`,
+        };
+      }
+      const pinnedModel = taskModelPin(oldTask);
+      const modelError = await explicitModelErrorForAgent({
+        model: pinnedModel,
+        allowCustomModel: Boolean(pinnedModel),
+        agentId: targetAgent.id,
+      });
+      if (modelError) {
+        return {
+          ok: false,
+          code: "model_incompatible",
+          message: modelError,
+        };
+      }
+      const profileError = await taskProfileError({
+        profile: oldTask.profile,
+        modelGroup: oldTask.modelGroup,
+        model: pinnedModel,
+        modelTier: oldTask.modelTier,
+        agentId: targetAgent.id,
+        vcsRepo: oldTask.vcsRepo,
+      });
+      if (profileError) {
+        return {
+          ok: false,
+          code: "model_incompatible",
+          message: profileError,
         };
       }
       nextAgentId = targetAgent.id;
@@ -109,13 +138,24 @@ export async function reopenTask(
       nextStatus = "unassigned";
     } else if (oldTask.agentId) {
       const currentAgent = await getAgentById(oldTask.agentId);
+      const pinnedModel = taskModelPin(oldTask);
       const currentAgentEligible =
         currentAgent !== null &&
         !isExtensionAgent(currentAgent) &&
-        !(
-          (oldTask.routingAffinity?.leadOnly || oldTask.routingAffinityInvalid) &&
-          !isAgentEligibleForTask(currentAgent, oldTask)
-        );
+        isAgentEligibleForTask(currentAgent, oldTask) &&
+        !(await explicitModelErrorForAgent({
+          model: pinnedModel,
+          allowCustomModel: Boolean(pinnedModel),
+          agentId: currentAgent.id,
+        })) &&
+        !(await taskProfileError({
+          profile: oldTask.profile,
+          modelGroup: oldTask.modelGroup,
+          model: pinnedModel,
+          modelTier: oldTask.modelTier,
+          agentId: currentAgent.id,
+          vcsRepo: oldTask.vcsRepo,
+        }));
       if (currentAgentEligible) {
         nextAgentId = currentAgent.id;
         nextStatus = "pending";

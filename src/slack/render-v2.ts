@@ -2068,7 +2068,10 @@ export async function streamOutcomeCard(
  * task's card. The settled-outcome skip in the thread render never edits it,
  * so this is its own path. Returns whether Slack was called.
  */
-export async function refreshSlackOutcomeCard(taskId: string): Promise<boolean> {
+export async function refreshSlackOutcomeCard(
+  taskId: string,
+  options?: { buildContent?: (task: AgentTask, slackReplySent: boolean) => Promise<string> },
+): Promise<boolean> {
   const app = getSlackApp();
   if (!app) return false;
   const task = await getTaskById(taskId);
@@ -2091,7 +2094,7 @@ export async function refreshSlackOutcomeCard(taskId: string): Promise<boolean> 
   // A merged row whose host card is gone has no Slack message to edit.
   if (isMergedSlackMessageTs(card.ts)) return false;
   const duration = formatV2Duration(new Date(task.createdAt), terminalEnd(task, new Date()));
-  const content = await outcomeContent(task, task.slackReplySent);
+  const content = await (options?.buildContent ?? outcomeContent)(task, task.slackReplySent);
   const presentation = await outcomePresentation(task, content);
   if (!presentation) return false;
   const captions = [
@@ -2819,12 +2822,42 @@ async function processSlackThread(
   // compute conclusionResultsLines() against children that have no card
   // yet, permanently fall back to digest text, and never self-correct —
   // the conclusion card is immutable once finalized.
+  const maybeRefreshReopenedOutcomeCard = async (
+    task: AgentTask,
+    card: SlackMessageRecord,
+    buildContent?: (task: AgentTask, slackReplySent: boolean) => Promise<string>,
+  ): Promise<boolean> => {
+    if (
+      !isOutcomeStatus(task.status) ||
+      !card.finalizedAt ||
+      !task.finishedAt ||
+      Date.parse(task.finishedAt) <= Date.parse(card.finalizedAt)
+    ) {
+      return false;
+    }
+    try {
+      const updated = await refreshSlackOutcomeCard(task.id, { buildContent });
+      if (updated) {
+        await updateSlackMessageRecord(card.id, { refinalize: true });
+        await finalizeTerminalSlackReactions([task]);
+        outcomeCreated = true;
+      }
+      return updated;
+    } catch (error) {
+      await noteOutcomeDeliveryFailure(task, error, statusTick.budget);
+      return false;
+    }
+  };
+
   let childCardsThisTick = 0;
   for (const task of tasks) {
     if (!isSlackRenderV2Enabled()) return "stop";
     if (task.source === "slack") continue;
     const card = await outcomeOf(task.id);
-    if (card && isSettledSlackMessage(card)) continue;
+    if (card && isSettledSlackMessage(card)) {
+      await maybeRefreshReopenedOutcomeCard(task, card, childOutcomeContent);
+      continue;
+    }
     if (!card && endedBefore(task, outcomeWindow.finishedAfter)) continue;
     if (!delegationEnabled || delegationActivatedAt === null) continue;
     if (!isChildCardCandidate(task, delegationActivatedAt) || task.slackReplySent) continue;
@@ -2869,7 +2902,10 @@ async function processSlackThread(
     }
     if (!(await taskNeedsDirectOutcome(task, activatedAt, leadFollowUp))) continue;
     const card = await outcomeOf(task.id);
-    if (card && isSettledSlackMessage(card)) continue;
+    if (card && isSettledSlackMessage(card)) {
+      await maybeRefreshReopenedOutcomeCard(task, card);
+      continue;
+    }
     if (await isAnsweredByDeferralCard(task, tasks)) continue;
     // A pending card has no bound Slack message, so its retry would create
     // the first one: it passes the same gate as a new card.
@@ -3041,6 +3077,7 @@ const SLACK_RENDER_TASK_EVENTS = [
   "task.cancelled",
   "task.skipped",
   "task.superseded",
+  "task.reopened",
   "task.progress",
 ] as const;
 

@@ -821,7 +821,10 @@ const updateTaskProgressRoute = route({
   tags: ["Tasks"],
   rbac: { permission: "task.progress.write" },
   params: z.object({ id: z.string() }),
-  body: z.object({ progress: z.string().min(1) }),
+  body: z.object({
+    progress: z.string().min(1),
+    claimEpoch: z.number().int().min(0).optional(),
+  }),
   responses: {
     200: {
       description: "Progress updated; a no-op once the task is terminal",
@@ -829,6 +832,7 @@ const updateTaskProgressRoute = route({
     },
     403: { description: "Task is assigned to another agent" },
     404: { description: "Task not found" },
+    409: { description: "Stale task claim epoch" },
   },
 });
 
@@ -849,6 +853,8 @@ const finishTask = route({
     force: z.boolean().optional(),
     /** Harness that ran the task. Recorded only when no session reported one (spawn failure). */
     provider: ProviderNameSchema.optional(),
+    /** Claim epoch from the poll/claim response; rejects delayed writes from an older attempt. */
+    claimEpoch: z.number().int().min(0).optional(),
   }),
   auth: { apiKey: true, agentId: true },
   responses: {
@@ -2188,7 +2194,7 @@ export async function handleTasks(
     const principal = await resolveTaskWritePrincipal(req, myAgentId);
 
     // Check and write in one transaction so a reassignment cannot slip between.
-    const status = await getStorage().transaction(async (): Promise<200 | 403 | 404> => {
+    const status = await getStorage().transaction(async (): Promise<200 | 403 | 404 | 409> => {
       const task = await getTaskById(parsed.params.id);
       if (!task) return 404;
       const decision = can({
@@ -2198,6 +2204,13 @@ export async function handleTasks(
         source: "http",
       });
       if (!decision.allow) return 403;
+      const currentEpoch = task.claimEpoch ?? 0;
+      const staleEpoch =
+        (parsed.body.claimEpoch !== undefined && parsed.body.claimEpoch !== currentEpoch) ||
+        ((task.reopenCount ?? 0) > 0 && parsed.body.claimEpoch !== currentEpoch);
+      if (staleEpoch) {
+        return 409;
+      }
       // A harness keeps streaming after the agent finishes the task; its
       // late progress must not overwrite a terminal task's last line.
       if (!isTerminalTaskStatus(task.status)) {
@@ -2212,6 +2225,10 @@ export async function handleTasks(
     }
     if (status === 403) {
       jsonError(res, "Task is assigned to another agent", 403);
+      return true;
+    }
+    if (status === 409) {
+      jsonError(res, "Stale task claim epoch", 409);
       return true;
     }
     updateTaskProgressRoute.respond(res, 200, { success: true });
@@ -2292,6 +2309,17 @@ export async function handleTasks(
 
         if (task.agentId && task.agentId !== myAgentId) {
           return { error: "Task is assigned to another agent", status: 403 };
+        }
+
+        const currentEpoch = task.claimEpoch ?? 0;
+        const staleEpoch =
+          (parsed.body.claimEpoch !== undefined && parsed.body.claimEpoch !== currentEpoch) ||
+          ((task.reopenCount ?? 0) > 0 && parsed.body.claimEpoch !== currentEpoch);
+        if (staleEpoch) {
+          return {
+            error: `Stale task claim epoch: expected ${currentEpoch}, got ${parsed.body.claimEpoch ?? "none"}`,
+            status: 409,
+          };
         }
 
         const skipReason =

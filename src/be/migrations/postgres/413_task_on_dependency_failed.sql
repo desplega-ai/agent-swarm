@@ -5,3 +5,5 @@
 -- No CHECK constraint: valid values live in TaskDependencyFailurePolicySchema
 -- (src/types.ts), matching statusKind.
 ALTER TABLE agent_tasks ADD COLUMN "onDependencyFailed" text;
+ALTER TABLE agent_tasks ADD COLUMN "claimEpoch" bigint NOT NULL DEFAULT 0;
+ALTER TABLE agent_tasks ADD COLUMN "reopenCount" bigint NOT NULL DEFAULT 0;

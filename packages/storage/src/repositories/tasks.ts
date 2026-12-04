@@ -7,7 +7,16 @@ import {
   nowIso,
 } from "../dialect";
 import type { SqlExecutor } from "../executor";
-import { dialectFragment, EMPTY, SqlQuery, sql, sqlIdent, sqlJoin, sqlList, sqlWhere } from "../sql";
+import {
+  dialectFragment,
+  EMPTY,
+  SqlQuery,
+  sql,
+  sqlIdent,
+  sqlJoin,
+  sqlList,
+  sqlWhere,
+} from "../sql";
 
 /**
  * Domain: tasks (`agent_tasks`, `agent_tasks_fts*`, `task_attachments`,
@@ -101,6 +110,8 @@ export type TaskRow = {
   priority: number;
   dependsOn: string | null;
   onDependencyFailed: string | null;
+  claimEpoch?: number;
+  reopenCount?: number;
   offeredTo: string | null;
   offeredAt: string | null;
   acceptedAt: string | null;
@@ -1770,6 +1781,13 @@ export abstract class BaseTasksRepository implements TasksRepository {
   protected abstract insertionOrder(alias?: string): SqlQuery;
 
   /**
+   * SQL predicate that is true when every task id in `dependsOn` exists and
+   * has status `completed` or `skipped`. Implemented per dialect because JSON
+   * array iteration differs between SQLite (`json_each`) and Postgres (`jsonb`).
+   */
+  protected abstract dependenciesSatisfiedCondition(alias?: string): SqlQuery;
+
+  /**
    * The contextKey `source` filter: none for a null `source`; `'chat'` also
    * matches a deferred wake-up of a chat task (`source = 'schedule'`,
    * `taskType = 'deferred'`). `alias` is a table alias prefix chosen by code.
@@ -2356,12 +2374,14 @@ export abstract class BaseTasksRepository implements TasksRepository {
     return this.db.get<TaskRow>(sql`
       UPDATE agent_tasks SET "agentId" = ${args.agentId}, status = 'pending', "lastUpdatedAt" = ${args.now},
         pool_wake_at = ${args.poolWakeAt}
-      WHERE id = ${args.taskId} AND status = 'unassigned'${snapshotGuard}${poolGuard} RETURNING *`);
+      WHERE id = ${args.taskId} AND status = 'unassigned'
+        AND ${this.dependenciesSatisfiedCondition("agent_tasks")}${snapshotGuard}${poolGuard} RETURNING *`);
   }
 
   startTask(taskId: string): Promise<TaskRow | null> {
     return this.db.get<TaskRow>(sql`
-      UPDATE agent_tasks SET status = 'in_progress', "lastUpdatedAt" = ${nowIso}
+      UPDATE agent_tasks
+      SET status = 'in_progress', "claimEpoch" = "claimEpoch" + 1, "lastUpdatedAt" = ${nowIso}
       WHERE id = ${taskId} AND status NOT IN ${TERMINAL} RETURNING *`);
   }
 
@@ -2450,6 +2470,8 @@ export abstract class BaseTasksRepository implements TasksRepository {
           was_paused = ${false},
           "deferredAt" = NULL,
           "deferredUntil" = NULL,
+          "claimEpoch" = "claimEpoch" + 1,
+          "reopenCount" = "reopenCount" + 1,
           "lastUpdatedAt" = ${args.now}
       WHERE id = ${id}
         AND status = 'failed'
@@ -3394,9 +3416,12 @@ export abstract class BaseTasksRepository implements TasksRepository {
 
   claimUnassignedTask(taskId: string, agentId: string, now: string): Promise<TaskRow | null> {
     return this.db.get<TaskRow>(sql`
-      UPDATE agent_tasks SET "agentId" = ${agentId}, status = 'in_progress', "lastUpdatedAt" = ${now}
+      UPDATE agent_tasks
+      SET "agentId" = ${agentId}, status = 'in_progress', "claimEpoch" = "claimEpoch" + 1, "lastUpdatedAt" = ${now}
       WHERE id = (
-        SELECT id FROM agent_tasks WHERE id = ${taskId} AND status = 'unassigned'${forUpdateSkipLocked}
+        SELECT t.id FROM agent_tasks t
+        WHERE t.id = ${taskId} AND t.status = 'unassigned'
+          AND ${this.dependenciesSatisfiedCondition("t")}${forUpdateSkipLocked}
       ) AND status = 'unassigned' RETURNING *`);
   }
 
@@ -3506,14 +3531,16 @@ export abstract class BaseTasksRepository implements TasksRepository {
 
   async listUnassignedTaskIds(limit: number): Promise<string[]> {
     const rows = await this.db.query<{ id: string }>(sql`
-      SELECT id FROM agent_tasks WHERE status = 'unassigned'
+      SELECT id FROM agent_tasks
+      WHERE status = 'unassigned' AND ${this.dependenciesSatisfiedCondition("agent_tasks")}
       ORDER BY priority DESC, "createdAt" ASC, ${this.insertionOrder()} ASC LIMIT ${limit}`);
     return rows.map((r) => r.id);
   }
 
   listUnassignedTasks(limit: number, offset: number): Promise<TaskRow[]> {
     return this.db.query<TaskRow>(sql`
-      SELECT * FROM agent_tasks WHERE status = 'unassigned'
+      SELECT * FROM agent_tasks
+      WHERE status = 'unassigned' AND ${this.dependenciesSatisfiedCondition("agent_tasks")}
       ORDER BY priority DESC, "createdAt" ASC, ${this.insertionOrder()} ASC
       LIMIT ${limit} OFFSET ${offset}`);
   }

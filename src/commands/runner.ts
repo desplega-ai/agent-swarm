@@ -1869,7 +1869,7 @@ function finalUpdateDeadline(): number {
 async function postWithRetry(
   url: string,
   headers: Record<string, string>,
-  body: Record<string, string> | CostData,
+  body: Record<string, string | number> | CostData,
   deadline: number,
   label: string,
 ): Promise<Response> {
@@ -1914,6 +1914,7 @@ export async function ensureTaskFinished(
   failureDiagnostics?: string,
   finalProgress?: string,
   retryDeadline?: number,
+  claimEpoch?: number,
 ): Promise<void> {
   const headers: Record<string, string> = {
     "X-Agent-ID": config.agentId,
@@ -1926,10 +1927,11 @@ export async function ensureTaskFinished(
   // Determine status and reason based on exit code
   // Exit code 0 = success, non-zero = failure
   let status = exitCode === 0 ? "completed" : "failed";
-  const body: Record<string, string> = { status };
+  const body: Record<string, string | number> = { status };
   // The server records it only when no session did, so a spawn failure is
   // attributed to its harness instead of leaving `provider` NULL.
   if (provider) body.provider = provider;
+  if (claimEpoch !== undefined) body.claimEpoch = claimEpoch;
 
   // Applies a structured-output fallback result to `body`/`status`. Shared by
   // the no-providerOutput path and the providerOutput-failed-schema-validation
@@ -2003,7 +2005,10 @@ export async function ensureTaskFinished(
       const progress = await postWithRetry(
         `${config.apiUrl}/api/tasks/${taskId}/progress`,
         headers,
-        { progress: scrubSecrets(finalProgress) },
+        {
+          progress: scrubSecrets(finalProgress),
+          ...(claimEpoch !== undefined ? { claimEpoch } : {}),
+        },
         deadline,
         "Final task progress POST",
       );
@@ -2585,6 +2590,7 @@ export async function getPausedTasksFromAPI(config: ApiConfig): Promise<
     /** The profile claim applied, and its pooled-key allowlist read again at fetch. */
     resolvedProfile?: string;
     credentialAllowlist?: Record<string, string[]>;
+    claimEpoch?: number;
   }>
 > {
   const headers: Record<string, string> = {
@@ -2626,6 +2632,7 @@ export async function getPausedTasksFromAPI(config: ApiConfig): Promise<
         threadParticipants?: Trigger["threadParticipants"];
         resolvedProfile?: string;
         credentialAllowlist?: Record<string, string[]>;
+        claimEpoch?: number;
       }>;
     };
     return data.tasks || [];
@@ -2847,6 +2854,8 @@ export interface RunnerOptions {
 /** Running task state for parallel execution */
 export interface RunningTask {
   taskId: string;
+  /** Claim epoch stamped by the server when this attempt was claimed or started. */
+  claimEpoch?: number;
   session: ProviderSession;
   logFile: string;
   startTime: Date;
@@ -4805,6 +4814,8 @@ export async function spawnProviderProcess(
     credentialAllowlist?: Record<string, string[]>;
     /** The task's effective outputSchema; codex enforces it natively. */
     outputSchema?: Record<string, unknown>;
+    /** Claim epoch from the server's poll/claim response for stale-attempt rejection. */
+    claimEpoch?: number;
   },
   logDir: string,
 ): Promise<RunningTask> {
@@ -4868,6 +4879,10 @@ export async function spawnProviderProcess(
           fallback.failureReason ?? reason,
           undefined,
           opts.harnessProvider,
+          undefined,
+          undefined,
+          undefined,
+          opts.claimEpoch,
         );
       }
     }
@@ -4943,6 +4958,10 @@ export async function spawnProviderProcess(
         spawnModel.reason,
         undefined,
         opts.harnessProvider,
+        undefined,
+        undefined,
+        undefined,
+        opts.claimEpoch,
       );
     }
     throw new Error(spawnModel.reason);
@@ -5835,6 +5854,7 @@ export async function spawnProviderProcess(
 
   const runningTask: RunningTask = {
     taskId: effectiveTaskId,
+    claimEpoch: opts.claimEpoch,
     session,
     logFile: opts.logFile,
     startTime: new Date(),
@@ -6127,6 +6147,7 @@ export async function checkCompletedProcesses(
 ): Promise<void> {
   const completedTasks: Array<{
     taskId: string;
+    claimEpoch?: number;
     result: ProviderResult;
     triggerType?: string;
     triggerSurface?: string | null;
@@ -6154,6 +6175,7 @@ export async function checkCompletedProcesses(
       );
       completedTasks.push({
         taskId,
+        claimEpoch: task.claimEpoch,
         result: task.result,
         triggerType: task.triggerType,
         triggerSurface: task.triggerSurface,
@@ -6181,6 +6203,7 @@ export async function checkCompletedProcesses(
     completedTasks.map(
       async ({
         taskId,
+        claimEpoch,
         result,
         triggerType,
         triggerSurface,
@@ -6340,6 +6363,7 @@ export async function checkCompletedProcesses(
                   bridgeFailureDiagnostics,
                   finalProgress?.value,
                   deadline,
+                  claimEpoch,
                 );
               },
             );
@@ -7864,6 +7888,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
               outputSchema: normalizeOutputSchema(task.outputSchema),
               resolvedProfile: task.resolvedProfile,
               credentialAllowlist: task.credentialAllowlist,
+              claimEpoch: task.claimEpoch,
             },
             logDir,
           );
@@ -7880,6 +7905,10 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
             `Spawn failed: ${errMsg}`,
             undefined,
             state.harnessProvider,
+            undefined,
+            undefined,
+            undefined,
+            task.claimEpoch,
           );
           await removeActiveSession(apiConfig, task.id);
           continue;
@@ -8493,13 +8522,27 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
           const taskSystemPrompt = taskSession.systemPrompt;
           triggerPrompt = taskSession.prompt;
 
+          const triggerClaimEpoch = (trigger.task as { claimEpoch?: number } | undefined)
+            ?.claimEpoch;
           // The server refused the task's explicit model for this worker's CLI
           // version (harness_model_support = unsupported): fail fast, no spawn.
           const modelUnsupported = (trigger.task as { modelUnsupported?: string } | undefined)
             ?.modelUnsupported;
           if (trigger.taskId && modelUnsupported) {
             console.log(`[${role}] ${modelUnsupported}`);
-            await ensureTaskFinished(apiConfig, role, trigger.taskId, 1, modelUnsupported);
+            await ensureTaskFinished(
+              apiConfig,
+              role,
+              trigger.taskId,
+              1,
+              modelUnsupported,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              triggerClaimEpoch,
+            );
             await removeActiveSession(apiConfig, trigger.taskId);
             return;
           }
@@ -8566,6 +8609,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
                   credentialAllowlist: (
                     trigger.task as { credentialAllowlist?: Record<string, string[]> } | undefined
                   )?.credentialAllowlist,
+                  claimEpoch: triggerClaimEpoch,
                 },
                 logDir,
               ),
@@ -8584,6 +8628,10 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
                 `Spawn failed: ${errMsg}`,
                 undefined,
                 provider,
+                undefined,
+                undefined,
+                undefined,
+                triggerClaimEpoch,
               );
               await removeActiveSession(apiConfig, trigger.taskId);
             }
