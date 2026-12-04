@@ -3,6 +3,7 @@ import { type AdditiveBuffer, createAdditiveBuffer } from "@/tasks/additive-buff
 import { trackBackground } from "./background";
 import type { ChatAddressedReason, ChatMessageFacts } from "./facts";
 import { flushChatThread } from "./inbound";
+import type { ChatReactionOutcome } from "./reactions";
 import { stopTypingKeepalive } from "./typing";
 
 /** One inbound message waiting in its thread's buffer. */
@@ -17,8 +18,10 @@ export interface ChatBufferedMessage {
   isDirectMessage: boolean;
   /** Why the message was taken; `none` when it is unaddressed. */
   addressed: ChatAddressedReason;
-  /** The message got the `accepted` reaction when it was buffered. */
+  /** An acceptance attempt was started; prevents replay even when its result is unknown. */
   reacted?: boolean;
+  /** Keep the in-flight outcome across a timer flush without treating attempted as applied. */
+  reactionOutcome?: Promise<ChatReactionOutcome>;
   facts: ChatMessageFacts;
   attachments: Attachment[];
 }

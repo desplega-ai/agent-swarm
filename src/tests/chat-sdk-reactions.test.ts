@@ -1,0 +1,561 @@
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
+import { unlink } from "node:fs/promises";
+import {
+  cancelTask,
+  closeDb,
+  completeTask,
+  createAgent,
+  createTaskExtended,
+  failTask,
+  getDbClient,
+  getTaskById,
+  initDb,
+  startTask,
+  upsertKv,
+} from "../be/db";
+import { installExtension } from "../be/extensions/db";
+import { enableExtension, stopExtensionRuntime } from "../extensions/lifecycle";
+import {
+  CHAT_CHANNEL_SETTINGS_NAMESPACE,
+  clearChatMessageReactions,
+  setChatMessageReaction,
+  warnChatReactionFailure,
+} from "../integrations/chat-sdk/reactions";
+import { processPendingChatRelays, stopChatRelayWatcher } from "../integrations/chat-sdk/relay";
+import { CHAT_CHANNELS_NAMESPACE } from "../integrations/chat-sdk/router";
+import { getChatInstance } from "../integrations/chat-sdk/runtime";
+import { chatSdkContextKey } from "../tasks/context-key";
+import {
+  flushChatBuffers,
+  postRocketChatUpdate,
+  type RocketChatHarness,
+  rocketChatUpdate,
+  startRocketChatHarness,
+} from "./chat-sdk-harness";
+import { loadBundleFixture } from "./fixtures/extensions/load";
+
+const DB_PATH = "./test-chat-sdk-reactions.sqlite";
+let harness: RocketChatHarness;
+let leadId: string;
+
+async function removeDbFiles() {
+  for (const suffix of ["", "-wal", "-shm"]) await unlink(`${DB_PATH}${suffix}`).catch(() => {});
+}
+
+async function tasksIn(threadId: string) {
+  return getDbClient().query<{ id: string; agentId: string }>(
+    "SELECT id, agentId FROM agent_tasks WHERE source = 'chat' AND contextKey = ?",
+    [chatSdkContextKey(threadId)],
+  );
+}
+
+function settersOn(messageId: string) {
+  return harness.calls
+    .filter((call) => call.path === "/api/v1/chat.react" && call.body.messageId === messageId)
+    .map((call) => call.body);
+}
+
+beforeAll(async () => {
+  await removeDbFiles();
+  initDb(DB_PATH);
+  leadId = (await createAgent({ name: "ReactionLead", isLead: true, status: "idle" })).id;
+  harness = await startRocketChatHarness();
+  await stopChatRelayWatcher();
+});
+
+afterAll(async () => {
+  await harness?.stop();
+  closeDb();
+  await removeDbFiles();
+});
+
+describe("Rocket.Chat lifecycle through the shared Chat SDK", () => {
+  test("a mention creates a task and accepts the exact incoming message by default", async () => {
+    const messageId = "acceptance";
+    expect((await postRocketChatUpdate(rocketChatUpdate(messageId))).status).toBe(200);
+    await flushChatBuffers();
+    const tasks = await tasksIn(`rocketchat:room:thread-${messageId}`);
+    expect(tasks).toHaveLength(1);
+    expect(tasks[0]!.agentId).toBe(leadId);
+    expect((await getTaskById(tasks[0]!.id))?.mentionMessageId).toBe(messageId);
+    expect(settersOn(messageId)).toContainEqual({ messageId, emoji: "eyes", shouldReact: true });
+  });
+
+  test("wrong webhook token and self messages create no task, reaction or warning", async () => {
+    const callsBefore = harness.calls.length;
+    expect(
+      (await postRocketChatUpdate(rocketChatUpdate("wrong-token", { token: "wrong" }))).status,
+    ).toBe(401);
+    expect(
+      (await postRocketChatUpdate(rocketChatUpdate("self", { user_id: "rc-bot" }))).status,
+    ).toBe(200);
+    await flushChatBuffers();
+    expect(await tasksIn("rocketchat:room:thread-wrong-token")).toEqual([]);
+    expect(await tasksIn("rocketchat:room:thread-self")).toEqual([]);
+    expect(harness.calls.slice(callsBefore)).toEqual([]);
+  });
+
+  for (const [status, emoji] of [
+    ["completed", "+1"],
+    ["failed", "-1"],
+    ["cancelled", "-1"],
+  ] as const) {
+    test(`${status} delivery replaces the bot's lifecycle reaction, not a person's`, async () => {
+      const messageId = `terminal-${status}`;
+      harness.reactions.set(
+        messageId,
+        new Map([
+          ["eyes", new Set(["tester"])],
+          ["heart", new Set(["swarm"])],
+        ]),
+      );
+      await postRocketChatUpdate(rocketChatUpdate(messageId));
+      await flushChatBuffers();
+      const [task] = await tasksIn(`rocketchat:room:thread-${messageId}`);
+      await startTask(task!.id);
+      if (status === "completed") await completeTask(task!.id, "Synthetic result.");
+      else if (status === "failed") await failTask(task!.id, "Synthetic failure.");
+      else await cancelTask(task!.id);
+      await processPendingChatRelays();
+      const buckets = harness.reactions.get(messageId)!;
+      expect([...buckets.get("eyes")!]).toEqual(["tester"]);
+      expect([...buckets.get(emoji)!]).toEqual(["swarm"]);
+      expect([...buckets.get("heart")!]).toEqual(["swarm"]);
+      const posts = () => harness.calls.filter((call) => call.path === "/api/v1/chat.postMessage");
+      const count = posts().length;
+      expect(count).toBeGreaterThan(0);
+      await processPendingChatRelays();
+      expect(posts()).toHaveLength(count);
+    });
+  }
+
+  test("buffer cleanup keeps only the newest message's bot reaction", async () => {
+    const tmid = "buffer-root";
+    await postRocketChatUpdate(rocketChatUpdate("buffer-first", { tmid }));
+    await postRocketChatUpdate(rocketChatUpdate("buffer-last", { tmid }));
+    await flushChatBuffers();
+    const tasks = await tasksIn(`rocketchat:room:${tmid}`);
+    expect(tasks).toHaveLength(1);
+    expect((await getTaskById(tasks[0]!.id))?.mentionMessageId).toBe("buffer-last");
+    expect(harness.reactions.get("buffer-first")?.get("eyes")?.has("swarm")).toBe(false);
+    expect(harness.reactions.get("buffer-last")?.get("eyes")?.has("swarm")).toBe(true);
+    expect(settersOn("buffer-last").filter((body) => body.shouldReact === true)).toHaveLength(1);
+  });
+
+  test("!now and steering use the existing events, with opt-in text acknowledgements", async () => {
+    const tmid = "steering-root";
+    await postRocketChatUpdate(rocketChatUpdate("now", { tmid, text: "@swarm !now ship it" }));
+    expect(settersOn("now")).toContainEqual({ messageId: "now", emoji: "zap", shouldReact: true });
+    const [task] = await tasksIn(`rocketchat:room:${tmid}`);
+    await startTask(task!.id);
+    const postCount = () =>
+      harness.calls.filter((call) => call.path === "/api/v1/chat.postMessage").length;
+    const before = postCount();
+    await postRocketChatUpdate(rocketChatUpdate("steer", { tmid, text: "@swarm include tests" }));
+    expect(settersOn("steer")).toContainEqual({
+      messageId: "steer",
+      emoji: "writing_hand",
+      shouldReact: true,
+    });
+    expect(postCount()).toBe(before);
+    expect(await tasksIn(`rocketchat:room:${tmid}`)).toHaveLength(1);
+    const rows = await getDbClient().query<{ body: string }>(
+      "SELECT body FROM task_steering_messages WHERE task_id = ?",
+      [task!.id],
+    );
+    expect(rows.map((row) => row.body)).toEqual(["include tests"]);
+    await upsertKv({
+      namespace: CHAT_CHANNEL_SETTINGS_NAMESPACE,
+      key: "rocketchat:room",
+      value: { textAcks: true },
+      valueType: "json",
+    });
+    try {
+      await postRocketChatUpdate(rocketChatUpdate("steer-text", { tmid, text: "@swarm and docs" }));
+      expect(postCount()).toBe(before + 1);
+    } finally {
+      await upsertKv({
+        namespace: CHAT_CHANNEL_SETTINGS_NAMESPACE,
+        key: "rocketchat:room",
+        value: {},
+        valueType: "json",
+      });
+    }
+  });
+
+  test("workflow dispatch without a task relay clears provisional acceptance", async () => {
+    await upsertKv({
+      namespace: CHAT_CHANNELS_NAMESPACE,
+      key: "rocketchat:workflow-room",
+      value: { workflowId: "missing-workflow" },
+      valueType: "json",
+    });
+    await postRocketChatUpdate(rocketChatUpdate("workflow", { channel_id: "workflow-room" }));
+    await flushChatBuffers();
+    expect(await tasksIn("rocketchat:workflow-room:thread-workflow")).toEqual([]);
+    expect(harness.reactions.get("workflow")?.get("eyes")?.has("swarm")).toBe(false);
+  });
+
+  test("cleanup removes only known lifecycle emoji belonging to the bot", async () => {
+    const messageId = "cleanup";
+    harness.reactions.set(
+      messageId,
+      new Map([
+        ["zap", new Set(["swarm", "tester"])],
+        ["heart", new Set(["swarm"])],
+      ]),
+    );
+    await clearChatMessageReactions("rocketchat", "rocketchat:room", [messageId]);
+    expect([...harness.reactions.get(messageId)!.get("zap")!]).toEqual(["tester"]);
+    expect([...harness.reactions.get(messageId)!.get("heart")!]).toEqual(["swarm"]);
+  });
+
+  test("every event resolves to a Rocket.Chat shortcode without changing generic setters", async () => {
+    for (const [event, emoji] of [
+      ["accepted", "eyes"],
+      ["buffered", "eyes"],
+      ["now", "zap"],
+      ["steered", "writing_hand"],
+      ["completed", "+1"],
+      ["failed", "-1"],
+    ] as const) {
+      const messageId = `event-${event}`;
+      await setChatMessageReaction("rocketchat", "rocketchat:room", messageId, event);
+      expect(settersOn(messageId).filter((body) => body.shouldReact === true)).toEqual([
+        { messageId, emoji, shouldReact: true },
+      ]);
+    }
+    const adapter = getChatInstance("rocketchat")!.getAdapter("rocketchat");
+    await adapter.addReaction("rocketchat:room", "generic", "heart");
+    expect(settersOn("generic")).toEqual([
+      { messageId: "generic", emoji: "heart", shouldReact: true },
+    ]);
+  });
+
+  test("direct worker and broadcast reuse message anchors; delegation creates no acceptance", async () => {
+    const worker = await createAgent({ name: "ReactionWorker", isLead: false, status: "idle" });
+    const secondWorker = await createAgent({
+      name: "ReactionWorkerTwo",
+      isLead: false,
+      status: "idle",
+    });
+    await postRocketChatUpdate(
+      rocketChatUpdate("direct", { text: `@swarm swarm#${worker.id} build it` }),
+    );
+    await flushChatBuffers();
+    const [direct] = await tasksIn("rocketchat:room:thread-direct");
+    expect(direct?.agentId).toBe(worker.id);
+    expect((await getTaskById(direct!.id))?.mentionMessageId).toBe("direct");
+    expect(settersOn("direct").filter((body) => body.shouldReact === true)).toHaveLength(1);
+
+    await postRocketChatUpdate(
+      rocketChatUpdate("broadcast", { text: "@swarm swarm#all build it" }),
+    );
+    await flushChatBuffers();
+    const broadcast = await tasksIn("rocketchat:room:thread-broadcast");
+    expect(broadcast.map((task) => task.agentId).sort()).toEqual(
+      [worker.id, secondWorker.id].sort(),
+    );
+    for (const task of broadcast)
+      expect((await getTaskById(task.id))?.mentionMessageId).toBe("broadcast");
+    expect(settersOn("broadcast").filter((body) => body.shouldReact === true)).toHaveLength(1);
+
+    const before = harness.calls.length;
+    await createTaskExtended("Delegated work", {
+      agentId: secondWorker.id,
+      parentTaskId: direct!.id,
+    });
+    expect(harness.calls).toHaveLength(before);
+  });
+
+  test("SDK deduplicates the same webhook message before lifecycle handling", async () => {
+    const update = rocketChatUpdate("duplicate");
+    await postRocketChatUpdate(update);
+    await postRocketChatUpdate(update);
+    await flushChatBuffers();
+    expect(await tasksIn("rocketchat:room:thread-duplicate")).toHaveLength(1);
+    expect(settersOn("duplicate").filter((body) => body.shouldReact === true)).toHaveLength(1);
+  });
+
+  test("an unsupported adapter does not react or post a warning", async () => {
+    const before = harness.calls.length;
+    await setChatMessageReaction("unsupported", "unsupported:room", "message", "accepted");
+    await clearChatMessageReactions("unsupported", "unsupported:room", ["message"]);
+    expect(harness.calls).toHaveLength(before);
+  });
+
+  for (const failure of ["403", "refused", "malformed", "unexpected", "timeout"] as const) {
+    test(`${failure}: acceptance fails open, warns once after admission, and never replays the setter`, async () => {
+      const messageId = `failure-${failure}`;
+      const warnings: string[] = [];
+      const warn = spyOn(console, "warn").mockImplementation((...args) =>
+        warnings.push(args.join(" ")),
+      );
+      const adapter = getChatInstance("rocketchat")!.getAdapter("rocketchat");
+      let attempts = 0;
+      const add = spyOn(adapter, "addReaction");
+      if (failure === "timeout")
+        add.mockImplementation(async () => {
+          attempts++;
+          throw new DOMException("secret-user-content rc-token", "TimeoutError");
+        });
+      harness.respond = (path, body) => {
+        if (
+          path !== "/api/v1/chat.react" ||
+          body.messageId !== messageId ||
+          body.shouldReact !== true
+        )
+          return;
+        attempts++;
+        if (failure === "403")
+          return Response.json({ error: "secret-user-content rc-token" }, { status: 403 });
+        if (failure === "refused")
+          return Response.json({ success: false, error: "secret-user-content rc-token" });
+        if (failure === "malformed") return new Response("secret-user-content rc-token");
+        return Response.json({ unexpected: "secret-user-content rc-token" });
+      };
+      try {
+        const update = rocketChatUpdate(messageId);
+        await postRocketChatUpdate(update);
+        expect(
+          harness.calls.filter(
+            (call) =>
+              call.path === "/api/v1/chat.postMessage" && call.body.tmid === `thread-${messageId}`,
+          ),
+        ).toEqual([]);
+        await flushChatBuffers();
+        expect(await tasksIn(`rocketchat:room:thread-${messageId}`)).toHaveLength(1);
+        const notes = () =>
+          harness.calls.filter(
+            (call) =>
+              call.path === "/api/v1/chat.postMessage" && call.body.tmid === `thread-${messageId}`,
+          );
+        expect(notes().map((call) => call.body.text)).toEqual([
+          "Could not confirm the reaction. Your request was accepted.",
+        ]);
+        await postRocketChatUpdate(update);
+        await flushChatBuffers();
+        expect(notes()).toHaveLength(1);
+        expect(attempts).toBe(1);
+        expect(warnings.join("\n")).not.toContain("secret-user-content");
+        expect(warnings.join("\n")).not.toContain("rc-token");
+      } finally {
+        harness.respond = undefined;
+        add.mockRestore();
+        warn.mockRestore();
+      }
+    });
+  }
+
+  test("terminal reaction and warning failures cannot re-send the delivered result", async () => {
+    const messageId = "terminal-warning-failed";
+    await postRocketChatUpdate(rocketChatUpdate(messageId));
+    await flushChatBuffers();
+    const [task] = await tasksIn(`rocketchat:room:thread-${messageId}`);
+    await startTask(task!.id);
+    await completeTask(task!.id, "Delivered synthetic result.");
+    harness.respond = (path, body) => {
+      if (path === "/api/v1/chat.react" && body.messageId === messageId)
+        return Response.json({ success: false });
+      if (path === "/api/v1/chat.postMessage" && String(body.text).startsWith("Could not update"))
+        return Response.json({ error: "protected-content" }, { status: 500 });
+    };
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await processPendingChatRelays();
+      const posts = () =>
+        harness.calls.filter(
+          (call) =>
+            call.path === "/api/v1/chat.postMessage" && call.body.tmid === `thread-${messageId}`,
+        );
+      expect(posts().map((call) => call.body.text)).toEqual([
+        expect.stringContaining("Delivered synthetic result."),
+        "Could not update the reaction. The result is posted above.",
+      ]);
+      await processPendingChatRelays(Date.now() + 60_000);
+      expect(posts()).toHaveLength(2);
+      expect((await getTaskById(task!.id))?.status).toBe("completed");
+      expect(warn.mock.calls.flat().join(" ")).not.toContain("protected-content");
+    } finally {
+      harness.respond = undefined;
+      warn.mockRestore();
+    }
+  });
+
+  test("an admitted steer warns once on reaction refusal and never becomes a new task", async () => {
+    const tmid = "steer-failure";
+    await postRocketChatUpdate(rocketChatUpdate("steer-setup", { tmid }));
+    await flushChatBuffers();
+    const [task] = await tasksIn(`rocketchat:room:${tmid}`);
+    await startTask(task!.id);
+    harness.respond = (path) =>
+      path === "/api/v1/chat.react" ? Response.json({ success: false }) : undefined;
+    try {
+      await postRocketChatUpdate(
+        rocketChatUpdate("steer-failure", { tmid, text: "@swarm include tests" }),
+      );
+      expect(await tasksIn(`rocketchat:room:${tmid}`)).toHaveLength(1);
+      expect(
+        await getDbClient().query("SELECT body FROM task_steering_messages WHERE task_id = ?", [
+          task!.id,
+        ]),
+      ).toHaveLength(1);
+      expect(
+        harness.calls
+          .filter((call) => call.path === "/api/v1/chat.postMessage" && call.body.tmid === tmid)
+          .map((call) => call.body.text),
+      ).toEqual(["Could not confirm the reaction. Your request was accepted."]);
+    } finally {
+      harness.respond = undefined;
+    }
+  });
+
+  for (const event of ["pre.chat.route", "pre.task.create", "pre.task.steer"] as const) {
+    test(`${event} block is not bypassed and reaction failure sends no processing warning`, async () => {
+      const messageId = `blocked-${event.replaceAll(".", "-")}`;
+      const tmid = `thread-${messageId}`;
+      if (event === "pre.task.steer") {
+        await postRocketChatUpdate(rocketChatUpdate(`${messageId}-setup`, { tmid }));
+        await flushChatBuffers();
+        const [task] = await tasksIn(`rocketchat:room:${tmid}`);
+        await startTask(task!.id);
+      }
+      const bundle = await loadBundleFixture("minimal");
+      const { extension } = await installExtension({
+        manifest: { ...bundle.manifest, name: `block-${messageId}` },
+        files: {
+          "hooks.ts": `import { block, type SwarmExtension } from "swarm-extension";
+const extension: SwarmExtension = (api) => { api.on("${event}", () => block("Denied by fixture")); };
+export default extension;`,
+        },
+      });
+      await enableExtension(extension.id);
+      harness.respond = (path) =>
+        path === "/api/v1/chat.react" ? Response.json({ success: false }) : undefined;
+      try {
+        await postRocketChatUpdate(rocketChatUpdate(messageId, { tmid }));
+        await flushChatBuffers();
+        const tasks = await tasksIn(`rocketchat:room:${tmid}`);
+        expect(tasks).toHaveLength(event === "pre.task.steer" ? 1 : 0);
+        if (event === "pre.task.steer")
+          expect(
+            await getDbClient().query("SELECT body FROM task_steering_messages WHERE task_id = ?", [
+              tasks[0]!.id,
+            ]),
+          ).toEqual([]);
+        expect(
+          harness.calls.filter(
+            (call) => call.path === "/api/v1/chat.postMessage" && call.body.tmid === tmid,
+          ),
+        ).toEqual([]);
+      } finally {
+        harness.respond = undefined;
+        await stopExtensionRuntime();
+        await getDbClient().run("DELETE FROM extensions WHERE id = ?", [extension.id]);
+      }
+    });
+  }
+
+  test("one buffer flush coalesces reaction failures into one warning, including cleanup failure", async () => {
+    const tmid = "failed-buffer";
+    harness.respond = (path, body) =>
+      path === "/api/v1/chat.react" && body.shouldReact === true
+        ? Response.json({ success: false })
+        : undefined;
+    try {
+      await postRocketChatUpdate(rocketChatUpdate("failed-buffer-first", { tmid }));
+      await postRocketChatUpdate(rocketChatUpdate("failed-buffer-last", { tmid }));
+      // Refuse cleanup too, without retrying the unknown acceptance.
+      harness.respond = (path) =>
+        path === "/api/v1/chat.react" ? Response.json({ success: false }) : undefined;
+      await flushChatBuffers();
+      expect(await tasksIn(`rocketchat:room:${tmid}`)).toHaveLength(1);
+      expect(
+        harness.calls.filter(
+          (call) => call.path === "/api/v1/chat.postMessage" && call.body.tmid === tmid,
+        ),
+      ).toHaveLength(1);
+      expect(
+        settersOn("failed-buffer-first").filter((body) => body.shouldReact === true),
+      ).toHaveLength(1);
+      expect(
+        settersOn("failed-buffer-last").filter((body) => body.shouldReact === true),
+      ).toHaveLength(1);
+    } finally {
+      harness.respond = undefined;
+    }
+  });
+
+  test("an unanswered warning cannot hang intake or relay and is not retried", async () => {
+    const adapter = getChatInstance("rocketchat")!.getAdapter("rocketchat");
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const post = spyOn(adapter, "postMessage").mockImplementation(async () => {
+      await held;
+      throw new Error("protected-warning-content");
+    });
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await Promise.race([
+        warnChatReactionFailure("rocketchat", "rocketchat:room"),
+        Bun.sleep(2_000).then(() => {
+          throw new Error("Warning held processing open");
+        }),
+      ]);
+      expect(post).toHaveBeenCalledTimes(1);
+    } finally {
+      release();
+      await Bun.sleep(0);
+      post.mockRestore();
+      warn.mockRestore();
+    }
+  });
+
+  test("a task cannot relay a terminal reaction before deferred acceptance finishes", async () => {
+    const tmid = "acceptance-race";
+    await postRocketChatUpdate(rocketChatUpdate("race-owner", { tmid }));
+    await flushChatBuffers();
+    await postRocketChatUpdate(rocketChatUpdate("race-first", { tmid }));
+    await postRocketChatUpdate(
+      rocketChatUpdate("race-last", { tmid, text: "unaddressed follow-up" }),
+    );
+    const adapter = getChatInstance("rocketchat")!.getAdapter("rocketchat");
+    const original = adapter.removeReaction.bind(adapter);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let entered!: () => void;
+    const started = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const remove = spyOn(adapter, "removeReaction").mockImplementation(
+      async (thread, id, emoji) => {
+        if (id === "race-first") {
+          entered();
+          await held;
+        }
+        await original(thread, id, emoji);
+      },
+    );
+    const flush = flushChatBuffers();
+    try {
+      await started;
+      expect(await tasksIn(`rocketchat:room:${tmid}`)).toHaveLength(1);
+    } finally {
+      release();
+      await flush;
+      remove.mockRestore();
+    }
+    const tasks = await tasksIn(`rocketchat:room:${tmid}`);
+    expect(tasks).toHaveLength(2);
+    const next = tasks.find((task) => task.id !== tasks[0]!.id)!;
+    await startTask(next.id);
+    await completeTask(next.id, "Race result");
+    await processPendingChatRelays();
+    expect(harness.reactions.get("race-last")?.get("+1")?.has("swarm")).toBe(true);
+    expect(harness.reactions.get("race-last")?.get("eyes")?.has("swarm")).toBe(false);
+  });
+});

@@ -43,6 +43,7 @@ import {
   clearChatMessageReactions,
   setChatMessageReaction,
   wantsChatTextAck,
+  warnChatReactionFailure,
 } from "./reactions";
 import {
   type ChatAgentMatch,
@@ -162,7 +163,8 @@ export async function handleChatInbound(
       console.log(
         `[chat-sdk] ${adapter} message steered task ${steering.task.id} (${steering.result.outcome})`,
       );
-      await setChatMessageReaction(adapter, thread.id, message.id, "steered");
+      const reaction = await setChatMessageReaction(adapter, thread.id, message.id, "steered");
+      if (reaction === "unconfirmed") await warnChatReactionFailure(adapter, thread.id);
       if (!(await wantsChatTextAck(adapter, thread.channelId))) return;
       try {
         const ack = formatChatSteeringAck(steering.result);
@@ -194,6 +196,10 @@ export async function handleChatInbound(
     // flush time; it gets typing and a reaction once a task exists (see
     // flushChatThread). A mention, reply to the bot, or DM is acknowledged now.
     const acknowledge = kind !== "subscribed" || isDirectMessage || mentioned || facts.replyToBot;
+    const reactionOutcome =
+      acknowledge && adapter === "rocketchat"
+        ? setChatMessageReaction(adapter, thread.id, message.id, immediate ? "now" : "accepted")
+        : undefined;
     bufferChatMessage(thread.id, {
       messageId: message.id,
       channelId: thread.channelId,
@@ -204,12 +210,20 @@ export async function handleChatInbound(
       isDirectMessage,
       addressed,
       reacted: acknowledge && chatAdapterReacts(adapter),
+      reactionOutcome,
       facts,
       attachments,
     });
     if (acknowledge) {
       startTypingKeepalive(adapter, thread.id);
-      await setChatMessageReaction(adapter, thread.id, message.id, immediate ? "now" : "accepted");
+      if (adapter === "rocketchat") await reactionOutcome;
+      else
+        await setChatMessageReaction(
+          adapter,
+          thread.id,
+          message.id,
+          immediate ? "now" : "accepted",
+        );
     }
   }
   if (immediate) await instantFlushChat(thread.id);
@@ -414,6 +428,10 @@ export async function flushChatThread(
   // The task answers the newest message; it alone carries the reaction lifecycle.
   const answered = items.at(-1) ?? first;
   const reacted = items.filter((item) => item.reacted).map((item) => item.messageId);
+  // A timer may flush while acceptance is still in flight. Wait for its outcome
+  // before cleanup or terminal ownership; never replay an uncertain setter.
+  const reactionOutcomes =
+    adapter === "rocketchat" ? await Promise.all(items.map((item) => item.reactionOutcome)) : [];
 
   // After `/reset` the thread's earlier tasks are not context: the new task gets
   // no parent and no thread history older than the reset.
@@ -563,6 +581,20 @@ export async function flushChatThread(
 
   const latestActive = await getLatestActiveTaskByContextKey(contextKey, "chat");
   const dependsOn = !immediate && latestActive ? [latestActive.id] : undefined;
+  // Finish Rocket.Chat's nonterminal writes before tasks become runnable. A
+  // fast worker/relay must never have its terminal reaction replaced by 👀.
+  let reactionUnconfirmed = reactionOutcomes.includes("unconfirmed");
+  if (adapter === "rocketchat") {
+    const cleanup = await clearChatMessageReactions(
+      adapter,
+      threadId,
+      reacted.filter((id) => id !== answered.messageId),
+    );
+    const acceptance = !answered.reacted
+      ? await setChatMessageReaction(adapter, threadId, answered.messageId, "accepted")
+      : undefined;
+    reactionUnconfirmed ||= cleanup === "unconfirmed" || acceptance === "unconfirmed";
+  }
   let created = 0;
   let sourceKey: string | null = null;
   for (const match of target.matches) {
@@ -619,16 +651,23 @@ export async function flushChatThread(
     await subscribe(thread);
     // Unaddressed subscribed-thread messages start typing only here, once a task exists.
     startTypingKeepalive(adapter, threadId);
+    if (adapter !== "rocketchat") {
+      await clearChatMessageReactions(
+        adapter,
+        threadId,
+        reacted.filter((id) => id !== answered.messageId),
+      );
+      if (!answered.reacted)
+        await setChatMessageReaction(adapter, threadId, answered.messageId, "accepted");
+    }
+    if (reactionUnconfirmed) await warnChatReactionFailure(adapter, threadId);
+  } else {
+    stopTypingKeepalive(threadId);
     await clearChatMessageReactions(
       adapter,
       threadId,
-      reacted.filter((id) => id !== answered.messageId),
+      adapter === "rocketchat" ? [...new Set([...reacted, answered.messageId])] : reacted,
     );
-    if (!answered.reacted)
-      await setChatMessageReaction(adapter, threadId, answered.messageId, "accepted");
-  } else {
-    stopTypingKeepalive(threadId);
-    await clearChatMessageReactions(adapter, threadId, reacted);
   }
 }
 

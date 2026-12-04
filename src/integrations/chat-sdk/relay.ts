@@ -22,7 +22,7 @@ import { chatMessageLimit, splitChatMessage } from "./limits";
 import { errorMessage } from "./logger";
 import { postChatMessage } from "./outbound";
 import { taskOutputChatFiles } from "./outbound-files";
-import { setChatMessageReaction } from "./reactions";
+import { setChatMessageReaction, warnChatReactionFailure } from "./reactions";
 import { getChatInstance, getChatSdkHealth } from "./runtime";
 import { sweepExpired } from "./state";
 import { stopTypingKeepalive } from "./typing";
@@ -254,12 +254,14 @@ export async function processPendingChatRelays(
       console.log(`[chat-sdk] Relayed ${task.status} task ${task.id} to ${target.adapter}`);
       // The ask's reaction ends with the answer. Never throws: delivery already landed.
       if (task.mentionMessageId) {
-        await setChatMessageReaction(
+        const reaction = await setChatMessageReaction(
           target.adapter,
           target.threadId,
           task.mentionMessageId,
           terminalReactionEvent(task.status),
         );
+        if (reaction === "unconfirmed")
+          await warnChatReactionFailure(target.adapter, target.threadId, true);
       }
     } catch (error) {
       const message = errorMessage(error);

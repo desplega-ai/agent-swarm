@@ -382,6 +382,27 @@ describe("Chat SDK inbound pipeline", () => {
     }
   });
 
+  test("a pending Telegram reaction does not delay a timer flush", async () => {
+    const adapter = getChatInstance("telegram")!.getAdapter("telegram");
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const add = spyOn(adapter, "addReaction").mockImplementation(async () => {
+      await held;
+    });
+    process.env.CHAT_SDK_BUFFER_MS = "20";
+    const pending = postTelegramUpdate(telegramUpdate(dm(3199), "pending reaction"));
+    try {
+      await Bun.sleep(100);
+      expect(await chatTasks(3199)).toHaveLength(1);
+    } finally {
+      release();
+      await pending;
+      add.mockRestore();
+    }
+  });
+
   test("a mention in a subscribed group gets 👀 before the flush, and the flush does not react again", async () => {
     await postTelegramUpdate(telegramUpdate(group(-2991), "@swarm_test_bot first ask"));
     await flushChatBuffers();
