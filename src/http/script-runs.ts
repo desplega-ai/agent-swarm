@@ -38,6 +38,7 @@ import {
   startScriptRunProcess,
   terminateScriptRunProcess,
 } from "../script-workflows/supervisor";
+import { TaskDependencyValidationError } from "../tasks/errors";
 import {
   evaluateFollowUpRedelegation,
   type FollowUpRedelegationBlock,
@@ -1036,7 +1037,10 @@ export async function handleScriptRuns(
           return { task: created, created: true, override };
         });
       } catch (error) {
-        if (error instanceof ExtensionAgentAssignmentError) {
+        if (
+          error instanceof ExtensionAgentAssignmentError ||
+          error instanceof TaskDependencyValidationError
+        ) {
           jsonError(res, error.message, 400);
           return true;
         }

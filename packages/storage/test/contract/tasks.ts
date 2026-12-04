@@ -1673,6 +1673,90 @@ export function tasksContract(engine: ContractEngine): void {
       expect(ids(await repo.listOfferedTasksForAgent("w"))).toEqual(["o"]);
     });
 
+    test("pool queries, claims, assignments, and readyOnly lists enforce dependsOn in SQL", async () => {
+      await addAgent("w", false);
+      await seedTask(storage, { id: "open", status: "in_progress", lastUpdatedAt: T0 });
+      await seedTask(storage, { id: "done", status: "completed", lastUpdatedAt: T0 });
+      await seedTask(storage, { id: "skip", status: "skipped", lastUpdatedAt: T0 });
+      await seedTask(storage, {
+        id: "blocked",
+        status: "unassigned",
+        priority: 100,
+        lastUpdatedAt: T1,
+        dependsOn: '["open"]',
+      });
+      await seedTask(storage, {
+        id: "missing-dep",
+        status: "unassigned",
+        priority: 95,
+        lastUpdatedAt: T1,
+        dependsOn: '["does-not-exist"]',
+      });
+      await seedTask(storage, {
+        id: "ready-done",
+        status: "unassigned",
+        priority: 80,
+        lastUpdatedAt: T1,
+        dependsOn: '["done"]',
+      });
+      await seedTask(storage, {
+        id: "ready-skip",
+        status: "unassigned",
+        priority: 70,
+        lastUpdatedAt: T1,
+        dependsOn: '["skip"]',
+      });
+
+      expect(await repo.listUnassignedTaskIds(10)).toEqual(["ready-done", "ready-skip"]);
+      expect(ids(await repo.listUnassignedTasks(10, 0))).toEqual(["ready-done", "ready-skip"]);
+      expect(await repo.claimUnassignedTask("blocked", "w", T1)).toBeNull();
+      expect(await repo.claimUnassignedTask("missing-dep", "w", T1)).toBeNull();
+      expect(
+        await repo.assignUnassignedTask({
+          taskId: "blocked",
+          agentId: "w",
+          now: T1,
+          poolWakeAt: null,
+          guards: {},
+        }),
+      ).toBeNull();
+
+      // readyOnly filters in SQL before LIMIT/OFFSET and matches countTasks.
+      expect(
+        ids(
+          await repo.listTasks(
+            { statuses: ["unassigned"], readyOnly: true },
+            { limit: 1, offset: 0 },
+            "full",
+          ),
+        ),
+      ).toEqual(["ready-done"]);
+      expect(
+        ids(
+          await repo.listTasks(
+            { statuses: ["unassigned"], readyOnly: true },
+            { limit: 1, offset: 1 },
+            "full",
+          ),
+        ),
+      ).toEqual(["ready-skip"]);
+      expect(await repo.countTasks({ statuses: ["unassigned"], readyOnly: true })).toBe(2);
+
+      // Satisfied dependencies can be claimed and assigned.
+      expect((await repo.claimUnassignedTask("ready-done", "w", T1))?.status).toBe("in_progress");
+      expect(
+        (
+          await repo.assignUnassignedTask({
+            taskId: "ready-skip",
+            agentId: "w",
+            now: T1,
+            poolWakeAt: null,
+            guards: {},
+          })
+        )?.status,
+      ).toBe("pending");
+    });
+
     test("dependents and recent similar tasks", async () => {
       await seedTask(storage, { id: "p" });
       await seedTask(storage, { id: "d2", dependsOn: '["p","x"]' });
@@ -1999,6 +2083,11 @@ export function tasksContract(engine: ContractEngine): void {
         oldestClaimableAt: null,
       });
       await seedTask(storage, { id: "dep", status: "completed", finishedAt: T1 });
+      await seedTask(storage, {
+        id: "skipped-dep",
+        status: "skipped",
+        finishedAt: "2026-11-21T10:15:00.000Z",
+      });
       await seedTask(storage, { id: "open", status: "in_progress" });
       await seedTask(storage, {
         id: "q1",
@@ -2006,12 +2095,18 @@ export function tasksContract(engine: ContractEngine): void {
         createdAt: T0,
         dependsOn: '["dep"]',
       });
+      await seedTask(storage, {
+        id: "q-skip",
+        status: "pending",
+        createdAt: T0,
+        dependsOn: '["skipped-dep"]',
+      });
       await seedTask(storage, { id: "q2", createdAt: "2026-11-21T10:30:00.000Z" });
       await seedTask(storage, { id: "blocked", dependsOn: '["open"]' });
       expect(await repo.queueStallOldest()).toEqual({
-        claimableCount: 2,
-        oldestTaskId: "q2",
-        oldestClaimableAt: "2026-11-21T10:30:00.000Z",
+        claimableCount: 3,
+        oldestTaskId: "q-skip",
+        oldestClaimableAt: "2026-11-21T10:15:00.000Z",
       });
     });
 

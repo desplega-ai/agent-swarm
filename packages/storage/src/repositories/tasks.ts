@@ -351,6 +351,7 @@ export type TaskListFilters = {
   search?: string;
   unassigned?: boolean;
   offeredTo?: string;
+  readyOnly?: boolean;
   taskType?: string;
   tags?: readonly string[];
   scheduleId?: string;
@@ -1759,6 +1760,13 @@ export abstract class BaseTasksRepository implements TasksRepository {
   protected abstract insertionOrder(alias?: string): SqlQuery;
 
   /**
+   * SQL predicate that is true when every task id in `dependsOn` exists and
+   * has status `completed` or `skipped`. Implemented per dialect because JSON
+   * array iteration differs between SQLite (`json_each`) and Postgres (`jsonb`).
+   */
+  protected abstract dependenciesSatisfiedCondition(alias?: string): SqlQuery;
+
+  /**
    * The contextKey `source` filter: none for a null `source`; `'chat'` also
    * matches a deferred wake-up of a chat task (`source = 'schedule'`,
    * `taskType = 'deferred'`). `alias` is a table alias prefix chosen by code.
@@ -2227,6 +2235,7 @@ export abstract class BaseTasksRepository implements TasksRepository {
     if (f.search) c.push(await this.taskSearchCondition(f.search, purpose));
     if (f.unassigned) c.push(sql`("agentId" IS NULL OR status = 'unassigned')`);
     if (f.offeredTo) c.push(sql`"offeredTo" = ${f.offeredTo}`);
+    if (f.readyOnly) c.push(this.dependenciesSatisfiedCondition("agent_tasks"));
     if (f.taskType) c.push(sql`"taskType" = ${f.taskType}`);
     if (f.tags && f.tags.length > 0) {
       const tags = f.tags.map(
@@ -2345,7 +2354,8 @@ export abstract class BaseTasksRepository implements TasksRepository {
     return this.db.get<TaskRow>(sql`
       UPDATE agent_tasks SET "agentId" = ${args.agentId}, status = 'pending', "lastUpdatedAt" = ${args.now},
         pool_wake_at = ${args.poolWakeAt}
-      WHERE id = ${args.taskId} AND status = 'unassigned'${snapshotGuard}${poolGuard} RETURNING *`);
+      WHERE id = ${args.taskId} AND status = 'unassigned'
+        AND ${this.dependenciesSatisfiedCondition("agent_tasks")}${snapshotGuard}${poolGuard} RETURNING *`);
   }
 
   startTask(taskId: string): Promise<TaskRow | null> {
@@ -3356,7 +3366,9 @@ export abstract class BaseTasksRepository implements TasksRepository {
     return this.db.get<TaskRow>(sql`
       UPDATE agent_tasks SET "agentId" = ${agentId}, status = 'in_progress', "lastUpdatedAt" = ${now}
       WHERE id = (
-        SELECT id FROM agent_tasks WHERE id = ${taskId} AND status = 'unassigned'${forUpdateSkipLocked}
+        SELECT t.id FROM agent_tasks t
+        WHERE t.id = ${taskId} AND t.status = 'unassigned'
+          AND ${this.dependenciesSatisfiedCondition("t")}${forUpdateSkipLocked}
       ) AND status = 'unassigned' RETURNING *`);
   }
 
@@ -3466,14 +3478,16 @@ export abstract class BaseTasksRepository implements TasksRepository {
 
   async listUnassignedTaskIds(limit: number): Promise<string[]> {
     const rows = await this.db.query<{ id: string }>(sql`
-      SELECT id FROM agent_tasks WHERE status = 'unassigned'
+      SELECT id FROM agent_tasks
+      WHERE status = 'unassigned' AND ${this.dependenciesSatisfiedCondition("agent_tasks")}
       ORDER BY priority DESC, "createdAt" ASC, ${this.insertionOrder()} ASC LIMIT ${limit}`);
     return rows.map((r) => r.id);
   }
 
   listUnassignedTasks(limit: number, offset: number): Promise<TaskRow[]> {
     return this.db.query<TaskRow>(sql`
-      SELECT * FROM agent_tasks WHERE status = 'unassigned'
+      SELECT * FROM agent_tasks
+      WHERE status = 'unassigned' AND ${this.dependenciesSatisfiedCondition("agent_tasks")}
       ORDER BY priority DESC, "createdAt" ASC, ${this.insertionOrder()} ASC
       LIMIT ${limit} OFFSET ${offset}`);
   }

@@ -292,6 +292,7 @@ import {
 import { searchSkillRowsRanked } from "./db/skill-search";
 import { rowToSlackMessage } from "./db/slack-messages";
 import { taskAttachmentWrite } from "./db/tasks/attachment-write";
+import { validateTaskDependencies } from "./db/tasks/dependencies";
 import { getEligibilityScanCap } from "./db/tasks/eligibility-scan";
 import { classifyTaskHumanFree, reclassifyTaskHumanFree } from "./db/tasks/human-free";
 import {
@@ -564,7 +565,6 @@ configureSessionMoveDependencies({
 });
 
 configureTaskReadDependencies({
-  checkDependencies: (taskId) => checkDependencies(taskId),
   assetKeyPrefixPattern: (input) => assetKeyPrefixPattern(input),
   previewText: (text, maxChars) => previewText(text, maxChars),
 });
@@ -2382,6 +2382,7 @@ export async function createTaskExtended(
         const blocked = await getStepExecutionBlock(options.workflowRunStepId);
         if (blocked) throw new WorkflowStepNotExecutableError(options.workflowRunStepId, blocked);
       }
+      const validatedDependsOn = await validateTaskDependencies(id, options?.dependsOn);
       const existingTrackerWork = options?.bypassTrackerContextDedup
         ? null
         : await findExistingLinearTrackerContextWork(options?.contextKey);
@@ -2432,7 +2433,7 @@ export async function createTaskExtended(
         taskType: options?.taskType ?? null,
         tags: JSON.stringify(options?.tags ?? []),
         priority: options?.priority ?? 50,
-        dependsOn: JSON.stringify(options?.dependsOn ?? []),
+        dependsOn: JSON.stringify(validatedDependsOn),
         offeredTo: options?.offeredTo ?? null,
         offeredAt: options?.offeredTo ? now : null,
         slackChannelId: options?.slackChannelId ?? null,
@@ -2595,6 +2596,9 @@ export async function claimTask(taskId: string, agentId: string): Promise<AgentT
           },
         });
       } catch {}
+      return null;
+    }
+    if (task && task.dependsOn.length > 0 && !(await checkDependencies(taskId)).ready) {
       return null;
     }
   }
@@ -3014,6 +3018,9 @@ export async function getUnassignedTaskIdsForAgent(
 
     for (const row of rows) {
       const task = rowToAgentTask(row);
+      if (task.dependsOn.length > 0 && !(await checkDependencies(task.id)).ready) {
+        continue;
+      }
       if (isAgentEligibleForTask(agent, task) && (!accept || (await accept(task)))) {
         eligible.push(task.id);
         if (eligible.length >= limit) break;
