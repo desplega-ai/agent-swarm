@@ -6899,13 +6899,17 @@ export async function getPageVersion(pageId: string, version: number): Promise<P
 // ============================================================================
 
 function rowToMetric(row: MetricRow): Metric {
+  const definition: unknown = JSON.parse(row.definition);
   return {
     id: row.id,
     agentId: row.agentId,
     slug: row.slug,
     title: row.title,
     description: row.description ?? undefined,
-    definition: JSON.parse(row.definition) as MetricDefinition,
+    // Older Postgres updates could store the definition as a JSON string.
+    definition: (typeof definition === "string"
+      ? JSON.parse(definition)
+      : definition) as MetricDefinition,
     createdAt: normalizeDateRequired(row.createdAt),
     updatedAt: normalizeDateRequired(row.updatedAt),
   };
