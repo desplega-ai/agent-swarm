@@ -109,12 +109,9 @@ export function PersonaSlide({
         <span>{person.window.year}</span>
       </Reveal>
       <Reveal delay={200}>
-        <div className="mt-5 truncate text-[26px] font-medium tracking-[-0.02em]">
-          {person.name} is
+        <div className="mt-5">
+          <PersonaTitle title={persona.title} />
         </div>
-      </Reveal>
-      <Reveal delay={300}>
-        <PersonaTitle title={persona.title} />
       </Reveal>
       <Reveal delay={480}>
         <p className="mt-3 line-clamp-2 max-w-[340px] text-[17px] font-medium leading-[1.3]">

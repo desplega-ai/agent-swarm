@@ -21,8 +21,8 @@ import { SNAPPY, SWIFT } from "./parts";
 import { SideDancers } from "./side-dancers";
 
 /** The hover lean of the card, in degrees at the edge. */
-const MAX_TILT_DEG = 5;
-const TILT_SPRING = { stiffness: 140, damping: 16, mass: 0.6 } as const;
+const MAX_TILT_DEG = 2;
+const TILT_SPRING = { stiffness: 70, damping: 20, mass: 0.8 } as const;
 
 /**
  * The slide change: the new slide slides in from the side it comes from and
@@ -214,7 +214,7 @@ export function Stories({
 
   return (
     <div className="relative flex h-dvh flex-col items-center justify-center gap-3 overflow-hidden bg-background px-3">
-      <SideDancers stageWidth={STAGE_W * scale} reduced={reduced} />
+      <SideDancers stageWidth={STAGE_W * scale} step={index} reduced={reduced} />
       <motion.div
         className="relative shrink-0"
         onPointerMove={onTilt}

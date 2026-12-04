@@ -1,0 +1,49 @@
+import { X } from "lucide-react";
+import { Link, useNavigate } from "react-router-dom";
+import { toast } from "sonner";
+import { useDismissibleCard } from "@/hooks/use-dismissible-card";
+import { isWrappedSeason, useWrappedAccess, wrappedYear } from "@/pages/wrapped/data/access";
+import { GiftIcon } from "@/pages/wrapped/gift-icon";
+
+/**
+ * The header entry to Swarm Wrapped, shown in its season to a caller who may
+ * run the SQL it reads with. It is the one entry in the main UI: hiding it
+ * leaves Settings > Fun stuff, and a toast says so.
+ */
+export function WrappedHeaderButton() {
+  const now = new Date();
+  const year = wrappedYear(now);
+  const inSeason = isWrappedSeason(now);
+  const access = useWrappedAccess(inSeason);
+  const card = useDismissibleCard(`header-wrapped:${year}`);
+  const navigate = useNavigate();
+
+  if (!inSeason || access !== "allowed" || card.dismissed) return null;
+
+  const hide = () => {
+    card.dismiss();
+    toast("Swarm Wrapped moved to Settings, under Fun stuff.", {
+      action: { label: "Open", onClick: () => navigate("/settings/fun-stuff") },
+    });
+  };
+
+  return (
+    <div className="flex h-8 items-center rounded-lg border border-primary/40 bg-primary/10 text-primary shadow-xs transition-colors hover:bg-primary/15">
+      <Link
+        to={`/wrapped/${year}`}
+        className="flex h-full items-center gap-1.5 rounded-l-lg pr-1.5 pl-2.5 text-xs font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+      >
+        <GiftIcon size={14} />
+        <span className="whitespace-nowrap">Wrapped {year}</span>
+      </Link>
+      <button
+        type="button"
+        onClick={hide}
+        aria-label="Hide Swarm Wrapped"
+        className="flex h-full items-center rounded-r-lg pr-2 pl-1 text-primary/70 outline-none hover:text-primary focus-visible:ring-2 focus-visible:ring-ring/60"
+      >
+        <X className="size-3.5" aria-hidden="true" />
+      </button>
+    </div>
+  );
+}

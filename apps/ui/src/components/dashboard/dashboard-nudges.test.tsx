@@ -89,12 +89,6 @@ mock.module("@/lib/telemetry-banner", () => require("../../lib/telemetry-banner"
 mock.module("@/lib/semver", () => require("../../lib/semver"));
 mock.module("@/lib/use-can", () => require("../../lib/use-can"));
 mock.module("@/lib/utils", () => require("../../lib/utils"));
-// Out of season and no SQL access: the Wrapped banner stays out of these cases.
-mock.module("@/pages/wrapped/data/access", () => ({
-  isWrappedSeason: () => false,
-  useWrappedAccess: () => "unavailable",
-  wrappedYear: () => 2026,
-}));
 
 const { DashboardNudges } = await import("./dashboard-nudges");
 const { GrantsContext } = await import("../../lib/use-can");

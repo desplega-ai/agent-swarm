@@ -61,8 +61,6 @@ import { useRuntimePoolsGate } from "@/lib/runtime-pools";
 import { SESSIONS_V2_MIN_VERSION } from "@/lib/sessions-v2";
 import { ADMIN_ONLY_PAGE, canSeeWithGrants, type PageId, useGrantsState } from "@/lib/use-can";
 import { cn, formatCompactNumber } from "@/lib/utils";
-import { isWrappedSeason, useWrappedAccess } from "@/pages/wrapped/data/access";
-import { GiftIcon } from "@/pages/wrapped/gift-icon";
 import { CombSidebarPins } from "./comb-sidebar-pins";
 import { SwarmSwitcher } from "./swarm-switcher";
 
@@ -91,17 +89,14 @@ interface NavItem {
   beta?: { tooltip: string };
   /**
    * New or rebuilt surface: renders a "NEW" tag chip next to the label once
-   * the API reaches `minVersion` (always, without one). Expanded sidebar
-   * only, like `beta`.
+   * the API reaches `minVersion`. Expanded sidebar only, like `beta`.
    */
-  newTag?: { tooltip: string; minVersion?: string };
+  newTag?: { tooltip: string; minVersion: string };
   /**
    * Runtime switch: the item renders only when the named feature is on.
    * `comb` reads `/status` `agent_fs.comb.enabled` (AGENT_FS_API_URL set, COMB_ENABLED not false).
-   * `wrapped-season` is Swarm Wrapped in its season (`isWrappedSeason`), for a
-   * caller who may run the SQL it reads with (`useWrappedAccess`).
    */
-  requires?: "comb" | "wrapped-season";
+  requires?: "comb";
   /**
    * The page id. Hidden when the caller's role does not list it
    * (`canSeeWithGrants`). The server still gates the routes. Unknown grants
@@ -173,13 +168,6 @@ const navGroups: NavGroup[] = [
       },
       // The page gates create and edit, and the server RBAC is the real gate.
       { title: "Apps", path: "/apps", icon: LayoutGridIcon, section: "apps" },
-      {
-        title: "Wrapped",
-        path: "/wrapped",
-        icon: GiftIcon,
-        requires: "wrapped-season",
-        newTag: { tooltip: "Your swarm's year in review" },
-      },
     ],
   },
   {
@@ -315,8 +303,6 @@ function useNavGates() {
   };
   const grants = useGrantsState();
   const runtimePools = useRuntimePoolsGate();
-  const wrappedSeason = isWrappedSeason(new Date());
-  const wrappedOpen = useWrappedAccess(wrappedSeason) === "allowed";
   const canSee = (section: PageId | undefined) => canSeeWithGrants(grants.grants, section, grants);
   const isGated = (item: Pick<NavItem, "gate" | "section">) =>
     (!!item.gate && gates[item.gate.minVersion]?.supported === false) || !canSee(item.section);
@@ -328,10 +314,7 @@ function useNavGates() {
     canSee,
     isGated,
     isHidden: (item: NavItem) =>
-      isGated(item) ||
-      (item.requires === "wrapped-season"
-        ? !wrappedOpen
-        : !navRequirementMet(item.requires, status.data?.agent_fs?.comb)),
+      isGated(item) || !navRequirementMet(item.requires, status.data?.agent_fs?.comb),
     isFlyoutHidden: (entry: FlyoutEntry) =>
       isGated(entry) || (entry.requires === "runtime-pools" && !runtimePools.open),
     pending:
@@ -879,9 +862,7 @@ export function AppSidebar() {
                               end={item.path === "/"}
                               showBeta
                               showNew={
-                                !!item.newTag &&
-                                (!item.newTag.minVersion ||
-                                  gates[item.newTag.minVersion]?.supported === true)
+                                !!item.newTag && gates[item.newTag.minVersion]?.supported === true
                               }
                             />
                             {/* Live count: auto-hidden when icon-collapsed. */}

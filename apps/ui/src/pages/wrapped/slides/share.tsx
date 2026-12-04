@@ -1,5 +1,5 @@
 import { Copy, Download, RotateCcw } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -43,34 +43,29 @@ function Toggle({
 
 /**
  * The last slide: the share card, scaled into the stage, prints its receipt
- * (with the print sound, then the fanfare). Under it the privacy switches and
- * the export. "Hide cost" starts on, so a quick share carries no dollar figure.
+ * (with the print sound). Under it the privacy switches and the export.
+ * Both switches start off: nothing is hidden until the viewer asks.
  */
 export function ShareSlide({
   swarm,
   person,
+  swarmName,
   sfx,
   onReplay,
 }: {
   swarm: SwarmWrapped;
   person: PersonWrapped | null;
+  swarmName: string | null;
   sfx: (name: SfxName) => void;
   onReplay: () => void;
 }) {
-  const [hideCost, setHideCost] = useState(true);
+  const [hideCost, setHideCost] = useState(false);
   const [hideNames, setHideNames] = useState(false);
   const [busy, setBusy] = useState<"download" | "copy" | null>(null);
   const receiptRef = useRef<HTMLDivElement>(null);
   const sfxRef = useRef(sfx);
   sfxRef.current = sfx;
   const canCopy = canCopyImage();
-
-  const fanfare = useRef<number | undefined>(undefined);
-  const onPrinted = () => {
-    // The paper tears off, then the fanfare.
-    fanfare.current = window.setTimeout(() => sfxRef.current("fanfare"), 280);
-  };
-  useEffect(() => () => window.clearTimeout(fanfare.current), []);
 
   const year = swarm.window.year;
   const fileName = `swarm-wrapped-${year}${person && !hideNames ? `-${slug(person.name)}` : ""}.png`;
@@ -123,11 +118,11 @@ export function ShareSlide({
               ref={receiptRef}
               swarm={swarm}
               person={person}
+              swarmName={swarmName}
               hideCost={hideCost}
               hideNames={hideNames}
               print
               onPrintStart={() => sfxRef.current("print")}
-              onPrinted={onPrinted}
             />
           </div>
         </div>

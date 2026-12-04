@@ -1,5 +1,5 @@
 // The Wrapped data layer: the react-query hooks the slides read. The page
-// imports this file. Eager code (sidebar, home banner) imports `./access`.
+// imports this file. Eager code (the header button) imports `./access`.
 // A one-time show, not a live list: no polling, 5 minutes stale.
 
 import { useQuery } from "@tanstack/react-query";

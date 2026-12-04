@@ -2,12 +2,13 @@ import { ArrowLeft } from "lucide-react";
 import { MotionConfig } from "motion/react";
 import { useEffect, useRef } from "react";
 import { Link, Navigate, useLocation, useParams } from "react-router-dom";
-import { StatusProvider } from "@/app/status-context";
+import { StatusProvider, useOptionalStatusContext } from "@/app/status-context";
 import { HiveLoadingScreen } from "@/components/shared/hive-loading-screen";
 import { Button } from "@/components/ui/button";
 import { AgentFsProvider } from "@/contexts/agent-fs-context";
 import { useCurrentUser } from "@/contexts/current-user-context";
 import { useUrlSearchState } from "@/hooks/use-url-search-state";
+import { storedOrgName } from "@/lib/company-profile";
 import { AccessNote } from "./access-note";
 import { useWrappedAudio } from "./audio";
 import {
@@ -104,6 +105,9 @@ export default function WrappedPage() {
 function WrappedStories({ year }: { year: number }) {
   const { searchParams, setParam, setParams } = useUrlSearchState();
   const swarmQuery = useSwarmWrapped(year, true);
+  // The organization name from /status. The placeholder names count as unset.
+  const orgName = storedOrgName(useOptionalStatusContext()?.data?.identity.name);
+  const swarmName = orgName && orgName !== "Swarm" ? orgName : null;
   const peopleQuery = useWrappedPeople(year, true);
   const { userId: meId } = useCurrentUser();
   // `?user=` wins. Without it, the signed-in person starts picked when they are on the list.
@@ -138,6 +142,7 @@ function WrappedStories({ year }: { year: number }) {
       content: (
         <CoverSlide
           year={year}
+          swarmName={swarmName}
           windowLabel={swarm ? fmtWindow(swarm.window.from, swarm.window.to) : null}
           agents={swarm?.climb?.agents ?? swarm?.cast?.totalAgents ?? null}
           people={swarm?.climb?.people ?? null}
@@ -246,6 +251,7 @@ function WrappedStories({ year }: { year: number }) {
         <ShareSlide
           swarm={swarm}
           person={person}
+          swarmName={swarmName}
           sfx={(name) => audio.sfx(name)}
           onReplay={() => goTo(0)}
         />

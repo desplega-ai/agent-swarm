@@ -20,7 +20,7 @@ const LID_VARIANTS: Variants = {
 
 /**
  * Lucide `gift` (exact path data) as an animated nav icon, on the pattern of
- * `components/icons/clock.tsx`. Used by the Wrapped sidebar item.
+ * `components/icons/clock.tsx`. Used by the Wrapped header button.
  */
 const GiftIcon = forwardRef<GiftIconHandle, GiftIconProps>(
   ({ onMouseEnter, onMouseLeave, className, size = 28, ...props }, ref) => {

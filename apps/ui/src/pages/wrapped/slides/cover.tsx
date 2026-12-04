@@ -96,6 +96,7 @@ function Hive() {
  */
 export function CoverSlide({
   year,
+  swarmName,
   windowLabel,
   agents,
   people,
@@ -105,6 +106,8 @@ export function CoverSlide({
   onStart,
 }: {
   year: number;
+  /** The organization name, when one is set. */
+  swarmName: string | null;
   windowLabel: string | null;
   agents: number | null;
   people: number | null;
@@ -130,10 +133,12 @@ export function CoverSlide({
     <>
       <Hive />
       <div className="relative flex flex-1 flex-col justify-end">
-        {windowLabel ? (
+        {swarmName || windowLabel ? (
           <Reveal delay={250}>
-            <p className="font-mono text-meta uppercase tracking-[0.14em] text-muted-foreground">
-              {windowLabel}
+            <p className="flex items-center gap-2 font-mono text-meta uppercase tracking-[0.14em] text-muted-foreground">
+              {swarmName ? <span className="truncate text-primary">{swarmName}</span> : null}
+              {swarmName && windowLabel ? <span aria-hidden="true">·</span> : null}
+              {windowLabel ? <span className="shrink-0">{windowLabel}</span> : null}
             </p>
           </Reveal>
         ) : null}

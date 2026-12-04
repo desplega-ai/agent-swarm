@@ -147,7 +147,7 @@ function Printer({ slotW }: { slotW: number }) {
             Agent Swarm
           </span>
         </div>
-        <span className="flex items-center gap-4 font-mono text-[26px] tracking-[0.02em] text-muted-foreground">
+        <span className="flex shrink-0 items-center gap-4 whitespace-nowrap font-mono text-[26px] tracking-[0.02em] text-muted-foreground">
           agent-swarm.dev
           {/* The power light. */}
           <span
@@ -188,6 +188,7 @@ export function Receipt({
   ref,
   swarm,
   person,
+  swarmName = null,
   hideCost,
   hideNames,
   print = false,
@@ -197,6 +198,8 @@ export function Receipt({
   ref?: Ref<HTMLDivElement>;
   swarm: SwarmWrapped;
   person: PersonWrapped | null;
+  /** The organization name. Hidden with the other names. */
+  swarmName?: string | null;
   hideCost: boolean;
   hideNames: boolean;
   /** Animate the print once, on mount. */
@@ -247,7 +250,7 @@ export function Receipt({
     };
     measure();
     void document.fonts.ready.then(measure);
-  }, [person, hideCost, hideNames, swarm]);
+  }, [person, hideCost, hideNames, swarm, swarmName]);
   const { fit } = size;
   // How far the reveal must run: the sheet, its torn edge, and its shadow.
   const reach = Math.ceil(size.h * fit + 40);
@@ -387,6 +390,11 @@ export function Receipt({
                   <div className="mt-1 text-center text-[46px] font-bold leading-[54px] tracking-[0.02em]">
                     WRAPPED {year}
                   </div>
+                  {swarmName && !hideNames ? (
+                    <div className="truncate text-center font-bold tracking-[0.08em]">
+                      {swarmName.toUpperCase()}
+                    </div>
+                  ) : null}
                   <div className="text-center text-(--wrapped-ink-dim)">
                     ORDER #{year} / {period(swarm.window)}
                   </div>

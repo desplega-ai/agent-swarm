@@ -9,8 +9,8 @@ import { useWrappedAccess, wrappedYear } from "@/pages/wrapped/data/access";
 
 /**
  * Settings › Fun stuff: extras that change nothing about how the swarm runs.
- * Swarm Wrapped lives here all year; the sidebar item and the home banner
- * show only in its season.
+ * Swarm Wrapped lives here all year; the header button shows only in its
+ * season, until the viewer hides it.
  */
 export default function FunStuffPage() {
   const access = useWrappedAccess();

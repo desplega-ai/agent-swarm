@@ -5,7 +5,7 @@ const SEASON_LAST_JANUARY_DAY = 7;
 const DECEMBER = 11;
 const JANUARY = 0;
 
-/** True from December 1 to January 7: the sidebar item and the home banner show. */
+/** True from December 1 to January 7: the header button shows. */
 export function isWrappedSeason(now: Date): boolean {
   const month = now.getMonth();
   return month === DECEMBER || (month === JANUARY && now.getDate() <= SEASON_LAST_JANUARY_DAY);

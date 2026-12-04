@@ -1,7 +1,6 @@
 import type { LucideIcon } from "lucide-react";
-import { ArrowUpCircle, ExternalLink, Gift, Wrench, X } from "lucide-react";
+import { ArrowUpCircle, ExternalLink, Wrench, X } from "lucide-react";
 import { type ReactNode, useState } from "react";
-import { Link } from "react-router-dom";
 import { useFeatureGate } from "@/api/hooks/use-feature-gate";
 import { useStatusContext } from "@/app/status-context";
 import { Button } from "@/components/ui/button";
@@ -17,7 +16,6 @@ import {
 } from "@/lib/telemetry-banner";
 import { useCan } from "@/lib/use-can";
 import { cn } from "@/lib/utils";
-import { isWrappedSeason, useWrappedAccess, wrappedYear } from "@/pages/wrapped/data/access";
 import { AutomationSetupRows } from "./automation-setup-rows";
 import { TelemetryBenchmarkBanner } from "./telemetry-benchmark-banner";
 
@@ -59,11 +57,6 @@ export function DashboardNudges() {
   );
   // Set by Turn on: keeps the banner up for its profile step once telemetry is on.
   const [telemetryFlowOpen, setTelemetryFlowOpen] = useState(false);
-  // Swarm Wrapped: in its season, for a caller who may run the SQL it reads with.
-  const now = new Date();
-  const wrapped = { year: wrappedYear(now), inSeason: isWrappedSeason(now) };
-  const wrappedAccess = useWrappedAccess(wrapped.inSeason);
-  const wrappedCard = useDismissibleCard(`dashboard-wrapped:${wrapped.year}`);
 
   if (!isAdmin) return null;
 
@@ -96,11 +89,8 @@ export function DashboardNudges() {
     (automation) => automation.state === "needs_setup",
   );
   const showAutomations = (waitingAutomations?.length ?? 0) > 0;
-  const showWrapped = wrapped.inSeason && wrappedAccess === "allowed" && !wrappedCard.dismissed;
 
-  if (!showUpgrade && !showAgentFsUpgrade && !showAutomations && !showTelemetry && !showWrapped) {
-    return null;
-  }
+  if (!showUpgrade && !showAgentFsUpgrade && !showAutomations && !showTelemetry) return null;
 
   return (
     <div className="flex flex-col gap-2">
@@ -148,21 +138,6 @@ export function DashboardNudges() {
             />
           }
           onDismiss={agentFsCard.dismiss}
-        />
-      )}
-
-      {showWrapped && (
-        <NudgeBanner
-          priority="secondary"
-          icon={Gift}
-          title={`Swarm Wrapped ${wrapped.year} is here`}
-          description="Your swarm's year, told as a story."
-          action={
-            <Button asChild size="sm" variant="outline">
-              <Link to={`/wrapped/${wrapped.year}`}>Open</Link>
-            </Button>
-          }
-          onDismiss={wrappedCard.dismiss}
         />
       )}
 

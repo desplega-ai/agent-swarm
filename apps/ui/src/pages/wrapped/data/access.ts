@@ -1,4 +1,4 @@
-// The Wrapped access gate. The sidebar and the home banner import this file,
+// The Wrapped access gate. The header button and the settings page import this file,
 // so it stays small: no loader, no SQL text.
 
 import { useDbDialect } from "@/api/hooks/use-db-query";
