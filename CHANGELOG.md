@@ -6,6 +6,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.16.7] - 2026-12-04
+
+### Added
+- Extensions: `pre.credential.select` hook filters and reorders the pooled keys a worker may draw (#3927).
+- Approvals: `allowOther` on single-select and multi-select questions adds an Other choice with a free-text answer, in the dashboard and on Slack cards (#3919).
+- Workflows: `OPENAI_DECISIONS_BASE_URL` points OpenAI Decisions requests at a custom https gateway (#3904).
+- Onboarding: an optional "Found us" setup step and Home card store `SWARM_ORG_ACQUISITION_SOURCE` (#3928).
+
+### Changed
+- agent-fs pins bumped 0.18.44 -> 0.18.45.
+- Worker image: Bun comes from the pinned image and the NodeSource apt source is added directly (#3909); claude-code, grok, qwen, amp and the ACP SDK bumped (#3916, #3923).
+- Dependencies: vulnerable docs-site dependencies bumped (#3918).
+- Docs: TLA+ specs synced with main (#3915); the Kubernetes guide notes that workers drop API-only keys.
+
+### Fixed
+- Worker: the entrypoint unsets API-only keys (`SECRETS_ENCRYPTION_KEY`, integration signing secrets) shared through one Secret or env file (#3922); worker-owned dirs stay off the entrypoint's root PATH (#3917).
+- RBAC: the last active admin cannot be suspended or deleted, role writes re-check access inside the write, open realtime sockets re-check access on role changes, and every route is swept by role (#3907).
+- agent-fs proxy: public pages default to a sandbox CSP and `nosniff` (#3929).
+- Workflows: wait filters tell arrays from objects (#3914).
+
 ## [2.16.6] - 2026-12-03
 
 ### Changed
