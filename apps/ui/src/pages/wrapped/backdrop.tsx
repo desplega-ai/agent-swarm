@@ -61,6 +61,18 @@ export function moodFor(key: string, amber: boolean): BackdropMood {
       return base;
     case "ship-log":
       return "ship";
+    // The new chapters reuse the moods; each differs from its neighbors in the story.
+    case "models":
+      return "rhythm";
+    case "records":
+      return "climb";
+    case "together":
+      return "bridge";
+    case "memory":
+    case "extras":
+      return "cast";
+    case "dreaming":
+      return "savings";
     default:
       return "person";
   }

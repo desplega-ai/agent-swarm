@@ -755,6 +755,702 @@ function SteadyHand() {
   );
 }
 
+/** Falls into its final place from above. */
+function Drop({ delay, by = 60, children }: { delay: number; by?: number; children: ReactNode }) {
+  const enter = useEnter();
+  return (
+    <motion.g
+      initial={enter({ opacity: 0, y: -by })}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{
+        opacity: { duration: 0.3, delay: s(delay), ease: SNAPPY },
+        y: { duration: 0.8, delay: s(delay), ease: SWIFT },
+      }}
+    >
+      {children}
+    </motion.g>
+  );
+}
+
+/** A filled disc with a check mark: the done stamp the new drawings share. */
+function CheckBadge({ x, y, r, delay }: { x: number; y: number; r: number; delay: number }) {
+  const k = r / 11;
+  return (
+    <g transform={`translate(${x} ${y})`}>
+      <SvgPop delay={delay}>
+        <circle r={r} className="fill-primary-foreground" />
+        <path
+          d={`M${-4.5 * k} 0L${-1.2 * k} ${3.4 * k}L${4.5 * k} ${-3.4 * k}`}
+          fill="none"
+          strokeWidth={2.6 * k}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          className="stroke-primary"
+        />
+      </SvgPop>
+    </g>
+  );
+}
+
+// Ticket master: a board of three columns, the last one filling up with done tickets.
+function TicketMaster() {
+  const colW = 108;
+  const gap = (W - colW * 3) / 2;
+  const cols = [0, 1, 2].map((i) => i * (colW + gap));
+  const card = 30;
+  const todo = [0, 1, 2];
+  const done = [0, 1, 2, 3];
+  return (
+    <Frame label="A ticket board: a few tickets to do, one in progress, and a full done column.">
+      {cols.map((x, i) => (
+        <motion.rect
+          key={x}
+          x={x}
+          y={2}
+          width={colW}
+          height={196}
+          rx={14}
+          className="fill-primary-foreground/10"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ duration: 0.5, delay: s(200 + i * 90), ease: SNAPPY }}
+        />
+      ))}
+      {cols.map((x, i) => (
+        <rect
+          key={`h${x}`}
+          x={x + 12}
+          y={14}
+          width={i === 2 ? 40 : 30}
+          height={6}
+          rx={3}
+          className="fill-primary-foreground/45"
+        />
+      ))}
+      {todo.map((k) => (
+        <Rise key={`t${k}`} delay={400 + k * 90} by={20}>
+          <rect
+            x={(cols[0] ?? 0) + 8}
+            y={32 + k * (card + 8)}
+            width={colW - 16}
+            height={card}
+            rx={8}
+            className="fill-primary-foreground/25"
+          />
+        </Rise>
+      ))}
+      <Rise delay={700} by={20}>
+        <rect
+          x={(cols[1] ?? 0) + 8}
+          y={32}
+          width={colW - 16}
+          height={card}
+          rx={8}
+          className="fill-primary-foreground/55"
+        />
+        <rect
+          x={(cols[1] ?? 0) + 18}
+          y={45}
+          width={44}
+          height={4}
+          rx={2}
+          className="fill-primary/80"
+        />
+      </Rise>
+      {done.map((k) => {
+        const x = (cols[2] ?? 0) + 8;
+        const y = 32 + k * (card + 8);
+        return (
+          <Drop key={`d${k}`} delay={950 + k * 160} by={40}>
+            <rect
+              x={x}
+              y={y}
+              width={colW - 16}
+              height={card}
+              rx={8}
+              className="fill-primary-foreground"
+            />
+            <rect x={x + 10} y={y + 13} width={40} height={4} rx={2} className="fill-primary/80" />
+            <path
+              d={`M${x + 70} ${y + 15}l4 4l8 -8`}
+              fill="none"
+              strokeWidth={3}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className="stroke-primary"
+            />
+          </Drop>
+        );
+      })}
+    </Frame>
+  );
+}
+
+// Inbox hero: letters drop into a tray, and the tray reads done.
+function InboxHero() {
+  const letters = [
+    { x: 92, y: 74, turn: -8 },
+    { x: 152, y: 66, turn: 4 },
+    { x: 210, y: 76, turn: 10 },
+  ];
+  return (
+    <Frame label="Envelopes dropping into an inbox tray, with a done mark.">
+      {letters.map((l, i) => (
+        <Drop key={l.x} delay={300 + i * 220} by={90}>
+          <g transform={`rotate(${l.turn} ${l.x + 32} ${l.y + 22})`}>
+            <rect
+              x={l.x}
+              y={l.y}
+              width={64}
+              height={44}
+              rx={6}
+              strokeWidth={3}
+              className="fill-primary stroke-primary-foreground"
+            />
+            <path
+              d={`M${l.x + 4} ${l.y + 5}L${l.x + 32} ${l.y + 25}L${l.x + 60} ${l.y + 5}`}
+              fill="none"
+              strokeWidth={3}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className="stroke-primary-foreground"
+            />
+          </g>
+        </Drop>
+      ))}
+      <Rise delay={150} by={24}>
+        <path
+          d="M52 118H128L142 142H222L236 118H312V196H52Z"
+          strokeLinejoin="round"
+          className="fill-primary-foreground"
+        />
+        <rect x={150} y={160} width={64} height={6} rx={3} className="fill-primary/70" />
+      </Rise>
+      <CheckBadge x={312} y={42} r={20} delay={1200} />
+    </Frame>
+  );
+}
+
+// Dashboard pilot: a dashboard with its numbers, a chart that grows and a gauge that swings.
+function DashboardPilot() {
+  const enter = useEnter();
+  const bars = [34, 52, 40, 66, 58, 84];
+  return (
+    <Frame label="A dashboard with tiles, a growing bar chart, and a gauge.">
+      <motion.g
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        transition={{ duration: 0.5, delay: s(200), ease: SNAPPY }}
+      >
+        <rect
+          x={2}
+          y={2}
+          width={W - 4}
+          height={H - 4}
+          rx={16}
+          strokeWidth={3}
+          className="fill-primary-foreground/10 stroke-primary-foreground"
+        />
+        <rect
+          x={2}
+          y={2}
+          width={70}
+          height={H - 4}
+          rx={16}
+          className="fill-primary-foreground/15"
+        />
+        {[0, 1, 2, 3].map((k) => (
+          <rect
+            key={k}
+            x={16}
+            y={22 + k * 22}
+            width={k === 1 ? 42 : 34}
+            height={8}
+            rx={4}
+            className={k === 1 ? "fill-primary-foreground" : "fill-primary-foreground/40"}
+          />
+        ))}
+      </motion.g>
+      {[0, 1, 2].map((k) => (
+        <Rise key={k} delay={350 + k * 90} by={14}>
+          <rect
+            x={86 + k * 90}
+            y={16}
+            width={80}
+            height={44}
+            rx={10}
+            className="fill-primary-foreground/20"
+          />
+          <rect
+            x={96 + k * 90}
+            y={27}
+            width={k === 0 ? 40 : 28}
+            height={10}
+            rx={3}
+            className="fill-primary-foreground"
+          />
+          <rect
+            x={96 + k * 90}
+            y={43}
+            width={52}
+            height={5}
+            rx={2.5}
+            className="fill-primary-foreground/45"
+          />
+        </Rise>
+      ))}
+      {bars.map((h, i) => (
+        <GrowRect
+          key={i}
+          x={90 + i * 26}
+          y={182 - h}
+          width={16}
+          height={h}
+          rx={4}
+          delay={700 + i * 90}
+          className={
+            i === bars.length - 1 ? "fill-primary-foreground" : "fill-primary-foreground/40"
+          }
+        />
+      ))}
+      <g transform="translate(304 170)">
+        <motion.g
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ duration: 0.4, delay: s(800), ease: SNAPPY }}
+        >
+          <path
+            d="M-40 0A40 40 0 0 1 40 0"
+            fill="none"
+            strokeWidth={9}
+            strokeLinecap="round"
+            className="stroke-primary-foreground/25"
+          />
+          <path
+            d="M-40 0A40 40 0 0 1 28.3 -28.3"
+            fill="none"
+            strokeWidth={9}
+            strokeLinecap="round"
+            className="stroke-primary-foreground"
+          />
+        </motion.g>
+        <motion.g
+          initial={enter({ opacity: 0, rotate: -90 })}
+          animate={{ opacity: 1, rotate: 45 }}
+          transition={{
+            opacity: { duration: 0.3, delay: s(900) },
+            rotate: { type: "spring", stiffness: 60, damping: 9, delay: s(900) },
+          }}
+          // The pivot is the needle's foot, the gauge center.
+          style={{ transformBox: "fill-box", originX: 0.5, originY: 1 }}
+        >
+          <rect
+            x={-2.5}
+            y={-34}
+            width={5}
+            height={34}
+            rx={2.5}
+            className="fill-primary-foreground"
+          />
+        </motion.g>
+        <circle r={7} className="fill-primary-foreground" />
+      </g>
+    </Frame>
+  );
+}
+
+// Terminal dweller: a dark terminal, commands typed line by line, a blinking cursor.
+function TerminalDweller() {
+  const enter = useEnter();
+  const lines = [
+    { w: 150, prompt: true },
+    { w: 220, prompt: false },
+    { w: 120, prompt: false },
+    { w: 186, prompt: true },
+    { w: 96, prompt: false },
+  ];
+  const y0 = 48;
+  const step = 26;
+  return (
+    <Frame label="A terminal window with lines of commands and a blinking cursor.">
+      <Rise delay={150} by={20}>
+        <rect
+          x={2}
+          y={2}
+          width={W - 4}
+          height={H - 4}
+          rx={16}
+          className="fill-primary-foreground"
+        />
+        {[0, 1, 2].map((k) => (
+          <circle key={k} cx={22 + k * 16} cy={20} r={5} className="fill-primary/45" />
+        ))}
+      </Rise>
+      {lines.map((line, i) => {
+        const y = y0 + i * step;
+        const x = line.prompt ? 44 : 24;
+        return (
+          <g key={y}>
+            {line.prompt ? (
+              <SvgPop delay={500 + i * 260}>
+                <path
+                  d={`M22 ${y - 6}l8 6l-8 6`}
+                  fill="none"
+                  strokeWidth={3}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  className="stroke-primary"
+                />
+              </SvgPop>
+            ) : null}
+            <motion.rect
+              x={x}
+              y={y - 4}
+              width={line.w}
+              height={8}
+              rx={4}
+              className={line.prompt ? "fill-primary" : "fill-primary/45"}
+              initial={enter({ scaleX: 0 })}
+              animate={{ scaleX: 1, opacity: 1 }}
+              transition={{ duration: 0.45, delay: s(560 + i * 260), ease: SWIFT }}
+              style={{ transformBox: "fill-box", originX: 0 }}
+            />
+          </g>
+        );
+      })}
+      <motion.g
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        transition={{ duration: 0.2, delay: s(560 + lines.length * 260) }}
+      >
+        <path
+          d={`M22 ${y0 + lines.length * step - 6}l8 6l-8 6`}
+          fill="none"
+          strokeWidth={3}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          className="stroke-primary"
+        />
+        <rect
+          x={44}
+          y={y0 + lines.length * step - 9}
+          width={12}
+          height={18}
+          rx={2}
+          className="wrapped-twinkle fill-primary"
+          style={{ "--d": `${900 + lines.length * 260}ms` } as CSSProperties}
+        />
+      </motion.g>
+    </Frame>
+  );
+}
+
+// Strategist: a map with a route planned point by point to the target.
+function Strategist() {
+  const route = [
+    { x: 26, y: 166 },
+    { x: 98, y: 120 },
+    { x: 150, y: 150 },
+    { x: 222, y: 72 },
+    { x: 290, y: 104 },
+    { x: 330, y: 40 },
+  ];
+  const d = route.map((p, i) => `${i ? "L" : "M"}${p.x} ${p.y}`).join("");
+  const at = (x: number) => 350 + (x / W) * 1300;
+  const dots = Array.from({ length: 8 * 4 }, (_, i) => ({
+    x: 24 + (i % 8) * 45,
+    y: 22 + Math.floor(i / 8) * 52,
+  }));
+  return (
+    <Frame label="A route planned across a grid, from a start point to a target.">
+      {dots.map((p, i) => (
+        <circle key={i} cx={p.x} cy={p.y} r={2.5} className="fill-primary-foreground/25" />
+      ))}
+      <SvgWipe width={W} height={H} delay={300} duration={1.4}>
+        <path
+          d={d}
+          fill="none"
+          strokeWidth={3.5}
+          strokeDasharray="2 9"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          className="stroke-primary-foreground"
+        />
+      </SvgWipe>
+      {route.slice(0, -1).map((p, i) => (
+        <g key={p.x} transform={`translate(${p.x} ${p.y})`}>
+          <SvgPop delay={at(p.x)}>
+            {i === 0 ? (
+              <circle r={10} className="fill-primary-foreground" />
+            ) : (
+              <rect
+                x={-7}
+                y={-7}
+                width={14}
+                height={14}
+                rx={3}
+                transform="rotate(45)"
+                className="fill-primary-foreground"
+              />
+            )}
+          </SvgPop>
+        </g>
+      ))}
+      <g transform={`translate(${route[5]?.x ?? 330} ${route[5]?.y ?? 40})`}>
+        <SvgPop delay={at(330) + 150} from={0.4}>
+          <circle r={24} fill="none" strokeWidth={3} className="stroke-primary-foreground/45" />
+          <circle r={15} fill="none" strokeWidth={3} className="stroke-primary-foreground" />
+          <circle r={6} className="fill-primary-foreground" />
+        </SvgPop>
+      </g>
+    </Frame>
+  );
+}
+
+// Researcher: a page of notes and a lens that brings it into focus.
+function Researcher() {
+  const enter = useEnter();
+  const id = "wrapped-researcher-lens";
+  const lens = { x: 226, y: 92, r: 50 };
+  const rows = [40, 62, 84, 106, 128, 150, 172];
+  return (
+    <Frame label="A magnifying glass moving over a page of notes.">
+      <Rise delay={200} by={20}>
+        <rect
+          x={44}
+          y={14}
+          width={200}
+          height={182}
+          rx={12}
+          className="fill-primary-foreground/15"
+        />
+        {rows.map((y, i) => (
+          <rect
+            key={y}
+            x={64}
+            y={y}
+            width={i % 3 === 2 ? 96 : 150}
+            height={6}
+            rx={3}
+            className="fill-primary-foreground/40"
+          />
+        ))}
+      </Rise>
+      <motion.g
+        initial={enter({ opacity: 0, x: 90, y: 40 })}
+        animate={{ opacity: 1, x: 0, y: 0 }}
+        transition={{
+          opacity: { duration: 0.3, delay: s(600) },
+          x: { duration: 1.3, delay: s(600), ease: SWIFT },
+          y: { duration: 1.3, delay: s(600), ease: SWIFT },
+        }}
+      >
+        <defs>
+          <clipPath id={id}>
+            <circle cx={lens.x} cy={lens.y} r={lens.r} />
+          </clipPath>
+        </defs>
+        <line
+          x1={lens.x + lens.r * 0.7}
+          y1={lens.y + lens.r * 0.7}
+          x2={lens.x + lens.r * 1.55}
+          y2={lens.y + lens.r * 1.55}
+          strokeWidth={16}
+          strokeLinecap="round"
+          className="stroke-primary-foreground"
+        />
+        <circle cx={lens.x} cy={lens.y} r={lens.r} className="fill-primary" />
+        {/* Three rows of the page, larger under the glass. */}
+        <g clipPath={`url(#${id})`}>
+          {[110, 64, 110].map((w, k) => (
+            <rect
+              key={k}
+              x={lens.x - 36}
+              y={lens.y - 30 + k * 24}
+              width={w}
+              height={11}
+              rx={5.5}
+              className="fill-primary-foreground"
+            />
+          ))}
+        </g>
+        <circle
+          cx={lens.x}
+          cy={lens.y}
+          r={lens.r}
+          fill="none"
+          strokeWidth={9}
+          className="stroke-primary-foreground"
+        />
+      </motion.g>
+    </Frame>
+  );
+}
+
+// Bug hunter: a bug, its trail, and the crosshair that closes in on it.
+function BugHunter() {
+  const bug = { x: 214, y: 108 };
+  const trail = [
+    { x: 34, y: 170 },
+    { x: 66, y: 150 },
+    { x: 100, y: 156 },
+    { x: 132, y: 134 },
+    { x: 164, y: 128 },
+  ];
+  const legs = [-14, 0, 14];
+  return (
+    <Frame label="A bug with its trail of steps, caught in a crosshair.">
+      {trail.map((p, i) => (
+        <g key={p.x} transform={`translate(${p.x} ${p.y})`}>
+          <SvgPop delay={300 + i * 110}>
+            <circle cx={-4} r={3.5} className="fill-primary-foreground/35" />
+            <circle cx={5} cy={6} r={3.5} className="fill-primary-foreground/35" />
+          </SvgPop>
+        </g>
+      ))}
+      <Rise delay={700} by={20}>
+        <g transform={`translate(${bug.x} ${bug.y}) rotate(-20)`}>
+          {legs.map((dy) => (
+            <g key={dy}>
+              <path
+                d={`M-12 ${dy}L-30 ${dy - 8}`}
+                strokeWidth={4}
+                strokeLinecap="round"
+                className="stroke-primary-foreground"
+              />
+              <path
+                d={`M12 ${dy}L30 ${dy - 8}`}
+                strokeWidth={4}
+                strokeLinecap="round"
+                className="stroke-primary-foreground"
+              />
+            </g>
+          ))}
+          <path
+            d="M-6 -34Q-10 -46 -18 -48M6 -34Q10 -46 18 -48"
+            fill="none"
+            strokeWidth={3.5}
+            strokeLinecap="round"
+            className="stroke-primary-foreground"
+          />
+          <circle cy={-28} r={10} className="fill-primary-foreground" />
+          <ellipse rx={18} ry={25} className="fill-primary-foreground" />
+          <line y1={-18} y2={24} strokeWidth={2.5} className="stroke-primary" />
+        </g>
+      </Rise>
+      <g transform={`translate(${bug.x} ${bug.y})`}>
+        <SvgPop delay={1100} from={2.2}>
+          <circle r={58} fill="none" strokeWidth={4} className="stroke-primary-foreground" />
+          {[0, 90, 180, 270].map((a) => (
+            <rect
+              key={a}
+              x={-2}
+              y={-74}
+              width={4}
+              height={24}
+              rx={2}
+              transform={`rotate(${a})`}
+              className="fill-primary-foreground"
+            />
+          ))}
+        </SvgPop>
+      </g>
+      <CheckBadge x={bug.x + 60} y={bug.y - 62} r={17} delay={1600} />
+    </Frame>
+  );
+}
+
+// Coach: a play drawn on the board, every runner told where to go.
+function Coach() {
+  const plays = [
+    { from: { x: 70, y: 46 }, to: { x: 170, y: 30 }, bend: -40 },
+    { from: { x: 70, y: 100 }, to: { x: 196, y: 108 }, bend: 36 },
+    { from: { x: 70, y: 154 }, to: { x: 176, y: 176 }, bend: 30 },
+  ];
+  const marks = [
+    { x: 262, y: 44 },
+    { x: 298, y: 104 },
+    { x: 262, y: 160 },
+  ];
+  const curve = (p: (typeof plays)[number]) => {
+    const mx = (p.from.x + p.to.x) / 2;
+    const my = (p.from.y + p.to.y) / 2 + p.bend;
+    return `M${p.from.x + 14} ${p.from.y}Q${mx} ${my} ${p.to.x} ${p.to.y}`;
+  };
+  return (
+    <Frame label="A coach's play board: circles with arrows to their spots, facing crosses.">
+      <motion.g
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        transition={{ duration: 0.5, delay: s(200), ease: SNAPPY }}
+      >
+        <rect
+          x={2}
+          y={2}
+          width={W - 4}
+          height={H - 4}
+          rx={16}
+          strokeWidth={3}
+          className="fill-primary-foreground/10 stroke-primary-foreground/45"
+        />
+        <line
+          x1={232}
+          y1={4}
+          x2={232}
+          y2={H - 4}
+          strokeWidth={3}
+          strokeDasharray="6 8"
+          className="stroke-primary-foreground/45"
+        />
+      </motion.g>
+      {plays.map((p, i) => (
+        <g key={p.from.y} transform={`translate(${p.from.x} ${p.from.y})`}>
+          <SvgPop delay={350 + i * 100}>
+            <circle r={13} fill="none" strokeWidth={4.5} className="stroke-primary-foreground" />
+          </SvgPop>
+        </g>
+      ))}
+      <SvgWipe width={W} height={H} delay={750} duration={1.1}>
+        {plays.map((p) => (
+          <path
+            key={p.from.y}
+            d={curve(p)}
+            fill="none"
+            strokeWidth={3.5}
+            strokeLinecap="round"
+            className="stroke-primary-foreground"
+          />
+        ))}
+      </SvgWipe>
+      {plays.map((p, i) => {
+        // The arrow head points along the end of the curve.
+        const mx = (p.from.x + p.to.x) / 2;
+        const my = (p.from.y + p.to.y) / 2 + p.bend;
+        const a = (Math.atan2(p.to.y - my, p.to.x - mx) * 180) / Math.PI;
+        return (
+          <g key={p.to.y} transform={`translate(${p.to.x} ${p.to.y}) rotate(${a.toFixed(1)})`}>
+            <SvgPop delay={1500 + i * 90}>
+              <path d="M-12 -8L2 0L-12 8Z" className="fill-primary-foreground" />
+            </SvgPop>
+          </g>
+        );
+      })}
+      {marks.map((m, i) => (
+        <g key={m.y} transform={`translate(${m.x} ${m.y})`}>
+          <SvgPop delay={450 + i * 100}>
+            <path
+              d="M-10 -10L10 10M10 -10L-10 10"
+              strokeWidth={4.5}
+              strokeLinecap="round"
+              className="stroke-primary-foreground/55"
+            />
+          </SvgPop>
+        </g>
+      ))}
+    </Frame>
+  );
+}
+
 /** The drawing for one persona. */
 export function PersonaVisual({ id, person }: { id: PersonaId; person: PersonWrapped }) {
   switch (id) {
@@ -776,6 +1472,22 @@ export function PersonaVisual({ id, person }: { id: PersonaId; person: PersonWra
       return <Delegator fanOut={person.fanOut} />;
     case "conductor":
       return <Conductor />;
+    case "ticket-master":
+      return <TicketMaster />;
+    case "inbox-hero":
+      return <InboxHero />;
+    case "dashboard-pilot":
+      return <DashboardPilot />;
+    case "terminal-dweller":
+      return <TerminalDweller />;
+    case "strategist":
+      return <Strategist />;
+    case "researcher":
+      return <Researcher />;
+    case "bug-hunter":
+      return <BugHunter />;
+    case "coach":
+      return <Coach />;
     default:
       return <SteadyHand />;
   }
@@ -792,4 +1504,12 @@ export const PERSONA_IDS: PersonaId[] = [
   "pr-machine",
   "slack-whisperer",
   "steady-hand",
+  "ticket-master",
+  "inbox-hero",
+  "dashboard-pilot",
+  "terminal-dweller",
+  "strategist",
+  "researcher",
+  "bug-hunter",
+  "coach",
 ];

@@ -1,20 +1,10 @@
-import {
-  CalendarClock,
-  CircleDot,
-  GitPullRequest,
-  type LucideIcon,
-  Mail,
-  MessagesSquare,
-  Sparkles,
-  Workflow,
-} from "lucide-react";
 import { motion } from "motion/react";
 import type { CSSProperties } from "react";
 import { cn } from "@/lib/utils";
 import { fmtHour, fmtInt, weekdayName } from "../format";
 import { BigNumber, Caption, CountUp, Kicker, Reveal, SNAPPY, SWIFT } from "../parts";
 import type { RhythmChapter, SessionLine } from "../types";
-import { fmtLength, GrowBar, sessionLabel, useEnter } from "./slide-parts";
+import { fmtLength, GrowBar, MarkTile, SourceMark, sessionLabel, useEnter } from "./slide-parts";
 import "./slides.css";
 
 const DAY_SHORT = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -228,20 +218,6 @@ function NoHumanDial({ pct }: { pct: number }) {
   );
 }
 
-const SOURCE_ICON: Record<string, LucideIcon> = {
-  slack: MessagesSquare,
-  chat: MessagesSquare,
-  github: GitPullRequest,
-  gitlab: GitPullRequest,
-  bitbucket: GitPullRequest,
-  "azure-devops": GitPullRequest,
-  agentmail: Mail,
-  schedule: CalendarClock,
-  workflow: Workflow,
-  linear: CircleDot,
-  jira: CircleDot,
-};
-
 function SessionRow({
   line,
   max,
@@ -253,19 +229,12 @@ function SessionRow({
   delay: number;
   first: boolean;
 }) {
-  const Icon = (line.source && SOURCE_ICON[line.source]) || Sparkles;
   const title = line.title?.trim() || sessionLabel(line.source);
   return (
     <Reveal delay={delay} className="grid grid-cols-[30px_1fr_auto] items-center gap-x-2.5">
-      <span
-        className={cn(
-          "row-span-2 grid size-[30px] place-items-center rounded-[9px]",
-          first ? "bg-primary text-primary-foreground" : "bg-foreground/[0.07] text-foreground",
-        )}
-        aria-hidden="true"
-      >
-        <Icon className="size-4" />
-      </span>
+      <MarkTile lit={first} className="row-span-2">
+        <SourceMark source={line.source} />
+      </MarkTile>
       <span className="truncate text-sm font-medium leading-tight" title={title}>
         {title}
       </span>

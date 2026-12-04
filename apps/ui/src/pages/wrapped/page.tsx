@@ -23,13 +23,19 @@ import { BridgeSlide } from "./slides/bridge";
 import { CastSlide } from "./slides/cast";
 import { ClimbSlide } from "./slides/climb";
 import { CoverSlide } from "./slides/cover";
+import { DreamingSlide } from "./slides/dreaming";
+import { PersonExtrasSlide, personExtras } from "./slides/extras";
+import { MemorySlide } from "./slides/memory";
+import { ModelsSlide } from "./slides/models";
 import { PersonNumbersSlide, PersonPending } from "./slides/person";
 import { PersonaSlide } from "./slides/persona";
 import { PERSONA_IDS } from "./slides/persona-visuals";
+import { hasRecords, RecordsSlide } from "./slides/records";
 import { RhythmSlide } from "./slides/rhythm";
 import { SavingsSlide, savingsHeadline } from "./slides/savings";
 import { ShareSlide } from "./slides/share";
 import { hasShipLog, ShipLogSlide } from "./slides/ship-log";
+import { TogetherSlide } from "./slides/together";
 import { Stories, type StorySlide } from "./stories";
 import type { PersonaId, PersonWrapped, WrappedWindow } from "./types";
 import "./wrapped.css";
@@ -44,7 +50,7 @@ function lastMonthOf(window: WrappedWindow): number {
 
 /**
  * Dev only: `?persona=<id>` shows that persona's slide for the picked person,
- * to review all ten drawings against real data. Production ignores it.
+ * to review every drawing against real data. Production ignores it.
  */
 function withPersonaPreview(person: PersonWrapped | null, id: string | null): PersonWrapped | null {
   if (!import.meta.env.DEV || !person?.persona || !id) return person;
@@ -141,7 +147,18 @@ export function WrappedStories({
   const lastMonth = swarm ? lastMonthOf(swarm.window) : 11;
   // A swarm below the data minimum has no chapter: the cover says so and nothing follows.
   const quiet =
-    !!swarm && !(swarm.climb || swarm.savings || swarm.cast || swarm.shipLog || swarm.rhythm);
+    !!swarm &&
+    !(
+      swarm.climb ||
+      swarm.savings ||
+      swarm.cast ||
+      swarm.shipLog ||
+      swarm.rhythm ||
+      swarm.models ||
+      swarm.records ||
+      swarm.together ||
+      swarm.memory
+    );
 
   const goTo = (index: number) => setParam("s", index + 1, { defaultValue: "1" });
   const tick = () => audio.sfx("tick");
@@ -196,11 +213,55 @@ export function WrappedStories({
         content: <CastSlide cast={swarm.cast} index={nextIndex()} onTick={tick} />,
       });
     }
+    if (swarm.models && swarm.models.top.length > 0) {
+      slides.push({
+        key: "models",
+        label: "The models",
+        content: <ModelsSlide models={swarm.models} index={nextIndex()} onTick={tick} />,
+      });
+    }
     if (swarm.shipLog && hasShipLog(swarm.shipLog)) {
       slides.push({
         key: "ship-log",
         label: "Ship log",
         content: <ShipLogSlide ship={swarm.shipLog} index={nextIndex()} onTick={tick} />,
+      });
+    }
+    if (swarm.records && hasRecords(swarm.records)) {
+      slides.push({
+        key: "records",
+        label: "Records",
+        content: <RecordsSlide records={swarm.records} index={nextIndex()} onTick={tick} />,
+      });
+    }
+    if (swarm.together) {
+      slides.push({
+        key: "together",
+        label: "Together",
+        content: (
+          <TogetherSlide
+            together={swarm.together}
+            people={people}
+            index={nextIndex()}
+            onTick={tick}
+          />
+        ),
+      });
+    }
+    if (swarm.memory) {
+      slides.push({
+        key: "memory",
+        label: "Memory",
+        content: <MemorySlide memory={swarm.memory} index={nextIndex()} onTick={tick} />,
+      });
+    }
+    if (swarm.memory?.dreaming) {
+      slides.push({
+        key: "dreaming",
+        label: "Dreaming",
+        content: (
+          <DreamingSlide dreaming={swarm.memory.dreaming} index={nextIndex()} onTick={tick} />
+        ),
       });
     }
     if (swarm.rhythm) {
@@ -239,6 +300,19 @@ export function WrappedStories({
           <PersonPending name={personName} loading={personQuery.isLoading} />
         ),
       });
+      if (person && personExtras(person).length > 0) {
+        slides.push({
+          key: `extras:${userId}`,
+          label: `More about ${personName}`,
+          content: (
+            <PersonExtrasSlide
+              person={person}
+              lookups={{ people, cast: swarm.cast?.members ?? [] }}
+              onTick={tick}
+            />
+          ),
+        });
+      }
       if (person?.persona) {
         slides.push({
           key: `persona:${userId}`,
