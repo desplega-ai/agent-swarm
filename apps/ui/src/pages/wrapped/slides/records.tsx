@@ -118,7 +118,32 @@ function RecordRow({
   );
 }
 
-/** The records chapter: a reel of the year's superlatives. The count leads, each record is a row. */
+/**
+ * Which record leads the slide, most striking first. An editorial order: a
+ * price or a length reads bigger to a person than a count of fields.
+ */
+const LEAD_ORDER: RecordId[] = [
+  "costliest-task",
+  "longest-task",
+  "most-viewed-page",
+  "top-schedule",
+  "fast-skill",
+  "versions",
+  "complex-app",
+  "agent-fs-comments",
+  "fastest-task",
+  "forgotten-skill",
+];
+
+/** A shown value as a count-up: `$357` is prefix `$`, value 357. */
+function countParts(shown: string): { value: number; decimals: number; prefix: string } | null {
+  const prefix = shown.startsWith("$") ? "$" : "";
+  const digits = shown.slice(prefix.length).replace(/,/g, "");
+  if (!/^\d+(\.\d+)?$/.test(digits)) return null;
+  return { value: Number(digits), decimals: digits.split(".")[1]?.length ?? 0, prefix };
+}
+
+/** The records chapter: the most striking record leads, the rest are rows. */
 export function RecordsSlide({
   records,
   index,
@@ -129,23 +154,62 @@ export function RecordsSlide({
   onTick: () => void;
 }) {
   const reel = records.records.filter((r) => r.id in RECORD_LABELS).slice(0, 6);
+  const rank = (r: WrappedRecord) => {
+    const i = LEAD_ORDER.indexOf(r.id);
+    return i < 0 ? LEAD_ORDER.length : i;
+  };
+  const lead = [...reel].sort((a, b) => rank(a) - rank(b))[0];
+  if (!lead) return null;
+  const rest = reel.filter((r) => r !== lead);
+  const label = RECORD_LABELS[lead.id];
+  const shown = recordValue(lead.value, label.unit);
+  const count = countParts(shown.value);
+  const line = recordLine(lead);
   return (
     <>
       <div className="wrapped-glow pointer-events-none absolute -top-16 -right-36 size-[400px]" />
       <Kicker index={index} title="Records" />
-      <div className="mt-3.5 flex items-end gap-4">
+      <div className="mt-[22px] flex items-end gap-3">
         <Reveal delay={160}>
-          <BigNumber size={124}>
-            <CountUp value={reel.length} onStart={onTick} />
+          <BigNumber size={shown.value.length <= 4 ? 124 : shown.value.length <= 6 ? 104 : 84}>
+            {count ? (
+              <CountUp
+                value={count.value}
+                decimals={count.decimals}
+                prefix={count.prefix}
+                onStart={onTick}
+              />
+            ) : (
+              shown.value
+            )}
           </BigNumber>
         </Reveal>
-        <Reveal delay={320} className="pb-2.5">
-          <Caption className="text-xl">records set this year.</Caption>
-        </Reveal>
+        {shown.unit ? (
+          <Reveal delay={260} className="pb-2.5">
+            <span className="font-mono text-2xl font-bold tracking-[-0.03em] text-primary">
+              {shown.unit}
+            </span>
+          </Reveal>
+        ) : null}
       </div>
+      <Reveal delay={320}>
+        <Caption className="mt-3">
+          {label.label}
+          {line ? (
+            <span
+              className="block truncate text-base font-normal text-muted-foreground"
+              title={line}
+            >
+              {line}
+            </span>
+          ) : (
+            "."
+          )}
+        </Caption>
+      </Reveal>
       <ol className="mt-5 flex min-h-0 flex-1 flex-col justify-center gap-1.5">
-        {reel.map((record, i) => (
-          <RecordRow key={record.id} record={record} delay={420 + i * 110} first={i === 0} />
+        {rest.map((record, i) => (
+          <RecordRow key={record.id} record={record} delay={480 + i * 110} first={false} />
         ))}
       </ol>
     </>

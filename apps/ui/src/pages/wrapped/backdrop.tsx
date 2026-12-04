@@ -64,15 +64,26 @@ export function moodFor(key: string, amber: boolean): BackdropMood {
     // The new chapters reuse the moods; each differs from its neighbors in the story.
     case "models":
       return "rhythm";
+    case "tokens":
+      return "savings";
+    case "eras":
+      return "cast";
     case "records":
+    case "year":
       return "climb";
     case "together":
       return "bridge";
+    case "words":
+      return "person";
     case "memory":
     case "extras":
+    case "type":
       return "cast";
     case "dreaming":
+    case "night":
       return "savings";
+    case "awards":
+      return "share";
     default:
       return "person";
   }

@@ -67,7 +67,7 @@ function ExtraMark({
   lookups: ExtraLookups;
   big: boolean;
 }): ReactNode {
-  const avatarSize = big ? "size-11" : "size-9";
+  const avatarSize = big ? "size-11" : "size-10";
   if (extra.id === "top-model" && extra.title) {
     return <ModelLogo model={extra.title} className={big ? "size-5 opacity-100" : "size-4"} />;
   }
@@ -159,42 +159,40 @@ export function PersonExtrasSlide({
         <Caption className="mt-3">{EXTRA_WORDS[lead.id].lead(titleOf(lead))}</Caption>
       </Reveal>
       {rest.length > 0 ? (
-        // The rows and their rule sit centered in the room the headline leaves.
+        // The rows sit centered in the room the headline leaves.
         <div className="mt-6 flex min-h-0 flex-1 flex-col justify-center">
-          <ol className="flex flex-col gap-4 border-t border-border-subtle pt-5">
+          <ol className="flex flex-col gap-3">
             {rest.map((extra, i) => {
               const title = titleOf(extra);
               return (
                 <Reveal
                   key={extra.id}
                   delay={480 + i * 110}
-                  className="grid grid-cols-[36px_1fr_auto] items-center gap-x-3"
+                  className="grid min-h-[60px] grid-cols-[40px_1fr_auto] items-center gap-x-3 rounded-2xl border bg-surface px-3.5 py-2.5"
                 >
                   {hasAvatar(extra) ? (
                     <ExtraMark extra={extra} lookups={lookups} big={false} />
                   ) : (
-                    <MarkTile size={36}>
+                    <MarkTile size={40}>
                       <ExtraMark extra={extra} lookups={lookups} big={false} />
                     </MarkTile>
                   )}
-                  {/* A named fact shows its label over the name; a pure count needs only its label. */}
+                  {/* Every row: the label, then the name when the fact has one. */}
                   <span className="min-w-0">
-                    {title ? (
-                      <span className="mb-1 block truncate text-[11px] leading-none text-muted-foreground">
-                        {EXTRA_LABELS[extra.id].label}
-                      </span>
-                    ) : null}
                     <span className="block truncate text-[15px] font-semibold leading-tight tracking-[-0.01em]">
-                      {title ?? EXTRA_LABELS[extra.id].label}
+                      {EXTRA_LABELS[extra.id].label}
                     </span>
-                  </span>
-                  <span className="text-right font-mono text-[17px] font-bold leading-none tracking-[-0.03em] tabular-nums">
-                    {extraValue(extra)}
                     {title ? (
-                      <span className="mt-1 block text-[10px] font-normal tracking-normal text-muted-foreground">
-                        {EXTRA_WORDS[extra.id].unit}
+                      <span className="mt-1 block truncate text-xs leading-tight text-muted-foreground">
+                        {title}
                       </span>
                     ) : null}
+                  </span>
+                  <span className="text-right font-mono text-[19px] font-bold leading-none tracking-[-0.03em] tabular-nums">
+                    {extraValue(extra)}
+                    <span className="mt-1 block text-[10px] font-normal tracking-normal text-muted-foreground">
+                      {EXTRA_WORDS[extra.id].unit}
+                    </span>
                   </span>
                 </Reveal>
               );

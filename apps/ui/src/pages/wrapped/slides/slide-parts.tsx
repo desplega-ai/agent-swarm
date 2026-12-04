@@ -352,5 +352,10 @@ const CLAUDE_ALIASES = new Set(["opus", "sonnet", "haiku"]);
  */
 export function slideModelName(model: string, catalog?: LiveModelsCatalog): string {
   if (CLAUDE_ALIASES.has(model)) return `Claude ${model.charAt(0).toUpperCase()}${model.slice(1)}`;
-  return modelDisplayName(model, catalog);
+  const label = modelDisplayName(model, catalog);
+  // Without the live catalog, "claude-opus-5-5" humanizes to "Claude Opus 5 5".
+  const version = /-(\d+)-(\d+)$/.exec(model);
+  if (!version) return label;
+  const [, major, minor] = version;
+  return label.replace(new RegExp(`\\b${major} ${minor}$`), `${major}.${minor}`);
 }

@@ -82,7 +82,9 @@ export function ModelsSlide({
   const name = (model: string) => slideModelName(model, catalog?.providers);
   const top = models.top.slice(0, 5);
   const max = Math.max(1, ...top.map((m) => m.sharePct));
-  const journey = models.journey && models.journey.length >= 2 ? models.journey : null;
+  // The eras slide tells the same story month by month: the quarter steps show only without it.
+  const journey =
+    !models.eras && models.journey && models.journey.length >= 2 ? models.journey : null;
   const harness = models.harnesses[0] ?? null;
   const chips: FactChipItem[] = [
     harness

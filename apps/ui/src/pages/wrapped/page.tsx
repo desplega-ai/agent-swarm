@@ -19,14 +19,17 @@ import {
   wrappedYear,
 } from "./data";
 import { fmtWindow } from "./format";
+import { PersonAwardsSlide, personAwards, SwarmAwardsSlide, swarmAwards } from "./slides/awards";
 import { BridgeSlide } from "./slides/bridge";
 import { CastSlide } from "./slides/cast";
 import { ClimbSlide } from "./slides/climb";
 import { CoverSlide } from "./slides/cover";
 import { DreamingSlide } from "./slides/dreaming";
+import { ErasSlide } from "./slides/eras";
 import { PersonExtrasSlide, personExtras } from "./slides/extras";
 import { MemorySlide } from "./slides/memory";
 import { ModelsSlide } from "./slides/models";
+import { hasNight, NightSlide } from "./slides/night";
 import { PersonNumbersSlide, PersonPending } from "./slides/person";
 import { PersonaSlide } from "./slides/persona";
 import { PERSONA_IDS } from "./slides/persona-visuals";
@@ -35,9 +38,14 @@ import { RhythmSlide } from "./slides/rhythm";
 import { SavingsSlide, savingsHeadline } from "./slides/savings";
 import { ShareSlide } from "./slides/share";
 import { hasShipLog, ShipLogSlide } from "./slides/ship-log";
+import { swarmType } from "./slides/swarm-type";
 import { TogetherSlide } from "./slides/together";
+import { TokensSlide } from "./slides/tokens";
+import { TypeSlide } from "./slides/type";
+import { WordsSlide } from "./slides/words";
+import { YearSlide } from "./slides/year";
 import { Stories, type StorySlide } from "./stories";
-import type { PersonaId, PersonWrapped, WrappedWindow } from "./types";
+import type { PersonaId, PersonWrapped, SwarmAwardId, WrappedWindow } from "./types";
 import "./wrapped.css";
 
 /** No swarm ran before this year. */
@@ -46,6 +54,13 @@ const FIRST_YEAR = 2020;
 /** The month the window ends in (0 = January). Later months have not happened. */
 function lastMonthOf(window: WrappedWindow): number {
   return new Date(new Date(window.to).getTime() - 1).getMonth();
+}
+
+/** The window's last day as a day of `year` (0 = January 1). */
+function lastDayIndex(window: WrappedWindow, year: number): number {
+  const end = new Date(new Date(window.to).getTime() - 1);
+  const day = new Date(end.getFullYear(), end.getMonth(), end.getDate()).getTime();
+  return Math.round((day - new Date(year, 0, 1).getTime()) / 86_400_000);
 }
 
 /**
@@ -157,7 +172,10 @@ export function WrappedStories({
       swarm.models ||
       swarm.records ||
       swarm.together ||
-      swarm.memory
+      swarm.memory ||
+      swarm.tokens ||
+      swarm.words ||
+      swarm.heat
     );
 
   const goTo = (index: number) => setParam("s", index + 1, { defaultValue: "1" });
@@ -220,6 +238,27 @@ export function WrappedStories({
         content: <ModelsSlide models={swarm.models} index={nextIndex()} onTick={tick} />,
       });
     }
+    if (swarm.tokens) {
+      slides.push({
+        key: "tokens",
+        label: "Tokens",
+        content: <TokensSlide tokens={swarm.tokens} index={nextIndex()} onTick={tick} />,
+      });
+    }
+    if (swarm.models?.eras) {
+      slides.push({
+        key: "eras",
+        label: "Model eras",
+        content: (
+          <ErasSlide
+            eras={swarm.models.eras}
+            lastMonth={lastMonth}
+            index={nextIndex()}
+            onTick={tick}
+          />
+        ),
+      });
+    }
     if (swarm.shipLog && hasShipLog(swarm.shipLog)) {
       slides.push({
         key: "ship-log",
@@ -248,6 +287,13 @@ export function WrappedStories({
         ),
       });
     }
+    if (swarm.words) {
+      slides.push({
+        key: "words",
+        label: "Who talked more",
+        content: <WordsSlide words={swarm.words} index={nextIndex()} onTick={tick} />,
+      });
+    }
     if (swarm.memory) {
       slides.push({
         key: "memory",
@@ -269,6 +315,58 @@ export function WrappedStories({
         key: "rhythm",
         label: "Rhythm",
         content: <RhythmSlide rhythm={swarm.rhythm} index={nextIndex()} onTick={tick} />,
+      });
+    }
+    if (swarm.heat) {
+      slides.push({
+        key: "year",
+        label: "The year",
+        content: (
+          <YearSlide
+            heat={swarm.heat}
+            year={year}
+            lastIndex={lastDayIndex(swarm.window, year)}
+            index={nextIndex()}
+            onTick={tick}
+          />
+        ),
+      });
+    }
+    if (swarm.rhythm && hasNight(swarm.rhythm)) {
+      slides.push({
+        key: "night",
+        label: "While you slept",
+        content: <NightSlide rhythm={swarm.rhythm} index={nextIndex()} onTick={tick} />,
+      });
+    }
+    if (swarmAwards(swarm.awards).length > 0) {
+      // Awards whose number a slide above already leads with.
+      const headlined = new Set<SwarmAwardId>();
+      if (swarm.heat) headlined.add("unbroken-chain");
+      if (swarm.words) headlined.add("chatterbox");
+      if (swarm.tokens) headlined.add("token-furnace");
+      if (swarm.together) headlined.add("group-chat");
+      if (swarm.memory?.dreaming) headlined.add("lucid-dreamer");
+      if (swarm.models) headlined.add("model-sommelier");
+      slides.push({
+        key: "awards",
+        label: "Awards",
+        content: (
+          <SwarmAwardsSlide
+            awards={swarm.awards ?? []}
+            headlined={headlined}
+            index={nextIndex()}
+            onTick={tick}
+          />
+        ),
+      });
+    }
+    const type = swarmType(swarm);
+    if (type) {
+      slides.push({
+        key: "type",
+        label: "Swarm type",
+        content: <TypeSlide type={type} index={nextIndex()} onTick={tick} />,
       });
     }
 
@@ -311,6 +409,13 @@ export function WrappedStories({
               onTick={tick}
             />
           ),
+        });
+      }
+      if (person && personAwards(person).length > 0) {
+        slides.push({
+          key: `awards:${userId}`,
+          label: `${personName}'s awards`,
+          content: <PersonAwardsSlide person={person} onTick={tick} />,
         });
       }
       if (person?.persona) {

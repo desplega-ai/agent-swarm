@@ -19,7 +19,7 @@ const STARS = [
 ];
 
 /** A crescent and a few stars: the night the swarm tidies its memory. Decorative. */
-function NightSky() {
+export function NightSky() {
   const id = useId().replace(/:/g, "");
   return (
     <svg viewBox="0 0 150 96" className="block h-[96px] w-[150px]" aria-hidden="true">
