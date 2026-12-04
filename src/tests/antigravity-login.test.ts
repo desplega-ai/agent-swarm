@@ -81,9 +81,10 @@ describe("runAntigravityLogin", () => {
         apiUrl: "http://127.0.0.1:3013",
         apiKey: "test-key",
       }),
-      loadAllSlots: async () => [],
       store: async (apiUrl, apiKey, c, slot) => {
         stored.push({ apiUrl, apiKey, slot, email: c.id_token_email });
+        const resolved = slot ?? 0;
+        return { slot: resolved, configKey: `antigravity_oauth_${resolved}`, duplicateSlots: [] };
       },
       log: (msg) => logs.push(msg),
       error: (msg) => {
@@ -106,7 +107,7 @@ describe("runAntigravityLogin", () => {
     expect(logs.some((l) => l.includes("slot 1"))).toBe(true);
   });
 
-  test("runs remote OOB flow, prompts for code, and auto-assigns next free slot", async () => {
+  test("runs remote OOB flow, prompts for code, and delegates slot allocation to server", async () => {
     const creds = sampleCreds("remote@example.test");
     const stored: Array<{ slot?: number; email?: string }> = [];
     const logs: string[] = [];
@@ -117,19 +118,23 @@ describe("runAntigravityLogin", () => {
         apiUrl: "http://127.0.0.1:3013",
         apiKey: "test-key",
       }),
-      loadAllSlots: async () => [{ slot: 0, creds: sampleCreds("existing@example.test") }],
       startOAuthSession: async () => ({
-        authorizationUrl: "https://accounts.google.com/o/oauth2/auth?state=s1",
+        authorizationUrl:
+          "https://accounts.google.com/o/oauth2/auth?redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=s1",
+        requiresCodePaste: true,
         complete: async (codeOrUrl: string) => {
           expect(codeOrUrl).toBe("4/pasted-code");
           return creds;
         },
-        waitForCompletion: async () => creds,
+        waitForCompletion: async () => {
+          throw new Error("Should not call waitForCompletion in remote paste mode");
+        },
         cancel: async () => {},
       }),
       promptCode: async () => "4/pasted-code",
       store: async (_apiUrl, _apiKey, c, slot) => {
         stored.push({ slot, email: c.id_token_email });
+        return { slot: 1, configKey: "antigravity_oauth_1", duplicateSlots: [0] };
       },
       log: (msg) => logs.push(msg),
       error: (msg) => {
@@ -140,7 +145,95 @@ describe("runAntigravityLogin", () => {
       },
     });
 
-    expect(stored).toEqual([{ slot: 1, email: "remote@example.test" }]);
+    // When --slot is omitted, slot is left undefined so the API allocates atomically.
+    expect(stored).toEqual([{ slot: undefined, email: "remote@example.test" }]);
+    expect(logs.some((l) => l.includes("already stored in slot(s) 0"))).toBe(true);
     expect(logs.some((l) => l.includes("slot 1"))).toBe(true);
+  });
+
+  test("default mode handles agy OOB paste prompt instead of hanging for a local callback", async () => {
+    const creds = sampleCreds("linux-default@example.test");
+    const openedUrls: string[] = [];
+    let completedWith: string | null = null;
+
+    await runAntigravityLogin([], {
+      resolveConfig: async (args) => ({
+        ...parseAntigravityLoginArgs(args),
+        apiUrl: "http://127.0.0.1:3013",
+        apiKey: "test-key",
+      }),
+      openUrl: (url) => openedUrls.push(url),
+      startOAuthSession: async () => ({
+        authorizationUrl:
+          "https://accounts.google.com/o/oauth2/auth?redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=s2",
+        requiresCodePaste: true,
+        complete: async (codeOrUrl: string) => {
+          completedWith = codeOrUrl;
+          return creds;
+        },
+        waitForCompletion: async () => {
+          throw new Error("Must not wait for loopback callback when agy expects a pasted code");
+        },
+        cancel: async () => {},
+      }),
+      promptCode: async () => "4/linux-pasted-code",
+      store: async (_apiUrl, _apiKey, _c, slot) => {
+        const resolved = slot ?? 0;
+        return { slot: resolved, configKey: `antigravity_oauth_${resolved}`, duplicateSlots: [] };
+      },
+      log: () => {},
+      error: (msg) => {
+        throw new Error(`Unexpected error: ${msg}`);
+      },
+      exit: () => {
+        throw new Error("Should not exit with error");
+      },
+    });
+
+    expect(openedUrls).toHaveLength(1);
+    expect(completedWith).toBe("4/linux-pasted-code");
+  });
+
+  test("default mode waits for loopback callback when redirect_uri is localhost", async () => {
+    const creds = sampleCreds("loopback@example.test");
+    let waited = false;
+
+    await runAntigravityLogin([], {
+      resolveConfig: async (args) => ({
+        ...parseAntigravityLoginArgs(args),
+        apiUrl: "http://127.0.0.1:3013",
+        apiKey: "test-key",
+      }),
+      openUrl: () => {},
+      startOAuthSession: async () => ({
+        authorizationUrl:
+          "https://accounts.google.com/o/oauth2/auth?redirect_uri=http%3A%2F%2F127.0.0.1%3A9876%2Fcb&state=s3",
+        requiresCodePaste: false,
+        complete: async () => {
+          throw new Error("Should not prompt for code when loopback callback is active");
+        },
+        waitForCompletion: async () => {
+          waited = true;
+          return creds;
+        },
+        cancel: async () => {},
+      }),
+      promptCode: async () => {
+        throw new Error("Should not prompt for code when loopback callback is active");
+      },
+      store: async (_apiUrl, _apiKey, _c, slot) => {
+        const resolved = slot ?? 0;
+        return { slot: resolved, configKey: `antigravity_oauth_${resolved}`, duplicateSlots: [] };
+      },
+      log: () => {},
+      error: (msg) => {
+        throw new Error(`Unexpected error: ${msg}`);
+      },
+      exit: () => {
+        throw new Error("Should not exit with error");
+      },
+    });
+
+    expect(waited).toBe(true);
   });
 });

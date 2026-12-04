@@ -13,9 +13,11 @@
  */
 
 import { homedir } from "node:os";
-import { startAgyCliOAuthSession } from "../providers/antigravity-oauth/flow.js";
 import {
-  loadAllAntigravityOAuthSlots,
+  isLoopbackOAuthRedirect,
+  startAgyCliOAuthSession,
+} from "../providers/antigravity-oauth/flow.js";
+import {
   MAX_ANTIGRAVITY_OAUTH_SLOT,
   storeAntigravityOAuth,
 } from "../providers/antigravity-oauth/storage.js";
@@ -44,7 +46,6 @@ type RunAntigravityLoginDeps = {
   promptCode?: () => Promise<string>;
   openUrl?: (url: string) => void;
   store?: typeof storeAntigravityOAuth;
-  loadAllSlots?: typeof loadAllAntigravityOAuthSlots;
   log?: (message: string) => void;
   error?: (message: string) => void;
   exit?: (code: number) => void;
@@ -261,7 +262,6 @@ export async function runAntigravityLogin(
   const readTokenFile = deps.readTokenFile ?? defaultReadTokenFile;
   const openUrl = deps.openUrl ?? openBrowser;
   const store = deps.store ?? storeAntigravityOAuth;
-  const loadAllSlots = deps.loadAllSlots ?? loadAllAntigravityOAuthSlots;
 
   let config: Awaited<ReturnType<typeof resolveAntigravityLoginConfig>>;
   try {
@@ -296,6 +296,11 @@ export async function runAntigravityLogin(
         log(`  ${session.authorizationUrl}\n`);
         if (!config.remote) {
           openUrl(session.authorizationUrl);
+        }
+        const needsCodePaste =
+          config.remote ||
+          (session.requiresCodePaste ?? !isLoopbackOAuthRedirect(session.authorizationUrl));
+        if (!needsCodePaste) {
           log("Waiting for browser callback...");
           creds = await session.waitForCompletion();
         } else {
@@ -325,49 +330,25 @@ export async function runAntigravityLogin(
     return;
   }
 
-  const existingSlots = await loadAllSlots(config.apiUrl, config.apiKey);
-  let targetSlot = config.slot;
-  if (targetSlot === undefined) {
-    const usedSlots = new Set(existingSlots.map((s) => s.slot));
-    let nextFree = 0;
-    while (usedSlots.has(nextFree) && nextFree <= MAX_ANTIGRAVITY_OAUTH_SLOT) {
-      nextFree += 1;
-    }
-    if (nextFree > MAX_ANTIGRAVITY_OAUTH_SLOT) {
-      logError(`No Antigravity OAuth slots available (max ${MAX_ANTIGRAVITY_OAUTH_SLOT}).`);
-      exit(1);
-      return;
-    }
-    targetSlot = nextFree;
-  }
-
-  if (creds.id_token_email) {
-    const duplicateSlots = existingSlots
-      .filter(
-        (s) =>
-          s.slot !== targetSlot &&
-          s.creds.id_token_email?.toLowerCase() === creds.id_token_email?.toLowerCase(),
-      )
-      .map((s) => s.slot);
-    if (duplicateSlots.length > 0) {
-      log(
-        `Warning: ${creds.id_token_email} is already stored in slot(s) ${duplicateSlots.join(", ")}.`,
-      );
-      log(
-        `To replace existing credentials, re-run agent-swarm antigravity-login --slot ${duplicateSlots[0]}.`,
-      );
-    }
-  }
-
+  let stored: Awaited<ReturnType<typeof storeAntigravityOAuth>>;
   try {
-    await store(config.apiUrl, config.apiKey, creds, targetSlot);
+    stored = await store(config.apiUrl, config.apiKey, creds, config.slot);
   } catch (err) {
     logError(`Failed to store credentials: ${err instanceof Error ? err.message : String(err)}`);
     exit(1);
     return;
   }
 
+  if (creds.id_token_email && stored.duplicateSlots.length > 0) {
+    log(
+      `Warning: ${creds.id_token_email} is already stored in slot(s) ${stored.duplicateSlots.join(", ")}.`,
+    );
+    log(
+      `To replace existing credentials, re-run agent-swarm antigravity-login --slot ${stored.duplicateSlots[0]}.`,
+    );
+  }
+
   const who = creds.id_token_email ? ` (${creds.id_token_email})` : "";
-  log(`\nStored Antigravity OAuth credentials${who} in slot ${targetSlot}.`);
+  log(`\nStored Antigravity OAuth credentials${who} in slot ${stored.slot}.`);
   log("Workers with HARNESS_PROVIDER=antigravity will use these credentials on their next task.");
 }

@@ -45,7 +45,7 @@ import {
   stripAntigravityOAuthPoolKeys,
 } from "./antigravity-oauth/env-keys";
 import { resolveAgyBinary } from "./antigravity-oauth/flow";
-import { loadAntigravityOAuth, storeAntigravityOAuth } from "./antigravity-oauth/storage";
+import { loadAntigravityOAuth } from "./antigravity-oauth/storage";
 import {
   antigravityTokenFilePath,
   materializeAntigravityTokenFile,
@@ -55,6 +55,7 @@ import {
 } from "./antigravity-oauth/token-file";
 import type { AntigravityOAuthCredentials } from "./antigravity-oauth/types";
 import { resolveSlashSkillPrompt } from "./codex-skill-resolver";
+import { stderrFlushLength } from "./dsh-adapter";
 import { applyReasoningEffort, type ReasoningEffort } from "./reasoning-effort";
 import type {
   CostData,
@@ -547,7 +548,6 @@ class AntigravitySession implements ProviderSession {
     private readonly spawnEnv: Record<string, string>,
     private readonly args: string[],
     private readonly initialPrompt: string,
-    private readonly seededOAuth: { slot?: number; creds: AntigravityOAuthCredentials } | null,
     private readonly appliedEffort: ReasoningEffort | null,
   ) {
     this.translator = new AntigravityStreamTranslator(
@@ -667,31 +667,6 @@ class AntigravitySession implements ProviderSession {
     }
   }
 
-  private async maybePersistRefreshedToken(): Promise<void> {
-    if (!this.seededOAuth || this.seededOAuth.slot === undefined) return;
-    if (!this.config.apiUrl || !this.config.apiKey) return;
-    try {
-      const updated = await readAntigravityTokenFile(this.sessionHome);
-      if (!updated) return;
-      const prev = this.seededOAuth.creds;
-      if (
-        updated.token.access_token !== prev.token.access_token ||
-        updated.token.refresh_token !== prev.token.refresh_token ||
-        updated.token.expiry !== prev.token.expiry
-      ) {
-        registerAntigravityCredentialSecrets(updated);
-        await storeAntigravityOAuth(
-          this.config.apiUrl,
-          this.config.apiKey,
-          updated,
-          this.seededOAuth.slot,
-        );
-      }
-    } catch {
-      // Best-effort refresh write-back; never fail a completed task.
-    }
-  }
-
   private async run(): Promise<ProviderResult> {
     let stdinCloseTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -716,18 +691,35 @@ class AntigravitySession implements ProviderSession {
         if (!stderr || typeof stderr === "number") return;
         const reader = stderr.getReader();
         const decoder = new TextDecoder();
+        let pendingStderr = "";
+        const flushStderr = (raw: string) => {
+          if (!raw) return;
+          const scrubbed = scrubSecrets(raw);
+          if (scrubbed) {
+            this.stderrTail = (this.stderrTail + scrubbed).slice(-STDERR_SNIPPET_LIMIT);
+            this.emit({ type: "raw_stderr", content: scrubbed });
+          }
+        };
         try {
           while (true) {
             const { done, value } = await reader.read();
             if (done) break;
-            const text = scrubSecrets(decoder.decode(value, { stream: true }));
-            if (text) {
-              this.stderrTail = (this.stderrTail + text).slice(-STDERR_SNIPPET_LIMIT);
-              this.emit({ type: "raw_stderr", content: text });
+            pendingStderr += decoder.decode(value, { stream: true });
+            const cut = stderrFlushLength(pendingStderr);
+            if (cut > 0) {
+              const ready = pendingStderr.slice(0, cut);
+              pendingStderr = pendingStderr.slice(cut);
+              flushStderr(ready);
             }
           }
+          const decodedTail = decoder.decode();
+          if (decodedTail) pendingStderr += decodedTail;
+          if (pendingStderr) {
+            flushStderr(pendingStderr);
+            pendingStderr = "";
+          }
         } catch {
-          // stream closed
+          if (pendingStderr) flushStderr(pendingStderr);
         }
       })();
 
@@ -825,7 +817,6 @@ class AntigravitySession implements ProviderSession {
       const exitCode = await proc.exited;
       if (stdinCloseTimer) clearTimeout(stdinCloseTimer);
       await Promise.allSettled([stdoutPromise, stderrPromise]);
-      await this.maybePersistRefreshedToken();
 
       this.finished = true;
       this.settleQueuedSteers("antigravity session ended");
@@ -935,22 +926,34 @@ export class AntigravityAdapter implements ProviderAdapter {
 
     try {
       // 1. Resolve authentication (OAuth > GEMINI_API_KEY > GCP ADC).
+      // When the runner already selected a specific pool slot for attribution,
+      // never silently fall back to a different account or GEMINI_API_KEY if
+      // that slot was deleted or is unreachable.
       let oauthCreds: AntigravityOAuthCredentials | null = null;
-      let oauthSlot: number | undefined;
 
-      if (config.antigravitySlot !== undefined && config.apiUrl && config.apiKey) {
+      if (config.antigravitySlot !== undefined) {
+        if (!config.apiUrl || !config.apiKey) {
+          throw new Error(
+            `Antigravity OAuth slot ${config.antigravitySlot} requires API credentials to load from the config store.`,
+          );
+        }
         oauthCreds = await loadAntigravityOAuth(
           config.apiUrl,
           config.apiKey,
           config.antigravitySlot,
         );
-        if (oauthCreds) oauthSlot = config.antigravitySlot;
-      }
-      if (!oauthCreds && env.ANTIGRAVITY_OAUTH?.trim()) {
-        oauthCreds = parseAntigravityCredentials(env.ANTIGRAVITY_OAUTH);
-      }
-      if (!oauthCreds && workerHome) {
-        oauthCreds = await readAntigravityTokenFile(workerHome);
+        if (!oauthCreds) {
+          throw new Error(
+            `Antigravity OAuth slot ${config.antigravitySlot} is no longer available in the config store.`,
+          );
+        }
+      } else {
+        if (env.ANTIGRAVITY_OAUTH?.trim()) {
+          oauthCreds = parseAntigravityCredentials(env.ANTIGRAVITY_OAUTH);
+        }
+        if (!oauthCreds && workerHome) {
+          oauthCreds = await readAntigravityTokenFile(workerHome);
+        }
       }
 
       const geminiApiKey = env.GEMINI_API_KEY?.trim();
@@ -1054,7 +1057,6 @@ export class AntigravityAdapter implements ProviderAdapter {
         spawnEnv,
         args,
         firstMessage,
-        oauthCreds ? { slot: oauthSlot, creds: oauthCreds } : null,
         effort,
       );
     } catch (error) {

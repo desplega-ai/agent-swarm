@@ -2267,6 +2267,7 @@ export async function resolveAntigravityOAuthCredentialInfo(
         const allSlotIndices = slots.map((s) => s.slot);
         const totalKeys = Math.max(...allSlotIndices) + 1;
         let availableIndices: number[] | undefined;
+        let spendCappedIndices: number[] | undefined;
         let authFailureFence: number | undefined;
         try {
           const resp = await fetch(
@@ -2276,22 +2277,30 @@ export async function resolveAntigravityOAuthCredentialInfo(
           if (resp.ok) {
             const data = (await resp.json()) as {
               availableIndices: number[];
+              spendCappedIndices?: number[];
               authFailureFence?: number;
             };
             availableIndices = data.availableIndices;
+            spendCappedIndices = data.spendCappedIndices;
             authFailureFence = data.authFailureFence;
           }
         } catch {
           // Non-critical: fall through to random selection.
         }
 
+        const spendCappedSet = new Set(spendCappedIndices ?? []);
+        const uncappedSlots = allSlotIndices.filter((i) => !spendCappedSet.has(i));
+        if (spendCappedSet.size > 0 && uncappedSlots.length === 0) {
+          throw new KeySpendCapError("ANTIGRAVITY_OAUTH");
+        }
+
         let selectedSlot: number;
         if (availableIndices && availableIndices.length > 0) {
-          const eligible = allSlotIndices.filter((i) => availableIndices!.includes(i));
-          const pool = eligible.length > 0 ? eligible : allSlotIndices;
+          const eligible = uncappedSlots.filter((i) => availableIndices!.includes(i));
+          const pool = eligible.length > 0 ? eligible : uncappedSlots;
           selectedSlot = pool[Math.floor(Math.random() * pool.length)]!;
         } else {
-          selectedSlot = allSlotIndices[Math.floor(Math.random() * allSlotIndices.length)]!;
+          selectedSlot = uncappedSlots[Math.floor(Math.random() * uncappedSlots.length)]!;
         }
 
         const slotEntry = slots.find((s) => s.slot === selectedSlot);
@@ -2305,9 +2314,7 @@ export async function resolveAntigravityOAuthCredentialInfo(
             index: selectedSlot,
             total: slots.length,
             isRateLimitFallback: Boolean(
-              availableIndices &&
-                availableIndices.length > 0 &&
-                !availableIndices.includes(selectedSlot),
+              availableIndices && !availableIndices.includes(selectedSlot),
             ),
             keyType: "ANTIGRAVITY_OAUTH",
             keySuffix,
@@ -2320,6 +2327,7 @@ export async function resolveAntigravityOAuthCredentialInfo(
         }
       }
     } catch (err) {
+      if (err instanceof KeySpendCapError) throw err;
       console.warn(
         scrubSecrets(
           `[credentials] Antigravity OAuth pool selection failed (non-fatal): ${err instanceof Error ? err.message : String(err)}`,
@@ -5100,10 +5108,35 @@ export async function spawnProviderProcess(
   // config-store slot — gates whether `codexSlot` is set below (see
   // `CodexOAuthCredentialInfo`).
   const oauthIsPoolBacked = subscription.oauthInfo?.isPoolBacked ?? false;
-  const antigravityOAuth =
-    adapter.name === "antigravity"
-      ? await resolveAntigravityOAuthCredentialInfo(opts.apiUrl, opts.apiKey)
-      : null;
+  let antigravityOAuth: AntigravityOAuthCredentialInfo | null = null;
+  if (adapter.name === "antigravity") {
+    try {
+      antigravityOAuth = await resolveAntigravityOAuthCredentialInfo(opts.apiUrl, opts.apiKey);
+    } catch (err) {
+      if (err instanceof KeySpendCapError && realTaskId) {
+        const reason = err.message;
+        console.warn(`[${opts.role}] ${reason}`);
+        const apiConfig = { apiUrl: opts.apiUrl, apiKey: opts.apiKey, agentId: opts.agentId };
+        const fallback = await requestProviderFallback(apiConfig, opts.role, realTaskId, {
+          resolvedProfile: opts.resolvedProfile,
+          errorClass: "pool_empty",
+          failureReason: reason,
+        });
+        if (!fallback.superseded) {
+          await ensureTaskFinished(
+            apiConfig,
+            opts.role,
+            realTaskId,
+            1,
+            fallback.failureReason ?? reason,
+            undefined,
+            opts.harnessProvider,
+          );
+        }
+      }
+      throw err;
+    }
+  }
   const effectiveOAuthSelection = oauthSelection ?? antigravityOAuth?.selection;
   // The subscription credential suppresses API key billing in the adapter.
   // Report the same credential that authenticates the session.

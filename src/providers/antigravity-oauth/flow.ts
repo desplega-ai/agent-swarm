@@ -149,6 +149,24 @@ export function extractAntigravityAuthUrl(text: string): string | null {
   return loopbackMatch ? loopbackMatch[0].replace(/[).,;]+$/, "") : null;
 }
 
+/** True only when the OAuth authorization URL redirects to a local loopback callback. */
+export function isLoopbackOAuthRedirect(authorizationUrl: string): boolean {
+  try {
+    const parsed = new URL(authorizationUrl);
+    const redirect = parsed.searchParams.get("redirect_uri");
+    if (!redirect) return false;
+    const target = new URL(redirect);
+    return (
+      target.protocol === "http:" &&
+      (target.hostname === "127.0.0.1" ||
+        target.hostname === "localhost" ||
+        target.hostname === "[::1]")
+    );
+  } catch {
+    return false;
+  }
+}
+
 export interface DirectGoogleOAuthFlow {
   url: string;
   state: string;
@@ -286,6 +304,8 @@ export async function exchangeDirectGoogleAuthCode(params: {
 
 export interface AgyCliOAuthSession {
   readonly authorizationUrl: string;
+  /** True when the CLI waits for a pasted authorization code or redirect URL on stdin. */
+  readonly requiresCodePaste?: boolean;
   /** Submit a pasted authorization code or redirect URL to complete login. */
   complete(codeOrUrl: string): Promise<AntigravityOAuthCredentials>;
   /** Wait for local browser callback completion (when started with `remote: false`). */
@@ -476,6 +496,7 @@ export async function startAgyCliOAuthSession(
 
   return {
     authorizationUrl,
+    requiresCodePaste: remote || !isLoopbackOAuthRedirect(authorizationUrl),
     async complete(codeOrUrl: string): Promise<AntigravityOAuthCredentials> {
       try {
         const trimmed = codeOrUrl.trim();

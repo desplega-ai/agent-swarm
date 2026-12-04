@@ -116,6 +116,11 @@ export function getModelAwareCredentialVars(provider: string, model?: string): r
   // `helmcode/<id>` never pool an OpenRouter or Anthropic key.
   const direct = providerForModel(model);
   if (direct) return [direct.envVar];
+  if (model.toLowerCase().startsWith("google/")) {
+    return provider === "pi"
+      ? ["GEMINI_API_KEY", "OPENROUTER_API_KEY"]
+      : ["GEMINI_API_KEY", ...base.filter((v) => v !== "OPENAI_API_KEY")];
+  }
   if (model.includes("/")) {
     return base.filter((v) => v !== "OPENAI_API_KEY");
   }

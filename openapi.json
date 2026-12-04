@@ -21603,6 +21603,16 @@
               }
             }
           },
+          "429": {
+            "description": "Too many Antigravity sign-in flows are starting concurrently",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "502": {
             "description": "Failed to start Antigravity sign-in",
             "content": {
@@ -21895,6 +21905,163 @@
           },
           "403": {
             "description": "Caller cannot read all secrets",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Store an Antigravity Google account, allocating the first free slot atomically",
+        "tags": [
+          "Antigravity OAuth"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-rbac": {
+          "permission": "config.write.any"
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "credentials": {},
+                  "slot": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Stored account slot and updated account list",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "slot": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "configKey": {
+                      "type": "string"
+                    },
+                    "duplicateSlots": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    },
+                    "accounts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "slot": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "configKey": {
+                            "type": "string"
+                          },
+                          "suffix": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "email": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "authMethod": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "enum": [
+                              "consumer",
+                              "enterprise",
+                              null
+                            ]
+                          },
+                          "tier": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "ok",
+                              "needs_login",
+                              "unchecked"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "slot",
+                          "configKey",
+                          "suffix",
+                          "email",
+                          "authMethod",
+                          "tier",
+                          "status"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "slot",
+                    "configKey",
+                    "duplicateSlots",
+                    "accounts"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid Antigravity OAuth credentials payload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Config administration and permission to read all secrets required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No Antigravity OAuth slots are available",
             "content": {
               "application/json": {
                 "schema": {

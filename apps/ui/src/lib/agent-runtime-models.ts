@@ -1014,26 +1014,46 @@ function antigravityModelGroups(
   const hasApiKey = hasRuntimeCredential("GEMINI_API_KEY", configs, envPresence);
   const hasAdc = hasTruthyFlagConfig("AGY_ADC_AUTH", configs, envPresence);
 
-  const models: ModelOption[] = ANTIGRAVITY_MODELS.map((entry) => {
-    const row = entry.vendor === "anthropic" ? anthropicCatalog[entry.id] : googleCatalog[entry.id];
-    return {
+  const googleModels: ModelOption[] = [];
+  const claudeModels: ModelOption[] = [];
+  for (const entry of ANTIGRAVITY_MODELS) {
+    const isAnthropic = entry.vendor === "anthropic";
+    const row = isAnthropic ? anthropicCatalog[entry.id] : googleCatalog[entry.id];
+    const option: ModelOption = {
       id: entry.id,
       label: entry.label,
-      provider: "Google Antigravity",
-      providerId: entry.vendor === "anthropic" ? "anthropic" : null,
+      provider: isAnthropic ? "Google Antigravity (Claude)" : "Google Antigravity",
+      providerId: isAnthropic ? "anthropic" : null,
       requiredKey: "ANTIGRAVITY_OAUTH",
       ...(row ? catalogFacts(row) : { contextWindow: entry.contextWindow }),
       reasoningLevels: [...entry.reasoningLevels],
     };
-  });
+    if (isAnthropic) {
+      claudeModels.push(option);
+    } else {
+      googleModels.push(option);
+    }
+  }
 
   return [
     {
       provider: "Google Antigravity",
-      models,
+      models: googleModels,
       requiredKey: "ANTIGRAVITY_OAUTH",
       enabled: hasOAuth || hasApiKey || hasAdc,
     },
+    ...(claudeModels.length > 0
+      ? [
+          {
+            provider: "Google Antigravity (Claude)",
+            models: claudeModels,
+            requiredKey: "ANTIGRAVITY_OAUTH",
+            // Antigravity-hosted Claude models require Google Antigravity OAuth;
+            // GEMINI_API_KEY and GCP ADC only serve Gemini models.
+            enabled: hasOAuth,
+          },
+        ]
+      : []),
   ];
 }
 

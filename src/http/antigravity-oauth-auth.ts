@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
-import { recordKeyValidation, upsertSwarmConfig } from "../be/db";
+import { deleteSwarmConfigByKey, recordKeyValidation, upsertSwarmConfig } from "../be/db";
 import { getStorage } from "../be/storage";
 import {
   type AgyCliOAuthSession,
@@ -59,6 +59,7 @@ const startAuthFlow = route({
     200: { description: "OAuth sign-in flow started", schema: StartResponseSchema },
     403: { description: "Config administration required" },
     409: { description: "Interactive Antigravity sign-in is unavailable on this API host" },
+    429: { description: "Too many Antigravity sign-in flows are starting concurrently" },
     502: { description: "Failed to start Antigravity sign-in" },
   },
 });
@@ -100,6 +101,11 @@ const cancelAuthFlow = route({
 
 type ActiveFlow =
   | {
+      kind: "starting";
+      expiresAt: number;
+      timer: ReturnType<typeof setTimeout>;
+    }
+  | {
       kind: "cli";
       expiresAt: number;
       timer: ReturnType<typeof setTimeout>;
@@ -114,17 +120,30 @@ type ActiveFlow =
 
 const activeFlows = new Map<string, ActiveFlow>();
 
+function evictOldestReadyFlow(): boolean {
+  for (const [id, entry] of activeFlows) {
+    if (entry.kind === "starting") continue;
+    const evicted = takeActiveFlow(id);
+    if (evicted?.kind === "cli") void evicted.session.cancel();
+    return true;
+  }
+  return false;
+}
+
 function registerActiveFlow(
   flowId: string,
   entry:
+    | { kind: "starting"; expiresAt: number }
     | { kind: "cli"; expiresAt: number; session: AgyCliOAuthSession }
     | { kind: "direct"; expiresAt: number; flow: DirectGoogleOAuthFlow },
-): void {
+): boolean {
+  const existing = activeFlows.get(flowId);
+  if (existing) {
+    clearTimeout(existing.timer);
+    activeFlows.delete(flowId);
+  }
   while (activeFlows.size >= MAX_CONCURRENT_FLOWS) {
-    const oldestId = activeFlows.keys().next().value;
-    if (!oldestId) break;
-    const oldest = takeActiveFlow(oldestId);
-    if (oldest?.kind === "cli") void oldest.session.cancel();
+    if (!evictOldestReadyFlow()) return false;
   }
   const timer = setTimeout(() => {
     const current = activeFlows.get(flowId);
@@ -136,6 +155,7 @@ function registerActiveFlow(
   }, FLOW_TTL_MS);
   timer.unref?.();
   activeFlows.set(flowId, { ...entry, timer });
+  return true;
 }
 
 function takeActiveFlow(flowId: string): ActiveFlow | undefined {
@@ -199,6 +219,9 @@ async function persistCredentials(
       isSecret: true,
       description: `Antigravity Google OAuth credentials slot ${slot} (stored by dashboard sign-in)`,
     });
+    if (slot === 0 && existingKeys.has("antigravity_oauth")) {
+      await deleteSwarmConfigByKey("global", null, "antigravity_oauth");
+    }
     const keySuffix = deriveAntigravityKeySuffix(creds, slot);
     await recordKeyValidation(
       "ANTIGRAVITY_OAUTH",
@@ -223,14 +246,6 @@ export async function handleAntigravityOAuthAuth(
     if (!(await ensureConfigAdmin(req, res, "config.write.any"))) return true;
 
     sweepExpiredFlows();
-    if (activeFlows.size >= MAX_CONCURRENT_FLOWS) {
-      // Evict the oldest pending flow so stale sessions never wedge the server.
-      const oldestId = activeFlows.keys().next().value;
-      if (oldestId) {
-        const oldest = takeActiveFlow(oldestId);
-        if (oldest?.kind === "cli") void oldest.session.cancel();
-      }
-    }
 
     const flowId = crypto.randomUUID();
     const expiresAt = Date.now() + FLOW_TTL_MS;
@@ -239,7 +254,14 @@ export async function handleAntigravityOAuthAuth(
     // or explicit OAuth client secret); otherwise spawn `agy acp --login`.
     const directFlow = await createDirectGoogleOAuthFlow(process.env);
     if (directFlow) {
-      registerActiveFlow(flowId, { kind: "direct", expiresAt, flow: directFlow });
+      if (!registerActiveFlow(flowId, { kind: "direct", expiresAt, flow: directFlow })) {
+        jsonError(
+          res,
+          "Too many Antigravity sign-in flows are starting concurrently. Retry shortly.",
+          429,
+        );
+        return true;
+      }
       startAuthFlow.respond(res, 200, {
         flowId,
         authorizationUrl: directFlow.url,
@@ -264,8 +286,26 @@ export async function handleAntigravityOAuthAuth(
       return true;
     }
 
+    // Reserve capacity synchronously BEFORE spawning `agy` so overlapping
+    // requests cannot exceed MAX_CONCURRENT_FLOWS while waiting for the URL.
+    if (!registerActiveFlow(flowId, { kind: "starting", expiresAt })) {
+      jsonError(
+        res,
+        "Too many Antigravity sign-in flows are starting concurrently. Retry shortly.",
+        429,
+      );
+      return true;
+    }
+
     try {
       const session = await startAgyCliOAuthSession({ binary: agyBinary, remote: true });
+      const reserved = activeFlows.get(flowId);
+      if (!reserved || reserved.kind !== "starting") {
+        // Cancelled or reset while starting: immediately kill the spawned CLI.
+        await session.cancel();
+        jsonError(res, "Antigravity sign-in flow was cancelled while starting.", 409);
+        return true;
+      }
       registerActiveFlow(flowId, { kind: "cli", expiresAt, session });
       startAuthFlow.respond(res, 200, {
         flowId,
@@ -274,6 +314,7 @@ export async function handleAntigravityOAuthAuth(
         mode: "cli",
       });
     } catch (error) {
+      takeActiveFlow(flowId);
       const message = error instanceof Error ? error.message : String(error);
       jsonError(res, scrubSecrets(message).slice(0, 300), 502);
     }
@@ -287,7 +328,7 @@ export async function handleAntigravityOAuthAuth(
 
     sweepExpiredFlows();
     const entry = takeActiveFlow(parsed.params.flowId);
-    if (!entry) {
+    if (!entry || entry.kind === "starting") {
       jsonError(res, "Antigravity sign-in flow not found or expired. Start sign-in again.", 404);
       return true;
     }

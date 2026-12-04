@@ -6867,6 +6867,15 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
+                /** @description Too many Antigravity sign-in flows are starting concurrently */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
                 /** @description Failed to start Antigravity sign-in */
                 502: {
                     headers: {
@@ -7070,7 +7079,76 @@ export interface paths {
             };
         };
         put?: never;
-        post?: never;
+        /** Store an Antigravity Google account, allocating the first free slot atomically */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        credentials?: unknown;
+                        slot?: number;
+                    };
+                };
+            };
+            responses: {
+                /** @description Stored account slot and updated account list */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            slot: number;
+                            configKey: string;
+                            duplicateSlots: number[];
+                            accounts: {
+                                slot: number;
+                                configKey: string;
+                                suffix: string | null;
+                                email: string | null;
+                                /** @enum {string|null} */
+                                authMethod: "consumer" | "enterprise" | null;
+                                tier: string | null;
+                                /** @enum {string} */
+                                status: "ok" | "needs_login" | "unchecked";
+                            }[];
+                        };
+                    };
+                };
+                /** @description Invalid Antigravity OAuth credentials payload */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Config administration and permission to read all secrets required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description No Antigravity OAuth slots are available */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
         delete?: never;
         options?: never;
         head?: never;

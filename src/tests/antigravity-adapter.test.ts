@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync } fr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isKnownCatalogModel } from "../be/model-validation";
+import { resolveAntigravityOAuthCredentialInfo } from "../commands/runner";
 import { createProviderAdapter } from "../providers";
 import {
   AntigravityAdapter,
@@ -18,6 +19,11 @@ import {
 } from "../providers/antigravity-oauth/token-file";
 import type { AntigravityOAuthCredentials } from "../providers/antigravity-oauth/types";
 import type { ProviderEvent, ProviderSessionConfig } from "../providers/types";
+import {
+  getModelAwareCredentialVars,
+  KeySpendCapError,
+  resolveCredentialPools,
+} from "../utils/credentials";
 
 const tempDirs: string[] = [];
 
@@ -708,11 +714,11 @@ describe("AntigravityAdapter end-to-end session execution", () => {
     expect(existsSync(capture.home)).toBe(false);
   });
 
-  test("persists refreshed OAuth token back to the selected pool slot on exit", async () => {
+  test("does not write refreshed in-session tokens back over the central slot", async () => {
     const dir = makeTempDir();
     const { binPath } = await createFakeAgyBinary(dir, "refresh-token");
     const initialCreds = sampleCreds("refresh@example.test");
-    const writtenPuts: Array<{ key: string; value: string }> = [];
+    const writeRequests: Array<{ method: string; path: string }> = [];
 
     const server = Bun.serve({
       port: 0,
@@ -730,9 +736,8 @@ describe("AntigravityAdapter end-to-end session execution", () => {
             ],
           });
         }
-        if (req.method === "PUT" && url.pathname === "/api/config") {
-          const body = (await req.json()) as { key: string; value: string };
-          writtenPuts.push({ key: body.key, value: body.value });
+        if (req.method === "PUT" || req.method === "POST") {
+          writeRequests.push({ method: req.method, path: url.pathname });
           return Response.json({ ok: true });
         }
         return new Response("Not Found", { status: 404 });
@@ -751,14 +756,169 @@ describe("AntigravityAdapter end-to-end session execution", () => {
       );
       const result = await session.waitForCompletion();
       expect(result.isError).toBe(false);
-      expect(writtenPuts).toHaveLength(1);
-      expect(writtenPuts[0]?.key).toBe("antigravity_oauth_1");
-      const saved = JSON.parse(writtenPuts[0]!.value) as AntigravityOAuthCredentials;
-      expect(saved.token.access_token).toBe("ya29.refreshed-access-token-999999");
-      expect(saved.id_token_email).toBe("refresh@example.test");
+      // An in-flight session must never resurrect a removed or replaced slot on exit.
+      expect(writeRequests).toHaveLength(0);
     } finally {
       server.stop(true);
     }
+  });
+
+  test("fails instead of falling back when the explicitly selected antigravitySlot disappears", async () => {
+    const dir = makeTempDir();
+    const workerHome = makeTempDir("antigravity-missing-slot-home-");
+    await materializeAntigravityTokenFile(workerHome, sampleCreds("stale@example.test"));
+    const { binPath } = await createFakeAgyBinary(dir, "normal");
+
+    const server = Bun.serve({
+      port: 0,
+      fetch(req) {
+        const url = new URL(req.url);
+        if (req.method === "GET" && url.pathname === "/api/config/resolved") {
+          return Response.json({ configs: [] });
+        }
+        return new Response("Not Found", { status: 404 });
+      },
+    });
+
+    try {
+      const adapter = new AntigravityAdapter({ binary: binPath, home: workerHome });
+      await expect(
+        adapter.createSession(
+          baseSessionConfig({
+            apiUrl: `http://127.0.0.1:${server.port}`,
+            apiKey: "slot-key",
+            antigravitySlot: 2,
+            env: {
+              PATH: process.env.PATH ?? "",
+              GEMINI_API_KEY: "AIzaSyFallbackMustNotBeCharged12345",
+            },
+          }),
+        ),
+      ).rejects.toThrow("slot 2 is no longer available");
+    } finally {
+      server.stop(true);
+    }
+  });
+
+  test("buffers stderr lines so a token split across pipe chunks is scrubbed whole", async () => {
+    const dir = makeTempDir();
+    const binPath = join(dir, "fake-agy-split-stderr");
+    const secret = "AIzaSySplitChunkSecretToken9876543210";
+    const firstHalf = secret.slice(0, 16);
+    const secondHalf = secret.slice(16);
+
+    const script = `#!/usr/bin/env bun
+process.stderr.write(${JSON.stringify(`error with key=${firstHalf}`)});
+await Bun.sleep(40);
+process.stderr.write(${JSON.stringify(`${secondHalf}\n`)});
+for await (const _chunk of Bun.stdin.stream()) {
+  console.log(JSON.stringify({
+    event: "result",
+    conversation_id: "conv-stderr-scrub",
+    result: { conversation_id: "conv-stderr-scrub", status: "SUCCESS", response: "ok" },
+  }));
+  break;
+}
+`;
+    await Bun.write(binPath, script);
+    chmodSync(binPath, 0o755);
+
+    const adapter = new AntigravityAdapter({ binary: binPath, home: dir });
+    const session = await adapter.createSession(
+      baseSessionConfig({
+        env: { PATH: process.env.PATH ?? "", GEMINI_API_KEY: secret },
+      }),
+    );
+
+    const stderrChunks: string[] = [];
+    session.onEvent((event) => {
+      if (event.type === "raw_stderr") stderrChunks.push(event.content);
+    });
+
+    const result = await session.waitForCompletion();
+    expect(result.isError).toBe(false);
+    const joined = stderrChunks.join("");
+    expect(joined).not.toContain(secret);
+    expect(joined).not.toContain(firstHalf);
+    expect(joined).not.toContain(secondHalf);
+  });
+
+  test("excludes spend-capped Antigravity OAuth slots and rejects a fully capped pool", async () => {
+    const slot0 = sampleCreds("capped@example.test");
+    const slot1 = sampleCreds("uncapped@example.test");
+    let spendCappedIndices: number[] = [0];
+    let configs = [
+      { key: "antigravity_oauth_0", value: JSON.stringify(slot0), scope: "global", isSecret: true },
+    ];
+
+    const server = Bun.serve({
+      port: 0,
+      fetch(req) {
+        const url = new URL(req.url);
+        if (url.pathname === "/api/config/resolved") {
+          return Response.json({ configs });
+        }
+        if (url.pathname === "/api/keys/available") {
+          return Response.json({
+            availableIndices: [],
+            spendCappedIndices,
+          });
+        }
+        return new Response("Not Found", { status: 404 });
+      },
+    });
+
+    try {
+      const apiUrl = `http://127.0.0.1:${server.port}`;
+      // Sole slot is spend-capped -> throws KeySpendCapError instead of running it.
+      await expect(resolveAntigravityOAuthCredentialInfo(apiUrl, "api-key")).rejects.toBeInstanceOf(
+        KeySpendCapError,
+      );
+
+      // With slot 0 capped and slot 1 rate-limited (not capped), fallback only picks slot 1.
+      configs = [
+        {
+          key: "antigravity_oauth_0",
+          value: JSON.stringify(slot0),
+          scope: "global",
+          isSecret: true,
+        },
+        {
+          key: "antigravity_oauth_1",
+          value: JSON.stringify(slot1),
+          scope: "global",
+          isSecret: true,
+        },
+      ];
+      spendCappedIndices = [0];
+      for (let i = 0; i < 10; i++) {
+        const info = await resolveAntigravityOAuthCredentialInfo(apiUrl, "api-key");
+        expect(info?.selection.index).toBe(1);
+        expect(info?.selection.isRateLimitFallback).toBe(true);
+      }
+    } finally {
+      server.stop(true);
+    }
+  });
+
+  test("selects a single GEMINI_API_KEY from a two-key pool for Pi google models", async () => {
+    expect(getModelAwareCredentialVars("pi", "google/gemini-3-flash-preview")).toEqual([
+      "GEMINI_API_KEY",
+      "OPENROUTER_API_KEY",
+    ]);
+    const env: Record<string, string | undefined> = {
+      GEMINI_API_KEY: "AIzaSyPoolKeyOne11111,AIzaSyPoolKeyTwo22222",
+    };
+    const selections = await resolveCredentialPools(env, {
+      provider: "pi",
+      model: "google/gemini-3-flash-preview",
+      availableIndicesMap: { GEMINI_API_KEY: { availableIndices: [1] } },
+    });
+    expect(selections).toHaveLength(1);
+    expect(selections[0]?.keyType).toBe("GEMINI_API_KEY");
+    expect(selections[0]?.selected).toBe("AIzaSyPoolKeyTwo22222");
+    expect(env.GEMINI_API_KEY).toBe("AIzaSyPoolKeyTwo22222");
+    expect(env.GEMINI_API_KEY).not.toContain(",");
   });
 
   test("reads standalone token file from worker HOME when no env or slot is provided", async () => {

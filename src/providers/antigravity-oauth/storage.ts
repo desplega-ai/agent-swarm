@@ -72,38 +72,50 @@ export async function loadAntigravityOAuth(
   return slots.find((s) => s.slot === slot)?.creds ?? null;
 }
 
+export interface StoredAntigravityOAuthResult {
+  slot: number;
+  configKey: string;
+  duplicateSlots: number[];
+}
+
 export async function storeAntigravityOAuth(
   apiUrl: string,
   apiKey: string,
   creds: AntigravityOAuthCredentials,
-  slot = 0,
-): Promise<void> {
-  const key = antigravityOAuthKeyForSlot(slot);
+  slot?: number,
+): Promise<StoredAntigravityOAuthResult> {
   const redact = (text: string) =>
     redactAntigravityTokens(text, [creds.token.access_token, creds.token.refresh_token]);
+  const label = slot !== undefined ? antigravityOAuthKeyForSlot(slot) : "antigravity_oauth";
   let res: Response;
   try {
-    res = await fetch(`${apiUrl}/api/config`, {
-      method: "PUT",
+    res = await fetch(`${apiUrl}/api/antigravity-oauth/accounts`, {
+      method: "POST",
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${apiKey}`,
       },
       body: JSON.stringify({
-        scope: "global",
-        key,
-        value: JSON.stringify(creds),
-        isSecret: true,
-        description: `Antigravity Google OAuth credentials slot ${slot} (stored by antigravity-login)`,
+        credentials: creds,
+        ...(slot !== undefined ? { slot } : {}),
       }),
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    throw new Error(`Failed to store ${key} config: ${redact(message)}`);
+    throw new Error(`Failed to store ${label} config: ${redact(message)}`);
   }
 
   if (!res.ok) {
     const text = redact(await res.text().catch(() => ""));
-    throw new Error(`Failed to store ${key} config: HTTP ${res.status} ${text}`);
+    throw new Error(`Failed to store ${label} config: HTTP ${res.status} ${text}`);
   }
+
+  const data = (await res.json()) as Partial<StoredAntigravityOAuthResult>;
+  const resolvedSlot = typeof data.slot === "number" ? data.slot : (slot ?? 0);
+  const configKey =
+    typeof data.configKey === "string" ? data.configKey : antigravityOAuthKeyForSlot(resolvedSlot);
+  const duplicateSlots = Array.isArray(data.duplicateSlots)
+    ? data.duplicateSlots.filter((n): n is number => typeof n === "number")
+    : [];
+  return { slot: resolvedSlot, configKey, duplicateSlots };
 }

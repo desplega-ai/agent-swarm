@@ -312,34 +312,19 @@ elif [ "$HARNESS_PROVIDER" = "codex" ]; then
         echo "Warning: codex provider has no auth.json yet (no OPENAI_API_KEY, no codex_oauth in config store, no pre-existing ~/.codex/auth.json). Worker will park in credential-wait until creds appear in swarm_config."
     fi
 elif [ "$HARNESS_PROVIDER" = "antigravity" ]; then
-    WORKER_AGY_DIR="/home/worker/.gemini/antigravity-cli"
-    WORKER_AGY_TOKEN="$WORKER_AGY_DIR/antigravity-oauth-token"
-    if [ ! -f "$WORKER_AGY_TOKEN" ]; then
-        AGY_OAUTH_SEED=""
-        if [ -n "$API_KEY" ] && [ -n "$MCP_URL" ]; then
-            AGY_OAUTH_SEED=$(curl -sf -H "Authorization: Bearer ${API_KEY}" \
-                "${MCP_URL}/api/config/resolved?includeSecrets=true" \
-                2>/dev/null | jq -r '
-                  (.configs[] | select(.key == "antigravity_oauth_0") | .value // empty),
-                  (.configs[] | select(.key == "antigravity_oauth") | .value // empty)
-                ' 2>/dev/null | head -1)
-        fi
-        if [ -z "$AGY_OAUTH_SEED" ] && [ -n "${ANTIGRAVITY_OAUTH:-}" ]; then
-            AGY_OAUTH_SEED="$ANTIGRAVITY_OAUTH"
-            echo "[entrypoint] No antigravity_oauth_0 in config store; seeding from ANTIGRAVITY_OAUTH env var"
-        fi
-        if [ -n "$AGY_OAUTH_SEED" ]; then
-            if echo "$AGY_OAUTH_SEED" | jq '.' >/dev/null 2>&1; then
-                (umask 077 && mkdir -p "$WORKER_AGY_DIR" && printf '%s\n' "$AGY_OAUTH_SEED" > "$WORKER_AGY_TOKEN")
-                chown -R worker:worker /home/worker/.gemini 2>/dev/null || true
-                chmod 600 "$WORKER_AGY_TOKEN"
-                echo "[entrypoint] Seeded antigravity OAuth credentials (slot 0)"
-            else
-                echo "Warning: antigravity_oauth source is not valid JSON, skipping" >&2
-            fi
-        fi
+    # Managed Antigravity OAuth slots (antigravity_oauth_*) stay in the config store
+    # and are materialized into an isolated per-session HOME by AntigravityAdapter
+    # so account removal in Connect takes effect immediately on the next task.
+    WORKER_AGY_TOKEN="/home/worker/.gemini/antigravity-cli/antigravity-oauth-token"
+    HAS_AGY_CONFIG_SLOT=""
+    if [ -n "$API_KEY" ] && [ -n "$MCP_URL" ]; then
+        HAS_AGY_CONFIG_SLOT=$(curl -sf -H "Authorization: Bearer ${API_KEY}" \
+            "${MCP_URL}/api/config/resolved?includeSecrets=true" \
+            2>/dev/null | jq -r '
+              [.configs[] | select((.key == "antigravity_oauth" or (.key | test("^antigravity_oauth_[0-9]+$"))) and ((.value // "") | length > 0))] | if length > 0 then "yes" else empty end
+            ' 2>/dev/null || true)
     fi
-    if [ ! -f "$WORKER_AGY_TOKEN" ] && [ -z "${GEMINI_API_KEY:-}" ] && [ -z "${AGY_ADC_AUTH:-}" ]; then
+    if [ -z "$HAS_AGY_CONFIG_SLOT" ] && [ ! -f "$WORKER_AGY_TOKEN" ] && [ -z "${ANTIGRAVITY_OAUTH:-}" ] && [ -z "${GEMINI_API_KEY:-}" ] && [ -z "${AGY_ADC_AUTH:-}" ]; then
         echo "Warning: antigravity provider has no credentials yet (antigravity_oauth, GEMINI_API_KEY, or AGY_ADC_AUTH). Worker will park in credential-wait until creds appear in swarm_config."
     fi
 else

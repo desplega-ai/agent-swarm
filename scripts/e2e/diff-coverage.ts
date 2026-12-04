@@ -39,6 +39,7 @@ const CLI = [
   "src/commands/shared/",
   "src/commands/controller.ts",
   "src/commands/codex-login.ts",
+  "src/commands/antigravity-login.ts",
   "src/commands/claude-managed-setup.ts",
   "src/commands/worker-token.ts",
   "src/commands/x.ts",

@@ -496,4 +496,89 @@ process.exit(0);
     });
     expect(workerStart.status).toBe(403);
   });
+
+  test("deleting slot 0 removes both numbered and legacy antigravity_oauth keys atomically", async () => {
+    await upsertSwarmConfig({
+      scope: "global",
+      key: "antigravity_oauth",
+      value: JSON.stringify(makeCreds("legacy@example.test", "legacy")),
+      isSecret: true,
+    });
+    await upsertSwarmConfig({
+      scope: "global",
+      key: "antigravity_oauth_0",
+      value: JSON.stringify(makeCreds("numbered@example.test", "0")),
+      isSecret: true,
+    });
+
+    const delRes = await apiRequest("/api/antigravity-oauth/accounts/0", { method: "DELETE" });
+    expect(delRes.status).toBe(200);
+    const delBody = (await delRes.json()) as AntigravityAccountsResponse;
+    expect(delBody.accounts).toEqual([]);
+
+    const listRes = await apiRequest("/api/antigravity-oauth/accounts");
+    expect(listRes.status).toBe(200);
+    expect(((await listRes.json()) as AntigravityAccountsResponse).accounts).toEqual([]);
+  });
+
+  test("POST /api/antigravity-oauth/accounts allocates slots atomically under concurrent logins", async () => {
+    const [resA, resB] = await Promise.all([
+      apiRequest("/api/antigravity-oauth/accounts", {
+        method: "POST",
+        body: { credentials: makeCreds("a@example.test", "a") },
+      }),
+      apiRequest("/api/antigravity-oauth/accounts", {
+        method: "POST",
+        body: { credentials: makeCreds("b@example.test", "b") },
+      }),
+    ]);
+
+    expect(resA.status).toBe(200);
+    expect(resB.status).toBe(200);
+    const bodyA = (await resA.json()) as { slot: number };
+    const bodyB = (await resB.json()) as { slot: number };
+    expect([bodyA.slot, bodyB.slot].sort()).toEqual([0, 1]);
+  });
+
+  test("reserves concurrency capacity before spawning slow agy logins and releases it on failure", async () => {
+    const dir = makeTempDir("agy-slow-start-");
+    const spawnLog = join(dir, "spawns.log");
+    const fakeAgy = join(dir, "fake-agy-slow");
+    const script = `#!/usr/bin/env bun
+import { appendFileSync } from "node:fs";
+appendFileSync(${JSON.stringify(spawnLog)}, "spawn\\n");
+await Bun.sleep(250);
+console.log("Open: https://accounts.google.com/o/oauth2/auth?client_id=test&state=slow");
+await Bun.sleep(30_000);
+`;
+    await Bun.write(fakeAgy, script);
+    chmodSync(fakeAgy, 0o755);
+    process.env.AGY_BINARY = fakeAgy;
+
+    // Launch 10 overlapping starts while all are still waiting for the URL (limit is 8).
+    const responses = await Promise.all(
+      Array.from({ length: 10 }, () =>
+        apiRequest("/api/antigravity-oauth/auth", { method: "POST", body: {} }),
+      ),
+    );
+    const statuses = responses.map((r) => r.status).sort();
+    expect(statuses.filter((s) => s === 200)).toHaveLength(8);
+    expect(statuses.filter((s) => s === 429)).toHaveLength(2);
+
+    const spawns = (await Bun.file(spawnLog).text()).trim().split("\n").filter(Boolean);
+    expect(spawns).toHaveLength(8);
+
+    await resetAntigravityAuthFlowsForTesting();
+
+    // Failing binary releases capacity immediately so subsequent requests are not blocked.
+    const failingAgy = join(dir, "fake-agy-fail");
+    await Bun.write(failingAgy, "#!/usr/bin/env bun\nconsole.error('boom');\nprocess.exit(1);\n");
+    chmodSync(failingAgy, 0o755);
+    process.env.AGY_BINARY = failingAgy;
+
+    for (let i = 0; i < 10; i++) {
+      const res = await apiRequest("/api/antigravity-oauth/auth", { method: "POST", body: {} });
+      expect(res.status).toBe(502);
+    }
+  });
 });
