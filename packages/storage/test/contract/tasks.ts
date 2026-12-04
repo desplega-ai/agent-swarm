@@ -78,6 +78,7 @@ function newTaskRow(id: string, task: string): NewTaskRow {
     tags: "[]",
     priority: 50,
     dependsOn: "[]",
+    onDependencyFailed: none,
     offeredTo: none,
     offeredAt: none,
     slackChannelId: none,
@@ -709,6 +710,94 @@ export function tasksContract(engine: ContractEngine): void {
       expect(await repo.pauseTask("b")).toMatchObject({ status: "paused", was_paused: 1 });
       expect(await repo.pauseTask("b")).toBeNull();
       expect(await repo.resumePausedTask("b")).toMatchObject({ status: "in_progress" });
+    });
+
+    test("reopenFailedTask guards status and workflow ownership and clears terminal fields", async () => {
+      const inserted = await repo.insertTask({
+        ...newTaskRow("hold-row", "depends with hold"),
+        onDependencyFailed: "hold",
+      });
+      expect(inserted?.onDependencyFailed).toBe("hold");
+
+      await seedTask(storage, {
+        id: "failed-task",
+        agentId: "worker-1",
+        status: "failed",
+        statusKind: "error",
+        failureReason: "boom",
+        output: "partial",
+        finishedAt: T0,
+        notifiedAt: T0,
+        was_paused: 1,
+        lastUpdatedAt: T0,
+      });
+      const reopened = await repo.reopenFailedTask("failed-task", {
+        status: "pending",
+        agentId: "worker-1",
+        now: T1,
+      });
+      expect(reopened).toMatchObject({
+        id: "failed-task",
+        status: "pending",
+        agentId: "worker-1",
+        finishedAt: null,
+        failureReason: null,
+        statusKind: null,
+        output: null,
+        notifiedAt: null,
+        was_paused: 0,
+        lastUpdatedAt: T1,
+      });
+
+      // Non-failed task cannot be reopened
+      expect(
+        await repo.reopenFailedTask("failed-task", {
+          status: "unassigned",
+          agentId: null,
+          now: T1,
+        }),
+      ).toBeNull();
+
+      await seedTask(storage, { id: "cancelled-task", status: "cancelled", finishedAt: T0 });
+      expect(
+        await repo.reopenFailedTask("cancelled-task", {
+          status: "unassigned",
+          agentId: null,
+          now: T1,
+        }),
+      ).toBeNull();
+
+      await seedTask(storage, { id: "completed-task", status: "completed", finishedAt: T0 });
+      expect(
+        await repo.reopenFailedTask("completed-task", {
+          status: "unassigned",
+          agentId: null,
+          now: T1,
+        }),
+      ).toBeNull();
+
+      // Workflow-owned failed task cannot be reopened
+      await storage.executor.run(
+        sql`INSERT INTO workflows (id, name, definition, "createdAt", "lastUpdatedAt")
+            VALUES (${"wf-reopen"}, ${"wf-reopen"}, ${"{}"}, ${T0}, ${T0})`,
+      );
+      await storage.executor.run(
+        sql`INSERT INTO workflow_runs (id, "workflowId", status, "startedAt", "lastUpdatedAt")
+            VALUES (${"wfr-reopen"}, ${"wf-reopen"}, ${"failed"}, ${T0}, ${T0})`,
+      );
+      await seedTask(storage, {
+        id: "wf-failed-task",
+        status: "failed",
+        workflowRunId: "wfr-reopen",
+        finishedAt: T0,
+      });
+      expect(
+        await repo.reopenFailedTask("wf-failed-task", {
+          status: "unassigned",
+          agentId: null,
+          now: T1,
+        }),
+      ).toBeNull();
     });
 
     test("titles, tags, session columns and provider", async () => {

@@ -36,6 +36,7 @@ declare module "swarm-extension" {
     tags?: string[] | undefined;
     priority?: number | undefined;
     dependsOn?: string[] | undefined;
+    onDependencyFailed?: "cascade" | "hold" | undefined;
     offeredTo?: string | undefined;
     status?: "draft" | "backlog" | "unassigned" | undefined;
     slackChannelId?: string | undefined;
@@ -178,6 +179,7 @@ declare module "swarm-extension" {
     tags: string[];
     priority: number;
     dependsOn: string[];
+    onDependencyFailed: "cascade" | "hold";
     createdAt: string;
     lastUpdatedAt: string;
     slackReplySent: boolean;

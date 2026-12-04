@@ -2433,6 +2433,7 @@ export async function createTaskExtended(
         tags: JSON.stringify(options?.tags ?? []),
         priority: options?.priority ?? 50,
         dependsOn: JSON.stringify(options?.dependsOn ?? []),
+        onDependencyFailed: options?.onDependencyFailed ?? "cascade",
         offeredTo: options?.offeredTo ?? null,
         offeredAt: options?.offeredTo ? now : null,
         slackChannelId: options?.slackChannelId ?? null,
@@ -3098,6 +3099,25 @@ export async function cascadeFailDependents(
 
   for (const dep of dependents) {
     if (seen.has(dep.id)) continue;
+
+    if (dep.onDependencyFailed === "hold") {
+      seen.add(dep.id);
+      try {
+        await createLogEntry({
+          eventType: "task_dependency_held",
+          taskId: dep.id,
+          agentId: dep.agentId ?? undefined,
+          oldValue: parentId,
+          newValue: parentStatus,
+          metadata: {
+            dependencyTaskId: parentId,
+            dependencyStatus: parentStatus,
+            policy: "hold",
+          },
+        });
+      } catch {}
+      continue;
+    }
 
     const reason = `Blocked dependency ${parentId.slice(0, 8)} was ${parentStatus}`;
     const failed = await failTask(dep.id, reason, { statusKind: "cascade" });

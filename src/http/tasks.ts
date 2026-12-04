@@ -55,6 +55,7 @@ import {
   recordAcceptedTaskCreate,
   type TaskIdempotencyClaim,
 } from "../be/db/task-idempotency";
+import { reopenTask } from "../be/db/tasks/reopen";
 import { IdempotencyKeyTakenError, requestFingerprint } from "../be/db/workflow-idempotency";
 import { explicitModelErrorForAgent } from "../be/model-validation";
 import { getUserGrant } from "../be/rbac-roles";
@@ -109,6 +110,7 @@ import {
   SUPERSEDED_WORKFLOW_TASK_REASON,
   splitLegacyModelAlias,
   TaskAttachmentSchema,
+  TaskDependencyFailurePolicySchema,
   TaskStatusKindSchema,
 } from "../types";
 import { runTaskUiAction } from "../ui-spec/actions";
@@ -384,6 +386,9 @@ const createTask = route({
       tags: z.array(z.string()).optional(),
       priority: z.number().int().min(0).max(100).optional(),
       dependsOn: z.array(z.string()).optional(),
+      onDependencyFailed: TaskDependencyFailurePolicySchema.optional().describe(
+        "Policy when a dependency in `dependsOn` fails or is cancelled: `cascade` (default) cascade-fails this task; `hold` leaves this task open so reopening and completing the failed dependency can unblock it.",
+      ),
       offeredTo: z.string().optional(),
       dir: z.string().optional(),
       vcsRepo: z
@@ -573,6 +578,46 @@ const cancelTaskRoute = route({
     400: { description: "Cannot cancel terminal task" },
     403: { description: "Agent caller is neither a lead nor the task creator" },
     404: { description: "Task not found" },
+  },
+});
+
+const reopenTaskRoute = route({
+  method: "post",
+  path: "/api/tasks/{id}/reopen",
+  pattern: ["api", "tasks", null, "reopen"],
+  session: { taskParam: "id" },
+  rbac: { permission: "task.action.own" },
+  summary: "Reopen a failed task in place",
+  description:
+    "Transitions a `failed` task back to `pending` (if assigned to an existing agent, or when `agentId` is given) or `unassigned` (if unassigned, if the previous assignee no longer exists, or when `unassign: true`). Clears terminal fields (`finishedAt`, `failureReason`, `statusKind`, `output`, `notifiedAt`) while recording a `task_reopened` history entry. Refuses non-failed tasks and workflow-owned tasks (`workflowRunId` / `workflowRunStepId`).",
+  tags: ["Tasks"],
+  params: z.object({ id: z.string() }),
+  body: z
+    .object({
+      reason: z.string().trim().min(1).max(1000).optional(),
+      unassign: z.boolean().optional(),
+      agentId: z.string().trim().min(1).optional(),
+    })
+    .superRefine((body, ctx) => {
+      if (body.unassign && body.agentId) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "Cannot specify both unassign and agentId.",
+          path: ["agentId"],
+        });
+      }
+    }),
+  responses: {
+    200: { description: "Task reopened", schema: TaskActionResultSchema },
+    400: {
+      description:
+        "Validation error, task is not failed, task is workflow-owned, or target agent is an extension identity",
+    },
+    403: {
+      description:
+        "Caller does not own this task, agent caller is neither a lead nor the task creator, or target agent violates task routing affinity",
+    },
+    404: { description: "Task or target agent not found" },
   },
 });
 
@@ -1473,6 +1518,7 @@ export async function handleTasks(
           tags: parsed.body.tags || undefined,
           priority: parsed.body.priority,
           dependsOn: parsed.body.dependsOn || undefined,
+          onDependencyFailed: parsed.body.onDependencyFailed,
           offeredTo: parsed.body.offeredTo || undefined,
           dir: parsed.body.dir || undefined,
           vcsRepo,
@@ -1786,6 +1832,55 @@ export async function handleTasks(
     }
 
     cancelTaskRoute.respond(res, 200, { success: true, task: cancelledTask });
+    return true;
+  }
+
+  if (reopenTaskRoute.match(req.method, pathSegments)) {
+    const parsed = await reopenTaskRoute.parse(req, res, pathSegments, queryParams);
+    if (!parsed) return true;
+    const task = await getTaskById(parsed.params.id);
+
+    if (!task) {
+      jsonError(res, "Task not found", 404);
+      return true;
+    }
+
+    if (await deniesNonOwnerTaskWrite(req, task)) {
+      jsonError(res, NOT_YOUR_TASK_DENIED, 403);
+      return true;
+    }
+
+    const principal = await resolveTaskWritePrincipal(req, myAgentId);
+    if (
+      principal.kind === "agent" &&
+      !can({
+        principal,
+        verb: "task.reopen.any",
+        resource: { kind: "task", taskId: task.id, creatorAgentId: task.creatorAgentId },
+        source: "http",
+      }).allow
+    ) {
+      jsonError(res, "Only the lead or task creator can reopen tasks.", 403);
+      return true;
+    }
+
+    const reopened = await reopenTask(parsed.params.id, {
+      reason: parsed.body.reason,
+      unassign: parsed.body.unassign,
+      agentId: parsed.body.agentId,
+    });
+    if (!reopened.ok) {
+      const status =
+        reopened.code === "not_found" || reopened.code === "agent_not_found"
+          ? 404
+          : reopened.code === "routing_affinity"
+            ? 403
+            : 400;
+      jsonError(res, reopened.message, status);
+      return true;
+    }
+
+    reopenTaskRoute.respond(res, 200, { success: true, task: reopened.task });
     return true;
   }
 
