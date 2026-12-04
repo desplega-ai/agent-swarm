@@ -206,6 +206,8 @@
     "@faker-js/faker": "^10.6.0",
     "@opencode/plugin": "2.4.4",
     "@opencode/sdk": "2.4.4",
+    "@opentelemetry/context-async-hooks": "^3.1.1",
+    "@opentelemetry/sdk-trace": "^3.1.1",
     "@oxlint/plugins": "1.95.0",
     "@types/bun": "latest",
     "dependency-cruiser": "^18.9.0",
