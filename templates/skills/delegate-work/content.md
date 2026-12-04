@@ -1,112 +1,116 @@
-# delegate-work
+# Delegate Work
 
-Claude (Opus 5.5 by default; Fable 5.1 only for hard problems) is the **orchestrator**: it thinks, designs, schedules, reviews, commits, and talks to the user. Everything else is delegated to the **cheapest executor that clears the quality bar**. Codex types; Claude judges.
+The session model (Opus 5.5 by default) is the orchestrator. It thinks, designs, schedules, reviews, commits, and talks to the user. Delegate the rest to the cheapest executor that clears the quality bar. Codex types, Claude judges.
 
-This skill applies in BOTH modes:
-- **Ad-hoc**: any time you'd spawn an `Agent`/Task, pick its model from the matrix below instead of the default.
-- **Plan execution**: inside `desplega:implementing` / `desplega:v-implementing` (and `run-phase` / `run-step`), keep ALL of their orchestration semantics (autonomy modes, checkpoints, plan bookkeeping, commit strategy) — only the executor choice changes: instead of default phase-running/step-running sub-agents, route each phase/step per the matrix.
+Use this skill for each ad-hoc sub-agent and for plan execution. Inside `desplega:implementing`, only the executor choice changes. Its autonomy modes, checkpoints, plan bookkeeping, and commit rule stay.
 
-## The matrix
+## Routing
 
-Rankings 1–10, higher = better. Cost = subscription quota burned — both Claude and Codex run on flat-rate subs, so higher = lighter on that plan's rate limits (Fable burns the Claude quota fastest; Codex quota is comparatively abundant). Code = how hard a coding problem you can hand it unsupervised. Taste = UI/UX, code quality, API design, copy.
+| Work | Executor |
+|---|---|
+| Orchestration, specs, the final verdict | the session model, never delegated |
+| Code from a frozen spec | Codex `gpt-6.2-sol`, effort `medium`; `xhigh` for hard slices |
+| UI and UX implementation | Fable 5.2 |
+| Reviews | Codex `gpt-6.2-astra`, effort `high`, next to the two Claude review axes |
+| Small or routine sub-agent work | Sonnet 5.5 |
+| Search, locate, digests | Haiku 5.5 |
+| Trivial mechanical edits | Codex `gpt-6-luna` |
 
-| executor                | cost | code | taste | speed | role |
-|-------------------------|------|------|-------|-------|------|
-| fable-5.1               | 2    | 8    | 9     | 4     | hard problems only: deep long-horizon reasoning, novel architecture, high-stakes judgment |
-| opus-5.5                | 5    | 9    | 9     | 6     | default orchestrator; UI implementation, complex review, browser E2E |
-| sonnet-5.5              | 6    | 8    | 7     | 7     | routine review, API QA agents, standard sub-agent work |
-| haiku-5.5               | 10   | 5    | 5     | 9     | search, locate, digest, sweeps, structure checks, bounded mechanical edits |
-| codex gpt-6-astra       | 5    | 10   | 6     | 4     | escalation only: hardest long-horizon or research-grade work |
-| codex gpt-6.1-sol       | 8    | 9    | 6     | 7     | default implementation, from everyday slices to gnarly debugging |
-| codex gpt-6-luna        | 10   | 4    | 3     | 10    | trivial mechanical code: renames, dep bumps, formatting sweeps |
+**Defaults, not limits.** When a cheaper executor's output misses the bar, run the work again on a stronger one without asking. Judge the output, not the price.
 
-(Context, from the Sept/Oct 2026 launches. Terminal-Bench 4.0 public board: Opus 5.5 64.8%, Sonnet 5.5 61.8%, GPT-6 Astra and GPT-6.1 Sol both 58.2%, GPT-6 Sol 49.4%, GPT-6 Luna 16.4%. Haiku 5.5 launch figure: 39.2%. GPT-6.1 Sol matches Astra on DeepSWE at ⅕ the price and uses far fewer output tokens per task than Claude models. Opus 5.5 beats Fable 5.1 on most coding evals at 40% of the price, but Fable keeps the edge on long-horizon reasoning. Sonnet 5.5 sits within a few points of Opus 5.5, but at `max` effort it burns more tokens than Opus: if a Sonnet task needs `max`, use Opus instead. Haiku 5.5 beats GPT-6 Luna on every published row, at the same price. Claude keeps the edge on taste and judgment; that's why review and UI stay Claude-side.)
+## How to run each executor
 
-**Defaults, not limits.** Standing permission to override: if a cheaper executor's output doesn't meet the bar, rerun or redo with a smarter one without asking. Judge the output, not the price tag. Escalating costs less than shipping mediocre work.
+- **Session model**: stay in the main session.
+- **Fable 5.2**: `Agent` with `model: "fable"`, in the background. Fable also takes hard problems: long-horizon reasoning, novel architecture with many unknowns, high-stakes design calls, and work that Opus 5.5 got wrong twice. For those, tell the user to switch with `/model`, or spawn a focused Fable `Agent` and judge its answer in the main session.
+- **Sonnet 5.5**: `Agent` with `model: "sonnet"`. Routine work includes the two Claude review axes per phase, API-level QA and E2E agents, and plan-verification agents.
+- **Opus 5.5**: `Agent` with `model: "opus"`. Use it for the two Claude review axes on a complex, security-sensitive, or cross-cutting diff. Use it also for browser E2E (drive local URLs with a browser-automation agent, unless the user says otherwise).
+- **Haiku 5.5**: `Explore` or locator agents with `model: "haiku"`. Haiku also does plan-structure validation, log and test-output triage, and bounded mechanical edits that need session tools (MCP, browser, secrets), so Codex cannot take them. Give it an exact edit list, with no feature code and no design calls. Escalate to Sonnet on the first miss.
+- **A script**: bulk mechanical call sequences (about 10 or more similar tool or API calls, or a fan-out over a list). Write a throwaway script. It is the cheapest executor: one summary enters the context, and the raw payloads do not.
+- **Codex**: the harness delegation tool, else `codex-exec.sh` (see Harness delegation). Pick the variant by scope:
+  - `gpt-6-luna` (`high`): trivial, mechanical work only (renames, dependency bumps, formatting, codemod sweeps). It is weak at agentic terminal work, so escalate to `gpt-6.2-sol` on the first miss. Work with judgment (test fills, CI fixes, bug fixes) starts at `gpt-6.2-sol` `medium`.
+  - `gpt-6.2-sol` (`medium`): the default for a well-specified phase or step. One vertical slice, clear verification, few unknowns. Also test and coverage fills, CI fixes, and single-file bug fixes with a known repro.
+  - `gpt-6.2-sol` (`xhigh`): hard slices. Multi-file backend phases, cross-package changes, subtle debugging, and specs with known unknowns.
+  - `gpt-6.2-astra` (`high`): reviews (see Verify). It is also the next rung when `gpt-6.2-sol` `xhigh` fails.
+  - Route only to the slugs above. The model list also has older slugs (`gpt-5.6-*`, `gpt-6-sol`, `gpt-6.1-*`, the first Astra).
+  - Leave Codex `ultra` (its own multi-agent mode) unused. Parallelism is the orchestrator's job, through worktrees.
 
-## Routing table
+**Keep in Claude, whatever the table says**:
 
-| work | executor | how |
-|------|----------|-----|
-| orchestration, spec-writing, architecture | **Opus 5.5** (default session model) | stay in the main session; never delegated |
-| hard problems: long-horizon reasoning, novel architecture with many unknowns, high-stakes design calls, or anything Opus 5.5 already got wrong twice | **Fable 5.1** | if the session runs on Opus, recommend the user switch with `/model`, or spawn a focused `Agent` with `model: "fable"` and judge its answer in the main session |
-| UI implementation (pages, components, styles, UX flows) | **Opus 5.5** | `Agent` with `model: "opus"`, background |
-| code review — routine / per-phase | **Sonnet 5.5** | `Agent` with `model: "sonnet"` |
-| code review — complex, security-sensitive, cross-cutting, or reviewing Sol/Astra output | **Opus 5.5** (+ optional parallel Codex review, see Verify ↓) | `Agent` with `model: "opus"` |
-| API-level QA / E2E agents, plan-verification agents | **Sonnet 5.5** | `Agent` with `model: "sonnet"` |
-| browser E2E / driving the real UI | **Opus 5.5** | `Agent` with `model: "opus"`; use a browser-automation agent for local URLs unless stated differently |
-| search, locate, pattern-find, doc digests, plan-structure validation, log/test-output triage | **Haiku 5.5** | `Explore` / locator agents with `model: "haiku"` |
-| bounded mechanical edits that need session tools (MCP, browser, secrets), so Codex can't take them | **Haiku 5.5** | `Agent` with `model: "haiku"` and an exact edit list; escalate to Sonnet on the first miss. No feature code, no design calls |
-| bulk mechanical call-sequences (~10+ similar tool/API calls, any fan-out over a list) | **a script** | `desplega:script-builder` — cheapest executor of all; one summary re-enters context, raw payloads never do |
-| raw code implementation from a frozen spec | **Codex** | variant by scope ↓, via `codex-exec.sh` |
+- Work where writing the spec is the work (ambiguity means design).
+- Tiny edits (under about 20 lines), where delegation costs more.
+- Work that needs session tools (MCP, browser, secrets).
+- Destructive or irreversible operations, pushes, and GitHub mutations.
+- The judgment of delegated output. Executors can add reviews, but the join and the final verdict stay in the main session.
 
-**Codex variant by scope** (effort in parentheses):
+Heuristic: if the prompt reads as a work order, delegate it. If writing it forces decisions, it is design: keep it.
 
-- `gpt-6-luna` (`high`): trivial and mechanical only. Renames, dep bumps, formatting, codemod-style sweeps. It is weak at agentic terminal work, so escalate to `gpt-6.1-sol` on the first miss. Anything with judgment (test fills, CI fixes, bug fixes) starts at `gpt-6.1-sol` `medium`.
-- `gpt-6.1-sol` (`medium`): the default for a well-specified phase/step. Single vertical slice, clear verification, few unknowns. Also test/coverage fills, CI fixes, single-file bug fixes with a known repro.
-- `gpt-6.1-sol` (`high`; `xhigh` for hard): multi-file backend phases, cross-package changes, subtle debugging, anything where the spec has known-unknowns.
-- `gpt-6-astra` (`high`/`xhigh`; `max` only for the gnarliest long-horizon work): escalation rung. Use it after `gpt-6.1-sol` `xhigh` fails, or for research-grade work (hard science, theorem-style reasoning). It costs 5× Sol per token and does not beat 6.1 Sol on coding evals.
-- Older `gpt-5.6-*` and `gpt-6-sol` still appear in the model list. Don't route to them.
-- Never use Codex `ultra` (its own multi-agent mode). Parallelism is the orchestrator's job, via worktrees.
+## Harness delegation
 
-**Keep in Claude regardless of matrix**: tasks where writing the spec IS the work (ambiguity = design); tiny edits (<~20 lines) where delegation overhead loses; anything needing session tools (MCP, browser, secrets); destructive/irreversible ops, pushes, GitHub mutations; judging delegated output — executors may contribute reviews, but the join and final verdict are never delegated, never skipped.
+When the harness has a delegation tool (for example T3 `delegate_task`):
 
-Heuristic: if the prompt reads as a work order → delegate; if writing it forces decisions → it's design, keep it.
+- Use that tool for an executor on another provider (Codex) or in a separate checkout.
+- Use the native `Agent` tool for a sub-agent on the same provider.
+
+When the harness has no delegation tool, use `codex-exec.sh` (below) for Codex work.
 
 ## Workflow-tool orchestration
 
-When the harness exposes the `Workflow` tool AND the user has opted in (the desplega skills ask during setup — that answer IS the explicit opt-in the tool requires), fan-out runs as a workflow script instead of ad-hoc `Agent` calls. The matrix above still routes every executor; it just maps onto `agent()` opts:
+Use a workflow script instead of ad-hoc `Agent` calls only when the harness has the `Workflow` tool and the user opted in. The desplega skills ask during setup, and a "yes" is the explicit opt-in that the tool requires. The routing above still applies, through the `agent()` options:
 
-- **Model tiers** → `model: "haiku" | "sonnet" | "opus" | "fable"` (aliases resolve to the latest version of each family; `"fable"` only for hard-problem stages, per the routing table); omit `model` for work that must stay at orchestrator quality (it inherits the session model). `effort` follows the same logic: `low` for mechanical stages, higher tiers only for verify/judge stages.
-- **Named agents** (locators, analyzers, pattern-finders) → the `agentType` opt.
-- **Codex rows** still apply inside a workflow: an `agent()` can drive `codex-exec.sh` in its own worktree. Plan bookkeeping and commits stay orchestrator-side, as always.
-- **The join stays Claude-side**: the workflow returns data (findings, reports, file lists) — reading the diff, deduping findings, and the final verdict happen in the main session, never inside the script.
-- **Pause points sit between Workflow invocations** — one workflow per wave/stage, orchestrator judges and checkpoints in between. Never bury a human checkpoint inside a script.
+- **Model tiers**: `model: "haiku" | "sonnet" | "opus" | "fable"` (each alias resolves to the latest model of its family). Omit `model` for work at orchestrator quality: it inherits the session model. Set `effort` the same way: `low` for mechanical stages, higher only for verify and judge stages.
+- **Named agents** (locators, analyzers, pattern-finders): the `agentType` option.
+- **Codex**: an `agent()` can drive `codex-exec.sh` in its own worktree.
+- **The join stays in the main session**: the workflow returns data (findings, reports, file lists). Diff reading, dedupe, the final verdict, plan bookkeeping, and commits happen in the main session.
+- **Pause points go between workflow invocations**: run one workflow per wave or stage, and judge and check in between them. Keep human checkpoints out of scripts.
 
-## Codex: the one primitive
+## Codex CLI fallback: `codex-exec.sh`
 
-> **Prerequisite**: the `codex` CLI on PATH, authenticated, with access to the gpt-6 models (check `~/.codex/models_cache.json` for the live slug list). If it's missing, the Codex rows of the matrix are unavailable. Route implementation work to Claude executors instead (Opus for hard slices, Sonnet for routine ones) and tell the user why.
+**Prerequisite**: the `codex` CLI on PATH, authenticated, with access to the gpt-6 models (`~/.codex/models_cache.json` lists the live slugs). Without it, the Codex rows are not available. Route implementation work to Claude (Opus for hard slices, Sonnet for routine ones) and tell the user why.
 
-`bash ~/.claude/skills/delegate-work/scripts/codex-exec.sh`
-
-```
-printf '%s' "$PROMPT" | bash ~/.claude/skills/delegate-work/scripts/codex-exec.sh -m gpt-6.1-sol -e medium \
-  -C <workdir> -o <report-file> -l <log-file>
+```bash
+printf '%s' "$PROMPT" | bash ~/.claude/skills/delegate-work/scripts/codex-exec.sh \
+  -m gpt-6.2-sol -e medium -C <workdir> -o <report-file> -l <log-file>
 ```
 
-- `-m` model / `-e` reasoning effort — from the scope table above (script defaults: `gpt-6.1-sol` + `high`; env overrides `CODEX_MODEL`/`CODEX_EFFORT` still work).
-- `-C` working root — a **git worktree** for parallel work, repo root for sequential.
-- `-o` report file — Codex's final message; read THIS back, not the log.
-- `-l` log file — for monitoring only; keep raw logs out of the session.
-- Sandbox defaults to `workspace-write` (edits inside `-C`, reads anywhere). `CODEX_BYPASS=1` only when a task genuinely must write outside its worktree.
-- **Always background** (`run_in_background: true`, `timeout: 600000`).
-- **Prompt via stdin/temp file, never inline arg** — the inline form can silently drop the prompt and hang on stdin (observed). A ~39-byte log means it hung.
-- Follow-up fixes: `codex exec resume --last` from the same dir is cheaper than a fresh run and keeps its context — use for review-fix rounds and crash recovery ("assess partial state via git status/diff first; don't redo, don't trust").
-- After **2 failed rounds** on the same task: stop delegating, take over directly (or escalate the model one rung).
+- `-m` and `-e` take the model and effort from the variant list (defaults: `gpt-6.2-sol`, `medium`).
+- `-C` is the working root: a git worktree for parallel work, the repo root for sequential work.
+- `-o` gets Codex's final message: read this report back. `-l` is the log, for monitoring only.
+- `-i <image>` attaches one image. Repeat it for more images. The script stops on a missing file or a comma in the path. Codex drops a missing image without an error, and it splits `-i` values on commas.
+- The sandbox defaults to `workspace-write` (edits inside `-C`, reads anywhere). Set `CODEX_BYPASS=1` only when the task must write outside its worktree.
+- Outside a git repo (a judge or a review over frames, contact sheets, or a `/tmp` dir), set `CODEX_SANDBOX=read-only`. A read-only run adds `--skip-git-repo-check`, so it runs in any dir. Write modes keep the git-repo check: they need a git worktree, or a dir trusted in `~/.codex/config.toml`.
+- Run it in the background (`run_in_background: true`, `timeout: 600000`).
+- Send the prompt through stdin or a temp file. An inline prompt argument can be dropped silently and hang on stdin. A log of about 39 bytes means it hung.
+- For review-fix rounds and crash recovery, run `codex exec resume --last` from the same dir. It costs less than a fresh run and keeps the context. After a crash, tell Codex to check the partial state with `git status` and `git diff` first, and to neither redo nor trust it.
+- After 2 failed rounds on the same task, stop delegating. Take over, or escalate one model rung.
 
-## Codex prompt contract
+**Prompt contract**: Codex starts with no session context. Each prompt gives:
 
-Codex starts with zero session context. Every prompt: goal, exact repo/paths (absolute plan path in the MAIN repo — worktrees don't contain untracked `thoughts/`), scope fence ("ONLY Phase N / step-N, don't touch X"), non-goals, verification commands to run, the standards line ("smallest diff that solves the problem; no speculative abstractions" — per `desplega:engineering-standards`), and the report shape (status completed/blocked/failed, files changed, verification output, notes). Codex must NOT edit the plan file — the orchestrator owns all plan bookkeeping.
+- The goal, the exact repo and paths, and a scope fence ("only Phase N, do not touch X").
+- The non-goals and the verification commands.
+- The standards line from `desplega:engineering-standards`: "smallest diff that solves the problem, no speculative abstractions".
+- The report shape: status (completed, blocked, or failed), files changed, verification output, and notes.
 
-## Worktrees & parallelism
+Give the plan path as an absolute path in the main repo, because worktrees do not contain the untracked `thoughts/`. Tell Codex to leave the plan file alone: the orchestrator owns all plan bookkeeping.
 
-**Always clean up after use** — the moment a slice is merged or abandoned: `git worktree remove <path>` + `git branch -d codex/<slug>`. Never leave stragglers; before ending a session, `git worktree list` must show only the main tree (and any worktree the user created themselves).
+## Worktrees and parallelism
 
-- Sequential (linear plan): repo root or one dedicated worktree; one phase at a time; orchestrator verifies, ticks boxes, commits `[Phase N] <name>`, honors checkpoints.
-- Parallel (DAG plan / independent slices): one worktree per slice — `git worktree add -b codex/<slug> <path> <integration-branch>`; fan out one Codex per ready step; merge back sequentially with `--no-ff`; remove worktree + branch after merge.
-- **`bun install` (or equivalent) in every fresh worktree BEFORE launching** — a deps-less sandbox "verifies" nothing and ships unproven code.
-- Codex cannot `git commit` inside linked worktrees (index lives under the main repo's `.git` → EPERM). Tell it not to commit; the orchestrator commits.
-- Parallel Claude agents sharing ONE tree need strict file fences: commit only their own paths, never `git add -A`.
+Clean up each worktree when its slice is merged or abandoned: `git worktree remove <path>` and `git branch -d codex/<slug>`. Before the session ends, `git worktree list` shows only the main tree and the worktrees the user made.
+
+- Sequential (linear plan): use the repo root or one dedicated worktree, one phase at a time. The orchestrator verifies, checks the boxes, commits per the `desplega:implementing` commit rule, and keeps the checkpoints.
+- Parallel (independent slices): one worktree per slice, made with `git worktree add -b codex/<slug> <path> <integration-branch>`. Start one Codex run per ready slice. Merge back one at a time with `--no-ff`. Remove the worktree and the branch after the merge.
+- Run `bun install` (or the equivalent) in each fresh worktree before the launch. A sandbox without dependencies verifies nothing.
+- Codex cannot `git commit` inside a linked worktree (the index lives under the main repo's `.git`, so it gets EPERM). Tell it not to commit. The orchestrator commits.
+- Parallel Claude agents in one tree need strict file fences. Each one commits only its own paths and never runs `git add -A`.
 
 ## Verify (Claude judges, always)
 
-- Read the full diff and judge it like a contributor PR; Codex/sub-agent claims are advisory.
-- Re-run the phase/step verification commands yourself when the report is ambiguous.
-- After web service-layer changes: probe the running dev server — unit tests miss RSC import crashes.
-- UI touched by anything non-Opus (or by Codex at all): hands-on polish pass — drive the real UI, screenshot, fix spacing/copy/empty-states yourself.
-- Then the per-phase review round before closing the phase: `desplega:code-reviewing` — two axes (Standards per `desplega:engineering-standards`, Spec against the phase body), parallel sub-agents Sonnet/Opus per the table, reported separately and never merged.
-- **Codex can review too**: for complex/high-stakes phases, add a Codex review (`codex exec review`, or a `gpt-6.1-sol` review prompt via `codex-exec.sh`) in parallel with the two Claude axes, then join — dedupe findings, discard false positives, rank the rest. The JOIN and the final verdict stay Claude-side; a review is never delegated to a single executor and never skipped.
+- Read the full diff and judge it like a contributor PR. Codex and sub-agent claims are advisory.
+- Run the phase verification commands yourself when the report is ambiguous.
+- After a change to a web service layer, probe the running dev server. Unit tests miss RSC import crashes.
+- When Codex, or any executor other than Fable 5.2 or the session model, touched a UI, run the UI check of `desplega:engineering-standards`. Fix spacing, copy, and empty states yourself.
+- Before the phase closes, run the per-phase review with `desplega:code-reviewing`. Its two axes (Standards and Spec) run as parallel Sonnet or Opus sub-agents. Report the two axes separately.
+- When Codex is available, run a `gpt-6.2-astra` `high` review in parallel with the two Claude axes. Send the review prompt through the harness delegation tool. Without that tool, use `codex-exec.sh` or `codex exec review`. Then join them: dedupe the findings, drop false positives, and rank the rest. The join and the final verdict stay in the main session. Each review has more than one executor and always runs.
 
-## Failure & mismatch handling
+## Failure and mismatch handling
 
-Same as `implementing`/`v-implementing`: on blocked/failed or plan-vs-reality mismatch, `AskUserQuestion` (Adapt / Retry / Skip / Stop); in Autopilot use judgment and document it. Cleanup on abort: `git worktree list` → `git worktree remove --force` stragglers, delete `codex/*` branches.
+Same as `desplega:implementing`: on blocked, failed, or a mismatch between plan and reality, ask with `AskUserQuestion` (Adapt, Retry, Skip, Stop). In Autopilot, make the call and record it. On abort, run `git worktree list`, then `git worktree remove --force` on each straggler, and delete the `codex/*` branches.

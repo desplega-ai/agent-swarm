@@ -118,9 +118,11 @@ The source of truth for these seeded skills is
 generated directories under `templates/skills/`. The pinned commit, explicit
 exclude-list, transform report, and per-output-file SHA-256 hashes live in
 `templates/ai-toolbox.manifest.json`. `feedback` is deliberately excluded; all
-other `cc-plugin/base/skills/*` directories plus
-`cc-plugin/wts/skills/wts-expert` are discovered on each sync, so new upstream
-base skills are included by default.
+other `cc-plugin/base/skills/*` directories are discovered on each sync, so new
+upstream base skills are included by default. A skill that upstream removes
+disappears from `templates/skills/` on the next sync; add its name to
+`RETIRED_SEED_SKILLS` in `src/be/seed-skills/index.ts` so existing installs drop
+their pristine copy (edited copies are kept).
 
 Re-pin and regenerate with:
 
@@ -129,15 +131,21 @@ bun run sync:ai-toolbox-skills --ref <sha>
 bun run check:ai-toolbox-skills
 ```
 
+Against the default remote, pass the full 40-character SHA: `git fetch` cannot
+resolve an abbreviated one.
+
 Use `--repo <path-or-url>` to source a fetched local clone or a different
 transport. Manifest `source` remains the canonical upstream identity; when the
 transport differs, `syncedVia` records the local path or sanitized URL identity
 used for that sync (URL credentials, query, and fragment data are omitted). The
 commit SHA is the immutable content pin in both cases. The sync reads
-Git objects at that commit, strips supported frontmatter, drops inert hooks,
+Git objects at that commit, strips supported frontmatter, drops inert hooks and
+`argument-hint` (Claude Code slash-command UI only),
 rewrites prose references to skill-relative paths, rewrites executable and
 `${CLAUDE_PLUGIN_ROOT}` references to `~/.claude/skills/<name>/...`, and vendors
-sibling text files under `files/`. Executable text is retained but its
+sibling text files under `files/`. Bundled files get only the exact per-file
+rewrites in `PER_SKILL_REWRITE_RULES` (for example `babysit-pr/review-sweep.md`);
+any other plugin-root reference in them fails the sync. Executable text is retained but its
 executable bit is intentionally downgraded and reported; invoke such helpers
 with their interpreter, for example
 `bash ~/.claude/skills/delegate-work/scripts/codex-exec.sh`. Binaries and

@@ -78,10 +78,11 @@ describe("retiring seeded skills", () => {
     await removeDbFiles(TEST_DB_PATH);
   });
 
-  test("artifacts is retired and no longer seeded", async () => {
+  test("retired skills are no longer seeded", async () => {
     expect(RETIRED_SEED_SKILLS).toContain("artifacts");
+    expect(RETIRED_SEED_SKILLS).toContain("tackle-gh-comments");
     const keys = (await skillsSeeder.items()).map((item) => item.key);
-    expect(keys).not.toContain("artifacts");
+    for (const name of RETIRED_SEED_SKILLS) expect(keys).not.toContain(name);
   });
 
   test("the seeder run deletes a pristine retired skill and its seed state", async () => {

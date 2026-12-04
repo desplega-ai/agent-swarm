@@ -259,7 +259,7 @@ COPY --from=prek /prek /usr/local/bin/prek
 
 # Install CLI-coupled skills with `npx skills` (vercel-labs skills-only
 # installer), pinned to tags for reproducible builds. agent-fs is the only
-# one. The ai-toolbox catalog (including the `agent-browser` and `qa` skills)
+# one. The general skill catalog (vendored ai-toolbox skills and `agent-browser`)
 # is DB-seeded from templates/skills/ instead. Deliberately NOT `|| true`-guarded:
 # a pinned fetch failure should fail the build.
 # Gotcha (vercel-labs/skills#851): global claude-code installs occasionally
