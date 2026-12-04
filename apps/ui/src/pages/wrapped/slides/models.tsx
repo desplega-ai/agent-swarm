@@ -21,17 +21,29 @@ function pct(share: number): string {
   return share < 1 ? "<1%" : `${Math.round(share)}%`;
 }
 
+/** A quarter's logo tile, px. */
+const TILE = 32;
+/** Room between a tile and the line that joins it, px. */
+const LINE_GAP = 6;
+
 /** The top model of each quarter, as four steps on a line. */
 function Journey({ steps, name }: { steps: ModelStep[]; name: (model: string) => string }) {
   return (
     <div className="relative grid" style={{ gridTemplateColumns: `repeat(${steps.length}, 1fr)` }}>
-      {/* The line the steps sit on, from the first tile's center to the last. */}
+      {/* The line that joins the steps, drawn only in the gaps between the
+          tiles: the tiles are see-through, so a line behind them would show. */}
       <Reveal delay={1000} className="absolute inset-x-0 top-[35px]">
-        <div
-          aria-hidden="true"
-          className="h-px bg-border"
-          style={{ marginLeft: `${50 / steps.length}%`, marginRight: `${50 / steps.length}%` }}
-        />
+        {steps.slice(1).map((step, i) => (
+          <span
+            key={step.quarter}
+            aria-hidden="true"
+            className="absolute top-0 h-px bg-border"
+            style={{
+              left: `calc(${((i + 0.5) * 100) / steps.length}% + ${TILE / 2 + LINE_GAP}px)`,
+              width: `calc(${100 / steps.length}% - ${TILE + 2 * LINE_GAP}px)`,
+            }}
+          />
+        ))}
       </Reveal>
       {steps.map((step, i) => {
         const last = i === steps.length - 1;
@@ -50,7 +62,7 @@ function Journey({ steps, name }: { steps: ModelStep[]; name: (model: string) =>
             >
               Q{step.quarter}
             </span>
-            <MarkTile lit={last} size={32} className="mt-2 ring-4 ring-card">
+            <MarkTile lit={last} size={TILE} className="mt-2">
               <ModelLogo model={step.model} className="size-4" />
             </MarkTile>
             <span

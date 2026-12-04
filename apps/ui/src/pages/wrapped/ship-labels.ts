@@ -285,3 +285,40 @@ export function awardReason(label: AwardLabel, value: number, date?: string | nu
     date && label.dayReason ? label.dayReason.replace("{date}", fmtDay(date)) : label.reason;
   return line.replace("{value}", fmtAwardValue(label.unit, value));
 }
+
+/**
+ * The person awards slide: an "unofficial promotion" named after the top
+ * award, and the few words after an award's number on its podium step.
+ */
+export interface PromotionLabel {
+  /** The job title. `{weekday}` becomes the award's day ("Tuesday"). */
+  title: string;
+  /** Words after the number on the step, for example "days" in "166 days". */
+  unit: string;
+}
+
+export const PERSON_PROMOTIONS: Record<PersonAwardId, PromotionLabel> = {
+  "night-shift": { title: "Director of 3 AM Decisions", unit: "at night" },
+  "dawn-patrol": { title: "Chief Sunrise Officer", unit: "before 9" },
+  "no-days-off": { title: "Vice President of Weekends", unit: "on weekends" },
+  "crew-boss": { title: "Head of Handing Things Off", unit: "tasks per ask" },
+  "agent-collector": { title: "Head of Agent Relations", unit: "agents" },
+  "merge-magnet": { title: "VP of Merged Pull Requests", unit: "pull requests" },
+  "unbroken-chain": { title: "Chief No Days Off Officer", unit: "days in a row" },
+  "backseat-driver": { title: "Senior Backseat Driver", unit: "steers" },
+  gatekeeper: { title: "Keeper of the Big Green Button", unit: "approvals" },
+  "rush-hour": { title: "Head of Doing Everything on One {weekday}", unit: "asks in a day" },
+  wordsmith: { title: "Poet Laureate of the Swarm", unit: "words" },
+  "big-ticket": { title: "Head of Expensive Taste", unit: "of work" },
+};
+
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+/** The promotion title of an award. `date` is local `YYYY-MM-DD`; without it a Tuesday stands in. */
+export function promotionTitle(id: PersonAwardId, date?: string | null): string {
+  const match = date ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(date) : null;
+  const weekday = match
+    ? WEEKDAYS[new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])).getDay()]
+    : "Tuesday";
+  return PERSON_PROMOTIONS[id].title.replace("{weekday}", weekday ?? "Tuesday");
+}

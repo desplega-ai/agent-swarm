@@ -1,11 +1,10 @@
 import { CalendarDays } from "lucide-react";
-import { motion } from "motion/react";
 import { type CSSProperties, type RefObject, useLayoutEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { fmtInt, monthName } from "../format";
-import { BigNumber, Caption, CountUp, Kicker, Reveal, SWIFT } from "../parts";
+import { BigNumber, Caption, CountUp, Kicker, Reveal } from "../parts";
 import type { HeatStrip } from "../types";
-import { FactChips, useEnter } from "./slide-parts";
+import { FactChips } from "./slide-parts";
 import "./slides.css";
 
 /** Five steps: empty, then four amber strengths. */
@@ -28,8 +27,6 @@ interface YearModel {
   levels: number[];
   lastIndex: number;
   peakIndex: number;
-  streakFrom: number;
-  streakTo: number;
 }
 
 /** Room between the calendar and the callout label, in px. */
@@ -80,31 +77,6 @@ function DayCell({
   );
 }
 
-/** A lit band behind a run of streak days in one grid row. */
-function StreakBand({
-  row,
-  fromCol,
-  toCol,
-  delay,
-}: {
-  row: number;
-  fromCol: number;
-  toCol: number;
-  delay: number;
-}) {
-  const enter = useEnter();
-  return (
-    <motion.span
-      aria-hidden="true"
-      className="-m-[2px] origin-left rounded-[5px] bg-primary/20 ring-1 ring-primary/35"
-      style={{ gridRow: row, gridColumn: `${fromCol} / ${toCol + 1}` }}
-      initial={enter({ scaleX: 0, opacity: 0 })}
-      animate={{ scaleX: 1, opacity: 1 }}
-      transition={{ duration: 0.9, delay: delay / 1000, ease: SWIFT }}
-    />
-  );
-}
-
 /** Twelve rows, one per month, one column per day of the month. */
 function MonthRows({
   model,
@@ -126,8 +98,6 @@ function MonthRows({
         const length = (starts[m + 1] ?? first) - first;
         const base = 380 + m * 70;
         const hasPeak = model.peakIndex >= first && model.peakIndex < first + length;
-        const from = Math.max(first, model.streakFrom);
-        const to = Math.min(first + length - 1, model.streakTo);
         return [
           <span
             key={`l${m}`}
@@ -139,15 +109,6 @@ function MonthRows({
           >
             {monthName(m).slice(0, 3)}
           </span>,
-          from <= to ? (
-            <StreakBand
-              key={`b${m}`}
-              row={m + 1}
-              fromCol={from - first + 2}
-              toCol={to - first + 2}
-              delay={base + 200}
-            />
-          ) : null,
           ...Array.from({ length }, (_, d) => (
             <DayCell
               key={`${m}-${d}`}
@@ -247,7 +208,7 @@ function PeakCallout({
   );
 }
 
-/** The year as a calendar of days, the longest streak lit in front. */
+/** The year as a calendar of days: the lit cells alone show the streak. */
 export function YearSlide({
   heat,
   year,
@@ -268,8 +229,6 @@ export function YearSlide({
     levels: heat.levels,
     lastIndex,
     peakIndex: heat.peakIndex,
-    streakFrom: heat.streak.start,
-    streakTo: streakEnd,
   };
   const activeDays = heat.levels.filter((l) => l > 0).length;
   // Where the callout goes: under the calendar for a peak in the second half

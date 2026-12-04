@@ -6,6 +6,7 @@ import {
   nightTasks,
   swarmType,
   TYPE_BARS,
+  TYPE_LINES,
   TYPE_NAMES,
 } from "./swarm-type";
 
@@ -59,6 +60,12 @@ describe("swarmType", () => {
     expect(Object.keys(TYPE_NAMES).sort()).toEqual(codes.sort());
     for (const name of Object.values(TYPE_NAMES)) {
       expect(name.split(" ").length).toBeLessThanOrEqual(3);
+    }
+    // One short line each, and no em dash.
+    expect(Object.keys(TYPE_LINES).sort()).toEqual(codes.sort());
+    for (const line of Object.values(TYPE_LINES)) {
+      expect(line.split(" ").length).toBeLessThanOrEqual(11);
+      expect(line).not.toContain("\u2014");
     }
   });
 

@@ -11,6 +11,7 @@ import {
   NOT_HUMAN_FREE,
   num,
   numOrNull,
+  PR_URL,
   strOrNull,
   TASK_HOURS,
   textOrNull,
@@ -638,6 +639,74 @@ export const personEngagement: WrappedSql<EngagementRow> = {
   parse: (r) => ({ steering: num(r.steering), approvals: num(r.approvals) }),
 };
 
+export interface HabitsRow {
+  userId: string;
+  /** Direct asks. */
+  asks: number;
+  /** Direct asks from 00:00 to 06:00, local. */
+  night: number;
+  /** Direct asks from 05:00 to 09:00, local. */
+  early: number;
+  /** Direct asks on Saturday or Sunday, local. */
+  weekend: number;
+  /** Local days with a direct ask. */
+  activeDays: number;
+  /** Direct asks on the person's biggest local day. */
+  biggestDay: number;
+  /** Every task of the person, direct and inherited. */
+  tasks: number;
+  /** Distinct agents on those tasks. */
+  agents: number;
+  /** Distinct PR and MR links on those tasks. */
+  prLinks: number;
+  /** Steering messages the person sent to running tasks. */
+  steering: number;
+}
+
+function habitsSql(d: DbQueryDialect): string {
+  const notInherited =
+    d === "sqlite"
+      ? `COALESCE("requestedByUserIdInherited", 0) = 0`
+      : `NOT COALESCE("requestedByUserIdInherited", false)`;
+  const hour = d === "sqlite" ? "CAST(strftime('%H', l) AS INTEGER)" : "EXTRACT(HOUR FROM l)";
+  const weekday = d === "sqlite" ? "CAST(strftime('%w', l) AS INTEGER)" : "EXTRACT(DOW FROM l)";
+  const day = d === "sqlite" ? "date(l)" : "to_char(l, 'YYYY-MM-DD')";
+  const someone = `"requestedByUserId" IS NOT NULL AND ${NOT_HUMAN_FREE[d]()} AND ${WINDOW[d]()}`;
+  return [
+    `WITH d AS (SELECT "requestedByUserId" AS u, ${LOCAL[d](3)} AS l FROM agent_tasks WHERE ${someone} AND ${notInherited})`,
+    `, h AS (SELECT u, COUNT(*) AS asks, SUM(CASE WHEN ${hour} < 6 THEN 1 ELSE 0 END) AS night, SUM(CASE WHEN ${hour} >= 5 AND ${hour} < 9 THEN 1 ELSE 0 END) AS early, SUM(CASE WHEN ${weekday} IN (0, 6) THEN 1 ELSE 0 END) AS weekend, COUNT(DISTINCT ${day}) AS "activeDays" FROM d GROUP BY u)`,
+    `, b AS (SELECT u, MAX(n) AS "biggestDay" FROM (SELECT u, ${day} AS day, COUNT(*) AS n FROM d GROUP BY 1, 2) AS x GROUP BY u)`,
+    `, k AS (SELECT "requestedByUserId" AS u, COUNT(*) AS tasks, COUNT(DISTINCT "agentId") AS agents FROM agent_tasks WHERE ${someone} GROUP BY 1)`,
+    `, pr AS (SELECT t."requestedByUserId" AS u, COUNT(DISTINCT CASE WHEN ${PR_URL} THEN a.url END) AS "prLinks" FROM task_attachments a JOIN agent_tasks t ON t.id = a.task_id WHERE t."requestedByUserId" IS NOT NULL AND ${NOT_HUMAN_FREE[d]("t.")} AND ${WINDOW[d]("t.")} GROUP BY 1)`,
+    `, s AS (SELECT created_by_user_id AS u, COUNT(*) AS steering FROM task_steering_messages WHERE created_by_kind = 'user' AND created_by_user_id IS NOT NULL AND ${DATETIME_WINDOW[d]("created_at")} GROUP BY 1)`,
+    ` SELECT h.u AS "userId", h.asks AS asks, h.night AS night, h.early AS early, h.weekend AS weekend, h."activeDays" AS "activeDays", b."biggestDay" AS "biggestDay", COALESCE(k.tasks, 0) AS tasks, COALESCE(k.agents, 0) AS agents, COALESCE(pr."prLinks", 0) AS "prLinks", COALESCE(s.steering, 0) AS steering`,
+    ` FROM h LEFT JOIN b ON b.u = h.u LEFT JOIN k ON k.u = h.u LEFT JOIN pr ON pr.u = h.u LEFT JOIN s ON s.u = h.u ORDER BY 2 DESC, 1`,
+  ].join("");
+}
+
+/**
+ * The persona signals of every person with a direct ask, one row each: the
+ * team a persona is measured against. Same definitions as the person queries.
+ */
+export const peopleHabits: WrappedSql<HabitsRow> = {
+  name: "peopleHabits",
+  params: ["from", "to", "zone"],
+  sql: { sqlite: habitsSql("sqlite"), postgres: habitsSql("postgres") },
+  parse: (r) => ({
+    userId: String(r.userId ?? ""),
+    asks: num(r.asks),
+    night: num(r.night),
+    early: num(r.early),
+    weekend: num(r.weekend),
+    activeDays: num(r.activeDays),
+    biggestDay: num(r.biggestDay),
+    tasks: num(r.tasks),
+    agents: num(r.agents),
+    prLinks: num(r.prLinks),
+    steering: num(r.steering),
+  }),
+};
+
 export const EXTRA_QUERIES: readonly WrappedSql<unknown>[] = [
   modelsByMonth,
   tokenDays,
@@ -657,4 +726,5 @@ export const EXTRA_QUERIES: readonly WrappedSql<unknown>[] = [
   personAskMix,
   swarmAskMix,
   personEngagement,
+  peopleHabits,
 ];

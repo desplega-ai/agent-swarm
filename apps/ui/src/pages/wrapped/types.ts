@@ -606,8 +606,14 @@ export interface PersonaFact {
 
 export interface Persona {
   id: PersonaId;
-  /** For example "The Delegator". */
+  /** For example "The Delegator", or "The Night-Shift Delegator" with a modifier. */
   title: string;
+  /**
+   * The runner-up persona, when it is also clearly above the team: it adds
+   * its word to the title. Null without one or without team numbers. The
+   * drawing stays `id`'s.
+   */
+  modifier?: PersonaId | null;
   /** One short line that states the rule behind it, with the person's own number. */
   reason: string;
   /** 2 or 3 facts that fit this persona. Not the same 3 for every persona. */

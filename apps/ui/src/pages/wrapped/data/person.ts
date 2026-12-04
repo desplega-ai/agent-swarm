@@ -4,7 +4,7 @@ import type { DbQueryDialect } from "@/api/types";
 import type { PersonWrapped, WrappedDay, WrappedPerson } from "../types";
 import { pickPersonAwards, withoutAwarded } from "./awards";
 import { buildExtras, sourceTotals } from "./chapters";
-import { personaMix, pickPersona } from "./personas";
+import { personaMix, pickPersona, teamSignals } from "./personas";
 import {
   people,
   personAttachments,
@@ -18,6 +18,7 @@ import {
 import {
   buddyPairs,
   combComments,
+  peopleHabits,
   personAskMix,
   personEngagement,
   personModels,
@@ -88,6 +89,7 @@ export async function loadPersonWrapped(
     commentRows,
     pairRows,
     agents,
+    habitRows,
   ] = await Promise.all([
     runWrappedSql(personDaily, dialect, values),
     runWrappedSql(personHourly, dialect, values),
@@ -103,6 +105,7 @@ export async function loadPersonWrapped(
     runWrappedSql(combComments, dialect, values),
     runWrappedSql(buddyPairs, dialect, values),
     loadAgents(),
+    runWrappedSql(peopleHabits, dialect, values),
   ]);
   // The ask mix replaces the old per-source query: the same counts, summed by source.
   const sources = mixRows ? sourceTotals(mixRows) : null;
@@ -144,6 +147,7 @@ export async function loadPersonWrapped(
     slackPct: top ? top.slackPct : null,
     mix: personaMix(mixRows, swarmMixRows),
     steering: engagement?.steering ?? null,
+    team: teamSignals(habitRows, userId, windowDays(window)),
   });
   const askDates = days.filter((d) => d.tasks > 0).map((d) => d.date);
   const awards = pickPersonAwards(

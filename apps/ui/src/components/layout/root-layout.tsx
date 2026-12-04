@@ -30,6 +30,7 @@ import { AppFooter } from "./app-footer";
 import { AppHeader } from "./app-header";
 import { AppSidebar } from "./app-sidebar";
 import { useAccessCheck } from "./use-access-check";
+import { WrappedAutoOpen } from "./wrapped-auto-open";
 import { WrappedOverlayHost } from "./wrapped-overlay-host";
 
 /**
@@ -156,6 +157,7 @@ export function RootLayout() {
           </ContextPanelProvider>
           <CommandMenu />
           <WrappedOverlayHost />
+          <WrappedAutoOpen />
         </CommandMenuProvider>
         <OnboardingRedirect />
         <IdentityGate />

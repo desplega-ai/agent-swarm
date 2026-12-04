@@ -72,8 +72,8 @@ export interface StorySlide {
   /** The title page: no number in the counter, and the slides after it count from 01. */
   unnumbered?: boolean;
   /**
-   * The setup beat: a joke and its gag play before `content` mounts, once per
-   * visit. Ignored on a slide that waits and under reduced motion.
+   * The setup beat: a joke and its gag play before `content` mounts, each time
+   * the slide shows. Ignored on a slide that waits and under reduced motion.
    */
   intro?: SlideIntro;
   content: ReactNode;
@@ -185,24 +185,21 @@ export function Stories({
   const last = slides.length - 1;
   const autoAdvance = !reduced && !slide?.wait && index < last;
 
-  // The setup plays the first time a slide shows in this visit. The beat is
-  // set during render, so the data never mounts (and counts up) before it.
-  const seenIntro = useRef(new Set<string>());
+  // The setup plays every time the viewer lands on a slide, also on back and
+  // forward. The beat is set during render, so the data never mounts (and
+  // counts up) before it.
   const [beat, setBeat] = useState<Beat | null>(null);
   let current = beat;
   if (slide && beat?.key !== slide.key) {
     current = {
       key: slide.key,
-      setup: Boolean(slide.intro) && !slide.wait && !reduced && !seenIntro.current.has(slide.key),
+      setup: Boolean(slide.intro) && !slide.wait && !reduced,
       revealed: false,
       skipped: false,
     };
     setBeat(current);
   }
   const inSetup = Boolean(current?.setup && !current.revealed && slide?.intro && !reduced);
-  useEffect(() => {
-    if (inSetup && slide) seenIntro.current.add(slide.key);
-  }, [inSetup, slide]);
   const reveal = (skipped: boolean) => {
     if (!inSetup || !slide) return;
     setBeat({ key: slide.key, setup: true, revealed: true, skipped });
@@ -325,14 +322,8 @@ export function Stories({
         <PageFrame year={year} swarmName={swarmName} />
       ) : (
         <>
-          {/* A click on the blurred page behind the card closes the overlay. */}
-          <button
-            type="button"
-            tabIndex={-1}
-            aria-hidden="true"
-            onClick={onClose}
-            className="absolute inset-0 cursor-default"
-          />
+          {/* A click on the blurred page behind the card does nothing: only
+              Close and Escape give the page back, so a stray click keeps the story. */}
           <div className="absolute top-3 right-4 z-10 flex items-center gap-1">
             <Button asChild variant="ghost" size="sm" className="text-muted-foreground">
               <Link to={`/wrapped/${year}${fullScreenSearch(location.search)}`}>

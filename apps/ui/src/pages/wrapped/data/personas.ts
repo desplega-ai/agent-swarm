@@ -1,9 +1,12 @@
-// A persona for one person. Every rule scores how far the person's own signal
-// is above its threshold, and the strongest signal wins.
+// A persona for one person. Every rule has a signal (night asks, agents
+// reached, ...). With team numbers, the rule where the person differs most from
+// the rest of the team wins, so two heavy users do not share a persona. Without
+// a team (a swarm of one), the strongest signal above its bar wins. Pure: the
+// same numbers always give the same persona.
 
 import { fmtDay, fmtHour, fmtInt, fmtMultiple } from "../format";
 import type { Persona, PersonaFact, PersonaId, PersonWrapped } from "../types";
-import type { AskMixRow } from "./queries-extra";
+import type { AskMixRow, HabitsRow } from "./queries-extra";
 
 /** Below this many direct asks the shares are noise: no persona. */
 export const MIN_PERSONA_ASKS = 10;
@@ -44,14 +47,18 @@ export const PR_MACHINE_MIN_LINKS = 20;
 export const SLACK_WHISPERER_MIN_PCT = 60;
 export const SLACK_WHISPERER_FULL_PCT = 100;
 
-// Channel and kind personas (ideas #18, #19). Each also needs the person's
-// share to be `TEAM_GAP_POINTS` above the rest of the team, so a habit the
-// whole team shares (a Slack-first team, a no-code team) names nobody.
+// Lift: how far the person is above the rest of the team, on the rule's own
+// scale: (signal - team) / (full - min). A lift of 1 is as far as from the bar
+// to the full value. A habit the whole team shares lifts nobody.
 
-/** Points a share must be above the rest of the team. */
-export const TEAM_GAP_POINTS = 10;
+/** A rule counts only this far above the team. */
+export const MIN_LIFT = 0.25;
+/** The second rule names a modifier ("The Night-Shift Conductor") only this far above the team. */
+export const MODIFIER_MIN_LIFT = 0.5;
 /** Below this many asks from the rest of the team, there is no team to compare with. */
 export const MIN_TEAM_ASKS = 10;
+
+// Channel and kind personas (ideas #18, #19).
 /** Linear and Jira asks. */
 export const TICKET_MASTER_MIN_PCT = 40;
 export const TICKET_MASTER_FULL_PCT = 80;
@@ -81,6 +88,7 @@ export const COACH_MIN_MESSAGES = 20;
 
 /** Shares of direct asks, 0 to 100. The channel shares cover all asks, the kind shares the hand-typed ones. */
 export interface MixShares {
+  slack: number;
   ticket: number;
   inbox: number;
   dashboard: number;
@@ -99,6 +107,7 @@ export interface PersonaMix {
 }
 
 const CHANNELS = {
+  slack: ["slack"],
   ticket: ["linear", "jira"],
   inbox: ["agentmail"],
   dashboard: ["ui", "chat"],
@@ -124,6 +133,7 @@ function shares(rows: readonly AskMixRow[]): { shares: MixShares; asks: number; 
     asks,
     handAsks,
     shares: {
+      slack: channel(CHANNELS.slack),
       ticket: channel(CHANNELS.ticket),
       inbox: channel(CHANNELS.inbox),
       dashboard: channel(CHANNELS.dashboard),
@@ -173,6 +183,56 @@ export function personaMix(
   return { person: mine.shares, team, handAsks: mine.handAsks };
 }
 
+/** The rest of the team: each signal over the others' asks, so a big asker counts more. */
+export interface TeamSignals {
+  /** Tasks per direct ask. */
+  fanOut: number;
+  /** Agents reached by a typical ask's person. */
+  agents: number;
+  /** Shares of direct asks, 0 to 100. */
+  nightPct: number;
+  earlyPct: number;
+  weekendPct: number;
+  /** Active days as a share of the window. Null without a window. */
+  activeShare: number | null;
+  /** Share of a person's asks on their biggest day. */
+  dayShare: number;
+  /** PR links per direct ask. */
+  prPerAsk: number;
+  /** Steering messages per direct ask. */
+  steeringPerAsk: number;
+}
+
+/**
+ * The team signals without `userId`'s own row. Null when the rows are
+ * missing or the rest of the team has fewer than `MIN_TEAM_ASKS` asks.
+ */
+export function teamSignals(
+  rows: readonly HabitsRow[] | null,
+  userId: string,
+  windowDays: number,
+): TeamSignals | null {
+  if (!rows) return null;
+  const others = rows.filter((row) => row.userId !== userId && row.asks > 0);
+  const asks = others.reduce((total, row) => total + row.asks, 0);
+  if (asks < MIN_TEAM_ASKS) return null;
+  /** Mean of a per-person value, each person weighted by their asks. */
+  const weighted = (value: (row: HabitsRow) => number) =>
+    others.reduce((total, row) => total + value(row) * row.asks, 0) / asks;
+  const pooled = (value: (row: HabitsRow) => number) => weighted((row) => value(row) / row.asks);
+  return {
+    fanOut: pooled((row) => row.tasks),
+    agents: weighted((row) => row.agents),
+    nightPct: pooled((row) => row.night) * 100,
+    earlyPct: pooled((row) => row.early) * 100,
+    weekendPct: pooled((row) => row.weekend) * 100,
+    activeShare: windowDays > 0 ? weighted((row) => row.activeDays / windowDays) : null,
+    dayShare: pooled((row) => row.biggestDay),
+    prPerAsk: pooled((row) => row.prLinks),
+    steeringPerAsk: pooled((row) => row.steering),
+  };
+}
+
 export type PersonaInput = Pick<
   PersonWrapped,
   | "directAsks"
@@ -197,6 +257,8 @@ export type PersonaInput = Pick<
   mix?: PersonaMix | null;
   /** Steering messages the person sent to running tasks. */
   steering?: number | null;
+  /** The rest of the team. Null or missing ranks by the absolute bars. */
+  team?: TeamSignals | null;
 };
 
 const pct = (n: number) => `${Math.round(n)}%`;
@@ -221,22 +283,43 @@ const n = (value: number | null) => (value === null ? null : fmtInt(value));
 interface Candidate {
   id: PersonaId;
   title: string;
-  score: number | null;
+  /** The person's signal. Null when unknown or when a floor (days, links, asks) fails. */
+  signal: number | null;
+  /** The rest of the team's signal. Null when there is no team to compare with. */
+  team: number | null;
+  /** The bar: the signal must reach it, so the reason line is true. */
+  min: number;
+  /** The signal where the score is 1. */
+  full: number;
   reason: () => string;
   facts: () => PersonaFact[];
 }
 
-/** A mix share that passes its threshold and stands out from the rest of the team. */
-function teamScore(
-  mix: PersonaMix,
-  field: keyof MixShares,
-  min: number,
-  full: number,
-): number | null {
-  const mine = mix.person[field];
-  if (mix.team && mine < mix.team[field] + TEAM_GAP_POINTS) return null;
-  return score(mine, min, full);
-}
+/**
+ * The modifier word of each persona, used when it is the runner-up:
+ * "The Night-Shift Conductor". Kind, short, plain words.
+ */
+export const PERSONA_MODIFIERS: Record<PersonaId, string | null> = {
+  delegator: "Delegating",
+  conductor: "Big-Band",
+  "night-owl": "Night-Shift",
+  "early-bird": "Sunrise",
+  "weekend-warrior": "Weekend",
+  marathoner: "Every-Day",
+  sprinter: "Turbo",
+  "pr-machine": "Shipping",
+  "slack-whisperer": "Slack-Side",
+  "ticket-master": "Ticket-Driven",
+  "inbox-hero": "Email-First",
+  "dashboard-pilot": "Dashboard",
+  "terminal-dweller": "Command-Line",
+  strategist: "Big-Picture",
+  researcher: "Curious",
+  "bug-hunter": "Bug-Squashing",
+  coach: "Hands-On",
+  // Never a runner-up: it is the persona of no rule.
+  "steady-hand": null,
+};
 
 /** The channel, kind and coach personas. None without a mix. */
 function mixCandidates(p: PersonaInput, asks: string, peak: string | null): Candidate[] {
@@ -250,7 +333,10 @@ function mixCandidates(p: PersonaInput, asks: string, peak: string | null): Cand
   candidates.push({
     id: "coach",
     title: "The Coach",
-    score: score(perAsk, COACH_MIN_PER_ASK, COACH_FULL_PER_ASK),
+    signal: perAsk,
+    team: p.team?.steeringPerAsk ?? null,
+    min: COACH_MIN_PER_ASK,
+    full: COACH_FULL_PER_ASK,
     reason: () => `${fmtInt(steering ?? 0)} times you steered an agent while it worked.`,
     facts: () =>
       facts(
@@ -272,7 +358,10 @@ function mixCandidates(p: PersonaInput, asks: string, peak: string | null): Cand
   ): Candidate => ({
     id,
     title,
-    score: teamScore(mix, field, min, full),
+    signal: mix.person[field],
+    team: mix.team?.[field] ?? null,
+    min,
+    full,
     reason: () => `${share(field)} of asks came through ${via}.`,
     facts: () => facts([label, share(field)], ["Peak hour", peak], ["Direct asks", asks]),
   });
@@ -316,10 +405,10 @@ function mixCandidates(p: PersonaInput, asks: string, peak: string | null): Cand
     {
       id: "strategist",
       title: "The Strategist",
-      score:
-        mix.handAsks >= STRATEGIST_MIN_ASKS
-          ? teamScore(mix, "noRepo", STRATEGIST_MIN_PCT, STRATEGIST_FULL_PCT)
-          : null,
+      signal: mix.handAsks >= STRATEGIST_MIN_ASKS ? mix.person.noRepo : null,
+      team: mix.team?.noRepo ?? null,
+      min: STRATEGIST_MIN_PCT,
+      full: STRATEGIST_FULL_PCT,
       reason: () => `${share("noRepo")} of asks touched no code at all.`,
       facts: () =>
         facts(
@@ -331,7 +420,10 @@ function mixCandidates(p: PersonaInput, asks: string, peak: string | null): Cand
     {
       id: "researcher",
       title: "The Researcher",
-      score: teamScore(mix, "research", RESEARCHER_MIN_PCT, RESEARCHER_FULL_PCT),
+      signal: mix.person.research,
+      team: mix.team?.research ?? null,
+      min: RESEARCHER_MIN_PCT,
+      full: RESEARCHER_FULL_PCT,
       reason: () => `${share("research")} of asks were research or reports.`,
       facts: () =>
         facts(
@@ -343,7 +435,10 @@ function mixCandidates(p: PersonaInput, asks: string, peak: string | null): Cand
     {
       id: "bug-hunter",
       title: "The Bug Hunter",
-      score: teamScore(mix, "bug", BUG_HUNTER_MIN_PCT, BUG_HUNTER_FULL_PCT),
+      signal: mix.person.bug,
+      team: mix.team?.bug ?? null,
+      min: BUG_HUNTER_MIN_PCT,
+      full: BUG_HUNTER_FULL_PCT,
       reason: () => `${share("bug")} of asks were bugs to fix.`,
       facts: () =>
         facts(["Bug asks", share("bug")], ["PR links", n(p.prLinks)], ["Direct asks", asks]),
@@ -352,8 +447,37 @@ function mixCandidates(p: PersonaInput, asks: string, peak: string | null): Cand
   return candidates;
 }
 
+interface Ranked {
+  candidate: Candidate;
+  /** The lift with a team, the absolute score without one. */
+  rank: number;
+}
+
 /**
- * The persona with the strongest signal. A tie keeps the order of the list.
+ * The candidates that pass, best first. Each must reach its bar and, when its
+ * team signal is known, be `MIN_LIFT` above the team. With `byLift`, a rule
+ * without a team signal drops out and the lift ranks; else the absolute score
+ * ranks. A tie keeps the order of the list, so the result never depends on luck.
+ */
+function rankCandidates(candidates: readonly Candidate[], byLift: boolean): Ranked[] {
+  const passed: (Ranked & { order: number })[] = [];
+  candidates.forEach((candidate, order) => {
+    const absolute = score(candidate.signal, candidate.min, candidate.full);
+    if (absolute === null || candidate.signal === null) return;
+    const lift =
+      candidate.team === null || !Number.isFinite(candidate.team)
+        ? null
+        : (candidate.signal - candidate.team) / (candidate.full - candidate.min);
+    if (lift !== null && lift < MIN_LIFT) return;
+    if (byLift && lift === null) return;
+    passed.push({ candidate, rank: byLift && lift !== null ? lift : absolute, order });
+  });
+  return passed.sort((a, b) => b.rank - a.rank || a.order - b.order);
+}
+
+/**
+ * The persona whose signal stands out most (see `rankCandidates`), with the
+ * runner-up as a modifier when it is also `MODIFIER_MIN_LIFT` above the team.
  * `steady-hand` only when no rule passes. Null below `MIN_PERSONA_ASKS`.
  */
 export function pickPersona(p: PersonaInput): Persona | null {
@@ -366,12 +490,16 @@ export function pickPersona(p: PersonaInput): Persona | null {
   const prPerAsk =
     p.prLinks !== null && p.prLinks >= PR_MACHINE_MIN_LINKS ? p.prLinks / p.directAsks : null;
   const perActiveDay = p.activeDays > 0 ? fixed1(p.directAsks / p.activeDays) : null;
+  const team = p.team ?? null;
 
   const candidates: Candidate[] = [
     {
       id: "delegator",
       title: "The Delegator",
-      score: score(p.fanOut, DELEGATOR_MIN_FAN_OUT, DELEGATOR_FULL_FAN_OUT),
+      signal: p.fanOut,
+      team: team?.fanOut ?? null,
+      min: DELEGATOR_MIN_FAN_OUT,
+      full: DELEGATOR_FULL_FAN_OUT,
       reason: () => `Each ask grew into ${fixed1(p.fanOut ?? 0)} tasks.`,
       facts: () =>
         facts(
@@ -383,7 +511,10 @@ export function pickPersona(p: PersonaInput): Persona | null {
     {
       id: "conductor",
       title: "The Conductor",
-      score: score(p.agentsReached, CONDUCTOR_MIN_AGENTS, CONDUCTOR_FULL_AGENTS),
+      signal: p.agentsReached,
+      team: team?.agents ?? null,
+      min: CONDUCTOR_MIN_AGENTS,
+      full: CONDUCTOR_FULL_AGENTS,
       reason: () => `Asks reached ${fmtInt(p.agentsReached ?? 0)} different agents.`,
       facts: () =>
         facts(
@@ -396,7 +527,10 @@ export function pickPersona(p: PersonaInput): Persona | null {
     {
       id: "night-owl",
       title: "The Night Owl",
-      score: score(p.nightPct, NIGHT_OWL_MIN_PCT, NIGHT_OWL_FULL_PCT),
+      signal: p.nightPct,
+      team: team?.nightPct ?? null,
+      min: NIGHT_OWL_MIN_PCT,
+      full: NIGHT_OWL_FULL_PCT,
       reason: () => `${pct(p.nightPct ?? 0)} of asks came between midnight and 6 AM.`,
       facts: () =>
         facts(
@@ -408,7 +542,10 @@ export function pickPersona(p: PersonaInput): Persona | null {
     {
       id: "early-bird",
       title: "The Early Bird",
-      score: score(p.earlyPct, EARLY_BIRD_MIN_PCT, EARLY_BIRD_FULL_PCT),
+      signal: p.earlyPct,
+      team: team?.earlyPct ?? null,
+      min: EARLY_BIRD_MIN_PCT,
+      full: EARLY_BIRD_FULL_PCT,
       reason: () => `${pct(p.earlyPct ?? 0)} of asks came between 5 and 9 AM.`,
       facts: () =>
         facts(
@@ -420,7 +557,10 @@ export function pickPersona(p: PersonaInput): Persona | null {
     {
       id: "weekend-warrior",
       title: "The Weekend Warrior",
-      score: score(p.weekendPct, WEEKEND_WARRIOR_MIN_PCT, WEEKEND_WARRIOR_FULL_PCT),
+      signal: p.weekendPct,
+      team: team?.weekendPct ?? null,
+      min: WEEKEND_WARRIOR_MIN_PCT,
+      full: WEEKEND_WARRIOR_FULL_PCT,
       reason: () => `${pct(p.weekendPct ?? 0)} of asks came on a weekend.`,
       facts: () =>
         facts(
@@ -432,10 +572,10 @@ export function pickPersona(p: PersonaInput): Persona | null {
     {
       id: "marathoner",
       title: "The Marathoner",
-      score:
-        p.activeDays >= MARATHONER_MIN_DAYS
-          ? score(activeShare, MARATHONER_MIN_SHARE, MARATHONER_FULL_SHARE)
-          : null,
+      signal: p.activeDays >= MARATHONER_MIN_DAYS ? activeShare : null,
+      team: team?.activeShare ?? null,
+      min: MARATHONER_MIN_SHARE,
+      full: MARATHONER_FULL_SHARE,
       reason: () => `${fmtInt(p.activeDays)} active days out of ${fmtInt(p.windowDays)}.`,
       facts: () =>
         facts(
@@ -447,7 +587,10 @@ export function pickPersona(p: PersonaInput): Persona | null {
     {
       id: "sprinter",
       title: "The Sprinter",
-      score: score(dayShare, SPRINTER_MIN_SHARE, SPRINTER_FULL_SHARE),
+      signal: dayShare,
+      team: team?.dayShare ?? null,
+      min: SPRINTER_MIN_SHARE,
+      full: SPRINTER_FULL_SHARE,
       reason: () => `One day held ${pct((dayShare ?? 0) * 100)} of all asks.`,
       facts: () =>
         facts(
@@ -459,7 +602,10 @@ export function pickPersona(p: PersonaInput): Persona | null {
     {
       id: "pr-machine",
       title: "The PR Machine",
-      score: score(prPerAsk, PR_MACHINE_MIN_PER_ASK, PR_MACHINE_FULL_PER_ASK),
+      signal: prPerAsk,
+      team: team?.prPerAsk ?? null,
+      min: PR_MACHINE_MIN_PER_ASK,
+      full: PR_MACHINE_FULL_PER_ASK,
       reason: () => `One PR link for every ${fixed1(p.directAsks / (p.prLinks ?? 1))} asks.`,
       facts: () =>
         facts(
@@ -471,7 +617,10 @@ export function pickPersona(p: PersonaInput): Persona | null {
     {
       id: "slack-whisperer",
       title: "The Slack Whisperer",
-      score: score(p.slackPct, SLACK_WHISPERER_MIN_PCT, SLACK_WHISPERER_FULL_PCT),
+      signal: p.slackPct,
+      team: p.mix?.team?.slack ?? null,
+      min: SLACK_WHISPERER_MIN_PCT,
+      full: SLACK_WHISPERER_FULL_PCT,
       reason: () => `${pct(p.slackPct ?? 0)} of asks came through Slack.`,
       facts: () =>
         facts(
@@ -484,11 +633,22 @@ export function pickPersona(p: PersonaInput): Persona | null {
     ...mixCandidates(p, asks, peak),
   ];
 
-  let best: Candidate | null = null;
-  for (const c of candidates) {
-    if (c.score !== null && (best?.score == null || c.score > best.score)) best = c;
+  const byLift = team !== null;
+  const [best, runnerUp] = rankCandidates(candidates, byLift);
+  if (best) {
+    // Only a lift says "also clearly above the team": no modifier without one.
+    const modifier =
+      byLift && runnerUp && runnerUp.rank >= MODIFIER_MIN_LIFT ? runnerUp.candidate.id : null;
+    const word = modifier ? PERSONA_MODIFIERS[modifier] : null;
+    const { id, title } = best.candidate;
+    return {
+      id,
+      title: word ? `The ${word} ${title.replace(/^The /, "")}` : title,
+      modifier,
+      reason: best.candidate.reason(),
+      facts: best.candidate.facts(),
+    };
   }
-  if (best) return { id: best.id, title: best.title, reason: best.reason(), facts: best.facts() };
   return {
     id: "steady-hand",
     title: "The Steady Hand",

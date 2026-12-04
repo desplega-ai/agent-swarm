@@ -1,6 +1,15 @@
 import { expect, test } from "bun:test";
 import type { PersonaId } from "../types";
-import { type MixShares, type PersonaInput, personaMix, pickPersona } from "./personas";
+import {
+  MIN_LIFT,
+  type MixShares,
+  type PersonaInput,
+  personaMix,
+  pickPersona,
+  type TeamSignals,
+  teamSignals,
+} from "./personas";
+import type { HabitsRow } from "./queries-extra";
 
 /** A person with no habit above any threshold. */
 const base: PersonaInput = {
@@ -171,6 +180,7 @@ test("too few asks give no persona, and unknown signals pass no rule", () => {
 
 /** No channel or kind stands out. */
 const flat: MixShares = {
+  slack: 30,
   ticket: 0,
   inbox: 0,
   dashboard: 5,
@@ -203,9 +213,9 @@ test("channel, kind and coach personas win on their own signal", () => {
 
 test("a habit the whole team shares names nobody", () => {
   const person = { ...flat, noRepo: 95 };
-  // The rest of the team is at 90%: 95% is not 10 points above it.
+  // The rest of the team is at 92%: 3 points is less than a quarter of the 20-point scale.
   expect(
-    pickPersona({ ...base, mix: { person, team: { ...flat, noRepo: 90 }, handAsks: 500 } })?.id,
+    pickPersona({ ...base, mix: { person, team: { ...flat, noRepo: 92 }, handAsks: 500 } })?.id,
   ).toBe("steady-hand");
   // No team to compare with (a one-person swarm): the share alone decides.
   expect(pickPersona({ ...base, mix: { person, team: null, handAsks: 500 } })?.id).toBe(
@@ -261,4 +271,149 @@ test("new persona reasons and facts follow the same rules", () => {
     expect(persona?.facts.length).toBeGreaterThanOrEqual(2);
     for (const fact of persona?.facts ?? []) expect(wordCount(fact.label)).toBeLessThanOrEqual(3);
   }
+});
+
+// ---- Lift against the team ----
+
+const habits = (userId: string, row: Partial<HabitsRow>): HabitsRow => ({
+  userId,
+  asks: 0,
+  night: 0,
+  early: 0,
+  weekend: 0,
+  activeDays: 0,
+  biggestDay: 0,
+  tasks: 0,
+  agents: 0,
+  prLinks: 0,
+  steering: 0,
+  ...row,
+});
+
+/** Two heavy users, a bot and a light user. Synthetic. */
+const teamRows: HabitsRow[] = [
+  habits("heavy-a", {
+    asks: 20000,
+    night: 4000,
+    early: 2400,
+    weekend: 3000,
+    activeDays: 280,
+    biggestDay: 400,
+    tasks: 32000,
+    agents: 22,
+    prLinks: 2600,
+    steering: 200,
+  }),
+  habits("heavy-b", {
+    asks: 9000,
+    night: 360,
+    early: 900,
+    weekend: 1260,
+    activeDays: 230,
+    biggestDay: 260,
+    tasks: 13500,
+    agents: 13,
+    prLinks: 700,
+    steering: 150,
+  }),
+  habits("bot", {
+    asks: 400,
+    night: 56,
+    early: 4,
+    weekend: 40,
+    activeDays: 55,
+    biggestDay: 44,
+    tasks: 560,
+    agents: 6,
+    prLinks: 120,
+  }),
+  habits("light", { asks: 300, night: 30, activeDays: 40, biggestDay: 30, tasks: 330, agents: 4 }),
+];
+
+/** The persona input of a row, as the loader builds it. */
+function inputOf(row: HabitsRow, noRepo: number, team: TeamSignals | null): PersonaInput {
+  const pct = (n: number) => (n / row.asks) * 100;
+  return {
+    ...base,
+    directAsks: row.asks,
+    totalTasks: row.tasks,
+    fanOut: row.tasks / row.asks,
+    activeDays: row.activeDays,
+    biggestDay: { date: "2026-06-01", tasks: row.biggestDay },
+    nightPct: pct(row.night),
+    earlyPct: pct(row.early),
+    weekendPct: pct(row.weekend),
+    prLinks: row.prLinks,
+    agentsReached: row.agents,
+    steering: row.steering,
+    mix: { person: { ...flat, noRepo }, team: { ...flat, noRepo: 75 }, handAsks: row.asks / 2 },
+    team,
+  };
+}
+
+const [heavyA, heavyB] = teamRows as [HabitsRow, HabitsRow];
+
+test("the team leaves the person out and weighs each person by their asks", () => {
+  const team = teamSignals(teamRows, "heavy-a", 337);
+  // 360 + 56 + 30 night asks over 9,700 asks.
+  expect(team?.nightPct).toBeCloseTo((446 / 9700) * 100, 6);
+  expect(team?.agents).toBeCloseTo((9000 * 13 + 400 * 6 + 300 * 4) / 9700, 6);
+  expect(team?.activeShare).toBeCloseTo((230 * 9000 + 55 * 400 + 40 * 300) / 9700 / 337, 6);
+  // Too few asks from the others, or no rows: no team.
+  expect(teamSignals([heavyA, habits("tiny", { asks: 9 })], "heavy-a", 337)).toBeNull();
+  expect(teamSignals(null, "heavy-a", 337)).toBeNull();
+});
+
+test("two heavy users get different personas against the team", () => {
+  // Absolute bars: both reach the most agents, so both are The Conductor.
+  expect(pickPersona(inputOf(heavyA, 77, null))?.id).toBe("conductor");
+  expect(pickPersona(inputOf(heavyB, 83, null))?.id).toBe("conductor");
+  const a = pickPersona(inputOf(heavyA, 77, teamSignals(teamRows, "heavy-a", 337)));
+  const b = pickPersona(inputOf(heavyB, 83, teamSignals(teamRows, "heavy-b", 337)));
+  // A works at night far more than the others; B touches less code than the others.
+  expect(a?.id).toBe("night-owl");
+  expect(b?.id).toBe("strategist");
+  expect(a?.id).not.toBe(b?.id);
+});
+
+test("a runner-up clearly above the team adds its word, the drawing stays", () => {
+  const a = pickPersona(inputOf(heavyA, 77, teamSignals(teamRows, "heavy-a", 337)));
+  expect(a).toMatchObject({ id: "night-owl", modifier: "conductor" });
+  expect(a?.title).toBe("The Big-Band Night Owl");
+  // Without team numbers there is no lift, so no modifier.
+  const alone = pickPersona(inputOf(heavyA, 77, null));
+  expect(alone?.modifier).toBeNull();
+  expect(alone?.title).toBe("The Conductor");
+});
+
+test("the same numbers give the same persona on every refresh", () => {
+  for (const row of teamRows) {
+    const first = pickPersona(inputOf(row, 60, teamSignals(teamRows, row.userId, 337)));
+    // A refresh loads the rows again: new objects, same values, rows in another order.
+    const again = pickPersona(
+      inputOf({ ...row }, 60, teamSignals([...teamRows].reverse(), row.userId, 337)),
+    );
+    expect(again).toEqual(first);
+  }
+});
+
+test("a tie in lift goes to the rule earlier in the list", () => {
+  const team: TeamSignals = {
+    fanOut: 1,
+    agents: 2,
+    nightPct: 2,
+    earlyPct: 2,
+    weekendPct: 10,
+    activeShare: 0.1,
+    dayShare: 0.01,
+    prPerAsk: 0,
+    steeringPerAsk: 0,
+  };
+  // Night 2 to 12 and early 2 to 17: both lift by exactly 1 on their own scale.
+  const tied = { ...base, nightPct: 12, earlyPct: 17, team };
+  expect(pickPersona(tied)?.id).toBe("night-owl");
+  expect(pickPersona(tied)?.title).toBe("The Sunrise Night Owl");
+  // Just under the minimum lift: the rule drops out.
+  const close = { ...base, nightPct: 11, team: { ...team, nightPct: 11 - MIN_LIFT * 10 + 0.01 } };
+  expect(pickPersona(close)?.id).toBe("steady-hand");
 });

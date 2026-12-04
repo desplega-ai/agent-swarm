@@ -107,7 +107,7 @@ export const DIRECT_ASK = {
 };
 
 /** GitHub pull URLs and GitLab merge-request URLs. `lower()` makes LIKE case-blind on both engines. */
-const PR_URL =
+export const PR_URL =
   "(lower(a.url) LIKE '%github.com/%/pull/%' OR lower(a.url) LIKE '%/-/merge!_requests/%' ESCAPE '!')";
 
 /** One Slack thread per (channel, thread ts); null when either is null. */

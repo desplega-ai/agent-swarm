@@ -19,7 +19,7 @@ import {
   wrappedYear,
 } from "./data";
 import { fmtWindow } from "./format";
-import { PersonAwardsSlide, personAwards, SwarmAwardsSlide, swarmAwards } from "./slides/awards";
+import { PersonAwardsSlide, personAwards } from "./slides/awards";
 import { BridgeSlide } from "./slides/bridge";
 import { CastSlide } from "./slides/cast";
 import { ClimbSlide } from "./slides/climb";
@@ -45,7 +45,7 @@ import { TypeSlide } from "./slides/type";
 import { WordsSlide } from "./slides/words";
 import { YearSlide } from "./slides/year";
 import { Stories, type StorySlide } from "./stories";
-import type { PersonaId, PersonWrapped, SwarmAwardId, WrappedWindow } from "./types";
+import type { PersonaId, PersonWrapped, WrappedWindow } from "./types";
 import "./wrapped.css";
 
 /** No swarm ran before this year. */
@@ -344,29 +344,6 @@ export function WrappedStories({
         intro: intros.night,
         label: "While you slept",
         content: <NightSlide rhythm={swarm.rhythm} index={nextIndex()} onTick={tick} />,
-      });
-    }
-    if (swarmAwards(swarm.awards).length > 0) {
-      // Awards whose number a slide above already leads with.
-      const headlined = new Set<SwarmAwardId>();
-      if (swarm.heat) headlined.add("unbroken-chain");
-      if (swarm.words) headlined.add("chatterbox");
-      if (swarm.tokens) headlined.add("token-furnace");
-      if (swarm.together) headlined.add("group-chat");
-      if (swarm.memory?.dreaming) headlined.add("lucid-dreamer");
-      if (swarm.models) headlined.add("model-sommelier");
-      slides.push({
-        key: "awards",
-        intro: intros.awards,
-        label: "Awards",
-        content: (
-          <SwarmAwardsSlide
-            awards={swarm.awards ?? []}
-            headlined={headlined}
-            index={nextIndex()}
-            onTick={tick}
-          />
-        ),
       });
     }
     if (type) {

@@ -40,6 +40,8 @@ export interface SwarmType {
   code: string;
   /** For example "The Night Explorer". */
   name: string;
+  /** One short line about that kind of swarm. */
+  line: string;
   axes: TypeAxis[];
 }
 
@@ -80,6 +82,26 @@ export const TYPE_NAMES: Record<string, string> = {
   DCTM: "The Town Square",
   DCAO: "The Assembly Line",
   DCAM: "The Grand Orchestra",
+};
+
+/** One short, kind line per code: what living in that swarm is like. */
+export const TYPE_LINES: Record<string, string> = {
+  NSTO: "One person, one model, deep talks after dark.",
+  NSTM: "Late nights, solo chats, a new model for every idea.",
+  NSAO: "Runs itself all night on one trusty model.",
+  NSAM: "Experiments that run while the lights are off.",
+  NCTO: "The whole crew, chatting late, all on one model.",
+  NCTM: "Busy, social, after hours, something for everyone.",
+  NCAO: "A team that leaves the lights on and the line running.",
+  NCAM: "Many players, many models, all playing in the dark.",
+  DSTO: "One person and one model, talking it through by day.",
+  DSTM: "Daytime chats that try every model on the shelf.",
+  DSAO: "Quiet, on time, and very good at its job.",
+  DSAM: "Daytime runs, many models, always testing something.",
+  DCTO: "The team talks it out, one model takes the notes.",
+  DCTM: "Everyone talks, and every model listens.",
+  DCAO: "A team that built the line and lets it run.",
+  DCAM: "Many hands, many models, one big daytime show.",
 };
 
 const clamp01 = (n: number) => Math.max(0, Math.min(1, n));
@@ -146,5 +168,5 @@ export function swarmType(w: SwarmWrapped): SwarmType | null {
   if (night === null || solo === null || talk === null || one === null) return null;
   const axes = [axis("night", night), axis("solo", solo), axis("talk", talk), axis("one", one)];
   const code = axes.map((a) => (a.isA ? a.poles[0][0] : a.poles[1][0])).join("");
-  return { code, name: TYPE_NAMES[code] ?? "The Swarm", axes };
+  return { code, name: TYPE_NAMES[code] ?? "The Swarm", line: TYPE_LINES[code] ?? "", axes };
 }
