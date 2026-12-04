@@ -1961,6 +1961,16 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
         restartRequired: true,
       },
       {
+        key: "OPENAI_DECISIONS_BASE_URL",
+        label: "OpenAI Decisions base URL",
+        description:
+          "Versioned API base for OpenAI Decisions requests from workflows and extensions.",
+        kind: "string",
+        defaultValue: "https://api.openai.com/v1",
+        placeholder: "https://gateway.example.com/v1",
+        docsUrl: `${DOCS}concepts/workflows`,
+      },
+      {
         key: "SYSTEM_ONE_DEFAULT_PROVIDER",
         label: "Default SystemOne provider",
         description:
@@ -2322,6 +2332,14 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
           "other",
         ],
         defaultValue: "",
+        docsUrl: `${DOCS}ui/configuration#company-profile`,
+      },
+      {
+        key: "SWARM_ORG_ACQUISITION_DETAIL",
+        label: "How you heard about us: details",
+        description:
+          'Where you heard about Agent Swarm, when the answer above is "other". At most 120 characters. Setup sends it with the answer to the Agent Swarm team\'s feedback channel, even with telemetry off. Telemetry never gets it.',
+        kind: "string",
         docsUrl: `${DOCS}ui/configuration#company-profile`,
       },
       {

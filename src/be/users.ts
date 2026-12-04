@@ -21,6 +21,8 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import type { IdentityEventRow, UserRow } from "@desplega/storage";
+import { userAccessTopic } from "../realtime/access-topics";
+import { realtimeBus } from "../realtime/bus";
 import { scheduleOrgDomainRecompute } from "../telemetry-identity";
 import type { User } from "../types";
 import type { ScriptRunProvenance } from "../utils/request-auth-context";
@@ -428,7 +430,9 @@ export async function findOrCreateUserByEmail(
  * resolve to the target and the source can no longer authenticate.
  */
 export async function markUserMergedInto(sourceId: string, targetId: string): Promise<void> {
-  await usersRepo().markUserMergedInto(sourceId, targetId, new Date().toISOString());
+  const storage = getStorage();
+  await storage.repos.users.markUserMergedInto(sourceId, targetId, new Date().toISOString());
+  storage.afterCommit(() => realtimeBus.publish(userAccessTopic(sourceId), null));
 }
 
 /** A profile lookup can finish after a manual edit. Test the stored value in the write. */

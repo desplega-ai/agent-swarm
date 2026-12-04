@@ -217,6 +217,32 @@ export const workflowEngineSystemOne: Scenario = {
       expectStatus(stringNext, [400], "humanReview needs a port map next");
 
       // ── configured: the decide tool ─────────────────────────────────────────
+      cleanups.push(
+        await setGlobalConfig(ctx, "OPENAI_DECISIONS_API_KEY", "e2e-decisions-key", true),
+      );
+      cleanups.push(
+        await setGlobalConfig(ctx, "OPENAI_DECISIONS_BASE_URL", `${ctx.llm.origin}/gateway/v1/`),
+      );
+      const gatewayId = await track(`wf-gateway-${ctx.nonce}`, {
+        nodes: [decisionNode({ provider: "openai" })],
+      });
+      const gatewayRun = await triggerWorkflow(
+        ctx,
+        gatewayId,
+        { lead: marker },
+        { agentId: workerId },
+      );
+      const detail = await waitForRun(
+        ctx,
+        gatewayRun.runId,
+        "completed",
+        30_000,
+        "gateway decision",
+      );
+      expect(
+        asRecord(asRecord(outputOf(detail, "decide").answers).team).choice === "technical",
+        "workflow returns the gateway decision",
+      );
       cleanups.push(await pointLayaAtMock(ctx));
       ctx.llm.setSystemOneResponder((body) =>
         systemOneDecisionAnswer(body, { choice: { team: "technical" }, confidence: { team: 0.9 } }),

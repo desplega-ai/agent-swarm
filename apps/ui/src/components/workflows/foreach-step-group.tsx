@@ -22,6 +22,16 @@ export interface ForeachStepGroupProps {
   onStepClick: (nodeId: string) => void;
   onToggleStepExpand: (nodeId: string) => void;
   registerStepRef: (nodeId: string, el: HTMLDivElement | null) => void;
+  /** A linked step row (`?step=`): its item stays visible past the first page. */
+  focusStepId?: string;
+}
+
+/** The index of the item that holds the attempt row `stepId`, or -1. */
+export function foreachItemIndexOf(items: ForeachItemAttempts[], stepId?: string): number {
+  if (!stepId) return -1;
+  return items.findIndex(
+    ({ latest, earlier }) => latest.id === stepId || earlier.some((step) => step.id === stepId),
+  );
 }
 
 /** One foreach item: its latest attempt row plus the earlier attempts, oldest first. */
@@ -132,9 +142,11 @@ export function ForeachStepGroup({
   onStepClick,
   onToggleStepExpand,
   registerStepRef,
+  focusStepId,
 }: ForeachStepGroupProps) {
-  const [showAll, setShowAll] = useState(false);
+  const [showAllToggled, setShowAll] = useState(false);
   const items = groupForeachAttempts(childSteps);
+  const showAll = showAllToggled || foreachItemIndexOf(items, focusStepId) >= CHILD_PAGE_SIZE;
   const summary = foreachChildSummary(childSteps);
   const node = workflowNodes?.find((n) => n.id === parent.nodeId);
   const policy = foreachFailurePolicy(node, onNodeFailure);
@@ -202,6 +214,7 @@ export function ForeachStepGroup({
                 key={latest.id}
                 step={latest}
                 earlierAttempts={earlier}
+                focusStepId={focusStepId}
                 workflowNodes={workflowNodes}
                 isSelected={selectedNodeId === latest.nodeId || selectedNodeId === parent.nodeId}
                 isExpanded={expandedStepIds.has(latest.nodeId)}

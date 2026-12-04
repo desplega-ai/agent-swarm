@@ -412,7 +412,12 @@ export function useCreateTask() {
 export function useRetryTask() {
   const queryClient = useQueryClient();
   return useMutation<TaskWithLogs, Error, { task: AgentTask; userId: string | null }>({
-    mutationFn: ({ task, userId }) => api.createTask(buildRetryInput(task, userId)),
+    mutationFn: async ({ task, userId }) => {
+      // Home supplies a slim list row: its prompt can be truncated and it omits
+      // session provenance needed to distinguish a reported model from a pin.
+      const fullTask = await api.fetchTask(task.id);
+      return api.createTask(buildRetryInput(fullTask, userId));
+    },
     onSuccess: (created, { task }) => {
       queryClient.setQueryData(["task", created.id], created);
       queryClient.invalidateQueries({ queryKey: ["tasks"] });

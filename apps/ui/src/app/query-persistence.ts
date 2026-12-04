@@ -1,4 +1,5 @@
 import { defaultShouldDehydrateQuery, type Query } from "@tanstack/react-query";
+import type { PersistedClient } from "@tanstack/react-query-persist-client";
 import { PALETTE_QUERY_ROOT } from "../lib/command-palette/identity";
 
 /** Query roots kept in memory only. */
@@ -13,6 +14,9 @@ const MEMORY_ONLY = new Set<unknown>([
   // Page bodies. The page view never treats them as stale, so a restored copy would hide
   // an update made through the API until the persisted cache expires.
   "page-metadata",
+  // Person detail. The persister writes at most once a second, so a reload right after a
+  // profile save restored the pre-save copy, and the form showed the old Title first.
+  "user",
 ]);
 
 /**
@@ -34,4 +38,20 @@ export function shouldPersistQuery(query: Query): boolean {
     if (Array.isArray(chain) && chain.length > MAX_PERSISTED_SESSION_TASKS) return false;
   }
   return true;
+}
+
+/**
+ * Parses the stored cache and drops the queries this build would not write. An older
+ * build with the same buster may have saved them, and they would restore stale data.
+ */
+export function restorePersistedCache(cache: string): PersistedClient {
+  const client = JSON.parse(cache) as PersistedClient;
+  const queries = client.clientState?.queries;
+  if (Array.isArray(queries)) {
+    // A dehydrated query carries the queryKey and state that shouldPersistQuery reads.
+    client.clientState.queries = queries.filter((query) =>
+      shouldPersistQuery(query as unknown as Query),
+    );
+  }
+  return client;
 }

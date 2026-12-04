@@ -37,6 +37,7 @@ src/commands/seat-mismatch-report.ts  # worker runtime helper imported by the ru
 src/commands/templates.ts  # runner trigger prompt templates, worker runtime
 src/commands/worktree-reaper.ts  # worker runtime helper imported by the runner
 src/utils/runtime-model-catalog.ts  # the Codex subprocess regression seeds a live-only model in the worker parent and checks the isolated child
+src/utils/config-env-export.ts  # key list the worker entrypoint copies; its entrypoint test checks the copy stays complete
 src/tests/vcs-provider.test.ts  # worker VCS detection needs a remote URL and deployment env matrix the black-box API suite cannot drive
 src/tests/pi-mono-adapter.test.ts  # checking offline and refreshed model resolution needs control of the worker's Pi SDK catalog and session factory, which the contract E2E suite never starts
 src/providers/  # harness adapters, worker runtime
@@ -111,3 +112,4 @@ src/tests/script-runs-scrub.test.ts  # an executor that throws on start needs se
 src/tests/pretty-print-error-label.test.ts  # the worker pretty printer runs only inside the harness CLI, which the black-box e2e suite never starts; the result label never crosses an HTTP boundary
 src/tests/script-runs-limit-stop.test.ts  # a process stop that rejects after the over-limit journal commit needs an injected script executor whose terminatePid fails; the black-box API runs the real executor and cannot make SIGTERM fail
 src/tests/memory-batch-embed-commit.test.ts  # counting embedBatch calls from a batch indexed inside a transaction that rolls back needs a spy on the in-process provider and a caller-owned transaction; the black-box API exposes neither
+src/tests/workflow-script-step-runs.test.ts  # a workflow step history write that is slow or refused needs setScriptStepRunWriterForTests injected in-process; the black-box API always uses the real database, so a scenario cannot delay or reject that insert and check the step outcome

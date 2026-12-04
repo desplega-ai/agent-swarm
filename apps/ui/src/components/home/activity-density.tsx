@@ -48,9 +48,12 @@ function hhmm(ms: number): string {
 export function ActivityDensity({
   viewToggle,
   className,
+  controlsHidden,
 }: {
   viewToggle?: ReactNode;
   className?: string;
+  /** TV mode: fade the header controls out while the pointer is idle. */
+  controlsHidden?: boolean;
 }) {
   const isMobile = useIsMobile();
   const binMs = (isMobile ? 30 : 15) * 60 * 1000;
@@ -116,6 +119,7 @@ export function ActivityDensity({
         ) : null
       }
       action={viewToggle}
+      actionHidden={controlsHidden}
       collapse={{ id: "activity" }}
       footer={
         <span className="flex flex-wrap items-center gap-x-3 gap-y-1">

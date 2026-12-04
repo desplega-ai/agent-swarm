@@ -108,6 +108,8 @@ const listScriptRunsQuerySchema = z.object({
   objectScriptId: z.string().optional(),
   /** One object of that script. */
   objectId: z.string().optional(),
+  /** `workflow`: rows of workflow swarm-script steps; `direct`: every other run. */
+  source: z.enum(["workflow", "direct"]).optional(),
   limit: z.coerce.number().int().min(1).max(500).optional(),
   offset: z.coerce.number().int().min(0).optional(),
 });
@@ -733,6 +735,7 @@ export async function handleScriptRuns(
       scriptName: parsed.query.scriptName,
       objectScriptId: parsed.query.objectScriptId,
       objectId: parsed.query.objectId,
+      source: parsed.query.source,
     };
     listScriptRunsRoute.respond(res, 200, {
       runs: await listScriptRuns({

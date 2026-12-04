@@ -11,6 +11,9 @@ import { normalizeOrgWebsite, websiteSuggestion } from "../../../../src/utils/or
 export const SWARM_ORG_TEAM_SIZE = "SWARM_ORG_TEAM_SIZE";
 export const SWARM_ORG_USE_CASE = "SWARM_ORG_USE_CASE";
 export const SWARM_ORG_ACQUISITION_SOURCE = "SWARM_ORG_ACQUISITION_SOURCE";
+/** The free text behind "Other". Stays on the swarm: never sent with telemetry. */
+export const SWARM_ORG_ACQUISITION_DETAIL = "SWARM_ORG_ACQUISITION_DETAIL";
+export { ACQUISITION_DETAIL_MAX } from "../../../../src/utils/company-profile";
 
 export interface ProfileOption<V extends string = string> {
   readonly value: V;
@@ -59,6 +62,18 @@ export const ACQUISITION_SOURCES = [
   { value: "other", label: "Other" },
 ] as const;
 export type AcquisitionSource = (typeof ACQUISITION_SOURCES)[number]["value"];
+
+/** `ACQUISITION_SOURCES` in a random order, with "Other" last: a fixed order biases answers. */
+export function shuffledAcquisitionSources(): ProfileOption<AcquisitionSource>[] {
+  const sources: ProfileOption<AcquisitionSource>[] = ACQUISITION_SOURCES.filter(
+    (source) => source.value !== "other",
+  );
+  for (let i = sources.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [sources[i], sources[j]] = [sources[j], sources[i]];
+  }
+  return [...sources, { value: "other", label: "Other" }];
+}
 
 /** A person's job function, stored in `users.metadata.jobFunction` (never in `users.role`). */
 export const USER_FUNCTIONS = [

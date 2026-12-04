@@ -32,6 +32,8 @@ export interface SystemOneHostView {
   readonly fallbackKeyNames?: readonly string[];
   /** A global config value the endpoint is built from (a server URL, an account id). */
   readonly configKey?: string;
+  /** Optional endpoint override in Settings → Configuration. */
+  readonly optionalConfigKey?: string;
   /**
    * The key is the LLMs tab's OpenRouter pool: the server reads it from its
    * environment, and the LLMs panel adds it.
@@ -99,7 +101,8 @@ export const SYSTEM_ONE_HOST_VIEWS: readonly SystemOneHostView[] = [
     id: "openai",
     family: "OpenAI",
     via: null,
-    detail: "api.openai.com decisions",
+    detail: "OpenAI Decisions or a custom gateway",
+    optionalConfigKey: "OPENAI_DECISIONS_BASE_URL",
     keyName: "OPENAI_DECISIONS_API_KEY",
     decide: { defaultModel: "gpt-6-luna" },
   },

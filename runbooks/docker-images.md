@@ -165,7 +165,7 @@ The worker historically installed Bun once globally (`USER root`) and once for `
 
 ### 4b. Every Bun pin equals `package.json` `packageManager`
 
-Five pins: the builder `FROM oven/bun:<tag>` in `Dockerfile` and in `Dockerfile.worker`, the runtime `curl https://bun.sh/install | bash -s "bun-v<tag>"` in `worker-base`, `FROM oven/bun:<tag>` in `apps/evals/Dockerfile`, and the builder in `Dockerfile.ui`. The nginx base of `Dockerfile.ui` is pinned by digest and updated by Dependabot. `bun run check:bun-version` (merge gate) fails when any of them differs from `packageManager`. The `Dockerfile` runtime stage also copies `/usr/local/bin/bun` out of the builder, so the scripts-runtime sandbox children run the builder's Bun; keeping the pins equal is what makes "tested in CI on X, runs in prod on X" true.
+Five pins: the builder `FROM oven/bun:<tag>` in `Dockerfile` and in `Dockerfile.worker`, the `bun` stage `FROM oven/bun:<tag>` in `Dockerfile.worker` (`worker-base` copies its `/usr/local/bin/bun`; never pipe an install script into a shell, `src/tests/dockerfile-remote-scripts.test.ts` fails on it), `FROM oven/bun:<tag>` in `apps/evals/Dockerfile`, and the builder in `Dockerfile.ui`. The nginx base of `Dockerfile.ui` is pinned by digest and updated by Dependabot. `bun run check:bun-version` (merge gate) fails when any of them differs from `packageManager`. The `Dockerfile` runtime stage also copies `/usr/local/bin/bun` out of the builder, so the scripts-runtime sandbox children run the builder's Bun; keeping the pins equal is what makes "tested in CI on X, runs in prod on X" true.
 
 ### 4c. The worker binary is bytecode-compiled; the API binary is not
 
@@ -189,6 +189,7 @@ Same for `apt-get clean`, `rm -rf /usr/share/{doc,man}`, `npm cache clean --forc
 
 - `RUN chown -R ... /home/worker` standalone
 - `RUN npm install` without `--no-audit --no-fund` and without cache cleanup
+- `npm install` under `USER root` without `--ignore-scripts` (a needed top-level install step runs by path after it; `src/tests/dockerfile-npm-install-scripts.test.ts` checks `Dockerfile.worker`)
 - `curl ... | bash` as root with `HOME` unset (writes to `/home/worker` because of the global `ENV HOME=`)
 - A new top-level dep being added to `/opt/global-deps/package.json` that pulls a vector DB / ML runtime — check `npm view <pkg> dependencies` and the transitive `optionalDependencies` chain before merging
 - New `apt-get install` line without `&& rm -rf /var/lib/apt/lists/*` at the end of the SAME RUN

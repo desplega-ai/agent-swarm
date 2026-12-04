@@ -8,6 +8,7 @@ import {
   useFinePointer,
   useKeyboardShortcuts,
 } from "@/components/shared/questions/keyboard";
+import { otherChoice, useOptionPickers } from "@/components/shared/questions/option-pickers";
 import { QuestionCard } from "@/components/shared/questions/question-card";
 import { optionValues, QuestionField } from "@/components/shared/questions/question-field";
 import { SubmitBar } from "@/components/shared/questions/submit-bar";
@@ -83,6 +84,7 @@ export function QuestionFlow({
   const [activeIndex, setActiveIndex] = useState(-1);
   const [collapsedOverride, setCollapsedOverride] = useState<Record<string, boolean>>({});
   const [cursors, setCursors] = useState<Record<string, number>>({});
+  const pickers = useOptionPickers();
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -158,18 +160,6 @@ export function QuestionFlow({
     if (after >= 0) focusCard(after);
   };
 
-  const toggleOption = (question: ApprovalQuestion, value: string) => {
-    const selected = Array.isArray(responses[question.id])
-      ? (responses[question.id] as string[])
-      : [];
-    update({
-      ...responses,
-      [question.id]: selected.includes(value)
-        ? selected.filter((v) => v !== value)
-        : [...selected, value],
-    });
-  };
-
   const onShortcut = (action: DetailShortcut): boolean | undefined => {
     // Every enabled flow hears the key, and the first to handle it prevents
     // the rest. A hovered flow passes when the focused element belongs to
@@ -217,14 +207,21 @@ export function QuestionFlow({
         if (question.type !== "approval") return false;
         answer(targetIndex, { approved: action.type === "approve" }, true);
         return;
+      case "other":
       case "pick": {
-        const value = values[action.index];
+        const value = action.type === "other" ? otherChoice(question) : values[action.index];
         if (value === undefined) return false;
         if (question.type === "boolean") answer(targetIndex, value === "yes", true);
-        else if (question.type === "single-select") answer(targetIndex, value, true);
+        else if (question.type === "single-select")
+          // Other opens its text field: stay on this question.
+          answer(
+            targetIndex,
+            pickers.pick(question, responses[question.id], value),
+            value !== otherChoice(question),
+          );
         else if (question.type === "multi-select") {
-          toggleOption(question, value);
-          setCursors((prev) => ({ ...prev, [question.id]: action.index }));
+          answer(targetIndex, pickers.pick(question, responses[question.id], value), false);
+          setCursors((prev) => ({ ...prev, [question.id]: values.indexOf(value) }));
           setActiveIndex(targetIndex);
         } else return false;
         return;
@@ -240,7 +237,7 @@ export function QuestionFlow({
       case "toggle": {
         if (question.type !== "multi-select" || values.length === 0) return false;
         const cursor = Math.max(cursors[question.id] ?? 0, 0);
-        toggleOption(question, values[cursor]);
+        answer(targetIndex, pickers.pick(question, responses[question.id], values[cursor]), false);
         setCursors((prev) => ({ ...prev, [question.id]: cursor }));
         setActiveIndex(targetIndex);
         return;
@@ -303,6 +300,7 @@ export function QuestionFlow({
           onChange={(value) => answer(index, value, false)}
           disabled={submitting}
           cursor={focused ? (cursors[question.id] ?? -1) : -1}
+          pickRef={pickers.refFor(question.id)}
           showKeys={showKeys}
           onSubmitShortcut={handleSubmit}
         />

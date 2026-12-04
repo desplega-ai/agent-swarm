@@ -228,7 +228,7 @@ Exactly these fields leave the install for the ranking:
 
 To leave, turn the setting off, turn telemetry off, or clear the organization name or website. Changing the website also opts out; click **Get ranked** again to list the new domain. The entry disappears at the proxy's next hourly refresh.
 
-A notification card that asks for your email, and the feedback dialog, are different. Those send what you type to the feedback endpoint (`https://proxy.desplega.sh/v1/feedback`, overridable with the `feedback_endpoint` config key), and only when you submit them. They are not telemetry, so the opt-out does not block them.
+A notification card that asks for your email, the feedback dialog, and the "How did you hear about us?" answer (setup and Home) are different. Those send what you type to the feedback endpoint (`https://proxy.desplega.sh/v1/feedback`, overridable with the `feedback_endpoint` config key), and only when you submit them. They are not telemetry, so the opt-out does not block them.
 
 The feedback card asks self-hosted admins one 0-10 question. It shows once after a completed workflow run, after 10 completed tasks on an install at least 3 days old, or in the session after the one that first saw a failed task, and then at most once a quarter. A tap on a score sends it; a follow-up question and contact details are optional. With telemetry off, the card still works, but it sends no installation ID, and sends the organization name only when you tick "Include my organization name".
 

@@ -1,20 +1,65 @@
 import { resolve } from "node:path";
-import { loadMetricRangeFixture } from "../db";
+import { editDbFixture, loadMetricRangeFixture, sql } from "../db";
 import { asRecord, asRecords, asString, expect, expectStatus } from "../http";
-import type { Scenario, ScenarioContext } from "../run";
+import type { FixtureSut, Scenario, ScenarioContext } from "../run";
 import { registerWorker } from "./core-helpers";
 
-async function checkFirstDayOfRange(ctx: ScenarioContext, template: unknown) {
+const legacyDefinition = JSON.stringify({
+  version: 1,
+  widgets: [
+    {
+      id: "stat",
+      title: "Legacy stat",
+      query: { sql: "SELECT 42 AS n" },
+      viz: { type: "stat", value: "n" },
+    },
+  ],
+});
+
+async function checkLegacyMetric(history: FixtureSut, metricId: string) {
+  // On Postgres, db-copy must preserve the JSON string that old updates wrote.
+  const stored = history.db.get<{ definition: string }>(
+    sql`SELECT CAST(definition AS TEXT) AS definition FROM metrics WHERE id = ${metricId}`,
+  );
+  expect(
+    stored !== null && JSON.parse(stored.definition) === legacyDefinition,
+    "The legacy metric must be stored as a JSON string",
+  );
+
+  const path = `/api/metrics/definitions/${metricId}`;
+  const read = await history.api("GET", path);
+  expectStatus(read, [200], "read the legacy metric before re-saving it");
+  const widgets = asRecords(asRecord(read.json).definition, "widgets");
+  expect(widgets.length === 1 && widgets[0]?.id === "stat", "Read the legacy stat widget");
+
+  const run = await history.api("POST", `${path}/run`, { body: {} });
+  expectStatus(run, [200], "run the legacy metric before re-saving it");
+  const result = asRecords(run.json, "widgets")[0]?.result;
+  expect(asRecords(result, "rows")[0]?.n === 42, "Run the legacy stat query");
+}
+
+async function checkHistoricalMetrics(ctx: ScenarioContext, template: unknown) {
   const dayMs = 86_400_000;
   for (let attempt = 0; attempt < 2; attempt++) {
     const today = Math.floor(Date.now() / dayMs);
     const first = new Date((today - 30) * dayMs).toISOString().slice(0, 10);
     const before = new Date((today - 31) * dayMs).toISOString().slice(0, 10);
     const boundaryAgent = crypto.randomUUID();
-    const history = await ctx.startFixtureSut(
+    const legacyMetricId = crypto.randomUUID();
+    const { fixture } = editDbFixture(
       await loadMetricRangeFixture(boundaryAgent, first, before),
+      "historical-metrics",
+      (db) => {
+        db.run(
+          `INSERT INTO metrics (id, agentId, slug, title, definition)
+           VALUES (?, ?, 'legacy-metric', 'Legacy metric', ?)`,
+          [legacyMetricId, boundaryAgent, JSON.stringify(legacyDefinition)],
+        );
+      },
     );
+    const history = await ctx.startFixtureSut(fixture);
     try {
+      await checkLegacyMetric(history, legacyMetricId);
       const created = await history.api("POST", "/api/metrics/definitions", {
         agentId: boundaryAgent,
         body: { title: `Metrics boundary ${ctx.nonce}`, definition: template },
@@ -148,7 +193,7 @@ export const metricsStarterDashboard: Scenario = {
       expect(total === 1, `the UI template counted ${total} tasks over ${String(rangeModifier)}`);
     }
 
-    await checkFirstDayOfRange(ctx, template);
+    await checkHistoricalMetrics(ctx, template);
 
     for (const variables of [{}, { agentFilter: agentId, userFilter: "nobody" }]) {
       const run = await ctx.api("POST", `/api/metrics/definitions/${templateId}/run`, {

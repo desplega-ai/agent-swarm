@@ -40,6 +40,24 @@ jobs:
       - name: Validate registry manifest
         run: ./mcp-publisher validate
 
+      # The registry rejects (400) a version npm does not list yet, and npm can lag the
+      # publish by 20+ minutes. Wait before login so the short-lived registry token stays fresh.
+      - name: Wait for npm to list the version
+        timeout-minutes: 50
+        run: |
+          VERSION=$(jq --raw-output .version server.json)
+          PACKAGE=$(jq --raw-output '.packages[0].identifier' server.json)
+          for attempt in $(seq 1 90); do
+            if [ "$(npm view --prefer-online "${PACKAGE}@${VERSION}" version 2>/dev/null)" = "$VERSION" ]; then
+              echo "npm lists ${PACKAGE}@${VERSION}"
+              exit 0
+            fi
+            echo "Attempt ${attempt}/90: npm does not list ${PACKAGE}@${VERSION} yet; retrying in 30s"
+            sleep 30
+          done
+          echo "::error::npm still does not list ${PACKAGE}@${VERSION} after 45 minutes"
+          exit 1
+
       - name: Authenticate to MCP Registry
         id: registry-auth
         continue-on-error: true

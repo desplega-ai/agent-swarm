@@ -113,6 +113,9 @@ export const sharedAlias = { "@": path.resolve(__dirname, "./src") };
 
 export default defineConfig({
   plugins: [react(), tailwindcss(), plausibleAnalytics(), buildVersionManifest(), devNotes()],
+  // `bun run ui:dev` points a cold start at a private optimizer cache (scripts/ui-dev). Unset,
+  // Vite's default `node_modules/.vite` applies.
+  cacheDir: process.env.VITE_CACHE_DIR || undefined,
   define: sharedDefine,
   resolve: {
     alias: sharedAlias,

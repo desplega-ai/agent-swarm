@@ -60,6 +60,17 @@ ServiceAccount name.
 {{- end }}
 
 {{/*
+Pool ServiceAccount name (workers and the lead).
+*/}}
+{{- define "agent-swarm.poolServiceAccountName" -}}
+{{- if .Values.poolServiceAccount.create }}
+{{- default (printf "%s-pool" (include "agent-swarm.fullname" .)) .Values.poolServiceAccount.name }}
+{{- else }}
+{{- default "default" .Values.poolServiceAccount.name }}
+{{- end }}
+{{- end }}
+
+{{/*
 Name of the credentials Secret. Returns auth.existingSecret if set, otherwise
 the chart-created Secret name.
 */}}
