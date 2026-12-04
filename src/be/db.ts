@@ -2432,7 +2432,7 @@ export async function createTaskExtended(
         taskType: options?.taskType ?? null,
         tags: JSON.stringify(options?.tags ?? []),
         priority: options?.priority ?? 50,
-        dependsOn: JSON.stringify(options?.dependsOn ?? []),
+        dependsOn: JSON.stringify(options?.dependsOn ? [...new Set(options.dependsOn)] : []),
         offeredTo: options?.offeredTo ?? null,
         offeredAt: options?.offeredTo ? now : null,
         slackChannelId: options?.slackChannelId ?? null,
@@ -3011,15 +3011,39 @@ export async function getUnassignedTaskIdsForAgent(
   const scanCap = getEligibilityScanCap();
   let offset = 0;
 
+  const depStatusCache = new Map<string, string | null>();
+  const isBatchTaskReady = (dependsOn: string[]): boolean => {
+    for (const depId of dependsOn) {
+      const st = depStatusCache.get(depId);
+      if (st !== "completed" && st !== "skipped") return false;
+    }
+    return true;
+  };
+
   while (eligible.length < limit && offset < scanCap) {
     const rows = await getStorage().repos.tasks.listUnassignedTasks(batchSize, offset);
     if (rows.length === 0) break;
 
-    for (const row of rows) {
-      const task = rowToAgentTask(row);
+    const tasks = rows.map(rowToAgentTask);
+    const neededDepIds: string[] = [];
+    for (const task of tasks) {
+      if (task.dependsOn.length > 0 && isAgentEligibleForTask(agent, task)) {
+        for (const depId of task.dependsOn) {
+          if (!depStatusCache.has(depId)) neededDepIds.push(depId);
+        }
+      }
+    }
+    if (neededDepIds.length > 0) {
+      const fetched = await getStorage().repos.tasks.findTaskStatusesByIds(neededDepIds);
+      for (const depId of neededDepIds) {
+        depStatusCache.set(depId, fetched.get(depId) ?? null);
+      }
+    }
+
+    for (const task of tasks) {
       if (
         isAgentEligibleForTask(agent, task) &&
-        (task.dependsOn.length === 0 || (await checkDependencies(task.id)).ready) &&
+        (task.dependsOn.length === 0 || isBatchTaskReady(task.dependsOn)) &&
         (!accept || (await accept(task)))
       ) {
         eligible.push(task.id);
@@ -3047,12 +3071,14 @@ export async function checkDependencies(taskId: string): Promise<{
     return { ready: true, blockedBy: [] };
   }
 
+  const uniqueDeps = [...new Set(task.dependsOn)];
+  const statuses = await getStorage().repos.tasks.findTaskStatusesByIds(uniqueDeps);
   const blockedBy: string[] = [];
-  for (const depId of task.dependsOn) {
-    const depTask = await getTaskById(depId);
+  for (const depId of uniqueDeps) {
+    const status = statuses.get(depId);
     // A skipped dependency settled without work to hand on; it does not
     // block, the same as a completed one.
-    if (!depTask || (depTask.status !== "completed" && depTask.status !== "skipped")) {
+    if (status !== "completed" && status !== "skipped") {
       blockedBy.push(depId);
     }
   }

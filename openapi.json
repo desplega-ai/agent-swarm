@@ -43156,7 +43156,8 @@
                     "type": "array",
                     "items": {
                       "type": "string"
-                    }
+                    },
+                    "maxItems": 100
                   },
                   "offeredTo": {
                     "type": "string"
@@ -43433,7 +43434,8 @@
                               }
                             ]
                           },
-                          "description": "Dependencies that must complete before this task starts: existing task UUID strings and/or { key } symbolic references to sibling tasks in this batch."
+                          "maxItems": 100,
+                          "description": "Dependencies that must complete before this task starts (max 100): existing task UUID strings and/or { key } symbolic references to sibling tasks in this batch."
                         },
                         "agentId": {
                           "type": "string",
@@ -43646,6 +43648,38 @@
           }
         },
         "responses": {
+          "200": {
+            "description": "Idempotent replay of an accepted task plan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "tasks": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/AgentTask"
+                      }
+                    },
+                    "keyMap": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "replayed": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "tasks",
+                    "keyMap",
+                    "replayed"
+                  ]
+                }
+              }
+            }
+          },
           "201": {
             "description": "Task plan created atomically",
             "content": {

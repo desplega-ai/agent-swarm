@@ -57,9 +57,10 @@ const BASE_PLAN_TASK_ITEM_SHAPE = {
   task: z.string().min(1).describe("The task description."),
   dependsOn: z
     .array(PlanDependencyRefSchema)
+    .max(100)
     .optional()
     .describe(
-      "Dependencies that must complete before this task starts: existing task UUID strings and/or { key } symbolic references to sibling tasks in this batch.",
+      "Dependencies that must complete before this task starts (max 100): existing task UUID strings and/or { key } symbolic references to sibling tasks in this batch.",
     ),
   agentId: z
     .string()

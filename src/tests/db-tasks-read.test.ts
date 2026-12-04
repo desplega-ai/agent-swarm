@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import * as db from "../be/db";
+import { getStorage } from "../be/storage";
 
 beforeEach(async () => {
   db.initDb(":memory:");
@@ -180,8 +181,16 @@ test("facade dependency callback preserves post-pagination readiness and propaga
   expect(await db.getAllTasks({ readyOnly: true, limit: 1 }, { slim: true })).toEqual([]);
   await db.getDbClient().run("UPDATE agent_tasks SET status = 'completed' WHERE id = 'a'");
   expect((await db.getAllTasks({ readyOnly: true, limit: 1 })).map((t) => t.id)).toEqual(["c"]);
-  await db.getDbClient().run("UPDATE agent_tasks SET tags = '{' WHERE id = 'a'");
-  await expect(db.getAllTasks({ readyOnly: true, limit: 1 })).rejects.toThrow();
+  const lookup = spyOn(getStorage().repos.tasks, "findTaskStatusesByIds").mockRejectedValueOnce(
+    new Error("dependency lookup failed"),
+  );
+  try {
+    await expect(db.getAllTasks({ readyOnly: true, limit: 1 })).rejects.toThrow(
+      "dependency lookup failed",
+    );
+  } finally {
+    lookup.mockRestore();
+  }
 });
 
 test("row defaults, malformed guarded JSON and slim preview remain unchanged", async () => {

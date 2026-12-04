@@ -1637,6 +1637,7 @@ export interface TasksRepository {
    */
   findRootTaskSource(taskId: string, maxDepth: number): Promise<{ source: string | null } | null>;
   findTaskStatus(taskId: string): Promise<string | null>;
+  findTaskStatusesByIds(taskIds: readonly string[]): Promise<Map<string, string>>;
   findTaskParentId(taskId: string): Promise<{ parentTaskId: string | null } | null>;
   /** Records the claim-time model resolution of a task. */
   setTaskModelResolution(
@@ -3944,6 +3945,22 @@ export abstract class BaseTasksRepository implements TasksRepository {
       sql`SELECT status FROM agent_tasks WHERE id = ${taskId}`,
     );
     return row?.status ?? null;
+  }
+
+  /** Batch-load statuses for a set of task IDs in constant chunked queries. */
+  async findTaskStatusesByIds(taskIds: readonly string[]): Promise<Map<string, string>> {
+    const unique = [...new Set(taskIds)];
+    if (unique.length === 0) return new Map();
+    const out = new Map<string, string>();
+    const CHUNK = 500;
+    for (let i = 0; i < unique.length; i += CHUNK) {
+      const chunk = unique.slice(i, i + CHUNK);
+      const rows = await this.db.query<{ id: string; status: string }>(
+        sql`SELECT id, status FROM agent_tasks WHERE id IN (${sqlList(chunk)})`,
+      );
+      for (const row of rows) out.set(row.id, row.status);
+    }
+    return out;
   }
 
   findTaskParentId(taskId: string): Promise<{ parentTaskId: string | null } | null> {

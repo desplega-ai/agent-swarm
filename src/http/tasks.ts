@@ -413,6 +413,10 @@ const createTaskBatch = route({
   ),
   body: batchTaskPlanHttpBodySchema,
   responses: {
+    200: {
+      description: "Idempotent replay of an accepted task plan",
+      schema: BatchTaskPlanResponseSchema,
+    },
     201: { description: "Task plan created atomically", schema: BatchTaskPlanResponseSchema },
     400: {
       description:
@@ -453,7 +457,7 @@ const createTask = route({
       taskType: z.string().optional(),
       tags: z.array(z.string()).optional(),
       priority: z.number().int().min(0).max(100).optional(),
-      dependsOn: z.array(z.string()).optional(),
+      dependsOn: z.array(z.string()).max(100).optional(),
       offeredTo: z.string().optional(),
       dir: z.string().optional(),
       vcsRepo: z
@@ -1385,7 +1389,7 @@ export async function handleTasks(
         }
       }
       res.setHeader(IDEMPOTENT_REPLAYED_HEADER, "true");
-      createTaskBatch.respond(res, 201, {
+      createTaskBatch.respond(res, 200, {
         tasks: replayed.tasks,
         keyMap: replayed.keyMap,
         replayed: true,

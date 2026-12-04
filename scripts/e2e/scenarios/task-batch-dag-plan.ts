@@ -355,7 +355,7 @@ export const taskBatchDagPlan: Scenario = {
       const replayRes = await ctx.api("POST", "/api/tasks/batch", {
         body: { ...httpPlanBody, idempotencyKey: httpIdemKey },
       });
-      expectStatus(replayRes, [201], "HTTP batch replay");
+      expectStatus(replayRes, [200], "HTTP batch replay");
       expect(replayRes.headers.get("idempotent-replayed") === "true", "replay header set");
       const replayJson = asRecord(replayRes.json);
       expect(replayJson.replayed === true, "replay response has replayed=true");
@@ -396,8 +396,12 @@ export const taskBatchDagPlan: Scenario = {
       );
       const raceStep1Ids = new Set<string>();
       const raceTaskIds = new Set<string>();
+      let raceCreatedCount = 0;
+      let raceReplayedCount = 0;
       for (const res of raceResponses) {
-        expectStatus(res, [201], "concurrent batch race");
+        expectStatus(res, [200, 201], "concurrent batch race");
+        if (res.status === 201) raceCreatedCount++;
+        if (res.status === 200) raceReplayedCount++;
         const rJson = asRecord(res.json);
         const rTasks = asRecords(rJson, "tasks");
         expect(rTasks.length === 2, "race response has 2 tasks");
@@ -409,7 +413,27 @@ export const taskBatchDagPlan: Scenario = {
         raceStep1Ids.add(asString(asRecord(rJson.keyMap).step1, "race step1 id"));
       }
       expect(raceStep1Ids.size === 1, "3-way concurrent race produced 1 batch");
+      expect(
+        raceCreatedCount === 1 && raceReplayedCount === 2,
+        "3-way race returned 1x 201 and 2x 200",
+      );
       expect(countTaggedTasks(raceMarker) === 2, "3-way race left exactly 2 task rows");
+
+      // Cap: dependsOn > 100 entries rejected at ingress
+      expectStatus(
+        await ctx.api("POST", "/api/tasks/batch", {
+          body: {
+            tasks: [
+              {
+                task: `Too many deps ${tag}`,
+                dependsOn: Array.from({ length: 101 }, () => extPrereqId),
+              },
+            ],
+          },
+        }),
+        [400],
+        "dependsOn > 100 rejected",
+      );
       // Cancel the race tasks before polling so workerA/workerB only see the diamond DAG below.
       for (const id of raceTaskIds) await cancelQuietly(ctx, id);
 

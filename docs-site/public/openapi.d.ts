@@ -17377,7 +17377,7 @@ export interface paths {
                             key?: string;
                             /** @description The task description. */
                             task: string;
-                            /** @description Dependencies that must complete before this task starts: existing task UUID strings and/or { key } symbolic references to sibling tasks in this batch. */
+                            /** @description Dependencies that must complete before this task starts (max 100): existing task UUID strings and/or { key } symbolic references to sibling tasks in this batch. */
                             dependsOn?: (string | {
                                 /** @description Symbolic key of another task in this same plan. */
                                 key: string;
@@ -17466,6 +17466,21 @@ export interface paths {
                 };
             };
             responses: {
+                /** @description Idempotent replay of an accepted task plan */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            tasks: components["schemas"]["AgentTask"][];
+                            keyMap: {
+                                [key: string]: string;
+                            };
+                            replayed: boolean;
+                        };
+                    };
+                };
                 /** @description Task plan created atomically */
                 201: {
                     headers: {

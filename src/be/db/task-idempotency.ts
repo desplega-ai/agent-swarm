@@ -1,6 +1,15 @@
+import { ConstraintViolationError } from "@desplega/storage";
 import { getCurrentRequestUserId } from "../../utils/request-auth-context";
 import { getStorage } from "../storage";
 import { IdempotencyKeyTakenError, sha256 } from "./workflow-idempotency";
+
+function isUniqueViolationError(err: unknown): boolean {
+  if (err instanceof ConstraintViolationError && err.kind === "unique") return true;
+  if (!(err instanceof Error)) return false;
+  if (err.message.includes("UNIQUE constraint failed")) return true;
+  const coded = err as Error & { code?: string; sqlstate?: string; errno?: string };
+  return coded.code === "23505" || coded.sqlstate === "23505" || coded.errno === "23505";
+}
 
 /**
  * Server-side `Idempotency-Key` records for `POST /api/tasks`. A record is
@@ -50,7 +59,7 @@ export async function recordAcceptedTaskCreate(
       updated_by: actor,
     });
   } catch (err) {
-    if (err instanceof Error && err.message.includes("UNIQUE constraint failed")) {
+    if (isUniqueViolationError(err)) {
       throw new IdempotencyKeyTakenError();
     }
     throw err;
@@ -97,7 +106,7 @@ export async function recordAcceptedTaskBatchCreate(
       updated_by: actor,
     });
   } catch (err) {
-    if (err instanceof Error && err.message.includes("UNIQUE constraint failed")) {
+    if (isUniqueViolationError(err)) {
       throw new IdempotencyKeyTakenError();
     }
     throw err;
