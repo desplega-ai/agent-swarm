@@ -22,6 +22,8 @@ import { canCopyImage, copyPng, downloadBlob, slidePng } from "./export";
 import { PageFrame } from "./page-frame";
 import { SNAPPY, SWIFT } from "./parts";
 import { SideDancers } from "./side-dancers";
+import { INTRO_MS, IntroBeat, RevealCurtain, SlideBody } from "./slides/intro";
+import type { SlideIntro } from "./slides/intros";
 
 /** The hover lean of the card, in degrees at the edge. */
 const MAX_TILT_DEG = 2;
@@ -67,7 +69,23 @@ export interface StorySlide {
   wait?: boolean;
   /** The amber slide: the stage turns amber and the chrome turns dark. */
   amber?: boolean;
+  /** The title page: no number in the counter, and the slides after it count from 01. */
+  unnumbered?: boolean;
+  /**
+   * The setup beat: a joke and its gag play before `content` mounts, once per
+   * visit. Ignored on a slide that waits and under reduced motion.
+   */
+  intro?: SlideIntro;
   content: ReactNode;
+}
+
+/** The current slide's two beats: does it open with a setup, and is the setup over. */
+interface Beat {
+  key: string;
+  setup: boolean;
+  revealed: boolean;
+  /** The viewer skipped the setup: the timer jumps to the reveal. */
+  skipped: boolean;
 }
 
 /** The stage is designed at this size and scaled to fit the window. */
@@ -166,7 +184,33 @@ export function Stories({
   const slide = slides[index];
   const last = slides.length - 1;
   const autoAdvance = !reduced && !slide?.wait && index < last;
-  const amber = Boolean(slide?.amber);
+
+  // The setup plays the first time a slide shows in this visit. The beat is
+  // set during render, so the data never mounts (and counts up) before it.
+  const seenIntro = useRef(new Set<string>());
+  const [beat, setBeat] = useState<Beat | null>(null);
+  let current = beat;
+  if (slide && beat?.key !== slide.key) {
+    current = {
+      key: slide.key,
+      setup: Boolean(slide.intro) && !slide.wait && !reduced && !seenIntro.current.has(slide.key),
+      revealed: false,
+      skipped: false,
+    };
+    setBeat(current);
+  }
+  const inSetup = Boolean(current?.setup && !current.revealed && slide?.intro && !reduced);
+  useEffect(() => {
+    if (inSetup && slide) seenIntro.current.add(slide.key);
+  }, [inSetup, slide]);
+  const reveal = (skipped: boolean) => {
+    if (!inSetup || !slide) return;
+    setBeat({ key: slide.key, setup: true, revealed: true, skipped });
+    audio.sfx("reveal");
+  };
+  // The amber slide turns amber on the reveal, not during its joke.
+  const amber = Boolean(slide?.amber) && !inSetup;
+  const offset = slides[0]?.unnumbered ? 1 : 0;
   // Forward moves enter from the right, back moves from the left.
   const prevIndex = useRef(index);
   const direction = index >= prevIndex.current ? 1 : -1;
@@ -188,7 +232,8 @@ export function Stories({
     }
     onIndexChange(target);
   };
-  const next = () => goTo(index + 1);
+  // During the setup, forward means "show me the data", not the next slide.
+  const next = () => (inSetup ? reveal(true) : goTo(index + 1));
   const prev = () => goTo(index - 1);
   // Only a slide that moves by itself can pause: Space on a waiting slide does nothing.
   const togglePause = () => {
@@ -201,7 +246,7 @@ export function Stories({
   const canCopy = canCopyImage();
   const exportSlide = async (how: "download" | "copy") => {
     const stage = stageRef.current;
-    if (!stage || exporting || !slide) return;
+    if (!stage || exporting || !slide || inSetup) return;
     if (autoAdvance) setPaused(true);
     setExporting(how);
     const png = slidePng(stage, STAGE_W, STAGE_H);
@@ -359,19 +404,24 @@ export function Stories({
                   )}
                 >
                   {i === index && autoAdvance ? (
+                    // The segment spans the setup and the data. A skip jumps
+                    // it to the reveal, so the data keeps its full time.
                     <span
-                      key={`${s.key}:${index}`}
+                      key={`${s.key}:${index}:${current?.skipped ? "skipped" : ""}`}
                       className={cn(
                         "wrapped-progress block h-full rounded-full",
                         amber ? "bg-primary-foreground" : "bg-foreground",
                       )}
                       style={
                         {
-                          "--wrapped-slide-ms": `${SLIDE_MS}ms`,
+                          "--wrapped-slide-ms": `${SLIDE_MS + (current?.setup ? INTRO_MS : 0)}ms`,
+                          animationDelay: current?.skipped ? `-${INTRO_MS}ms` : undefined,
                           animationPlayState: paused || hidden ? "paused" : "running",
                         } as CSSProperties
                       }
-                      onAnimationEnd={next}
+                      onAnimationEnd={(event) => {
+                        if (event.target === event.currentTarget) next();
+                      }}
                     />
                   ) : (
                     <span
@@ -411,13 +461,16 @@ export function Stories({
                     Paused
                   </span>
                 ) : null}
+                {/* The counter matches the slides' own numbers ("16 SWARM TYPE"
+                    is 16 here too): the title page is not counted. */}
                 <span
                   className={cn(
                     "mr-1.5 font-mono text-meta tabular-nums",
                     amber ? "text-primary-foreground" : "text-muted-foreground",
+                    slide.unnumbered && "invisible",
                   )}
                 >
-                  {pad2(index + 1)} / {pad2(slides.length)}
+                  {pad2(index + 1 - offset)} / {pad2(slides.length - offset)}
                 </span>
                 {/* Only a slide that moves by itself can pause. Elsewhere the
                     button is gone (not greyed out), and its slot stays so the
@@ -469,11 +522,43 @@ export function Stories({
               exit="exit"
               aria-roledescription="slide"
               aria-label={`${index + 1} of ${slides.length}: ${slide.label}`}
-              className="absolute inset-0 flex flex-col px-7 pt-[84px] pb-[30px]"
+              className="absolute inset-0"
             >
-              {slide.content}
+              <AnimatePresence mode="wait" initial={false}>
+                {inSetup && slide.intro ? (
+                  <IntroBeat key="setup" intro={slide.intro} paused={paused || hidden} />
+                ) : (
+                  <SlideBody
+                    key="data"
+                    kind={current?.setup && current.revealed ? slide.intro?.reveal : undefined}
+                  >
+                    {slide.content}
+                  </SlideBody>
+                )}
+              </AnimatePresence>
             </motion.article>
           </AnimatePresence>
+          {current?.setup && current.revealed && slide.intro ? (
+            <RevealCurtain key={`curtain:${slide.key}`} kind={slide.intro.reveal} />
+          ) : null}
+          {/* Times the setup. A CSS clock, so it pauses with the story. */}
+          {inSetup ? (
+            <span
+              key={`clock:${slide.key}`}
+              aria-hidden="true"
+              data-export-hide
+              className="wrapped-intro-clock pointer-events-none absolute size-px opacity-0"
+              style={
+                {
+                  "--wrapped-intro-ms": `${INTRO_MS}ms`,
+                  animationPlayState: paused || hidden ? "paused" : "running",
+                } as CSSProperties
+              }
+              onAnimationEnd={(event) => {
+                if (event.target === event.currentTarget) reveal(false);
+              }}
+            />
+          ) : null}
           {/* Only the exported image shows where the slide comes from. */}
           <p
             data-export-only
@@ -509,7 +594,7 @@ export function Stories({
             <ExportButton
               label="Download this slide as a PNG"
               busy={exporting === "download"}
-              disabled={exporting !== null}
+              disabled={exporting !== null || inSetup}
               onClick={() => void exportSlide("download")}
             >
               <Download />
@@ -519,7 +604,7 @@ export function Stories({
               <ExportButton
                 label="Copy this slide as an image"
                 busy={exporting === "copy"}
-                disabled={exporting !== null}
+                disabled={exporting !== null || inSetup}
                 onClick={() => void exportSlide("copy")}
               >
                 <Copy />

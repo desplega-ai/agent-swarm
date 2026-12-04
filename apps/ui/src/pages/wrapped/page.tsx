@@ -26,6 +26,7 @@ import { ClimbSlide } from "./slides/climb";
 import { CoverSlide } from "./slides/cover";
 import { DreamingSlide } from "./slides/dreaming";
 import { PersonExtrasSlide, personExtras } from "./slides/extras";
+import { type IntroKey, personIntros, type SlideIntro, swarmIntros } from "./slides/intros";
 import { MemorySlide } from "./slides/memory";
 import { ModelsSlide } from "./slides/models";
 import { hasNight, NightSlide } from "./slides/night";
@@ -185,6 +186,7 @@ export function WrappedStories({
       key: "cover",
       label: "Cover",
       wait: true,
+      unnumbered: true,
       content: (
         <CoverSlide
           year={year}
@@ -205,11 +207,18 @@ export function WrappedStories({
   ];
 
   if (swarm && !quiet) {
+    const type = swarmType(swarm);
+    // The joke before each slide's data, picked from the numbers.
+    const intros: Partial<Record<IntroKey, SlideIntro>> = {
+      ...swarmIntros(swarm, type?.code ?? null),
+      ...(person ? personIntros(person) : {}),
+    };
     let chapter = 0;
     const nextIndex = () => String(++chapter).padStart(2, "0");
     if (swarm.climb) {
       slides.push({
         key: "climb",
+        intro: intros.climb,
         label: "The climb",
         content: (
           <ClimbSlide climb={swarm.climb} lastMonth={lastMonth} index={nextIndex()} onTick={tick} />
@@ -219,6 +228,7 @@ export function WrappedStories({
     if (swarm.savings && savingsHeadline(swarm.savings)) {
       slides.push({
         key: "savings",
+        intro: intros.savings,
         label: "The savings",
         content: <SavingsSlide savings={swarm.savings} index={nextIndex()} onTick={tick} />,
       });
@@ -226,6 +236,7 @@ export function WrappedStories({
     if (swarm.cast && swarm.cast.members.length > 0) {
       slides.push({
         key: "cast",
+        intro: intros.cast,
         label: "The cast",
         content: <CastSlide cast={swarm.cast} index={nextIndex()} onTick={tick} />,
       });
@@ -233,6 +244,7 @@ export function WrappedStories({
     if (swarm.models && swarm.models.top.length > 0) {
       slides.push({
         key: "models",
+        intro: intros.models,
         label: "The models",
         content: <ModelsSlide models={swarm.models} index={nextIndex()} onTick={tick} />,
       });
@@ -240,6 +252,7 @@ export function WrappedStories({
     if (swarm.tokens) {
       slides.push({
         key: "tokens",
+        intro: intros.tokens,
         label: "Tokens",
         content: <TokensSlide tokens={swarm.tokens} index={nextIndex()} onTick={tick} />,
       });
@@ -247,6 +260,7 @@ export function WrappedStories({
     if (swarm.shipLog && hasShipLog(swarm.shipLog)) {
       slides.push({
         key: "ship-log",
+        intro: intros["ship-log"],
         label: "Ship log",
         content: <ShipLogSlide ship={swarm.shipLog} index={nextIndex()} onTick={tick} />,
       });
@@ -254,6 +268,7 @@ export function WrappedStories({
     if (swarm.records && hasRecords(swarm.records)) {
       slides.push({
         key: "records",
+        intro: intros.records,
         label: "Records",
         content: <RecordsSlide records={swarm.records} index={nextIndex()} onTick={tick} />,
       });
@@ -261,6 +276,7 @@ export function WrappedStories({
     if (swarm.together) {
       slides.push({
         key: "together",
+        intro: intros.together,
         label: "Together",
         content: (
           <TogetherSlide
@@ -275,6 +291,7 @@ export function WrappedStories({
     if (swarm.words) {
       slides.push({
         key: "words",
+        intro: intros.words,
         label: "Who talked more",
         content: <WordsSlide words={swarm.words} index={nextIndex()} onTick={tick} />,
       });
@@ -282,6 +299,7 @@ export function WrappedStories({
     if (swarm.memory) {
       slides.push({
         key: "memory",
+        intro: intros.memory,
         label: "Memory",
         content: <MemorySlide memory={swarm.memory} index={nextIndex()} onTick={tick} />,
       });
@@ -289,6 +307,7 @@ export function WrappedStories({
     if (swarm.memory?.dreaming) {
       slides.push({
         key: "dreaming",
+        intro: intros.dreaming,
         label: "Dreaming",
         content: (
           <DreamingSlide dreaming={swarm.memory.dreaming} index={nextIndex()} onTick={tick} />
@@ -298,6 +317,7 @@ export function WrappedStories({
     if (swarm.rhythm) {
       slides.push({
         key: "rhythm",
+        intro: intros.rhythm,
         label: "Rhythm",
         content: <RhythmSlide rhythm={swarm.rhythm} index={nextIndex()} onTick={tick} />,
       });
@@ -305,6 +325,7 @@ export function WrappedStories({
     if (swarm.heat) {
       slides.push({
         key: "year",
+        intro: intros.year,
         label: "The year",
         content: (
           <YearSlide
@@ -320,6 +341,7 @@ export function WrappedStories({
     if (swarm.rhythm && hasNight(swarm.rhythm)) {
       slides.push({
         key: "night",
+        intro: intros.night,
         label: "While you slept",
         content: <NightSlide rhythm={swarm.rhythm} index={nextIndex()} onTick={tick} />,
       });
@@ -335,6 +357,7 @@ export function WrappedStories({
       if (swarm.models) headlined.add("model-sommelier");
       slides.push({
         key: "awards",
+        intro: intros.awards,
         label: "Awards",
         content: (
           <SwarmAwardsSlide
@@ -346,10 +369,10 @@ export function WrappedStories({
         ),
       });
     }
-    const type = swarmType(swarm);
     if (type) {
       slides.push({
         key: "type",
+        intro: intros.type,
         label: "Swarm type",
         content: <TypeSlide type={type} index={nextIndex()} onTick={tick} />,
       });
@@ -376,6 +399,7 @@ export function WrappedStories({
     if (userId) {
       slides.push({
         key: `numbers:${userId}`,
+        intro: intros.numbers,
         label: `${personName}'s year in numbers`,
         content: person ? (
           <PersonNumbersSlide person={person} lastMonth={lastMonth} onTick={tick} />
@@ -386,6 +410,7 @@ export function WrappedStories({
       if (person && personExtras(person).length > 0) {
         slides.push({
           key: `extras:${userId}`,
+          intro: intros.extras,
           label: `More about ${personName}`,
           content: (
             <PersonExtrasSlide
@@ -399,6 +424,7 @@ export function WrappedStories({
       if (person && personAwards(person).length > 0) {
         slides.push({
           key: `awards:${userId}`,
+          intro: intros["person-awards"],
           label: `${personName}'s awards`,
           content: <PersonAwardsSlide person={person} onTick={tick} />,
         });
@@ -406,6 +432,7 @@ export function WrappedStories({
       if (person?.persona) {
         slides.push({
           key: `persona:${userId}`,
+          intro: intros.persona,
           label: `${personName}'s persona`,
           amber: true,
           content: (

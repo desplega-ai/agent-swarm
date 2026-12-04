@@ -74,3 +74,870 @@
     animation: none;
   }
 }
+
+/*
+ * The setup beat before a slide's data (intro.tsx, intro-gags.tsx). Every gag
+ * runs on CSS keyframes so one attribute pauses it with the story. `--d` is a
+ * delay, other custom properties carry each element's own target.
+ */
+.wrapped-intro[data-paused],
+.wrapped-intro[data-paused] * {
+  animation-play-state: paused;
+}
+
+/* SVG parts turn and scale around their own center unless they say otherwise. */
+.wi-c {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.wi-word {
+  display: inline-block;
+  animation: wi-word 620ms var(--ease-swift) both;
+  animation-delay: var(--d, 0ms);
+}
+
+@keyframes wi-word {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Generic beats. */
+.wi-pop {
+  animation: wi-pop 520ms var(--ease-swift) both;
+  animation-delay: var(--d, 0ms);
+}
+
+@keyframes wi-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(1.18);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.wi-fade {
+  animation: wi-on 360ms var(--ease-snappy) both;
+  animation-delay: var(--d, 0ms);
+}
+
+.wi-rise {
+  animation: wi-rise 900ms var(--ease-swift) both;
+  animation-delay: var(--d, 0ms);
+}
+
+@keyframes wi-rise {
+  from {
+    opacity: 0;
+    transform: translateY(var(--from, 120px));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.wi-bob {
+  animation: wi-bob 900ms ease-in-out infinite alternate;
+  animation-delay: var(--d, 0ms);
+}
+
+@keyframes wi-bob {
+  to {
+    transform: translateY(-5px);
+  }
+}
+
+.wi-spin {
+  animation: wi-spin var(--t, 1.2s) linear infinite;
+}
+
+@keyframes wi-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* A part shows at `--in` and hides at `--out` (the typewriter letters, the caret). */
+.wi-span {
+  animation:
+    wi-on 1ms linear var(--in, 0ms) both,
+    wi-off 1ms linear var(--out, 99s) forwards;
+}
+
+@keyframes wi-on {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes wi-off {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+.wi-caret {
+  animation: wi-caret 900ms steps(1, end) infinite;
+}
+
+@keyframes wi-caret {
+  50% {
+    opacity: 0;
+  }
+}
+
+/* Climb: one cell pulses, then the swarm flies out of it. */
+.wi-pulse {
+  animation: wi-pulse 420ms ease-in-out 2;
+  animation-delay: var(--d, 0ms);
+}
+
+@keyframes wi-pulse {
+  50% {
+    transform: scale(1.3);
+  }
+}
+
+.wi-fly {
+  animation: wi-fly 760ms var(--ease-swift) both;
+  animation-delay: var(--d, 0ms);
+}
+
+@keyframes wi-fly {
+  from {
+    opacity: 0;
+    transform: translate(0, 0) scale(0.2);
+  }
+  to {
+    opacity: 1;
+    transform: translate(var(--x), var(--y)) scale(1);
+  }
+}
+
+/* Savings: the receipt prints past the bottom of the card. */
+.wi-print {
+  animation: wi-print 2400ms cubic-bezier(0.45, 0, 0.9, 0.6) both;
+  animation-delay: var(--d, 0ms);
+}
+
+@keyframes wi-print {
+  from {
+    transform: translateY(var(--from));
+  }
+  to {
+    transform: translateY(var(--to));
+  }
+}
+
+.wi-shake {
+  animation: wi-shake 120ms linear infinite alternate;
+  animation-delay: var(--d, 0ms);
+}
+
+@keyframes wi-shake {
+  from {
+    transform: translateX(-1.5px);
+  }
+  to {
+    transform: translateX(1.5px);
+  }
+}
+
+/* Cast: the plank tips, things drop on it. */
+.wi-tilt {
+  animation: wi-tilt 700ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  animation-delay: var(--d, 0ms);
+}
+
+@keyframes wi-tilt {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(var(--deg));
+  }
+}
+
+.wi-drop {
+  animation: wi-drop 620ms both;
+  animation-delay: var(--d, 0ms);
+}
+
+@keyframes wi-drop {
+  0% {
+    opacity: 0;
+    transform: translateY(var(--h, -220px));
+    animation-timing-function: cubic-bezier(0.55, 0, 1, 0.45);
+  }
+  12% {
+    opacity: 1;
+  }
+  66% {
+    transform: translateY(0);
+    animation-timing-function: cubic-bezier(0, 0.55, 0.45, 1);
+  }
+  82% {
+    opacity: 1;
+    transform: translateY(var(--bounce, -14px));
+    animation-timing-function: cubic-bezier(0.55, 0, 1, 0.45);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* The last little one bounces off the plank. */
+.wi-bounce-off {
+  animation: wi-bounce-off 1100ms both;
+  animation-delay: var(--d, 0ms);
+}
+
+@keyframes wi-bounce-off {
+  0% {
+    opacity: 0;
+    transform: translate(0, -220px);
+    animation-timing-function: cubic-bezier(0.55, 0, 1, 0.45);
+  }
+  8% {
+    opacity: 1;
+  }
+  40% {
+    transform: translate(0, 0);
+    animation-timing-function: cubic-bezier(0, 0.55, 0.45, 1);
+  }
+  70% {
+    transform: translate(60px, -90px) rotate(160deg);
+    animation-timing-function: cubic-bezier(0.55, 0, 1, 0.45);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(120px, 160px) rotate(320deg);
+  }
+}
+
+/* Models: the heart hops from model to model, then leaves. */
+.wi-hop {
+  animation: wi-hop 2200ms linear both;
+  animation-delay: var(--d, 0ms);
+}
+
+@keyframes wi-hop {
+  0% {
+    opacity: 0;
+    transform: translate(0, -30px);
+  }
+  6% {
+    opacity: 1;
+    transform: translate(0, 0);
+  }
+  16% {
+    transform: translate(30px, -56px);
+  }
+  24% {
+    transform: translate(60px, 0);
+  }
+  34% {
+    transform: translate(90px, -56px);
+  }
+  42% {
+    transform: translate(120px, 0);
+  }
+  52% {
+    transform: translate(150px, -56px);
+  }
+  60% {
+    transform: translate(180px, 0);
+  }
+  70% {
+    transform: translate(210px, -56px);
+  }
+  78% {
+    opacity: 1;
+    transform: translate(240px, 0);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(300px, -150px) scale(0.6);
+  }
+}
+
+.wi-glow {
+  animation: wi-glow 560ms ease-out both;
+  animation-delay: var(--d, 0ms);
+}
+
+@keyframes wi-glow {
+  0% {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  30% {
+    opacity: 1;
+    transform: scale(1.12);
+  }
+  100% {
+    opacity: 0.25;
+    transform: scale(1);
+  }
+}
+
+/* Tokens: a slot machine reel lands on its digit. */
+.wi-reel {
+  animation: wi-reel var(--t, 1400ms) cubic-bezier(0.12, 0.7, 0.2, 1.04) both;
+  animation-delay: var(--d, 0ms);
+}
+
+@keyframes wi-reel {
+  from {
+    transform: translateY(0);
+  }
+  to {
+    transform: translateY(var(--to));
+  }
+}
+
+.wi-lever {
+  animation: wi-lever 700ms var(--ease-swift) both;
+  animation-delay: var(--d, 0ms);
+  transform-origin: 50% 100%;
+  transform-box: fill-box;
+}
+
+@keyframes wi-lever {
+  40% {
+    transform: rotate(150deg);
+  }
+  100% {
+    transform: rotate(0deg);
+  }
+}
+
+/* Ship log: boxes ride the belt and fall off the end. */
+.wi-belt {
+  animation: wi-belt 1500ms linear infinite;
+  animation-delay: var(--d, 0ms);
+}
+
+@keyframes wi-belt {
+  0% {
+    opacity: 0;
+    transform: translate(-40px, 0);
+  }
+  8% {
+    opacity: 1;
+  }
+  78% {
+    transform: translate(250px, 0) rotate(0deg);
+    animation-timing-function: cubic-bezier(0.55, 0, 1, 0.45);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(300px, 90px) rotate(70deg);
+  }
+}
+
+/* Records: the needle swings past the end, then shivers there. */
+.wi-needle {
+  animation: wi-needle 1300ms cubic-bezier(0.34, 1.45, 0.64, 1) both;
+  animation-delay: var(--d, 0ms);
+  transform-origin: 0 50%;
+  transform-box: fill-box;
+}
+
+@keyframes wi-needle {
+  from {
+    transform: rotate(-180deg);
+  }
+  to {
+    transform: rotate(6deg);
+  }
+}
+
+.wi-jitter {
+  animation: wi-jitter 90ms linear infinite alternate;
+  animation-delay: var(--d, 0ms);
+  transform-origin: 0 50%;
+  transform-box: fill-box;
+}
+
+@keyframes wi-jitter {
+  from {
+    transform: rotate(-3deg);
+  }
+  to {
+    transform: rotate(3deg);
+  }
+}
+
+/* Together: confetti for a party of one. */
+.wi-confetti {
+  animation: wi-confetti var(--t, 1600ms) linear infinite;
+  animation-delay: var(--d, 0ms);
+}
+
+@keyframes wi-confetti {
+  0% {
+    opacity: 0;
+    transform: translate(0, -40px) rotate(0deg);
+  }
+  10% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(var(--x, 0px), 260px) rotate(var(--r, 360deg));
+  }
+}
+
+.wi-peek {
+  animation: wi-peek 1300ms var(--ease-swift) both;
+  animation-delay: var(--d, 0ms);
+}
+
+@keyframes wi-peek {
+  0% {
+    transform: translateX(0);
+  }
+  35%,
+  65% {
+    transform: translateX(-74px);
+  }
+  100% {
+    transform: translateX(0);
+  }
+}
+
+/* Words: the big bubble grows from its tail and its lines keep coming. */
+.wi-grow {
+  animation: wi-grow 700ms cubic-bezier(0.34, 1.4, 0.64, 1) both;
+  animation-delay: var(--d, 0ms);
+  transform-origin: var(--o, 0% 100%);
+  transform-box: fill-box;
+}
+
+@keyframes wi-grow {
+  from {
+    opacity: 0;
+    transform: scale(0);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.wi-scroll {
+  animation: wi-scroll var(--t, 1600ms) linear both;
+  animation-delay: var(--d, 0ms);
+}
+
+@keyframes wi-scroll {
+  to {
+    transform: translateY(var(--to));
+  }
+}
+
+.wi-line {
+  animation: wi-line 260ms var(--ease-swift) both;
+  animation-delay: var(--d, 0ms);
+  transform-origin: 0 50%;
+  transform-box: fill-box;
+}
+
+@keyframes wi-line {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+/* Memory: the elephant trembles and sweats. */
+.wi-sweat {
+  animation: wi-sweat 900ms ease-in infinite;
+  animation-delay: var(--d, 0ms);
+}
+
+@keyframes wi-sweat {
+  0% {
+    opacity: 0;
+    transform: translateY(0) scale(0.6);
+  }
+  20% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(46px);
+  }
+}
+
+/* Dreaming: the moon rises, the z's float up. */
+.wi-z {
+  animation: wi-z 1800ms ease-out infinite;
+  animation-delay: var(--d, 0ms);
+}
+
+@keyframes wi-z {
+  0% {
+    opacity: 0;
+    transform: translate(0, 0) scale(0.6);
+  }
+  25% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(46px, -110px) scale(1.5);
+  }
+}
+
+.wi-breathe {
+  animation: wi-breathe 1400ms ease-in-out infinite alternate;
+  animation-delay: var(--d, 0ms);
+}
+
+@keyframes wi-breathe {
+  to {
+    transform: scale(1.06);
+  }
+}
+
+/* Rhythm: the hands spin and land, then the bells ring. */
+.wi-hand {
+  animation: wi-hand 1700ms cubic-bezier(0.2, 0, 0, 1) both;
+  animation-delay: var(--d, 0ms);
+  transform-origin: 50% 100%;
+  transform-box: fill-box;
+}
+
+@keyframes wi-hand {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(var(--to));
+  }
+}
+
+.wi-ring {
+  animation: wi-ring 600ms linear 2;
+  animation-delay: var(--d, 0ms);
+}
+
+@keyframes wi-ring {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  20% {
+    transform: rotate(9deg);
+  }
+  45% {
+    transform: rotate(-9deg);
+  }
+  70% {
+    transform: rotate(6deg);
+  }
+  85% {
+    transform: rotate(-4deg);
+  }
+}
+
+/* Year: the calendar loses a day, every day, weekends too. */
+.wi-tear {
+  animation: wi-tear 520ms cubic-bezier(0.55, 0, 1, 0.45) both;
+  animation-delay: var(--d, 0ms);
+  transform-origin: 0 0;
+  transform-box: fill-box;
+}
+
+@keyframes wi-tear {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translate(var(--x, 80px), -40px) rotate(var(--r, 30deg));
+  }
+}
+
+/* Night: the laptop glows and small tasks leave it. */
+.wi-flicker {
+  animation: wi-flicker 700ms steps(2, end) infinite;
+  animation-delay: var(--d, 0ms);
+}
+
+@keyframes wi-flicker {
+  50% {
+    opacity: 0.55;
+  }
+}
+
+.wi-task {
+  animation: wi-task 1200ms var(--ease-swift) infinite;
+  animation-delay: var(--d, 0ms);
+}
+
+@keyframes wi-task {
+  0% {
+    opacity: 0;
+    transform: translate(0, 0) scale(0.4);
+  }
+  25% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(var(--x, 0px), -90px) scale(1);
+  }
+}
+
+.wi-blink {
+  animation: wi-blink 1600ms ease-in-out infinite;
+  animation-delay: var(--d, 0ms);
+}
+
+@keyframes wi-blink {
+  0%,
+  44%,
+  56%,
+  100% {
+    transform: scaleY(1);
+  }
+  50% {
+    transform: scaleY(0.1);
+  }
+}
+
+/* Awards: a drum roll, the flap opens, the card comes out. */
+.wi-roll {
+  animation: wi-roll 240ms ease-in-out infinite alternate;
+  animation-delay: var(--d, 0ms);
+}
+
+@keyframes wi-roll {
+  to {
+    transform: translateY(-12px);
+  }
+}
+
+.wi-roll-out {
+  animation: wi-off 300ms linear forwards;
+  animation-delay: var(--d, 0ms);
+}
+
+.wi-flap {
+  animation: wi-flap 420ms var(--ease-snappy) both;
+  animation-delay: var(--d, 0ms);
+  transform-origin: 50% 0;
+  transform-box: fill-box;
+}
+
+@keyframes wi-flap {
+  from {
+    transform: scaleY(1);
+  }
+  to {
+    transform: scaleY(-1);
+  }
+}
+
+.wi-lift {
+  animation: wi-lift 700ms cubic-bezier(0.34, 1.4, 0.64, 1) both;
+  animation-delay: var(--d, 0ms);
+}
+
+@keyframes wi-lift {
+  from {
+    transform: translateY(0);
+  }
+  to {
+    transform: translateY(var(--to, -80px));
+  }
+}
+
+/* Swarm type: a split-flap tile clicks through letters to its own. */
+.wi-flaps {
+  animation: wi-reel var(--t, 1200ms) steps(var(--n), end) both;
+  animation-delay: var(--d, 0ms);
+}
+
+/* Person numbers: the typing dots never stop; the badge counts up. */
+.wi-typing {
+  animation: wi-typing 900ms ease-in-out infinite;
+  animation-delay: var(--d, 0ms);
+}
+
+@keyframes wi-typing {
+  0%,
+  60%,
+  100% {
+    transform: translateY(0);
+    opacity: 0.45;
+  }
+  30% {
+    transform: translateY(-9px);
+    opacity: 1;
+  }
+}
+
+/* Extras: the magnifier walks the page. */
+.wi-lens {
+  animation: wi-lens 2200ms ease-in-out both;
+  animation-delay: var(--d, 0ms);
+}
+
+@keyframes wi-lens {
+  0% {
+    opacity: 0;
+    transform: translate(-40px, 30px);
+  }
+  10% {
+    opacity: 1;
+    transform: translate(0, 0);
+  }
+  40% {
+    transform: translate(120px, 70px);
+  }
+  70% {
+    transform: translate(200px, -10px);
+  }
+  100% {
+    transform: translate(250px, 60px);
+  }
+}
+
+.wi-light {
+  animation: wi-glow 600ms ease-out both;
+  animation-delay: var(--d, 0ms);
+}
+
+/* Person awards: a glint sweeps the medals once they stand. */
+.wi-glint {
+  animation: wi-glint 700ms var(--ease-snappy) both;
+  animation-delay: var(--d, 0ms);
+}
+
+@keyframes wi-glint {
+  from {
+    opacity: 0;
+    transform: translateX(-60px) skewX(-20deg);
+  }
+  30% {
+    opacity: 0.9;
+  }
+  to {
+    opacity: 0;
+    transform: translateX(300px) skewX(-20deg);
+  }
+}
+
+/* The reveal curtains: they cover the card for a beat, then let the data through. */
+.wi-iris {
+  animation: wi-iris 820ms var(--ease-snappy) both;
+}
+
+@keyframes wi-iris {
+  0% {
+    opacity: 1;
+    transform: scale(0);
+  }
+  45% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.15);
+  }
+}
+
+.wi-wipe {
+  animation: wi-wipe 760ms var(--ease-snappy) both;
+}
+
+@keyframes wi-wipe {
+  0% {
+    transform: translateX(-120%) skewX(-12deg);
+  }
+  45% {
+    transform: translateX(0) skewX(-12deg);
+  }
+  100% {
+    transform: translateX(120%) skewX(-12deg);
+  }
+}
+
+.wi-shard {
+  animation: wi-shard 760ms var(--ease-swift) both;
+  animation-delay: var(--d, 0ms);
+}
+
+@keyframes wi-shard {
+  0% {
+    transform: scale(0) rotate(-30deg);
+  }
+  35% {
+    transform: scale(1.08) rotate(0deg);
+  }
+  55% {
+    transform: scale(1.08) rotate(0deg);
+  }
+  100% {
+    transform: scale(0) rotate(30deg);
+  }
+}
+
+.wi-burst {
+  animation: wi-burst 700ms var(--ease-snappy) both;
+}
+
+@keyframes wi-burst {
+  from {
+    opacity: 1;
+    transform: scale(0.1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(7);
+  }
+}
+
+/* The setup's clock: it only times the beat (stories.tsx), so it pauses with the story. */
+.wrapped-intro-clock {
+  animation: wrapped-intro-clock var(--wrapped-intro-ms, 2600ms) linear both;
+}
+
+@keyframes wrapped-intro-clock {
+  from {
+    transform: scale(1);
+  }
+  to {
+    transform: scale(0.5);
+  }
+}
