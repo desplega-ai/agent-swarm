@@ -345,13 +345,20 @@ async function metricDefinitions(ctx: ScenarioContext, agentId: string, otherId:
   // PUT: bumps the version and snapshots the previous one.
   response = await ctx.api("PUT", `/api/metrics/definitions/${metricId}`, {
     agentId,
-    body: { title: `Renamed metric ${ctx.nonce}`, description: null },
+    body: {
+      title: `Renamed metric ${ctx.nonce}`,
+      description: null,
+      definition: { ...definition, widgets: definition.widgets.slice(0, 1) },
+    },
   });
   expectStatus(response, [200], "update the metric");
   expect(asRecord(response.json).version === 2, `Update version ${response.text}`);
+  response = await ctx.api("GET", `/api/metrics/definitions/${metricId}`);
+  expectStatus(response, [200], "read the updated metric");
+  const updatedMetric = asRecord(response.json);
   expect(
-    asRecord((await ctx.api("GET", `/api/metrics/definitions/${metricId}`)).json).title ===
-      `Renamed metric ${ctx.nonce}`,
+    updatedMetric.title === `Renamed metric ${ctx.nonce}` &&
+      asRecords(updatedMetric.definition, "widgets").length === 1,
     "Update not applied",
   );
   response = await ctx.api("GET", `/api/metrics/definitions/${metricId}/versions`);
@@ -386,9 +393,19 @@ async function metricDefinitions(ctx: ScenarioContext, agentId: string, otherId:
   let run = asRecord(response.json);
   expect(asRecord(run.variables).agent === agentId, "The default variable was not applied");
   let widgets = asRecords(run, "widgets");
-  expect(widgets.length === 2, "Run returned the wrong number of widgets");
+  expect(
+    widgets.length === 1 && asRecord(widgets[0]?.widget).id === "stat",
+    "Run the updated widget",
+  );
   let rows = asRecords(asRecord(widgets[0]?.result), "rows");
   expect(rows[0]?.n === 1, `The stat widget should count the agent once: ${JSON.stringify(rows)}`);
+  const stored = ctx.db.get<{ definition: string }>(
+    sql`SELECT CAST(definition AS TEXT) AS definition FROM metrics WHERE id = ${metricId}`,
+  );
+  expect(
+    stored !== null && typeof JSON.parse(stored.definition) === "object",
+    "The updated definition must be stored as a JSON object",
+  );
   response = await ctx.api("POST", `/api/metrics/definitions/${metricId}/run`, {
     body: { variables: { agent: otherId } },
   });
