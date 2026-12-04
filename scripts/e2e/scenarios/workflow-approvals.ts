@@ -93,6 +93,33 @@ export const workflowApprovals: Scenario = {
         );
       }
 
+      const missingRole = `missing-${ctx.nonce}`;
+      const missingWarnings: string[] = [];
+      for (const [role, warning] of [
+        ["viewer", '"viewer" lacks approval.respond'],
+        ["admin", undefined],
+        [missingRole, `"${missingRole}" is not an RBAC role`],
+      ] as const) {
+        const response = await ctx.api("POST", "/api/approval-requests", {
+          body: request({ approvers: { roles: [role], policy: "any" } }),
+        });
+        expectStatus(response, [201], `create an approval listing ${role}`);
+        const { approvalRequest, warnings } = asRecord(response.json);
+        expect(
+          Bun.deepEquals(asRecord(approvalRequest).approvers, { roles: [role], policy: "any" }),
+          `keep ${role} on the approval`,
+        );
+        if (warning !== undefined) {
+          if (!Array.isArray(warnings) || !warnings.includes(warning)) missingWarnings.push(role);
+        } else {
+          expect(warnings === undefined || Bun.deepEquals(warnings, []), "admin has no warning");
+        }
+      }
+      expect(
+        missingWarnings.length === 0,
+        `approval warnings missing for ${missingWarnings.join(", ")}`,
+      );
+
       // `required` defaults to true, so a question that does not set it must be answered.
       const lax = await createRequest(
         ctx,
@@ -140,6 +167,45 @@ export const workflowApprovals: Scenario = {
           .approvalRequest,
       );
       expect(unanswered.status === "approved", "an unanswered optional question stays allowed");
+
+      // allowOther: one typed answer outside the options is accepted and stored as given.
+      const OPTIONS = [
+        { value: "a", label: "A" },
+        { value: "b", label: "B" },
+      ];
+      const openSelect = request({
+        questions: [
+          { id: "one", type: "single-select", label: "One", options: OPTIONS, allowOther: true },
+          { id: "many", type: "multi-select", label: "Many", options: OPTIONS, allowOther: true },
+        ],
+      });
+      const openAsk = await createRequest(ctx, openSelect);
+      expect(
+        asRecords(openAsk, "questions").every((question) => question.allowOther === true),
+        "allowOther is stored on the questions",
+      );
+      for (const [label, responses, needle] of [
+        ["a blank Other answer", { one: "  ", many: ["a"] }, "one"],
+        ["two Other answers", { one: "a", many: ["x", "y"] }, "many"],
+      ] as const) {
+        const refused = await respondApproval(ctx, String(openAsk.id), responses, 400);
+        expect(String(refused.error).includes(needle), `${label} is refused and names ${needle}`);
+      }
+      const otherAnswers = asRecord(
+        (
+          await respondApproval(ctx, String(openAsk.id), {
+            one: "my own answer",
+            many: ["b", "something else"],
+          })
+        ).approvalRequest,
+      );
+      expect(
+        otherAnswers.status === "approved" &&
+          asRecord(otherAnswers.responses).one === "my own answer" &&
+          JSON.stringify(asRecord(otherAnswers.responses).many) ===
+            JSON.stringify(["b", "something else"]),
+        `typed Other answers are stored: ${JSON.stringify(otherAnswers.responses)}`,
+      );
 
       const created = await createRequest(
         ctx,
@@ -522,7 +588,12 @@ export const workflowApprovals: Scenario = {
         body: { responses: { go: { approved: true } } },
       });
       expectStatus(late, [409], "answer after the deadline");
-      expect(String(asRecord(late.json).error).includes("expired"), "late answer says expired");
+      const lateError = String(asRecord(late.json).error);
+      expect(
+        lateError.includes("expired") ||
+          lateError.includes("already resolved with status: timeout"),
+        `late answer reports expiry or prior timeout: ${lateError}`,
+      );
       const timedOut = asRecord(
         asRecord((await ctx.api("GET", `/api/approval-requests/${String(timed.id)}`)).json)
           .approvalRequest,

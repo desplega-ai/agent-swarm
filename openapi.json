@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Agent Swarm API",
-    "version": "2.16.5",
+    "version": "2.17.0",
     "description": "Multi-agent orchestration API for Claude Code, Codex, and Gemini CLI. Enables task distribution, agent communication, and service discovery.\n\nMCP tools are documented separately in [MCP.md](./MCP.md)."
   },
   "servers": [
@@ -4716,6 +4716,12 @@
           },
           "sourceTaskId": {
             "type": "string"
+          },
+          "sourceStepId": {
+            "type": "string"
+          },
+          "workflowRunId": {
+            "type": "string"
           }
         },
         "required": [
@@ -8010,6 +8016,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -8101,6 +8110,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -8154,6 +8166,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -8207,6 +8222,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -8260,6 +8278,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -8331,6 +8352,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -8391,6 +8415,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -8464,6 +8491,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "agent.lifecycle.manage"
+        },
         "parameters": [
           {
             "schema": {
@@ -8599,6 +8629,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "agent.lifecycle.manage"
+        },
         "parameters": [
           {
             "schema": {
@@ -8742,6 +8775,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "agent.lifecycle.manage"
+        },
         "parameters": [
           {
             "schema": {
@@ -8799,6 +8835,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -8909,6 +8948,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -8981,6 +9023,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -9046,6 +9091,12 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "app.use",
+          "alsoAdmits": [
+            "app.read"
+          ]
+        },
         "parameters": [
           {
             "schema": {
@@ -9179,6 +9230,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "app.use"
+        },
         "parameters": [
           {
             "schema": {
@@ -9352,6 +9406,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -9511,6 +9568,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "app.manage"
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -9668,6 +9728,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -9757,6 +9820,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "app.manage"
+        },
         "parameters": [
           {
             "schema": {
@@ -9838,6 +9904,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "app.manage"
+        },
         "parameters": [
           {
             "schema": {
@@ -9926,6 +9995,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "app.manage"
+        },
         "parameters": [
           {
             "schema": {
@@ -10314,6 +10386,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "app.manage"
+        },
         "parameters": [
           {
             "schema": {
@@ -10523,6 +10598,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "app.manage"
+        },
         "parameters": [
           {
             "schema": {
@@ -10826,6 +10904,12 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "app.use",
+          "alsoAdmits": [
+            "app.read"
+          ]
+        },
         "parameters": [
           {
             "schema": {
@@ -10995,6 +11079,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "app.manage"
+        },
         "parameters": [
           {
             "schema": {
@@ -11382,6 +11469,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "app.manage"
+        },
         "parameters": [
           {
             "schema": {
@@ -11802,6 +11892,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "app.manage"
+        },
         "parameters": [
           {
             "schema": {
@@ -11869,6 +11962,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "app.use"
+        },
         "parameters": [
           {
             "schema": {
@@ -11991,6 +12087,12 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "app.use",
+          "alsoAdmits": [
+            "app.read"
+          ]
+        },
         "parameters": [
           {
             "schema": {
@@ -12122,6 +12224,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "app.use"
+        },
         "parameters": [
           {
             "schema": {
@@ -12261,6 +12366,12 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "app.use",
+          "alsoAdmits": [
+            "app.read"
+          ]
+        },
         "parameters": [
           {
             "schema": {
@@ -12364,6 +12475,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "app.use"
+        },
         "parameters": [
           {
             "schema": {
@@ -12495,6 +12609,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "app.use"
+        },
         "parameters": [
           {
             "schema": {
@@ -12580,6 +12697,12 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "app.use",
+          "alsoAdmits": [
+            "app.read"
+          ]
+        },
         "parameters": [
           {
             "schema": {
@@ -12700,6 +12823,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "app.use"
+        },
         "parameters": [
           {
             "schema": {
@@ -13024,6 +13150,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "app.use"
+        },
         "parameters": [
           {
             "schema": {
@@ -13192,6 +13321,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "app.use"
+        },
         "parameters": [
           {
             "schema": {
@@ -13378,6 +13510,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -13507,6 +13642,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -13886,6 +14024,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "config.write.any"
+        },
         "parameters": [
           {
             "schema": {
@@ -14100,6 +14241,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "config.write.any"
+        },
         "parameters": [
           {
             "schema": {
@@ -14335,6 +14479,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "agent.profile.update.any"
+        },
         "parameters": [
           {
             "schema": {
@@ -14753,6 +14900,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "agent.profile.update.any"
+        },
         "parameters": [
           {
             "schema": {
@@ -15065,6 +15215,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -15197,6 +15350,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -15659,6 +15815,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "config.write.any"
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -15777,6 +15936,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "config.write.any"
+        },
         "responses": {
           "200": {
             "description": "Ranking state",
@@ -15938,6 +16100,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "config.write.any"
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -16119,6 +16284,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "config.write.any"
+        },
         "responses": {
           "200": {
             "description": "Opted out",
@@ -16312,6 +16480,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "config.write.any"
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -16453,6 +16624,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "config.delete.any"
+        },
         "parameters": [
           {
             "schema": {
@@ -16587,6 +16761,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "config.write.any"
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -16675,6 +16852,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -16748,6 +16928,10 @@
                         "maxSelections": {
                           "type": "integer",
                           "minimum": 1
+                        },
+                        "allowOther": {
+                          "type": "boolean",
+                          "description": "Select questions only: also offer \"Other\" with a free-text answer, stored as the typed string (one extra entry in a multi-select array)"
                         },
                         "defaultValue": {
                           "type": "boolean"
@@ -17004,6 +17188,10 @@
                               "maxSelections": {
                                 "type": "integer",
                                 "minimum": 1
+                              },
+                              "allowOther": {
+                                "type": "boolean",
+                                "description": "Select questions only: also offer \"Other\" with a free-text answer, stored as the typed string (one extra entry in a multi-select array)"
                               },
                               "defaultValue": {
                                 "type": "boolean"
@@ -17363,6 +17551,13 @@
                         "createdAt",
                         "updatedAt"
                       ]
+                    },
+                    "warnings": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "Listed roles that cannot respond."
                     }
                   },
                   "required": [
@@ -17529,6 +17724,10 @@
                                     "maxSelections": {
                                       "type": "integer",
                                       "minimum": 1
+                                    },
+                                    "allowOther": {
+                                      "type": "boolean",
+                                      "description": "Select questions only: also offer \"Other\" with a free-text answer, stored as the typed string (one extra entry in a multi-select array)"
                                     },
                                     "defaultValue": {
                                       "type": "boolean"
@@ -18126,6 +18325,10 @@
                                 "type": "integer",
                                 "minimum": 1
                               },
+                              "allowOther": {
+                                "type": "boolean",
+                                "description": "Select questions only: also offer \"Other\" with a free-text answer, stored as the typed string (one extra entry in a multi-select array)"
+                              },
                               "defaultValue": {
                                 "type": "boolean"
                               },
@@ -18518,6 +18721,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "approval.respond"
+        },
         "parameters": [
           {
             "schema": {
@@ -18630,6 +18836,10 @@
                               "maxSelections": {
                                 "type": "integer",
                                 "minimum": 1
+                              },
+                              "allowOther": {
+                                "type": "boolean",
+                                "description": "Select questions only: also offer \"Other\" with a free-text answer, stored as the typed string (one extra entry in a multi-select array)"
                               },
                               "defaultValue": {
                                 "type": "boolean"
@@ -19052,6 +19262,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "approval.cancel.any"
+        },
         "parameters": [
           {
             "schema": {
@@ -19157,6 +19370,10 @@
                               "maxSelections": {
                                 "type": "integer",
                                 "minimum": 1
+                              },
+                              "allowOther": {
+                                "type": "boolean",
+                                "description": "Select questions only: also offer \"Other\" with a free-text answer, stored as the typed string (one extra entry in a multi-select array)"
                               },
                               "defaultValue": {
                                 "type": "boolean"
@@ -19777,6 +19994,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -19857,6 +20077,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "app.manage"
+        },
         "parameters": [
           {
             "schema": {
@@ -19987,6 +20210,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "script.global.write"
+        },
         "parameters": [
           {
             "schema": {
@@ -20118,6 +20344,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -20412,6 +20641,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "budget.write"
+        },
         "parameters": [
           {
             "schema": {
@@ -20499,6 +20731,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "budget.write"
+        },
         "parameters": [
           {
             "schema": {
@@ -20563,6 +20798,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "config.write.any"
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -20656,6 +20894,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "config.write.any"
+        },
         "parameters": [
           {
             "schema": {
@@ -20817,6 +21058,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "config.delete.any"
+        },
         "parameters": [
           {
             "schema": {
@@ -20936,6 +21180,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "responses": {
           "200": {
             "description": "Per-slot keep-warm outcomes",
@@ -21084,6 +21331,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -21200,6 +21450,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -21296,6 +21549,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "task.create.own"
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -21666,6 +21922,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -21783,6 +22042,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -21921,6 +22183,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -22045,6 +22310,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -22165,6 +22433,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -22612,6 +22883,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -22781,6 +23055,14 @@
             "required": false,
             "name": "keySuffixes",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "taskId",
+            "in": "query"
           }
         ],
         "responses": {
@@ -22863,6 +23145,15 @@
                       "items": {
                         "type": "integer",
                         "minimum": 0
+                      }
+                    },
+                    "extensionOrdered": {
+                      "type": "boolean"
+                    },
+                    "extensionDroppedIndices": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer"
                       }
                     }
                   },
@@ -24009,6 +24300,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -24128,6 +24422,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -24292,6 +24589,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -24574,6 +24874,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "config.write.any"
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -24855,6 +25158,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "config.delete.any"
+        },
         "parameters": [
           {
             "schema": {
@@ -25048,6 +25354,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -25346,6 +25655,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "design-system.write"
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -25615,6 +25927,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -25992,6 +26307,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -26279,6 +26597,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "extension.write"
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -26665,6 +26986,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "extension.write"
+        },
         "parameters": [
           {
             "schema": {
@@ -26761,6 +27085,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "extension.write"
+        },
         "parameters": [
           {
             "schema": {
@@ -27024,6 +27351,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "extension.activate"
+        },
         "parameters": [
           {
             "schema": {
@@ -27110,6 +27440,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "extension.activate"
+        },
         "parameters": [
           {
             "schema": {
@@ -27176,6 +27509,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "extension.activate"
+        },
         "parameters": [
           {
             "schema": {
@@ -27358,6 +27694,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "favorite.write.own"
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -27516,6 +27855,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "checklist.write.own"
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -27632,6 +27974,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "checklist.write.own"
+        },
         "parameters": [
           {
             "schema": {
@@ -27840,6 +28185,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "fs.join.own"
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -27994,6 +28342,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "fs.join.own"
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -28203,6 +28554,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -28284,6 +28638,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "fs.join.own"
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -28461,6 +28818,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "task.fs.mutate"
+        },
         "parameters": [
           {
             "schema": {
@@ -28627,6 +28987,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "task.fs.mutate"
+        },
         "parameters": [
           {
             "schema": {
@@ -28822,6 +29185,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -28905,6 +29271,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "heartbeat.trigger"
+        },
         "responses": {
           "200": {
             "description": "Sweep completed successfully",
@@ -28955,6 +29324,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "heartbeat.trigger"
+        },
         "responses": {
           "200": {
             "description": "Checklist check completed successfully",
@@ -29099,6 +29471,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "favorite.write.own"
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -29222,6 +29597,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "favorite.write.own"
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -29361,6 +29739,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -29688,6 +30069,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "integration.chat.manage"
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -29913,6 +30297,16 @@
               }
             }
           },
+          "403": {
+            "description": "Caller may not read this namespace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "404": {
             "description": "KV entry not found or expired",
             "content": {
@@ -29935,6 +30329,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "kv.write.any"
+        },
         "parameters": [
           {
             "schema": {
@@ -30035,6 +30432,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "kv.write.any"
+        },
         "parameters": [
           {
             "schema": {
@@ -30096,6 +30496,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "kv.write.any"
+        },
         "parameters": [
           {
             "schema": {
@@ -30263,6 +30666,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "Caller may not read this namespace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -30404,6 +30817,16 @@
               }
             }
           },
+          "403": {
+            "description": "Caller may not read this namespace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "404": {
             "description": "KV entry not found or expired",
             "content": {
@@ -30426,6 +30849,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "kv.write.any"
+        },
         "parameters": [
           {
             "schema": {
@@ -30537,6 +30963,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "kv.write.any"
+        },
         "parameters": [
           {
             "schema": {
@@ -30599,6 +31028,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "kv.write.any"
+        },
         "parameters": [
           {
             "schema": {
@@ -30788,6 +31220,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "Caller may not read this namespace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -30803,6 +31245,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "memory.write.consolidated"
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -30932,6 +31377,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -31115,6 +31563,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "memory.edit.any"
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -31260,6 +31711,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "memory.reembed"
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -31321,6 +31775,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -32480,6 +32937,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "memory.delete.any"
+        },
         "parameters": [
           {
             "schema": {
@@ -32753,6 +33213,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -33098,6 +33561,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -33360,6 +33826,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -33444,6 +33913,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -33482,6 +33954,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -33962,6 +34437,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "models.groups.write"
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -34287,6 +34765,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "models.groups.write"
+        },
         "parameters": [
           {
             "schema": {
@@ -34467,6 +34948,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "models.groups.write"
+        },
         "parameters": [
           {
             "schema": {
@@ -34544,6 +35028,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "models.groups.write"
+        },
         "parameters": [
           {
             "schema": {
@@ -34956,6 +35443,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "models.profiles.write"
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -35481,6 +35971,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "models.profiles.write"
+        },
         "parameters": [
           {
             "schema": {
@@ -35776,6 +36269,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "models.profiles.write"
+        },
         "parameters": [
           {
             "schema": {
@@ -36094,6 +36590,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "models.catalog.write"
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -36183,6 +36682,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "models.catalog.write"
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -36440,6 +36942,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "models.catalog.write"
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -36596,6 +37101,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "models.harness-support.write"
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -36706,6 +37214,9 @@
         "tags": [
           "Webhooks"
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -36808,6 +37319,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "objects.read"
+        },
         "parameters": [
           {
             "schema": {
@@ -36980,6 +37494,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "objects.write"
+        },
         "parameters": [
           {
             "schema": {
@@ -37178,6 +37695,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "objects.write"
+        },
         "parameters": [
           {
             "schema": {
@@ -37409,6 +37929,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -37490,6 +38013,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -37869,6 +38395,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "mcp-oauth.authorize.any"
+        },
         "parameters": [
           {
             "schema": {
@@ -37941,6 +38470,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "mcp-oauth.authorize.any"
+        },
         "parameters": [
           {
             "schema": {
@@ -38085,6 +38617,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "mcp-oauth.manage"
+        },
         "parameters": [
           {
             "schema": {
@@ -38180,6 +38715,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "mcp-oauth.manage"
+        },
         "parameters": [
           {
             "schema": {
@@ -38244,6 +38782,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "mcp-oauth.manage"
+        },
         "parameters": [
           {
             "schema": {
@@ -39120,6 +39661,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -39238,6 +39782,7 @@
                           "enum": [
                             "connect",
                             "name",
+                            "source",
                             "ai",
                             "agents",
                             "memory",
@@ -39361,6 +39906,69 @@
                                   "enum": [
                                     "custom_name",
                                     "default_name",
+                                    null
+                                  ]
+                                },
+                                "errorClass": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ],
+                                  "enum": [
+                                    "auth",
+                                    "network",
+                                    "timeout",
+                                    "dimension",
+                                    "model",
+                                    "endpoint",
+                                    "not_enabled",
+                                    "expired",
+                                    "unknown",
+                                    null
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "status",
+                                "at",
+                                "method",
+                                "errorClass"
+                              ]
+                            },
+                            "source": {
+                              "type": "object",
+                              "properties": {
+                                "status": {
+                                  "type": "string",
+                                  "enum": [
+                                    "todo",
+                                    "done",
+                                    "skipped",
+                                    "failed"
+                                  ]
+                                },
+                                "at": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ],
+                                  "format": "date-time"
+                                },
+                                "method": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ],
+                                  "enum": [
+                                    "search",
+                                    "github",
+                                    "social",
+                                    "colleague",
+                                    "newsletter",
+                                    "event",
+                                    "ai_assistant",
+                                    "hacker_news",
+                                    "other",
                                     null
                                   ]
                                 },
@@ -39746,6 +40354,7 @@
                           "required": [
                             "connect",
                             "name",
+                            "source",
                             "ai",
                             "agents",
                             "memory",
@@ -39997,6 +40606,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "config.write.any"
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -40016,6 +40628,7 @@
                         "enum": [
                           "connect",
                           "name",
+                          "source",
                           "ai",
                           "agents",
                           "memory",
@@ -40080,6 +40693,43 @@
                         "enum": [
                           "custom_name",
                           "default_name"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "step",
+                      "method"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "complete"
+                        ]
+                      },
+                      "step": {
+                        "type": "string",
+                        "enum": [
+                          "source"
+                        ]
+                      },
+                      "method": {
+                        "type": "string",
+                        "enum": [
+                          "search",
+                          "github",
+                          "social",
+                          "colleague",
+                          "newsletter",
+                          "event",
+                          "ai_assistant",
+                          "hacker_news",
+                          "other"
                         ]
                       }
                     },
@@ -40235,6 +40885,7 @@
                         "type": "string",
                         "enum": [
                           "name",
+                          "source",
                           "ai",
                           "agents",
                           "memory",
@@ -40264,6 +40915,7 @@
                         "enum": [
                           "connect",
                           "name",
+                          "source",
                           "ai",
                           "agents",
                           "memory",
@@ -40398,6 +41050,7 @@
                           "enum": [
                             "connect",
                             "name",
+                            "source",
                             "ai",
                             "agents",
                             "memory",
@@ -40521,6 +41174,69 @@
                                   "enum": [
                                     "custom_name",
                                     "default_name",
+                                    null
+                                  ]
+                                },
+                                "errorClass": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ],
+                                  "enum": [
+                                    "auth",
+                                    "network",
+                                    "timeout",
+                                    "dimension",
+                                    "model",
+                                    "endpoint",
+                                    "not_enabled",
+                                    "expired",
+                                    "unknown",
+                                    null
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "status",
+                                "at",
+                                "method",
+                                "errorClass"
+                              ]
+                            },
+                            "source": {
+                              "type": "object",
+                              "properties": {
+                                "status": {
+                                  "type": "string",
+                                  "enum": [
+                                    "todo",
+                                    "done",
+                                    "skipped",
+                                    "failed"
+                                  ]
+                                },
+                                "at": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ],
+                                  "format": "date-time"
+                                },
+                                "method": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ],
+                                  "enum": [
+                                    "search",
+                                    "github",
+                                    "social",
+                                    "colleague",
+                                    "newsletter",
+                                    "event",
+                                    "ai_assistant",
+                                    "hacker_news",
+                                    "other",
                                     null
                                   ]
                                 },
@@ -40906,6 +41622,7 @@
                           "required": [
                             "connect",
                             "name",
+                            "source",
                             "ai",
                             "agents",
                             "memory",
@@ -41179,6 +41896,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "config.write.any"
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -41322,6 +42042,9 @@
         "tags": [
           "Pages"
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "responses": {
           "200": {
             "description": "Proxied response"
@@ -41343,6 +42066,9 @@
         "tags": [
           "Pages"
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "responses": {
           "200": {
             "description": "Proxied response"
@@ -41364,6 +42090,9 @@
         "tags": [
           "Pages"
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "responses": {
           "200": {
             "description": "Proxied response"
@@ -41385,6 +42114,9 @@
         "tags": [
           "Pages"
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "responses": {
           "200": {
             "description": "Proxied response"
@@ -41469,6 +42201,9 @@
         "tags": [
           "Comb"
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "responses": {
           "200": {
             "description": "Upstream agent-fs response, streamed verbatim"
@@ -41530,6 +42265,9 @@
         "tags": [
           "Comb"
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "responses": {
           "200": {
             "description": "Upstream agent-fs response, streamed verbatim"
@@ -41591,6 +42329,9 @@
         "tags": [
           "Comb"
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "responses": {
           "200": {
             "description": "Upstream agent-fs response, streamed verbatim"
@@ -41652,6 +42393,9 @@
         "tags": [
           "Comb"
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "responses": {
           "200": {
             "description": "Upstream agent-fs response, streamed verbatim"
@@ -42382,6 +43126,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "task.create.own"
+        },
         "parameters": [
           {
             "schema": {
@@ -42529,6 +43276,10 @@
                     "type": "string",
                     "minLength": 1
                   },
+                  "continueModelGroup": {
+                    "type": "boolean",
+                    "description": "Retry a terminal parent's current profile on the same agent, preserving its model group and fallback history. Requires parentTaskId, profile and agentId matching that parent; exclusive with model, modelTier, modelGroup and offeredTo. Continuation state is read from the authorized parent, never supplied by the caller."
+                  },
                   "draft": {
                     "type": "boolean"
                   },
@@ -42650,6 +43401,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "task.action.own"
+        },
         "parameters": [
           {
             "schema": {
@@ -42705,6 +43459,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -42865,6 +43622,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "task.cancel.own"
+        },
         "parameters": [
           {
             "schema": {
@@ -42945,6 +43705,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "task.steer.own"
+        },
         "parameters": [
           {
             "schema": {
@@ -43199,6 +43962,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -43307,6 +44073,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -43380,6 +44149,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -44072,6 +44844,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "task.progress.write"
+        },
         "parameters": [
           {
             "schema": {
@@ -44157,6 +44932,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -44530,6 +45308,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "task.action.own"
+        },
         "parameters": [
           {
             "schema": {
@@ -44610,6 +45391,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "task.action.own"
+        },
         "parameters": [
           {
             "schema": {
@@ -44691,6 +45475,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "task.action.own"
+        },
         "parameters": [
           {
             "schema": {
@@ -44880,6 +45667,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -45045,6 +45835,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -45138,6 +45931,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "task.action.own"
+        },
         "parameters": [
           {
             "schema": {
@@ -45213,6 +46009,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "task.action.own"
+        },
         "parameters": [
           {
             "schema": {
@@ -45303,6 +46102,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -45795,6 +46597,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -45998,6 +46803,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "page.delete.any"
+        },
         "parameters": [
           {
             "schema": {
@@ -46111,6 +46919,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "page.launch"
+        },
         "parameters": [
           {
             "schema": {
@@ -46169,6 +46980,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -46947,6 +47761,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -47021,6 +47838,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -47126,6 +47946,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "prompt-template.write"
+        },
         "parameters": [
           {
             "schema": {
@@ -47206,6 +48029,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "prompt-template.write"
+        },
         "parameters": [
           {
             "schema": {
@@ -47317,6 +48143,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "prompt-template.write"
+        },
         "parameters": [
           {
             "schema": {
@@ -47455,6 +48284,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "prompt-template.write"
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -48085,6 +48917,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -48291,6 +49126,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -48499,6 +49337,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -48641,6 +49482,12 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "repo.merge-policy.write",
+          "alsoAdmits": [
+            "repo.exec-config.write"
+          ]
+        },
         "parameters": [
           {
             "schema": {
@@ -48768,6 +49615,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "repo.delete"
+        },
         "parameters": [
           {
             "schema": {
@@ -48886,6 +49736,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "repo.merge-policy.write"
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -49004,6 +49857,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -49287,6 +50143,14 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "session.presence",
+          "alsoAdmits": [
+            "comb.presence",
+            "app.use",
+            "app.read"
+          ]
+        },
         "responses": {
           "200": {
             "description": "One-shot realtime ticket",
@@ -49347,6 +50211,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -49479,6 +50346,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -49609,6 +50479,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "kv.write.any"
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -49949,6 +50822,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "kv.write.any"
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -50069,6 +50945,9 @@
         "tags": [
           "Rooms"
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -50139,6 +51018,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -51080,6 +51962,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "schedule.run.any"
+        },
         "parameters": [
           {
             "schema": {
@@ -51578,6 +52463,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -52003,6 +52891,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -52427,6 +53318,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -52878,6 +53772,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "script-connection.manage"
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -54803,6 +55700,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "script-connection.manage"
+        },
         "parameters": [
           {
             "schema": {
@@ -54875,6 +55775,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "script-connection.manage"
+        },
         "parameters": [
           {
             "schema": {
@@ -55261,6 +56164,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "script-connection.manage"
+        },
         "parameters": [
           {
             "schema": {
@@ -55808,6 +56714,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "script-connection.manage"
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -56245,6 +57154,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "oauth-app.manage"
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -56669,6 +57581,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "oauth-app.manage"
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -56756,6 +57671,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "oauth-app.manage"
+        },
         "parameters": [
           {
             "schema": {
@@ -56832,6 +57750,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "oauth-authorization.manage"
+        },
         "parameters": [
           {
             "schema": {
@@ -57059,6 +57980,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "oauth-authorization.manage"
+        },
         "parameters": [
           {
             "schema": {
@@ -57132,6 +58056,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "oauth-authorization.manage"
+        },
         "parameters": [
           {
             "schema": {
@@ -57544,6 +58471,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "oauth-app.manage"
+        },
         "parameters": [
           {
             "schema": {
@@ -57640,6 +58570,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "oauth-app.manage"
+        },
         "parameters": [
           {
             "schema": {
@@ -57749,6 +58682,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "script.run.durable"
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -57968,6 +58904,18 @@
           },
           {
             "schema": {
+              "type": "string",
+              "enum": [
+                "workflow",
+                "direct"
+              ]
+            },
+            "required": false,
+            "name": "source",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "integer",
               "minimum": 1,
               "maximum": 500
@@ -58058,6 +59006,12 @@
                             "type": "string"
                           },
                           "requestedByUserId": {
+                            "type": "string"
+                          },
+                          "sourceStepId": {
+                            "type": "string"
+                          },
+                          "workflowRunId": {
                             "type": "string"
                           }
                         },
@@ -58157,6 +59111,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "script.run.cancel"
+        },
         "parameters": [
           {
             "schema": {
@@ -58298,6 +59255,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -58406,6 +59366,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -58456,6 +59419,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -58562,6 +59528,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -58634,6 +59603,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -58853,6 +59825,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "script-connection.invoke"
+        },
         "parameters": [
           {
             "schema": {
@@ -59019,6 +59994,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "script-connection.invoke"
+        },
         "parameters": [
           {
             "schema": {
@@ -59158,6 +60136,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -59322,6 +60303,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -61699,6 +62683,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -62054,6 +63041,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -62153,6 +63143,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -62203,6 +63196,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "agent.token.manage"
+        },
         "parameters": [
           {
             "schema": {
@@ -62328,6 +63324,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "agent.token.manage"
+        },
         "parameters": [
           {
             "schema": {
@@ -62384,6 +63383,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "agent.token.manage"
+        },
         "parameters": [
           {
             "schema": {
@@ -63328,6 +64330,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "favorite.write.own"
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -63454,6 +64459,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "task.fs.mutate"
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -63572,6 +64580,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "task.fs.mutate"
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -64245,6 +65256,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "session.share"
+        },
         "parameters": [
           {
             "schema": {
@@ -64470,6 +65484,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "skill.create.swarm"
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -65202,6 +66219,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "skill.update.any"
+        },
         "parameters": [
           {
             "schema": {
@@ -65273,6 +66293,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "skill.delete.any"
+        },
         "parameters": [
           {
             "schema": {
@@ -65437,6 +66460,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "skill.update.any"
+        },
         "parameters": [
           {
             "schema": {
@@ -65621,6 +66647,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "skill.update.any"
+        },
         "parameters": [
           {
             "schema": {
@@ -65728,6 +66757,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "skill.update.any"
+        },
         "parameters": [
           {
             "schema": {
@@ -65803,6 +66835,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "skill.install.any"
+        },
         "parameters": [
           {
             "schema": {
@@ -65873,6 +66908,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "skill.uninstall.any"
+        },
         "parameters": [
           {
             "schema": {
@@ -65924,6 +66962,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "skill.install.global"
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -65993,6 +67034,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "skill.update.any"
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -66054,6 +67098,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "responses": {
           "200": {
             "description": "Filesystem sync results",
@@ -66303,6 +67350,9 @@
         "tags": [
           "Slack"
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "responses": {
           "200": {
             "description": "Accepted"
@@ -66737,6 +67787,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "script.global.write"
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -66866,6 +67919,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "script.run"
+        },
         "parameters": [
           {
             "schema": {
@@ -67174,6 +68230,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "script.search"
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -67321,6 +68380,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "script.global.delete"
+        },
         "parameters": [
           {
             "schema": {
@@ -68082,6 +69144,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "script.api.create"
+        },
         "parameters": [
           {
             "schema": {
@@ -68246,6 +69311,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "script.api.read.secrets"
+        },
         "parameters": [
           {
             "schema": {
@@ -68312,6 +69380,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "script.api.update"
+        },
         "parameters": [
           {
             "schema": {
@@ -68393,6 +69464,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "script.api.delete"
+        },
         "parameters": [
           {
             "schema": {
@@ -68456,6 +69530,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "script.api.rotate"
+        },
         "parameters": [
           {
             "schema": {
@@ -68630,6 +69707,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "mcp-server.create.swarm"
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -68780,6 +69860,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "mcp-server.update.any"
+        },
         "parameters": [
           {
             "schema": {
@@ -68841,6 +69924,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "mcp-server.delete.any"
+        },
         "parameters": [
           {
             "schema": {
@@ -68898,6 +69984,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "mcp-server.install.any"
+        },
         "parameters": [
           {
             "schema": {
@@ -68968,6 +70057,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "mcp-server.uninstall.any"
+        },
         "parameters": [
           {
             "schema": {
@@ -70524,6 +71616,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "favorite.write.own"
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -70597,6 +71692,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "config.write.any"
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -70681,6 +71779,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -70934,6 +72035,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "oauth-authorization.manage"
+        },
         "parameters": [
           {
             "schema": {
@@ -71193,6 +72297,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "oauth-authorization.manage"
+        },
         "responses": {
           "200": {
             "description": "Token refreshed; returns same shape as /status",
@@ -71328,6 +72435,9 @@
         "tags": [
           "Trackers"
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -71443,6 +72553,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "oauth-authorization.manage"
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -71522,6 +72635,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "oauth-authorization.manage"
+        },
         "parameters": [
           {
             "schema": {
@@ -71593,6 +72709,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "oauth-authorization.manage"
+        },
         "responses": {
           "200": {
             "description": "Disconnected",
@@ -71672,6 +72791,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "oauth-authorization.manage"
+        },
         "parameters": [
           {
             "schema": {
@@ -71883,6 +73005,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "oauth-authorization.manage"
+        },
         "responses": {
           "200": {
             "description": "Token refreshed; returns same shape as /status",
@@ -71970,6 +73095,9 @@
         "tags": [
           "Trackers"
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "responses": {
           "200": {
             "description": "Event accepted",
@@ -72047,6 +73175,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "oauth-authorization.manage"
+        },
         "responses": {
           "200": {
             "description": "Disconnected",
@@ -72240,6 +73371,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "improvement.submit"
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -72561,6 +73695,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "improvement.approve"
+        },
         "parameters": [
           {
             "schema": {
@@ -72769,6 +73906,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "improvement.submit"
+        },
         "parameters": [
           {
             "schema": {
@@ -73228,7 +74368,7 @@
                         "effective",
                         "source"
                       ],
-                      "description": "The role of people created outside invites. `effective` is admin when the configured role does not exist or cannot be a default. A person still gets admin while no other active admin exists."
+                      "description": "The role of people created outside invites. `effective` is viewer when the configured role does not exist or cannot be a default. A person still gets admin while no other active admin exists."
                     }
                   },
                   "required": [
@@ -73254,6 +74394,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "user.role.manage"
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -73493,6 +74636,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "user.role.manage"
+        },
         "parameters": [
           {
             "schema": {
@@ -73681,6 +74827,12 @@
                         "items": {
                           "type": "string"
                         }
+                      },
+                      "description": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
                       }
                     },
                     "required": [
@@ -73688,7 +74840,7 @@
                       "sections"
                     ],
                     "additionalProperties": false,
-                    "description": "The access the caller read. Other stored access fails with 409."
+                    "description": "The access and optional description the caller read. A mismatch fails with 409."
                   }
                 },
                 "additionalProperties": false
@@ -73748,7 +74900,7 @@
             }
           },
           "409": {
-            "description": "`role_changed`: the stored access is not `expected`",
+            "description": "`role_changed`: the stored access or description differs from `expected`",
             "content": {
               "application/json": {
                 "schema": {
@@ -73770,6 +74922,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "user.role.manage"
+        },
         "parameters": [
           {
             "schema": {
@@ -73904,6 +75059,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "user.role.manage"
+        },
         "parameters": [
           {
             "schema": {
@@ -74287,6 +75445,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -74758,6 +75919,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -75008,6 +76172,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -75097,6 +76264,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -75371,6 +76541,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -75741,6 +76914,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "last_admin: the last active admin must stay active",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -75757,6 +76940,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -76013,6 +77199,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -76203,6 +77392,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -76305,6 +77497,9 @@
         "tags": [
           "Users"
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -76396,6 +77591,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "user.role.manage"
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -76418,7 +77616,8 @@
                 },
                 "required": [
                   "email"
-                ]
+                ],
+                "additionalProperties": false
               }
             }
           }
@@ -76664,6 +77863,9 @@
         "tags": [
           "Users"
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -76790,6 +77992,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -77146,6 +78351,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -77277,6 +78485,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -77366,6 +78577,9 @@
         "tags": [
           "Webhooks"
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "responses": {
           "200": {
             "description": "Event processed",
@@ -77466,6 +78680,9 @@
         "tags": [
           "Webhooks"
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "responses": {
           "200": {
             "description": "Event processed",
@@ -77538,6 +78755,9 @@
         "tags": [
           "Webhooks"
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "responses": {
           "200": {
             "description": "Event processed",
@@ -77610,6 +78830,9 @@
         "tags": [
           "Webhooks"
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "responses": {
           "200": {
             "description": "Event processed",
@@ -77692,6 +78915,9 @@
         "tags": [
           "Webhooks"
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "responses": {
           "200": {
             "description": "Event received",
@@ -77753,6 +78979,9 @@
         "tags": [
           "Webhooks"
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "responses": {
           "200": {
             "description": "Event received",
@@ -77826,6 +79055,9 @@
         "tags": [
           "Webhooks"
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -77907,6 +79139,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "workflow.run.event"
+        },
         "parameters": [
           {
             "schema": {
@@ -78015,6 +79250,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "workflow.run.event"
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -78331,6 +79569,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -78927,6 +80168,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -79457,6 +80701,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -79559,6 +80806,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -79597,6 +80847,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -79753,6 +81006,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "workflow.trigger"
+        },
         "parameters": [
           {
             "schema": {
@@ -79875,6 +81131,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -80233,6 +81492,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -80299,6 +81561,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -80497,6 +81762,9 @@
         "tags": [
           "Webhooks"
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -80757,6 +82025,9 @@
         "tags": [
           "External APIs"
         ],
+        "x-rbac": {
+          "ungated": true
+        },
         "parameters": [
           {
             "schema": {
@@ -80978,6 +82249,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "runtime_pool.write"
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -81289,6 +82563,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "runtime_pool.write"
+        },
         "parameters": [
           {
             "schema": {
@@ -81516,6 +82793,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "runtime_pool.write"
+        },
         "parameters": [
           {
             "schema": {
@@ -81694,6 +82974,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "runtime_pool.bind"
+        },
         "parameters": [
           {
             "schema": {
@@ -81892,6 +83175,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "runtime_controller.write"
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -82094,6 +83380,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "runtime_controller.write"
+        },
         "parameters": [
           {
             "schema": {
@@ -82226,6 +83515,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "runtime_controller.write"
+        },
         "parameters": [
           {
             "schema": {
@@ -82314,6 +83606,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "runtime_pool.bind"
+        },
         "parameters": [
           {
             "schema": {
@@ -82412,6 +83707,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "runtime_controller.write"
+        },
         "parameters": [
           {
             "schema": {

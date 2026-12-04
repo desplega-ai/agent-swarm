@@ -22,6 +22,8 @@ export interface ChatApprovalClick {
   /** See `InlineChoice.choice`. */
   choice: string;
   text?: string;
+  /** Option indexes checked in a multi-select form. */
+  picked?: string[];
   /** The clicker on the platform: `kind` is the `user_external_ids` kind (`slack`, `telegram`). */
   identity: { kind: string; externalId: string };
 }
@@ -60,7 +62,8 @@ export async function answerApprovalFromChat(
   if (!responder.ok) return { kind: "refused", message: responder.message };
 
   const question = inlineApprovalQuestion(request.questions as ApprovalQuestionLike[]);
-  const responses = question && inlineApprovalResponses(question, click.choice, click.text);
+  const responses =
+    question && inlineApprovalResponses(question, click.choice, click.text, click.picked);
   if (!responses) {
     return {
       kind: "refused",

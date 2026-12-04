@@ -61,7 +61,8 @@ const RESPONSE_HEADER_ALLOWLIST = new Set([
   "location",
   "retry-after",
   // agent-fs serves user files (HTML included) with a sandbox CSP. Dropping
-  // these would run that content in the API's origin.
+  // these would run that content in the API's origin. On /share and /site the
+  // proxy adds its own when they are missing (PUBLIC_PAGE_FALLBACK_CSP).
   "content-security-policy",
   "x-content-type-options",
   "x-frame-options",
@@ -70,6 +71,12 @@ const RESPONSE_HEADER_ALLOWLIST = new Set([
   "cross-origin-resource-policy",
 ]);
 const EXPOSED_HEADERS = ["X-Agent-FS-Version", "X-Agent-FS-Content-Hash", "Content-Disposition"];
+/**
+ * Sent on a /share or /site response when agent-fs sends no CSP of its own
+ * (an older or modified agent-fs): an opaque-origin sandbox, so its HTML never
+ * runs as script on the API origin, where page-session cookies live.
+ */
+const PUBLIC_PAGE_FALLBACK_CSP = "default-src 'none'; base-uri 'none'; form-action 'none'; sandbox";
 
 const UNGATED =
   "agent-fs enforces its own af_ auth; register needs a swarm credential; swarm credentials are never forwarded";
@@ -324,6 +331,13 @@ export async function handleAgentFsProxy(
     if (encoded && n === "content-length") return;
     res.setHeader(name, value);
   });
+  if (isPublicPage) {
+    if (!res.hasHeader("content-security-policy")) {
+      res.setHeader("Content-Security-Policy", PUBLIC_PAGE_FALLBACK_CSP);
+    }
+    if (!res.hasHeader("x-content-type-options"))
+      res.setHeader("X-Content-Type-Options", "nosniff");
+  }
   if (isApi) {
     // Let allowlisted browser origins read the agent-fs response headers (the base
     // list in setCorsHeaders only covers Content-Type, Content-Length, ETag, Location).

@@ -53,6 +53,15 @@ function startFakeAgentFs() {
       if (url.pathname === "/redirect") {
         return new Response(null, { status: 302, headers: { location: "/elsewhere" } });
       }
+      if (url.pathname === "/site/own-headers") {
+        return new Response("<html>own</html>", {
+          headers: {
+            "content-type": "text/html",
+            "content-security-policy": "sandbox allow-scripts",
+            "x-content-type-options": "upstream-value",
+          },
+        });
+      }
       if (url.pathname.startsWith("/share/") || url.pathname.startsWith("/site/")) {
         return new Response(`<html>page ${url.pathname}</html>`, {
           headers: { "content-type": "text/html", "access-control-allow-origin": "*" },
@@ -319,6 +328,24 @@ export const platformbAgentFsProxy: Scenario = {
       });
       expectStatus(response, [200], "GET /site through the proxy");
       expect(fake.seen.at(-1)?.target === "/site/token-2", "/site did not reach the upstream path");
+      // The fake sends no CSP or nosniff on public pages: the proxy adds its own sandbox.
+      for (const path of ["/share/token-1", "/site/token-2"]) {
+        response = await ctx.api("GET", path, { apiKey: null });
+        const csp = response.headers.get("content-security-policy") ?? "";
+        expect(
+          /(^|;)\s*sandbox\b/.test(csp) &&
+            !csp.includes("allow-same-origin") &&
+            response.headers.get("x-content-type-options") === "nosniff",
+          `${path} without upstream security headers got no sandbox CSP and nosniff`,
+        );
+      }
+      // Upstream security headers on a public page win over the proxy's defaults.
+      response = await ctx.api("GET", "/site/own-headers", { apiKey: null });
+      expect(
+        response.headers.get("content-security-policy") === "sandbox allow-scripts" &&
+          response.headers.get("x-content-type-options") === "upstream-value",
+        "The proxy replaced the upstream CSP or nosniff on a public page",
+      );
 
       // --- an unreachable upstream is a 502.
       const dead = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("") });

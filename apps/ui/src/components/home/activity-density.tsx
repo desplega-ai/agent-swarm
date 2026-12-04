@@ -48,9 +48,15 @@ function hhmm(ms: number): string {
 export function ActivityDensity({
   viewToggle,
   className,
+  tv,
 }: {
   viewToggle?: ReactNode;
   className?: string;
+  /**
+   * TV mode: never folded (Home's collapsed state is neither read nor
+   * changed), and the header controls fade out while `controlsHidden`.
+   */
+  tv?: { controlsHidden: boolean };
 }) {
   const isMobile = useIsMobile();
   const binMs = (isMobile ? 30 : 15) * 60 * 1000;
@@ -116,7 +122,8 @@ export function ActivityDensity({
         ) : null
       }
       action={viewToggle}
-      collapse={{ id: "activity" }}
+      actionHidden={tv?.controlsHidden}
+      collapse={tv ? undefined : { id: "activity" }}
       footer={
         <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <Legend className="bg-status-success/50">Done</Legend>

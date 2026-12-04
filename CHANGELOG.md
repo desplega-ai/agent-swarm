@@ -6,6 +6,57 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.17.0] - 2026-12-04
+
+### Added
+- Dashboard: Swarm Wrapped, a year in review of the swarm and of each person, with a receipt and profile card to share. It shows for people who may run `db-query`, from the header from December 1 to January 7 and under Settings > Fun stuff all year. On PostgreSQL it needs `DATABASE_QUERY_URL` (#3941).
+- Dashboard: TV mode for the activity view at `/activity/tv`, a full-screen wall display with controls that fade (#3938, #3939).
+- Workflows: each `swarm-script` step records a `script_runs` row, and `GET /api/script-runs` and `list-script-runs` take `source=workflow|direct` (#3925).
+- Helm chart: pool pods run under their own ServiceAccount (`poolServiceAccount`), so workload identity annotations for the API or agent-fs no longer reach workers (#3926).
+
+### Changed
+- Worker image: claude-code, codex, opencode, cursor, amp, copilot, qwen and kiro bumped (#3935).
+- Docs: TLA+ specs synced with main (#3934); seeded skill patches for code-quality and apps (#3933).
+
+### Fixed
+- Memory: tasks from untrusted senders (external or unknown Slack senders, unresolved email or chat senders) no longer store completion memory (#3936).
+- Slack: channel discovery reads every page of the channel list (#3921).
+- Metrics: updates on PostgreSQL keep the metric definition (#3930).
+- Release: the MCP Registry publish waits until npm lists the version (#3932).
+
+## [2.16.7] - 2026-12-04
+
+### Added
+- Extensions: `pre.credential.select` hook filters and reorders the pooled keys a worker may draw (#3927).
+- Approvals: `allowOther` on single-select and multi-select questions adds an Other choice with a free-text answer, in the dashboard and on Slack cards (#3919).
+- Workflows: `OPENAI_DECISIONS_BASE_URL` points OpenAI Decisions requests at a custom https gateway (#3904).
+- Onboarding: an optional "Found us" setup step and Home card store `SWARM_ORG_ACQUISITION_SOURCE` (#3928).
+
+### Changed
+- agent-fs pins bumped 0.18.44 -> 0.18.45.
+- Worker image: Bun comes from the pinned image and the NodeSource apt source is added directly (#3909); claude-code, grok, qwen, amp and the ACP SDK bumped (#3916, #3923).
+- Dependencies: vulnerable docs-site dependencies bumped (#3918).
+- Docs: TLA+ specs synced with main (#3915); the Kubernetes guide notes that workers drop API-only keys.
+
+### Fixed
+- Worker: the entrypoint unsets API-only keys (`SECRETS_ENCRYPTION_KEY`, integration signing secrets) shared through one Secret or env file (#3922); worker-owned dirs stay off the entrypoint's root PATH (#3917).
+- RBAC: the last active admin cannot be suspended or deleted, role writes re-check access inside the write, open realtime sockets re-check access on role changes, and every route is swept by role (#3907).
+- agent-fs proxy: public pages default to a sandbox CSP and `nosniff` (#3929).
+- Workflows: wait filters tell arrays from objects (#3914).
+
+## [2.16.6] - 2026-12-03
+
+### Changed
+- RBAC: writing an agent setup script, a repo's `url`, `clonePath` or `hooks`, and extensions now needs an admin-only verb (`agent.setup-script.write`, `repo.exec-config.write`); migration 406 drops these code-running verbs from stored custom roles (#3884).
+- Worker image: the bun install cache lives on the workspace volume (`BUN_INSTALL_CACHE_DIR=/workspace/personal/.bun-cache`) so worktrees hardlink `node_modules` (#3896); root npm installs skip dependency lifecycle scripts (#3905); claude-code, codex, claude-managed, gemini, grok, qwen, kiro, amp and copilot bumped (#3891, #3898).
+- Docs: production sizing guidance for `RUNNER_PREP_CONCURRENCY` (#3885, #3903); TLA+ specs synced with main (#3890); seeded skill patches (#3888).
+
+### Fixed
+- Scheduler: manual one-time runs are claimed before dispatch (#3893).
+- Workflows: a failed schedule binding no longer affects the others (#3872); retry validation resolves input aliases (#3895).
+- MCP proxy: API-owned config rows stay out of MCP header resolution (#3847).
+- UI: retrying a task keeps the model selection intent (#3826); person detail stays out of the persisted query cache (#3901); a cold dev start gets its own Vite optimizer cache (#3908).
+
 ## [2.16.5] - 2026-12-02
 
 ### Added

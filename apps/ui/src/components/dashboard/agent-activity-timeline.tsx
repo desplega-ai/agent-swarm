@@ -599,9 +599,16 @@ function TimelineIconButton({
 
 export function AgentActivityTimeline({
   viewToggle,
+  tv,
 }: {
   /** Home's Density / Detail switch, first in the header actions. */
   viewToggle?: ReactNode;
+  /**
+   * TV mode (`/activity/tv`): only zoom in/out next to the live toggle, the
+   * header controls fade out while `controlsHidden`, and live-follow resumes
+   * each time `resumeLive` turns true.
+   */
+  tv?: { controlsHidden: boolean; resumeLive: boolean };
 } = {}) {
   const navigate = useNavigate();
   const isMobile = useIsMobile();
@@ -1025,10 +1032,26 @@ export function AgentActivityTimeline({
   }, []);
 
   const backToLive = useCallback(() => setLive(true), []);
+  const resumeLive = tv?.resumeLive ?? false;
+  useEffect(() => {
+    if (resumeLive) setLive(true);
+  }, [resumeLive]);
 
   // Preset stepping for the zoom buttons over the continuous window.
   const nextPresetIn = [...ZOOM_LEVELS].reverse().find((z) => z.ms < windowMs * 0.99);
   const nextPresetOut = ZOOM_LEVELS.find((z) => z.ms > windowMs * 1.01);
+
+  // The loading and empty cards float the switch; in TV mode it fades like the header's.
+  const floatingToggle = viewToggle ? (
+    <div
+      className={cn(
+        "absolute right-3 top-2 transition-opacity duration-200 ease-swift",
+        tv?.controlsHidden && "pointer-events-none opacity-0",
+      )}
+    >
+      {viewToggle}
+    </div>
+  ) : null;
 
   // Only the *first* load is a spinner. Once data exists, a refetch (or a new
   // `createdAfter` bucket) keeps the chart on screen — `keepPreviousData` means
@@ -1036,7 +1059,7 @@ export function AgentActivityTimeline({
   if (!liveTasksQ.data && (agentsQ.isLoading || liveTasksQ.isLoading)) {
     return (
       <div className="relative flex h-full items-center justify-center rounded-xl border bg-card shadow-sm">
-        {viewToggle ? <div className="absolute right-3 top-2">{viewToggle}</div> : null}
+        {floatingToggle}
         <Spinner className="size-5 text-muted-foreground" />
       </div>
     );
@@ -1045,7 +1068,7 @@ export function AgentActivityTimeline({
   if (visibleTasks.length === 0) {
     return (
       <div className="relative flex h-full items-center justify-center rounded-xl border bg-card shadow-sm">
-        {viewToggle ? <div className="absolute right-3 top-2">{viewToggle}</div> : null}
+        {floatingToggle}
         <EmptyState
           icon={Clock}
           title="No task activity yet"
@@ -1096,28 +1119,38 @@ export function AgentActivityTimeline({
       >
         <ZoomOut className="h-3.5 w-3.5" />
       </TimelineIconButton>
-      <TimelineIconButton
-        label={`Reset zoom to ${ZOOM_LEVELS[DEFAULT_ZOOM_INDEX].label}`}
-        onClick={() => zoomToWindow(DEFAULT_WINDOW_MS)}
-        disabled={Math.abs(windowMs - DEFAULT_WINDOW_MS) < DEFAULT_WINDOW_MS * 0.01}
-      >
-        <RotateCcw className="h-3.5 w-3.5" />
-      </TimelineIconButton>
-      <TimelineIconButton
-        label={
-          isLoadingHistory
-            ? "Loading older activity…"
-            : hasMoreHistory
-              ? "Load older activity"
-              : "No older activity"
-        }
-        onClick={() => void loadOlder()}
-        disabled={isLoadingHistory || !hasMoreHistory}
-      >
-        {isLoadingHistory ? <Spinner className="size-3.5" /> : <History className="h-3.5 w-3.5" />}
-      </TimelineIconButton>
+      {tv ? null : (
+        <>
+          <TimelineIconButton
+            label={`Reset zoom to ${ZOOM_LEVELS[DEFAULT_ZOOM_INDEX].label}`}
+            onClick={() => zoomToWindow(DEFAULT_WINDOW_MS)}
+            disabled={Math.abs(windowMs - DEFAULT_WINDOW_MS) < DEFAULT_WINDOW_MS * 0.01}
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+          </TimelineIconButton>
+          <TimelineIconButton
+            label={
+              isLoadingHistory
+                ? "Loading older activity…"
+                : hasMoreHistory
+                  ? "Load older activity"
+                  : "No older activity"
+            }
+            onClick={() => void loadOlder()}
+            disabled={isLoadingHistory || !hasMoreHistory}
+          >
+            {isLoadingHistory ? (
+              <Spinner className="size-3.5" />
+            ) : (
+              <History className="h-3.5 w-3.5" />
+            )}
+          </TimelineIconButton>
+        </>
+      )}
     </>
   );
+  // TV mode keeps its two zoom buttons in the header on every width.
+  const zoomRow = isMobile && !tv;
 
   return (
     <HomeWidget
@@ -1138,11 +1171,12 @@ export function AgentActivityTimeline({
         <div className="flex shrink-0 items-center gap-1.5">
           {viewToggle}
           {liveButton}
-          {isMobile ? null : zoomControls}
+          {zoomRow ? null : zoomControls}
         </div>
       }
+      actionHidden={tv?.controlsHidden}
     >
-      {isMobile ? (
+      {zoomRow ? (
         <div className="flex shrink-0 items-center justify-end gap-1.5 border-b border-border-subtle px-3 py-1.5">
           {zoomControls}
         </div>

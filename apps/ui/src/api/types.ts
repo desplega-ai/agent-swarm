@@ -46,6 +46,7 @@ export type ModelSource =
   | "fallback:cli-unsupported:model"
   | "profile:task"
   | "profile:agent-default"
+  | "profile:group"
   | "profile:tier-alias";
 /**
  * One row of `GET /api/model-profiles`: a named harness, model and effort.
@@ -582,6 +583,8 @@ export interface AgentTask {
   modelAlias?: string;
   /** Model profile the creator asked for. */
   profile?: string;
+  /** Model group the creator asked for, resolved per agent at claim. */
+  modelGroup?: string;
   /** Model profile the server applied at claim (the ask, the agent default, or a tier alias). */
   resolvedProfile?: string;
   /** Provider-error fallback hops the work took, oldest first. */
@@ -2191,6 +2194,9 @@ export interface ScriptRun {
   objectScriptId?: string;
   objectId?: string;
   objectMethod?: string;
+  /** Set on a workflow swarm-script step's row: its run and step (output stays on the step). */
+  workflowRunId?: string;
+  sourceStepId?: string;
 }
 
 export type ScriptRunListItem = Omit<ScriptRun, "source" | "args" | "output">;
@@ -2999,6 +3005,8 @@ export interface ApprovalQuestion {
   options?: Array<{ value: string; label: string; description?: string }>;
   minSelections?: number;
   maxSelections?: number;
+  /** Select questions: also offer "Other" with a free-text answer, stored as the typed string. */
+  allowOther?: boolean;
   defaultValue?: boolean;
   config?: ApprovalConfigSettings;
 }
@@ -4573,6 +4581,7 @@ export type AppRow = Record<string, unknown> & {
 export type OnboardingStepId =
   | "connect"
   | "name"
+  | "source"
   | "ai"
   | "agents"
   | "memory"
@@ -4704,6 +4713,7 @@ export type OnboardingAction =
   | { action: "view"; step: OnboardingStepId }
   | { action: "complete"; step: "connect"; method: "api_key" }
   | { action: "complete"; step: "name"; method: "custom_name" | "default_name" }
+  | { action: "complete"; step: "source"; method: AcquisitionSource }
   | { action: "complete"; step: "ai"; method: OnboardingAiMethod }
   | { action: "complete"; step: "agents"; method: OnboardingAgentsMethod }
   | { action: "complete"; step: "integrations"; method: OnboardingIntegrationMethod }

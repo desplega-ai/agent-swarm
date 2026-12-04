@@ -30,6 +30,8 @@ import { AppFooter } from "./app-footer";
 import { AppHeader } from "./app-header";
 import { AppSidebar } from "./app-sidebar";
 import { useAccessCheck } from "./use-access-check";
+import { WrappedAutoOpen } from "./wrapped-auto-open";
+import { WrappedOverlayHost } from "./wrapped-overlay-host";
 
 /**
  * Phase 3: auto-pop the identity modal whenever:
@@ -154,6 +156,8 @@ export function RootLayout() {
             </SidebarProvider>
           </ContextPanelProvider>
           <CommandMenu />
+          <WrappedOverlayHost />
+          <WrappedAutoOpen />
         </CommandMenuProvider>
         <OnboardingRedirect />
         <IdentityGate />

@@ -1384,3 +1384,31 @@ files: 168 pass / 0 fail / 0 `test.failing`.
 | `Probe-checkpoint-throw.cfg` (new) | holds | 1,569,285 | - |
 | `Probe-checkpoint-throw-sweep.cfg` (new) | CX19 found (`AtMostOneExecuting`) | 188,706 | 28 |
 | `Probe-checkpoint-throw-sweep-control.cfg` (new, F14 off) | `CompletedRunQuiescent` violated (pre-#3851 stale `running` row) | 224,846 | 29 |
+
+## Sync with #3895 (`main` @ `410ba2c82`)
+
+#3895 passes a retried node's input aliases to its executor and its step validator
+(`executionCtx` in the retry poller), as the first attempt in `executeStep` already did; only the
+run context is checkpointed. The model has no run context and no aliases, so no guard, ordering
+or write path changes and the `.tla` and `.cfg` files are unchanged. ACTIONS.md re-pins every
+`retry-poller.ts` line after the three added lines (+3) and the `P5Unreadable` catch lines, which
+were three lines short.
+
+Every config keeps its verdict, and every config that holds keeps its distinct-state count, from
+the #3659 / #3843 / #3851 / #3857 run (tla2tools 2026.11.19, BFS, `-workers 4 -deadlock`,
+`-workers 8` for `Probe-join-retry-sweep.cfg`; the `.tla`, `.cfg` and jar hashes are unchanged,
+so every verdict comes from the cache). The same ten test files: 168 pass / 0 fail / 0
+`test.failing`.
+
+## Sync with #3907 (`main` @ `325a536fb`)
+
+#3907 keeps at least one active admin and rechecks access on live connections. In `src/be/db.ts`
+it adds one import, refuses to delete the last active admin (`assertNotLastAdmin` in
+`deleteUser`), and publishes a user access topic after a user is deactivated or deleted. None of
+it touches a workflow guard, ordering or write path, so the `.tla` and `.cfg` files are unchanged.
+ACTIONS.md re-pins every `db.ts` line (+1 from the import); the cited code is byte-identical.
+
+Every config keeps its verdict, and every config that holds keeps its distinct-state count, from
+the #3895 run (tla2tools 2026.11.19, BFS, `-workers 4 -deadlock`, `-workers 8` for
+`Probe-join-retry-sweep.cfg`; the `.tla`, `.cfg` and jar hashes are unchanged, so every verdict
+comes from the cache). The same ten test files: 168 pass / 0 fail / 0 `test.failing`.

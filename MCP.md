@@ -2615,12 +2615,14 @@ Archives a Slack channel. Channels that are already archived are treated as a su
 
 **List Slack channels**
 
-List Slack channels the bot is a member of. Use this to discover available channels for reading messages.
+List channels visible to the Slack bot, or find a channel ID by exact name. Pass nextCursor as cursor to continue.
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
 | `types` | `array` | No | - | Filter by channel types. Options: public (public channels), private (private channels), dm (direct messages), mpim (group DMs). Default: all types. |
-| `limit` | `number` | No | 100 | Maximum number of channels to retrieve (default: 100, max: 200). |
+| `limit` | `number` | No | 100 | Maximum channels to scan per call (default: 100, max: 1000). |
+| `name` | `string` | No | - | Exact Slack channel name, case-insensitive, with an optional leading #. |
+| `cursor` | `string` | No | - | Resume from a previous nextCursor. |
 
 ### slack-upload-file
 

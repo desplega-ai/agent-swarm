@@ -199,7 +199,7 @@ export class SqliteSavingsRepository extends BaseSavingsRepository {
     return this.via(reader).query(
       sql`SELECT ${bucketOf(sql`"startedAt"`, bucket)} d, coalesce("scriptName",${literal(filter.inlineName)}) nm, count(*) n, sum("apiEndpointId" IS NOT NULL) api,
       sum((julianday(coalesce("finishedAt","startedAt"))-julianday("startedAt"))*86400) secs
-      FROM script_runs WHERE "startedAt">=${span.start} AND "startedAt"<${span.end}${one} GROUP BY 1,2`,
+      FROM script_runs WHERE "workflowRunId" IS NULL AND "startedAt">=${span.start} AND "startedAt"<${span.end}${one} GROUP BY 1,2`,
     );
   }
 
@@ -264,7 +264,7 @@ export class SqliteSavingsRepository extends BaseSavingsRepository {
     return this.via(reader).query(
       sql`SELECT p."workflowId" pid, coalesce(r."scriptName",${literal(inlineName)}) nm, count(*) n FROM script_runs r INDEXED BY "idx_script_runs_sourceStep_started"
       JOIN workflow_run_steps s ON s.id=r."sourceStepId" JOIN workflow_runs p ON p.id=s."runId"
-      WHERE r."sourceStepId" IS NOT NULL AND r."startedAt">=${span.start} AND r."startedAt"<${span.end} GROUP BY 1,2`,
+      WHERE r."sourceStepId" IS NOT NULL AND r."workflowRunId" IS NULL AND r."startedAt">=${span.start} AND r."startedAt"<${span.end} GROUP BY 1,2`,
     );
   }
 

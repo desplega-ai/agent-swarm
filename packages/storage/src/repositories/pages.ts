@@ -706,7 +706,7 @@ export abstract class BasePagesRepository implements PagesRepository {
     const sets: SqlQuery[] = [];
     if (u.title !== undefined) sets.push(sql`title = ${u.title}`);
     if (u.description !== undefined) sets.push(sql`description = ${u.description}`);
-    if (u.definition !== undefined) sets.push(sql`definition = ${u.definition}`);
+    if (u.definition !== undefined) sets.push(sql`definition = ${jsonText(u.definition)}`);
     if (u.slug !== undefined) sets.push(sql`slug = ${u.slug}`);
     sets.push(sql`"updatedAt" = ${updatedAt}`);
     return this.db.get<MetricRow>(

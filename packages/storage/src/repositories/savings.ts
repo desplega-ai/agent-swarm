@@ -690,7 +690,7 @@ export abstract class BaseSavingsRepository implements SavingsRepository {
   ): Promise<number> {
     // Starts the text with the statement: a reader may recognise the scan's opening count.
     const rows = await this.via(reader).query<{ n: number }>(
-      sql`SELECT count(*) n FROM script_runs WHERE "startedAt">=${span.start} AND "startedAt"<${span.end}${
+      sql`SELECT count(*) n FROM script_runs WHERE "workflowRunId" IS NULL AND "startedAt">=${span.start} AND "startedAt"<${span.end}${
         filter.scriptName === undefined
           ? EMPTY
           : sql` AND coalesce("scriptName", ${filter.inlineName})=${filter.scriptName}`

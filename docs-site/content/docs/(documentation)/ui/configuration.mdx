@@ -30,7 +30,8 @@ Use `admin`, `requester`, `viewer`, or an existing custom role without operator-
 Saving or resetting the setting requires a user session with full access.
 
 The server uses the stored global value first, then the deployment environment value, then `admin`.
-The server assigns `admin` if the configured role is ineligible or no other active user has full access.
+The server assigns `admin` while no other active user has full access.
+If the configured role does not exist or cannot be a default, the server assigns `viewer`.
 Invites use their explicit role. Existing role assignments stay in place, and changes apply without a restart.
 
 ### Runtime tokens
@@ -111,7 +112,7 @@ Workers read all four keys live, so a saved change needs no restart. Rules and l
 | Security & access | `RESTRICT_WORKER_WRITES`, `COMPANY_EMAIL_DOMAINS` (see below), `RBAC_ENABLED`, `BUDGET_ADMISSION_DISABLED`, `BOOT_SCRUB_MODE` (see below), `EXTENSION_ALLOW_INLINE_INSTALL`, `MCP_OAUTH_ALLOW_PRIVATE_HOSTS`, `MCP_USER_EVENTS_ALLOW_PRIVATE_CALLBACKS`, `CORS_ALLOWED_ORIGINS` (custom list replaces hosted/dev defaults; unset or blank uses defaults), `PAGES_FRAME_ANCESTORS` (extra origins that may iframe public pages) |
 | Workflows & scheduler | `WORKFLOW_MAX_ITERATIONS`, `WORKFLOW_INPUT_ENV_ALLOWLIST`, `SCHEDULER_INTERVAL_MS`, `SYSTEM_ONE_DEFAULT_PROVIDER`, `SYSTEM_ONE_EXTRACT_DEFAULT_PROVIDER`, `FOLLOW_UP_GATE_MODE`, `FOLLOW_UP_GATE_SCHEDULE_IDS`, `FOLLOW_UP_GATE_ENFORCE_SCHEDULE_IDS`, `FOLLOW_UP_GATE_VERIFIER_SCRIPT`, `SCRIPT_EXECUTOR`, `SCRIPT_QUICKJS_POOL_SIZE`, `SCRIPT_EGRESS_ALLOW_PRIVATE`, `SCRIPT_EGRESS_ALLOWLIST`, `SEED_AUTOMATIONS_ENABLED`, `SEED_SCRIPTS_ENABLED`, `SEED_SKILLS_ENABLED`, `SEED_WORKFLOWS_ENABLED`, `SEED_SCHEDULES_ENABLED`, `EXTENSION_HANDLER_TIMEOUT_MS`, `EXTENSION_MAX_CONSECUTIVE_FAILURES` |
 | Telemetry & observability | `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_SERVICE_NAME`, `OTEL_TRACE_DB_STATEMENTS`, `OTEL_EXPORT_API_LOGS`, `OTEL_PG_METRICS`, `OTEL_SWARM_METRICS`, `EVENT_LOOP_STALL_WARN_MS`, `ANONYMIZED_TELEMETRY`, `IMPROVEMENTS_ENABLED` |
-| Branding & URLs | `SWARM_ORG_NAME`, `SWARM_ORG_WEBSITE`, `SWARM_ORG_TEAM_SIZE`, `SWARM_ORG_USE_CASE`, `SWARM_ORG_ACQUISITION_SOURCE`, `SWARM_BRAND_COLOR`, `SWARM_ORG_LOGO_URL`, `APP_URL`, `DASHBOARD_URL` (deprecated), the "Show our logo on agent-swarm.dev" switch (`SWARM_USED_BY_CONSENT`), and the public ranking opt-in (`PUBLIC_RANKING_ENABLED`) |
+| Branding & URLs | `SWARM_ORG_NAME`, `SWARM_ORG_WEBSITE`, `SWARM_ORG_TEAM_SIZE`, `SWARM_ORG_USE_CASE`, `SWARM_ORG_ACQUISITION_SOURCE`, `SWARM_ORG_ACQUISITION_DETAIL`, `SWARM_BRAND_COLOR`, `SWARM_ORG_LOGO_URL`, `APP_URL`, `DASHBOARD_URL` (deprecated), the "Show our logo on agent-swarm.dev" switch (`SWARM_USED_BY_CONSENT`), and the public ranking opt-in (`PUBLIC_RANKING_ENABLED`) |
 
 `BOOT_SCRUB_MODE` decides what happens to stored rows when a release adds secret-redaction rules. `backfill` (the default) re-scrubs logs, tasks, memory, events and workflow state in the background. The sweep rests between short slices, rests longer while the API is busy and shorter while it is idle, and resumes where it stopped after a restart. `forward-only` applies the new rules to rows written from then on and reads no stored row. It records each skipped rules version in `seed_state` (`boot-scrub-skipped-v<N>`, with a fingerprint of the rule tables). Switching back to `backfill` and restarting sweeps every skipped version in one pass. Switching to `forward-only` also stops a sweep that is running, and a later `backfill` resumes it from its cursor.
 
@@ -607,6 +608,15 @@ The sweep timed gaps between successive task starts. It did not time prep or a s
 
 With 24 tasks waiting, claims outran starts, so the start rate is 1.6 per second. The rule then estimates `ceil(3.0 × 1.6) = 5` slots, against `floor(20 / 3) = 6` for the guide cap. Treat 5 as a rough estimate: the observed knee was 6.
 
+Production check: one lead worker moved from 1 to 4 prep slots. Pickup is the time from task creation to its first progress update. A burst task had at least 2 other tasks for the same worker created in the 60 seconds before it. Before is the 3 days up to the change, after is the following 24 hours:
+
+| Burst pickup | Tasks | Median | Slowest 10% |
+|---|---|---|---|
+| Before, 1 slot | 41 | 9.3 s | 60.6 s |
+| After, 4 slots | 9 | 9.2 s | 22.6 s |
+
+Only 9 burst tasks arrived after the change, so the drop is suggestive, not proven. Pickup for tasks outside a burst stayed at about 9 s median.
+
 ## Task titles
 
 `TASK_AUTO_TITLE_ENABLED` (boolean, default `true`, applies on save) gives every new task a short display title. Right after a task is created, the API sends the prompt to a small model and stores the answer as the task title. The sessions sidebar and task lists show that title instead of the first line of the prompt. A title a person sets (session rename) is never replaced, and a prompt shorter than 48 characters keeps the prompt as its title.
@@ -824,6 +834,9 @@ These optional global settings use the existing `PUT /api/config` endpoint. An e
 | `SWARM_ORG_TEAM_SIZE` | `1` (Solo), `2-10`, `11-50`, `51+` |
 | `SWARM_ORG_USE_CASE` | `features`, `bugs`, `review`, `ops`, `docs`, `data`, `content`, `research`, `seo`, `admin` |
 | `SWARM_ORG_ACQUISITION_SOURCE` | `search`, `github`, `social`, `colleague`, `newsletter`, `event`, `ai_assistant`, `hacker_news`, `other` |
+| `SWARM_ORG_ACQUISITION_DETAIL` | Free text behind `other`, at most 120 characters. Telemetry never gets it. |
+
+Setup asks for the acquisition source in its "Found us" step. When setup skipped it, Home asks admins once with a "One quick question" card until it is set or dismissed. Both send the answer to the Agent Swarm team's feedback channel (`feedback_endpoint`, default Desplega's proxy), even with telemetry off. The setup step also sends the `other` text.
 
 A website, team size, and use case enable the full fleet benchmark. The API sends team size and use case as peer filters only when telemetry is on. The use cases `content`, `research`, `seo`, and `admin` compare against the whole fleet until the telemetry catalog lists them.
 
@@ -910,3 +923,7 @@ The seven `SLACK_REACTION_*` settings and `SLACK_STATUS_ICON_COMPLETED` support 
 Click **No icon** to remove this icon. Otherwise, enter an emoji shortcode such as `:eyes:`. If Slack rejects a reaction's emoji name, the reaction falls back to its default. The completed text icon renders the value as `:name:`; unknown emoji names appear literally, without a fallback. Remove the saved value to restore the deployment setting or default.
 
 Global saves apply through automatic reload. Empty or whitespace-only deployment values also disable; absent variables use defaults. Existing empty values now disable instead of falling back. Malformed nonempty shortcodes are rejected when saving. See [Slack reactions](/docs/integrations/slack) for lifecycle behavior and the existing limitation when changing acceptance names during an active task.
+
+## OpenAI Decisions gateway
+
+Set `OPENAI_DECISIONS_BASE_URL` in **Settings → Configuration** to a versioned base such as `https://gateway.example.com/v1`. The server appends `/decisions` and uses the global secret `OPENAI_DECISIONS_API_KEY` for bearer authentication. The setting applies to workflows and the Slack reply gate when they select the OpenAI provider. To evaluate the gate, use `{"provider":"openai","mode":"shadow"}`. A global setting overrides the deployment environment. The default is `https://api.openai.com/v1`.
