@@ -187,7 +187,7 @@ if (import.meta.main) {
   if (errors.length > 0) {
     console.error(`[docs-index] ${errors.length} page(s) break the coverage rules:`);
     for (const error of errors) console.error(`  - ${error}`);
-    console.error("See docs-site/CLAUDE.md for the `agent` frontmatter.");
+    console.error("See docs-site/CONTRIBUTING.md for agent frontmatter.");
     process.exit(1);
   }
 

@@ -1,0 +1,1 @@
+[Contributor instruction audit, scorecard, and replay archive](https://live.agent-fs.dev/file/~/648a5f3c-35c8-4f11-8673-b89de52cd6bd/2faf73ba-4eee-4472-8b3b-359c4ed6bfbb/thoughts/taras/research/2026-12-04-instruction-ablation-pr-3944/report.md)

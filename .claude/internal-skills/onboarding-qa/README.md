@@ -1,8 +1,3 @@
----
-name: onboarding-qa
-description: Maintainer QA for the new-user onboarding of agent-swarm. It spins up a throwaway Hetzner box and runs one of four modes. Mode install lets a headless Claude Code follow the landing-page prompt while you play a persona. Mode ui installs a clean swarm with the one-shot installer, then walks the dashboard /setup flow with agent-browser. Mode stack deploys the full self-hosted Compose stack (lead, workers, agent-fs, MinIO, Caddy HTTPS) on a real agent-swarm.dev subdomain in about 5 minutes. Mode record records the onboarding demo takes for the videos repo (the install typed into a browser terminal, /setup as the owner, the invite as a teammate) on a box that sends no telemetry. Each run ends with a friction report, a telemetry check against the desplega-labs ClickHouse, and teardown. Use when asked to "test onboarding", "test the install as a new user", "try the landing prompt on a fresh box", "QA /setup", "run an onboarding pass", "spin up a demo swarm", "deploy a swarm with a lead, a worker, agent-fs and MinIO on a server", "put a swarm on <name>.agent-swarm.dev", "record the onboarding demo", "re-record the install take", "capture the dashboard for the video", or to check what real users see when they install.
----
-
 # Onboarding QA
 
 Find what stops a new user before they do. Each run is one persona on one fresh box.

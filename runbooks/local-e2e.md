@@ -1,26 +1,18 @@
----
-name: swarm-local-e2e
-description: Guide for running local E2E tests with API server, Docker lead/worker containers, task creation, log verification, UI dashboard, and cleanup
----
-
 # Local E2E Testing Guide
 
 Run full end-to-end tests of the agent swarm locally with a real API server and Docker containers.
 
-## When to Use This Skill
+## Choose a scenario
 
-This skill should be invoked in two modes:
+Use the flow that exercises the change.
 
-1. **User-requested QA**: The user asks you to run E2E tests, verify a feature, or QA a specific flow. Follow the steps below targeting what they asked for.
-
-2. **Automated change verification**: After implementing changes that touch the API, runner, polling, task lifecycle, session logs, Docker entrypoint, or worker/lead behavior — use this skill proactively to verify the changes work end-to-end. Determine what's testable based on the diff:
-   - **Task lifecycle changes** (poll, runner, store-progress): Create assigned + pool tasks, verify they complete and have correct logs
-   - **Session log changes**: Run two sequential tasks on the same agent, verify log isolation (unique sessionIds, no cross-contamination)
-   - **Docker / entrypoint changes**: Build image, start containers, verify boot logs and registration
-   - **UI changes**: Start the dashboard, use agent-browser to verify rendering
-   - **API endpoint changes**: Call the endpoint directly and verify the response
-
-You do not need to run every step — pick the subset relevant to the changes being tested.
+| Change | Observe |
+|---|---|
+| Task lifecycle | Create an assigned task and a pool task. Check completion and logs. |
+| Session logs | Run two sequential tasks on one agent. Check their session IDs and log isolation. |
+| Docker entrypoint | Build the image, start containers, and check registration and boot logs. |
+| Dashboard | Start the dashboard and verify the interaction in the browser. |
+| HTTP endpoint | Call the endpoint and check its response. |
 
 ## Prerequisites
 

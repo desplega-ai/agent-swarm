@@ -980,14 +980,7 @@ const tableRowActionSchema = z.object({
   variant: z
     .enum(["default", "secondary", "outline", "ghost", "destructive", "destructive-outline"])
     .optional(),
-  /**
-   * Gate the action behind an `AlertDialog` (apps/ui/CLAUDE.md: destructive actions
-   * MUST confirm — no click-again patterns). Omitted → confirmation is implied
-   * for `destructive` / `destructive-outline` variants and skipped otherwise,
-   * so a JSON author cannot accidentally ship a one-click delete. `false`
-   * opts a destructive-looking-but-reversible action out — but never a chain
-   * containing `app.mutate` with `op: "delete"`: row deletes are unrecoverable,
-   * so they always confirm.
+  /** Destructive variants request confirmation by default. A row deletion always requires confirmation.
    */
   confirm: z
     .union([
