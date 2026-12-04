@@ -3498,7 +3498,12 @@ export interface paths {
                         status: "synced" | "failed";
                         error?: string;
                         fieldDigests?: {
-                            [key: string]: string;
+                            soulMd?: string;
+                            identityMd?: string;
+                            toolsMd?: string;
+                            heartbeatMd?: string;
+                            claudeMd?: string;
+                            setupScript?: string;
                         };
                     };
                 };

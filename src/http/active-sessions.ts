@@ -19,6 +19,7 @@ import {
   listProfileSyncReceipts,
   profileDigest,
   recordProfileSyncReceipts,
+  SYNCED_PROFILE_FIELDS,
 } from "../be/db/profile-sync-receipts";
 import {
   type ActiveSession,
@@ -196,7 +197,10 @@ const createProfileSyncReceipts = route({
     taskIds: z.array(z.string().min(1)).min(1).max(100),
     status: z.enum(["synced", "failed"]),
     error: z.string().max(2000).optional(),
-    fieldDigests: z.record(z.string(), z.string().regex(/^[0-9a-f]{64}$/)).optional(),
+    // Keys limited to the synced fields, so a receipt row stays a few hundred bytes.
+    fieldDigests: z
+      .partialRecord(z.enum(SYNCED_PROFILE_FIELDS), z.string().regex(/^[0-9a-f]{64}$/))
+      .optional(),
   }),
   responses: {
     201: {
