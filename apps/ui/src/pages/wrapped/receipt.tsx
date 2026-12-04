@@ -95,6 +95,18 @@ function Barcode({
 }
 
 /** A receipt line: label, dotted leader, value. `tall` is ESC/POS double height. */
+/** A value struck out with a marker: the row stays, the number does not show. */
+function Redacted({ ch }: { ch: number }) {
+  return (
+    <span
+      role="img"
+      aria-label="hidden"
+      className="inline-block h-[0.72em] rounded-[2px] bg-(--wrapped-ink) align-baseline"
+      style={{ width: `${Math.max(4, Math.min(ch, 16))}ch` }}
+    />
+  );
+}
+
 function Row({
   label,
   value,
@@ -221,7 +233,8 @@ export function Receipt({
   const delivered = shipLog?.delivered ?? null;
   const longest = rhythm?.longestSessions?.[0] ?? null;
   const who = person ? (hideNames ? "A TEAMMATE" : person.name.toUpperCase()) : null;
-  const showMoney = !hideCost && (subs != null || auto != null);
+  // Hidden values stay as marker bars, so the paper keeps one size in every state.
+  const hasMoney = subs != null || auto != null;
   const total = person?.totalTasks ?? climb?.totalTasks ?? null;
   // "A TEAMMATE" is not a name: a hidden name prints the swarm code.
   const serial =
@@ -390,9 +403,9 @@ export function Receipt({
                   <div className="mt-1 text-center text-[46px] font-bold leading-[54px] tracking-[0.02em]">
                     WRAPPED {year}
                   </div>
-                  {swarmName && !hideNames ? (
+                  {swarmName ? (
                     <div className="truncate text-center font-bold tracking-[0.08em]">
-                      {swarmName.toUpperCase()}
+                      {hideNames ? <Redacted ch={swarmName.length} /> : swarmName.toUpperCase()}
                     </div>
                   ) : null}
                   <div className="text-center text-(--wrapped-ink-dim)">
@@ -435,25 +448,29 @@ export function Receipt({
                     <Row label="LONGEST SESSION" value={`${fmtInt(longest.tasks)} TASKS`} />
                   ) : null}
 
-                  {showMoney || subs?.multiple != null ? <Dash /> : null}
-                  {subs && !hideCost ? (
-                    <Row label="SAVED BY SUBSCRIPTIONS" value={fmtUsd(subs.savedUsd)} bold />
+                  {hasMoney ? <Dash /> : null}
+                  {subs ? (
+                    <Row
+                      label="SAVED BY SUBSCRIPTIONS"
+                      value={hideCost ? <Redacted ch={7} /> : fmtUsd(subs.savedUsd)}
+                      bold
+                    />
                   ) : null}
                   {subs?.multiple != null ? (
                     <Row
                       label="PLANS PAID BACK"
                       value={fmtMultiple(subs.multiple).toUpperCase()}
-                      sub={!hideCost}
+                      sub
                     />
                   ) : null}
-                  {auto && !hideCost ? (
+                  {auto ? (
                     <Row
                       label={`SAVED BY AUTOMATION, ${auto.windowDays} DAYS`}
-                      value={fmtUsd(auto.savedUsd)}
+                      value={hideCost ? <Redacted ch={7} /> : fmtUsd(auto.savedUsd)}
                       bold
                     />
                   ) : null}
-                  {showMoney ? (
+                  {hasMoney ? (
                     <div className="mt-2 text-[19px] leading-[26px] text-(--wrapped-ink-dim)">
                       *AT LIST PRICES. A RECEIPT, NOT AN INVOICE.
                     </div>
