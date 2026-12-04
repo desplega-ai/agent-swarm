@@ -175,6 +175,22 @@ describe("task lifecycle events and the bound task row", () => {
     expect((await getWorkflowRun(runId))!.status).toBe("waiting");
   });
 
+  test("task.completed naming another run leaves both runs waiting", async () => {
+    const a = await waitingRun();
+    const b = await waitingRun();
+    await completeTask(a.taskId, "real output");
+    bus.emit("task.completed", {
+      taskId: a.taskId,
+      output: "real output",
+      workflowRunId: b.runId,
+      workflowRunStepId: a.stepId,
+    });
+    await settle();
+    expect(await stepStatus(a.runId, a.stepId)).toBe("waiting");
+    expect((await getWorkflowRun(a.runId))!.status).toBe("waiting");
+    expect((await getWorkflowRun(b.runId))!.status).toBe("waiting");
+  });
+
   test("task.cancelled without a taskId leaves the run waiting", async () => {
     const { runId, stepId } = await waitingRun();
     bus.emit("task.cancelled", { workflowRunId: runId, workflowRunStepId: stepId });
