@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
+import { decryptSecret, getEncryptionKey } from "../be/crypto";
 import { deleteSwarmConfigByKey, recordKeyValidation, upsertSwarmConfig } from "../be/db";
 import { getStorage } from "../be/storage";
 import {
@@ -17,6 +18,7 @@ import {
 } from "../providers/antigravity-oauth/storage";
 import {
   deriveAntigravityKeySuffix,
+  parseAntigravityCredentials,
   registerAntigravityCredentialSecrets,
 } from "../providers/antigravity-oauth/token-file";
 import type { AntigravityOAuthCredentials } from "../providers/antigravity-oauth/types";
@@ -106,6 +108,12 @@ type ActiveFlow =
       timer: ReturnType<typeof setTimeout>;
     }
   | {
+      kind: "completing";
+      expiresAt: number;
+      timer: ReturnType<typeof setTimeout>;
+      session?: AgyCliOAuthSession;
+    }
+  | {
       kind: "cli";
       expiresAt: number;
       timer: ReturnType<typeof setTimeout>;
@@ -122,7 +130,7 @@ const activeFlows = new Map<string, ActiveFlow>();
 
 function evictOldestReadyFlow(): boolean {
   for (const [id, entry] of activeFlows) {
-    if (entry.kind === "starting") continue;
+    if (entry.kind === "starting" || entry.kind === "completing") continue;
     const evicted = takeActiveFlow(id);
     if (evicted?.kind === "cli") void evicted.session.cancel();
     return true;
@@ -130,10 +138,17 @@ function evictOldestReadyFlow(): boolean {
   return false;
 }
 
+function cancelEntrySession(entry: ActiveFlow): Promise<void> | undefined {
+  if (entry.kind === "cli") return entry.session.cancel();
+  if (entry.kind === "completing" && entry.session) return entry.session.cancel();
+  return undefined;
+}
+
 function registerActiveFlow(
   flowId: string,
   entry:
     | { kind: "starting"; expiresAt: number }
+    | { kind: "completing"; expiresAt: number; session?: AgyCliOAuthSession }
     | { kind: "cli"; expiresAt: number; session: AgyCliOAuthSession }
     | { kind: "direct"; expiresAt: number; flow: DirectGoogleOAuthFlow },
 ): boolean {
@@ -149,9 +164,7 @@ function registerActiveFlow(
     const current = activeFlows.get(flowId);
     if (!current) return;
     activeFlows.delete(flowId);
-    if (current.kind === "cli") {
-      void current.session.cancel();
-    }
+    void cancelEntrySession(current);
   }, FLOW_TTL_MS);
   timer.unref?.();
   activeFlows.set(flowId, { ...entry, timer });
@@ -172,9 +185,7 @@ function sweepExpiredFlows(): void {
     if (entry.expiresAt <= now) {
       activeFlows.delete(id);
       clearTimeout(entry.timer);
-      if (entry.kind === "cli") {
-        void entry.session.cancel();
-      }
+      void cancelEntrySession(entry);
     }
   }
 }
@@ -185,9 +196,7 @@ export async function resetAntigravityAuthFlowsForTesting(): Promise<void> {
   activeFlows.clear();
   for (const entry of entries) {
     clearTimeout(entry.timer);
-    if (entry.kind === "cli") {
-      await entry.session.cancel();
-    }
+    await cancelEntrySession(entry);
   }
 }
 
@@ -205,13 +214,46 @@ async function persistCredentials(
 ): Promise<{ slot: number; configKey: string }> {
   registerAntigravityCredentialSecrets(creds);
   return await getStorage().transaction(async () => {
-    const configKeys = await getStorage().repos.config.listConfigs({ scope: "global" });
-    const existingKeys = new Set(configKeys.map((config) => config.key));
+    const existingRows = await getStorage().repos.config.listAntigravityOauthConfigs();
+    const existingKeys = new Set(existingRows.map((config) => config.key));
     const slot = requestedSlot ?? firstFreeSlot(existingKeys);
     if (slot === null) {
       throw new Error("No Antigravity OAuth slots are available");
     }
     const configKey = antigravityOAuthKeyForSlot(slot);
+    const keySuffix = deriveAntigravityKeySuffix(creds, slot);
+
+    // If replacing a different account at this slot, retire the previous
+    // account's api_key_status row so its spend cap or auth-failure state
+    // never carries over to the new account.
+    const existingAtSlot = existingRows.filter(
+      (row) => row.key === configKey || (slot === 0 && row.key === "antigravity_oauth"),
+    );
+    const existingSuffixes = existingAtSlot
+      .map((row) => {
+        try {
+          const raw = row.encrypted ? decryptSecret(row.value, getEncryptionKey()) : row.value;
+          const parsed = parseAntigravityCredentials(raw);
+          return parsed ? deriveAntigravityKeySuffix(parsed, slot) : null;
+        } catch {
+          return null;
+        }
+      })
+      .filter((s): s is string => Boolean(s));
+    const sameAccountRefresh = existingSuffixes.includes(keySuffix);
+    if (existingAtSlot.length > 0 && !sameAccountRefresh) {
+      for (const oldSuffix of existingSuffixes) {
+        await getStorage().repos.config.deleteGlobalKeysAtSlot(
+          "ANTIGRAVITY_OAUTH",
+          slot,
+          oldSuffix,
+        );
+      }
+      if (existingSuffixes.length === 0) {
+        await getStorage().repos.config.deleteGlobalKeysAtSlot("ANTIGRAVITY_OAUTH", slot, null);
+      }
+    }
+
     await upsertSwarmConfig({
       scope: "global",
       key: configKey,
@@ -222,7 +264,6 @@ async function persistCredentials(
     if (slot === 0 && existingKeys.has("antigravity_oauth")) {
       await deleteSwarmConfigByKey("global", null, "antigravity_oauth");
     }
-    const keySuffix = deriveAntigravityKeySuffix(creds, slot);
     await recordKeyValidation(
       "ANTIGRAVITY_OAUTH",
       [{ keyIndex: slot, keySuffix, ok: true }],
@@ -327,8 +368,8 @@ export async function handleAntigravityOAuthAuth(
     if (!(await ensureConfigAdmin(req, res, "config.write.any"))) return true;
 
     sweepExpiredFlows();
-    const entry = takeActiveFlow(parsed.params.flowId);
-    if (!entry || entry.kind === "starting") {
+    const existing = activeFlows.get(parsed.params.flowId);
+    if (!existing || existing.kind === "starting" || existing.kind === "completing") {
       jsonError(res, "Antigravity sign-in flow not found or expired. Start sign-in again.", 404);
       return true;
     }
@@ -336,35 +377,46 @@ export async function handleAntigravityOAuthAuth(
     const rawInput = parsed.body.code.trim();
     const extracted = parseAntigravityAuthorizationInput(rawInput);
     if (!extracted.code) {
-      if (entry.kind === "cli") void entry.session.cancel();
+      const removed = takeActiveFlow(parsed.params.flowId);
+      if (removed?.kind === "cli") void removed.session.cancel();
       jsonError(res, "Paste the authorization code or the full callback URL.", 400);
       return true;
     }
     registerVolatileSecret(extracted.code, "antigravity-auth-code");
 
+    // Hold the concurrency reservation until the CLI subprocess exits so
+    // overlapping completions + new starts cannot exceed MAX_CONCURRENT_FLOWS.
+    registerActiveFlow(parsed.params.flowId, {
+      kind: "completing",
+      expiresAt: existing.expiresAt,
+      session: existing.kind === "cli" ? existing.session : undefined,
+    });
+
     let creds: AntigravityOAuthCredentials;
     try {
-      if (entry.kind === "direct") {
-        if (extracted.state && extracted.state !== entry.flow.state) {
+      if (existing.kind === "direct") {
+        if (extracted.state && extracted.state !== existing.flow.state) {
           jsonError(res, "OAuth state mismatch. Start sign-in again.", 400);
           return true;
         }
         creds = await exchangeDirectGoogleAuthCode({
           code: extracted.code,
-          verifier: entry.flow.verifier,
-          redirectUri: entry.flow.redirectUri,
-          clientId: entry.flow.clientId,
-          clientSecret: entry.flow.clientSecret,
-          tokenUrl: entry.flow.tokenUrl,
-          userInfoUrl: entry.flow.userInfoUrl,
+          verifier: existing.flow.verifier,
+          redirectUri: existing.flow.redirectUri,
+          clientId: existing.flow.clientId,
+          clientSecret: existing.flow.clientSecret,
+          tokenUrl: existing.flow.tokenUrl,
+          userInfoUrl: existing.flow.userInfoUrl,
         });
       } else {
-        creds = await entry.session.complete(rawInput);
+        creds = await existing.session.complete(rawInput);
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       jsonError(res, scrubSecrets(message).slice(0, 300), 502);
       return true;
+    } finally {
+      takeActiveFlow(parsed.params.flowId);
     }
 
     try {
@@ -389,9 +441,7 @@ export async function handleAntigravityOAuthAuth(
 
     const entry = takeActiveFlow(parsed.params.flowId);
     if (entry) {
-      if (entry.kind === "cli") {
-        await entry.session.cancel();
-      }
+      await cancelEntrySession(entry);
       cancelAuthFlow.respond(res, 200, { cancelled: true });
       return true;
     }

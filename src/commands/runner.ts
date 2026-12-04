@@ -2266,14 +2266,23 @@ export async function resolveAntigravityOAuthCredentialInfo(
       if (slots.length > 0) {
         const allSlotIndices = slots.map((s) => s.slot);
         const totalKeys = Math.max(...allSlotIndices) + 1;
+        const slotByIndex = new Map(slots.map((s) => [s.slot, s]));
+        const keySuffixes = Array.from({ length: totalKeys }, (_, idx) => {
+          const entry = slotByIndex.get(idx);
+          return entry ? deriveAntigravityKeySuffix(entry.creds, idx) : "";
+        });
         let availableIndices: number[] | undefined;
         let spendCappedIndices: number[] | undefined;
         let authFailureFence: number | undefined;
         try {
-          const resp = await fetch(
-            `${apiUrl}/api/keys/available?keyType=ANTIGRAVITY_OAUTH&totalKeys=${totalKeys}`,
-            { headers: { Authorization: `Bearer ${apiKey}` } },
-          );
+          const params = new URLSearchParams({
+            keyType: "ANTIGRAVITY_OAUTH",
+            totalKeys: String(totalKeys),
+            keySuffixes: keySuffixes.join(","),
+          });
+          const resp = await fetch(`${apiUrl}/api/keys/available?${params.toString()}`, {
+            headers: { Authorization: `Bearer ${apiKey}` },
+          });
           if (resp.ok) {
             const data = (await resp.json()) as {
               availableIndices: number[];
@@ -5201,6 +5210,9 @@ export async function spawnProviderProcess(
     // nonexistent config-store entry for a standalone auth.json (#1102).
     codexSlot: oauthIsPoolBacked ? oauthSelection?.index : undefined,
     antigravitySlot: antigravityOAuth?.isPoolBacked ? antigravityOAuth.selection.index : undefined,
+    antigravityKeySuffix: antigravityOAuth?.isPoolBacked
+      ? antigravityOAuth.selection.keySuffix
+      : undefined,
     contextKey: opts.contextKey,
     reasoningEffort: reasoningEffortOverride,
     onPromptSkill: skillInvokes.promptSkill,

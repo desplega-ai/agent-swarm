@@ -65,7 +65,7 @@ const createAccount = route({
   tags: ["Antigravity OAuth"],
   rbac: { permission: "config.write.any" },
   body: z.object({
-    credentials: z.unknown(),
+    credentials: z.union([z.string().min(1), z.record(z.string(), z.unknown())]),
     slot: z.number().int().min(0).max(MAX_ANTIGRAVITY_OAUTH_SLOT).optional(),
   }),
   responses: {
@@ -146,12 +146,9 @@ async function accountsResponse(): Promise<AntigravityAccountsResponse> {
     account.email = creds.id_token_email ?? null;
     account.authMethod = creds.auth_method;
     account.tier = creds.user_tier ?? null;
-    const slotStatuses = statuses.filter(
-      (entry) => entry.keySuffix === account.suffix || entry.keyIndex === row.slot,
-    );
-    const status = slotStatuses.find((entry) => entry.keySuffix === account.suffix);
-    const benched = slotStatuses.some(
-      (entry) => entry.consecutiveAuthFailures >= 2 && entry.status === "rate_limited",
+    const status = statuses.find((entry) => entry.keySuffix === account.suffix);
+    const benched = Boolean(
+      status && status.consecutiveAuthFailures >= 2 && status.status === "rate_limited",
     );
     account.status = benched ? "needs_login" : status ? "ok" : "unchecked";
     accounts.push(account);
@@ -233,6 +230,31 @@ export async function handleAntigravityOAuthAccounts(
       }
 
       const configKey = antigravityOAuthKeyForSlot(slot);
+      const keySuffix = deriveAntigravityKeySuffix(creds, slot);
+      // If replacing a different account in this slot, retire the previous
+      // account's key_status row so its spend cap or auth-failure state never
+      // leaks onto the newly connected account.
+      const existingAtSlot = existingRows.filter((row) => rowSlotNumber(row.key) === slot);
+      const existingSuffixes = existingAtSlot
+        .map((row) => {
+          const existingCreds = readRowCredentials(row);
+          return existingCreds ? deriveAntigravityKeySuffix(existingCreds, slot) : null;
+        })
+        .filter((s): s is string => Boolean(s));
+      const sameAccountRefresh = existingSuffixes.includes(keySuffix);
+      if (existingAtSlot.length > 0 && !sameAccountRefresh) {
+        for (const oldSuffix of existingSuffixes) {
+          await getStorage().repos.config.deleteGlobalKeysAtSlot(
+            "ANTIGRAVITY_OAUTH",
+            slot,
+            oldSuffix,
+          );
+        }
+        if (existingSuffixes.length === 0) {
+          await getStorage().repos.config.deleteGlobalKeysAtSlot("ANTIGRAVITY_OAUTH", slot, null);
+        }
+      }
+
       await upsertSwarmConfig({
         scope: "global",
         key: configKey,
@@ -243,7 +265,6 @@ export async function handleAntigravityOAuthAccounts(
       if (slot === 0 && existingKeys.has("antigravity_oauth")) {
         await deleteSwarmConfigByKey("global", null, "antigravity_oauth");
       }
-      const keySuffix = deriveAntigravityKeySuffix(creds, slot);
       await recordKeyValidation(
         "ANTIGRAVITY_OAUTH",
         [{ keyIndex: slot, keySuffix, ok: true }],

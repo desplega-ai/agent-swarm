@@ -8,8 +8,10 @@ import { createEmulator } from "emulate";
 import {
   closeDb,
   createAgent,
+  getAvailableKeyIndices,
   getDbClient,
   initDb,
+  markKeyRateLimited,
   recordKeyUsage,
   upsertSwarmConfig,
 } from "../be/db";
@@ -579,6 +581,180 @@ await Bun.sleep(30_000);
     for (let i = 0; i < 10; i++) {
       const res = await apiRequest("/api/antigravity-oauth/auth", { method: "POST", body: {} });
       expect(res.status).toBe(502);
+    }
+  });
+
+  test("holds concurrency reservation during agy complete until the CLI process exits", async () => {
+    const dir = makeTempDir("agy-slow-complete-");
+    const fakeAgy = join(dir, "fake-agy-slow-complete");
+    const script = `#!/usr/bin/env bun
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+console.log("Open: https://accounts.google.com/o/oauth2/auth?client_id=test&state=sc");
+let code = "";
+for await (const chunk of Bun.stdin.stream()) {
+  code += new TextDecoder().decode(chunk);
+  if (code.includes("\\n")) break;
+}
+await Bun.sleep(300);
+const tokenDir = join(process.env.HOME || "", ".gemini", "antigravity-cli");
+mkdirSync(tokenDir, { recursive: true });
+writeFileSync(
+  join(tokenDir, "antigravity-oauth-token"),
+  JSON.stringify({
+    token: {
+      access_token: "ya29.complete-access-" + code.trim(),
+      token_type: "Bearer",
+      refresh_token: "1//complete-refresh-" + code.trim(),
+      expiry: new Date(Date.now() + 3600_000).toISOString(),
+    },
+    auth_method: "consumer",
+    id_token_email: "complete-cap@example.test",
+  }),
+);
+process.exit(0);
+`;
+    await Bun.write(fakeAgy, script);
+    chmodSync(fakeAgy, 0o755);
+    process.env.AGY_BINARY = fakeAgy;
+
+    // Start 8 flows to fill the concurrency cap.
+    const started = await Promise.all(
+      Array.from({ length: 8 }, async () => {
+        const res = await apiRequest("/api/antigravity-oauth/auth", { method: "POST", body: {} });
+        expect(res.status).toBe(200);
+        return (await res.json()) as { flowId: string };
+      }),
+    );
+
+    // Move all 8 into in-flight completion (each sleeps 300ms before exiting).
+    const completions = started.map((flow, i) =>
+      apiRequest(`/api/antigravity-oauth/auth/${flow.flowId}/complete`, {
+        method: "POST",
+        body: { code: `4/code-${i}` },
+      }),
+    );
+
+    // Yield once so all 8 enter the completing state while their agy processes are still alive.
+    await Bun.sleep(30);
+    const overflow = await apiRequest("/api/antigravity-oauth/auth", { method: "POST", body: {} });
+    expect(overflow.status).toBe(429);
+
+    // Once completions finish and agy processes exit, capacity is released.
+    const results = await Promise.all(completions);
+    expect(results.every((r) => r.status === 200)).toBe(true);
+
+    const after = await apiRequest("/api/antigravity-oauth/auth", { method: "POST", body: {} });
+    expect(after.status).toBe(200);
+  });
+
+  test("replacing a spend-capped account in the same slot clears the prior cap on both sign-in paths", async () => {
+    const futureIso = new Date(Date.now() + 3_600_000).toISOString();
+    const accountA = makeCreds("capped-a@example.test", "a");
+    const accountB = makeCreds("fresh-b@example.test", "b");
+
+    // 1. Seed Account A in slot 0 and mark it spend-capped.
+    const storeA = await apiRequest("/api/antigravity-oauth/accounts", {
+      method: "POST",
+      body: { credentials: accountA, slot: 0 },
+    });
+    expect(storeA.status).toBe(200);
+    const suffixA = deriveAntigravityKeySuffix(accountA, 0);
+    await markKeyRateLimited("ANTIGRAVITY_OAUTH", suffixA, 0, futureIso, "global", null, {
+      limitUsd: 100,
+      spendUsd: 100,
+      resetsAt: futureIso,
+    });
+    const cappedBefore = await getAvailableKeyIndices(
+      "ANTIGRAVITY_OAUTH",
+      1,
+      "global",
+      null,
+      undefined,
+      [suffixA],
+    );
+    expect(cappedBefore.spendCappedIndices).toEqual([0]);
+    expect(cappedBefore.availableIndices).toEqual([]);
+
+    // 2. Replace slot 0 with Account B via POST /api/antigravity-oauth/accounts (CLI sign-in path).
+    const storeB = await apiRequest("/api/antigravity-oauth/accounts", {
+      method: "POST",
+      body: { credentials: accountB, slot: 0 },
+    });
+    expect(storeB.status).toBe(200);
+    const suffixB = deriveAntigravityKeySuffix(accountB, 0);
+    const afterCliReplace = await getAvailableKeyIndices(
+      "ANTIGRAVITY_OAUTH",
+      1,
+      "global",
+      null,
+      undefined,
+      [suffixB],
+    );
+    expect(afterCliReplace.spendCappedIndices).toEqual([]);
+    expect(afterCliReplace.availableIndices).toEqual([0]);
+    const listAfterCli = (await (
+      await apiRequest("/api/antigravity-oauth/accounts")
+    ).json()) as AntigravityAccountsResponse;
+    expect(listAfterCli.accounts).toHaveLength(1);
+    expect(listAfterCli.accounts[0]).toMatchObject({
+      slot: 0,
+      email: "fresh-b@example.test",
+      status: "ok",
+    });
+
+    // 3. Spend-cap Account B, then replace slot 0 with Account C via dashboard OAuth complete path.
+    await markKeyRateLimited("ANTIGRAVITY_OAUTH", suffixB, 0, futureIso, "global", null, {
+      limitUsd: 50,
+      spendUsd: 50,
+      resetsAt: futureIso,
+    });
+    const server = await createEmulator({
+      service: "google",
+      port: 0,
+      seed: {
+        users: [{ email: "fresh-c@example.test", name: "Fresh C" }],
+      },
+    });
+    process.env.ANTIGRAVITY_OAUTH_BASE_URL = server.url;
+    try {
+      const startRes = await apiRequest("/api/antigravity-oauth/auth", {
+        method: "POST",
+        body: {},
+      });
+      expect(startRes.status).toBe(200);
+      const started = (await startRes.json()) as { flowId: string; authorizationUrl: string };
+      const callbackUrl = await approveEmulateGoogleConsent(server.url, started.authorizationUrl);
+      const completeRes = await apiRequest(
+        `/api/antigravity-oauth/auth/${started.flowId}/complete`,
+        {
+          method: "POST",
+          body: { code: callbackUrl, slot: 0 },
+        },
+      );
+      expect(completeRes.status).toBe(200);
+      const listAfterDashboard = (await (
+        await apiRequest("/api/antigravity-oauth/accounts")
+      ).json()) as AntigravityAccountsResponse;
+      expect(listAfterDashboard.accounts).toHaveLength(1);
+      expect(listAfterDashboard.accounts[0]).toMatchObject({
+        slot: 0,
+        email: "testuser@gmail.com",
+        status: "ok",
+      });
+      const suffixC = listAfterDashboard.accounts[0]!.suffix!;
+      const afterDashReplace = await getAvailableKeyIndices(
+        "ANTIGRAVITY_OAUTH",
+        1,
+        "global",
+        null,
+        undefined,
+        [suffixC],
+      );
+      expect(afterDashReplace.spendCappedIndices).toEqual([]);
+      expect(afterDashReplace.availableIndices).toEqual([0]);
+    } finally {
+      await server.close();
     }
   });
 });

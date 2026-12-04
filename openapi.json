@@ -21934,13 +21934,27 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "credentials": {},
+                  "credentials": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      {
+                        "type": "object",
+                        "additionalProperties": {}
+                      }
+                    ]
+                  },
                   "slot": {
                     "type": "integer",
                     "minimum": 0,
                     "maximum": 100
                   }
-                }
+                },
+                "required": [
+                  "credentials"
+                ]
               }
             }
           }

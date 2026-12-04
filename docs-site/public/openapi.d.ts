@@ -7090,7 +7090,9 @@ export interface paths {
             requestBody?: {
                 content: {
                     "application/json": {
-                        credentials?: unknown;
+                        credentials: string | {
+                            [key: string]: unknown;
+                        };
                         slot?: number;
                     };
                 };

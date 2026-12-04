@@ -48,6 +48,7 @@ import { resolveAgyBinary } from "./antigravity-oauth/flow";
 import { loadAntigravityOAuth } from "./antigravity-oauth/storage";
 import {
   antigravityTokenFilePath,
+  deriveAntigravityKeySuffix,
   materializeAntigravityTokenFile,
   parseAntigravityCredentials,
   readAntigravityTokenFile,
@@ -55,7 +56,6 @@ import {
 } from "./antigravity-oauth/token-file";
 import type { AntigravityOAuthCredentials } from "./antigravity-oauth/types";
 import { resolveSlashSkillPrompt } from "./codex-skill-resolver";
-import { stderrFlushLength } from "./dsh-adapter";
 import { applyReasoningEffort, type ReasoningEffort } from "./reasoning-effort";
 import type {
   CostData,
@@ -691,13 +691,44 @@ class AntigravitySession implements ProviderSession {
         if (!stderr || typeof stderr === "number") return;
         const reader = stderr.getReader();
         const decoder = new TextDecoder();
+        const STDERR_LINE_MAX_CHARS = 64 * 1024;
+        const OVERSIZED_NOTICE = "[stderr line redacted: exceeded 64 KiB]\n";
         let pendingStderr = "";
-        const flushStderr = (raw: string) => {
-          if (!raw) return;
-          const scrubbed = scrubSecrets(raw);
-          if (scrubbed) {
-            this.stderrTail = (this.stderrTail + scrubbed).slice(-STDERR_SNIPPET_LIMIT);
-            this.emit({ type: "raw_stderr", content: scrubbed });
+        let droppingOversizedLine = false;
+        const emitStderr = (scrubbed: string) => {
+          if (!scrubbed) return;
+          this.stderrTail = (this.stderrTail + scrubbed).slice(-STDERR_SNIPPET_LIMIT);
+          this.emit({ type: "raw_stderr", content: scrubbed });
+        };
+        const drainCompleteLines = () => {
+          while (pendingStderr.length > 0) {
+            if (droppingOversizedLine) {
+              const nl = pendingStderr.indexOf("\n");
+              if (nl === -1) {
+                pendingStderr = "";
+                return;
+              }
+              pendingStderr = pendingStderr.slice(nl + 1);
+              droppingOversizedLine = false;
+              continue;
+            }
+            const nl = pendingStderr.indexOf("\n");
+            if (nl !== -1) {
+              const line = pendingStderr.slice(0, nl + 1);
+              pendingStderr = pendingStderr.slice(nl + 1);
+              if (line.length > STDERR_LINE_MAX_CHARS) {
+                emitStderr(OVERSIZED_NOTICE);
+              } else {
+                emitStderr(scrubSecrets(line));
+              }
+              continue;
+            }
+            if (pendingStderr.length > STDERR_LINE_MAX_CHARS) {
+              pendingStderr = "";
+              droppingOversizedLine = true;
+              emitStderr(OVERSIZED_NOTICE);
+            }
+            return;
           }
         };
         try {
@@ -705,21 +736,29 @@ class AntigravitySession implements ProviderSession {
             const { done, value } = await reader.read();
             if (done) break;
             pendingStderr += decoder.decode(value, { stream: true });
-            const cut = stderrFlushLength(pendingStderr);
-            if (cut > 0) {
-              const ready = pendingStderr.slice(0, cut);
-              pendingStderr = pendingStderr.slice(cut);
-              flushStderr(ready);
-            }
+            drainCompleteLines();
           }
           const decodedTail = decoder.decode();
-          if (decodedTail) pendingStderr += decodedTail;
-          if (pendingStderr) {
-            flushStderr(pendingStderr);
+          if (decodedTail) {
+            pendingStderr += decodedTail;
+            drainCompleteLines();
+          }
+          if (!droppingOversizedLine && pendingStderr.length > 0) {
+            if (pendingStderr.length > STDERR_LINE_MAX_CHARS) {
+              emitStderr(OVERSIZED_NOTICE);
+            } else {
+              emitStderr(scrubSecrets(pendingStderr));
+            }
             pendingStderr = "";
           }
         } catch {
-          if (pendingStderr) flushStderr(pendingStderr);
+          if (!droppingOversizedLine && pendingStderr.length > 0) {
+            if (pendingStderr.length > STDERR_LINE_MAX_CHARS) {
+              emitStderr(OVERSIZED_NOTICE);
+            } else {
+              emitStderr(scrubSecrets(pendingStderr));
+            }
+          }
         }
       })();
 
@@ -946,6 +985,14 @@ export class AntigravityAdapter implements ProviderAdapter {
           throw new Error(
             `Antigravity OAuth slot ${config.antigravitySlot} is no longer available in the config store.`,
           );
+        }
+        if (config.antigravityKeySuffix) {
+          const loadedSuffix = deriveAntigravityKeySuffix(oauthCreds, config.antigravitySlot);
+          if (loadedSuffix !== config.antigravityKeySuffix) {
+            throw new Error(
+              `Antigravity OAuth slot ${config.antigravitySlot} account changed before session start (expected ${config.antigravityKeySuffix}, found ${loadedSuffix}).`,
+            );
+          }
         }
       } else {
         if (env.ANTIGRAVITY_OAUTH?.trim()) {

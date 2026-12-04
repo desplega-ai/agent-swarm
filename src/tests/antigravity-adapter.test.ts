@@ -15,6 +15,7 @@ import {
 } from "../providers/antigravity-adapter";
 import {
   antigravityTokenFilePath,
+  deriveAntigravityKeySuffix,
   materializeAntigravityTokenFile,
 } from "../providers/antigravity-oauth/token-file";
 import type { AntigravityOAuthCredentials } from "../providers/antigravity-oauth/types";
@@ -800,6 +801,95 @@ describe("AntigravityAdapter end-to-end session execution", () => {
     }
   });
 
+  test("rejects session start when the selected slot was replaced by a different account", async () => {
+    const dir = makeTempDir();
+    const { binPath } = await createFakeAgyBinary(dir, "normal");
+    const accountA = sampleCreds("account-a@example.test");
+    const accountB = sampleCreds("account-b@example.test");
+    const expectedSuffixA = deriveAntigravityKeySuffix(accountA, 2);
+
+    const server = Bun.serve({
+      port: 0,
+      fetch(req) {
+        const url = new URL(req.url);
+        if (req.method === "GET" && url.pathname === "/api/config/resolved") {
+          return Response.json({
+            configs: [
+              {
+                key: "antigravity_oauth_2",
+                value: JSON.stringify(accountB),
+                scope: "global",
+                isSecret: true,
+              },
+            ],
+          });
+        }
+        return new Response("Not Found", { status: 404 });
+      },
+    });
+
+    try {
+      const adapter = new AntigravityAdapter({ binary: binPath, home: dir });
+      await expect(
+        adapter.createSession(
+          baseSessionConfig({
+            apiUrl: `http://127.0.0.1:${server.port}`,
+            apiKey: "slot-key",
+            antigravitySlot: 2,
+            antigravityKeySuffix: expectedSuffixA,
+            env: { PATH: process.env.PATH ?? "" },
+          }),
+        ),
+      ).rejects.toThrow("account changed before session start");
+    } finally {
+      server.stop(true);
+    }
+  });
+
+  test("redacts oversized stderr lines through their newline without leaking boundary fragments", async () => {
+    const dir = makeTempDir();
+    const binPath = join(dir, "fake-agy-oversized-stderr");
+    const secret = ["AIza", "SyOversizedBoundarySecret", "1234567890"].join("");
+    const padBefore = "x".repeat(64 * 1024 - 10);
+
+    const script = `#!/usr/bin/env bun
+process.stderr.write(${JSON.stringify(`${padBefore}${secret.slice(0, 20)}`)});
+await Bun.sleep(20);
+process.stderr.write(${JSON.stringify(`${secret.slice(20)} trailing\nnormal-after-oversized\n`)});
+for await (const _chunk of Bun.stdin.stream()) {
+  console.log(JSON.stringify({
+    event: "result",
+    conversation_id: "conv-oversized-stderr",
+    result: { conversation_id: "conv-oversized-stderr", status: "SUCCESS", response: "ok" },
+  }));
+  break;
+}
+`;
+    await Bun.write(binPath, script);
+    chmodSync(binPath, 0o755);
+
+    const adapter = new AntigravityAdapter({ binary: binPath, home: dir });
+    const session = await adapter.createSession(
+      baseSessionConfig({
+        env: { PATH: process.env.PATH ?? "", GEMINI_API_KEY: secret },
+      }),
+    );
+
+    const stderrChunks: string[] = [];
+    session.onEvent((event) => {
+      if (event.type === "raw_stderr") stderrChunks.push(event.content);
+    });
+
+    const result = await session.waitForCompletion();
+    expect(result.isError).toBe(false);
+    const joined = stderrChunks.join("");
+    expect(joined).toContain("[stderr line redacted: exceeded 64 KiB]");
+    expect(joined).toContain("normal-after-oversized");
+    expect(joined).not.toContain(secret);
+    expect(joined).not.toContain(secret.slice(0, 12));
+    expect(joined).not.toContain(secret.slice(20));
+  });
+
   test("buffers stderr lines so a token split across pipe chunks is scrubbed whole", async () => {
     const dir = makeTempDir();
     const binPath = join(dir, "fake-agy-split-stderr");
@@ -847,6 +937,7 @@ for await (const _chunk of Bun.stdin.stream()) {
     const slot0 = sampleCreds("capped@example.test");
     const slot1 = sampleCreds("uncapped@example.test");
     let spendCappedIndices: number[] = [0];
+    const requestedKeySuffixes: string[] = [];
     let configs = [
       { key: "antigravity_oauth_0", value: JSON.stringify(slot0), scope: "global", isSecret: true },
     ];
@@ -859,6 +950,7 @@ for await (const _chunk of Bun.stdin.stream()) {
           return Response.json({ configs });
         }
         if (url.pathname === "/api/keys/available") {
+          requestedKeySuffixes.push(url.searchParams.get("keySuffixes") ?? "");
           return Response.json({
             availableIndices: [],
             spendCappedIndices,
@@ -874,6 +966,7 @@ for await (const _chunk of Bun.stdin.stream()) {
       await expect(resolveAntigravityOAuthCredentialInfo(apiUrl, "api-key")).rejects.toBeInstanceOf(
         KeySpendCapError,
       );
+      expect(requestedKeySuffixes[0]).toBe(deriveAntigravityKeySuffix(slot0, 0));
 
       // With slot 0 capped and slot 1 rate-limited (not capped), fallback only picks slot 1.
       configs = [

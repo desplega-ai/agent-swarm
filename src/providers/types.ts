@@ -200,10 +200,15 @@ export interface ProviderSessionConfig {
   codexSlot?: number;
   /**
    * Antigravity OAuth pool slot selected for this task. When set, the
-   * Antigravity adapter materializes that slot's token file and writes back any
-   * token refresh to the same slot.
+   * Antigravity adapter loads and materializes that exact slot's token file.
    */
   antigravitySlot?: number;
+  /**
+   * Expected 5-character key suffix of the Antigravity account selected for
+   * `antigravitySlot`. Revalidated before launch so an account replacement
+   * between selection and session start never attributes usage to the wrong account.
+   */
+  antigravityKeySuffix?: string;
   /**
    * Resolved reasoning/effort level for this session (task field, when one
    * exists, → agent-scoped `REASONING_EFFORT_OVERRIDE` → undefined). Resolved
