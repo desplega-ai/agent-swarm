@@ -968,8 +968,8 @@ The validator (`src/workflows/json-schema-validator.ts`) supports a deliberately
 - `type` — `"object"`, `"string"`, `"number"`, `"boolean"`, `"array"`
 - `required` — array of required property names (objects only)
 - `properties` — map of property name → schema (recursive)
-- `enum` — array of allowed primitive values (strict equality)
-- `const` — a single allowed value (strict equality)
+- `enum` accepts any listed value with the same JSON serialization.
+- `const` accepts a value with the same JSON serialization as the configured constant.
 - `items` — schema applied to every element of an array (recursive)
 
 **All other keywords (`oneOf`, `anyOf`, `$ref`, `pattern`, `format`, `additionalProperties`, …) are silently ignored.** Authoring tools should surface this caveat near the editor, and reviewers should reject schemas that depend on unsupported keywords for correctness.

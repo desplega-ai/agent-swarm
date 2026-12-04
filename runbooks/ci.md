@@ -9,7 +9,7 @@ The main workflows in `.github/workflows/`:
 | Workflow | When | Purpose |
 |---|---|---|
 | `merge-gate.yml` | PR → `main` | **The gate.** All jobs below must pass for merge. |
-| `pr-body.yml` | PR → `main` (opened, edited, reopened, synchronize, labeled, unlabeled). Merge queue. | **PR Body** check: the description must fill every required section of `.github/pull_request_template.md` (the `**Why:**`, `**Risk:**` and `**Urgency:**` lines, with Urgency one of asap / this week / nice to have; `## Before / after` on every PR, holding a snippet, a table with a data row, an image or a video, the text `Before: ... After: ...`, or the line `No visible change: <reason>` (an empty fence or a header-only table fails); for a `fix:` title the Verified section names `main` (the control); Change outline may be skipped only for a low-risk diff of 50 lines or fewer; Heads-up is optional. Length warns above a target and fails far above it: Why warns over 25 words and fails over 40, prose warns over 200 words and fails over 300. More than 5 review map rows, 12 outline code lines or 3 Verified bullets, and a presigned link only warn. A template line `<!-- new rules fail from: YYYY-MM-DD -->` makes the newer rules (Before / after, the provenance link format, the fix control, the length limits) warn only until that date: delete the line after it). `## Swarm provenance` holds a list of links only, each as `[label](url)`: a bare URL or other text fails for any author. Bodies authored by desplega-bot must carry `## Swarm provenance` with a `[Task](url)` link, and fail on internal identifiers outside it (`src/utils/pr-body-leaks.ts`). Dashboard, agent-fs and Slack permalinks and swarm task refs pass only inside that section; Slack ids, ts values and private-chat quotes fail everywhere. The log names the category, never the text. Local equivalent: `bun scripts/check-pr-body.ts --title "<title>" --body-file <file>`. Fix by editing the title or description (no push needed). Skipped (reports success) for Dependabot, `release:` titles, the `skip-pr-body-check` label, and merge-queue entries. No path filter, so the check always reports. After a pass on a same-repo PR, the **Route by urgency** job (not required) requests a review: `asap` from tarasyarema plus one PR comment, `this week` from desplega-bot. It skips work that is already done, and it cannot request a review from the PR author. The **Label by risk** job keeps the `risk:high` label in sync with the body's `**Risk:**` line (label only, no ping). |
+| `pr-body.yml` | PR updates and merge queue | Validates [.github/pull_request_template.md](../.github/pull_request_template.md) with [check-pr-body.ts](../scripts/check-pr-body.ts). Edit the title or description to retry without a push. Dependabot, `release:` titles, `skip-pr-body-check`, and merge-queue entries skip validation. After a pass on a same-repo PR, optional jobs route urgency and synchronize `risk:high`. They skip duplicate work and cannot request review from the author. |
 | `ci.yml` | Manual dispatch. An external scheduler dispatches it on `main` nightly at 02:41 UTC. No push trigger: the merge queue already ran the gate on every tree that lands on `main`. | Lint + tsc + test (subset of merge-gate). Seeds the `bun-test-timings-*` cache the gate's test shards restore, and reports the `main` ci-timings baseline. |
 | `ui-e2e.yml` | Manual dispatch. An external scheduler dispatches it on `main` nightly at 03:00 UTC; a dispatch on `main` reports as `nightly`, on any other ref as `manual`. PRs and the merge queue run the same suite inside `merge-gate.yml` (**UI E2E**, below). | Calls the two reusable workflows Merge Gate calls: `ui-e2e-shards.yml` (Playwright, 8 shards) and `ui-e2e-report.yml` (merged HTML report artifact `ui-e2e-html-report`, merged dashboard coverage `ui-e2e-coverage`, agent-fs artifacts, the sticky `<!-- ui-e2e -->` PR comment, tracker ingest). See [LOCAL_TESTING.md § UI E2E](../LOCAL_TESTING.md#ui-e2e-bun-run-e2eui). |
 | `nightly-commit-budget.yml` | Manual dispatch. An external scheduler dispatches it on `main` daily. Not on pull requests. | Runs the six e2e bands on SQLite and on PostgreSQL 18 and checks the most PostgreSQL commits and write statements of one HTTP request per scenario against `scripts/e2e/bench-budget.json` (`bun run e2e:bench --check`). On `main` a failure opens or comments on the issue "Nightly PostgreSQL commit budget exceeded" (label `bug`). `write_budget=true` uploads a regenerated budget. Permissions: `contents: read`, plus `issues: write` on the report job. See [e2e-blackbox.md § Commit budget](./e2e-blackbox.md#commit-budget). |
@@ -108,45 +108,10 @@ In Claude Code, the repo's `.claude/settings.json` also runs `biome format --wri
 
 ## The full local pre-push command
 
-Run this from the repo root before opening a PR. It mirrors merge-gate exactly for the most common path (root code changes, possibly `apps/ui/`):
-
-```bash
-# Root project
-bun run check:local     # frozen install, Biome on changed files, bun check, affected tests
-bun run lint            # whole lint scope; NOT lint:fix — CI fails on warnings, not just errors
-bun run lint:slop       # anti-slop Oxlint rule subset (oxlint.config.ts)
-bun run tsc:check:tsc   # tsc 5, the CI authority
-bun run test:root -- --parallel=4          # CI splits this into --shard=1/8 through --shard=8/8 (PRs add --changed)
-bun run check:bun-version
-bash scripts/check-db-boundary.sh
-bash scripts/check-api-key-boundary.sh
-bash scripts/check-rbac-boundary.sh
-bash scripts/check-audit-columns.sh
-bun scripts/check-text-columns.ts
-bun run check:rbac-coverage
-bun run check:openapi-response-coverage
-bun run check:dep-graph
-bun run check:operator-skill
-bash scripts/gitleaks.sh                   # secret scan of commits since origin/main
-
-# Drift checks (run if you touched the relevant files)
-bun run build:pi-skills && git diff --quiet plugin/pi-skills/ || echo "pi-skills drift — commit the regenerated files"
-bun run build:skill-md && git diff --quiet -- templates/skills/ || echo "generated SKILL.md drift — commit the regenerated files"
-bun run docs:openapi    && git diff --quiet openapi.json docs-site/content/docs/api-reference/ || echo "openapi drift — commit the regenerated files"
-bun run check:script-types || echo "script SDK types drift — run 'bun run build:script-types' and commit"
-bun run check:extension-catalog || echo "extension catalog drift — run 'bun run build:extension-catalog' and commit"
-bun run check:extension-schema  || echo "extension manifest schema drift — run 'bun run build:extension-schema' and commit"
-
-# Docker (if you touched any Dockerfile, apps/evals/, .dockerignore, bunfig.toml,
-# root/member package.json, bun.lock, or anything the Dockerfiles COPY)
-# PR gate builds the worker's slim target; build the full target too if you
-# touched worker-full-base / worker-full stages.
-docker build -f Dockerfile . && docker build -f Dockerfile.worker --target worker-slim . && docker build -f apps/evals/Dockerfile .
-bun run docker:build:ui && bash scripts/smoke-ui-image.sh agent-swarm-ui:latest
-
-# ui (if you touched apps/ui/ — or root bun.lock/package.json/bunfig.toml, since ui deps resolve from the root lock)
-( cd apps/ui && bun install --frozen-lockfile && bun run lint && bunx tsc -b )
-```
+Use the local equivalents in [Merge-gate jobs](#merge-gate-jobs-pr--main), including their path filters and prerequisites.
+Start with [the local check loop](#the-local-check-loop).
+Use [Drift checks by trigger file](#drift-checks-by-trigger-file) for generated outputs and image checks.
+The local loop uses narrower filters than CI, as the tables explain. It does not replace the required jobs.
 
 ## Why CI fails (in order of frequency)
 
@@ -156,7 +121,7 @@ bun run docker:build:ui && bash scripts/smoke-ui-image.sh agent-swarm-ui:latest
 2c. **Script SDK types drift.** You edited `src/be/scripts/typecheck.ts` (or the SDK allowlist) and forgot `bun run build:script-types` — or you edited `src/scripts-runtime/types/*.d.ts` directly, which is never correct: those files are generated from `typecheck.ts`.
 2d. **Extension catalog or manifest schema drift.** You edited a template under `templates/extensions/` and forgot `bun run build:extension-catalog`, or you changed `ExtensionManifestSchema` in `src/types.ts` and forgot `bun run build:extension-schema`. Commit `src/extensions/catalog.generated.json` and `templates/extensions/manifest.schema.json`. Never hand-edit either file.
 3. **Lockfile drift.** You ran `bun install` without `--frozen-lockfile` and got a different `bun.lock` than CI; CI uses `--frozen-lockfile` and rejects mismatches. Rule: when adding/upgrading deps, always commit `bun.lock`.
-4. **DB boundary violation.** Worker-side code (`src/commands/`, `src/hooks/`, `src/providers/`, `src/prompts/`, `src/cli.tsx`, `src/claude.ts`) imported from `src/be/db` or `bun:sqlite`. See root CLAUDE.md "Architecture invariants".
+4. **DB boundary violation.** Worker-side code (`src/commands/`, `src/hooks/`, `src/providers/`, `src/prompts/`, `src/cli.tsx`, `src/claude.ts`) imported from `src/be/db` or `bun:sqlite`. Read [check-db-boundary.sh](../scripts/check-db-boundary.sh) and [.dependency-cruiser.cjs](../.dependency-cruiser.cjs) for the enforced boundary.
 5. **Raw `matchRoute()`.** Use the `route()` factory in `src/http/route-def.ts`.
 6. **RBAC boundary violation.** An inline `isLead` authorization conditional in `src/tools/` or `src/http/` (DES-445). Authorization decisions must go through `can()` from `src/rbac/` (pattern: `src/tools/kv/kv-write-auth.ts`). Genuinely non-authz uses of `isLead` go in `ALLOWED_FILES` in `scripts/check-rbac-boundary.sh` with a reason.
 7. **RBAC coverage failure.** You added an MCP tool file or a non-GET route without an explicit RBAC decision (DES-445). Tools: reach `can()` or add the file to `UNGATED_TOOL_FILES` in `scripts/check-rbac-coverage.ts` with a reason. Routes: put `rbac: { permission: "<verb>" }` or `rbac: { ungated: "<reason>" }` on the `route()` def. Stale tool-allowlist entries also fail — delete them when a tool gains a gate. There is no route backlog.
@@ -215,7 +180,7 @@ CI uses `bun install --frozen-lockfile`. A single root install now covers `apps/
 
 `docs-site/` is path-ignored by `merge-gate.yml`, so PRs that touch only it won't run the code gate. But:
 
-- **`docs-site/`** deploys via Vercel — `pnpm build` in `docs-site/` must pass. See [docs-site/CLAUDE.md](../docs-site/CLAUDE.md).
+- **`docs-site/`** deploys via Vercel — `pnpm build` in `docs-site/` must pass. See [the documentation build guide](../docs-site/CONTRIBUTING.md).
 - **`apps/templates-ui/`** — same Vercel pattern.
 
 Frontend-touching PRs additionally need `agent-browser` screenshots uploaded to agent-fs (reviewer convention, not a CI job). See [testing.md](./testing.md).

@@ -1335,14 +1335,6 @@ function chainDeletesRows(rowAction: TableRowAction | DrawerAction): boolean {
   );
 }
 
-/**
- * Whether a row action must go through an `AlertDialog` first, and with what
- * copy. `apps/ui/CLAUDE.md` makes confirmation a hard rule for destructive actions,
- * so destructive variants default to confirming even when the JSON author says
- * nothing — an app definition cannot ship a one-click delete by omission. The
- * `confirm: false` opt-out exists for destructive-looking-but-reversible
- * actions; a chain that actually deletes rows always confirms.
- */
 function confirmConfigFor(rowAction: TableRowAction | DrawerAction): TableRowActionConfirm | null {
   const confirm = rowAction.confirm;
   if (confirm === false) return chainDeletesRows(rowAction) ? {} : null;
