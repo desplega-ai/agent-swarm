@@ -22,6 +22,7 @@ import {
   type CreateTaskPlanArgs,
   createTaskPlanInputSchema,
   executeAtomicBatchPlan,
+  finalizePreparedBatchDependencies,
   loadReplayedBatchTasks,
   type PreparedBatchItem,
   validateAndOrderTaskPlan,
@@ -380,10 +381,15 @@ export async function createTaskPlanHandler(
     });
   }
 
+  const finalized = await finalizePreparedBatchDependencies(preparedByIndex, dag.plan);
+  if (!finalized.ok) {
+    return toolErr(finalized.message, { data: { yourAgentId: creatorAgentId } });
+  }
+
   try {
     const executed = await executeAtomicBatchPlan({
       preparedByIndex,
-      plan: dag.plan,
+      plan: finalized.plan,
       claim,
     });
     const payload = {

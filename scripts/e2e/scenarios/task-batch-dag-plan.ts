@@ -2,8 +2,10 @@ import { sql } from "../db";
 import { asRecord, asRecords, asString, expect, expectStatus } from "../http";
 import type { Scenario } from "../run";
 import {
+  asUser,
   cancelQuietly,
   claimTask,
+  createUser,
   expectToolError,
   expectToolOk,
   registerLead,
@@ -251,6 +253,19 @@ export const taskBatchDagPlan: Scenario = {
         }),
         [400],
         "plan exceeding 50 tasks rejected",
+      );
+      expectStatus(
+        await ctx.api("POST", "/api/tasks/batch", {
+          body: {
+            tasks: Array.from({ length: 3 }, (_, i) => ({
+              key: `ext-cap-${i}`,
+              task: `Too many total external deps ${i} ${invalidMarker}`,
+              dependsOn: Array.from({ length: 70 }, () => crypto.randomUUID()),
+            })),
+          },
+        }),
+        [400],
+        "plan exceeding 200 unique external dependency IDs rejected",
       );
       expect(countTaggedTasks(invalidMarker) === 0, "all invalid DAG submissions created 0 tasks");
 
@@ -595,6 +610,206 @@ export const taskBatchDagPlan: Scenario = {
           "leadOnly refusal on MCP wrote zero tasks",
         );
       });
+
+      // 6. B5: Replay when the SECOND task becomes unreadable returns 403 with no partial task list or new rows.
+      const shareOwner = await createUser(ctx, "batch-owner");
+      const shareWriter = await createUser(ctx, "batch-writer");
+      const ownerSessionRes = await ctx.api("POST", "/api/tasks", {
+        body: {
+          task: `Batch owner session root ${tag}`,
+          requestedByUserId: shareOwner,
+          agentId: workerA,
+          routingReason: "human_pinned",
+          source: "ui",
+        },
+      });
+      expectStatus(ownerSessionRes, [201], "owner session root for batch replay 403");
+      const ownerRootId = asString(asRecord(ownerSessionRes.json).id, "ownerRootId");
+      createdIds.push(ownerRootId);
+      expectStatus(
+        await ctx.api("PUT", `/api/sessions/${ownerRootId}/shares`, {
+          headers: asUser(shareOwner),
+          body: { everyone: "none", users: [{ userId: shareWriter, access: "write" }] },
+        }),
+        [200],
+        "share owner session with writer",
+      );
+
+      const replay403Key = `batch-replay-403-${ctx.nonce}`;
+      const replay403Marker = `batch-replay-403-item-${ctx.nonce}`;
+      const replay403Body = {
+        tasks: [
+          {
+            key: "own-first",
+            task: `First task stays readable ${replay403Marker}`,
+            source: "ui",
+          },
+          {
+            key: "shared-second",
+            task: `Second task becomes unreadable ${replay403Marker}`,
+            parentTaskId: ownerRootId,
+            source: "ui",
+          },
+        ],
+      };
+      const first403Create = await ctx.api("POST", "/api/tasks/batch", {
+        headers: { ...asUser(shareWriter), "Idempotency-Key": replay403Key },
+        body: replay403Body,
+      });
+      expectStatus(first403Create, [201], "writer creates 2-task batch with shared 2nd task");
+      const created403Tasks = asRecords(asRecord(first403Create.json), "tasks");
+      for (const t of created403Tasks) createdIds.push(asString(t.id, "created403Task.id"));
+
+      const ok403Replay = await ctx.api("POST", "/api/tasks/batch", {
+        headers: { ...asUser(shareWriter), "Idempotency-Key": replay403Key },
+        body: replay403Body,
+      });
+      expectStatus(ok403Replay, [200], "replay succeeds while 2nd task is still shared");
+
+      // Revoke share on ownerRootId: tasks[0] stays readable by shareWriter, tasks[1] becomes unreadable.
+      expectStatus(
+        await ctx.api("PUT", `/api/sessions/${ownerRootId}/shares`, {
+          headers: asUser(shareOwner),
+          body: { everyone: "none", users: [] },
+        }),
+        [200],
+        "revoke writer share on 2nd task session",
+      );
+      const denied403Replay = await ctx.api("POST", "/api/tasks/batch", {
+        headers: { ...asUser(shareWriter), "Idempotency-Key": replay403Key },
+        body: replay403Body,
+      });
+      expectStatus(denied403Replay, [403], "replay returns 403 when 2nd task is unreadable");
+      expect(
+        asRecord(denied403Replay.json).tasks === undefined &&
+          denied403Replay.headers.get("idempotent-replayed") === null,
+        "403 replay returns no partial task list and no replay header",
+      );
+      expect(countTaggedTasks(replay403Marker) === 2, "403 replay created zero new task rows");
+
+      // 7. B1: Linear tracker dedup preserves DAG edges under a parent lineage and rolls back unparented conflicts.
+      const trackerKey = `task:trackers:linear:BATCH-${ctx.nonce}`;
+      const trackerRootRes = await ctx.api("POST", "/api/tasks", {
+        body: {
+          task: `Linear tracker root ${tag}`,
+          contextKey: trackerKey,
+          agentId: leadId,
+          routingReason: "skill",
+        },
+      });
+      expectStatus(trackerRootRes, [201], "create active linear tracker root");
+      const trackerRootId = asString(asRecord(trackerRootRes.json).id, "trackerRootId");
+      createdIds.push(trackerRootId);
+
+      // Unparented batch targeting the same active Linear tracker key fails with 409 and creates 0 rows.
+      const trackerConflictMarker = `tracker-conflict-${ctx.nonce}`;
+      expectStatus(
+        await ctx.api("POST", "/api/tasks/batch", {
+          body: {
+            tasks: [
+              {
+                key: "s1",
+                task: `Conflict step 1 ${trackerConflictMarker}`,
+                contextKey: trackerKey,
+              },
+              {
+                key: "s2",
+                task: `Conflict step 2 ${trackerConflictMarker}`,
+                contextKey: trackerKey,
+                dependsOn: [{ key: "s1" }],
+              },
+            ],
+          },
+        }),
+        [409],
+        "unparented batch conflicting with active linear tracker task returns 409",
+      );
+      expect(
+        countTaggedTasks(trackerConflictMarker) === 0,
+        "conflicting linear tracker batch rolled back completely",
+      );
+
+      // Parented batch delegating under the tracker root creates distinct child tasks with edge intact.
+      const trackerLineageRes = await ctx.api("POST", "/api/tasks/batch", {
+        body: {
+          parentTaskId: trackerRootId,
+          tasks: [
+            { key: "l1", task: `Lineage step 1 ${tag}` },
+            { key: "l2", task: `Lineage step 2 ${tag}`, dependsOn: [{ key: "l1" }] },
+          ],
+        },
+      });
+      expectStatus(
+        trackerLineageRes,
+        [201],
+        "lineage-parented batch under active linear tracker succeeds",
+      );
+      const lineageBody = asRecord(trackerLineageRes.json);
+      const lineageTasks = asRecords(lineageBody, "tasks");
+      const l1Id = asString(lineageTasks[0]?.id, "l1Id");
+      const l2Id = asString(lineageTasks[1]?.id, "l2Id");
+      createdIds.push(l1Id, l2Id);
+      expect(
+        l1Id !== l2Id && l1Id !== trackerRootId && l2Id !== trackerRootId,
+        "lineage-parented batch created distinct task IDs",
+      );
+      expect(
+        JSON.stringify(lineageTasks[1]?.dependsOn) === JSON.stringify([l1Id]),
+        "lineage-parented batch preserved edge l2 -> l1",
+      );
+      for (const id of [
+        l1Id,
+        l2Id,
+        trackerRootId,
+        ...created403Tasks.map((t) => String(t.id)),
+        ownerRootId,
+      ]) {
+        await cancelQuietly(ctx, id);
+      }
+
+      // 8. B6: 27 high-priority blocked children must not hide a ready lower-priority root from pool polling.
+      const starveBatchRes = await ctx.api("POST", "/api/tasks/batch", {
+        body: {
+          tasks: [
+            {
+              key: "low-root",
+              task: `Ready low-priority root ${tag}`,
+              priority: 10,
+            },
+            ...Array.from({ length: 27 }, (_, i) => ({
+              key: `blocked-${i}`,
+              task: `Blocked high-priority child ${i} ${tag}`,
+              priority: 100,
+              dependsOn: [{ key: "low-root" }],
+            })),
+          ],
+        },
+      });
+      expectStatus(
+        starveBatchRes,
+        [201],
+        "create 1 low-priority root + 27 high-priority blocked children",
+      );
+      const starveTasks = asRecords(asRecord(starveBatchRes.json), "tasks");
+      const lowRootId = asString(starveTasks[0]?.id, "lowRootId");
+      for (const t of starveTasks) createdIds.push(asString(t.id, "starveTask.id"));
+
+      const starveWorker = await registerWorker(ctx, `dag-starve-worker-${ctx.nonce}`);
+      try {
+        const pollRes = await ctx.api("GET", "/api/poll", { agentId: starveWorker });
+        expectStatus(
+          pollRes,
+          [200],
+          "poll with 27 blocked high-priority children ahead of ready root",
+        );
+        const pollTrigger = asRecord(pollRes.json).trigger as Record<string, unknown> | undefined;
+        expect(
+          pollTrigger?.type === "task_assigned" && pollTrigger?.taskId === lowRootId,
+          `expected poll to assign ready low-priority root ${lowRootId}, got ${JSON.stringify(pollTrigger)}`,
+        );
+      } finally {
+        await retireAgent(ctx, starveWorker);
+      }
     } finally {
       for (const id of new Set(createdIds)) {
         await cancelQuietly(ctx, id);

@@ -79,6 +79,7 @@ import {
   BatchPlanError,
   batchTaskPlanHttpBodySchema,
   executeAtomicBatchPlan,
+  finalizePreparedBatchDependencies,
   loadReplayedBatchTasks,
   type PreparedBatchItem,
   validateAndOrderTaskPlan,
@@ -1369,6 +1370,9 @@ export async function handleTasks(
       };
     }
 
+    const sessionActor = await resolveSessionActor(req, myAgentId);
+    const readableBy = readableByFor(sessionActor);
+
     const replayBatchCreate = async (): Promise<boolean> => {
       if (!claim) return false;
       const accepted = await findAcceptedTaskBatchCreate(claim);
@@ -1382,8 +1386,12 @@ export async function handleTasks(
         jsonError(res, "One or more tasks created under this Idempotency-Key were deleted", 410);
         return true;
       }
-      for (const task of replayed.tasks) {
-        if (!(await canReadSession(req, myAgentId, task.id))) {
+      if (readableBy) {
+        const readableIds = await getStorage().repos.tasks.findReadableTaskIds(
+          replayed.tasks.map((t) => t.id),
+          readableBy,
+        );
+        if (replayed.tasks.some((t) => !readableIds.has(t.id))) {
           jsonError(res, SESSION_READ_DENIED, 403);
           return true;
         }
@@ -1404,9 +1412,7 @@ export async function handleTasks(
       return true;
     }
 
-    const extCheck = await validateExternalDependencies(dag.plan.externalDepIds, {
-      checkReadable: (taskId) => canReadSession(req, myAgentId, taskId),
-    });
+    const extCheck = await validateExternalDependencies(dag.plan.externalDepIds, { readableBy });
     if (!extCheck.ok) {
       jsonError(res, extCheck.message, extCheck.status);
       return true;
@@ -1650,10 +1656,18 @@ export async function handleTasks(
       }
     }
 
+    const finalized = await finalizePreparedBatchDependencies(preparedByIndex, dag.plan, {
+      readableBy,
+    });
+    if (!finalized.ok) {
+      jsonError(res, finalized.message, finalized.status);
+      return true;
+    }
+
     try {
       const executed = await executeAtomicBatchPlan({
         preparedByIndex,
-        plan: dag.plan,
+        plan: finalized.plan,
         claim,
       });
 

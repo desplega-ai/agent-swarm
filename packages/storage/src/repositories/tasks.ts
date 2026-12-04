@@ -1638,6 +1638,10 @@ export interface TasksRepository {
   findRootTaskSource(taskId: string, maxDepth: number): Promise<{ source: string | null } | null>;
   findTaskStatus(taskId: string): Promise<string | null>;
   findTaskStatusesByIds(taskIds: readonly string[]): Promise<Map<string, string>>;
+  findReadableTaskIds(
+    taskIds: readonly string[],
+    readableBy: { userId: string | null },
+  ): Promise<Set<string>>;
   findTaskParentId(taskId: string): Promise<{ parentTaskId: string | null } | null>;
   /** Records the claim-time model resolution of a task. */
   setTaskModelResolution(
@@ -1786,6 +1790,13 @@ export abstract class BaseTasksRepository implements TasksRepository {
    * tiebreaks only. `alias` is a table alias chosen by code, or empty.
    */
   protected abstract insertionOrder(alias?: string): SqlQuery;
+
+  /**
+   * SQL predicate that is true when every task id in `dependsOn` exists and
+   * has status `completed` or `skipped`. Implemented per dialect because JSON
+   * array iteration differs between SQLite (`json_each`) and Postgres (`jsonb`).
+   */
+  protected abstract dependenciesSatisfiedCondition(alias?: string): SqlQuery;
 
   /**
    * The contextKey `source` filter: none for a null `source`; `'chat'` also
@@ -2374,7 +2385,8 @@ export abstract class BaseTasksRepository implements TasksRepository {
     return this.db.get<TaskRow>(sql`
       UPDATE agent_tasks SET "agentId" = ${args.agentId}, status = 'pending', "lastUpdatedAt" = ${args.now},
         pool_wake_at = ${args.poolWakeAt}
-      WHERE id = ${args.taskId} AND status = 'unassigned'${snapshotGuard}${poolGuard} RETURNING *`);
+      WHERE id = ${args.taskId} AND status = 'unassigned'
+        AND ${this.dependenciesSatisfiedCondition("agent_tasks")}${snapshotGuard}${poolGuard} RETURNING *`);
   }
 
   startTask(taskId: string): Promise<TaskRow | null> {
@@ -3403,7 +3415,9 @@ export abstract class BaseTasksRepository implements TasksRepository {
     return this.db.get<TaskRow>(sql`
       UPDATE agent_tasks SET "agentId" = ${agentId}, status = 'in_progress', "lastUpdatedAt" = ${now}
       WHERE id = (
-        SELECT id FROM agent_tasks WHERE id = ${taskId} AND status = 'unassigned'${forUpdateSkipLocked}
+        SELECT t.id FROM agent_tasks t
+        WHERE t.id = ${taskId} AND t.status = 'unassigned'
+          AND ${this.dependenciesSatisfiedCondition("t")}${forUpdateSkipLocked}
       ) AND status = 'unassigned' RETURNING *`);
   }
 
@@ -3513,14 +3527,16 @@ export abstract class BaseTasksRepository implements TasksRepository {
 
   async listUnassignedTaskIds(limit: number): Promise<string[]> {
     const rows = await this.db.query<{ id: string }>(sql`
-      SELECT id FROM agent_tasks WHERE status = 'unassigned'
+      SELECT id FROM agent_tasks
+      WHERE status = 'unassigned' AND ${this.dependenciesSatisfiedCondition("agent_tasks")}
       ORDER BY priority DESC, "createdAt" ASC, ${this.insertionOrder()} ASC LIMIT ${limit}`);
     return rows.map((r) => r.id);
   }
 
   listUnassignedTasks(limit: number, offset: number): Promise<TaskRow[]> {
     return this.db.query<TaskRow>(sql`
-      SELECT * FROM agent_tasks WHERE status = 'unassigned'
+      SELECT * FROM agent_tasks
+      WHERE status = 'unassigned' AND ${this.dependenciesSatisfiedCondition("agent_tasks")}
       ORDER BY priority DESC, "createdAt" ASC, ${this.insertionOrder()} ASC
       LIMIT ${limit} OFFSET ${offset}`);
   }
@@ -3959,6 +3975,26 @@ export abstract class BaseTasksRepository implements TasksRepository {
         sql`SELECT id, status FROM agent_tasks WHERE id IN (${sqlList(chunk)})`,
       );
       for (const row of rows) out.set(row.id, row.status);
+    }
+    return out;
+  }
+
+  /** Batch-check which task IDs are readable by `readableBy` in chunked queries. */
+  async findReadableTaskIds(
+    taskIds: readonly string[],
+    readableBy: { userId: string | null },
+  ): Promise<Set<string>> {
+    const unique = [...new Set(taskIds)];
+    if (unique.length === 0) return new Set();
+    const out = new Set<string>();
+    const CHUNK = 500;
+    for (let i = 0; i < unique.length; i += CHUNK) {
+      const chunk = unique.slice(i, i + CHUNK);
+      const rows = await this.db.query<{ id: string }>(sql`
+        SELECT id FROM agent_tasks
+         WHERE id IN (${sqlList(chunk)})
+           AND ${readableSessionSql(readableBy.userId, sql`agent_tasks.id`)}`);
+      for (const row of rows) out.add(row.id);
     }
     return out;
   }

@@ -1,11 +1,12 @@
 import { z } from "zod";
-import { createTaskExtended, getTaskById } from "../be/db";
+import { createTaskExtended, findExistingLinearTrackerContextWork, getTaskById } from "../be/db";
 import {
   findAcceptedTaskBatchCreate,
   recordAcceptedTaskBatchCreate,
   type TaskBatchIdempotencyEntry,
   type TaskIdempotencyClaim,
 } from "../be/db/task-idempotency";
+import { isLinearTrackerContextKey } from "../be/db/tasks/read";
 import { IdempotencyKeyTakenError } from "../be/db/workflow-idempotency";
 import { getStorage } from "../be/storage";
 import { IDEMPOTENCY_KEY_PATTERN } from "../http/idempotency-key";
@@ -23,6 +24,12 @@ import { findJsonSchemaShapeErrors } from "../workflows/json-schema-validator";
 
 /** Maximum number of tasks allowed in a single atomic batch plan. */
 export const MAX_BATCH_PLAN_TASKS = 50;
+
+/** Maximum number of direct dependencies allowed on a single task in a batch plan. */
+export const MAX_BATCH_TASK_DEPENDS_ON = 100;
+
+/** Maximum total unique external dependency UUIDs allowed across a single batch plan. */
+export const MAX_BATCH_PLAN_EXTERNAL_DEPS = 200;
 
 /** Symbolic local plan key: 1-64 chars, starts with alphanumeric, allows '.', '_', '-'. */
 export const PLAN_KEY_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
@@ -401,6 +408,13 @@ export function validateAndOrderTaskPlan(
     };
   }
 
+  if (externalDepSet.size > MAX_BATCH_PLAN_EXTERNAL_DEPS) {
+    return {
+      ok: false,
+      message: `Batch task plan cannot reference more than ${MAX_BATCH_PLAN_EXTERNAL_DEPS} unique external dependency IDs (received ${externalDepSet.size}).`,
+    };
+  }
+
   return {
     ok: true,
     plan: {
@@ -439,41 +453,112 @@ function formatCycleTrace(
     .join(" -> ");
 }
 
-const UNUSABLE_DEPENDENCY_STATUSES = new Set(["failed", "cancelled"]);
+const UNUSABLE_DEPENDENCY_STATUSES = new Set(["failed", "cancelled", "superseded"]);
 
 /**
  * Validate that every external UUID in `externalDepIds` exists, is not already
- * failed/cancelled, and (when `checkReadable` is supplied) is readable by the caller.
+ * failed/cancelled/superseded, and (when `readableBy` is supplied) is readable
+ * by the caller using batched repository queries (constant queries per batch).
  */
 export async function validateExternalDependencies(
   externalDepIds: readonly string[],
-  opts?: { checkReadable?: (taskId: string) => Promise<boolean> },
+  opts?: { readableBy?: { userId: string | null } },
 ): Promise<{ ok: true } | { ok: false; status: number; message: string }> {
+  if (externalDepIds.length === 0) return { ok: true };
+  const tasksRepo = getStorage().repos.tasks;
+  const statuses = await tasksRepo.findTaskStatusesByIds(externalDepIds);
   for (const depId of externalDepIds) {
-    const depTask = await getTaskById(depId);
-    if (!depTask) {
+    const status = statuses.get(depId);
+    if (!status) {
       return {
         ok: false,
         status: 400,
         message: `Dependency task "${depId}" not found.`,
       };
     }
-    if (opts?.checkReadable && !(await opts.checkReadable(depTask.id))) {
-      return {
-        ok: false,
-        status: 403,
-        message: `You don't have access to dependency task "${depId}".`,
-      };
-    }
-    if (UNUSABLE_DEPENDENCY_STATUSES.has(depTask.status)) {
+    if (UNUSABLE_DEPENDENCY_STATUSES.has(status)) {
       return {
         ok: false,
         status: 400,
-        message: `Dependency task "${depId}" is already ${depTask.status} and cannot be depended on.`,
+        message: `Dependency task "${depId}" is already ${status} and cannot be depended on.`,
       };
     }
   }
+  if (opts?.readableBy) {
+    const readable = await tasksRepo.findReadableTaskIds(externalDepIds, opts.readableBy);
+    for (const depId of externalDepIds) {
+      if (!readable.has(depId)) {
+        return {
+          ok: false,
+          status: 403,
+          message: `You don't have access to dependency task "${depId}".`,
+        };
+      }
+    }
+  }
   return { ok: true };
+}
+
+/**
+ * Validate hook-final external dependencies after `pre.task.create` runs on every
+ * batch item, enforcing per-task and plan-wide limits and returning a plan whose
+ * `externalDepIds` reflects the hooks' final external prerequisites.
+ */
+export async function finalizePreparedBatchDependencies(
+  preparedByIndex: readonly PreparedBatchItem[],
+  plan: ValidatedTaskPlan,
+  opts?: { readableBy?: { userId: string | null } },
+): Promise<{ ok: true; plan: ValidatedTaskPlan } | { ok: false; status: number; message: string }> {
+  const alreadyChecked = new Set(plan.externalDepIds);
+  const finalExternalSet = new Set<string>();
+  const newlyAddedExternal: string[] = [];
+
+  for (const item of preparedByIndex) {
+    const siblingKeys = new Set<string>();
+    for (const ref of item.dependsOn) {
+      if (typeof ref !== "string") siblingKeys.add(ref.key);
+    }
+    const hookExternal = new Set<string>();
+    for (const depId of item.options.dependsOn ?? []) {
+      if (typeof depId !== "string" || depId.length === 0) continue;
+      hookExternal.add(depId);
+      if (!finalExternalSet.has(depId)) {
+        finalExternalSet.add(depId);
+        if (!alreadyChecked.has(depId)) {
+          newlyAddedExternal.push(depId);
+        }
+      }
+    }
+    if (hookExternal.size + siblingKeys.size > MAX_BATCH_TASK_DEPENDS_ON) {
+      const label = item.key ? `tasks[${item.index}] ("${item.key}")` : `tasks[${item.index}]`;
+      return {
+        ok: false,
+        status: 400,
+        message: `${label}: task cannot declare more than ${MAX_BATCH_TASK_DEPENDS_ON} dependencies.`,
+      };
+    }
+  }
+
+  if (finalExternalSet.size > MAX_BATCH_PLAN_EXTERNAL_DEPS) {
+    return {
+      ok: false,
+      status: 400,
+      message: `Batch task plan cannot reference more than ${MAX_BATCH_PLAN_EXTERNAL_DEPS} unique external dependency IDs (received ${finalExternalSet.size}).`,
+    };
+  }
+
+  if (newlyAddedExternal.length > 0) {
+    const check = await validateExternalDependencies(newlyAddedExternal, opts);
+    if (!check.ok) return check;
+  }
+
+  return {
+    ok: true,
+    plan: {
+      ...plan,
+      externalDepIds: [...finalExternalSet],
+    },
+  };
 }
 
 export interface PreparedBatchItem {
@@ -510,42 +595,99 @@ export async function executeAtomicBatchPlan(args: {
       throw new IdempotencyKeyTakenError();
     }
 
-    // Authoritative re-check of external dependencies inside the write transaction.
-    for (const depId of plan.externalDepIds) {
-      const depTask = await getTaskById(depId);
-      if (!depTask) {
-        throw new BatchPlanError(400, `Dependency task "${depId}" not found.`);
-      }
-      if (UNUSABLE_DEPENDENCY_STATUSES.has(depTask.status)) {
-        throw new BatchPlanError(
-          400,
-          `Dependency task "${depId}" is already ${depTask.status} and cannot be depended on.`,
-        );
+    // Authoritative batched re-check of external dependencies inside the write transaction.
+    if (plan.externalDepIds.length > 0) {
+      const statuses = await getStorage().repos.tasks.findTaskStatusesByIds(plan.externalDepIds);
+      for (const depId of plan.externalDepIds) {
+        const status = statuses.get(depId);
+        if (!status) {
+          throw new BatchPlanError(400, `Dependency task "${depId}" not found.`);
+        }
+        if (UNUSABLE_DEPENDENCY_STATUSES.has(status)) {
+          throw new BatchPlanError(
+            400,
+            `Dependency task "${depId}" is already ${status} and cannot be depended on.`,
+          );
+        }
       }
     }
 
     // All mutable state is declared inside the callback so Postgres retries
     // and `--tx-replay` always start clean.
     const indexToTask = new Map<number, AgentTask>();
+    const createdIds = new Set<string>();
+    const parentContextCache = new Map<string, string | null>();
     const keyMap: Record<string, string> = {};
+
+    const resolveEffectiveContextKey = async (
+      options: CreateTaskOptions,
+    ): Promise<string | undefined> => {
+      if (options.contextKey) return options.contextKey;
+      if (!options.parentTaskId) return undefined;
+      if (!parentContextCache.has(options.parentTaskId)) {
+        const parent = await getTaskById(options.parentTaskId);
+        parentContextCache.set(options.parentTaskId, parent?.contextKey ?? null);
+      }
+      return parentContextCache.get(options.parentTaskId) ?? undefined;
+    };
 
     for (const idx of plan.topoOrder) {
       const item = preparedByIndex[idx]!;
+      const label = item.key ? `tasks[${idx}] ("${item.key}")` : `tasks[${idx}]`;
+
+      // Combine hook-final external dependencies from item.options.dependsOn with
+      // resolved symbolic { key } sibling references, deduplicated in order.
       const resolvedDeps: string[] = [];
       const seenDeps = new Set<string>();
+      for (const depId of item.options.dependsOn ?? []) {
+        if (typeof depId === "string" && depId.length > 0 && !seenDeps.has(depId)) {
+          seenDeps.add(depId);
+          resolvedDeps.push(depId);
+        }
+      }
       for (const dep of item.dependsOn) {
-        const depTaskId =
-          typeof dep === "string" ? dep : indexToTask.get(plan.keyToIndex.get(dep.key)!)!.id;
+        if (typeof dep === "string") continue;
+        const depTaskId = indexToTask.get(plan.keyToIndex.get(dep.key)!)!.id;
         if (!seenDeps.has(depTaskId)) {
           seenDeps.add(depTaskId);
           resolvedDeps.push(depTaskId);
         }
       }
 
+      // Lineage-aware Linear tracker dedup: reject and roll back the entire batch
+      // if an unrelated active tracker task already owns this contextKey (or if two
+      // unparented steps target the same tracker key), while allowing delegated
+      // steps under an existing tracker parent lineage to create distinct child tasks.
+      const effectiveContextKey = await resolveEffectiveContextKey(item.options);
+      let bypassTrackerContextDedup = item.options.bypassTrackerContextDedup;
+      if (!bypassTrackerContextDedup && isLinearTrackerContextKey(effectiveContextKey)) {
+        const existing = await findExistingLinearTrackerContextWork(
+          effectiveContextKey,
+          item.options.parentTaskId,
+        );
+        if (existing) {
+          throw new BatchPlanError(
+            409,
+            `${label}: Linear tracker contextKey "${effectiveContextKey}" already has ${existing.reason === "active_task" ? "active task" : "linked open PR"} ${existing.task.id}.`,
+          );
+        }
+        if (item.options.parentTaskId) {
+          bypassTrackerContextDedup = true;
+        }
+      }
+
       const created = await createTaskExtended(item.description, {
         ...item.options,
         dependsOn: resolvedDeps,
+        ...(bypassTrackerContextDedup ? { bypassTrackerContextDedup: true } : {}),
       });
+      if (createdIds.has(created.id)) {
+        throw new BatchPlanError(
+          409,
+          `${label}: Task creation returned an existing task "${created.id}"; rolling back batch plan to preserve DAG edges.`,
+        );
+      }
+      createdIds.add(created.id);
       indexToTask.set(idx, created);
       if (item.key !== undefined) {
         keyMap[item.key] = created.id;
