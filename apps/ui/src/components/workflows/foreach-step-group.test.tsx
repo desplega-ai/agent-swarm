@@ -35,6 +35,7 @@ const {
   foreachConcurrencyCap,
   foreachDefaultOpen,
   foreachFailurePolicy,
+  foreachItemIndexOf,
   groupForeachAttempts,
 } = await import("./foreach-step-group");
 const { toReactFlowGraph } = await import("./graph-utils");
@@ -114,6 +115,15 @@ describe("groupForeachAttempts", () => {
     expect(item!.earlier).toEqual([earlier]);
   });
 
+  test("finds the item of a linked attempt row, latest or earlier", () => {
+    const items = groupForeachAttempts(retriedRun());
+    const beta = items[1]!;
+    expect(foreachItemIndexOf(items, beta.earlier[0]!.id)).toBe(1);
+    expect(foreachItemIndexOf(items, beta.latest.id)).toBe(1);
+    expect(foreachItemIndexOf(items, "no-such-row")).toBe(-1);
+    expect(foreachItemIndexOf(items, undefined)).toBe(-1);
+  });
+
   test("a legacy row without input.attempt counts as the first attempt", () => {
     const legacy = child("beta", 1, "failed");
     const retry = child("beta", 1, "running", { attempt: 1 });
@@ -173,6 +183,7 @@ function renderGroup(
   config: Record<string, unknown>,
   childSteps: WorkflowRunStep[],
   onNodeFailure?: WorkflowDefinition["onNodeFailure"],
+  focus: { focusStepId?: string; expanded?: string[] } = {},
 ): string {
   return renderToStaticMarkup(
     <QueryClientProvider client={new QueryClient()}>
@@ -185,10 +196,11 @@ function renderGroup(
           selectedNodeId={null}
           isOpen
           onToggleOpen={() => {}}
-          expandedStepIds={new Set()}
+          expandedStepIds={new Set(focus.expanded)}
           onStepClick={() => {}}
           onToggleStepExpand={() => {}}
           registerStepRef={() => {}}
+          focusStepId={focus.focusStepId}
         />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -196,6 +208,22 @@ function renderGroup(
 }
 
 describe("ForeachStepGroup", () => {
+  test("a linked step row past the first page stays visible, its earlier attempt open", () => {
+    const steps = Array.from({ length: 60 }, (_, i) => child(`item${i}`, i, "completed"));
+    const first = child("item59", 59, "failed", { attempt: 0, error: "linked attempt failed" });
+    const retry = child("item59", 59, "completed", { attempt: 1 });
+    const all = [...steps.slice(0, 59), first, retry];
+    // Unlinked, item 59 sits behind "Show all".
+    expect(renderGroup({}, all)).not.toContain("item59");
+    const html = renderGroup({}, all, undefined, {
+      focusStepId: first.id,
+      expanded: ["fan#item59"],
+    });
+    expect(html).toContain("item59");
+    expect(html).toContain("linked attempt failed");
+    expect(html).toContain('data-focused="true"');
+  });
+
   test("shows queued and running against the cap, the policy, and the attempt badge", () => {
     const html = renderGroup({ concurrency: 2 }, retriedRun());
     expect(html).toContain("4 items");

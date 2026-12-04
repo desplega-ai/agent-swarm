@@ -4685,6 +4685,12 @@
           },
           "sourceTaskId": {
             "type": "string"
+          },
+          "sourceStepId": {
+            "type": "string"
+          },
+          "workflowRunId": {
+            "type": "string"
           }
         },
         "required": [
@@ -58864,6 +58870,18 @@
           },
           {
             "schema": {
+              "type": "string",
+              "enum": [
+                "workflow",
+                "direct"
+              ]
+            },
+            "required": false,
+            "name": "source",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "integer",
               "minimum": 1,
               "maximum": 500
@@ -58954,6 +58972,12 @@
                             "type": "string"
                           },
                           "requestedByUserId": {
+                            "type": "string"
+                          },
+                          "sourceStepId": {
+                            "type": "string"
+                          },
+                          "workflowRunId": {
                             "type": "string"
                           }
                         },
