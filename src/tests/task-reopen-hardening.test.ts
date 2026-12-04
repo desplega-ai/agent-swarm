@@ -22,15 +22,22 @@ import {
 } from "../be/db/slack-card-groups";
 import { reopenTask } from "../be/db/tasks/reopen";
 import { getStorage } from "../be/storage";
+import { createKeyedQueue, dispatchPrep } from "../commands/runner-prep";
 import { DEFERRED_WAIT_WOKE_EVENT } from "../scheduler/deferred-task-waits";
 import * as slackApp from "../slack/app";
 import { processSlackRenderV2 } from "../slack/render-v2";
 import { createWorkerTaskFollowUp } from "../tasks/worker-follow-up";
 
 const slackCalls: Array<{ method: string; payload: Record<string, unknown> }> = [];
+let apiCallInterceptor:
+  | ((method: string, payload: Record<string, unknown>) => Promise<void> | void)
+  | null = null;
 
 const mockApiCall = mock(async (method: string, payload: Record<string, unknown>) => {
   slackCalls.push({ method, payload });
+  if (apiCallInterceptor) {
+    await apiCallInterceptor(method, payload);
+  }
   if (method === "chat.getPermalink") {
     return { ok: true, permalink: `https://workspace.slack.com/archives/${payload.channel}/p1` };
   }
@@ -45,6 +52,7 @@ let getSlackAppSpy: ReturnType<typeof spyOn> | null = null;
 describe("task reopen Slack outcome refresh (B4) and deferred wake settlement matching (B5)", () => {
   beforeEach(() => {
     slackCalls.length = 0;
+    apiCallInterceptor = null;
     mockApiCall.mockClear();
     getSlackAppSpy = spyOn(slackApp, "getSlackApp").mockReturnValue({
       client: {
@@ -292,5 +300,118 @@ describe("task reopen Slack outcome refresh (B4) and deferred wake settlement ma
 
     const allTasks = await getAllTasks({ limit: 50 });
     expect(allTasks.some((t) => t.id === followUp2!.id)).toBe(true);
+  });
+
+  test("B4: delayed in-flight Slack failure card delivery after retry completion still triggers refresh", async () => {
+    const leadId = crypto.randomUUID();
+    await createAgent({ id: leadId, name: "Slack Lead InFlight", isLead: true, status: "idle" });
+
+    const pastIso = new Date(Date.now() - 60_000).toISOString();
+    await getDbClient().run(
+      `INSERT INTO slack_render_v2_state (id, activated_at, delegation_activated_at, updated_at)
+       VALUES (1, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET activated_at = excluded.activated_at, delegation_activated_at = excluded.delegation_activated_at`,
+      [pastIso, pastIso, pastIso],
+    );
+
+    const channelId = "C_INFLIGHT";
+    const threadTs = "1700000200.000100";
+    const task = await createTaskExtended("Run Slack task with in-flight card race", {
+      agentId: leadId,
+      source: "slack",
+      slackChannelId: channelId,
+      slackThreadTs: threadTs,
+    });
+
+    // Attempt 1 fails at t1.
+    await startTask(task.id);
+    const failed1 = await failTask(task.id, "attempt 1 transient failure");
+    const t1 = failed1!.finishedAt!;
+    expect(t1).toBeTruthy();
+
+    // Hold attempt 1's failure card delivery in flight on chat.stopStream.
+    let reachedInFlight!: () => void;
+    const inFlightReached = new Promise<void>((resolve) => {
+      reachedInFlight = resolve;
+    });
+    let releaseInFlight!: () => void;
+    const inFlightGate = new Promise<void>((resolve) => {
+      releaseInFlight = resolve;
+    });
+    let heldOnce = false;
+    apiCallInterceptor = async (method) => {
+      if (!heldOnce && (method === "chat.stopStream" || method === "chat.postMessage")) {
+        heldOnce = true;
+        reachedInFlight();
+        await inFlightGate;
+      }
+    };
+
+    const firstRenderPromise = processSlackRenderV2();
+    await inFlightReached;
+
+    // While attempt 1's failure card is still in flight, reopen and complete attempt 2 at t2 > t1.
+    await Bun.sleep(15);
+    const reopened = await reopenTask(task.id, { reason: "retry while failure card in flight" });
+    expect(reopened.ok).toBe(true);
+    await startTask(task.id);
+    await Bun.sleep(15);
+    const completed2 = await completeTask(task.id, "attempt 2 succeeded after in-flight race");
+    const t2 = completed2!.finishedAt!;
+    expect(Date.parse(t2)).toBeGreaterThan(Date.parse(t1));
+
+    // Wait so attempt 1's finalized_at (t3) is strictly AFTER attempt 2's finishedAt (t2).
+    await Bun.sleep(20);
+    releaseInFlight();
+    await firstRenderPromise;
+
+    const cardAfterInFlight = await getSlackOutcomeMessage(task.id);
+    expect(cardAfterInFlight?.finalizedAt).toBeTruthy();
+    expect(Date.parse(cardAfterInFlight!.finalizedAt!)).toBeGreaterThan(Date.parse(t2));
+    expect(cardAfterInFlight?.renderedFinishedAt).toBe(t1);
+
+    // Next render MUST detect rendered_finished_at (t1) < task.finishedAt (t2) and refresh the card.
+    apiCallInterceptor = null;
+    slackCalls.length = 0;
+    await processSlackRenderV2();
+
+    const updateCall = slackCalls.find(
+      (c) =>
+        c.method === "chat.update" &&
+        c.payload.ts === cardAfterInFlight!.ts &&
+        JSON.stringify(c.payload).includes("attempt 2 succeeded after in-flight race"),
+    );
+    expect(updateCall).toBeDefined();
+
+    const cardAfterRefresh = await getSlackOutcomeMessage(task.id);
+    expect(cardAfterRefresh?.renderedFinishedAt).toBe(t2);
+  });
+
+  test("N1: sequential dispatchPrep does not retain entries in preparingTaskEpochs", async () => {
+    const state = {
+      prepConcurrency: 1,
+      preparingTasks: new Map<string, Promise<void>>(),
+      preparingTaskEpochs: new Map<string, number>(),
+    };
+    const locks = createKeyedQueue();
+
+    for (const [id, epoch] of [
+      ["task-seq-1", 1],
+      ["task-seq-2", 2],
+    ] as const) {
+      await dispatchPrep({
+        state,
+        locks,
+        taskId: id,
+        claimEpoch: epoch,
+        claim: async () => ({ id }),
+        run: async () => {},
+        fail: async () => {},
+        settled: () => {},
+      });
+    }
+
+    expect(state.preparingTaskEpochs.size).toBe(0);
+    expect(state.preparingTasks.size).toBe(0);
   });
 });

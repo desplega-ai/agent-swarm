@@ -696,6 +696,7 @@ export interface SlackMessageRecord {
   taskId?: string;
   permalink?: string;
   finalizedAt?: string;
+  renderedFinishedAt?: string;
   streamChunksAppended: number;
   conclusionKind?: SlackConclusionKind;
   /** Set once a deferral card has been rewritten into its resolved state. */
@@ -734,6 +735,7 @@ export async function recordSlackMessage(input: {
   taskId?: string;
   permalink?: string;
   finalized?: boolean;
+  renderedFinishedAt?: string;
   streamChunksAppended?: number;
   conclusionKind?: SlackConclusionKind;
   actorId?: string;
@@ -750,6 +752,7 @@ export async function recordSlackMessage(input: {
     task_id: input.taskId ?? null,
     permalink: input.permalink ?? null,
     finalized_at: input.finalized ? now : null,
+    rendered_finished_at: input.renderedFinishedAt ?? null,
     stream_chunks_appended: input.streamChunksAppended ?? 0,
     conclusion_kind: input.conclusionKind ?? null,
     now,
@@ -816,6 +819,7 @@ export async function updateSlackMessageRecord(
     permalink?: string;
     finalized?: boolean;
     refinalize?: boolean;
+    renderedFinishedAt?: string;
     streamChunksAppended?: number;
     conclusionKind?: SlackConclusionKind;
     actorId?: string;
@@ -827,6 +831,7 @@ export async function updateSlackMessageRecord(
     permalink: updates.permalink ?? null,
     finalize: !!updates.finalized,
     refinalize: !!updates.refinalize,
+    renderedFinishedAt: updates.renderedFinishedAt,
     streamChunksAppended: updates.streamChunksAppended ?? null,
     conclusionKind: updates.conclusionKind ?? null,
     touch: updates.touchUpdatedAt !== false,

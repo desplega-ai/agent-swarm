@@ -176,6 +176,7 @@ export const coreTaskReopenAndHold: Scenario = {
         taskId: holdPrereq,
         status: "completed",
         output: `prereq recovered ${ctx.nonce}`,
+        claimEpoch: Number(polledPrereq.claimEpoch),
       });
 
       const polledHeld = await claimTask(ctx, workerA, holdDep);
@@ -511,10 +512,38 @@ export const coreTaskReopenAndHold: Scenario = {
         [409],
         "un-epoched /progress on reopened task must be rejected with 409",
       );
+      // B2 (MCP): Replaying attempt 1's store-progress(status=failed) with stale claimEpoch
+      // OR with NO claimEpoch on a reopened task is rejected and leaves the retry in_progress.
+      await expectToolError(
+        workerAConn,
+        "store-progress",
+        {
+          taskId: epochTaskId,
+          status: "failed",
+          failureReason: "stale attempt 1 mcp failure",
+          claimEpoch: epoch1,
+        },
+        "Stale task claim epoch",
+      );
+      await expectToolError(
+        workerAConn,
+        "store-progress",
+        {
+          taskId: epochTaskId,
+          status: "failed",
+          failureReason: "un-epoched attempt 1 mcp failure",
+        },
+        "Stale task claim epoch",
+      );
       expect(
         (await readTask(ctx, epochTaskId)).status === "in_progress",
-        "reopened task must stay in_progress after stale /finish rejections",
+        "reopened task must stay in_progress after stale /finish and MCP store-progress rejections",
       );
+      await expectToolOk(workerAConn, "store-progress", {
+        taskId: epochTaskId,
+        progress: "attempt 2 mcp progress",
+        claimEpoch: epoch2,
+      });
       // Attempt 2's own claimEpoch succeeds cleanly.
       expectStatus(
         await ctx.api("POST", `/api/tasks/${epochTaskId}/finish`, {

@@ -2059,6 +2059,7 @@ export async function streamOutcomeCard(
   return await updateSlackMessageRecord(outcome.id, {
     permalink,
     finalized: true,
+    renderedFinishedAt: task.finishedAt ?? undefined,
     conclusionKind: options?.conclusionKind,
   });
 }
@@ -2068,35 +2069,38 @@ export async function streamOutcomeCard(
  * task's card. The settled-outcome skip in the thread render never edits it,
  * so this is its own path. Returns whether Slack was called.
  */
-export async function refreshSlackOutcomeCard(
+async function refreshSlackOutcomeCardWithSnapshot(
   taskId: string,
   options?: { buildContent?: (task: AgentTask, slackReplySent: boolean) => Promise<string> },
-): Promise<boolean> {
+): Promise<{ updated: boolean; renderedFinishedAt?: string }> {
   const app = getSlackApp();
-  if (!app) return false;
+  if (!app) return { updated: false };
   const task = await getTaskById(taskId);
-  if (!task?.slackChannelId || !task.slackThreadTs) return false;
+  if (!task?.slackChannelId || !task.slackThreadTs) return { updated: false };
   const card = await getSlackOutcomeMessage(task.id);
-  if (!card?.ts || !card.finalizedAt || !isSettledSlackMessage(card)) return false;
+  if (!card?.ts || !card.finalizedAt || !isSettledSlackMessage(card)) return { updated: false };
 
   const tasks = await getSlackTasksInThread(task.slackChannelId, task.slackThreadTs);
   // A merged card shows several tasks: re-render all of them, never one alone.
   const group = await getSlackOutcomeGroupOf(card.id);
   if (group) {
-    return await updateOutcomeGroupCard(
+    const members = await outcomeGroupMembers(group, tasks);
+    const groupTask = members.find((member) => member.id === task.id) ?? task;
+    const updated = await updateOutcomeGroupCard(
       app.client,
       task.slackChannelId,
       group,
-      await outcomeGroupMembers(group, tasks),
+      members,
       tasks,
     );
+    return { updated, renderedFinishedAt: groupTask.finishedAt ?? undefined };
   }
   // A merged row whose host card is gone has no Slack message to edit.
-  if (isMergedSlackMessageTs(card.ts)) return false;
+  if (isMergedSlackMessageTs(card.ts)) return { updated: false };
   const duration = formatV2Duration(new Date(task.createdAt), terminalEnd(task, new Date()));
   const content = await (options?.buildContent ?? outcomeContent)(task, task.slackReplySent);
   const presentation = await outcomePresentation(task, content);
-  if (!presentation) return false;
+  if (!presentation) return { updated: false };
   const captions = [
     ...(await outcomeCaptionBlocks(task, content)),
     ...(await outcomeFooter([task], tasks, duration)),
@@ -2118,7 +2122,14 @@ export async function refreshSlackOutcomeCard(
       ],
     });
   });
-  return true;
+  return { updated: true, renderedFinishedAt: task.finishedAt ?? undefined };
+}
+
+export async function refreshSlackOutcomeCard(
+  taskId: string,
+  options?: { buildContent?: (task: AgentTask, slackReplySent: boolean) => Promise<string> },
+): Promise<boolean> {
+  return (await refreshSlackOutcomeCardWithSnapshot(taskId, options)).updated;
 }
 
 /** True when Slack timestamp `a` is later than `b`. Avoids float rounding of the microseconds. */
@@ -2367,7 +2378,13 @@ async function mergeLeadFollowUpCard(
     );
     return false;
   }
-  await recordMergedSlackOutcome({ host: group, channelId, threadTs, taskId: task.id });
+  await recordMergedSlackOutcome({
+    host: group,
+    channelId,
+    threadTs,
+    taskId: task.id,
+    renderedFinishedAt: task.finishedAt ?? undefined,
+  });
   await clearAssistantStatus(app.client, channelId, threadTs, statusBudget);
   console.log(
     `[Slack] Merged the card of task ${task.id.slice(0, 8)} into the card of task ${group.taskId.slice(0, 8)}`,
@@ -2827,22 +2844,26 @@ async function processSlackThread(
     card: SlackMessageRecord,
     buildContent?: (task: AgentTask, slackReplySent: boolean) => Promise<string>,
   ): Promise<boolean> => {
+    const displayedAt = card.renderedFinishedAt ?? card.finalizedAt;
     if (
       !isOutcomeStatus(task.status) ||
-      !card.finalizedAt ||
+      !displayedAt ||
       !task.finishedAt ||
-      Date.parse(task.finishedAt) <= Date.parse(card.finalizedAt)
+      Date.parse(task.finishedAt) <= Date.parse(displayedAt)
     ) {
       return false;
     }
     try {
-      const updated = await refreshSlackOutcomeCard(task.id, { buildContent });
-      if (updated) {
-        await updateSlackMessageRecord(card.id, { refinalize: true });
+      const refreshed = await refreshSlackOutcomeCardWithSnapshot(task.id, { buildContent });
+      if (refreshed.updated) {
+        await updateSlackMessageRecord(card.id, {
+          refinalize: true,
+          renderedFinishedAt: refreshed.renderedFinishedAt ?? task.finishedAt,
+        });
         await finalizeTerminalSlackReactions([task]);
         outcomeCreated = true;
       }
-      return updated;
+      return refreshed.updated;
     } catch (error) {
       await noteOutcomeDeliveryFailure(task, error, statusTick.budget);
       return false;

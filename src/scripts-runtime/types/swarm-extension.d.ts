@@ -377,6 +377,7 @@ declare module "swarm-extension" {
     agentId: string | undefined;
     runtimeInstanceId: string | undefined;
     sourceTaskId: string | undefined;
+    taskClaimEpoch?: number | undefined;
     auditSourceTaskId: string | undefined;
     contextKey: string | undefined;
     callOrigin: "native" | "mcp" | "extension" | "script-sdk";

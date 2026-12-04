@@ -105,6 +105,7 @@ export async function recordMergedSlackOutcome(input: {
   channelId: string;
   threadTs: string;
   taskId: string;
+  renderedFinishedAt?: string;
   actorId?: string;
 }): Promise<boolean> {
   const id = crypto.randomUUID();
@@ -120,5 +121,6 @@ export async function recordMergedSlackOutcome(input: {
     hostId: input.host.id,
     actorId: input.actorId ?? null,
     now,
+    renderedFinishedAt: input.renderedFinishedAt ?? null,
   });
 }

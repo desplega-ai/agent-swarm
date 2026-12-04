@@ -7,3 +7,4 @@
 ALTER TABLE agent_tasks ADD COLUMN "onDependencyFailed" TEXT;
 ALTER TABLE agent_tasks ADD COLUMN "claimEpoch" INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE agent_tasks ADD COLUMN "reopenCount" INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE slack_messages ADD COLUMN rendered_finished_at TEXT;

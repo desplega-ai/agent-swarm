@@ -5042,6 +5042,7 @@ export async function spawnProviderProcess(
     role: opts.role,
     agentId: opts.agentId,
     taskId: effectiveTaskId,
+    claimEpoch: opts.claimEpoch,
     apiUrl: opts.apiUrl,
     apiKey: opts.apiKey,
     cwd: opts.cwd || process.cwd(),
@@ -8715,11 +8716,13 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
         };
 
         const prepConcurrency = state.prepConcurrency ?? 1;
+        const prepClaimEpoch = (trigger.task as { claimEpoch?: number } | undefined)?.claimEpoch;
         await dispatchPrep<Claimed>({
           state,
           locks: prepLocks,
           taskId: trigger.taskId,
           parentTaskId: (trigger.task as { parentTaskId?: string } | undefined)?.parentTaskId,
+          claimEpoch: prepClaimEpoch,
           claim: async () => {
             const claimed: Claimed = {
               adapter,
@@ -8758,23 +8761,12 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
               );
               return null;
             }
-            const prepClaimEpoch = (trigger.task as { claimEpoch?: number } | undefined)
-              ?.claimEpoch;
-            if (trigger.taskId && prepClaimEpoch !== undefined) {
-              state.preparingTaskEpochs?.set(trigger.taskId, prepClaimEpoch);
-            }
             return claimed;
           },
           run: prepareAndStart,
           fail: (claimed, err) =>
-            failTaskPrep(
-              trigger.taskId,
-              claimed.provider,
-              err,
-              (trigger.task as { claimEpoch?: number } | undefined)?.claimEpoch,
-            ),
+            failTaskPrep(trigger.taskId, claimed.provider, err, prepClaimEpoch),
           settled: (key) => {
-            state.preparingTaskEpochs?.delete(key);
             pushDelivery.releasePrepNudges(key);
             pushDelivery.wakeWork();
           },
