@@ -467,6 +467,9 @@ export async function validateExternalDependencies(
   if (externalDepIds.length === 0) return { ok: true };
   const tasksRepo = getStorage().repos.tasks;
   const statuses = await tasksRepo.findTaskStatusesByIds(externalDepIds);
+  const readable = opts?.readableBy
+    ? await tasksRepo.findReadableTaskIds(externalDepIds, opts.readableBy)
+    : null;
   for (const depId of externalDepIds) {
     const status = statuses.get(depId);
     if (!status) {
@@ -476,24 +479,19 @@ export async function validateExternalDependencies(
         message: `Dependency task "${depId}" not found.`,
       };
     }
+    if (readable && !readable.has(depId)) {
+      return {
+        ok: false,
+        status: 403,
+        message: `You don't have access to dependency task "${depId}".`,
+      };
+    }
     if (UNUSABLE_DEPENDENCY_STATUSES.has(status)) {
       return {
         ok: false,
         status: 400,
         message: `Dependency task "${depId}" is already ${status} and cannot be depended on.`,
       };
-    }
-  }
-  if (opts?.readableBy) {
-    const readable = await tasksRepo.findReadableTaskIds(externalDepIds, opts.readableBy);
-    for (const depId of externalDepIds) {
-      if (!readable.has(depId)) {
-        return {
-          ok: false,
-          status: 403,
-          message: `You don't have access to dependency task "${depId}".`,
-        };
-      }
     }
   }
   return { ok: true };

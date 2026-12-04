@@ -254,18 +254,25 @@ export const taskBatchDagPlan: Scenario = {
         [400],
         "plan exceeding 50 tasks rejected",
       );
+      const tooManyExtRes = await ctx.api("POST", "/api/tasks/batch", {
+        body: {
+          tasks: Array.from({ length: 3 }, (_, i) => ({
+            key: `ext-cap-${i}`,
+            task: `Too many total external deps ${i} ${invalidMarker}`,
+            dependsOn: Array.from({ length: 70 }, () => crypto.randomUUID()),
+          })),
+        },
+      });
       expectStatus(
-        await ctx.api("POST", "/api/tasks/batch", {
-          body: {
-            tasks: Array.from({ length: 3 }, (_, i) => ({
-              key: `ext-cap-${i}`,
-              task: `Too many total external deps ${i} ${invalidMarker}`,
-              dependsOn: Array.from({ length: 70 }, () => crypto.randomUUID()),
-            })),
-          },
-        }),
+        tooManyExtRes,
         [400],
         "plan exceeding 200 unique external dependency IDs rejected",
+      );
+      expect(
+        String(asRecord(tooManyExtRes.json).error).includes(
+          "more than 200 unique external dependency IDs",
+        ),
+        `expected 200 unique external dependency limit error, got ${JSON.stringify(tooManyExtRes.json)}`,
       );
       expect(countTaggedTasks(invalidMarker) === 0, "all invalid DAG submissions created 0 tasks");
 
@@ -686,6 +693,56 @@ export const taskBatchDagPlan: Scenario = {
         "403 replay returns no partial task list and no replay header",
       );
       expect(countTaggedTasks(replay403Marker) === 2, "403 replay created zero new task rows");
+
+      // 6b. B8: Unreadable terminal (failed) prerequisite returns 403 without leaking its failed status.
+      const privateFailWorker = await registerWorker(ctx, `dag-private-fail-${ctx.nonce}`);
+      try {
+        const privateFailedRes = await ctx.api("POST", "/api/tasks", {
+          body: {
+            task: `Private failed prereq ${tag}`,
+            requestedByUserId: shareOwner,
+            agentId: privateFailWorker,
+            routingReason: "human_pinned",
+            source: "ui",
+          },
+        });
+        expectStatus(privateFailedRes, [201], "create private task owned by shareOwner");
+        const privateFailedId = asString(asRecord(privateFailedRes.json).id, "privateFailedId");
+        createdIds.push(privateFailedId);
+        await claimTask(ctx, privateFailWorker, privateFailedId);
+        expectStatus(
+          await ctx.api("POST", `/api/tasks/${privateFailedId}/finish`, {
+            agentId: privateFailWorker,
+            body: { status: "failed", failureReason: "private failure" },
+          }),
+          [200],
+          "fail private prerequisite",
+        );
+        const privateTerminalBatchRes = await ctx.api("POST", "/api/tasks/batch", {
+          headers: asUser(shareWriter),
+          body: {
+            tasks: [
+              {
+                key: "depends-on-private-failed",
+                task: `Depends on private failed ${tag}`,
+                dependsOn: [privateFailedId],
+                source: "ui",
+              },
+            ],
+          },
+        });
+        expectStatus(
+          privateTerminalBatchRes,
+          [403],
+          "unreadable failed prerequisite must return 403 instead of leaking failed status",
+        );
+        expect(
+          !String(asRecord(privateTerminalBatchRes.json).error).toLowerCase().includes("failed"),
+          `403 error leaked terminal status: ${JSON.stringify(privateTerminalBatchRes.json)}`,
+        );
+      } finally {
+        await retireAgent(ctx, privateFailWorker);
+      }
 
       // 7. B1: Linear tracker dedup preserves DAG edges under a parent lineage and rolls back unparented conflicts.
       const trackerKey = `task:trackers:linear:BATCH-${ctx.nonce}`;

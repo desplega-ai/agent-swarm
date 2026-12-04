@@ -114,7 +114,8 @@ export async function createTaskPlanHandler(
     return toolErr(dag.message, { data: { yourAgentId: creatorAgentId } });
   }
 
-  const extCheck = await validateExternalDependencies(dag.plan.externalDepIds);
+  const readableBy = ctx.kind === "user" ? { userId: ctx.userId } : undefined;
+  const extCheck = await validateExternalDependencies(dag.plan.externalDepIds, { readableBy });
   if (!extCheck.ok) {
     return toolErr(extCheck.message, { data: { yourAgentId: creatorAgentId } });
   }
@@ -381,7 +382,9 @@ export async function createTaskPlanHandler(
     });
   }
 
-  const finalized = await finalizePreparedBatchDependencies(preparedByIndex, dag.plan);
+  const finalized = await finalizePreparedBatchDependencies(preparedByIndex, dag.plan, {
+    readableBy,
+  });
   if (!finalized.ok) {
     return toolErr(finalized.message, { data: { yourAgentId: creatorAgentId } });
   }
