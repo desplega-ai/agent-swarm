@@ -66,8 +66,6 @@ export function moodFor(key: string, amber: boolean): BackdropMood {
       return "rhythm";
     case "tokens":
       return "savings";
-    case "eras":
-      return "cast";
     case "records":
     case "year":
       return "climb";

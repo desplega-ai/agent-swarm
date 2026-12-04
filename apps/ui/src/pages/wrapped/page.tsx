@@ -25,7 +25,6 @@ import { CastSlide } from "./slides/cast";
 import { ClimbSlide } from "./slides/climb";
 import { CoverSlide } from "./slides/cover";
 import { DreamingSlide } from "./slides/dreaming";
-import { ErasSlide } from "./slides/eras";
 import { PersonExtrasSlide, personExtras } from "./slides/extras";
 import { MemorySlide } from "./slides/memory";
 import { ModelsSlide } from "./slides/models";
@@ -243,20 +242,6 @@ export function WrappedStories({
         key: "tokens",
         label: "Tokens",
         content: <TokensSlide tokens={swarm.tokens} index={nextIndex()} onTick={tick} />,
-      });
-    }
-    if (swarm.models?.eras) {
-      slides.push({
-        key: "eras",
-        label: "Model eras",
-        content: (
-          <ErasSlide
-            eras={swarm.models.eras}
-            lastMonth={lastMonth}
-            index={nextIndex()}
-            onTick={tick}
-          />
-        ),
       });
     }
     if (swarm.shipLog && hasShipLog(swarm.shipLog)) {
