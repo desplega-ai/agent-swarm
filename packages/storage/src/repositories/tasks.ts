@@ -1620,6 +1620,7 @@ export interface TasksRepository {
   findRootTaskSource(taskId: string, maxDepth: number): Promise<{ source: string | null } | null>;
   findTaskStatus(taskId: string): Promise<string | null>;
   findTaskStatusesByIds(taskIds: readonly string[]): Promise<Map<string, string>>;
+  findTaskDependenciesByIds(taskIds: readonly string[]): Promise<Map<string, string>>;
   lockTasksForDependencyCheck(
     taskIds: readonly string[],
   ): Promise<Array<{ id: string; status: string; dependsOn: string }>>;
@@ -3939,6 +3940,22 @@ export abstract class BaseTasksRepository implements TasksRepository {
         sql`SELECT id, status FROM agent_tasks WHERE id IN (${sqlList(chunk)})`,
       );
       for (const row of rows) out.set(row.id, row.status);
+    }
+    return out;
+  }
+
+  /** Batch-load raw dependsOn JSON strings for a set of task IDs in chunked queries. */
+  async findTaskDependenciesByIds(taskIds: readonly string[]): Promise<Map<string, string>> {
+    const unique = [...new Set(taskIds)];
+    if (unique.length === 0) return new Map();
+    const out = new Map<string, string>();
+    const CHUNK = 500;
+    for (let i = 0; i < unique.length; i += CHUNK) {
+      const chunk = unique.slice(i, i + CHUNK);
+      const rows = await this.db.query<{ id: string; dependsOn: string }>(
+        sql`SELECT id, "dependsOn" FROM agent_tasks WHERE id IN (${sqlList(chunk)})`,
+      );
+      for (const row of rows) out.set(row.id, row.dependsOn);
     }
     return out;
   }

@@ -2362,13 +2362,16 @@ export async function createTaskExtended(
   // SERIALIZABLE, 58% of unkeyed creates retried in the seeded bench (ledger
   // part 9), from predicate reads of agent_tasks and agents (routing snapshot,
   // human-free class). What SERIALIZABLE guarded, and how each holds here:
-  // the Linear tracker dedup and the workflow step check have no row to lock,
-  // so a create that needs either stays SERIALIZABLE; the parent key re-read
-  // locks the parent row first (`FOR UPDATE`), so an in-flight chain move
-  // commits before the read. Scenario: stress-task-create.
+  // the Linear tracker dedup, workflow step check, and dependsOn creation have
+  // no single locked index covering concurrent cascade scans, so a create that
+  // needs any of them stays SERIALIZABLE (ensuring SSI catches a concurrent
+  // transactional cancel/fail whose snapshot predates the child insert); the
+  // parent key re-read locks the parent row first (`FOR UPDATE`), so an
+  // in-flight chain move commits before the read. Scenario: stress-task-create.
   const readCommitted =
     txMode?.readCommitted === true &&
     !options?.workflowRunStepId &&
+    (!options?.dependsOn || options.dependsOn.length === 0) &&
     (options?.bypassTrackerContextDedup || !isLinearTrackerContextKey(options?.contextKey));
   const claim = await getStorage().transaction<
     { existing: ExistingTrackerContextWork } | { row: AgentTaskRow }

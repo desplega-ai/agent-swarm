@@ -15,7 +15,10 @@ import {
 
 const GHOST_TASK_ID = "00000000-0000-4000-8000-00000000deed";
 
-async function pollOnce(ctx: ScenarioContext, agentId: string): Promise<Record<string, unknown> | null> {
+async function pollOnce(
+  ctx: ScenarioContext,
+  agentId: string,
+): Promise<Record<string, unknown> | null> {
   const response = await ctx.api("GET", "/api/poll", { agentId });
   expectStatus(response, [200], `poll as ${agentId}`);
   const trigger = asRecord(response.json).trigger;
@@ -389,6 +392,33 @@ export const coreTaskDependencies: Scenario = {
                 !rejected.offeredTo &&
                 rejected.rejectionReason === "outside my focus",
               `expected rejected reviewing offer to return to pool, got ${JSON.stringify(rejected)}`,
+            );
+
+            // 5. Transitive dependency depth cap (MAX_DEPENDENCY_GRAPH_DEPTH = 50):
+            // a chain of depth 50 succeeds, while depth 51 is rejected cleanly with 400.
+            let prevId = await createPoolTask(creator, `dep chain root ${ctx.nonce}`);
+            cleanup.push(prevId);
+            for (let hop = 1; hop <= 50; hop += 1) {
+              const nextRes = await ctx.api("POST", "/api/tasks", {
+                body: {
+                  task: `dep chain hop ${hop} ${ctx.nonce}`,
+                  dependsOn: [prevId],
+                },
+              });
+              expectStatus(nextRes, [201], `dep chain hop ${hop}`);
+              prevId = String(asRecord(nextRes.json).id);
+              cleanup.push(prevId);
+            }
+            const tooDeepRes = await ctx.api("POST", "/api/tasks", {
+              body: {
+                task: `dep chain hop 51 ${ctx.nonce}`,
+                dependsOn: [prevId],
+              },
+            });
+            expectStatus(tooDeepRes, [400], "dep chain hop 51 should be rejected");
+            expect(
+              String(asRecord(tooDeepRes.json).error).toLowerCase().includes("maximum depth"),
+              `expected maximum depth error, got ${JSON.stringify(tooDeepRes.json)}`,
             );
           });
         });

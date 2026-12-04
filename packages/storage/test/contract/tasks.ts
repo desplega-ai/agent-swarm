@@ -2259,6 +2259,13 @@ export function tasksContract(engine: ContractEngine): void {
       expect(map.get("dep-c")).toBe("skipped");
       expect((await repo.findTaskStatusesByIds([])).size).toBe(0);
 
+      await seedTask(storage, { id: "dep-d", status: "pending", dependsOn: '["dep-a","dep-b"]' });
+      const depMap = await repo.findTaskDependenciesByIds(["dep-d", "dep-a", "missing"]);
+      expect(depMap.size).toBe(2);
+      expect(depMap.get("dep-d")).toBe('["dep-a","dep-b"]');
+      expect(depMap.get("dep-a")).toBe("[]");
+      expect((await repo.findTaskDependenciesByIds([])).size).toBe(0);
+
       // Stable ascending lock order regardless of input order.
       const locked = await storage.transaction(() =>
         repo.lockTasksForDependencyCheck(["dep-c", "dep-a", "dep-b"]),
