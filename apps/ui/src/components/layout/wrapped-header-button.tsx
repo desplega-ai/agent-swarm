@@ -5,6 +5,8 @@ import { useDismissibleCard } from "@/hooks/use-dismissible-card";
 import { isWrappedSeason, useWrappedAccess, wrappedYear } from "@/pages/wrapped/data/access";
 import { GiftIcon } from "@/pages/wrapped/gift-icon";
 
+const preloadWrapped = () => void import("@/pages/wrapped/overlay");
+
 /**
  * The header entry to Swarm Wrapped, shown in its season to a caller who may
  * run the SQL it reads with. It is the one entry in the main UI: hiding it
@@ -36,6 +38,9 @@ export function WrappedHeaderButton() {
     <div className="shimmer-sheen relative flex h-8 items-center overflow-hidden rounded-lg border border-primary/40 bg-primary/10 text-primary shadow-xs transition-colors hover:bg-primary/15">
       <Link
         to={{ search: open.toString() }}
+        // The Wrapped code starts to load on intent, so the click waits less.
+        onPointerEnter={preloadWrapped}
+        onFocus={preloadWrapped}
         className="flex h-full items-center gap-1.5 rounded-l-lg pr-1.5 pl-2.5 text-xs font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset"
       >
         <GiftIcon size={14} />

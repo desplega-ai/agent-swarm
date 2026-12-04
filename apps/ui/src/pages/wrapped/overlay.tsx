@@ -1,4 +1,5 @@
 import { Dialog as DialogPrimitive } from "radix-ui";
+import { WrappedOverlayLoading } from "@/components/layout/wrapped-overlay-loading";
 import { useWrappedAccess } from "./data";
 import { WrappedStories } from "./page";
 
@@ -9,6 +10,7 @@ import { WrappedStories } from "./page";
  */
 export default function WrappedOverlay({ year, onClose }: { year: number; onClose: () => void }) {
   const access = useWrappedAccess();
+  if (access === "loading") return <WrappedOverlayLoading onClose={onClose} />;
   // No access (or the probe failed): nothing to show over the page.
   if (access !== "allowed") return null;
   return (

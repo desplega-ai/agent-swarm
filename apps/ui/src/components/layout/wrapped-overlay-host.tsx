@@ -1,5 +1,6 @@
 import { lazy, Suspense } from "react";
 import { useSearchParams } from "react-router-dom";
+import { WrappedOverlayLoading } from "./wrapped-overlay-loading";
 
 const WrappedOverlay = lazy(() => import("@/pages/wrapped/overlay"));
 
@@ -24,7 +25,7 @@ export function WrappedOverlayHost() {
       { replace: true },
     );
   return (
-    <Suspense fallback={null}>
+    <Suspense fallback={<WrappedOverlayLoading onClose={close} />}>
       <WrappedOverlay year={Number(value)} onClose={close} />
     </Suspense>
   );
