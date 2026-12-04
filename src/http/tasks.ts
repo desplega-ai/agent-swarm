@@ -8,6 +8,7 @@ import {
   completeTask,
   createTaskExtended,
   ExtensionAgentAssignmentError,
+  extensionAgentAssignmentError,
   failTask,
   getAgentById,
   getAllTasks,
@@ -24,6 +25,8 @@ import {
   getTaskById,
   getTaskLineage,
   getTasksCount,
+  isAgentEligibleForTask,
+  isExtensionAgent,
   markSteeringDelivered,
   markSteeringHandled,
   pauseTask,
@@ -51,6 +54,7 @@ import {
   taskProfileError,
 } from "../be/db/model-profiles";
 import {
+  findAcceptedTaskBatchCreate,
   findAcceptedTaskCreate,
   recordAcceptedTaskCreate,
   type TaskIdempotencyClaim,
@@ -71,6 +75,15 @@ import { getTaskCitations, TaskCitationSchema } from "../be/task-citations";
 import { getTaskUiSpec, TaskUiSpecSchema } from "../be/task-ui-spec";
 import { can, isRbacEnabled, type RbacPrincipal, type RbacResource } from "../rbac";
 import { mirrorSessionPrompt } from "../slack/session-mirror";
+import {
+  BatchPlanError,
+  batchTaskPlanHttpBodySchema,
+  executeAtomicBatchPlan,
+  loadReplayedBatchTasks,
+  type PreparedBatchItem,
+  validateAndOrderTaskPlan,
+  validateExternalDependencies,
+} from "../tasks/batch-plan";
 import { chatThreadOfContextKey } from "../tasks/context-key";
 import { TaskCreationBlockedError, TaskRoutingAuthorizationError } from "../tasks/errors";
 import { prepareTaskWithSiblingAwareness } from "../tasks/sibling-awareness";
@@ -121,6 +134,7 @@ import { readsRepoSecrets } from "./config";
 import {
   IDEMPOTENT_REPLAYED_HEADER,
   idempotencyKeyHeader,
+  idempotencyPrincipal,
   readIdempotencyKey,
 } from "./idempotency-key";
 import { createListTotalCache, LIST_TOTAL_TTL_MS } from "./list-total-cache";
@@ -362,6 +376,62 @@ const listTasks = route({
       }),
     },
     400: { description: "Validation error (e.g. unknown status token)" },
+  },
+});
+
+const BatchTaskPlanResponseSchema = z.object({
+  tasks: z.array(AgentTaskSchema),
+  keyMap: z.record(z.string(), z.string()),
+  replayed: z.boolean(),
+});
+
+const createTaskBatch = route({
+  method: "post",
+  path: "/api/tasks/batch",
+  pattern: ["api", "tasks", "batch"],
+  session: {
+    bodyTaskIds: (body) => {
+      const record = body as Record<string, unknown> | null | undefined;
+      const ids: unknown[] = [];
+      if (record?.parentTaskId !== undefined) ids.push(record.parentTaskId);
+      if (Array.isArray(record?.tasks)) {
+        for (const item of record.tasks) {
+          const parentTaskId = (item as Record<string, unknown> | null)?.parentTaskId;
+          if (parentTaskId !== undefined) ids.push(parentTaskId);
+        }
+      }
+      return ids;
+    },
+  },
+  rbac: { permission: "task.create.own" },
+  summary: "Create a batch DAG of tasks atomically",
+  description:
+    "Creates 1-50 tasks with optional symbolic plan keys and intra-plan or external UUID dependencies in a single storage transaction. Validates unknown keys, duplicate keys, cycles, external dependencies, models, profiles, routing, and permissions before writing any task.",
+  tags: ["Tasks"],
+  headers: idempotencyKeyHeader(
+    "creates all tasks in the plan atomically (a replay returns those tasks as they are now)",
+  ),
+  body: batchTaskPlanHttpBodySchema,
+  responses: {
+    201: { description: "Task plan created atomically", schema: BatchTaskPlanResponseSchema },
+    400: {
+      description:
+        "Validation error, unknown field, duplicate/unknown plan key, dependency cycle, missing/failed/cancelled dependency, unknown agent/model/repo, or malformed/conflicting Idempotency-Key",
+    },
+    403: {
+      description:
+        "Parent/session/dependency access denied, unauthorized chat-thread or Slack-thread binding, routing requirements reject an assignment, or an Idempotency-Key replay of tasks whose session the caller can no longer read",
+    },
+    409: { description: "Idempotency-Key was already used for a different request" },
+    410: { description: "One or more tasks created under this Idempotency-Key were deleted" },
+    422: {
+      description: "Task creation blocked by an extension",
+      schema: z.object({
+        error: z.string(),
+        extension: z.object({ id: z.string(), name: z.string() }),
+        taskIndex: z.number().int().optional(),
+      }),
+    },
   },
 });
 
@@ -1261,6 +1331,380 @@ export async function handleTasks(
       listTasks.respond(res, 200, { tasks, total });
     } else {
       listTasks.respond(res, 200, { tasks });
+    }
+    return true;
+  }
+
+  if (createTaskBatch.match(req.method, pathSegments)) {
+    const headerIdempotency = readIdempotencyKey(req, res, myAgentId);
+    if (headerIdempotency === null) return true;
+    const parsed = await createTaskBatch.parse(req, res, pathSegments, queryParams);
+    if (!parsed) return true;
+
+    const bodyKey = parsed.body.idempotencyKey;
+    if (headerIdempotency && bodyKey && headerIdempotency.key !== bodyKey) {
+      jsonError(res, "Conflicting Idempotency-Key header and body idempotencyKey", 400);
+      return true;
+    }
+
+    let claim: TaskIdempotencyClaim | undefined;
+    const resolvedKey = headerIdempotency?.key ?? bodyKey;
+    if (resolvedKey) {
+      const principalId = headerIdempotency?.principal ?? idempotencyPrincipal(req, myAgentId);
+      if (!principalId) {
+        jsonError(res, "Idempotency-Key needs an identified caller", 400);
+        return true;
+      }
+      claim = {
+        principal: principalId,
+        key: resolvedKey,
+        fingerprint: requestFingerprint("task.batch_create", {
+          parentTaskId: parsed.body.parentTaskId,
+          tasks: parsed.body.tasks,
+        }),
+      };
+    }
+
+    const replayBatchCreate = async (): Promise<boolean> => {
+      if (!claim) return false;
+      const accepted = await findAcceptedTaskBatchCreate(claim);
+      if (!accepted) return false;
+      if (accepted.fingerprint !== claim.fingerprint) {
+        jsonError(res, "Idempotency-Key was already used for a different request", 409);
+        return true;
+      }
+      const replayed = await loadReplayedBatchTasks(accepted.entries);
+      if (replayed.missingTaskIds.length > 0) {
+        jsonError(res, "One or more tasks created under this Idempotency-Key were deleted", 410);
+        return true;
+      }
+      for (const task of replayed.tasks) {
+        if (!(await canReadSession(req, myAgentId, task.id))) {
+          jsonError(res, SESSION_READ_DENIED, 403);
+          return true;
+        }
+      }
+      res.setHeader(IDEMPOTENT_REPLAYED_HEADER, "true");
+      createTaskBatch.respond(res, 201, {
+        tasks: replayed.tasks,
+        keyMap: replayed.keyMap,
+        replayed: true,
+      });
+      return true;
+    };
+    if (await replayBatchCreate()) return true;
+
+    const dag = validateAndOrderTaskPlan(parsed.body.tasks);
+    if (!dag.ok) {
+      jsonError(res, dag.message, 400);
+      return true;
+    }
+
+    const extCheck = await validateExternalDependencies(dag.plan.externalDepIds, {
+      checkReadable: (taskId) => canReadSession(req, myAgentId, taskId),
+    });
+    if (!extCheck.ok) {
+      jsonError(res, extCheck.message, extCheck.status);
+      return true;
+    }
+
+    const trustedUserId = await resolveHttpRequesterUserId(req, myAgentId);
+    const principal = await resolveTaskWritePrincipal(req, myAgentId);
+    const swarmRepos = parsed.body.tasks.some((item) => item.vcsRepo)
+      ? await getSwarmRepos()
+      : null;
+    const parentCache = new Map<string, AgentTask | null>();
+    const preparedByIndex: PreparedBatchItem[] = [];
+
+    for (let i = 0; i < parsed.body.tasks.length; i++) {
+      const item = parsed.body.tasks[i]!;
+      const label = item.key ? `tasks[${i}] ("${item.key}")` : `tasks[${i}]`;
+      const requestedByUserId = await resolveTaskRequester(
+        req,
+        myAgentId,
+        item.requestedByUserId,
+        trustedUserId,
+      );
+
+      let vcsRepo: string | undefined;
+      if (item.vcsRepo && swarmRepos) {
+        const requested = item.vcsRepo;
+        const [repo, ...others] = swarmRepos.filter((r) => vcsRepoUrlMatches(r.url, requested));
+        if (!repo) {
+          jsonError(res, `${label}: Unknown repo "${requested}": register it in Repos first.`, 400);
+          return true;
+        }
+        if (others.length > 0) {
+          jsonError(
+            res,
+            `${label}: Repo "${requested}" matches several registered repos: pass its URL.`,
+            400,
+          );
+          return true;
+        }
+        vcsRepo = normalizeVcsRepo(repo.url);
+      }
+
+      const effectiveParentTaskId = item.parentTaskId ?? parsed.body.parentTaskId;
+      let parentTask: AgentTask | null = null;
+      if (effectiveParentTaskId) {
+        if (!parentCache.has(effectiveParentTaskId)) {
+          parentCache.set(effectiveParentTaskId, await getTaskById(effectiveParentTaskId));
+        }
+        parentTask = parentCache.get(effectiveParentTaskId) ?? null;
+        if (!parentTask) {
+          jsonError(res, `${label}: Parent task "${effectiveParentTaskId}" not found.`, 400);
+          return true;
+        }
+        if (await denyParentAttach(req, res, myAgentId, parentTask, principal)) {
+          return true;
+        }
+        if (parentTask.routingAffinityInvalid) {
+          jsonError(res, `${label}: Cannot continue a task with an invalid routing affinity.`, 403);
+          return true;
+        }
+      }
+
+      if (
+        item.contextKey &&
+        item.contextKey !== parentTask?.contextKey &&
+        chatThreadOfContextKey(item.contextKey) &&
+        !(await mayBindChatThread(principal))
+      ) {
+        jsonError(
+          res,
+          "Permission denied: only a lead or an admin can bind a task to a chat thread.",
+          403,
+        );
+        return true;
+      }
+
+      const contextSlack = slackChannelFromContextKey(item.contextKey);
+      const bindsSlackThread =
+        Boolean(item.slackChannelId) ||
+        (contextSlack !== null &&
+          (contextSlack.channelId !== parentTask?.slackChannelId ||
+            contextSlack.threadTs !== parentTask?.slackThreadTs));
+      if (bindsSlackThread && !(await mayBindSlackThread(principal))) {
+        jsonError(
+          res,
+          "Permission denied: binding a task to a Slack thread needs task.slack.thread.bind.",
+          403,
+        );
+        return true;
+      }
+      if (
+        item.contextKey &&
+        item.contextKey !== parentTask?.contextKey &&
+        (await deniesForeignContext(req, item.contextKey))
+      ) {
+        jsonError(res, "You don't have access to the tasks in this context.", 403);
+        return true;
+      }
+
+      const effectiveLeadOnly =
+        Boolean(item.leadOnly) || parentTask?.routingAffinity?.leadOnly === true;
+      const explicitRoutingAffinity =
+        effectiveLeadOnly || item.requiredCapabilities?.length
+          ? {
+              leadOnly: effectiveLeadOnly,
+              capabilities: [
+                ...new Set([
+                  ...(parentTask?.routingAffinity?.leadOnly
+                    ? (parentTask.routingAffinity.capabilities ?? [])
+                    : []),
+                  ...(item.requiredCapabilities ?? []),
+                ]),
+              ],
+            }
+          : effectiveParentTaskId && (principal.kind === "user" || principal.kind === "operator")
+            ? { capabilities: [] }
+            : undefined;
+
+      const targetAgentId = item.agentId || undefined;
+      if (targetAgentId) {
+        const targetAgent = await getAgentById(targetAgentId);
+        if (!targetAgent) {
+          jsonError(res, `${label}: Agent with ID "${targetAgentId}" not found.`, 400);
+          return true;
+        }
+        if (isExtensionAgent(targetAgent)) {
+          jsonError(res, `${label}: ${extensionAgentAssignmentError(targetAgent)}`, 400);
+          return true;
+        }
+        if (
+          explicitRoutingAffinity &&
+          (explicitRoutingAffinity.leadOnly || explicitRoutingAffinity.capabilities.length > 0) &&
+          !isAgentEligibleForTask(targetAgent, { routingAffinity: explicitRoutingAffinity })
+        ) {
+          jsonError(
+            res,
+            explicitRoutingAffinity.leadOnly
+              ? `${label}: Lead-only task routing affinity does not authorize assignment or offer to agent "${targetAgentId}".`
+              : `${label}: Task routing affinity does not authorize assignment or offer to agent "${targetAgentId}".`,
+            403,
+          );
+          return true;
+        }
+      }
+
+      const normalizedModel = splitLegacyModelAlias({
+        model: item.model,
+        modelTier: item.modelTier,
+      });
+      const modelError = await explicitModelErrorForAgent({
+        model: normalizedModel.model,
+        allowCustomModel: item.allowCustomModel,
+        agentId: targetAgentId,
+      });
+      if (modelError) {
+        jsonError(res, `${label}: ${modelError}`, 400);
+        return true;
+      }
+      const profileError = await taskProfileError({
+        profile: item.profile,
+        modelGroup: item.modelGroup,
+        ...normalizedModel,
+        agentId: targetAgentId,
+        vcsRepo: vcsRepo ?? parentTask?.vcsRepo,
+      });
+      if (profileError) {
+        jsonError(res, `${label}: ${profileError}`, 400);
+        return true;
+      }
+
+      let assetKey: string | undefined;
+      try {
+        const requestedAssetKey = item.assetKey ?? parentTask?.key;
+        assetKey = requestedAssetKey
+          ? await authorizeHttpAssetKeyWrite(req, myAgentId, requestedAssetKey, trustedUserId)
+          : undefined;
+      } catch (error) {
+        if (error instanceof AssetKeyAuthorizationError) {
+          jsonError(res, `${label}: ${error.message}`, error.statusCode);
+          return true;
+        }
+        throw error;
+      }
+
+      const externalItemDeps = (item.dependsOn ?? []).filter(
+        (dep): dep is string => typeof dep === "string",
+      );
+      try {
+        const prepared = await prepareTaskWithSiblingAwareness(
+          item.task,
+          {
+            key: assetKey,
+            agentId: item.offerMode ? undefined : targetAgentId,
+            offeredTo: item.offerMode ? targetAgentId : undefined,
+            routingReason: targetAgentId ? item.routingReason : undefined,
+            routingSource: targetAgentId ? "declared" : undefined,
+            routingNote: item.routingNote,
+            creatorAgentId: myAgentId || undefined,
+            taskType: item.taskType || undefined,
+            tags: item.tags || undefined,
+            priority: item.priority,
+            dependsOn: externalItemDeps,
+            dir: item.dir || undefined,
+            vcsRepo,
+            parentTaskId: effectiveParentTaskId,
+            inheritParentOutputSchema: principal.kind === "agent",
+            routingAffinity: explicitRoutingAffinity,
+            source: item.source || "api",
+            outputSchema: item.outputSchema || undefined,
+            followUpConfig: item.followUpConfig || undefined,
+            contextKey: item.contextKey || undefined,
+            slackChannelId: item.slackChannelId,
+            slackThreadTs: item.slackThreadTs,
+            slackUserId: item.slackUserId,
+            overrideSlackContext: item.overrideSlackContext,
+            requestedByUserId,
+            ...normalizedModel,
+            effort: item.effort,
+            profile: item.profile,
+            modelGroup: item.modelGroup,
+          },
+          { origin: "rest", allowCustomModel: item.allowCustomModel },
+        );
+        preparedByIndex.push({
+          index: i,
+          key: item.key,
+          description: prepared.description,
+          options: prepared.options,
+          dependsOn: item.dependsOn ?? [],
+        });
+      } catch (error) {
+        if (error instanceof TaskCreationBlockedError) {
+          createTaskBatch.respond(res, 422, {
+            error: error.reason,
+            extension: error.extension,
+            taskIndex: i,
+          });
+          return true;
+        }
+        throw error;
+      }
+    }
+
+    try {
+      const executed = await executeAtomicBatchPlan({
+        preparedByIndex,
+        plan: dag.plan,
+        claim,
+      });
+
+      for (let i = 0; i < executed.tasks.length; i++) {
+        const task = executed.tasks[i]!;
+        const source = parsed.body.tasks[i]?.source || "api";
+        ensure({
+          id: "created",
+          flow: "task",
+          runId: task.id,
+          data: {
+            taskId: task.id,
+            agentId: task.agentId,
+            source,
+            status: task.status,
+            task: task.task.slice(0, 200),
+            priority: task.priority,
+            tags: task.tags,
+            parentTaskId: task.parentTaskId,
+          },
+        });
+        if (principal.kind === "user" || principal.kind === "operator") {
+          getStorage().afterCommit(() => mirrorSessionPrompt(task));
+        }
+      }
+
+      createTaskBatch.respond(res, 201, {
+        tasks: executed.tasks,
+        keyMap: executed.keyMap,
+        replayed: false,
+      });
+    } catch (error) {
+      if (error instanceof IdempotencyKeyTakenError && (await replayBatchCreate())) return true;
+      if (error instanceof BatchPlanError) {
+        jsonError(res, error.message, error.status);
+        return true;
+      }
+      if (error instanceof TaskRoutingAuthorizationError) {
+        jsonError(res, error.message, 403);
+        return true;
+      }
+      if (error instanceof ExtensionAgentAssignmentError) {
+        jsonError(res, error.message, 400);
+        return true;
+      }
+      if (modelGroupRefError(error)) {
+        jsonError(res, "Unknown model group in batch task plan", 400);
+        return true;
+      }
+      if (modelProfileRefError(error) === "missing") {
+        jsonError(res, "Unknown model profile in batch task plan", 400);
+        return true;
+      }
+      console.error("[HTTP] Failed to create task batch:", error);
+      jsonError(res, "Failed to create task batch", 500);
     }
     return true;
   }

@@ -1397,6 +1397,28 @@ export function tasksContract(engine: ContractEngine): void {
       );
     });
 
+    test("task batch idempotency keys round trip and reject a duplicate scope", async () => {
+      const row = {
+        id: "bk1",
+        principal: "agent:lead",
+        keyHash: "bh",
+        requestFingerprint: "bf",
+        entriesJson: JSON.stringify([
+          { taskId: "t1", key: "fix" },
+          { taskId: "t2", key: "review" },
+        ]),
+        createdAt: T0,
+        created_by: "u1",
+        updated_by: "u1",
+      };
+      await repo.insertTaskBatchIdempotencyKey(row);
+      expect(await repo.findTaskBatchIdempotencyKey("agent:lead", "bh")).toEqual(row);
+      expect(await repo.findTaskBatchIdempotencyKey("agent:other", "bh")).toBeNull();
+      await expect(repo.insertTaskBatchIdempotencyKey({ ...row, id: "bk2" })).rejects.toThrow(
+        /UNIQUE|unique/,
+      );
+    });
+
     // ---- db.ts move: Slack/VCS tracking, attachments, steering, pool lifecycle ----
 
     const addAgent = (id: string, isLead: boolean, status = "idle") =>

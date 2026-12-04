@@ -56,3 +56,50 @@ export async function recordAcceptedTaskCreate(
     throw err;
   }
 }
+
+/** One created task recorded under a batch DAG idempotency key, in submission order. */
+export interface TaskBatchIdempotencyEntry {
+  taskId: string;
+  key?: string;
+}
+
+export async function findAcceptedTaskBatchCreate(
+  claim: TaskIdempotencyClaim,
+): Promise<{ fingerprint: string; entries: TaskBatchIdempotencyEntry[] } | null> {
+  const row = await getStorage().repos.tasks.findTaskBatchIdempotencyKey(
+    claim.principal,
+    sha256(claim.key),
+  );
+  if (!row) return null;
+  const entries = JSON.parse(row.entriesJson) as TaskBatchIdempotencyEntry[];
+  return { fingerprint: row.requestFingerprint, entries };
+}
+
+/**
+ * Record the created tasks of an atomic batch plan. Call it inside the same
+ * transaction that inserts all tasks: a rollback drops every task and this
+ * record together. Throws `IdempotencyKeyTakenError` on concurrent winner.
+ */
+export async function recordAcceptedTaskBatchCreate(
+  claim: TaskIdempotencyClaim,
+  entries: TaskBatchIdempotencyEntry[],
+): Promise<void> {
+  const actor = getCurrentRequestUserId() ?? null;
+  try {
+    await getStorage().repos.tasks.insertTaskBatchIdempotencyKey({
+      id: crypto.randomUUID(),
+      principal: claim.principal,
+      keyHash: sha256(claim.key),
+      requestFingerprint: claim.fingerprint,
+      entriesJson: JSON.stringify(entries),
+      createdAt: new Date().toISOString(),
+      created_by: actor,
+      updated_by: actor,
+    });
+  } catch (err) {
+    if (err instanceof Error && err.message.includes("UNIQUE constraint failed")) {
+      throw new IdempotencyKeyTakenError();
+    }
+    throw err;
+  }
+}

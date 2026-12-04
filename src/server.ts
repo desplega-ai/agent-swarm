@@ -46,6 +46,7 @@ import { registerContextHistoryTool } from "./tools/context-history";
 import { registerCreateChannelTool } from "./tools/create-channel";
 import { registerCreateMetricTool } from "./tools/create-metric";
 import { registerCreatePageTool } from "./tools/create-page";
+import { registerCreateTaskPlanTool } from "./tools/create-task-plan";
 import { registerCredentialBindingsTool } from "./tools/credential-bindings";
 import { registerDataQueryTool } from "./tools/data";
 import { registerDbQueryTool } from "./tools/db-query";
@@ -532,6 +533,7 @@ export async function createServer(
     registerGetTasksTool(server);
     registerGetMetricsTool(server);
     registerSendTaskTool(server);
+    registerCreateTaskPlanTool(server);
     registerListModelProfilesTool(server);
     registerCheckModelProfileTool(server);
     registerGetTaskDetailsTool(server);

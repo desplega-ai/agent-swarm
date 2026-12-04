@@ -2597,6 +2597,9 @@ export async function claimTask(taskId: string, agentId: string): Promise<AgentT
       } catch {}
       return null;
     }
+    if (task && task.dependsOn.length > 0 && !(await checkDependencies(task.id)).ready) {
+      return null;
+    }
   }
 
   // Atomic claim: single UPDATE with WHERE guard ensures exactly-once claiming.
@@ -3014,7 +3017,11 @@ export async function getUnassignedTaskIdsForAgent(
 
     for (const row of rows) {
       const task = rowToAgentTask(row);
-      if (isAgentEligibleForTask(agent, task) && (!accept || (await accept(task)))) {
+      if (
+        isAgentEligibleForTask(agent, task) &&
+        (task.dependsOn.length === 0 || (await checkDependencies(task.id)).ready) &&
+        (!accept || (await accept(task)))
+      ) {
         eligible.push(task.id);
         if (eligible.length >= limit) break;
       }

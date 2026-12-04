@@ -7,7 +7,16 @@ import {
   nowIso,
 } from "../dialect";
 import type { SqlExecutor } from "../executor";
-import { dialectFragment, EMPTY, SqlQuery, sql, sqlIdent, sqlJoin, sqlList, sqlWhere } from "../sql";
+import {
+  dialectFragment,
+  EMPTY,
+  SqlQuery,
+  sql,
+  sqlIdent,
+  sqlJoin,
+  sqlList,
+  sqlWhere,
+} from "../sql";
 
 /**
  * Domain: tasks (`agent_tasks`, `agent_tasks_fts*`, `task_attachments`,
@@ -181,6 +190,17 @@ export type TaskIdempotencyKeyRow = {
   keyHash: string;
   requestFingerprint: string;
   taskId: string;
+  createdAt: string;
+  created_by: string | null;
+  updated_by: string | null;
+};
+
+export type TaskBatchIdempotencyKeyRow = {
+  id: string;
+  principal: string;
+  keyHash: string;
+  requestFingerprint: string;
+  entriesJson: string;
   createdAt: string;
   created_by: string | null;
   updated_by: string | null;
@@ -1308,6 +1328,14 @@ export interface TasksRepository {
   findTaskIdempotencyKey(principal: string, keyHash: string): Promise<TaskIdempotencyKeyRow | null>;
   /** Plain insert: a duplicate `(principal, keyHash)` throws the engine's unique violation. */
   insertTaskIdempotencyKey(row: TaskIdempotencyKeyRow): Promise<void>;
+
+  // ---- task_batch_idempotency_keys ----
+  findTaskBatchIdempotencyKey(
+    principal: string,
+    keyHash: string,
+  ): Promise<TaskBatchIdempotencyKeyRow | null>;
+  /** Plain insert: a duplicate `(principal, keyHash)` throws the engine's unique violation. */
+  insertTaskBatchIdempotencyKey(row: TaskBatchIdempotencyKeyRow): Promise<void>;
   // ---- agent_tasks: Slack and VCS tracking ----
   /** Tasks of one Slack thread, by `createdAt` then insertion order. */
   listTasksInSlackThread(channelId: string, threadTs: string): Promise<TaskRow[]>;
@@ -3050,6 +3078,24 @@ export abstract class BaseTasksRepository implements TasksRepository {
       INSERT INTO task_idempotency_keys
         (id, principal, "keyHash", "requestFingerprint", "taskId", "createdAt", created_by, updated_by)
       VALUES (${r.id}, ${r.principal}, ${r.keyHash}, ${r.requestFingerprint}, ${r.taskId}, ${r.createdAt},
+        ${r.created_by}, ${r.updated_by})`);
+  }
+
+  // ---- task_batch_idempotency_keys ----
+
+  findTaskBatchIdempotencyKey(
+    principal: string,
+    keyHash: string,
+  ): Promise<TaskBatchIdempotencyKeyRow | null> {
+    return this.db.get<TaskBatchIdempotencyKeyRow>(sql`
+      SELECT * FROM task_batch_idempotency_keys WHERE principal = ${principal} AND "keyHash" = ${keyHash}`);
+  }
+
+  async insertTaskBatchIdempotencyKey(r: TaskBatchIdempotencyKeyRow): Promise<void> {
+    await this.db.run(sql`
+      INSERT INTO task_batch_idempotency_keys
+        (id, principal, "keyHash", "requestFingerprint", "entriesJson", "createdAt", created_by, updated_by)
+      VALUES (${r.id}, ${r.principal}, ${r.keyHash}, ${r.requestFingerprint}, ${r.entriesJson}, ${r.createdAt},
         ${r.created_by}, ${r.updated_by})`);
   }
 

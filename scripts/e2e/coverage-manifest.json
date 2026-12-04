@@ -80,6 +80,7 @@
         "task-action",
         "store-progress",
         "send-task",
+        "create-task-plan",
         "cancel-task",
         "defer-task",
         "steer-task",
@@ -857,6 +858,10 @@
     "task-create-idempotency": {
       "description": "POST /api/tasks with an Idempotency-Key: a retry and a three-way race on one key return one task, a different body under the key is a 409, unkeyed creates stay separate, a malformed key is a 400",
       "scenarios": ["task-create-idempotency"]
+    },
+    "task-batch-dag-plan": {
+      "description": "Atomic batch DAG task creation (POST /api/tasks/batch and create-task-plan MCP tool): strict unknown-key refusal, cycle/duplicate/unknown-ref/failed-dep refusal, all-or-nothing atomicity, topological resolution of symbolic keys, plan-level idempotency replay and 409 conflict, and DAG execution order",
+      "scenarios": ["task-batch-dag-plan"]
     },
     "task-lifecycle-http": {
       "description": "Register a worker, assign a task, poll it, store progress, finish it, filter and search it over HTTP with the DB row checked",

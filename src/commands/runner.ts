@@ -1435,6 +1435,7 @@ const SWARM_TOOL_LABELS: Record<string, string | null> = {
   "get-tasks": "📋 Checking task list",
   "poll-task": "📡 Polling for tasks",
   "send-task": "📤 Delegating task",
+  "create-task-plan": "📋 Creating task plan",
   "task-action": "⚡ Performing task action",
   "join-swarm": "🔗 Joining swarm",
   "my-agent-info": "🪪 Checking agent info",

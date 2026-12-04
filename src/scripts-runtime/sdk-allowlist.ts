@@ -18,6 +18,7 @@ export const SDK_TOOL_NAME_MAP = {
   task_defer: "defer-task",
   task_poll: "poll-task",
   task_send: "send-task",
+  task_createPlan: "create-task-plan",
   task_cancel: "cancel-task", // destructive
   task_steer: "steer-task", // destructive
   task_action: "task-action",
