@@ -36,7 +36,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { useCurrentUser } from "@/contexts/current-user-context";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { useStoredSessionsView } from "@/hooks/use-sessions-view";
-import { useCan } from "@/lib/use-can";
+import { useCan, useCanSee } from "@/lib/use-can";
 import { cn } from "@/lib/utils";
 import { contextKeyPrefix, newSessionContextKey, sessionLabel, withContextFooter } from "./model";
 import { ScreenshotButton } from "./screenshot-button";
@@ -131,6 +131,11 @@ function SessionPanelBody({
   initialSelection,
 }: SessionPanelProps) {
   const { userId } = useCurrentUser();
+  // Reading follows the Sessions page, starting follows `task.create.own`. A
+  // Viewer keeps their sessions and the picker. A role without Sessions gets
+  // the notice only: no picker.
+  const mayRead = useCanSee("sessions");
+  const mayCreate = useCan("task.create.own");
   const store = storage === undefined ? defaultStorage() : storage;
   const storageKey = `session-panel:last:${storageNamespace ? `${storageNamespace}:` : ""}${pageKey}`;
   const [selected, setSelected] = useLastSelection(store, storageKey, initialSelection);
@@ -145,11 +150,11 @@ function SessionPanelBody({
     q: debouncedQuery.trim() || undefined,
     requestedByUserId: userId ?? undefined,
     limit: 20,
-    enabled: !!userId,
+    enabled: !!userId && mayRead,
   });
   const items = userId ? (list.data?.sessions ?? []) : [];
 
-  const isNew = selected === NEW_SESSION;
+  const isNew = !mayRead || selected === NEW_SESSION;
   // The trigger label comes from the session itself: a search can filter it
   // out of the list, and one created a moment ago can lag the list.
   const { data: selectedDetail } = useSession(isNew ? undefined : selected);
@@ -198,19 +203,28 @@ function SessionPanelBody({
         ) : null}
       </div>
 
-      <div className="border-b border-border px-3 py-2">
-        <SessionPicker
-          selected={selected}
-          selectedLabel={
-            isNew ? "New session" : selectedRoot ? sessionLabel(selectedRoot) : "Session"
-          }
-          sessions={items}
-          isLoading={list.isLoading}
-          query={query}
-          onQueryChange={setQuery}
-          onSelect={onSelect}
-        />
-      </div>
+      {mayRead ? (
+        <div className="border-b border-border px-3 py-2">
+          <SessionPicker
+            selected={selected}
+            selectedLabel={
+              isNew
+                ? mayCreate
+                  ? "New session"
+                  : "Pick a session"
+                : selectedRoot
+                  ? sessionLabel(selectedRoot)
+                  : "Session"
+            }
+            canCreate={mayCreate}
+            sessions={items}
+            isLoading={list.isLoading}
+            query={query}
+            onQueryChange={setQuery}
+            onSelect={onSelect}
+          />
+        </div>
+      ) : null}
 
       {isNew ? (
         <NewSession
@@ -253,8 +267,10 @@ function NewSession({
   screenshotTarget: (() => HTMLElement | null) | null;
   onStarted: (rootTaskId: string) => void;
 }) {
-  // A Viewer reads sessions but cannot start one.
+  // A Viewer reads sessions but cannot start one. A role without the
+  // Sessions page does neither.
   const mayCreate = useCan("task.create.own");
+  const mayRead = useCanSee("sessions");
   const { userId, composerProps } = useStartSession({
     contextKey,
     draftKey: "session-panel:new",
@@ -267,7 +283,9 @@ function NewSession({
         <p className="max-w-xs text-center text-sm text-muted-foreground">
           {mayCreate
             ? "Ask about this page or leave feedback. The lead picks it up with this page's context attached."
-            : "Your role can read sessions but not start them. Ask an admin for the Requester role."}
+            : mayRead
+              ? "Your role can read sessions but not start them. Ask an admin for the Requester role."
+              : "Your role cannot start sessions."}
         </p>
       </div>
       {mayCreate ? (

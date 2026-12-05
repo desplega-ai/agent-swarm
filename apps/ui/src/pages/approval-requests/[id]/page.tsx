@@ -39,17 +39,19 @@ import { useApprovalDraft } from "@/lib/approval-drafts";
 import {
   answerHint,
   answerProgress,
+  cannotAnswerReason,
   claimedNameFor,
   formatApprovalAnswer,
   hasAnswered,
   humanizeSeconds,
   isAnswered,
+  isNamedApprover,
   OPERATOR_RESPONDER,
   quorumLabel,
   respondErrorMessage,
 } from "@/lib/approval-format";
 import { type DetailShortcut, matchDetailShortcut } from "@/lib/approval-shortcuts";
-import { useCan } from "@/lib/use-can";
+import { useCan, useGrantsState } from "@/lib/use-can";
 import { formatSmartTime } from "@/lib/utils";
 import { ApprovalVotes } from "../components/approval-votes";
 import { RequestHeader } from "../components/request-header";
@@ -144,6 +146,7 @@ function ApprovalRequestView({ request }: { request: ApprovalRequest }) {
   const answeredByMe = answeredHere || hasAnswered(request, myResponder);
   // A Viewer cannot answer: no approve or reject, only the request itself.
   const canRespond = useCan("approval.respond");
+  const roleNames = useGrantsState().grants?.roles;
   // Pending and not yet answered from this credential: the form is live.
   const editing = isPending && !answeredByMe && canRespond;
   const myVote = answeredByMe
@@ -443,7 +446,7 @@ function ApprovalRequestView({ request }: { request: ApprovalRequest }) {
         {editing ? <div aria-hidden className="h-28 md:hidden" /> : null}
         {isPending && !answeredByMe && !canRespond ? (
           <output className="mt-3 block rounded-xl border border-border-subtle bg-muted/40 px-4 py-3 text-xs text-muted-foreground">
-            Your role cannot answer approval requests. An admin or an approver can.
+            {cannotAnswerReason(isNamedApprover(request.approvers, user, roleNames))}
           </output>
         ) : null}
         {isPending && answeredByMe ? (
