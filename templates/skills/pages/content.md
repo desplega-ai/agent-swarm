@@ -601,6 +601,20 @@ Use this order unless the task gives a better domain-specific structure:
 Write section headings as labels, not slogans. Favor "Critical Routing Gaps"
 over "Things We Found".
 
+## Taste baseline
+
+Most readers open a page on a phone from Slack. Build for 375px first, then let it widen.
+
+- Layout: one column below 640px. Use `grid-cols-1 md:grid-cols-2`, never a bare multi-column grid. Give no element a fixed width over 343px unless it sits in a `.swarm-table-wrap`. Images and SVGs get `max-width: 100%; height: auto`.
+- Long tokens: wrap URLs, hashes and paths with `overflow-wrap: anywhere`, or cut them with `truncate` and a `title`, so one id cannot push the page sideways.
+- Type: keep the body at 15px and line-height near 1.5. No text under 11px, the size of a `th` label. Keep prose at 65-75 characters (`max-w-prose`), even inside a wide grid.
+- Headings: one `h1`, then `h2` for sections and `h3` inside them, with no skipped levels. A heading is a label a reader scans for, not a sentence.
+- Spacing: more space between sections (`40px`) than inside them (`16px`), so groups read as groups.
+- Touch: on phones, buttons and links outside running text are at least 44px tall, with 8px between neighbours.
+- Contrast: text at least 4.5:1 against its background, large text 3:1. Muted text on a tinted panel or a status fill is the usual miss.
+
+Before you hand the page to a person, run the browser gate from the `agent-browser` skill (`taste-gate.sh`, widths 375, 768, 1280 and 1920) on the published page and fix every FAIL. Put the clean result line in your output.
+
 ## Design checklist
 
 Before publishing:
@@ -616,6 +630,7 @@ Before publishing:
 - No color literals. Every color comes from a token, in CSS or as a Tailwind class.
 - The page reads well in light and dark mode. Add `?__swarm-mode=dark` to the `api_url` to check.
 - The `create_page` result shows `designVersion: 2`. If it shows 1, publish again with `designVersion: 2`.
+- `taste-gate.sh` exits 0 on the published page (see Taste baseline).
 
 ---
 
@@ -624,6 +639,8 @@ Before publishing:
 ## QA a published page
 
 To check a page by screenshot, open it from an origin its data endpoints allow. A page that fetches live data from a CORS-restricted endpoint falls back to its baked values when opened from any other origin (for example an internal service hostname), so a screenshot there proves layout only, never the live numbers. Check every element you changed and its neighbours at the viewport readers use.
+
+For the automated layout and readability pass, run `taste-gate.sh` from the `agent-browser` skill (see Taste baseline). It does not replace looking at the screenshots.
 
 To see a page inside the dashboard, run `agent-swarm ui-dev --page <id|slug>` in the background and open the `url` of its `UI_DEV_READY {json}` line. It needs no repo checkout; when you change dashboard code, `bun run ui:dev` from an agent-swarm checkout does the same with hot reload. It works for every content type and auth mode: the local server proxies `/p/*` and `/@swarm/*` on its own origin, so authed pages get their session and SDK calls. A password page still asks for the password. It acts with your swarm key: in prod, do not submit forms unless the task asks. Runbook: `runbooks/app-and-page-dev.md`.
 
