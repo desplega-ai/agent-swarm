@@ -26214,6 +26214,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "config.write.any"
+        },
         "responses": {
           "200": {
             "description": "Pause state and readiness",
@@ -26432,6 +26435,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "config.write.any"
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -26664,6 +26670,9 @@
             "bearerAuth": []
           }
         ],
+        "x-rbac": {
+          "permission": "config.write.any"
+        },
         "responses": {
           "200": {
             "description": "Resumed; `resumed` is false when the swarm was not paused",
