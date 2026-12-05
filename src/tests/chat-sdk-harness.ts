@@ -64,6 +64,108 @@ export async function startTelegramHarness(bufferMs = 60_000): Promise<TelegramH
   };
 }
 
+export interface RocketChatHarness {
+  calls: Array<{ path: string; body: Record<string, unknown> }>;
+  /** Synthetic platform state, including reactions from people. */
+  reactions: Map<string, Map<string, Set<string>>>;
+  respond?: (path: string, body: Record<string, unknown>) => Response | undefined;
+  stop: () => Promise<void>;
+}
+
+/** Real adapter/runtime against a loopback Rocket.Chat REST fixture; no model or live chat. */
+export async function startRocketChatHarness(): Promise<RocketChatHarness> {
+  const restoreEnv = snapshotChatSdkEnv();
+  const calls: RocketChatHarness["calls"] = [];
+  const reactions: RocketChatHarness["reactions"] = new Map();
+  const harness: RocketChatHarness = { calls, reactions, stop: async () => {} };
+  const mock = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      const path = new URL(request.url).pathname;
+      if (request.method === "POST") {
+        const body = (await request.json()) as Record<string, unknown>;
+        calls.push({ path, body });
+        const injected = harness.respond?.(path, body);
+        if (injected) return injected;
+        if (path === "/api/v1/chat.react") {
+          const messageId = String(body.messageId);
+          const emoji = String(body.emoji);
+          const buckets = reactions.get(messageId) ?? new Map<string, Set<string>>();
+          const users = buckets.get(emoji) ?? new Set<string>();
+          if (body.shouldReact === true) users.add("swarm");
+          else if (body.shouldReact === false) users.delete("swarm");
+          else return Response.json({ success: false }, { status: 400 });
+          buckets.set(emoji, users);
+          reactions.set(messageId, buckets);
+          return Response.json({ success: true });
+        }
+        if (path === "/api/v1/chat.postMessage") {
+          return Response.json({
+            success: true,
+            message: {
+              _id: `reply-${calls.length}`,
+              rid: body.roomId,
+              msg: body.text,
+              ts: new Date().toISOString(),
+              u: { _id: "rc-bot", username: "swarm" },
+            },
+          });
+        }
+      }
+      if (path === "/api/v1/chat.getThreadMessages" || path === "/api/v1/rooms.history") {
+        return Response.json({ success: true, messages: [], count: 0, offset: 0, total: 0 });
+      }
+      if (path === "/api/v1/rooms.info") {
+        return Response.json({ success: true, room: { _id: "room", t: "c", name: "general" } });
+      }
+      return Response.json({ success: false }, { status: 404 });
+    },
+  });
+  process.env.CHAT_SDK_ENABLED = "true";
+  process.env.CHAT_SDK_ADAPTERS = JSON.stringify({
+    rocketchat: {
+      token: "rc-token",
+      botUserId: "rc-bot",
+      webhookToken: "rc-webhook",
+      userName: "swarm",
+    },
+  });
+  process.env.CHAT_SDK_API_URL_OVERRIDES = JSON.stringify({ rocketchat: mock.url.origin });
+  process.env.CHAT_SDK_BUFFER_MS = "60000";
+  await startChatSdk();
+  harness.stop = async () => {
+    await stopChatSdk();
+    mock.stop(true);
+    restoreEnv();
+  };
+  return harness;
+}
+
+/** A verified-token Rocket.Chat mention; callers can override auth/identity for controls. */
+export function rocketChatUpdate(messageId: string, extra: Record<string, unknown> = {}) {
+  return {
+    token: "rc-webhook",
+    message_id: messageId,
+    tmid: `thread-${messageId}`,
+    channel_id: "room",
+    channel_name: "general",
+    user_id: "rc-human",
+    user_name: "tester",
+    timestamp: String(Date.now()),
+    text: "@swarm plan the sprint",
+    ...extra,
+  };
+}
+
+export async function postRocketChatUpdate(update: unknown): Promise<ChatWebhookResponse> {
+  const response = await postChatWebhook("rocketchat", JSON.stringify(update), {
+    "content-type": "application/json",
+  });
+  expect(await drainBackground(5_000)).toBe(true);
+  return response;
+}
+
 export interface TelegramChat {
   id: number;
   type: "private" | "group";
