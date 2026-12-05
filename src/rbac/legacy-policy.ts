@@ -275,6 +275,7 @@ export const LEGACY_POLICY = {
   "agent.act.any": leadOnly,
   "agent.context.read.any": leadOnly,
   "task.cancel.any": leadOrTaskCreator,
+  "task.reopen.any": leadOrTaskCreator,
   "approval.cancel.any": humanOrLeadOrResourceOwner,
   "approval.respond": operatorOrUser,
   "improvement.submit": anyAuthenticated,

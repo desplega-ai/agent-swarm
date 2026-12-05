@@ -7,7 +7,16 @@ import {
   nowIso,
 } from "../dialect";
 import type { SqlExecutor } from "../executor";
-import { dialectFragment, EMPTY, SqlQuery, sql, sqlIdent, sqlJoin, sqlList, sqlWhere } from "../sql";
+import {
+  dialectFragment,
+  EMPTY,
+  SqlQuery,
+  sql,
+  sqlIdent,
+  sqlJoin,
+  sqlList,
+  sqlWhere,
+} from "../sql";
 
 /**
  * Domain: tasks (`agent_tasks`, `agent_tasks_fts*`, `task_attachments`,
@@ -100,6 +109,9 @@ export type TaskRow = {
   tags: string | null;
   priority: number;
   dependsOn: string | null;
+  onDependencyFailed: string | null;
+  claimEpoch?: number;
+  reopenCount?: number;
   offeredTo: string | null;
   offeredAt: string | null;
   acceptedAt: string | null;
@@ -181,6 +193,17 @@ export type TaskIdempotencyKeyRow = {
   keyHash: string;
   requestFingerprint: string;
   taskId: string;
+  createdAt: string;
+  created_by: string | null;
+  updated_by: string | null;
+};
+
+export type TaskBatchIdempotencyKeyRow = {
+  id: string;
+  principal: string;
+  keyHash: string;
+  requestFingerprint: string;
+  entriesJson: string;
   createdAt: string;
   created_by: string | null;
   updated_by: string | null;
@@ -351,6 +374,7 @@ export type TaskListFilters = {
   search?: string;
   unassigned?: boolean;
   offeredTo?: string;
+  readyOnly?: boolean;
   taskType?: string;
   tags?: readonly string[];
   scheduleId?: string;
@@ -674,6 +698,7 @@ export type NewTaskRow = {
   tags: string;
   priority: number;
   dependsOn: string;
+  onDependencyFailed: string | null;
   offeredTo: string | null;
   offeredAt: string | null;
   slackChannelId: string | null;
@@ -1038,6 +1063,15 @@ export interface TasksRepository {
   setTaskTags(taskId: string, tagsJson: string, touch: boolean): Promise<TaskRow | null>;
   /** Moves a non-terminal task to a terminal status; `lastUpdatedAt` = now. */
   finishTask(id: string, finish: TaskFinish): Promise<TaskRow | null>;
+  /**
+   * Moves a non-workflow `failed` task back to `pending` or `unassigned`,
+   * clearing terminal fields (`finishedAt`, `failureReason`, `statusKind`,
+   * `output`, `notifiedAt`) and transient offer/pause/deferral fields.
+   */
+  reopenFailedTask(
+    id: string,
+    args: { status: "pending" | "unassigned"; agentId: string | null; now: string },
+  ): Promise<TaskRow | null>;
   /** Sets `output` and `lastUpdatedAt` = now. */
   setTaskOutput(id: string, output: string): Promise<TaskRow | null>;
   setTaskDeferral(
@@ -1308,6 +1342,14 @@ export interface TasksRepository {
   findTaskIdempotencyKey(principal: string, keyHash: string): Promise<TaskIdempotencyKeyRow | null>;
   /** Plain insert: a duplicate `(principal, keyHash)` throws the engine's unique violation. */
   insertTaskIdempotencyKey(row: TaskIdempotencyKeyRow): Promise<void>;
+
+  // ---- task_batch_idempotency_keys ----
+  findTaskBatchIdempotencyKey(
+    principal: string,
+    keyHash: string,
+  ): Promise<TaskBatchIdempotencyKeyRow | null>;
+  /** Plain insert: a duplicate `(principal, keyHash)` throws the engine's unique violation. */
+  insertTaskBatchIdempotencyKey(row: TaskBatchIdempotencyKeyRow): Promise<void>;
   // ---- agent_tasks: Slack and VCS tracking ----
   /** Tasks of one Slack thread, by `createdAt` then insertion order. */
   listTasksInSlackThread(channelId: string, threadTs: string): Promise<TaskRow[]>;
@@ -1609,6 +1651,15 @@ export interface TasksRepository {
    */
   findRootTaskSource(taskId: string, maxDepth: number): Promise<{ source: string | null } | null>;
   findTaskStatus(taskId: string): Promise<string | null>;
+  findTaskStatusesByIds(taskIds: readonly string[]): Promise<Map<string, string>>;
+  findReadableTaskIds(
+    taskIds: readonly string[],
+    readableBy: { userId: string | null },
+  ): Promise<Set<string>>;
+  findTaskDependenciesByIds(taskIds: readonly string[]): Promise<Map<string, string>>;
+  lockTasksForDependencyCheck(
+    taskIds: readonly string[],
+  ): Promise<Array<{ id: string; status: string; dependsOn: string }>>;
   findTaskParentId(taskId: string): Promise<{ parentTaskId: string | null } | null>;
   /** Records the claim-time model resolution of a task. */
   setTaskModelResolution(
@@ -1757,6 +1808,13 @@ export abstract class BaseTasksRepository implements TasksRepository {
    * tiebreaks only. `alias` is a table alias chosen by code, or empty.
    */
   protected abstract insertionOrder(alias?: string): SqlQuery;
+
+  /**
+   * SQL predicate that is true when every task id in `dependsOn` exists and
+   * has status `completed` or `skipped`. Implemented per dialect because JSON
+   * array iteration differs between SQLite (`json_each`) and Postgres (`jsonb`).
+   */
+  protected abstract dependenciesSatisfiedCondition(alias?: string): SqlQuery;
 
   /**
    * The contextKey `source` filter: none for a null `source`; `'chat'` also
@@ -2227,6 +2285,7 @@ export abstract class BaseTasksRepository implements TasksRepository {
     if (f.search) c.push(await this.taskSearchCondition(f.search, purpose));
     if (f.unassigned) c.push(sql`("agentId" IS NULL OR status = 'unassigned')`);
     if (f.offeredTo) c.push(sql`"offeredTo" = ${f.offeredTo}`);
+    if (f.readyOnly) c.push(this.dependenciesSatisfiedCondition("agent_tasks"));
     if (f.taskType) c.push(sql`"taskType" = ${f.taskType}`);
     if (f.tags && f.tags.length > 0) {
       const tags = f.tags.map(
@@ -2345,12 +2404,14 @@ export abstract class BaseTasksRepository implements TasksRepository {
     return this.db.get<TaskRow>(sql`
       UPDATE agent_tasks SET "agentId" = ${args.agentId}, status = 'pending', "lastUpdatedAt" = ${args.now},
         pool_wake_at = ${args.poolWakeAt}
-      WHERE id = ${args.taskId} AND status = 'unassigned'${snapshotGuard}${poolGuard} RETURNING *`);
+      WHERE id = ${args.taskId} AND status = 'unassigned'
+        AND ${this.dependenciesSatisfiedCondition("agent_tasks")}${snapshotGuard}${poolGuard} RETURNING *`);
   }
 
   startTask(taskId: string): Promise<TaskRow | null> {
     return this.db.get<TaskRow>(sql`
-      UPDATE agent_tasks SET status = 'in_progress', "lastUpdatedAt" = ${nowIso}
+      UPDATE agent_tasks
+      SET status = 'in_progress', "claimEpoch" = "claimEpoch" + 1, "lastUpdatedAt" = ${nowIso}
       WHERE id = ${taskId} AND status NOT IN ${TERMINAL} RETURNING *`);
   }
 
@@ -2416,6 +2477,37 @@ export abstract class BaseTasksRepository implements TasksRepository {
       UPDATE agent_tasks SET status = ${f.status}, "statusKind" = ${f.statusKind}${reason},
         "finishedAt" = ${f.finishedAt}, "lastUpdatedAt" = ${nowIso}
       WHERE id = ${id} AND status NOT IN ${TERMINAL}${cas} RETURNING *`);
+  }
+
+  reopenFailedTask(
+    id: string,
+    args: { status: "pending" | "unassigned"; agentId: string | null; now: string },
+  ): Promise<TaskRow | null> {
+    return this.db.get<TaskRow>(sql`
+      UPDATE agent_tasks
+      SET status = ${args.status},
+          "agentId" = ${args.agentId},
+          "finishedAt" = NULL,
+          "failureReason" = NULL,
+          "statusKind" = NULL,
+          output = NULL,
+          "notifiedAt" = NULL,
+          "offeredTo" = NULL,
+          "offeredAt" = NULL,
+          "acceptedAt" = NULL,
+          "rejectionReason" = NULL,
+          pool_wake_at = NULL,
+          was_paused = ${false},
+          "deferredAt" = NULL,
+          "deferredUntil" = NULL,
+          "claimEpoch" = "claimEpoch" + 1,
+          "reopenCount" = "reopenCount" + 1,
+          "lastUpdatedAt" = ${args.now}
+      WHERE id = ${id}
+        AND status = 'failed'
+        AND "workflowRunId" IS NULL
+        AND "workflowRunStepId" IS NULL
+      RETURNING *`);
   }
 
   setTaskOutput(id: string, output: string): Promise<TaskRow | null> {
@@ -3053,6 +3145,24 @@ export abstract class BaseTasksRepository implements TasksRepository {
         ${r.created_by}, ${r.updated_by})`);
   }
 
+  // ---- task_batch_idempotency_keys ----
+
+  findTaskBatchIdempotencyKey(
+    principal: string,
+    keyHash: string,
+  ): Promise<TaskBatchIdempotencyKeyRow | null> {
+    return this.db.get<TaskBatchIdempotencyKeyRow>(sql`
+      SELECT * FROM task_batch_idempotency_keys WHERE principal = ${principal} AND "keyHash" = ${keyHash}`);
+  }
+
+  async insertTaskBatchIdempotencyKey(r: TaskBatchIdempotencyKeyRow): Promise<void> {
+    await this.db.run(sql`
+      INSERT INTO task_batch_idempotency_keys
+        (id, principal, "keyHash", "requestFingerprint", "entriesJson", "createdAt", created_by, updated_by)
+      VALUES (${r.id}, ${r.principal}, ${r.keyHash}, ${r.requestFingerprint}, ${r.entriesJson}, ${r.createdAt},
+        ${r.created_by}, ${r.updated_by})`);
+  }
+
   // ---- agent_tasks: Slack and VCS tracking ----
 
   listTasksInSlackThread(channelId: string, threadTs: string): Promise<TaskRow[]> {
@@ -3313,7 +3423,7 @@ export abstract class BaseTasksRepository implements TasksRepository {
       this.writeTaskText(sql`
       INSERT INTO agent_tasks (
         id, "key", "agentId", "creatorAgentId", task, status, source, routing_reason, routing_source,
-        routing_note, "taskType", tags, priority, "dependsOn", "offeredTo", "offeredAt",
+        routing_note, "taskType", tags, priority, "dependsOn", "onDependencyFailed", "offeredTo", "offeredAt",
         "slackChannelId", "slackThreadTs", "slackTriggerMessageTs", "slackUserId", "slackParticipants",
         "vcsProvider", "vcsRepo", "vcsEventType", "vcsNumber", "vcsCommentId", "vcsAuthor", "vcsUrl",
         "vcsInstallationId", "vcsNodeId",
@@ -3326,7 +3436,7 @@ export abstract class BaseTasksRepository implements TasksRepository {
       ) VALUES (
         ${r.id}, ${r.key}, ${r.agentId}, ${r.creatorAgentId}, ${r.task}, ${r.status}, ${r.source},
         ${r.routing_reason}, ${r.routing_source}, ${r.routing_note}, ${r.taskType}, ${jsonText(r.tags)},
-        ${r.priority}, ${jsonText(r.dependsOn)}, ${r.offeredTo}, ${r.offeredAt},
+        ${r.priority}, ${jsonText(r.dependsOn)}, ${r.onDependencyFailed}, ${r.offeredTo}, ${r.offeredAt},
         ${r.slackChannelId}, ${r.slackThreadTs}, ${r.slackTriggerMessageTs}, ${r.slackUserId},
         ${jsonText(r.slackParticipants)},
         ${r.vcsProvider}, ${r.vcsRepo}, ${r.vcsEventType}, ${r.vcsNumber}, ${r.vcsCommentId},
@@ -3354,9 +3464,12 @@ export abstract class BaseTasksRepository implements TasksRepository {
 
   claimUnassignedTask(taskId: string, agentId: string, now: string): Promise<TaskRow | null> {
     return this.db.get<TaskRow>(sql`
-      UPDATE agent_tasks SET "agentId" = ${agentId}, status = 'in_progress', "lastUpdatedAt" = ${now}
+      UPDATE agent_tasks
+      SET "agentId" = ${agentId}, status = 'in_progress', "claimEpoch" = "claimEpoch" + 1, "lastUpdatedAt" = ${now}
       WHERE id = (
-        SELECT id FROM agent_tasks WHERE id = ${taskId} AND status = 'unassigned'${forUpdateSkipLocked}
+        SELECT t.id FROM agent_tasks t
+        WHERE t.id = ${taskId} AND t.status = 'unassigned'
+          AND ${this.dependenciesSatisfiedCondition("t")}${forUpdateSkipLocked}
       ) AND status = 'unassigned' RETURNING *`);
   }
 
@@ -3466,14 +3579,16 @@ export abstract class BaseTasksRepository implements TasksRepository {
 
   async listUnassignedTaskIds(limit: number): Promise<string[]> {
     const rows = await this.db.query<{ id: string }>(sql`
-      SELECT id FROM agent_tasks WHERE status = 'unassigned'
+      SELECT id FROM agent_tasks
+      WHERE status = 'unassigned' AND ${this.dependenciesSatisfiedCondition("agent_tasks")}
       ORDER BY priority DESC, "createdAt" ASC, ${this.insertionOrder()} ASC LIMIT ${limit}`);
     return rows.map((r) => r.id);
   }
 
   listUnassignedTasks(limit: number, offset: number): Promise<TaskRow[]> {
     return this.db.query<TaskRow>(sql`
-      SELECT * FROM agent_tasks WHERE status = 'unassigned'
+      SELECT * FROM agent_tasks
+      WHERE status = 'unassigned' AND ${this.dependenciesSatisfiedCondition("agent_tasks")}
       ORDER BY priority DESC, "createdAt" ASC, ${this.insertionOrder()} ASC
       LIMIT ${limit} OFFSET ${offset}`);
   }
@@ -3900,6 +4015,75 @@ export abstract class BaseTasksRepository implements TasksRepository {
     return row?.status ?? null;
   }
 
+  /** Batch-load statuses for a set of task IDs in constant chunked queries. */
+  async findTaskStatusesByIds(taskIds: readonly string[]): Promise<Map<string, string>> {
+    const unique = [...new Set(taskIds)];
+    if (unique.length === 0) return new Map();
+    const out = new Map<string, string>();
+    const CHUNK = 500;
+    for (let i = 0; i < unique.length; i += CHUNK) {
+      const chunk = unique.slice(i, i + CHUNK);
+      const rows = await this.db.query<{ id: string; status: string }>(
+        sql`SELECT id, status FROM agent_tasks WHERE id IN (${sqlList(chunk)})`,
+      );
+      for (const row of rows) out.set(row.id, row.status);
+    }
+    return out;
+  }
+
+  /** Batch-check which task IDs are readable by `readableBy` in chunked queries. */
+  async findReadableTaskIds(
+    taskIds: readonly string[],
+    readableBy: { userId: string | null },
+  ): Promise<Set<string>> {
+    const unique = [...new Set(taskIds)];
+    if (unique.length === 0) return new Set();
+    const out = new Set<string>();
+    const CHUNK = 500;
+    for (let i = 0; i < unique.length; i += CHUNK) {
+      const chunk = unique.slice(i, i + CHUNK);
+      const rows = await this.db.query<{ id: string }>(sql`
+        SELECT id FROM agent_tasks
+         WHERE id IN (${sqlList(chunk)})
+           AND ${readableSessionSql(readableBy.userId, sql`agent_tasks.id`)}`);
+      for (const row of rows) out.add(row.id);
+    }
+    return out;
+  }
+
+  /** Batch-load raw dependsOn JSON strings for a set of task IDs in chunked queries. */
+  async findTaskDependenciesByIds(taskIds: readonly string[]): Promise<Map<string, string>> {
+    const unique = [...new Set(taskIds)];
+    if (unique.length === 0) return new Map();
+    const out = new Map<string, string>();
+    const CHUNK = 500;
+    for (let i = 0; i < unique.length; i += CHUNK) {
+      const chunk = unique.slice(i, i + CHUNK);
+      const rows = await this.db.query<{ id: string; dependsOn: string }>(
+        sql`SELECT id, "dependsOn" FROM agent_tasks WHERE id IN (${sqlList(chunk)})`,
+      );
+      for (const row of rows) out.set(row.id, row.dependsOn);
+    }
+    return out;
+  }
+
+  /**
+   * Lock direct prerequisite rows in stable ID order inside an active
+   * transaction (`FOR UPDATE` on Postgres; no-op under SQLite `BEGIN IMMEDIATE`)
+   * so a concurrent cancel/fail cannot commit between validation and child insert.
+   */
+  async lockTasksForDependencyCheck(
+    taskIds: readonly string[],
+  ): Promise<Array<{ id: string; status: string; dependsOn: string }>> {
+    const sorted = [...new Set(taskIds)].sort();
+    if (sorted.length === 0) return [];
+    return this.db.query<{ id: string; status: string; dependsOn: string }>(sql`
+      SELECT id, status, "dependsOn"
+        FROM agent_tasks
+       WHERE id IN (${sqlList(sorted)})
+       ORDER BY id ASC
+       ${forUpdate}`);
+  }
   findTaskParentId(taskId: string): Promise<{ parentTaskId: string | null } | null> {
     return this.db.get(sql`SELECT "parentTaskId" FROM agent_tasks WHERE id = ${taskId}`);
   }

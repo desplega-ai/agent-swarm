@@ -446,6 +446,9 @@ export class DshAdapter implements ProviderAdapter {
                     Authorization: `Bearer ${config.apiKey}`,
                     "X-Agent-ID": config.agentId,
                     "X-Source-Task-Id": config.taskId,
+                    ...(config.claimEpoch !== undefined
+                      ? { "X-Task-Claim-Epoch": String(config.claimEpoch) }
+                      : {}),
                     ...(config.contextKey ? { "X-Context-Key": config.contextKey } : {}),
                     ...(runtimeInstanceId ? { "X-Runtime-Instance-ID": runtimeInstanceId } : {}),
                     ...config.traceHeaders,

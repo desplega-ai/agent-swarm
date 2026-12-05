@@ -15,6 +15,13 @@ export function publishWorkerNudge(
   } satisfies WorkerNudge);
 }
 
+export function publishPoolWorkNudge(taskId: string): void {
+  if (!isRuntimePoolsEnabled()) return;
+  for (const agentId of listSubscribedWorkerAgents()) {
+    publishWorkerNudge(agentId, { kind: "work", taskId });
+  }
+}
+
 export function publishWorkerConfigNudge(scope: string, scopeId: string | null): void {
   if (!isRuntimePoolsEnabled()) return;
   const agents = scope === "agent" ? (scopeId ? [scopeId] : []) : listSubscribedWorkerAgents();

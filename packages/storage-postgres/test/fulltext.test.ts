@@ -186,11 +186,23 @@ describe("full-text indexes [postgres]", () => {
     const after = "deploy with token [REDACTED] now";
     // A stale expectation writes nothing, and the document stays.
     expect(
-      await storage.repos.maintenance.compareAndSetRow(tasks, "scrub", { task: after }, { task: "other" }, []),
+      await storage.repos.maintenance.compareAndSetRow(
+        tasks,
+        "scrub",
+        { task: after },
+        { task: "other" },
+        [],
+      ),
     ).toBe(false);
     expect(await search("quokkasecret")).toBe(1);
     expect(
-      await storage.repos.maintenance.compareAndSetRow(tasks, "scrub", { task: after }, { task: before }, []),
+      await storage.repos.maintenance.compareAndSetRow(
+        tasks,
+        "scrub",
+        { task: after },
+        { task: before },
+        [],
+      ),
     ).toBe(true);
     // The redacted word is gone from the search, and the rest still matches.
     expect(await search("quokkasecret")).toBe(0);

@@ -12,6 +12,7 @@ import {
   readableSessionRowSql,
   SqlQuery,
   sql,
+  sqlIdent,
   sqlJoin,
   sqlList,
   sqlWhere,
@@ -182,6 +183,16 @@ export class PostgresTasksRepository extends BaseTasksRepository {
 
   protected insertionOrder(alias?: string): SqlQuery {
     return raw(alias ? `${alias}."_rowid"` : `"_rowid"`);
+  }
+
+  protected dependenciesSatisfiedCondition(alias = "agent_tasks"): SqlQuery {
+    const col = sql`${sqlIdent(alias)}."dependsOn"`;
+    return sql`(${col} IS NULL OR ${col} = '[]'::jsonb OR NOT EXISTS (
+      SELECT 1
+      FROM ${jsonArrayElements(col)} AS dep(value)
+      LEFT JOIN agent_tasks AS prereq ON prereq.id = dep.value
+      WHERE prereq.id IS NULL OR prereq.status NOT IN ('completed', 'skipped')
+    ))`;
   }
 
   listSupersededWithUnsettledDependents(
@@ -750,7 +761,7 @@ export class PostgresTasksRepository extends BaseTasksRepository {
               SELECT 1
               FROM ${deps("queued")} AS dep(value)
               LEFT JOIN agent_tasks prerequisite ON prerequisite.id = dep.value
-              WHERE prerequisite.id IS NULL OR prerequisite.status != 'completed'
+              WHERE prerequisite.id IS NULL OR prerequisite.status NOT IN ('completed', 'skipped')
             )
         ),
         oldest AS (

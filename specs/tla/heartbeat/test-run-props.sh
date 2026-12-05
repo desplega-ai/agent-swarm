@@ -53,7 +53,7 @@ out=$(BAD=B bash "$runner" M M.cfg)
 expect "A,B,C;A,C;P,Q"
 grep -qx "B | Error: Invariant B is violated. | distinct=7" <<< "$out" || fail "B line: $out"
 grep -qx "A | Model checking completed. No error has been found. | distinct=100" <<< "$out" || fail "A line: $out"
-[[ $(wc -l <<< "$out") == 5 ]] || fail "line count: $out"
+[[ $(wc -l <<< "$out") -eq 5 ]] || fail "line count: $out"
 
 # An unnamed temporal violation re-checks each property alone.
 rm runs.log

@@ -13,7 +13,7 @@ The axes are reviewed by **separate parallel sub-agents** and reported under **s
 
 Fix the review target explicitly — never review "recent changes" by vibes:
 
-- Phase/step review: `git diff <commit-before-phase>...HEAD` (or the phase's commit range)
+- Phase review: `git diff <commit-before-phase>...HEAD` (or the phase's commit range)
 - Branch/PR review: `git diff <base>...HEAD` (three-dot: merge-base, so unrelated base movement doesn't pollute the diff)
 - Uncommitted work: `git diff` + `git diff --staged`
 
@@ -23,12 +23,10 @@ State the pinned range in the report header.
 
 In priority order, use the strongest statement of intent available:
 
-1. The plan file (phase/step body + Success Criteria) — for desplega-driven implementations, including one-shot yolo plans
+1. The plan file (phase body + Success Criteria) — for desplega-driven implementations, including one-shot yolo plans
 2. The originating issue/ticket/PR description
 3. The user's request in this conversation
 4. Ask via `AskUserQuestion` if none of the above pins intent
-
-**Additionally, always:** if a design doc exists for the touched system (`thoughts/*/design-docs/<system-slug>.md`), it is a spec source **on top of** whichever ranked source applies, never a fallback — pass it to the Spec agent alongside the primary source. Its Invariants are spec, not style, and bind even when the plan doesn't restate them (see `desplega:design-docs`).
 
 ## Step 3: Fan out two sub-agents (parallel, background)
 
@@ -56,11 +54,11 @@ Severities: **Critical** (must fix before merge/phase close) / **Important** (sh
 
 ## Step 5: Resolve
 
-- In implementing/v-implementing flows: Critical findings block the phase/step from closing; fix and re-verify before commit. Important findings: fix or get explicit user deferral. Minor: note in the report.
+- In implementing flows: Critical findings block the phase from closing; fix and re-verify before commit. Important findings: fix or get explicit user deferral. Minor: note in the report.
 - Standalone reviews: present both sections, offer to fix Critical/Important findings.
 - In Autopilot: fix Critical + Important automatically, log Minor; never silently drop a Critical.
 
 ## Notes
 
-- This skill reviews **code**; `desplega:reviewing` reviews documents; `desplega:verifying` audits plan completeness after implementation. verifying answers "did we do everything the plan said"; the Spec axis here answers "is what we did actually right" — run both at final audit, they catch different failures.
+- This skill reviews **code**; `desplega:reviewing` reviews documents.
 - No slash command on purpose — Claude Code ships a built-in `/code-review`; this skill is invoked by name (`desplega:code-reviewing`) or automatically by the implementing skills.

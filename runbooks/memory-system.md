@@ -256,7 +256,7 @@ data flows here, not control flow.
 
 ## Tests
 
-Run all four after any change to the memory subsystem:
+Run these baseline suites after any change to the memory subsystem:
 
 ```bash
 bun run test:root -- src/tests/memory-reranker.test.ts

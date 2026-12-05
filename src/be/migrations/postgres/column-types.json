@@ -161,6 +161,10 @@
         "format": "iso-ms-z",
         "evidence": "db.ts:3302 UPDATE acceptedAt = now (db.ts:3300 toISOString); only writer"
       },
+      "claimEpoch": {
+        "class": "bigint",
+        "evidence": "migration 413 INTEGER/bigint NOT NULL DEFAULT 0; incremented in startTask, claimUnassignedTask, and reopenFailedTask"
+      },
       "compactionCount": {
         "class": "bigint",
         "evidence": "db.ts:11016 UPDATE compactionCount = COALESCE(compactionCount,0) + 1; migration 219 SET = COUNT(*)"
@@ -244,6 +248,10 @@
       "providerMeta": {
         "class": "jsonb",
         "evidence": "src/be/db/tasks/write.ts:351 providerMeta = JSON.stringify(providerMeta) (guarded !== undefined); only writer"
+      },
+      "reopenCount": {
+        "class": "bigint",
+        "evidence": "migration 413 INTEGER/bigint NOT NULL DEFAULT 0; incremented in reopenFailedTask"
       },
       "requestedByUserIdInherited": {
         "class": "boolean",
@@ -2459,6 +2467,11 @@
         "class": "timestamptz",
         "format": "iso-ms-z",
         "evidence": "src/be/db.ts:745 binds input.finalized ? now (ISO) : null; :862 COALESCE(finalized_at, now ISO); packages/storage/src/repositories/slack.ts:515 row.now ISO"
+      },
+      "rendered_finished_at": {
+        "class": "timestamptz",
+        "format": "iso-ms-z",
+        "evidence": "migration 413; binds task.finishedAt (ISO) of the settlement displayed on the outcome card"
       },
       "stream_chunks_appended": {
         "class": "bigint",
