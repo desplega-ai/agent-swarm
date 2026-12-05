@@ -199,7 +199,8 @@ export async function claimTask(
 /** Cancel a task a scenario leaves behind so it cannot feed a later scenario's pollers. */
 export async function cancelQuietly(ctx: ScenarioContext, taskId: string): Promise<void> {
   const task = await readTask(ctx, taskId);
-  if (["completed", "failed", "cancelled", "superseded"].includes(String(task.status))) return;
+  if (["completed", "failed", "cancelled", "superseded", "skipped"].includes(String(task.status)))
+    return;
   expectStatus(
     await ctx.api("POST", `/api/tasks/${taskId}/cancel`, { body: { reason: "core e2e cleanup" } }),
     [200],

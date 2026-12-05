@@ -1,6 +1,7 @@
 # Commands
 
-Every script an agent or a maintainer runs from the repo root. The root `CLAUDE.md` lists only the everyday ones.
+Human reference for common commands from the repository root. [package.json](../package.json) defines the scripts.
+Use [ci.md](./ci.md) for gates and [local-development.md](./local-development.md) for setup.
 
 | Command | What it does |
 |---|---|

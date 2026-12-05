@@ -39,6 +39,12 @@ export const DEFAULT_TIER_VALUES: Record<string, Record<ModelTier, string>> = {
     smart: "openrouter/moonshotai/kimi-k3.1-pro",
     ultra: "openrouter/anthropic/claude-opus-5.5",
   },
+  antigravity: {
+    smol: "gemini-4-hydrogen",
+    regular: "gemini-4-carbon",
+    smart: "gemini-4-neon",
+    ultra: "claude-opus-5-5",
+  },
 };
 
 const TIERS: ModelTier[] = ["smol", "regular", "smart", "ultra"];

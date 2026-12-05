@@ -556,7 +556,7 @@ export async function handlePoll(
             }
 
             // Mark task as in_progress immediately to prevent duplicate polling
-            await startTask(pendingTask.id);
+            const startedTask = (await startTask(pendingTask.id)) ?? pendingTask;
             await recordRuntimeTask(pendingTask.id);
             await updateAgentStatusFromCapacity(myAgentId);
 
@@ -589,9 +589,9 @@ export async function handlePoll(
 
             // Resolve requesting user if available (UNKNOWN sentinel handling
             // lives in buildTaskRequestedBy).
-            const assignedRequestedBy = await buildTaskRequestedBy(pendingTask);
-            const nudge = await buildChecklistNudge(pendingTask, agent);
-            const assignedThread = await buildTaskThreadParticipants(pendingTask);
+            const assignedRequestedBy = await buildTaskRequestedBy(startedTask);
+            const nudge = await buildChecklistNudge(startedTask, agent);
+            const assignedThread = await buildTaskThreadParticipants(startedTask);
             // The surface that started the whole chain, so the worker can tag
             // its session events with it (workers cannot read the task tree).
             const assignedTriggerSurface = await resolveTriggerSurface(
@@ -605,8 +605,8 @@ export async function handlePoll(
                 taskId: pendingTask.id,
                 triggerSurface: assignedTriggerSurface,
                 task: {
-                  ...pendingTask,
-                  ...(await claimModelFields(pendingTask, agent, getRequestAuth(req))),
+                  ...startedTask,
+                  ...(await claimModelFields(startedTask, agent, getRequestAuth(req))),
                   status: "in_progress",
                   attachments: await attachmentsForTrigger(pendingTask.id),
                 },

@@ -1,108 +1,81 @@
 {
-  "commit": "c81f2bb62f49b45603e9e702558e1ca22e98fcdd",
+  "commit": "9a068cf6469d49edf3131a30760fafc65435b7ac",
   "excludedSkills": [
     "feedback"
   ],
   "files": {
-    "templates/skills/ask-user/config.json": "ea3031995620d2fefbdc646b7436831a2d37a44f9819698fcfe5715e46bb52bd",
-    "templates/skills/ask-user/content.md": "9ff296170aa60c9d7569e1f123a183a7c86693b85d29d2c733832dd21cee02c6",
+    "templates/skills/ask-user/config.json": "d2edd72cdc8c3a473d89c971c9854e366eadb4d78eb68f8e603c93ce215f3587",
+    "templates/skills/ask-user/content.md": "db99962fe8950774939cae1f9a7b5f30ede1ae7c2cd253fc3826e22aa43df95a",
+    "templates/skills/babysit-pr/config.json": "d8e52fdcb25feef74bf9c548c5ae12a47b4933aa34f33b1b0d05b94cc929fd7a",
+    "templates/skills/babysit-pr/content.md": "90dc0eedc09604ed25477a528d2a1ad457e28063e43f9bc19c233edee9bf4a49",
+    "templates/skills/babysit-pr/files/review-sweep.md": "2b61b08f45f921dd0cd07daaaf069bad4122973cc56ca69b9cf12d62f8ed0a74",
+    "templates/skills/babysit-pr/files/scripts/gh-pr-comments.ts": "1ecfd3f03f93996d832ecf2b306c2d458224dc075d0bd0a1f4f5f5b61ab7f3fc",
+    "templates/skills/babysit-pr/files/scripts/pr-state.test.ts": "5d7ef1fffa50355b50b801d9989c78cf27468bc39afc7073a6a7dd9a9ed487d6",
+    "templates/skills/babysit-pr/files/scripts/pr-state.ts": "296525f6fab52be6a7b1048697d9bf1e7de0ccbfd65ec12f7473d9e831756c30",
     "templates/skills/brainstorming/config.json": "95fae1a5f47ca5dc20f30af3552d7ec85581c0b1042d3eb040720444c930e54f",
-    "templates/skills/brainstorming/content.md": "6e6738dd9ca3dc63d45dd658d07f3b101a40339eef68c4591006ce2d1704a3d2",
+    "templates/skills/brainstorming/content.md": "d0ec33c89838f71f390e8d6c0c156a8d47566ef67f786f3c39b69f5b922ff082",
     "templates/skills/brainstorming/files/template.md": "ae0aabc02a307db0550f9026aca33fb471608c31f7a0b65ecc781073f17cc953",
-    "templates/skills/code-reviewing/config.json": "dde1298b15d55428b898a0421033d1aa140ef152d335d49345059e29deab96f2",
-    "templates/skills/code-reviewing/content.md": "85e9aa3b276384ab3f3bc570aece2e8c103a8614c19129378cf4dfec3457a18b",
+    "templates/skills/code-reviewing/config.json": "52dfaad5186e6a86a36523d74f20a2176b45abbb0929ca25c8a09f9ed6cb7d0b",
+    "templates/skills/code-reviewing/content.md": "8617c062560f27743a16ebc5fd761dafc9368183ce6dbe34c2feb44394a63772",
     "templates/skills/comms/config.json": "5561ee129f68a03e89b21458afebcd79afd2a8c177c0ba5dad00ffa21ee57bc3",
-    "templates/skills/comms/content.md": "bd1d33b4af13eb36dfd87552bb35ecd200ac0a0dd40d409b50dff448708ce5ea",
+    "templates/skills/comms/content.md": "f9280cc48c586ae03d8b9d965743f520610111f3341d8780be032f5818fe73f8",
     "templates/skills/comms/files/references/ste-rules.md": "6ee2ed5d6b49d2e421b6c9d22310a5b589fa1abe81de06213e4b89fbc1271e74",
     "templates/skills/comms/files/references/visual-shapes.md": "5e07e9250ad4cdc877af2281525185f0de89c01f90a077463a2c77c8a7b998e8",
-    "templates/skills/delegate-work/config.json": "5b1542eb0be359bb8a17117fcf87917e0607d1b939ae3266ddffacdc14efb281",
-    "templates/skills/delegate-work/content.md": "1046da2fbc5603c4deed92beb6d98c443df21e87cf83a7d7b3ce58dbc9d01997",
-    "templates/skills/delegate-work/files/scripts/codex-exec.sh": "4524a224fe0657d2e2872d97a70357c4a3ce84d2241bd935ed83febf1fac6e37",
-    "templates/skills/design-docs/config.json": "b78141763541486d67a105e8fa23873c9ffee6a682832c4b7266b8320d55ead7",
-    "templates/skills/design-docs/content.md": "fc860031defbd192c1b8e1c024b46509d78dcf10dbf1b8c93cc4d62396153a52",
-    "templates/skills/design-docs/files/template.md": "72d2cdcf8713c08d525d69892c5fed536107594522e3e799ae44f51df7015a36",
+    "templates/skills/delegate-work/config.json": "d7eb828f6ae903c7a10adc01905d183ecabfb1568d059a0a784f170cd67de822",
+    "templates/skills/delegate-work/content.md": "15d4bb97d85b3be4b0e1f708f2b1ac5852589fa8c99bdf7fe30dfd1d9c116b6a",
+    "templates/skills/delegate-work/files/scripts/codex-exec.sh": "26cfc92991ba81126f1c27932b5d73d456cc0db45f4e0a57ee00c5a0741be392",
     "templates/skills/engineering-standards/config.json": "84492cdc6e14034654704c4075c5bc50d1cd7d1d2cee7ba04d74dfabab854914",
-    "templates/skills/engineering-standards/content.md": "bc760dcde03c99004e926b4abfb90263ff537a17ff3aefde6c1cd4d41c81fd1e",
+    "templates/skills/engineering-standards/content.md": "d0dda2c4b1bd1e552bc4355d072c4e427dfa5151571b3bc88fdfe1ea21c76d2d",
+    "templates/skills/handoff/config.json": "e642c373bf904d1eeb82cd964017c57258cf81ff92a5a1c1f33e32e78e719222",
+    "templates/skills/handoff/content.md": "7e9cbd4fa769d63f54e7d3c2f02e68addbee39ab2ec64c1409dc6fc5329a948f",
     "templates/skills/implementing/config.json": "e93d221c99540f2a060521d886060bea58ffff6f5d996760cc0480c1f9e54fe6",
-    "templates/skills/implementing/content.md": "64e33bb9a385bcc16d8984f7a65ba4dae8b8dd9b2443a7ecf7adb268b6cea4e5",
-    "templates/skills/improve-agents-md/config.json": "6d856d60b0c2e94e6ce3b1a6abcf65659d65487ba3049d192042a783d9e07d89",
-    "templates/skills/improve-agents-md/content.md": "e76e20af06b0dce602e72b33216bfaf46c70b4c7d7602aab4dc7ad4c3baa9d4b",
+    "templates/skills/implementing/content.md": "63922a9ea326b9375ddf9761ac629d025e4d28423c2332d0cf635c204ace1e55",
     "templates/skills/learning/config.json": "6c77b404f87a07a1f1cf67a1a2cc217606927f39c19cc6e52ef3f2e077e99cd9",
-    "templates/skills/learning/content.md": "76008076b6d26c20b95f5be10237bc9fc7e33141d601e8f10bfbad2b6e6f44e3",
+    "templates/skills/learning/content.md": "9f1b64f7f3f9bb046b9ec6acc05815ec51c6286623b028c4a1015f3ca18f05e4",
     "templates/skills/learning/files/template.md": "83501d796641ea260efd45335399541eb3351a7610c73389d7c29a2b1614c339",
-    "templates/skills/one-shot/config.json": "744b82666fad4cedf0afd7073d59f81d6f1546bb9af5d7eee682c5a887a25cd0",
-    "templates/skills/one-shot/content.md": "4c4a405ffb1003542d5e9a225a2ffc5028a145f8ca31bda6310497b8fa679433",
+    "templates/skills/one-shot/config.json": "8b497e48e9bd2cc75e23839ffc0c9cdbb38ed1641e2fdb3e9762f974c101ea65",
+    "templates/skills/one-shot/content.md": "bb60b1e119e5d974de734cdb063e846cf6c8caaab87ca8460572e528c1c09a3b",
     "templates/skills/phase-running/config.json": "41a7b8bbf7623542bc2b1b92ce01b70bdee9f468687c293892374f6dca0dee8e",
-    "templates/skills/phase-running/content.md": "925ebcec2b4e97f92d4363dd5bde888b5fad41d24e02a88843223390bf580cd3",
+    "templates/skills/phase-running/content.md": "69528d19eb880c5ee39dfb62506331349746267912223b44d02fe5dba2c54596",
     "templates/skills/planning/config.json": "5377b04a2d5dea9c6f067c6c874b552557cab7d7a1f2c0bb9c23655dbf1f035e",
-    "templates/skills/planning/content.md": "543476e4dbb5c352acd686c3929c45cc992d7d033d06f7e9a30f78009b50785c",
-    "templates/skills/planning/files/template.md": "c0d5ca63c07934546172322bbd1180e2901dc45e27b5d12ce3dc5c30f5e7a98b",
-    "templates/skills/qa/config.json": "c53b01558a691c0343b6270a548e6172af86600a429b789eedb518849f7ea741",
-    "templates/skills/qa/content.md": "46b1147d8af1a292d9bcd7091385d2c98264f10bb5afe4fb61073113eb0a6574",
-    "templates/skills/qa/files/template.md": "1902e4bb65b19ab58c54ab5b63693ad09adecee69079c2c70f58d7d6c6597896",
-    "templates/skills/questioning/config.json": "da2d5fe6dfdac1915a0476a7063e62ebeb996b84caff07cc7527a55477656a80",
-    "templates/skills/questioning/content.md": "66f826a191e96d0041adca00a7c197a458de8e6fe164c1599b8708098d4109ab",
-    "templates/skills/questioning/files/template.md": "a68d72801a0b10380bf773b07e9d2f8d4c5b4b1c609ce954289e38ffc78cc223",
+    "templates/skills/planning/content.md": "d7b6d5a5ea16bf079e8f0cf0a1aa96e27a3f9c4b06ec20c86d6c9f097434e311",
+    "templates/skills/planning/files/template.md": "916e4044307f6232babfe0827db2a3d03a17f15f8c64a8ded719410d27449103",
     "templates/skills/researching/config.json": "921c062cab599097cc7677d2dad4797ec4d5844d2ee73607fbd417ec3fa487d4",
-    "templates/skills/researching/content.md": "87ced42d15f1fd63d1b4e8d5ed8161537202f5b05a85df38dea273e9e3d6ad08",
+    "templates/skills/researching/content.md": "60398ed50f29ca5a9e5747a8ecdd744d1a014de199914696751c0f06bee0e364",
     "templates/skills/researching/files/template.md": "411d34b98c610ef715edf0f24d09f828ba2d0f65f688e7879ef33a9453007949",
     "templates/skills/reviewing/config.json": "09c40bb098e9738c60a848995fa9fe7568d158631a089c76ba02c0dd955445c7",
-    "templates/skills/reviewing/content.md": "1bbc285c9ad8cc3312f1ee2c558b04ffee914ffb6f5c63fb3741fcbb3e300fa5",
-    "templates/skills/script-builder/config.json": "6117cba2f490386d8a27e142e589a7ee034da7f5db968f34fe55ee9057c24fb3",
-    "templates/skills/script-builder/content.md": "23759d5741b887e5042e8d0b71ba01590e30660e284cf881f51b6d7243c82f29",
-    "templates/skills/script-builder/files/templates/README.md": "fd96009834ab57d1862c41d215729f4a7e1e192850c0541afdaa081daa968854",
-    "templates/skills/script-builder/files/templates/bash.sh.tmpl": "83430f02c2ac3cda8e2eaa1022e06f1801e58780a33c08d7b42c58209df96ac4",
-    "templates/skills/script-builder/files/templates/python.py.tmpl": "e990a2e40c302de4a06140cfa88ab63de735dae1afae66386a2b62c161924c96",
-    "templates/skills/script-builder/files/templates/typescript.ts.tmpl": "b2983600a708b8fbef55f9b42e7080cf7e0da296c8751a95e4814232aa0aa737",
-    "templates/skills/step-running/config.json": "3bbd609758be44a5738b0d10e9e213cd2343af5675fc1eb776a6ec8471949b1b",
-    "templates/skills/step-running/content.md": "07d1e3d07e71ebe1c453109e03b80a01197de48b82d9726726645eb2c1899404",
-    "templates/skills/tackle-gh-comments/config.json": "72956f602192bea70db950e36eaa298cbea0995cebfaa67bdd74a77c5a46678b",
-    "templates/skills/tackle-gh-comments/content.md": "5aff640173081dc5b965d023f2d53526a57ad5135229ac46eb248b496675eb34",
-    "templates/skills/tackle-gh-comments/files/scripts/gh-pr-comments.ts": "85efca9bea5899ddf54fdb24586547f70939be43587d3137406b362fc51ba240",
-    "templates/skills/tdd-planning/config.json": "d03fce2559b03f02ba962d9d79c6363238380ba7a89a1e2ebe316cbe9b6b4616",
-    "templates/skills/tdd-planning/content.md": "00f04fe2e44af076acb13988cdcba30aeb76e8f01f027b8f2cc4970a09915552",
-    "templates/skills/tdd-planning/files/template.md": "61f0f6aad195067b1f13289f02523f5ef606ed33f22db94bda923dcd0bd0674c",
-    "templates/skills/v-implementing/config.json": "e11fb54b78bebeb32a43c8ac92bd6754114445018fcfb2014d6c69691764574c",
-    "templates/skills/v-implementing/content.md": "0d24db3e54bd6836766005d756512aa5f5af19108fb39889d33f4dbadf1ac455",
-    "templates/skills/v-planning/config.json": "5a54360357bdceba19254d08f5f787e181b254f45ef9466e81792e02dfb611fb",
-    "templates/skills/v-planning/content.md": "30c4cc59706cc00c22c045c1ea288a093ff520233316167019b80182051101b0",
-    "templates/skills/v-planning/files/templates/root.md": "b78d70b552864b535cccc3ddb35dd1bee188856cf8b27d778d26951523ec3079",
-    "templates/skills/v-planning/files/templates/step.md": "54f408d170c18cf24c7e0e7097ea0f38fd106d67f20f556824d9e40d6856ffda",
-    "templates/skills/verifying/config.json": "e2dbc6580e2574ad4f9f2e21fa21d49aa6fb1f542facfced0ac2b2860552604f",
-    "templates/skills/verifying/content.md": "503b48614d3fcaafbf370e0095bc5af2aee746f6e7e61b359f3c007fc46528b1",
-    "templates/skills/wts-expert/config.json": "8044272e7ebc8f4631cfb799c87d37bd853771b018f596609331ebd159b40af8",
-    "templates/skills/wts-expert/content.md": "848b778c26d05b9f8c8588a08b0c1b8a5a3dde08a7960548a1aa2961f4e50d71",
-    "templates/skills/wts-expert/files/COMMANDS.md": "458cc61ca688c4647ec75d8ab1e49564690f98a1a67e43f38546f6772e956fbe"
+    "templates/skills/reviewing/content.md": "024132c39534f9a1f1680c9a0159d8b3bb36dcb00a8e0513916ae01d5bbc87b1",
+    "templates/skills/spike/config.json": "417f01816a00f4433e511a0fc7bef662415f22776a0aaf87b36bd8152b29f885",
+    "templates/skills/spike/content.md": "852ccb2eb8732b52d62f127b41e501f76c41a5aade3d3ee3d2cdcc3b22939138"
   },
   "skills": [
     "ask-user",
+    "babysit-pr",
     "brainstorming",
     "code-reviewing",
     "comms",
     "delegate-work",
-    "design-docs",
     "engineering-standards",
+    "handoff",
     "implementing",
-    "improve-agents-md",
     "learning",
     "one-shot",
     "phase-running",
     "planning",
-    "qa",
-    "questioning",
     "researching",
     "reviewing",
-    "script-builder",
-    "step-running",
-    "tackle-gh-comments",
-    "tdd-planning",
-    "v-implementing",
-    "v-planning",
-    "verifying",
-    "wts-expert"
+    "spike"
   ],
   "source": "https://github.com/desplega-ai/ai-toolbox.git",
   "transforms": {
+    "argumentHintsDropped": [
+      "babysit-pr",
+      "comms",
+      "handoff",
+      "learning",
+      "one-shot",
+      "spike"
+    ],
     "bundledCommentRewrites": [
       {
         "path": "scripts/codex-exec.sh",
@@ -117,112 +90,27 @@
     ],
     "hooksDropped": [
       "implementing",
-      "phase-running",
-      "step-running",
-      "v-implementing"
+      "phase-running"
     ],
     "pathRewrites": [
       {
-        "from": "cc-plugin/base/skills/brainstorming/template.md",
-        "line": 36,
-        "skill": "brainstorming",
-        "to": "template.md"
+        "from": "STATE=\"${CLAUDE_PLUGIN_ROOT}/skills/babysit-pr/scripts/pr-state.ts\"",
+        "line": 17,
+        "skill": "babysit-pr",
+        "to": "STATE=~/.claude/skills/babysit-pr/scripts/pr-state.ts"
       },
       {
-        "from": "`${CLAUDE_PLUGIN_ROOT}/skills/delegate-work/scripts/codex-exec.sh`",
-        "line": 70,
-        "skill": "delegate-work",
-        "to": "`bash ~/.claude/skills/delegate-work/scripts/codex-exec.sh`"
+        "from": "COMMENTS=\"${CLAUDE_PLUGIN_ROOT}/skills/babysit-pr/scripts/gh-pr-comments.ts\"",
+        "line": 10,
+        "path": "review-sweep.md",
+        "skill": "babysit-pr",
+        "to": "COMMENTS=~/.claude/skills/babysit-pr/scripts/gh-pr-comments.ts"
       },
       {
-        "from": "| codex-exec.sh -m",
-        "line": 73,
-        "skill": "delegate-work",
-        "to": "| bash ~/.claude/skills/delegate-work/scripts/codex-exec.sh -m"
-      },
-      {
-        "from": "cc-plugin/base/skills/design-docs/template.md",
-        "line": 7,
-        "skill": "design-docs",
-        "to": "template.md"
-      },
-      {
-        "from": "cc-plugin/base/skills/learning/template.md",
-        "line": 101,
-        "skill": "learning",
-        "to": "template.md"
-      },
-      {
-        "from": "cc-plugin/base/skills/planning/template.md",
-        "line": 30,
-        "skill": "planning",
-        "to": "template.md"
-      },
-      {
-        "from": "cc-plugin/base/skills/planning/template.md",
-        "line": 72,
-        "skill": "planning",
-        "to": "template.md"
-      },
-      {
-        "from": "cc-plugin/base/skills/qa/template.md",
+        "from": "\"${CLAUDE_PLUGIN_ROOT}/skills/delegate-work/scripts/codex-exec.sh\"",
         "line": 71,
-        "skill": "qa",
-        "to": "template.md"
-      },
-      {
-        "from": "cc-plugin/base/skills/questioning/template.md",
-        "line": 86,
-        "skill": "questioning",
-        "to": "template.md"
-      },
-      {
-        "from": "cc-plugin/base/skills/researching/template.md",
-        "line": 115,
-        "skill": "researching",
-        "to": "template.md"
-      },
-      {
-        "from": "cc-plugin/base/skills/script-builder/templates/{typescript.ts.tmpl|python.py.tmpl|bash.sh.tmpl",
-        "line": 112,
-        "skill": "script-builder",
-        "to": "templates/{typescript.ts.tmpl|python.py.tmpl|bash.sh.tmpl"
-      },
-      {
-        "from": "SKILL=\"${CLAUDE_PLUGIN_ROOT}/skills/tackle-gh-comments/scripts/gh-pr-comments.ts\"",
-        "line": 25,
-        "skill": "tackle-gh-comments",
-        "to": "SKILL=~/.claude/skills/tackle-gh-comments/scripts/gh-pr-comments.ts"
-      },
-      {
-        "from": "cc-plugin/base/skills/tdd-planning/template.md",
-        "line": 158,
-        "skill": "tdd-planning",
-        "to": "template.md"
-      },
-      {
-        "from": "cc-plugin/base/skills/v-planning/templates/root.md",
-        "line": 34,
-        "skill": "v-planning",
-        "to": "templates/root.md"
-      },
-      {
-        "from": "cc-plugin/base/skills/v-planning/templates/step.md",
-        "line": 43,
-        "skill": "v-planning",
-        "to": "templates/step.md"
-      },
-      {
-        "from": "cc-plugin/base/skills/v-planning/templates/root.md",
-        "line": 85,
-        "skill": "v-planning",
-        "to": "templates/root.md"
-      },
-      {
-        "from": "cc-plugin/base/skills/v-planning/templates/step.md",
-        "line": 86,
-        "skill": "v-planning",
-        "to": "templates/step.md"
+        "skill": "delegate-work",
+        "to": "bash ~/.claude/skills/delegate-work/scripts/codex-exec.sh"
       }
     ],
     "userInvocableFalse": []

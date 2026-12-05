@@ -11,9 +11,12 @@
  */
 import { CHATGPT_SUBSCRIPTION_PROVIDER } from "./chatgpt-subscription.ts";
 import {
+  ANTIGRAVITY_MODELS,
+  antigravityBaseModelId,
   buildClaudeShortnameMap,
   fxModelRoute,
   type HarnessCatalogModel,
+  normalizeAntigravityModel,
   normalizeGrokModel,
 } from "./harness-models.ts";
 
@@ -32,6 +35,7 @@ export const REASONING_HARNESSES = [
   "amp",
   "grok",
   "fx",
+  "antigravity",
 ] as const;
 export type ReasoningHarnessName = (typeof REASONING_HARNESSES)[number];
 
@@ -86,6 +90,23 @@ export function cursorCatalogRef(model: string): { providerId: string; modelId: 
   if (id.startsWith("gemini-")) return { providerId: "google", modelId: id };
   if (id.startsWith("grok-")) return { providerId: "xai", modelId: id };
   return { providerId: "cursor", modelId: id };
+}
+
+/**
+ * An Antigravity model string is a bare Gemini or hosted Claude id
+ * (`gemini-4-neon`, `claude-opus-5-5`, or effort-suffixed `gemini-4-neon-high`).
+ */
+export function antigravityCatalogRef(model: string): { providerId: string; modelId: string } {
+  const id = antigravityBaseModelId(normalizeAntigravityModel(model)).toLowerCase();
+  if (id.startsWith("claude-")) return { providerId: "anthropic", modelId: id };
+  return { providerId: "google", modelId: id };
+}
+
+/** Static effort levels for Antigravity first-party models not yet in models.dev. */
+export function antigravityKnownEffortLevels(model: string): ReasoningEffortLevel[] | null {
+  const id = antigravityBaseModelId(normalizeAntigravityModel(model)).toLowerCase();
+  const entry = ANTIGRAVITY_MODELS.find((m) => m.id === id);
+  return entry ? [...entry.reasoningLevels] : null;
 }
 
 /** Direct DeepSeek API ids carry no vendor slash; OpenRouter ids always do. */
@@ -168,7 +189,8 @@ function applyHarnessOverrides(
     harness !== "codex" &&
     harness !== "cursor" &&
     harness !== "opencode" &&
-    harness !== "pi"
+    harness !== "pi" &&
+    harness !== "antigravity"
   ) {
     // cursor, opencode and pi pass the model's own effort values through (`max`
     // included). Cursor maps the level onto its live model list
@@ -185,6 +207,11 @@ function applyHarnessOverrides(
     // fx's `effort` option (AI Gateway route) lists `auto` and the model's
     // levels, with no `none` (gpt-5-mini under fx 0.0.15: auto, minimal, low,
     // medium, high), so `off` has no value to send.
+    result = result.filter((l) => l !== "off");
+  }
+
+  if (harness === "antigravity") {
+    // `agy --effort` accepts `low|medium|high|xhigh|max` (no `off`).
     result = result.filter((l) => l !== "off");
   }
 
@@ -278,6 +305,10 @@ export function reasoningLevelsForModel(
     const ref = fxCatalogRef(model);
     if (!ref) return [];
     ({ providerId, modelId: catalogId } = ref);
+  } else if (harness === "antigravity") {
+    const known = antigravityKnownEffortLevels(model);
+    if (known !== null) return known;
+    ({ providerId, modelId: catalogId } = antigravityCatalogRef(model));
   } else {
     const slash = model.indexOf("/");
     if (slash <= 0) return [];

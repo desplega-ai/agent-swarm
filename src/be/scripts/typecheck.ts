@@ -55,6 +55,26 @@ export type TaskSendArgs = Record<string, unknown> & {
     }
   | { agentId?: never; routingReason?: never; routingNote?: string }
 );
+export type PlanDependencyRef = string | { key: string };
+export type TaskPlanItemArgs = Record<string, unknown> & {
+  key?: string;
+  task: string;
+  dependsOn?: PlanDependencyRef[];
+  assetKey?: string;
+} & (
+  | {
+      agentId: string;
+      routingReason: RoutingReason;
+      /** At least 10 characters after trim; maximum 200. */
+      routingNote: string;
+    }
+  | { agentId?: never; routingReason?: never; routingNote?: string }
+);
+export type TaskCreatePlanArgs = {
+  tasks: TaskPlanItemArgs[];
+  idempotencyKey?: string;
+  parentTaskId?: string;
+};
 export type AgentTaskStepConfig = {
   template?: string;
   task?: string;
@@ -590,6 +610,7 @@ export interface SwarmSdk {
 
   // --- write: tasks ---
   task_send(args: TaskSendArgs): Promise<unknown>;
+  task_createPlan(args: TaskCreatePlanArgs): Promise<unknown>;
   task_cancel(args: { taskId: string }): Promise<unknown>;
   task_steer(args: { taskId: string; message: string; mode?: "steer" | "queue"; onUnsupported?: "degrade" | "fail" }): Promise<unknown>;
   task_action(args: Record<string, unknown>): Promise<unknown>;

@@ -11,6 +11,7 @@ import {
   type PathRewrite,
   parseSkillMd,
   rewriteBundledFileComments,
+  rewriteBundledFileReferences,
   rewriteSkillReferences,
   sanitizeSyncedVia,
   stableJson,
@@ -53,6 +54,7 @@ describe("ai-toolbox skill sync pure transforms", () => {
         "hooks:",
         "  PostToolUse: ignored",
         "user-invocable: false",
+        'argument-hint: "[question]"',
         "---",
         "",
         "# Fixture",
@@ -65,6 +67,7 @@ describe("ai-toolbox skill sync pure transforms", () => {
       description: "A fixture skill",
       body: "# Fixture\n",
       hooksDropped: true,
+      argumentHintDropped: true,
       userInvocableFalse: true,
     });
   });
@@ -148,43 +151,74 @@ describe("ai-toolbox skill sync pure transforms", () => {
     const body = [
       "codex-exec.sh prose one",
       "codex-exec.sh prose two",
-      `\`\${CLAUDE_PLUGIN_ROOT}/skills/delegate-work/scripts/codex-exec.sh\``,
-      "printf x | codex-exec.sh -m model",
+      "## Codex CLI fallback: `codex-exec.sh`",
+      `printf '%s' "$PROMPT" | "\${CLAUDE_PLUGIN_ROOT}/skills/delegate-work/scripts/codex-exec.sh" \\`,
       "codex-exec.sh prose three",
+      "codex-exec.sh prose four",
     ].join("\n");
     const rewrites: PathRewrite[] = [];
 
     const rewritten = rewriteSkillReferences("delegate-work", body, rewrites);
-    expect(rewritten).toContain("`bash ~/.claude/skills/delegate-work/scripts/codex-exec.sh`");
-    expect(rewritten).toContain("| bash ~/.claude/skills/delegate-work/scripts/codex-exec.sh -m");
-    expect(rewrites).toHaveLength(2);
+    expect(rewritten).toContain(
+      `printf '%s' "$PROMPT" | bash ~/.claude/skills/delegate-work/scripts/codex-exec.sh \\`,
+    );
+    expect(rewritten).not.toContain('"~/.claude/');
+    expect(rewrites).toHaveLength(1);
 
     expect(() =>
       rewriteSkillReferences("delegate-work", `${body}\nnew invocation: codex-exec.sh --help`, []),
-    ).toThrow("expected 5 total occurrence(s)");
+    ).toThrow("expected 6 total occurrence(s)");
   });
 
-  test("rewrites the tackle-gh-comments assignment to an expanding absolute skill path", () => {
-    const body = [
-      "The helper is scripts/gh-pr-comments.ts.",
-      `SKILL="\${CLAUDE_PLUGIN_ROOT}/skills/tackle-gh-comments/scripts/gh-pr-comments.ts"`,
-    ].join("\n");
+  test("rewrites the babysit-pr helper assignments in the body and in review-sweep.md", () => {
     const rewrites: PathRewrite[] = [];
-
-    const rewritten = rewriteSkillReferences("tackle-gh-comments", body, rewrites);
-
-    expect(rewritten).toContain(
-      "SKILL=~/.claude/skills/tackle-gh-comments/scripts/gh-pr-comments.ts",
+    const body = rewriteSkillReferences(
+      "babysit-pr",
+      `STATE="\${CLAUDE_PLUGIN_ROOT}/skills/babysit-pr/scripts/pr-state.ts"`,
+      rewrites,
     );
-    expect(rewritten).not.toContain('SKILL="~/.claude/');
+    expect(body).toBe("STATE=~/.claude/skills/babysit-pr/scripts/pr-state.ts");
+
+    const sweep = rewriteBundledFileReferences(
+      "babysit-pr",
+      "review-sweep.md",
+      [
+        "Use `gh-pr-comments.ts` for all thread work.",
+        `COMMENTS="\${CLAUDE_PLUGIN_ROOT}/skills/babysit-pr/scripts/gh-pr-comments.ts"`,
+      ].join("\n"),
+      rewrites,
+    );
+    expect(sweep).toContain("COMMENTS=~/.claude/skills/babysit-pr/scripts/gh-pr-comments.ts");
+    expect(sweep).not.toContain('COMMENTS="~/.claude/');
     expect(rewrites).toEqual([
       {
-        skill: "tackle-gh-comments",
+        skill: "babysit-pr",
+        line: 1,
+        from: `STATE="\${CLAUDE_PLUGIN_ROOT}/skills/babysit-pr/scripts/pr-state.ts"`,
+        to: "STATE=~/.claude/skills/babysit-pr/scripts/pr-state.ts",
+      },
+      {
+        skill: "babysit-pr",
+        path: "review-sweep.md",
         line: 2,
-        from: `SKILL="\${CLAUDE_PLUGIN_ROOT}/skills/tackle-gh-comments/scripts/gh-pr-comments.ts"`,
-        to: "SKILL=~/.claude/skills/tackle-gh-comments/scripts/gh-pr-comments.ts",
+        from: `COMMENTS="\${CLAUDE_PLUGIN_ROOT}/skills/babysit-pr/scripts/gh-pr-comments.ts"`,
+        to: "COMMENTS=~/.claude/skills/babysit-pr/scripts/gh-pr-comments.ts",
       },
     ]);
+  });
+
+  test("fails a bundled file that keeps an unrewritten plugin-root path", () => {
+    expect(() =>
+      rewriteBundledFileReferences(
+        "fixture",
+        "guide.md",
+        `Run "\${CLAUDE_PLUGIN_ROOT}/skills/fixture/scripts/run.sh".`,
+        [],
+      ),
+    ).toThrow("fixture/guide.md: residual repository-absolute reference");
+    expect(rewriteBundledFileReferences("fixture", "guide.md", "plain text", [])).toBe(
+      "plain text",
+    );
   });
 
   test("rejects absolute, traversal, and backslash bundled paths", () => {
@@ -218,7 +252,7 @@ describe("ai-toolbox skill sync pure transforms", () => {
 
   test("clarifies only the Codex helper comment and preserves executable sandbox settings", () => {
     const comment =
-      "#   CODEX_SANDBOX default: workspace-write      read-only | workspace-write | danger-full-access";
+      "#   CODEX_SANDBOX default: workspace-write   read-only | workspace-write | danger-full-access";
     const executable = `SANDBOX="\${CODEX_SANDBOX:-workspace-write}"\nargs+=( --dangerously-bypass-approvals-and-sandbox )\n`;
     const source = `${comment}\n${executable}`;
     expect(rewriteBundledFileComments("delegate-work", "scripts/codex-exec.sh", source)).toBe(

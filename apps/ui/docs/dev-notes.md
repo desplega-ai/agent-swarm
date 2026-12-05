@@ -1,6 +1,6 @@
 # Dev notes (in-page review comments)
 
-Moved from `apps/ui/CLAUDE.md`, which keeps the rule that causes damage when missed and a pointer here. Paths are relative to `apps/ui/` unless a line says repo root.
+Paths are relative to `apps/ui/` unless specified otherwise.
 
 <!-- Applies when someone reviews the running dashboard with in-page notes, asks you to take or process their UI comments, or you start the dev server for a UI review. -->
 

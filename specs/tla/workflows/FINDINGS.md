@@ -1412,3 +1412,23 @@ Every config keeps its verdict, and every config that holds keeps its distinct-s
 the #3895 run (tla2tools 2026.11.19, BFS, `-workers 4 -deadlock`, `-workers 8` for
 `Probe-join-retry-sweep.cfg`; the `.tla`, `.cfg` and jar hashes are unchanged, so every verdict
 comes from the cache). The same ten test files: 168 pass / 0 fail / 0 `test.failing`.
+
+## Sync with #3925, #3930 and #3940 (`main` @ `55664c508`)
+
+#3925 records a `script_runs` history row for every settled `swarm-script` attempt: after
+`executeStep`'s settle (in its `finally`), in the retry poller before its walk and before the hold
+release, in the foreach driver, and for a `swarm-script` validator. The row reads the settled step
+and writes only `script_runs`, never throws, and changes no run or step state. Its one effect on
+modelled behavior is an extra await before the actor's next modelled action (`WBatchEnd`, the
+poller's walk, `PRel`), a gap every other actor already interleaves in, so the existing actions
+over-approximate it and the `.tla` and `.cfg` files are unchanged. #3940 makes the SQLite client
+refuse every statement after a rolled-back attempt, savepoint or engine-side rollback instead of
+letting it commit alone in autocommit mode; that makes the model's "one transaction is one atomic
+action or none" assumption exact and moves no guard. #3930 only parses metric definitions in
+`db.ts`. ACTIONS.md re-pins every `engine.ts`, `retry-poller.ts`, `validation.ts` and SQLite
+`client.ts` line, and corrects fourteen bare citations that earlier re-pins had left stale.
+
+Every config keeps its verdict, and every config that holds keeps its distinct-state count, from
+the #3907 run (tla2tools 2026.11.19, BFS, `-workers 4 -deadlock`, `-workers 8` for
+`Probe-join-retry-sweep.cfg`; the `.tla`, `.cfg` and jar hashes are unchanged, so every verdict
+comes from the cache). The same ten test files: 168 pass / 0 fail / 0 `test.failing`.

@@ -23,6 +23,8 @@
  * Codex". Claim time re-checks the harness (see `resolveTaskModel`).
  */
 import {
+  ANTIGRAVITY_MODELS,
+  antigravityBaseModelId,
   buildClaudeShortnameMap,
   chatgptSubscriptionModelId,
   type HarnessCatalogSections,
@@ -72,6 +74,13 @@ export function isKnownCatalogModel(model: string, catalog: CatalogSections): bo
   }
   for (const provider of Object.keys(catalog)) {
     if (hasModel(catalog, provider, id)) return true;
+  }
+  const antigravityBase = antigravityBaseModelId(id);
+  if (
+    !antigravityBase.includes("/") &&
+    ANTIGRAVITY_MODELS.some((entry) => entry.id === antigravityBase)
+  ) {
+    return true;
   }
   const anthropic = catalog.anthropic?.models as ModelsDevCatalog[string]["models"] | undefined;
   return Object.hasOwn(buildClaudeShortnameMap(anthropic), id);

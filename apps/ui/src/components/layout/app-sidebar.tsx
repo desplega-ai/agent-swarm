@@ -2,6 +2,7 @@ import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import type { ForwardRefExoticComponent, MouseEvent, ReactNode, RefAttributes } from "react";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { NavLink, useLocation } from "react-router-dom";
+import { useAntigravityAccounts } from "@/api/hooks/use-antigravity-accounts";
 import { useApiKeyStatuses } from "@/api/hooks/use-api-keys";
 import { useCodexAccounts } from "@/api/hooks/use-codex-accounts";
 import { useDashboardCosts } from "@/api/hooks/use-costs";
@@ -758,6 +759,7 @@ export function AppSidebar() {
   const showAiDot = countsEnabled && !grants.pending && canSee("ai-providers");
   const { data: apiKeys } = useApiKeyStatuses(undefined, { enabled: showAiDot });
   const { data: codexAccounts } = useCodexAccounts({ enabled: showAiDot });
+  const { data: antigravityAccounts } = useAntigravityAccounts({ enabled: showAiDot });
   // The Home badge: the Needs-you count of Home (same reads, same caches).
   // Off Home it polls slower, since only the badge reads it there.
   const needsYou = useNeedsYou({
@@ -786,7 +788,7 @@ export function AppSidebar() {
       );
     }
     // The same rule as the LLMs tab dot on Connect › AI providers.
-    const failingKeys = unhealthyCredentialCount(apiKeys, codexAccounts);
+    const failingKeys = unhealthyCredentialCount(apiKeys, codexAccounts, antigravityAccounts);
     if (failingKeys > 0) {
       badges["/integrations/ai"] = (
         <span

@@ -6,6 +6,36 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.17.1] - 2026-12-05
+
+### Changed
+- Worker image: agent-fs pins bumped 0.18.45 -> 0.18.46 (Dockerfile, compose files, Helm chart, onboarding, docs).
+- Worker image: amp bumped to 0.0.1796389827-ge331e4 (#3946).
+- Repository: contributor instructions trimmed and repository rules enforced by new checks (`check:test-ports`, `check:business-use`, boot-transaction and API-key-boundary checks) (#3944).
+
+### Fixed
+- Amp: ultra mode runs and is priced on Claude Fable 5.2 (#3947).
+- Storage: statements after an aborted transaction are rejected (#3940).
+- CI: the test-timings download retries once on a runner network error (#3954); the page-guest-session test retries its server boot when another server owns its port (#3945).
+
+## [2.17.0] - 2026-12-04
+
+### Added
+- Dashboard: Swarm Wrapped, a year in review of the swarm and of each person, with a receipt and profile card to share. It shows for people who may run `db-query`, from the header from December 1 to January 7 and under Settings > Fun stuff all year. On PostgreSQL it needs `DATABASE_QUERY_URL` (#3941).
+- Dashboard: TV mode for the activity view at `/activity/tv`, a full-screen wall display with controls that fade (#3938, #3939).
+- Workflows: each `swarm-script` step records a `script_runs` row, and `GET /api/script-runs` and `list-script-runs` take `source=workflow|direct` (#3925).
+- Helm chart: pool pods run under their own ServiceAccount (`poolServiceAccount`), so workload identity annotations for the API or agent-fs no longer reach workers (#3926).
+
+### Changed
+- Worker image: claude-code, codex, opencode, cursor, amp, copilot, qwen and kiro bumped (#3935).
+- Docs: TLA+ specs synced with main (#3934); seeded skill patches for code-quality and apps (#3933).
+
+### Fixed
+- Memory: tasks from untrusted senders (external or unknown Slack senders, unresolved email or chat senders) no longer store completion memory (#3936).
+- Slack: channel discovery reads every page of the channel list (#3921).
+- Metrics: updates on PostgreSQL keep the metric definition (#3930).
+- Release: the MCP Registry publish waits until npm lists the version (#3932).
+
 ## [2.16.7] - 2026-12-04
 
 ### Added

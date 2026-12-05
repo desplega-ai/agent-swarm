@@ -1,0 +1,18 @@
+{
+  "category": "skills",
+  "description": "A time-boxed experiment that answers one question with the least work, in an isolated worktree, and ends with a report and a promote, iterate, or drop choice. Use when the user asks for a spike, a quick prototype, a PoC, an experiment, or a few variants, or invokes /spike.",
+  "displayName": "Spike",
+  "kind": "skill",
+  "name": "spike",
+  "placeholders": [],
+  "runAllSeedersCandidate": true,
+  "slug": "spike",
+  "systemDefault": true,
+  "tags": [
+    "experiments",
+    "prototyping",
+    "worktrees"
+  ],
+  "title": "Spike",
+  "version": "1.0.0"
+}

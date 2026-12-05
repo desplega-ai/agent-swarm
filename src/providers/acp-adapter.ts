@@ -549,6 +549,9 @@ export class ACPAdapter implements ProviderAdapter {
             { name: "Authorization", value: `Bearer ${ephemeralToken.plaintext}` },
             { name: "X-Agent-ID", value: config.agentId },
             { name: "X-Source-Task-Id", value: config.taskId },
+            ...(config.claimEpoch !== undefined
+              ? [{ name: "X-Task-Claim-Epoch", value: String(config.claimEpoch) }]
+              : []),
             ...Object.entries(config.traceHeaders ?? {}).map(([name, value]) => ({ name, value })),
           ],
         },

@@ -332,6 +332,11 @@ export const cliProviderSetup: Scenario = {
     expectExit(slot, 1, "codex-login --slot 101");
     expectOutput(slot, "--slot must be an integer between 0 and 100", "codex-login --slot");
 
+    // The full antigravity-login flow exchanges a code with Google OAuth / agy; no stand-in exists.
+    const agySlot = await runCli(["antigravity-login", "--slot", "101", ...api]);
+    expectExit(agySlot, 1, "antigravity-login --slot 101");
+    expectOutput(agySlot, "must be an integer between 0 and 100", "antigravity-login --slot");
+
     const env = { ANTHROPIC_API_KEY: "e2e-dummy", MCP_BASE_URL: "https://swarm.example.test" };
     const insecure = await runCli(["claude-managed-setup", ...api], {
       env: { ...env, MCP_BASE_URL: "http://swarm.example.test" },

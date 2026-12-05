@@ -8,10 +8,9 @@
  * Every rule keys on the `data-streamdown` attribute Streamdown stamps on each
  * element, so a call site gets the style without passing a class. Selectors sit
  * in `:where()` (zero specificity): a scope such as `.prose-chat` can still
- * resize a heading, and since the file is unlayered it still beats the utility
- * classes Streamdown ships (they live in `@layer utilities`, and our Tailwind
- * build emits only the ones it happens to find in our own sources). Sizes are
- * in `em`, so each surface keeps its own base font size. */
+ * resize a heading. This file is unlayered, so it takes precedence over
+ * Streamdown's Tailwind utilities. Sizes are in `em`, so each surface keeps
+ * its own base font size. */
 
 /* Headings */
 :where([data-streamdown^="heading-"]) {
@@ -134,11 +133,11 @@
   border-radius: 0.5rem;
 }
 
-/* Tables. Streamdown frames each table twice (a bordered card holding the
+/* Inline tables. Streamdown frames each table twice (a bordered card holding the
  * toolbar, then a bordered scroll box) and fills the header row. Both frames
  * go: the table sits on the page, and the copy / download / fullscreen toolbar
  * floats over the header row's right end, shown on hover or keyboard focus. */
-:where([data-streamdown="table-wrapper"]) {
+:where([data-streamdown="table-wrapper"]:not([data-streamdown="table-fullscreen"] > *)) {
   position: relative;
   display: block;
   margin: 1.25em 0;
@@ -146,28 +145,30 @@
   border: 0;
   border-radius: 0;
   background: transparent;
-}
-:where([data-streamdown="table-wrapper"]) > :where(div:not(:has(> table))) {
-  position: absolute;
-  top: 0;
-  right: 0;
-  z-index: 1;
-  border-radius: 0.375rem;
-  background: var(--color-background);
-  opacity: 0;
-  transition: opacity 120ms ease;
-}
-:where([data-streamdown="table-wrapper"]):is(:hover, :focus-within)
-  > :where(div:not(:has(> table))) {
-  opacity: 1;
-}
-:where([data-streamdown="table-wrapper"]) > :where(div:has(> table)) {
-  /* biome-ignore lint/complexity/noImportantStyles: Streamdown 2.6+ caps this box with an inline 300px max-height (`tableMaxHeight`); a table grows to its full height instead. */
-  max-height: none !important;
-  overflow-x: auto;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
+
+  & > :where(div:not(:has(> table))) {
+    position: absolute;
+    top: 0;
+    right: 0;
+    z-index: 1;
+    border-radius: 0.375rem;
+    background: var(--color-background);
+    opacity: 0;
+    transition: opacity 120ms ease;
+  }
+
+  &:is(:hover, :focus-within) > :where(div:not(:has(> table))) {
+    opacity: 1;
+  }
+
+  & > :where(div:has(> table)) {
+    /* biome-ignore lint/complexity/noImportantStyles: Streamdown 2.6+ caps this box with an inline 300px max-height (`tableMaxHeight`); a table grows to its full height instead. */
+    max-height: none !important;
+    overflow-x: auto;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+  }
 }
 :where([data-streamdown="table"]) {
   width: 100%;
