@@ -544,6 +544,47 @@ export const coreTaskReopenAndHold: Scenario = {
         progress: "attempt 2 mcp progress",
         claimEpoch: epoch2,
       });
+
+      // B9: Same-task X-Task-Claim-Epoch session header takes precedence over the explicit argument:
+      // 1) A stale attempt 1 session header cannot bypass the check by passing attempt 2's claimEpoch.
+      // 2) A current attempt 2 session header succeeds even when the argument carries an outdated epoch.
+      const staleSessionConn = await ctx.connectMcp(workerA, {
+        headers: {
+          "X-Source-Task-Id": epochTaskId,
+          "X-Task-Claim-Epoch": String(epoch1),
+        },
+      });
+      const currentSessionConn = await ctx.connectMcp(workerA, {
+        headers: {
+          "X-Source-Task-Id": epochTaskId,
+          "X-Task-Claim-Epoch": String(epoch2),
+        },
+      });
+      try {
+        await expectToolError(
+          staleSessionConn,
+          "store-progress",
+          {
+            taskId: epochTaskId,
+            status: "failed",
+            failureReason: "stale session spoofing current epoch",
+            claimEpoch: epoch2,
+          },
+          "Stale task claim epoch",
+        );
+        expect(
+          (await readTask(ctx, epochTaskId)).status === "in_progress",
+          "stale session header with spoofed current claimEpoch arg must not fail retry",
+        );
+        await expectToolOk(currentSessionConn, "store-progress", {
+          taskId: epochTaskId,
+          progress: "current session progress with outdated claimEpoch arg",
+          claimEpoch: epoch1,
+        });
+      } finally {
+        await staleSessionConn.close();
+        await currentSessionConn.close();
+      }
       // Attempt 2's own claimEpoch succeeds cleanly.
       expectStatus(
         await ctx.api("POST", `/api/tasks/${epochTaskId}/finish`, {

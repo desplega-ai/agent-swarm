@@ -205,6 +205,7 @@ import "./templates.ts";
 import {
   createKeyedQueue,
   dispatchPrep,
+  type KeyedQueue,
   resolvePrepConcurrency,
   type SerializeStart,
   UNTRACKED_PREP_KEY,
@@ -6672,6 +6673,77 @@ export async function fetchTemplate(
   }
 }
 
+/**
+ * Claims an active session for a polled trigger and dispatches preparation via
+ * `dispatchPrep` (sequential inline when `prepConcurrency <= 1`, background
+ * when `prepConcurrency > 1`). Exported so tests exercise the real runner claim
+ * path and `preparingTaskEpochs` lifecycle.
+ */
+export async function dispatchRunnerTaskPrep<C extends { taskRunnerSessionId: string }>(opts: {
+  state: Pick<RunnerState, "prepConcurrency" | "preparingTasks" | "preparingTaskEpochs">;
+  locks: KeyedQueue;
+  apiConfig: ApiConfig;
+  role: string;
+  trigger: {
+    type: string;
+    taskId?: string;
+    task?: unknown;
+  };
+  taskDesc?: string;
+  unconfirmedSessions: Map<string, { taskId: string; since: number }>;
+  createClaimed: () => C;
+  run: (claimed: C, start: SerializeStart) => Promise<void>;
+  fail: (claimed: C, err: unknown, claimEpoch?: number) => Promise<void>;
+  settled: (key: string) => void;
+}): Promise<void> {
+  const { state, locks, apiConfig, role, trigger, taskDesc, unconfirmedSessions } = opts;
+  const prepClaimEpoch = (trigger.task as { claimEpoch?: number } | undefined)?.claimEpoch;
+  await dispatchPrep<C>({
+    state,
+    locks,
+    taskId: trigger.taskId,
+    parentTaskId: (trigger.task as { parentTaskId?: string } | undefined)?.parentTaskId,
+    claimEpoch: prepClaimEpoch,
+    claim: async () => {
+      const claimed = opts.createClaimed();
+      // Register the active session at the claim. The API's reboot sweep,
+      // stalled-task sweeps and orphan recovery (run by every runtime of
+      // this agent) treat an in_progress task with no session row as
+      // orphaned, and prep or a cold spawn can outlast their windows. The
+      // provider session id is filled in on `session_init`
+      // (saveProviderSessionId). Pool triggers with no task id get their
+      // synthetic session after the spawn.
+      const registration =
+        trigger.taskId &&
+        (await claimActiveSession(apiConfig, {
+          taskId: trigger.taskId,
+          triggerType: trigger.type,
+          taskDescription: taskDesc,
+          runnerSessionId: claimed.taskRunnerSessionId,
+        }));
+      if (trigger.taskId && registration !== "confirmed") {
+        // Without a confirmed row, orphan recovery can requeue the task
+        // for another poll: starting it here could run it twice. A row
+        // that may exist is released once the API answers again.
+        if (registration === "unconfirmed") {
+          unconfirmedSessions.set(claimed.taskRunnerSessionId, {
+            taskId: trigger.taskId,
+            since: Date.now(),
+          });
+        }
+        console.warn(
+          `[${role}] Not starting task ${trigger.taskId.slice(0, 8)}: its active session was not confirmed; orphan recovery requeues it`,
+        );
+        return null;
+      }
+      return claimed;
+    },
+    run: opts.run,
+    fail: (claimed, err) => opts.fail(claimed, err, prepClaimEpoch),
+    settled: opts.settled,
+  });
+}
+
 export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
   const { defaultPrompt, metadataType } = config;
   let role = config.role;
@@ -8716,56 +8788,24 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
         };
 
         const prepConcurrency = state.prepConcurrency ?? 1;
-        const prepClaimEpoch = (trigger.task as { claimEpoch?: number } | undefined)?.claimEpoch;
-        await dispatchPrep<Claimed>({
+        await dispatchRunnerTaskPrep<Claimed>({
           state,
           locks: prepLocks,
-          taskId: trigger.taskId,
-          parentTaskId: (trigger.task as { parentTaskId?: string } | undefined)?.parentTaskId,
-          claimEpoch: prepClaimEpoch,
-          claim: async () => {
-            const claimed: Claimed = {
-              adapter,
-              provider: state.harnessProvider,
-              iteration: ++iteration,
-              // Per-task runner session ID so session logs are scoped to this task
-              taskRunnerSessionId: crypto.randomUUID(),
-            };
-            // Register the active session at the claim. The API's reboot sweep,
-            // stalled-task sweeps and orphan recovery (run by every runtime of
-            // this agent) treat an in_progress task with no session row as
-            // orphaned, and prep or a cold spawn can outlast their windows. The
-            // provider session id is filled in on `session_init`
-            // (saveProviderSessionId). Pool triggers with no task id get their
-            // synthetic session after the spawn.
-            const registration =
-              trigger.taskId &&
-              (await claimActiveSession(apiConfig, {
-                taskId: trigger.taskId,
-                triggerType: trigger.type,
-                taskDescription: taskDesc,
-                runnerSessionId: claimed.taskRunnerSessionId,
-              }));
-            if (trigger.taskId && registration !== "confirmed") {
-              // Without a confirmed row, orphan recovery can requeue the task
-              // for another poll: starting it here could run it twice. A row
-              // that may exist is released once the API answers again.
-              if (registration === "unconfirmed") {
-                unconfirmedSessions.set(claimed.taskRunnerSessionId, {
-                  taskId: trigger.taskId,
-                  since: Date.now(),
-                });
-              }
-              console.warn(
-                `[${role}] Not starting task ${trigger.taskId.slice(0, 8)}: its active session was not confirmed; orphan recovery requeues it`,
-              );
-              return null;
-            }
-            return claimed;
-          },
+          apiConfig,
+          role,
+          trigger,
+          taskDesc,
+          unconfirmedSessions,
+          createClaimed: () => ({
+            adapter,
+            provider: state.harnessProvider,
+            iteration: ++iteration,
+            // Per-task runner session ID so session logs are scoped to this task
+            taskRunnerSessionId: crypto.randomUUID(),
+          }),
           run: prepareAndStart,
-          fail: (claimed, err) =>
-            failTaskPrep(trigger.taskId, claimed.provider, err, prepClaimEpoch),
+          fail: (claimed, err, claimEpoch) =>
+            failTaskPrep(trigger.taskId, claimed.provider, err, claimEpoch),
           settled: (key) => {
             pushDelivery.releasePrepNudges(key);
             pushDelivery.wakeWork();
