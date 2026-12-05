@@ -104,7 +104,10 @@ export interface paths {
         /** Delete active session by task ID */
         delete: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Optional runner session ID guard so a finishing prior attempt cannot delete a newer reopened attempt's active session. */
+                    runnerSessionId?: string;
+                };
                 header?: never;
                 path: {
                     taskId: string;
@@ -17388,6 +17391,11 @@ export interface paths {
                                 /** @description Symbolic key of another task in this same plan. */
                                 key: string;
                             })[];
+                            /**
+                             * @description Policy when a dependency in dependsOn fails or is cancelled: 'cascade' (default) cascade-fails this task; 'hold' leaves this task open so reopening and completing the failed dependency can unblock it.
+                             * @enum {string}
+                             */
+                            onDependencyFailed?: "cascade" | "hold";
                             /** @description Explicit agent ID to assign or offer this task to. Omit to create an unassigned pool task. */
                             agentId?: string;
                             /**
