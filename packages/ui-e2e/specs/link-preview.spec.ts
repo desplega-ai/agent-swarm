@@ -34,7 +34,9 @@ for (const width of [1280, 1600]) {
       test.skip(!seed, "remote run without seed");
       const id = await taskWithPageLink(api, seed!.pages.public.id);
       await page.goto(`/tasks/${id}`);
-      await expect(detailsCard(page)).toBeVisible();
+      // The card waits on app boot plus the task fetch, which took over 7 s on
+      // a loaded merge-queue runner; the default 5 s expect budget is too tight.
+      await expect(detailsCard(page)).toBeVisible({ timeout: 15_000 });
 
       await page
         .getByRole("link", { name: "weekly digest", exact: true })
