@@ -25,6 +25,7 @@ import { getStorage } from "../be/storage";
 import {
   checkCompletedProcesses,
   dispatchRunnerTaskPrep,
+  isStaleTaskAttempt,
   type RunningTask,
   registerActiveTask,
 } from "../commands/runner";
@@ -573,6 +574,254 @@ describe("task reopen Slack outcome refresh (B4) and deferred wake settlement ma
         `/api/active-sessions/by-task/${taskId}?runnerSessionId=runner-session-1`,
       ]);
       expect(raceState.activeTasks.get(taskId)).toBe(attempt2);
+    } finally {
+      server.stop(true);
+    }
+  });
+
+  test("B1: parallel prep rejects older epoch 1 when retry epoch 3 already started without aborting epoch 3", async () => {
+    const server = Bun.serve({
+      port: 0,
+      fetch() {
+        return Response.json({ session: { id: crypto.randomUUID() } }, { status: 201 });
+      },
+    });
+
+    try {
+      const taskId = crypto.randomUUID();
+      const apiConfig = {
+        apiUrl: `http://127.0.0.1:${server.port}`,
+        apiKey: "test-key",
+        agentId: crypto.randomUUID(),
+      };
+      const epoch1Aborts: string[] = [];
+      const epoch3Aborts: string[] = [];
+      const makeAttempt = (
+        runnerSessionId: string,
+        claimEpoch: number,
+        abortSink: string[],
+      ): RunningTask => ({
+        taskId,
+        claimEpoch,
+        runnerSessionId,
+        session: {
+          sessionId: undefined,
+          onEvent: () => {},
+          waitForCompletion: async () => ({ exitCode: 0, isError: false }),
+          abort: async (reason?: string) => {
+            abortSink.push(reason ?? "abort");
+          },
+        },
+        logFile: "/tmp/test.jsonl",
+        startTime: new Date(),
+        promise: Promise.resolve({ exitCode: 0, isError: false }),
+        result: null,
+        triggerType: "task_assigned",
+        harnessProvider: "claude",
+        hasLocalEnvironment: false,
+      });
+
+      const state = {
+        activeTasks: new Map<string, RunningTask>(),
+        displacedTasks: new Set<RunningTask>(),
+        prepConcurrency: 2,
+        preparingTasks: new Map<string, Promise<void>>(),
+        preparingTaskEpochs: new Map<string, number>(),
+      };
+
+      const locks = createKeyedQueue();
+      const unconfirmed = new Map<string, { taskId: string; since: number }>();
+
+      let epoch1Paused!: () => void;
+      const epoch1ReachedPause = new Promise<void>((resolve) => {
+        epoch1Paused = resolve;
+      });
+      let releaseEpoch1!: () => void;
+      const epoch1Gate = new Promise<void>((resolve) => {
+        releaseEpoch1 = resolve;
+      });
+
+      let epoch1SkippedBeforeSpawn = false;
+      let epoch1RegisterAccepted: boolean | undefined;
+      let epoch1Done!: () => void;
+      const epoch1Settled = new Promise<void>((resolve) => {
+        epoch1Done = resolve;
+      });
+
+      // Start epoch 1 in parallel prep and pause it before spawn.
+      await dispatchRunnerTaskPrep({
+        state,
+        locks,
+        apiConfig,
+        role: "worker",
+        trigger: { type: "task_assigned", taskId, task: { claimEpoch: 1 } },
+        taskDesc: "attempt 1",
+        unconfirmedSessions: unconfirmed,
+        createClaimed: () => ({ taskRunnerSessionId: "runner-session-1" }),
+        run: async (claimed) => {
+          epoch1Paused();
+          await epoch1Gate;
+          epoch1SkippedBeforeSpawn = isStaleTaskAttempt(state, taskId, 1);
+          // Even if epoch 1 raced past the pre-spawn guard into registerActiveTask, it must still be rejected.
+          const lateEpoch1 = makeAttempt(claimed.taskRunnerSessionId, 1, epoch1Aborts);
+          epoch1RegisterAccepted = registerActiveTask(state, lateEpoch1, "worker");
+        },
+        fail: async () => {},
+        settled: () => {
+          epoch1Done();
+        },
+      });
+      await epoch1ReachedPause;
+
+      // Reopen happened: epoch 3 enters parallel prep, spawns, and installs in activeTasks.
+      let epoch3Done!: () => void;
+      const epoch3Settled = new Promise<void>((resolve) => {
+        epoch3Done = resolve;
+      });
+      const liveEpoch3 = makeAttempt("runner-session-3", 3, epoch3Aborts);
+      let epoch3RegisterAccepted: boolean | undefined;
+      await dispatchRunnerTaskPrep({
+        state,
+        locks,
+        apiConfig,
+        role: "worker",
+        trigger: { type: "task_assigned", taskId, task: { claimEpoch: 3 } },
+        taskDesc: "attempt 3",
+        unconfirmedSessions: unconfirmed,
+        createClaimed: () => ({ taskRunnerSessionId: "runner-session-3" }),
+        run: async () => {
+          expect(isStaleTaskAttempt(state, taskId, 3)).toBe(false);
+          epoch3RegisterAccepted = registerActiveTask(state, liveEpoch3, "worker");
+        },
+        fail: async () => {},
+        settled: () => {
+          epoch3Done();
+        },
+      });
+      await epoch3Settled;
+      expect(epoch3RegisterAccepted).toBe(true);
+      expect(state.activeTasks.get(taskId)).toBe(liveEpoch3);
+
+      // Now release epoch 1: must be rejected as stale, abort epoch 1 only, and keep epoch 3 live.
+      releaseEpoch1();
+      await epoch1Settled;
+
+      expect(epoch1SkippedBeforeSpawn).toBe(true);
+      expect(epoch1RegisterAccepted).toBe(false);
+      expect(epoch1Aborts).toEqual(["task_reopened"]);
+      expect(epoch3Aborts).toEqual([]);
+      expect(state.activeTasks.get(taskId)).toBe(liveEpoch3);
+    } finally {
+      server.stop(true);
+    }
+  });
+
+  test("B2: displaced attempt settles through checkCompletedProcesses and saves its cost exactly once", async () => {
+    const costPosts: Array<Record<string, unknown>> = [];
+    const finishPosts: string[] = [];
+    const deleteUrls: string[] = [];
+
+    const server = Bun.serve({
+      port: 0,
+      async fetch(req) {
+        const url = new URL(req.url);
+        if (req.method === "POST" && url.pathname === "/api/session-costs") {
+          costPosts.push((await req.json()) as Record<string, unknown>);
+          return Response.json({ ok: true }, { status: 201 });
+        }
+        if (req.method === "POST" && url.pathname.endsWith("/finish")) {
+          finishPosts.push(url.pathname);
+          return Response.json({ ok: true }, { status: 200 });
+        }
+        if (req.method === "DELETE" && url.pathname.includes("/api/active-sessions/by-task/")) {
+          deleteUrls.push(`${url.pathname}${url.search}`);
+          return Response.json({ deleted: false }, { status: 200 });
+        }
+        return Response.json({ ok: true });
+      },
+    });
+
+    try {
+      const taskId = crypto.randomUUID();
+      const agentId = crypto.randomUUID();
+      const makeTask = (runnerSessionId: string, claimEpoch: number): RunningTask => ({
+        taskId,
+        claimEpoch,
+        runnerSessionId,
+        session: {
+          sessionId: undefined,
+          onEvent: () => {},
+          waitForCompletion: async () => ({ exitCode: 0, isError: false }),
+          abort: async () => {},
+        },
+        logFile: "/tmp/test.jsonl",
+        startTime: new Date(),
+        promise: Promise.resolve({ exitCode: 0, isError: false }),
+        result: null,
+        triggerType: "task_assigned",
+        harnessProvider: "claude",
+        hasLocalEnvironment: false,
+      });
+
+      const attempt1 = makeTask("runner-session-1", 1);
+      const attempt2 = makeTask("runner-session-2", 3);
+      const state = {
+        activeTasks: new Map<string, RunningTask>(),
+        displacedTasks: new Set<RunningTask>(),
+        maxConcurrent: 2,
+        startedAt: Date.now(),
+        tasksProcessed: 0,
+        harnessProvider: "claude" as const,
+        codexCreditsExhaustedCooldownMs: 0,
+        modelWindowBlocks: new Map<string, number>(),
+      };
+
+      expect(registerActiveTask(state, attempt1, "worker")).toBe(true);
+      expect(registerActiveTask(state, attempt2, "worker")).toBe(true);
+      expect(state.activeTasks.get(taskId)).toBe(attempt2);
+      expect(state.displacedTasks.has(attempt1)).toBe(true);
+
+      // Displaced attempt 1 settles with cost while retry attempt 2 is still running.
+      attempt1.result = {
+        exitCode: 1,
+        isError: true,
+        failureReason: "aborted on reopen",
+        cost: {
+          sessionId: "sess-attempt-1",
+          taskId,
+          agentId,
+          totalCostUsd: 0.0123,
+          inputTokens: 100,
+          outputTokens: 50,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+          durationMs: 1200,
+          numTurns: 1,
+          model: "claude-haiku-4-5",
+          isError: true,
+        },
+      };
+
+      const apiConfig = {
+        apiUrl: `http://127.0.0.1:${server.port}`,
+        apiKey: "test-key",
+        agentId,
+      };
+
+      // Run checkCompletedProcesses twice: attempt 1's cost must be written exactly once.
+      await checkCompletedProcesses(state, "worker", apiConfig);
+      await checkCompletedProcesses(state, "worker", apiConfig);
+
+      expect(costPosts).toHaveLength(1);
+      expect(costPosts[0]?.sessionId).toBe("sess-attempt-1");
+      expect(costPosts[0]?.totalCostUsd).toBe(0.0123);
+      expect(finishPosts).toEqual([]);
+      expect(deleteUrls).toEqual([
+        `/api/active-sessions/by-task/${taskId}?runnerSessionId=runner-session-1`,
+      ]);
+      expect(state.activeTasks.get(taskId)).toBe(attempt2);
+      expect(state.displacedTasks.size).toBe(0);
+      expect(state.tasksProcessed).toBe(0);
     } finally {
       server.stop(true);
     }

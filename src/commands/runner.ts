@@ -2868,6 +2868,8 @@ export interface RunningTask {
   claimEpoch?: number;
   /** Per-attempt runner session ID used to scope active_sessions deletion. */
   runnerSessionId?: string;
+  /** Internal latch ensuring `checkCompletedProcesses` finalizes and saves cost at most once. */
+  finalizing?: boolean;
   session: ProviderSession;
   logFile: string;
   startTime: Date;
@@ -2954,6 +2956,12 @@ export interface RunnerState {
   /** Older callers without a mode retain poll delivery. */
   deliveryMode?: DeliveryMode;
   activeTasks: Map<string, RunningTask>;
+  /**
+   * Older attempts displaced by a newer reopened claim for the same `taskId`.
+   * Tracked through settlement so `checkCompletedProcesses` still saves their
+   * cost once and cleans up their scoped active_sessions row.
+   */
+  displacedTasks?: Set<RunningTask>;
   maxConcurrent: number;
   startedAt: number;
   tasksProcessed: number;
@@ -2996,9 +3004,13 @@ export interface RunnerState {
   preparingTaskEpochs?: Map<string, number>;
 }
 
-/** The active tasks as the worktree reaper sees them: id plus working dir. */
+/** The active tasks (plus displaced attempts still winding down) as the worktree reaper sees them. */
 export function activeTaskRefs(state: RunnerState): ActiveTaskRef[] {
-  return [...state.activeTasks.values()].map((t) => ({
+  const tasks: RunningTask[] = [...state.activeTasks.values()];
+  if (state.displacedTasks) {
+    for (const displaced of state.displacedTasks) tasks.push(displaced);
+  }
+  return tasks.map((t) => ({
     taskId: t.taskId,
     workingDir: t.workingDir,
   }));
@@ -3557,24 +3569,90 @@ export async function releaseUnconfirmedSessions(
 }
 
 /**
- * Register a newly spawned attempt in `state.activeTasks`. If an older attempt
- * for the same `taskId` is still winding down after a fast reopen, abort it
- * first so it stops running and cannot hold stale process resources.
+ * Returns true when `state` already holds a live or preparing attempt for
+ * `taskId` whose `claimEpoch` supersedes `claimEpoch`.
+ */
+export function isStaleTaskAttempt(
+  state: Pick<RunnerState, "activeTasks" | "preparingTaskEpochs">,
+  taskId: string,
+  claimEpoch: number | undefined,
+): boolean {
+  const activeEpoch = state.activeTasks.get(taskId)?.claimEpoch;
+  if (activeEpoch !== undefined && (claimEpoch === undefined || claimEpoch <= activeEpoch)) {
+    return true;
+  }
+  const prepEpoch = state.preparingTaskEpochs?.get(taskId);
+  if (prepEpoch !== undefined && (claimEpoch === undefined || claimEpoch < prepEpoch)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Register a newly spawned attempt in `state.activeTasks`.
+ * - Rejects a stale attempt whose `claimEpoch` is superseded by an active or
+ *   preparing retry, aborting the stale attempt and tracking it in
+ *   `state.displacedTasks` so its cost and scoped cleanup still run once.
+ * - When a newer retry supersedes an older attempt in `state.activeTasks`,
+ *   aborts the older attempt and moves it to `state.displacedTasks` so its
+ *   cost is saved once upon settlement.
+ * Returns `true` when `runningTask` was installed as the active attempt.
  */
 export function registerActiveTask(
-  state: Pick<RunnerState, "activeTasks">,
+  state: Pick<RunnerState, "activeTasks" | "preparingTaskEpochs" | "displacedTasks">,
   runningTask: RunningTask,
   role: string,
-): void {
+): boolean {
   const existing = state.activeTasks.get(runningTask.taskId);
-  if (existing && existing !== runningTask) {
+  if (existing === runningTask) return true;
+
+  if (existing) {
+    const incomingIsStale =
+      existing.claimEpoch !== undefined &&
+      (runningTask.claimEpoch === undefined || runningTask.claimEpoch <= existing.claimEpoch);
+    if (incomingIsStale) {
+      console.warn(
+        `[${role}] Rejecting stale active session for task ${runningTask.taskId.slice(0, 8)} (epoch ${runningTask.claimEpoch ?? "?"} <= live epoch ${existing.claimEpoch})`,
+      );
+      runningTask.serverTerminalStatus ??= "reopened";
+      runningTask.session.abort("task_reopened").catch(() => {});
+      if (!runningTask.finalizing) {
+        state.displacedTasks ??= new Set();
+        state.displacedTasks.add(runningTask);
+      }
+      return false;
+    }
+
     console.warn(
       `[${role}] Replacing stale active session for reopened task ${runningTask.taskId.slice(0, 8)} (epoch ${existing.claimEpoch ?? "?"} -> ${runningTask.claimEpoch ?? "?"})`,
     );
     existing.serverTerminalStatus ??= "reopened";
     existing.session.abort("task_reopened").catch(() => {});
+    if (!existing.finalizing) {
+      state.displacedTasks ??= new Set();
+      state.displacedTasks.add(existing);
+    }
+  } else {
+    const prepEpoch = state.preparingTaskEpochs?.get(runningTask.taskId);
+    if (
+      prepEpoch !== undefined &&
+      (runningTask.claimEpoch === undefined || runningTask.claimEpoch < prepEpoch)
+    ) {
+      console.warn(
+        `[${role}] Rejecting stale active session for task ${runningTask.taskId.slice(0, 8)} (epoch ${runningTask.claimEpoch ?? "?"} < preparing epoch ${prepEpoch})`,
+      );
+      runningTask.serverTerminalStatus ??= "reopened";
+      runningTask.session.abort("task_reopened").catch(() => {});
+      if (!runningTask.finalizing) {
+        state.displacedTasks ??= new Set();
+        state.displacedTasks.add(runningTask);
+      }
+      return false;
+    }
   }
+
   state.activeTasks.set(runningTask.taskId, runningTask);
+  return true;
 }
 
 /** Remove an active session by taskId (scoped to runnerSessionId when provided) with a bounded retry. */
@@ -6201,6 +6279,7 @@ export async function checkCompletedProcesses(
   const completedTasks: Array<{
     taskId: string;
     runningTask: RunningTask;
+    displaced: boolean;
     claimEpoch?: number;
     runnerSessionId?: string;
     result: ProviderResult;
@@ -6222,35 +6301,48 @@ export async function checkCompletedProcesses(
     serverTerminalStatus?: string;
   }> = [];
 
-  for (const [taskId, task] of state.activeTasks) {
+  const collectSettled = (taskId: string, task: RunningTask, displaced: boolean): void => {
     // Non-blocking check: result is set by a .then() callback when the promise resolves
-    if (task.result !== null) {
-      console.log(
-        `[${role}] Task ${taskId.slice(0, 8)} completed with exit code ${task.result.exitCode} (trigger: ${task.triggerType || "unknown"})`,
-      );
-      completedTasks.push({
-        taskId,
-        runningTask: task,
-        claimEpoch: task.claimEpoch,
-        runnerSessionId: task.runnerSessionId,
-        result: task.result,
-        triggerType: task.triggerType,
-        triggerSurface: task.triggerSurface,
-        requestedByUserId: task.requestedByUserId,
-        cursorUpdates: task.cursorUpdates,
-        workingDir: task.workingDir,
-        credentialInfo: task.credentialInfo,
-        harnessProvider: task.harnessProvider,
-        hasLocalEnvironment: task.hasLocalEnvironment,
-        harnessVariant: task.harnessVariant,
-        harnessVariantMeta: task.harnessVariantMeta,
-        model: task.model,
-        resolvedProfile: task.resolvedProfile,
-        durationMs: Date.now() - task.startTime.getTime(),
-        assistantText: task.assistantText,
-        finalProgress: task.finalProgress,
-        serverTerminalStatus: task.serverTerminalStatus,
-      });
+    if (task.result === null || task.finalizing) return;
+    task.finalizing = true;
+    if (displaced) {
+      state.displacedTasks?.delete(task);
+    }
+    console.log(
+      `[${role}] Task ${taskId.slice(0, 8)} completed with exit code ${task.result.exitCode} (trigger: ${task.triggerType || "unknown"}${displaced ? ", displaced" : ""})`,
+    );
+    completedTasks.push({
+      taskId,
+      runningTask: task,
+      displaced,
+      claimEpoch: task.claimEpoch,
+      runnerSessionId: task.runnerSessionId,
+      result: task.result,
+      triggerType: task.triggerType,
+      triggerSurface: task.triggerSurface,
+      requestedByUserId: task.requestedByUserId,
+      cursorUpdates: task.cursorUpdates,
+      workingDir: task.workingDir,
+      credentialInfo: task.credentialInfo,
+      harnessProvider: task.harnessProvider,
+      hasLocalEnvironment: task.hasLocalEnvironment,
+      harnessVariant: task.harnessVariant,
+      harnessVariantMeta: task.harnessVariantMeta,
+      model: task.model,
+      resolvedProfile: task.resolvedProfile,
+      durationMs: Date.now() - task.startTime.getTime(),
+      assistantText: task.assistantText,
+      finalProgress: task.finalProgress,
+      serverTerminalStatus: task.serverTerminalStatus,
+    });
+  };
+
+  for (const [taskId, task] of state.activeTasks) {
+    collectSettled(taskId, task, false);
+  }
+  if (state.displacedTasks) {
+    for (const task of [...state.displacedTasks]) {
+      collectSettled(task.taskId, task, true);
     }
   }
 
@@ -6261,6 +6353,7 @@ export async function checkCompletedProcesses(
       async ({
         taskId,
         runningTask,
+        displaced,
         claimEpoch,
         runnerSessionId,
         result,
@@ -6514,7 +6607,8 @@ export async function checkCompletedProcesses(
             if (state.activeTasks.get(taskId) === runningTask) {
               state.activeTasks.delete(taskId);
             }
-            if (triggerType === "task_assigned" || triggerType === "task_resumed") {
+            state.displacedTasks?.delete(runningTask);
+            if (!displaced && (triggerType === "task_assigned" || triggerType === "task_resumed")) {
               state.tasksProcessed += 1;
             }
             // Fire-and-forget: a large removal must never hold the loop or shutdown.
@@ -7075,6 +7169,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
   // Initialize runner state for parallel execution
   const state: RunnerState = {
     activeTasks: new Map(),
+    displacedTasks: new Set(),
     deliveryMode: "poll",
     maxConcurrent,
     startedAt: Date.now(),
@@ -8709,6 +8804,17 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
           };
           await Bun.write(logFile, `${JSON.stringify(metadata)}\n`);
 
+          // Under parallel prep, a newer reopened epoch may have already started
+          // or entered prep while this older attempt was still preparing. Reject
+          // the stale epoch before spawning so it never aborts or displaces the retry.
+          if (trigger.taskId && isStaleTaskAttempt(state, trigger.taskId, triggerClaimEpoch)) {
+            console.warn(
+              `[${role}] Skipping spawn for stale task ${trigger.taskId.slice(0, 8)} (epoch ${triggerClaimEpoch ?? "?"})`,
+            );
+            await removeActiveSession(apiConfig, trigger.taskId, taskRunnerSessionId);
+            return;
+          }
+
           // Spawn without blocking (await to set up session, but process runs async)
           let runningTask: RunningTask;
           try {
@@ -8807,7 +8913,9 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
             }>;
           }
 
-          registerActiveTask(state, runningTask, role);
+          if (!registerActiveTask(state, runningTask, role)) {
+            return;
+          }
           state.worktreeReaper?.observe(activeTaskRefs(state)).catch(reaperFailed);
 
           // Pool triggers have no task id before the spawn; their session is

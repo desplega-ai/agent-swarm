@@ -78,12 +78,20 @@ export async function dispatchPrep<C>(opts: {
   )
     .catch((err) => opts.fail(claimed, err))
     .finally(() => {
-      state.preparingTasks?.delete(key);
-      state.preparingTaskEpochs?.delete(key);
+      if (state.preparingTasks?.get(key) === prep) {
+        state.preparingTasks.delete(key);
+        state.preparingTaskEpochs?.delete(key);
+      }
       opts.settled(key);
     });
-  if (opts.taskId && opts.claimEpoch !== undefined) {
-    state.preparingTaskEpochs?.set(opts.taskId, opts.claimEpoch);
+  const existingPrepEpoch = opts.taskId ? state.preparingTaskEpochs?.get(opts.taskId) : undefined;
+  const isNewerOrEqualPrep =
+    existingPrepEpoch === undefined ||
+    (opts.claimEpoch !== undefined && opts.claimEpoch >= existingPrepEpoch);
+  if (isNewerOrEqualPrep) {
+    if (opts.taskId && opts.claimEpoch !== undefined) {
+      state.preparingTaskEpochs?.set(opts.taskId, opts.claimEpoch);
+    }
+    state.preparingTasks?.set(key, prep);
   }
-  state.preparingTasks?.set(key, prep);
 }
