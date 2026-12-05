@@ -354,18 +354,48 @@ export function runtimeHandle(runtime: RuntimeInstance): RuntimeHandle | null {
   return runtime.externalHandle ? RuntimeHandleSchema.parse(runtime.externalHandle) : null;
 }
 
+/** True only when the provider reports the runtime stopped or gone (Docker maps a 404 to exited). */
+async function providerConfirmsStopped(
+  controller: ControllerCommands,
+  handle: RuntimeHandle,
+): Promise<boolean> {
+  try {
+    const status = (await controller.status([handle]))[handle.externalId];
+    return status === "exited" || status === "failed";
+  } catch (error) {
+    reportSupervisorError(error);
+    return false;
+  }
+}
+
+/**
+ * Stops a runtime and resolves whether the stop is confirmed. A failed
+ * terminate the provider cannot confirm still fences the row (offline, tokens
+ * revoked) but records `terminate_error`, so it is never reported as stopped;
+ * orphan reconciliation retries the terminate and clears the error.
+ */
 export async function terminateRuntime(
   runtime: RuntimeInstance,
   controller: ControllerCommands,
   reason: string,
-): Promise<void> {
+): Promise<boolean> {
   const handle = runtimeHandle(runtime);
   try {
     if (handle) await controller.terminate(handle, reason);
   } catch (error) {
     reportSupervisorError(error);
+    if (handle && !(await providerConfirmsStopped(controller, handle))) {
+      await markRuntimeTerminated(runtime.id, reason);
+      await repo().setRuntimeTerminateError(
+        runtime.id,
+        scrubSecrets(`${reason}: terminate failed: ${String(error)}`).slice(0, 2000),
+      );
+      return false;
+    }
   }
   await markRuntimeTerminated(runtime.id, reason);
+  await repo().setRuntimeTerminateError(runtime.id, null);
+  return true;
 }
 
 export async function reapPoolRuntimes(
@@ -664,12 +694,20 @@ export async function reconcileControllerOrphans(
         if (now.getTime() - firstSeen < ORPHAN_GRACE_MS) continue;
       }
       await controller.terminate(handle, "Orphan runtime");
-      if (row) await markRuntimeTerminated(row.id, "Runtime closed");
+      if (row) {
+        await markRuntimeTerminated(row.id, "Runtime closed");
+        await repo().setRuntimeTerminateError(row.id, null);
+      }
       orphanFirstSeen.delete(key);
     } catch (error) {
       reportSupervisorError(error);
     }
   }
+  // A failed terminate whose runtime is no longer listed has stopped: the listing confirms it.
+  const listedIds = new Set(handles.map((handle) => handle.externalId));
+  for (const [externalId, row] of known)
+    if (row.terminate_error !== null && !listedIds.has(externalId))
+      await repo().setRuntimeTerminateError(row.id, null);
 }
 
 async function reconcilePools(

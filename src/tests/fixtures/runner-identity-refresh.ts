@@ -38,6 +38,9 @@ const profileSync = await import("../../commands/profile-sync");
 mock.module("../../commands/profile-sync", () => ({
   ...profileSync,
   async syncProfileFilesToServer() {},
+  async finalProfileSync() {
+    return { fieldDigests: {}, errors: [] };
+  },
   async prependProfileSyncRejectionBanner(prompt: string) {
     return { prompt, injected: false };
   },

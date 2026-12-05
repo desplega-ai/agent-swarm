@@ -393,9 +393,9 @@ export function runtimePoolsContract(engine: ContractEngine): void {
       expect(await repo.listNonOfflinePoolRuntimeIds("p1", "c1")).toEqual(["z", "m"]);
       expect(await repo.listNonOfflineControllerRuntimeIds("c1")).toEqual(["z", "q"]);
       expect(await repo.listControllerRuntimes("c1")).toEqual([
-        { id: "z", status: "active", external_handle: null },
-        { id: "o", status: "offline", external_handle: null },
-        { id: "q", status: "provisioning", external_handle: null },
+        { id: "z", status: "active", external_handle: null, terminate_error: null },
+        { id: "o", status: "offline", external_handle: null, terminate_error: null },
+        { id: "q", status: "provisioning", external_handle: null, terminate_error: null },
       ]);
       expect(await repo.listUnadoptedProvisioningIds("c1")).toEqual(["q"]);
       expect(await repo.hasNonOfflinePoolRuntime("p1")).toBe(true);
@@ -766,6 +766,11 @@ export function runtimePoolsContract(engine: ContractEngine): void {
       expect(await repo.findRuntimeInstance("r2")).toMatchObject({ provision_error: "e2" });
       expect(await repo.markRuntimeOffline("r2", "a2")).toBeNull();
       expect(await repo.markRuntimeOffline("r2", "a1")).toMatchObject({ status: "offline" });
+      expect(await repo.listWorkspaceSlotsInUse("a1")).toEqual([0]);
+      // An offline row whose stop is unconfirmed keeps its workspace slot.
+      await repo.setRuntimeTerminateError("r2", "terminate failed");
+      expect(await repo.listWorkspaceSlotsInUse("a1")).toEqual([0, 1]);
+      await repo.setRuntimeTerminateError("r2", null);
       expect(await repo.listWorkspaceSlotsInUse("a1")).toEqual([0]);
 
       await storage.executor.run(sql`
