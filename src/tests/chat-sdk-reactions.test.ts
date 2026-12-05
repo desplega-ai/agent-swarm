@@ -535,6 +535,25 @@ describe("Rocket.Chat lifecycle through the shared Chat SDK", () => {
       };
       await finish(0);
       await processPendingChatRelays();
+      const delivered = await getDbClient().get<{
+        delivered_at: string | null;
+        attempt_count: number;
+      }>("SELECT delivered_at, attempt_count FROM chat_relay_obligations WHERE task_id = ?", [
+        tasks[0]!.id,
+      ]);
+      expect(delivered?.delivered_at).not.toBeNull();
+      expect(delivered?.attempt_count).toBe(1);
+      const postsBeforePoll = harness.calls.filter(
+        (call) =>
+          call.path === "/api/v1/chat.postMessage" && call.body.tmid === `thread-${messageId}`,
+      ).length;
+      await processPendingChatRelays(Date.now() + 60_000);
+      expect(
+        harness.calls.filter(
+          (call) =>
+            call.path === "/api/v1/chat.postMessage" && call.body.tmid === `thread-${messageId}`,
+        ),
+      ).toHaveLength(postsBeforePoll);
       expect(harness.reactions.get(messageId)?.get("eyes")?.has("swarm")).toBe(true);
       expect(settersOn(messageId).filter((call) => call.shouldReact === true)).toHaveLength(1);
       const earlySummary = await createTaskExtended("Early lead summary", {

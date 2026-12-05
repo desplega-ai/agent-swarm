@@ -266,15 +266,16 @@ export async function processPendingChatRelays(
         const event = aggregate === undefined ? terminalReactionEvent(task.status) : aggregate;
         // Every intake sibling must have delivered, not merely reached terminal.
         // Any unsuccessful sibling wins over later successes on the shared ask.
-        if (!event) continue;
-        const reaction = await setChatMessageReaction(
-          target.adapter,
-          target.threadId,
-          task.mentionMessageId,
-          event,
-        );
-        if (reaction === "unconfirmed")
-          await warnChatReactionFailure(target.adapter, target.threadId, true);
+        if (event) {
+          const reaction = await setChatMessageReaction(
+            target.adapter,
+            target.threadId,
+            task.mentionMessageId,
+            event,
+          );
+          if (reaction === "unconfirmed")
+            await warnChatReactionFailure(target.adapter, target.threadId, true);
+        }
       }
     } catch (error) {
       const message = errorMessage(error);
