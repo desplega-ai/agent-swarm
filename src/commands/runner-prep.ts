@@ -50,11 +50,37 @@ export type SerializeStart = <T>(fn: () => Promise<T>) => Promise<T>;
  * startup run at a time: harnesses write shared files when a session starts
  * (fx `settings.json`, the Codex pool's `auth.json`).
  */
+/** Maximum task high-water epochs kept in memory to fence late-finishing preps after a retry completes. */
+export const MAX_TRACKED_TASK_EPOCHS = 2_000;
+
+/**
+ * Record the highest claim epoch observed for `taskId` on this runner.
+ * Kept past `activeTasks` / `preparingTaskEpochs` cleanup so a paused older prep
+ * stays invalid even after a newer reopened retry has already completed.
+ */
+export function recordTaskClaimEpoch(
+  state: { latestTaskEpochs?: Map<string, number> },
+  taskId: string | undefined,
+  claimEpoch: number | undefined,
+): void {
+  if (!taskId || claimEpoch === undefined) return;
+  state.latestTaskEpochs ??= new Map();
+  const prev = state.latestTaskEpochs.get(taskId);
+  if (prev !== undefined && claimEpoch <= prev) return;
+  state.latestTaskEpochs.delete(taskId);
+  state.latestTaskEpochs.set(taskId, claimEpoch);
+  if (state.latestTaskEpochs.size > MAX_TRACKED_TASK_EPOCHS) {
+    const oldest = state.latestTaskEpochs.keys().next().value;
+    if (oldest !== undefined) state.latestTaskEpochs.delete(oldest);
+  }
+}
+
 export async function dispatchPrep<C>(opts: {
   state: {
     prepConcurrency?: number;
     preparingTasks?: Map<string, Promise<void>>;
     preparingTaskEpochs?: Map<string, number>;
+    latestTaskEpochs?: Map<string, number>;
   };
   locks: KeyedQueue;
   taskId?: string;
@@ -70,6 +96,7 @@ export async function dispatchPrep<C>(opts: {
   const { state, locks } = opts;
   const claimed = await opts.claim();
   if (claimed === null) return;
+  recordTaskClaimEpoch(state, opts.taskId, opts.claimEpoch);
   const start: SerializeStart = (fn) => locks("provider-start", fn);
   if ((state.prepConcurrency ?? 1) <= 1) return opts.run(claimed, start);
   const key = opts.taskId ?? `${UNTRACKED_PREP_KEY}${crypto.randomUUID()}`;

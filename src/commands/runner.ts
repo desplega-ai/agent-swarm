@@ -217,6 +217,7 @@ import {
   createKeyedQueue,
   dispatchPrep,
   type KeyedQueue,
+  recordTaskClaimEpoch,
   resolvePrepConcurrency,
   type SerializeStart,
   UNTRACKED_PREP_KEY,
@@ -3152,6 +3153,12 @@ export interface RunnerState {
   preparingTasks?: Map<string, Promise<void>>;
   /** Claim epoch for each task currently in background prep, by task id. */
   preparingTaskEpochs?: Map<string, number>;
+  /**
+   * Highest claim epoch observed per task id (bounded LRU). Retained past
+   * completion so a paused older prep stays invalid even after a newer retry
+   * has already finished and left `activeTasks` and `preparingTaskEpochs`.
+   */
+  latestTaskEpochs?: Map<string, number>;
 }
 
 /** The active tasks (plus displaced attempts still winding down) as the worktree reaper sees them. */
@@ -3719,11 +3726,11 @@ export async function releaseUnconfirmedSessions(
 }
 
 /**
- * Returns true when `state` already holds a live or preparing attempt for
- * `taskId` whose `claimEpoch` supersedes `claimEpoch`.
+ * Returns true when `state` has already observed a live, preparing, or
+ * completed attempt for `taskId` whose `claimEpoch` supersedes `claimEpoch`.
  */
 export function isStaleTaskAttempt(
-  state: Pick<RunnerState, "activeTasks" | "preparingTaskEpochs">,
+  state: Pick<RunnerState, "activeTasks" | "preparingTaskEpochs" | "latestTaskEpochs">,
   taskId: string,
   claimEpoch: number | undefined,
 ): boolean {
@@ -3735,21 +3742,29 @@ export function isStaleTaskAttempt(
   if (prepEpoch !== undefined && (claimEpoch === undefined || claimEpoch < prepEpoch)) {
     return true;
   }
+  const latestEpoch = state.latestTaskEpochs?.get(taskId);
+  if (latestEpoch !== undefined && (claimEpoch === undefined || claimEpoch < latestEpoch)) {
+    return true;
+  }
   return false;
 }
 
 /**
  * Register a newly spawned attempt in `state.activeTasks`.
- * - Rejects a stale attempt whose `claimEpoch` is superseded by an active or
- *   preparing retry, aborting the stale attempt and tracking it in
- *   `state.displacedTasks` so its cost and scoped cleanup still run once.
+ * - Rejects a stale attempt whose `claimEpoch` is superseded by an active,
+ *   preparing, or already-completed higher-epoch retry, aborting the stale
+ *   attempt and tracking it in `state.displacedTasks` so its cost and scoped
+ *   cleanup still run once.
  * - When a newer retry supersedes an older attempt in `state.activeTasks`,
  *   aborts the older attempt and moves it to `state.displacedTasks` so its
  *   cost is saved once upon settlement.
  * Returns `true` when `runningTask` was installed as the active attempt.
  */
 export function registerActiveTask(
-  state: Pick<RunnerState, "activeTasks" | "preparingTaskEpochs" | "displacedTasks">,
+  state: Pick<
+    RunnerState,
+    "activeTasks" | "preparingTaskEpochs" | "latestTaskEpochs" | "displacedTasks"
+  >,
   runningTask: RunningTask,
   role: string,
 ): boolean {
@@ -3784,12 +3799,17 @@ export function registerActiveTask(
     }
   } else {
     const prepEpoch = state.preparingTaskEpochs?.get(runningTask.taskId);
+    const latestEpoch = state.latestTaskEpochs?.get(runningTask.taskId);
+    const highestKnown =
+      prepEpoch !== undefined && latestEpoch !== undefined
+        ? Math.max(prepEpoch, latestEpoch)
+        : (prepEpoch ?? latestEpoch);
     if (
-      prepEpoch !== undefined &&
-      (runningTask.claimEpoch === undefined || runningTask.claimEpoch < prepEpoch)
+      highestKnown !== undefined &&
+      (runningTask.claimEpoch === undefined || runningTask.claimEpoch < highestKnown)
     ) {
       console.warn(
-        `[${role}] Rejecting stale active session for task ${runningTask.taskId.slice(0, 8)} (epoch ${runningTask.claimEpoch ?? "?"} < preparing epoch ${prepEpoch})`,
+        `[${role}] Rejecting stale active session for task ${runningTask.taskId.slice(0, 8)} (epoch ${runningTask.claimEpoch ?? "?"} < latest epoch ${highestKnown})`,
       );
       runningTask.serverTerminalStatus ??= "reopened";
       runningTask.session.abort("task_reopened").catch(() => {});
@@ -3801,6 +3821,7 @@ export function registerActiveTask(
     }
   }
 
+  recordTaskClaimEpoch(state, runningTask.taskId, runningTask.claimEpoch);
   state.activeTasks.set(runningTask.taskId, runningTask);
   return true;
 }
@@ -7007,7 +7028,10 @@ export async function fetchTemplate(
  * path and `preparingTaskEpochs` lifecycle.
  */
 export async function dispatchRunnerTaskPrep<C extends { taskRunnerSessionId: string }>(opts: {
-  state: Pick<RunnerState, "prepConcurrency" | "preparingTasks" | "preparingTaskEpochs">;
+  state: Pick<
+    RunnerState,
+    "prepConcurrency" | "preparingTasks" | "preparingTaskEpochs" | "latestTaskEpochs"
+  >;
   locks: KeyedQueue;
   apiConfig: ApiConfig;
   role: string;
@@ -7370,6 +7394,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
     prepConcurrency: resolvePrepConcurrency(process.env),
     preparingTasks: new Map(),
     preparingTaskEpochs: new Map(),
+    latestTaskEpochs: new Map(),
   };
   console.log(`[${role}] Task prep concurrency: ${state.prepConcurrency}`);
   // Agents create worktrees under /workspace/personal; without it (local dev) the reaper stays off.

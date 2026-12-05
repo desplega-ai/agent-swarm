@@ -711,6 +711,107 @@ describe("task reopen Slack outcome refresh (B4) and deferred wake settlement ma
       expect(epoch1Aborts).toEqual(["task_reopened"]);
       expect(epoch3Aborts).toEqual([]);
       expect(state.activeTasks.get(taskId)).toBe(liveEpoch3);
+
+      // Second B1 ordering: pause epoch 1, let epoch 3 start, finish, AND clear out of activeTasks
+      // via checkCompletedProcesses, THEN release epoch 1. Epoch 1 must still be rejected as stale.
+      const taskId2 = crypto.randomUUID();
+      const lateEpoch1Aborts: string[] = [];
+      const state2 = {
+        activeTasks: new Map<string, RunningTask>(),
+        displacedTasks: new Set<RunningTask>(),
+        prepConcurrency: 2,
+        preparingTasks: new Map<string, Promise<void>>(),
+        preparingTaskEpochs: new Map<string, number>(),
+        latestTaskEpochs: new Map<string, number>(),
+        maxConcurrent: 2,
+        startedAt: Date.now(),
+        tasksProcessed: 0,
+        harnessProvider: "claude" as const,
+        codexCreditsExhaustedCooldownMs: 0,
+        modelWindowBlocks: new Map<string, number>(),
+      };
+
+      let paused2!: () => void;
+      const reachedPause2 = new Promise<void>((resolve) => {
+        paused2 = resolve;
+      });
+      let release2!: () => void;
+      const gate2 = new Promise<void>((resolve) => {
+        release2 = resolve;
+      });
+      let done2!: () => void;
+      const settled2 = new Promise<void>((resolve) => {
+        done2 = resolve;
+      });
+      let lateSkippedBeforeSpawn = false;
+      let lateRegisterAccepted: boolean | undefined;
+
+      await dispatchRunnerTaskPrep({
+        state: state2,
+        locks: createKeyedQueue(),
+        apiConfig,
+        role: "worker",
+        trigger: { type: "task_assigned", taskId: taskId2, task: { claimEpoch: 1 } },
+        taskDesc: "attempt 1 paused past completion",
+        unconfirmedSessions: new Map(),
+        createClaimed: () => ({ taskRunnerSessionId: "runner-session-2-1" }),
+        run: async (claimed) => {
+          paused2();
+          await gate2;
+          lateSkippedBeforeSpawn = isStaleTaskAttempt(state2, taskId2, 1);
+          const lateEpoch1: RunningTask = {
+            ...makeAttempt(claimed.taskRunnerSessionId, 1, lateEpoch1Aborts),
+            taskId: taskId2,
+          };
+          lateRegisterAccepted = registerActiveTask(state2, lateEpoch1, "worker");
+        },
+        fail: async () => {},
+        settled: () => {
+          done2();
+        },
+      });
+      await reachedPause2;
+
+      let done3!: () => void;
+      const settled3 = new Promise<void>((resolve) => {
+        done3 = resolve;
+      });
+      const completedEpoch3: RunningTask = {
+        ...makeAttempt("runner-session-2-3", 3, []),
+        taskId: taskId2,
+      };
+      await dispatchRunnerTaskPrep({
+        state: state2,
+        locks: createKeyedQueue(),
+        apiConfig,
+        role: "worker",
+        trigger: { type: "task_assigned", taskId: taskId2, task: { claimEpoch: 3 } },
+        taskDesc: "attempt 3 completes before epoch 1 releases",
+        unconfirmedSessions: new Map(),
+        createClaimed: () => ({ taskRunnerSessionId: "runner-session-2-3" }),
+        run: async () => {
+          expect(registerActiveTask(state2, completedEpoch3, "worker")).toBe(true);
+        },
+        fail: async () => {},
+        settled: () => {
+          done3();
+        },
+      });
+      await settled3;
+
+      // Epoch 3 finishes and leaves activeTasks via checkCompletedProcesses before epoch 1 unpauses.
+      completedEpoch3.result = { exitCode: 0, isError: false, output: "done" };
+      await checkCompletedProcesses(state2, "worker", apiConfig);
+      expect(state2.activeTasks.has(taskId2)).toBe(false);
+      expect(state2.preparingTaskEpochs.has(taskId2)).toBe(false);
+
+      // Now release epoch 1: both the pre-spawn guard and registerActiveTask must reject it.
+      release2();
+      await settled2;
+      expect(lateSkippedBeforeSpawn).toBe(true);
+      expect(lateRegisterAccepted).toBe(false);
+      expect(lateEpoch1Aborts).toEqual(["task_reopened"]);
+      expect(state2.activeTasks.has(taskId2)).toBe(false);
     } finally {
       server.stop(true);
     }
