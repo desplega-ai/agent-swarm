@@ -712,8 +712,9 @@ describe("task reopen Slack outcome refresh (B4) and deferred wake settlement ma
       expect(epoch3Aborts).toEqual([]);
       expect(state.activeTasks.get(taskId)).toBe(liveEpoch3);
 
-      // Second B1 ordering: pause epoch 1, let epoch 3 start, finish, AND clear out of activeTasks
-      // via checkCompletedProcesses, THEN release epoch 1. Epoch 1 must still be rejected as stale.
+      // Second B1 ordering: pause epoch 1, let epoch 3 finish and clear activeTasks, run >2,000
+      // unrelated claims, THEN release epoch 1. Epoch 1 must still be rejected (no eviction) and
+      // latestTaskEpochs must prune cleanly once epoch 1 exits.
       const taskId2 = crypto.randomUUID();
       const lateEpoch1Aborts: string[] = [];
       const state2 = {
@@ -722,6 +723,7 @@ describe("task reopen Slack outcome refresh (B4) and deferred wake settlement ma
         prepConcurrency: 2,
         preparingTasks: new Map<string, Promise<void>>(),
         preparingTaskEpochs: new Map<string, number>(),
+        preparingTaskCounts: new Map<string, number>(),
         latestTaskEpochs: new Map<string, number>(),
         maxConcurrent: 2,
         startedAt: Date.now(),
@@ -805,6 +807,27 @@ describe("task reopen Slack outcome refresh (B4) and deferred wake settlement ma
       expect(state2.activeTasks.has(taskId2)).toBe(false);
       expect(state2.preparingTaskEpochs.has(taskId2)).toBe(false);
 
+      // Run 2,100 other distinct claims while epoch 1 is still paused: taskId2's epoch must stay pinned.
+      const churnLocks = createKeyedQueue();
+      for (let i = 0; i < 2_100; i++) {
+        const otherId = `other-task-${i}`;
+        await dispatchRunnerTaskPrep({
+          state: { ...state2, prepConcurrency: 1 },
+          locks: churnLocks,
+          apiConfig,
+          role: "worker",
+          trigger: { type: "task_assigned", taskId: otherId, task: { claimEpoch: 1 } },
+          taskDesc: otherId,
+          unconfirmedSessions: new Map(),
+          createClaimed: () => ({ taskRunnerSessionId: `other-sess-${i}` }),
+          run: async () => {},
+          fail: async () => {},
+          settled: () => {},
+        });
+      }
+      expect(state2.latestTaskEpochs.get(taskId2)).toBe(3);
+      expect(state2.latestTaskEpochs.size).toBe(1);
+
       // Now release epoch 1: both the pre-spawn guard and registerActiveTask must reject it.
       release2();
       await settled2;
@@ -812,6 +835,121 @@ describe("task reopen Slack outcome refresh (B4) and deferred wake settlement ma
       expect(lateRegisterAccepted).toBe(false);
       expect(lateEpoch1Aborts).toEqual(["task_reopened"]);
       expect(state2.activeTasks.has(taskId2)).toBe(false);
+      expect(state2.latestTaskEpochs.size).toBe(0);
+
+      // Third B1 ordering: epoch 1 is active, epoch 3 queues behind the startup lock, epoch 5 is
+      // claimed, then startup lock unlocks. Epoch 3 must be rejected inside serializeStart AND in
+      // registerActiveTask, leaving epoch 1 undisturbed until epoch 5 starts.
+      const taskId3 = crypto.randomUUID();
+      const epoch1LiveAborts: string[] = [];
+      const epoch3QueuedAborts: string[] = [];
+      const state3 = {
+        activeTasks: new Map<string, RunningTask>(),
+        displacedTasks: new Set<RunningTask>(),
+        prepConcurrency: 2,
+        preparingTasks: new Map<string, Promise<void>>(),
+        preparingTaskEpochs: new Map<string, number>(),
+        preparingTaskCounts: new Map<string, number>(),
+        latestTaskEpochs: new Map<string, number>(),
+      };
+      const epoch1Live: RunningTask = {
+        ...makeAttempt("runner-3-1", 1, epoch1LiveAborts),
+        taskId: taskId3,
+      };
+      expect(registerActiveTask(state3, epoch1Live, "worker")).toBe(true);
+
+      const lock3 = createKeyedQueue();
+      let lockHeld!: () => void;
+      const lockAcquired = new Promise<void>((resolve) => {
+        lockHeld = resolve;
+      });
+      let unlockStart!: () => void;
+      const startGate = new Promise<void>((resolve) => {
+        unlockStart = resolve;
+      });
+      const holdStartLock = lock3("provider-start", async () => {
+        lockHeld();
+        await startGate;
+      });
+      await lockAcquired;
+
+      let queuedEpoch3Done!: () => void;
+      const queuedEpoch3Settled = new Promise<void>((resolve) => {
+        queuedEpoch3Done = resolve;
+      });
+      let queuedEpoch3Spawned = false;
+      let queuedEpoch3RegisterAccepted: boolean | undefined;
+      await dispatchRunnerTaskPrep({
+        state: state3,
+        locks: lock3,
+        apiConfig,
+        role: "worker",
+        trigger: { type: "task_assigned", taskId: taskId3, task: { claimEpoch: 3 } },
+        taskDesc: "epoch 3 queued behind startup lock",
+        unconfirmedSessions: new Map(),
+        createClaimed: () => ({ taskRunnerSessionId: "runner-3-3" }),
+        run: async (_claimed, start) => {
+          // Pre-spawn check passed before startup lock (epoch 3 > live epoch 1).
+          expect(isStaleTaskAttempt(state3, taskId3, 3)).toBe(false);
+          await start(async () => {
+            if (!isStaleTaskAttempt(state3, taskId3, 3)) {
+              queuedEpoch3Spawned = true;
+            }
+          });
+          // Even if registerActiveTask is called directly after epoch 5 was claimed, reject epoch 3.
+          const attempt3: RunningTask = {
+            ...makeAttempt("runner-3-3", 3, epoch3QueuedAborts),
+            taskId: taskId3,
+          };
+          queuedEpoch3RegisterAccepted = registerActiveTask(state3, attempt3, "worker");
+        },
+        fail: async () => {},
+        settled: () => {
+          queuedEpoch3Done();
+        },
+      });
+
+      // Claim epoch 5 while epoch 3 is waiting behind the startup lock.
+      let epoch5Done!: () => void;
+      const epoch5Settled = new Promise<void>((resolve) => {
+        epoch5Done = resolve;
+      });
+      const epoch5Live: RunningTask = {
+        ...makeAttempt("runner-3-5", 5, []),
+        taskId: taskId3,
+      };
+      await dispatchRunnerTaskPrep({
+        state: state3,
+        locks: lock3,
+        apiConfig,
+        role: "worker",
+        trigger: { type: "task_assigned", taskId: taskId3, task: { claimEpoch: 5 } },
+        taskDesc: "epoch 5 supersedes queued epoch 3",
+        unconfirmedSessions: new Map(),
+        createClaimed: () => ({ taskRunnerSessionId: "runner-3-5" }),
+        run: async (_claimed, start) => {
+          await start(async () => {
+            expect(isStaleTaskAttempt(state3, taskId3, 5)).toBe(false);
+            expect(registerActiveTask(state3, epoch5Live, "worker")).toBe(true);
+          });
+        },
+        fail: async () => {},
+        settled: () => {
+          epoch5Done();
+        },
+      });
+
+      // Release the startup lock so epoch 3 runs before epoch 5's start callback.
+      unlockStart();
+      await holdStartLock;
+      await queuedEpoch3Settled;
+      await epoch5Settled;
+
+      expect(queuedEpoch3Spawned).toBe(false);
+      expect(queuedEpoch3RegisterAccepted).toBe(false);
+      expect(epoch3QueuedAborts).toEqual(["task_reopened"]);
+      expect(state3.activeTasks.get(taskId3)).toBe(epoch5Live);
+      expect(epoch1LiveAborts).toEqual(["task_reopened"]);
     } finally {
       server.stop(true);
     }

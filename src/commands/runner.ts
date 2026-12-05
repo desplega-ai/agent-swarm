@@ -217,6 +217,7 @@ import {
   createKeyedQueue,
   dispatchPrep,
   type KeyedQueue,
+  pruneTaskClaimEpochIfIdle,
   recordTaskClaimEpoch,
   resolvePrepConcurrency,
   type SerializeStart,
@@ -3153,10 +3154,12 @@ export interface RunnerState {
   preparingTasks?: Map<string, Promise<void>>;
   /** Claim epoch for each task currently in background prep, by task id. */
   preparingTaskEpochs?: Map<string, number>;
+  /** Number of in-flight preps per task id, pinning `latestTaskEpochs[taskId]` until all preps exit. */
+  preparingTaskCounts?: Map<string, number>;
   /**
-   * Highest claim epoch observed per task id (bounded LRU). Retained past
-   * completion so a paused older prep stays invalid even after a newer retry
-   * has already finished and left `activeTasks` and `preparingTaskEpochs`.
+   * Highest claim epoch observed per task id. Lifecycle-pinned while any prep
+   * or active attempt for that task id exists and pruned once the task is idle,
+   * so an older paused prep stays invalid even after a newer retry completes.
    */
   latestTaskEpochs?: Map<string, number>;
 }
@@ -3771,23 +3774,37 @@ export function registerActiveTask(
   const existing = state.activeTasks.get(runningTask.taskId);
   if (existing === runningTask) return true;
 
-  if (existing) {
-    const incomingIsStale =
-      existing.claimEpoch !== undefined &&
-      (runningTask.claimEpoch === undefined || runningTask.claimEpoch <= existing.claimEpoch);
-    if (incomingIsStale) {
-      console.warn(
-        `[${role}] Rejecting stale active session for task ${runningTask.taskId.slice(0, 8)} (epoch ${runningTask.claimEpoch ?? "?"} <= live epoch ${existing.claimEpoch})`,
-      );
-      runningTask.serverTerminalStatus ??= "reopened";
-      runningTask.session.abort("task_reopened").catch(() => {});
-      if (!runningTask.finalizing) {
-        state.displacedTasks ??= new Set();
-        state.displacedTasks.add(runningTask);
-      }
-      return false;
+  const activeEpoch = existing?.claimEpoch;
+  const prepEpoch = state.preparingTaskEpochs?.get(runningTask.taskId);
+  const latestEpoch = state.latestTaskEpochs?.get(runningTask.taskId);
+  let highestKnown: number | undefined;
+  for (const candidate of [activeEpoch, prepEpoch, latestEpoch]) {
+    if (candidate !== undefined && (highestKnown === undefined || candidate > highestKnown)) {
+      highestKnown = candidate;
     }
+  }
 
+  const staleAgainstActive =
+    activeEpoch !== undefined &&
+    (runningTask.claimEpoch === undefined || runningTask.claimEpoch <= activeEpoch);
+  const staleAgainstHigherClaim =
+    highestKnown !== undefined &&
+    (runningTask.claimEpoch === undefined || runningTask.claimEpoch < highestKnown);
+
+  if (staleAgainstActive || staleAgainstHigherClaim) {
+    console.warn(
+      `[${role}] Rejecting stale active session for task ${runningTask.taskId.slice(0, 8)} (epoch ${runningTask.claimEpoch ?? "?"} superseded by epoch ${highestKnown ?? activeEpoch})`,
+    );
+    runningTask.serverTerminalStatus ??= "reopened";
+    runningTask.session.abort("task_reopened").catch(() => {});
+    if (!runningTask.finalizing) {
+      state.displacedTasks ??= new Set();
+      state.displacedTasks.add(runningTask);
+    }
+    return false;
+  }
+
+  if (existing) {
     console.warn(
       `[${role}] Replacing stale active session for reopened task ${runningTask.taskId.slice(0, 8)} (epoch ${existing.claimEpoch ?? "?"} -> ${runningTask.claimEpoch ?? "?"})`,
     );
@@ -3796,28 +3813,6 @@ export function registerActiveTask(
     if (!existing.finalizing) {
       state.displacedTasks ??= new Set();
       state.displacedTasks.add(existing);
-    }
-  } else {
-    const prepEpoch = state.preparingTaskEpochs?.get(runningTask.taskId);
-    const latestEpoch = state.latestTaskEpochs?.get(runningTask.taskId);
-    const highestKnown =
-      prepEpoch !== undefined && latestEpoch !== undefined
-        ? Math.max(prepEpoch, latestEpoch)
-        : (prepEpoch ?? latestEpoch);
-    if (
-      highestKnown !== undefined &&
-      (runningTask.claimEpoch === undefined || runningTask.claimEpoch < highestKnown)
-    ) {
-      console.warn(
-        `[${role}] Rejecting stale active session for task ${runningTask.taskId.slice(0, 8)} (epoch ${runningTask.claimEpoch ?? "?"} < latest epoch ${highestKnown})`,
-      );
-      runningTask.serverTerminalStatus ??= "reopened";
-      runningTask.session.abort("task_reopened").catch(() => {});
-      if (!runningTask.finalizing) {
-        state.displacedTasks ??= new Set();
-        state.displacedTasks.add(runningTask);
-      }
-      return false;
     }
   }
 
@@ -6819,6 +6814,7 @@ export async function checkCompletedProcesses(
               state.activeTasks.delete(taskId);
             }
             state.displacedTasks?.delete(runningTask);
+            pruneTaskClaimEpochIfIdle(state, taskId);
             if (!displaced && (triggerType === "task_assigned" || triggerType === "task_resumed")) {
               state.tasksProcessed += 1;
             }
@@ -7031,7 +7027,8 @@ export async function dispatchRunnerTaskPrep<C extends { taskRunnerSessionId: st
   state: Pick<
     RunnerState,
     "prepConcurrency" | "preparingTasks" | "preparingTaskEpochs" | "latestTaskEpochs"
-  >;
+  > &
+    Partial<Pick<RunnerState, "activeTasks" | "preparingTaskCounts">>;
   locks: KeyedQueue;
   apiConfig: ApiConfig;
   role: string;
@@ -7394,6 +7391,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
     prepConcurrency: resolvePrepConcurrency(process.env),
     preparingTasks: new Map(),
     preparingTaskEpochs: new Map(),
+    preparingTaskCounts: new Map(),
     latestTaskEpochs: new Map(),
   };
   console.log(`[${role}] Task prep concurrency: ${state.prepConcurrency}`);
@@ -9030,11 +9028,16 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
             return;
           }
 
-          // Spawn without blocking (await to set up session, but process runs async)
-          let runningTask: RunningTask;
+          // Spawn without blocking (await to set up session, but process runs async).
+          // Re-check staleness INSIDE the startup lock so an attempt queued behind
+          // `serializeStart` is rejected if a newer claim (e.g. epoch 5) arrived while waiting.
+          let runningTask: RunningTask | null;
           try {
-            runningTask = await serializeStart(() =>
-              spawnProviderProcess(
+            runningTask = await serializeStart(async () => {
+              if (trigger.taskId && isStaleTaskAttempt(state, trigger.taskId, triggerClaimEpoch)) {
+                return null;
+              }
+              return spawnProviderProcess(
                 adapter,
                 {
                   prompt: triggerPrompt,
@@ -9074,8 +9077,8 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
                   claimEpoch: triggerClaimEpoch,
                 },
                 logDir,
-              ),
-            );
+              );
+            });
           } catch (spawnErr) {
             const errMsg = spawnErr instanceof Error ? spawnErr.message : String(spawnErr);
             console.error(
@@ -9094,6 +9097,16 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
                 undefined,
                 undefined,
                 triggerClaimEpoch,
+              );
+              await removeActiveSession(apiConfig, trigger.taskId, taskRunnerSessionId);
+            }
+            return;
+          }
+
+          if (!runningTask) {
+            if (trigger.taskId) {
+              console.warn(
+                `[${role}] Skipping spawn for stale task ${trigger.taskId.slice(0, 8)} (epoch ${triggerClaimEpoch ?? "?"}) after startup lock`,
               );
               await removeActiveSession(apiConfig, trigger.taskId, taskRunnerSessionId);
             }
