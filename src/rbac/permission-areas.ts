@@ -156,6 +156,7 @@ export const PERMISSION_AREA_MAP = {
   "user.manage": { excluded: "no effect for a user" },
   "agent.context.read.any": { excluded: "no effect for a user" },
   "task.cancel.any": { excluded: "no effect for a user" },
+  "task.reopen.any": { excluded: "no effect for a user" },
   "task.steer.any": { excluded: "no effect for a user" },
   "memory.learning.inject": { excluded: "no effect for a user" },
   // From #3802: checked only through can(), whose legacy rules admit every user.

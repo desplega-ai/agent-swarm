@@ -761,7 +761,7 @@ describe("server pool routing", () => {
     await routePoolTasks({ now: new Date(at.getTime() + 599000) });
     expect((await getTaskById(task.id))?.agentId).toBe(sleeping.id);
   });
-  test("creation routes immediately and ignores offered tasks", async () => {
+  test("creation routes immediately and ignores offered and dependency-blocked tasks", async () => {
     const warm = await live("idle", 2);
     startPoolRouting();
     const task = await createTaskExtended("pool work");
@@ -769,6 +769,13 @@ describe("server pool routing", () => {
     const offer = await createTaskExtended("offered work", { offeredTo: warm.id });
     expect(await routePoolTasks({ taskIds: [offer.id] })).toEqual([]);
     expect((await getTaskById(offer.id))?.status).toBe("offered");
+    const blocked = await createTaskExtended("blocked pool work", { dependsOn: [task.id] });
+    expect(await routePoolTasks({ taskIds: [blocked.id] })).toEqual([]);
+    expect(await routePoolTasks()).toEqual([]);
+    expect((await getTaskById(blocked.id))?.status).toBe("unassigned");
+    await getDbClient().run("UPDATE agent_tasks SET status = 'skipped' WHERE id = ?", [task.id]);
+    expect(await routePoolTasks()).toEqual([{ taskId: blocked.id, agentId: warm.id }]);
+    expect((await getTaskById(blocked.id))?.status).toBe("pending");
   });
   test.each([
     "release",

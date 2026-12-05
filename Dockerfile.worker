@@ -176,7 +176,7 @@ RUN if ! gh extension install github/gh-stack; then \
 # install.cjs copies its platform binary over the bin/claude.exe placeholder.
 # The path is literal (as in PI_PACKAGE_DIR): a bare `npm root -g` here runs as
 # root without HOME=/root and leaves root-owned logs in /home/worker/.npm.
-ARG CLAUDE_CODE_VERSION=2.1.336
+ARG CLAUDE_CODE_VERSION=2.1.337
 USER root
 RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache \
     npm install -g --ignore-scripts @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} \
@@ -242,7 +242,7 @@ RUN mkdir -p /home/worker/.codex && \
 # build). The CLI, needed only by the ACP target, must run its postinstall to
 # fetch its platform binary, so it installs as `worker` into ~/.opencode.
 # One version for both: they ship from the same release.
-ARG OPENCODE_VERSION=2.4.4
+ARG OPENCODE_VERSION=2.4.5
 RUN NPM_CONFIG_CACHE=/tmp/npm-cache-worker \
     npm install -g --prefix /home/worker/.opencode @opencode/cli@${OPENCODE_VERSION} \
     && rm -rf /tmp/npm-cache-worker /home/worker/.npm \
@@ -259,7 +259,7 @@ COPY --from=prek /prek /usr/local/bin/prek
 
 # Install CLI-coupled skills with `npx skills` (vercel-labs skills-only
 # installer), pinned to tags for reproducible builds. agent-fs is the only
-# one. The ai-toolbox catalog (including the `agent-browser` and `qa` skills)
+# one. The general skill catalog (vendored ai-toolbox skills and `agent-browser`)
 # is DB-seeded from templates/skills/ instead. Deliberately NOT `|| true`-guarded:
 # a pinned fetch failure should fail the build.
 # Gotcha (vercel-labs/skills#851): global claude-code installs occasionally
@@ -270,7 +270,7 @@ ARG SKILLS_CLI_VERSION
 # agent-fs version pins BOTH the skill source tag (here) and the CLI in
 # /opt/global-deps (below). Bump with `bun run bump:agent-fs` so the chart,
 # Compose, and docs pins move in lockstep with this ARG.
-ARG AGENT_FS_VERSION=0.18.45
+ARG AGENT_FS_VERSION=0.18.46
 RUN npx -y skills@${SKILLS_CLI_VERSION} add desplega-ai/agent-fs@v${AGENT_FS_VERSION} --skill agent-fs -g -a claude-code -y \
     && test -e /home/worker/.claude/skills/agent-fs/SKILL.md \
     && rm -rf /home/worker/.npm
@@ -742,9 +742,9 @@ RUN case "$TARGETARCH" in \
 # pinned SHA-512 and unpack it with node's zlib instead. The adapter disables
 # the auto-updater per session (GROK_DISABLE_AUTOUPDATER). Bump GROK_VERSION
 # and both pins together.
-ARG GROK_VERSION=1.0.100
-ARG GROK_SHA512_AMD64=0a54dde5686da663d511a2de6f1286599f8286f11662daf17ab65c4b40680f6298899976316bfa82eb1e50c3f875dfca7890fccae65965cf216e3c6b269fbe6f
-ARG GROK_SHA512_ARM64=ea41a9fb53526a83a0496ff9f3d7e1145e4267d732dc794daca36a2d5a52f95ebb46089bcb988c1a7fbd2db1a7ba53025fa19bcc87309a5380fa12cbd82491e4
+ARG GROK_VERSION=1.0.104
+ARG GROK_SHA512_AMD64=d95e1579104476095a7bf9696fdffda4a315b193b4e6f606f486de805b1a66038af55cc77caed4920f1a6b652b1f2a9a1886c781372f238d70f58b2a84a8ab5c
+ARG GROK_SHA512_ARM64=6714f4910566c6f23047a5a67d6afdcd32a973e396d0fecf7bdc495fecf07958fbb2806bdb7d66d1307454fa74ad22084d2c2d5ba3a4905e65dbc33dfdd1164c
 RUN case "$TARGETARCH" in \
       amd64) grok_platform=linux-x64; grok_sha512="$GROK_SHA512_AMD64" ;; \
       arm64) grok_platform=linux-arm64; grok_sha512="$GROK_SHA512_ARM64" ;; \
@@ -772,7 +772,7 @@ RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
 # carries its JS. Its native helpers (ripgrep, tree-sitter) ship in a platform
 # package the binary cannot embed, so install it here and point the SDK at it.
 # Bump CURSOR_SDK_VERSION with package.json and src/providers/cursor-adapter.ts.
-ARG CURSOR_SDK_VERSION=1.5.4
+ARG CURSOR_SDK_VERSION=1.5.5
 RUN case "$TARGETARCH" in \
       amd64) cursor_platform="linux-x64" ;; \
       arm64) cursor_platform="linux-arm64" ;; \
@@ -845,7 +845,7 @@ RUN case "$TARGETARCH" in \
 # than the CLI, with that licence included. npm keeps LICENSE.md in the
 # package dir; the copy under /usr/share/doc makes it easy to find. The adapter
 # sets COPILOT_AUTO_UPDATE=false, so the pinned binary is the one that runs.
-ARG COPILOT_CLI_VERSION=1.0.120
+ARG COPILOT_CLI_VERSION=1.0.121
 RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
       --prefix /opt/copilot-cli --ignore-scripts --no-audit --no-fund "@github/copilot@${COPILOT_CLI_VERSION}" \
     && ln -sf /opt/copilot-cli/node_modules/.bin/copilot /usr/local/bin/copilot \
@@ -871,9 +871,9 @@ RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
 # "disabled". Bump AMP_VERSION, both SHA-512 pins and AMP_PACKAGE in
 # src/providers/amp-adapter.ts together. The vendor licence is proprietary
 # (https://ampcode.com/terms): confirm it before publishing this image.
-ARG AMP_VERSION=0.0.1796389827-ge331e4
-ARG AMP_SHA512_AMD64=822b40a6240949e6bbb1d618bf8b1ace6e33dfac8dc218170bf4fee84f0cd8d454b89fa28445cb1de8657ca6bde9314ac54cffb380dc937f87933835260c84bf
-ARG AMP_SHA512_ARM64=04af42916aaa04b6f7791b76a3034c68b6f2a5d348084dbf354b64e5955d98f2bdbff79f3dec2caa5444eac0a3cf26028cdf0e5f292fe475ad964f03ed4e997e
+ARG AMP_VERSION=0.0.1796443236-gd6e5b2
+ARG AMP_SHA512_AMD64=bab7939ada5029846d66ce9837bf270c5e78a1bb1e346055bd6569ec07136bef5e2383eef3a5343a7313c04b247b5bf4636acbef5aaa0449fe8376304fe7f9fc
+ARG AMP_SHA512_ARM64=73a89c86530898f11841ed64767ce36625089964345bdbeb66a184365b39e425a25fec0ad084148ad5e1ebd687d5c4a92921796820c03343482906d6e8ef516e
 RUN case "$TARGETARCH" in \
       amd64) amp_platform=linux-x64; amp_sha512="$AMP_SHA512_AMD64" ;; \
       arm64) amp_platform=linux-arm64; amp_sha512="$AMP_SHA512_ARM64" ;; \
