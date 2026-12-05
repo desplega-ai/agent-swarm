@@ -3898,6 +3898,8 @@ export interface PollOptions {
   harnessProvider?: ProviderName;
   /** Told, on every answered poll, whether the API is draining. */
   onApiDrainSignal?: (draining: boolean) => void;
+  /** Told, on every answered poll, the agent's current harnessProvider in the DB. */
+  onHarnessProviderSignal?: (provider: string) => void;
 }
 
 /**
@@ -4397,13 +4399,18 @@ async function pollForTriggerOnce(opts: PollOptions): Promise<Trigger | null> {
 
       const draining = isApiDrainingResponse(response);
       opts.onApiDrainSignal?.(draining);
+      const serverHarness = response.headers.get("X-Agent-Harness-Provider")?.trim();
+      if (serverHarness) opts.onHarnessProviderSignal?.(serverHarness);
 
       const data = (await response.json()) as { trigger: Trigger | null };
       if (data.trigger) {
         return data.trigger;
       }
-      // A draining API dispatches nothing: end the window so the loop can hand off.
+      // A draining API or a server-side harness flip ends the poll window so the loop acts now.
       if (draining) return null;
+      if (serverHarness && opts.harnessProvider && serverHarness !== opts.harnessProvider) {
+        return null;
+      }
     } catch (error) {
       console.warn(scrubSecrets(`[runner] Poll request error: ${error}`));
       opts.onPollFailure?.();
@@ -8307,10 +8314,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
     // the current `adapter` binding and pick up the swap. `basePrompt` is
     // rebuilt because traits (and therefore prompt content) may differ across
     // providers.
-    if (
-      deliveryChecks.config &&
-      (deliveryChecks.push || Date.now() - lastHarnessReconcileAt > HARNESS_RECONCILE_INTERVAL_MS)
-    ) {
+    const reconcileSwarmConfig = async (allowPeriodicReregister: boolean): Promise<void> => {
       lastHarnessReconcileAt = Date.now();
       try {
         const {
@@ -8331,7 +8335,8 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
         );
         if (
           agentVisibleChanged ||
-          Date.now() - lastServerCapsRefreshAt > SERVER_CAPS_REFRESH_INTERVAL_MS
+          (allowPeriodicReregister &&
+            Date.now() - lastServerCapsRefreshAt > SERVER_CAPS_REFRESH_INTERVAL_MS)
         ) {
           // Re-register so the agents row + dashboard reflect the live
           // harness_provider / maxTasks, and to resync serverCapabilities
@@ -8342,6 +8347,13 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
       } catch (err) {
         console.warn(`[${role}] [harness] Reconcile fetch failed (non-fatal): ${err}`);
       }
+    };
+
+    if (
+      deliveryChecks.config &&
+      (deliveryChecks.push || Date.now() - lastHarnessReconcileAt > HARNESS_RECONCILE_INTERVAL_MS)
+    ) {
+      await reconcileSwarmConfig(true);
     }
 
     // Recheck provider changes, blocked credentials, and Bedrock enumeration.
@@ -8455,6 +8467,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
       // Use shorter timeout if tasks are running (to check completion more often)
       const effectiveTimeout = heldTaskCount(state) > 0 ? 5000 : PollTimeoutMs;
 
+      let serverHarnessProvider: string | null = null;
       const { trigger, failed } = await pushDelivery.poll(schedule.singlePoll, (onPollFailure) =>
         pollForTrigger({
           apiUrl,
@@ -8468,8 +8481,15 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
           onPollFailure,
           harnessProvider: state.harnessProvider,
           onApiDrainSignal: (draining) => applyApiDrainSignal(state, role, draining),
+          onHarnessProviderSignal: (provider) => {
+            serverHarnessProvider = provider;
+          },
         }),
       );
+
+      if (serverHarnessProvider && serverHarnessProvider !== state.harnessProvider) {
+        await reconcileSwarmConfig(false);
+      }
 
       if (trigger) {
         // Phase 4 — server refused to admit a claim because the agent or
