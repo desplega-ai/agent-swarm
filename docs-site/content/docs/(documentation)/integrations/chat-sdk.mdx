@@ -304,6 +304,8 @@ The adapter verifies the `token` field of each webhook payload against `webhookT
 
    A Rocket.Chat broadcast shares one request reaction across its intake tasks. The terminal reaction waits for every branch's result delivery: 👍 only if all succeed, otherwise 👎. A slow or undelivered branch keeps the acceptance reaction; later lead summaries do not overwrite the aggregate. Resume and same-agent deferred continuations use their delivered result for that branch (up to 32 continuation links; deeper chains keep acceptance). This follows the existing continuation/relay contract, not arbitrary delegated work, and does not change Telegram's per-task reactions.
 
+   The expected fan-out is recorded in existing task tags before per-agent admission. If any requested branch is rejected or intake stops partway through, admitted results still post, but the shared reaction stays at acceptance rather than claiming the whole request succeeded. This survives a Chat SDK restart; it does not bypass admission or create placeholder tasks for rejected agents.
+
    If Rocket.Chat re-delivers an edited original ask after webhook deduplication expires, the edit can still steer the active task. Accepted or blocked edits do not replace that ask's lifecycle reaction: the original message remains the terminal relay's anchor. A separate steering message still gets ✍ (or 👎 when a steering policy blocks it).
 
    A workflow has no task relay to finish a reaction. After successful workflow admission, an unconfirmed acceptance or cleanup gets one “Could not clear the reaction. Your workflow request was accepted.” warning, without retrying the write. A filtered, disabled or cooldown-skipped dispatch gets no acceptance warning.

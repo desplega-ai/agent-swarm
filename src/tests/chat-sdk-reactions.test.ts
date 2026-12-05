@@ -27,7 +27,7 @@ import {
 } from "../integrations/chat-sdk/reactions";
 import { processPendingChatRelays, stopChatRelayWatcher } from "../integrations/chat-sdk/relay";
 import { CHAT_CHANNELS_NAMESPACE } from "../integrations/chat-sdk/router";
-import { getChatInstance } from "../integrations/chat-sdk/runtime";
+import { getChatInstance, startChatSdk, stopChatSdk } from "../integrations/chat-sdk/runtime";
 import { SqliteChatState } from "../integrations/chat-sdk/state";
 import { chatSdkContextKey } from "../tasks/context-key";
 import {
@@ -595,6 +595,58 @@ describe("Rocket.Chat lifecycle through the shared Chat SDK", () => {
       await completeTask(followUp.id, "Summary must not erase a sibling failure");
       await processPendingChatRelays(Date.now() + 180_000);
       expect(settersOn(messageId)).toHaveLength(calls);
+    });
+  }
+
+  for (const admitted of [1, 2]) {
+    test(`a partial broadcast with ${admitted} admitted branch(es) never reports overall success after restart`, async () => {
+      const messageId = `partial-fanout-${admitted}`;
+      const workers = await Promise.all(
+        Array.from({ length: admitted + 1 }, (_, i) =>
+          createAgent({ name: `${messageId}-${i}`, isLead: true, status: "idle" }),
+        ),
+      );
+      const bundle = await loadBundleFixture("minimal");
+      const { extension } = await installExtension({
+        manifest: { ...bundle.manifest, name: messageId },
+        files: {
+          "hooks.ts": `import { block, type SwarmExtension } from "swarm-extension";
+const extension: SwarmExtension = (api) => {
+  api.on("pre.task.create", (event) => {
+    if (event.options.agentId === "${workers.at(-1)!.id}") return block("Rejected broadcast branch");
+  });
+};
+export default extension;`,
+        },
+      });
+      await enableExtension(extension.id);
+      try {
+        // Explicit multi-agent routing has the same target.matches fan-out as swarm#all.
+        await postRocketChatUpdate(
+          rocketChatUpdate(messageId, {
+            text: `@swarm ${workers.map((worker) => `swarm#${worker.id}`).join(" ")} check it`,
+          }),
+        );
+        await flushChatBuffers();
+      } finally {
+        await stopExtensionRuntime();
+        await getDbClient().run("DELETE FROM extensions WHERE id = ?", [extension.id]);
+      }
+      const tasks = await tasksIn(`rocketchat:room:thread-${messageId}`);
+      expect(tasks).toHaveLength(admitted);
+      await stopChatSdk();
+      await startChatSdk();
+      await stopChatRelayWatcher();
+      for (const task of tasks) await completeTask(task.id, "Admitted branch succeeded");
+      await processPendingChatRelays();
+      const added = settersOn(messageId).filter((call) => call.shouldReact === true);
+      expect(added.map((call) => call.emoji)).toEqual(["eyes"]);
+      const delivered = await getDbClient().query<{ delivered_at: string | null }>(
+        "SELECT delivered_at FROM chat_relay_obligations WHERE task_id IN (SELECT id FROM agent_tasks WHERE mentionMessageId = ?)",
+        [messageId],
+      );
+      expect(delivered).toHaveLength(admitted);
+      expect(delivered.every((row) => row.delivered_at !== null)).toBe(true);
     });
   }
 

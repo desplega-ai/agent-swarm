@@ -117,12 +117,14 @@ export function messagingContract(engine: ContractEngine): void {
       expect(after.find((row) => row.id === "first")).toEqual({
         id: "first",
         root_id: "first",
+        root_tags: "[]",
         status: "failed",
         delivered_at: T1,
       });
       expect(after.find((row) => row.id === "second")).toEqual({
         id: "second",
         root_id: "second",
+        root_tags: "[]",
         status: "pending",
         delivered_at: null,
       });
@@ -138,6 +140,7 @@ export function messagingContract(engine: ContractEngine): void {
       await seedTask(storage, {
         id: "resumed-root",
         ...base,
+        tags: '["chat-fanout:3"]',
         source: "chat",
         taskType: "chat-inbound",
         status: "superseded",
@@ -145,6 +148,7 @@ export function messagingContract(engine: ContractEngine): void {
       await seedTask(storage, {
         id: "deferred-root",
         ...base,
+        tags: '["chat-fanout:3"]',
         source: "chat",
         taskType: "chat-inbound",
         status: "completed",
@@ -178,6 +182,7 @@ export function messagingContract(engine: ContractEngine): void {
       expect(ids(rows).sort()).toEqual(["resume", "wake"]);
       expect(rows.find((row) => row.id === "resume")?.root_id).toBe("resumed-root");
       expect(rows.find((row) => row.id === "wake")?.root_id).toBe("deferred-root");
+      expect(rows.every((row) => row.root_tags === '["chat-fanout:3"]')).toBe(true);
     });
 
     const addAgent = (id: string) =>

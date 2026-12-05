@@ -17,6 +17,7 @@ import { resolveIdentity } from "@/be/identity";
 import { SteeringBlockedError } from "@/be/steering";
 import { recordUnmappedIdentity } from "@/be/unmapped-identities";
 import { dispatchPre } from "@/extensions/dispatcher";
+import { CHAT_FANOUT_TAG_PREFIX } from "@/integrations/reaction-events";
 import { resolveTemplate } from "@/prompts/resolver";
 import { chatSdkContextKey } from "@/tasks/context-key";
 import { TaskCreationBlockedError } from "@/tasks/errors";
@@ -652,7 +653,13 @@ export async function flushChatThread(
       routingSource: match.agent ? "engine_default" : undefined,
       source: "chat",
       taskType: "chat-inbound",
-      tags: ["chat-sdk", adapter],
+      tags: [
+        "chat-sdk",
+        adapter,
+        ...(adapter === "rocketchat" && target.matches.length > 1
+          ? [`${CHAT_FANOUT_TAG_PREFIX}${target.matches.length}`]
+          : []),
+      ],
       priority: 70,
       contextKey,
       dependsOn,
