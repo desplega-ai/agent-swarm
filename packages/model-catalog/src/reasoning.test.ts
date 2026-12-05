@@ -73,14 +73,17 @@ describe("reasoningLevelsFor", () => {
     expect(reasoningLevelsFor("pi", "x", effort("minimal"))).toEqual(["low", "medium", "high"]);
   });
 
-  test("max is kept where the transport passes it through: codex, cursor, opencode, pi", () => {
+  test("max is kept where the transport passes it through: codex, cursor, opencode, pi, antigravity", () => {
     const facts = effort("low", "high", "xhigh", "max");
-    for (const harness of ["codex", "cursor", "opencode", "pi"]) {
+    for (const harness of ["codex", "cursor", "opencode", "pi", "antigravity"]) {
       expect(reasoningLevelsFor(harness, "m", facts)).toEqual(["low", "high", "xhigh", "max"]);
     }
     for (const harness of ["claude", "amp", "grok", "fx"]) {
       expect(reasoningLevelsFor(harness, "m", facts)).toEqual(["low", "high", "xhigh"]);
     }
+    expect(
+      reasoningLevelsFor("antigravity", "gemini-4-neon", effort("none", "low", "high")),
+    ).toEqual(["low", "high"]);
   });
 
   test("opencode keeps max only when the catalog declares it", () => {

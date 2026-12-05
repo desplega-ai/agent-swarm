@@ -16,7 +16,7 @@ export interface SubscriptionPlan {
   id: string;
   label: string;
   /** Credential pool var the plan applies to. */
-  keyType: "CLAUDE_CODE_OAUTH_TOKEN" | "CODEX_OAUTH";
+  keyType: "CLAUDE_CODE_OAUTH_TOKEN" | "CODEX_OAUTH" | "ANTIGRAVITY_OAUTH";
   /** Monthly list price in USD, billed monthly. */
   monthlyUsd: number;
   /** Model families the plan cannot run. Absent means the plan runs every family. */
@@ -72,10 +72,26 @@ export const SUBSCRIPTION_PLANS: readonly SubscriptionPlan[] = [
     keyType: "CODEX_OAUTH",
     monthlyUsd: 125,
   },
+  {
+    id: "google_ai_pro",
+    label: "Google AI Pro",
+    keyType: "ANTIGRAVITY_OAUTH",
+    monthlyUsd: 20,
+  },
+  {
+    id: "google_ai_ultra",
+    label: "Google AI Ultra",
+    keyType: "ANTIGRAVITY_OAUTH",
+    monthlyUsd: 250,
+  },
 ];
 
 /** Credential types billed as a flat subscription rather than per token. */
-export const SUBSCRIPTION_KEY_TYPES: readonly string[] = ["CLAUDE_CODE_OAUTH_TOKEN", "CODEX_OAUTH"];
+export const SUBSCRIPTION_KEY_TYPES: readonly string[] = [
+  "CLAUDE_CODE_OAUTH_TOKEN",
+  "CODEX_OAUTH",
+  "ANTIGRAVITY_OAUTH",
+];
 
 export function isSubscriptionPlanId(id: string): boolean {
   return SUBSCRIPTION_PLANS.some((plan) => plan.id === id);

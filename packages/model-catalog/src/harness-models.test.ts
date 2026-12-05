@@ -339,3 +339,15 @@ describe("chatgptSubscriptionModel", () => {
     expect(chatgptSubscriptionModel("claude", "gpt-5.6-luna")).toBe(null);
   });
 });
+
+describe("antigravity model support", () => {
+  test("accepts Antigravity Gemini and Claude models and rejects OpenAI models", () => {
+    expect(isHarnessModelJudged("antigravity")).toBe(true);
+    expect(harnessModelMismatch("gemini-4-neon", "antigravity", catalog)).toBeNull();
+    expect(harnessModelMismatch("google/gemini-3.1-pro-high", "antigravity", catalog)).toBeNull();
+    expect(harnessModelMismatch("claude-opus-5-5", "antigravity", catalog)).toBeNull();
+    expect(harnessModelMismatch("gpt-5.6-sol", "antigravity", catalog)).toContain(
+      "does not run on the antigravity harness",
+    );
+  });
+});

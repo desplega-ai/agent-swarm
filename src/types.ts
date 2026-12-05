@@ -197,6 +197,13 @@ export const DEFAULT_MODEL_TIER_MAP: Record<ProviderName, Record<ModelTier, stri
     smart: "openrouter/moonshotai/kimi-k3.1-pro",
     ultra: "openrouter/anthropic/claude-opus-5.5",
   },
+  // Google Antigravity CLI (`agy models`). Effort rides on `--effort`.
+  antigravity: {
+    smol: "gemini-4-hydrogen",
+    regular: "gemini-4-carbon",
+    smart: "gemini-4-neon",
+    ultra: "claude-opus-5-5",
+  },
   // ACP has no portable tier-to-model mapping. Operators may set an explicit
   // MODEL_OVERRIDE, which the adapter applies through an advertised `model`
   // config option with a target-specific startup fallback.
@@ -531,6 +538,7 @@ export const ProviderNameSchema = z.enum([
   "cursor",
   "grok",
   "fx",
+  "antigravity",
 ]);
 export type ProviderName = z.infer<typeof ProviderNameSchema>;
 
@@ -873,6 +881,9 @@ export const PROVIDER_STEER_CAPABILITIES: Record<ProviderName, SteerMode[]> = {
   // running turn lands at the next tool boundary without cancelling it (fx
   // 0.0.15 probe, 2026-10-29). Queue is not measured, so it is not advertised.
   fx: ["steer"],
+  // `agy --input-format stream-json --output-format stream-json` queues a
+  // follow-up user turn on stdin after the running turn emits `result`.
+  antigravity: ["queue"],
 };
 
 export type DevinProviderMeta = {
@@ -897,6 +908,7 @@ export type ProviderMetaMap = {
   cursor: NoProviderMeta;
   grok: NoProviderMeta;
   fx: NoProviderMeta;
+  antigravity: NoProviderMeta;
 };
 
 export const FollowUpConfigSchema = z
@@ -4911,6 +4923,7 @@ export const PricingProviderSchema = z.enum([
   "cursor",
   "grok",
   "fx",
+  "antigravity",
   // SystemOne decisions recorded on a task; model keys are `<host>/<model>`
   // (e.g. `cloudflare/clef`). No seeded rows: unpriced until an operator adds one.
   "system-one",
