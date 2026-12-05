@@ -720,6 +720,111 @@ export const coreTaskReopenAndHold: Scenario = {
         { action: "reopen", taskId: wfTaskId },
         "workflow-owned",
       );
+
+      // Fast-reopen active_sessions race: reopening a failed task while attempt 1's active_sessions
+      // row is still present clears that stale row so attempt 2 can claim its session immediately,
+      // and attempt 1's delayed runnerSessionId-scoped DELETE leaves attempt 2's row intact.
+      const fastTaskId = await createAssignedTask(
+        ctx,
+        workerA,
+        `fast reopen active session race ${ctx.nonce}`,
+      );
+      cleanup.push(fastTaskId);
+      const fastAttempt1 = await claimTask(ctx, workerA, fastTaskId);
+      const fastEpoch1 = Number(fastAttempt1.claimEpoch);
+      const runSession1 = `run-attempt-1-${ctx.nonce}`;
+      const runSession2 = `run-attempt-2-${ctx.nonce}`;
+
+      expectStatus(
+        await ctx.api("POST", "/api/active-sessions", {
+          agentId: workerA,
+          body: {
+            agentId: workerA,
+            taskId: fastTaskId,
+            triggerType: "task_assigned",
+            runnerSessionId: runSession1,
+          },
+        }),
+        [201],
+        "attempt 1 registers active session",
+      );
+
+      // Attempt 1 marks task failed via MCP/API while its process (and active_sessions row) is still alive.
+      expectStatus(
+        await ctx.api("POST", `/api/tasks/${fastTaskId}/finish`, {
+          agentId: workerA,
+          body: {
+            status: "failed",
+            failureReason: "attempt 1 failed early",
+            claimEpoch: fastEpoch1,
+          },
+        }),
+        [200],
+        "attempt 1 fails task while active session row is still open",
+      );
+
+      // Lead immediately reopens the task in place before attempt 1's process exits.
+      expectStatus(
+        await ctx.api("POST", `/api/tasks/${fastTaskId}/reopen`, {
+          agentId: leadId,
+          body: { reason: "fast reopen while attempt 1 winds down" },
+        }),
+        [200],
+        "fast reopen succeeds and clears stale active_sessions row",
+      );
+
+      // Attempt 2 claims the task and immediately registers its own active_sessions row (must return 201).
+      await claimTask(ctx, workerA, fastTaskId);
+      expectStatus(
+        await ctx.api("POST", "/api/active-sessions", {
+          agentId: workerA,
+          body: {
+            agentId: workerA,
+            taskId: fastTaskId,
+            triggerType: "task_assigned",
+            runnerSessionId: runSession2,
+          },
+        }),
+        [201],
+        "attempt 2 registers active session without UNIQUE(taskId) collision",
+      );
+
+      // Attempt 1 finally exits and sends a runnerSessionId-scoped DELETE -> must NOT delete attempt 2's row.
+      const staleDeleteRes = await ctx.api(
+        "DELETE",
+        `/api/active-sessions/by-task/${fastTaskId}?runnerSessionId=${encodeURIComponent(runSession1)}`,
+        { agentId: workerA },
+      );
+      expectStatus(staleDeleteRes, [200], "attempt 1 stale scoped delete returns 200");
+      expect(
+        asRecord(staleDeleteRes.json).deleted === false,
+        `attempt 1 stale scoped delete must not delete attempt 2 session, got ${JSON.stringify(staleDeleteRes.json)}`,
+      );
+
+      const sessionsAfterStaleDelete = await ctx.api(
+        "GET",
+        `/api/active-sessions?agentId=${encodeURIComponent(workerA)}`,
+      );
+      expectStatus(sessionsAfterStaleDelete, [200], "list active sessions after stale delete");
+      const activeList = asRecord(sessionsAfterStaleDelete.json).sessions as Array<
+        Record<string, unknown>
+      >;
+      expect(
+        activeList.some((s) => s.taskId === fastTaskId && s.runnerSessionId === runSession2),
+        "attempt 2 active session row must still be present after attempt 1's late cleanup",
+      );
+
+      // Attempt 2's own scoped DELETE removes its row cleanly.
+      const ownDeleteRes = await ctx.api(
+        "DELETE",
+        `/api/active-sessions/by-task/${fastTaskId}?runnerSessionId=${encodeURIComponent(runSession2)}`,
+        { agentId: workerA },
+      );
+      expectStatus(ownDeleteRes, [200], "attempt 2 own scoped delete returns 200");
+      expect(
+        asRecord(ownDeleteRes.json).deleted === true,
+        `attempt 2 own scoped delete must delete its session, got ${JSON.stringify(ownDeleteRes.json)}`,
+      );
     } finally {
       await workerAConn.close();
       await workerBConn.close();

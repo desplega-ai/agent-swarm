@@ -22,7 +22,12 @@ import {
 } from "../be/db/slack-card-groups";
 import { reopenTask } from "../be/db/tasks/reopen";
 import { getStorage } from "../be/storage";
-import { dispatchRunnerTaskPrep } from "../commands/runner";
+import {
+  checkCompletedProcesses,
+  dispatchRunnerTaskPrep,
+  type RunningTask,
+  registerActiveTask,
+} from "../commands/runner";
 import { createKeyedQueue } from "../commands/runner-prep";
 import { DEFERRED_WAIT_WOKE_EVENT } from "../scheduler/deferred-task-waits";
 import * as slackApp from "../slack/app";
@@ -467,6 +472,107 @@ describe("task reopen Slack outcome refresh (B4) and deferred wake settlement ma
       await pendingPrep;
       expect(bgState.preparingTaskEpochs.size).toBe(0);
       expect(bgState.preparingTasks.size).toBe(0);
+    } finally {
+      server.stop(true);
+    }
+  });
+
+  test("fast-reopen overlap aborts stale active task, scopes session delete by runnerSessionId, and preserves attempt 2 in activeTasks", async () => {
+    const deleteUrls: string[] = [];
+    let releaseFinish!: () => void;
+    const finishGate = new Promise<void>((resolve) => {
+      releaseFinish = resolve;
+    });
+    let finishStarted!: () => void;
+    const finishReached = new Promise<void>((resolve) => {
+      finishStarted = resolve;
+    });
+
+    const server = Bun.serve({
+      port: 0,
+      async fetch(req) {
+        const url = new URL(req.url);
+        if (req.method === "POST" && url.pathname.endsWith("/finish")) {
+          finishStarted();
+          await finishGate;
+          return Response.json({ error: "Stale claim epoch" }, { status: 409 });
+        }
+        if (req.method === "DELETE" && url.pathname.includes("/api/active-sessions/by-task/")) {
+          deleteUrls.push(`${url.pathname}${url.search}`);
+          return Response.json({ deleted: false }, { status: 200 });
+        }
+        return Response.json({ ok: true });
+      },
+    });
+
+    try {
+      const taskId = crypto.randomUUID();
+      const abortReasons: string[] = [];
+      const makeTask = (runnerSessionId: string, claimEpoch: number): RunningTask => ({
+        taskId,
+        claimEpoch,
+        runnerSessionId,
+        session: {
+          sessionId: undefined,
+          onEvent: () => {},
+          waitForCompletion: async () => ({ exitCode: 0, isError: false }),
+          abort: async (reason?: string) => {
+            abortReasons.push(reason ?? "abort");
+          },
+        },
+        logFile: "/tmp/test.jsonl",
+        startTime: new Date(),
+        promise: Promise.resolve({ exitCode: 0, isError: false }),
+        result: null,
+        triggerType: "task_assigned",
+        harnessProvider: "claude",
+        hasLocalEnvironment: false,
+      });
+
+      const attempt1 = makeTask("runner-session-1", 1);
+      const attempt2 = makeTask("runner-session-2", 3);
+      const state = {
+        activeTasks: new Map<string, RunningTask>(),
+        maxConcurrent: 2,
+        tasksProcessed: 0,
+        harnessProvider: "claude" as const,
+      };
+
+      // 1. Register attempt 1, then replace it via registerActiveTask before attempt 1 exits:
+      //    must abort attempt 1 and keep attempt 2 in state.activeTasks.
+      registerActiveTask(state, attempt1, "worker");
+      registerActiveTask(state, attempt2, "worker");
+      expect(abortReasons).toEqual(["task_reopened"]);
+      expect(state.activeTasks.get(taskId)).toBe(attempt2);
+
+      // 2. Race where attempt 1 already entered checkCompletedProcesses before attempt 2 registered:
+      //    attempt 1's finally must send ?runnerSessionId=runner-session-1 and NOT evict attempt 2.
+      const attempt1Settling = makeTask("runner-session-1", 1);
+      attempt1Settling.result = { exitCode: 1, isError: true, failureReason: "attempt 1 failed" };
+      const raceState = {
+        activeTasks: new Map<string, RunningTask>([[taskId, attempt1Settling]]),
+        maxConcurrent: 2,
+        tasksProcessed: 0,
+        harnessProvider: "claude" as const,
+      };
+      const completionPromise = checkCompletedProcesses(raceState, "worker", {
+        apiUrl: `http://127.0.0.1:${server.port}`,
+        apiKey: "test-key",
+        agentId: crypto.randomUUID(),
+      });
+
+      await finishReached;
+      // While attempt 1 is awaiting /finish, attempt 2 registers for the same taskId.
+      registerActiveTask(raceState, attempt2, "worker");
+      expect(raceState.activeTasks.get(taskId)).toBe(attempt2);
+
+      releaseFinish();
+      await completionPromise;
+
+      expect(deleteUrls).toEqual([
+        `/api/active-sessions/by-task/${taskId}?runnerSessionId=runner-session-1`,
+      ]);
+      expect(raceState.activeTasks.get(taskId)).toBe(attempt2);
     } finally {
       server.stop(true);
     }

@@ -2866,6 +2866,8 @@ export interface RunningTask {
   taskId: string;
   /** Claim epoch stamped by the server when this attempt was claimed or started. */
   claimEpoch?: number;
+  /** Per-attempt runner session ID used to scope active_sessions deletion. */
+  runnerSessionId?: string;
   session: ProviderSession;
   logFile: string;
   startTime: Date;
@@ -3554,17 +3556,46 @@ export async function releaseUnconfirmedSessions(
   }
 }
 
-/** Remove an active session by taskId with a bounded retry. */
-async function removeActiveSession(config: ApiConfig, taskId: string): Promise<void> {
+/**
+ * Register a newly spawned attempt in `state.activeTasks`. If an older attempt
+ * for the same `taskId` is still winding down after a fast reopen, abort it
+ * first so it stops running and cannot hold stale process resources.
+ */
+export function registerActiveTask(
+  state: Pick<RunnerState, "activeTasks">,
+  runningTask: RunningTask,
+  role: string,
+): void {
+  const existing = state.activeTasks.get(runningTask.taskId);
+  if (existing && existing !== runningTask) {
+    console.warn(
+      `[${role}] Replacing stale active session for reopened task ${runningTask.taskId.slice(0, 8)} (epoch ${existing.claimEpoch ?? "?"} -> ${runningTask.claimEpoch ?? "?"})`,
+    );
+    existing.serverTerminalStatus ??= "reopened";
+    existing.session.abort("task_reopened").catch(() => {});
+  }
+  state.activeTasks.set(runningTask.taskId, runningTask);
+}
+
+/** Remove an active session by taskId (scoped to runnerSessionId when provided) with a bounded retry. */
+async function removeActiveSession(
+  config: ApiConfig,
+  taskId: string,
+  runnerSessionId?: string,
+): Promise<void> {
   const headers: Record<string, string> = { "X-Agent-ID": config.agentId };
   if (config.apiKey) headers.Authorization = `Bearer ${config.apiKey}`;
+  const query = runnerSessionId ? `?runnerSessionId=${encodeURIComponent(runnerSessionId)}` : "";
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
-      const response = await fetch(`${config.apiUrl}/api/active-sessions/by-task/${taskId}`, {
-        method: "DELETE",
-        headers,
-        signal: AbortSignal.timeout(1_000),
-      });
+      const response = await fetch(
+        `${config.apiUrl}/api/active-sessions/by-task/${taskId}${query}`,
+        {
+          method: "DELETE",
+          headers,
+          signal: AbortSignal.timeout(1_000),
+        },
+      );
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       return;
     } catch (error) {
@@ -5876,6 +5907,7 @@ export async function spawnProviderProcess(
   const runningTask: RunningTask = {
     taskId: effectiveTaskId,
     claimEpoch: opts.claimEpoch,
+    runnerSessionId: opts.runnerSessionId,
     session,
     logFile: opts.logFile,
     startTime: new Date(),
@@ -6168,7 +6200,9 @@ export async function checkCompletedProcesses(
 ): Promise<void> {
   const completedTasks: Array<{
     taskId: string;
+    runningTask: RunningTask;
     claimEpoch?: number;
+    runnerSessionId?: string;
     result: ProviderResult;
     triggerType?: string;
     triggerSurface?: string | null;
@@ -6196,7 +6230,9 @@ export async function checkCompletedProcesses(
       );
       completedTasks.push({
         taskId,
+        runningTask: task,
         claimEpoch: task.claimEpoch,
+        runnerSessionId: task.runnerSessionId,
         result: task.result,
         triggerType: task.triggerType,
         triggerSurface: task.triggerSurface,
@@ -6224,7 +6260,9 @@ export async function checkCompletedProcesses(
     completedTasks.map(
       async ({
         taskId,
+        runningTask,
         claimEpoch,
+        runnerSessionId,
         result,
         triggerType,
         triggerSurface,
@@ -6469,9 +6507,13 @@ export async function checkCompletedProcesses(
         } finally {
           try {
             await costSave;
-            if (apiConfig) await removeActiveSession(apiConfig, taskId);
+            if (apiConfig) await removeActiveSession(apiConfig, taskId, runnerSessionId);
           } finally {
-            state.activeTasks.delete(taskId);
+            // Only remove our own RunningTask entry: a fast reopen on the same
+            // worker may have already installed a newer attempt for `taskId`.
+            if (state.activeTasks.get(taskId) === runningTask) {
+              state.activeTasks.delete(taskId);
+            }
             if (triggerType === "task_assigned" || triggerType === "task_resumed") {
               state.tasksProcessed += 1;
             }
@@ -8003,12 +8045,12 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
             undefined,
             task.claimEpoch,
           );
-          await removeActiveSession(apiConfig, task.id);
+          await removeActiveSession(apiConfig, task.id, resumeRunnerSessionId);
           continue;
         }
 
         runningTask.workingDir = resumeCwd;
-        state.activeTasks.set(task.id, runningTask);
+        registerActiveTask(state, runningTask, role);
         state.worktreeReaper?.observe(activeTaskRefs(state)).catch(reaperFailed);
         console.log(
           `[${role}] Resumed task ${task.id.slice(0, 8)} (${state.activeTasks.size}/${state.maxConcurrent} active)`,
@@ -8060,6 +8102,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
     provider: ProviderName,
     err: unknown,
     claimEpoch?: number,
+    runnerSessionId?: string,
   ): Promise<void> => {
     const message = err instanceof Error ? err.message : String(err);
     console.error(
@@ -8080,7 +8123,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
         undefined,
         claimEpoch,
       );
-      await removeActiveSession(apiConfig, taskId);
+      await removeActiveSession(apiConfig, taskId, runnerSessionId);
     } catch (finishErr) {
       console.error(
         `[${role}] Could not fail task ${taskId.slice(0, 8)}: ${scrubSecrets(String(finishErr))}`,
@@ -8641,7 +8684,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
               undefined,
               triggerClaimEpoch,
             );
-            await removeActiveSession(apiConfig, trigger.taskId);
+            await removeActiveSession(apiConfig, trigger.taskId, taskRunnerSessionId);
             return;
           }
 
@@ -8731,7 +8774,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
                 undefined,
                 triggerClaimEpoch,
               );
-              await removeActiveSession(apiConfig, trigger.taskId);
+              await removeActiveSession(apiConfig, trigger.taskId, taskRunnerSessionId);
             }
             return;
           }
@@ -8764,7 +8807,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
             }>;
           }
 
-          state.activeTasks.set(runningTask.taskId, runningTask);
+          registerActiveTask(state, runningTask, role);
           state.worktreeReaper?.observe(activeTaskRefs(state)).catch(reaperFailed);
 
           // Pool triggers have no task id before the spawn; their session is
@@ -8806,7 +8849,13 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
           }),
           run: prepareAndStart,
           fail: (claimed, err, claimEpoch) =>
-            failTaskPrep(trigger.taskId, claimed.provider, err, claimEpoch),
+            failTaskPrep(
+              trigger.taskId,
+              claimed.provider,
+              err,
+              claimEpoch,
+              claimed.taskRunnerSessionId,
+            ),
           settled: (key) => {
             pushDelivery.releasePrepNudges(key);
             pushDelivery.wakeWork();
