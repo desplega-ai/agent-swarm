@@ -476,13 +476,14 @@ RUN mkdir -p /home/worker/.codex/skills && \
 # NOTE: chown ONLY the skill trees written here. A `chown -R` over the parent
 # dotdirs (.opencode is 171 MB, .codex 90 MB) rewrites them into this layer
 # (runbook rule 1) — previously a 270 MB layer for 88 KB of skills.
-RUN mkdir -p /home/worker/.pi/agent/skills /home/worker/.codex/skills /home/worker/.opencode/skills /home/worker/.agents/skills && \
+RUN mkdir -p /home/worker/.pi/agent/skills /home/worker/.codex/skills /home/worker/.opencode/skills /home/worker/.gemini/config/skills /home/worker/.agents/skills && \
     cp -aL /home/worker/.claude/skills/. /home/worker/.pi/agent/skills/ || true && \
     cp -aL /home/worker/.claude/skills/. /home/worker/.codex/skills/ || true && \
     cp -aL /home/worker/.claude/skills/. /home/worker/.opencode/skills/ || true && \
+    cp -aL /home/worker/.claude/skills/. /home/worker/.gemini/config/skills/ || true && \
     cp -aL /home/worker/.claude/skills/. /home/worker/.agents/skills/ || true && \
     chown -R worker:worker /home/worker/.pi/agent/skills /home/worker/.codex/skills \
-      /home/worker/.opencode/skills /home/worker/.agents
+      /home/worker/.opencode/skills /home/worker/.gemini/config/skills /home/worker/.agents
 
 # OpenCode 2 runs in-process with the swarm plugin passed as an object, so no
 # plugin files are copied; only the config dir must stay worker-owned.
@@ -736,6 +737,29 @@ RUN case "$TARGETARCH" in \
     && HOME=/tmp/fx-home FX_AUTO_UPGRADE=0 /usr/local/bin/fx --version | grep -qx "${FX_VERSION}" \
     && rm -rf /tmp/fx.tgz /tmp/fx-home
 
+# Google Antigravity CLI (`agy`), the native `antigravity` harness: pinned
+# release tarball verified against SHA-512 from the official updater manifest.
+# Bump AGY_VERSION, AGY_BUILD, both SHA-512 pins and AGY_PINNED_VERSION in
+# src/providers/antigravity-adapter.ts together.
+ARG AGY_VERSION=1.5.24
+ARG AGY_BUILD=5270640559783936
+ARG AGY_SHA512_AMD64=00366289579d1e30e65a8b98ffff59ede938f3c2faf0b216701e2c78f0e9b71406026a93fced86aec98746e52f4c509cf7f5a2a96831d0441de1f34da1e20fe4
+ARG AGY_SHA512_ARM64=5349ccec3d7bafc36cbdd06237a190717c24df57288cbcc26636fec4b9d2f366ff7337cc1c64c50e028ad251de2a48e1b83baaa0682fba7921e5e3149936186c
+RUN case "$TARGETARCH" in \
+      amd64) agy_dir=linux-x64; agy_file=cli_linux_x64.tar.gz; agy_sha512="$AGY_SHA512_AMD64" ;; \
+      arm64) agy_dir=linux-arm; agy_file=cli_linux_arm64.tar.gz; agy_sha512="$AGY_SHA512_ARM64" ;; \
+      *) echo "Unsupported agy architecture: $TARGETARCH" >&2; exit 1 ;; \
+    esac \
+    && mkdir -p /tmp/agy-stage \
+    && curl -fsSL "https://storage.googleapis.com/antigravity-public/antigravity-cli/${AGY_VERSION}-${AGY_BUILD}/${agy_dir}/${agy_file}" -o /tmp/agy-stage/agy.tgz \
+    && echo "${agy_sha512}  /tmp/agy-stage/agy.tgz" | sha512sum -c - \
+    && tar -xzf /tmp/agy-stage/agy.tgz --no-same-owner -C /tmp/agy-stage \
+    && agy_bin=$(find /tmp/agy-stage -maxdepth 2 -type f \( -name antigravity -o -name agy \) | head -n 1) \
+    && test -n "$agy_bin" \
+    && install -m 0755 "$agy_bin" /usr/local/bin/agy \
+    && HOME=/tmp/agy-home AGY_CLI_DISABLE_AUTO_UPDATE=1 /usr/local/bin/agy --version | grep -qx "${AGY_VERSION}" \
+    && rm -rf /tmp/agy-stage /tmp/agy-home
+
 # Grok CLI (xAI, Apache-2.0). Its npm platform package carries one
 # brotli-compressed native binary that the wrapper's postinstall unpacks (and
 # then writes ~/.grok config). Fetch the platform package directly, verify the
@@ -791,8 +815,8 @@ ENV CURSOR_RIPGREP_PATH=/opt/cursor-sdk/platform/bin/rg \
 # Keep dsh and its transitive lifecycle scripts out of the shared root install.
 # Verify the pinned npm release tarball before installing without lifecycle hooks.
 # Bump the version and its SHA-512 pin together.
-ARG DSH_VERSION=0.2.3-alpha.3
-ARG DSH_SHA512=a328446800f9d8dcc253eac25bcc934ca9cc87c2b539a1b4cba0847f7a58f475ac970c259c29c392cb64d9699e222e750724d93a844e41d501ad5e1545c02db6
+ARG DSH_VERSION=0.2.3-alpha.4
+ARG DSH_SHA512=de4194bf3b48d7a916466d1384bb1c5a7c07e5f3d125e376234023b9efa18930593cdb6d72d52e5bae273f73691cf10b0030fc3991bce9eeaa8b206f2a4a0894
 RUN curl -fsSL "https://registry.npmjs.org/@deepseek-ai/dsh/-/dsh-${DSH_VERSION}.tgz" -o /tmp/dsh.tgz \
     && echo "${DSH_SHA512}  /tmp/dsh.tgz" | sha512sum -c - \
     && HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
@@ -871,9 +895,9 @@ RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
 # "disabled". Bump AMP_VERSION, both SHA-512 pins and AMP_PACKAGE in
 # src/providers/amp-adapter.ts together. The vendor licence is proprietary
 # (https://ampcode.com/terms): confirm it before publishing this image.
-ARG AMP_VERSION=0.0.1796443236-gd6e5b2
-ARG AMP_SHA512_AMD64=bab7939ada5029846d66ce9837bf270c5e78a1bb1e346055bd6569ec07136bef5e2383eef3a5343a7313c04b247b5bf4636acbef5aaa0449fe8376304fe7f9fc
-ARG AMP_SHA512_ARM64=73a89c86530898f11841ed64767ce36625089964345bdbeb66a184365b39e425a25fec0ad084148ad5e1ebd687d5c4a92921796820c03343482906d6e8ef516e
+ARG AMP_VERSION=0.0.1796472045-g038341
+ARG AMP_SHA512_AMD64=ddf0d7380784911ba6d615ef88a84f6ee98ab75b1ea133502f61c5cc9a8ccd9707d39c9cb67cdb2a24282e04e6c83a0eff31aed260dbd4a9b5dc52593903049a
+ARG AMP_SHA512_ARM64=f54ccfb6211b87352974622452a58526bc4704d99876ecdb8c979ecf895335a02c9a348deab30879e2576bfd8f2f7ab43a922a302abd5c9c0094b683d1d06c4a
 RUN case "$TARGETARCH" in \
       amd64) amp_platform=linux-x64; amp_sha512="$AMP_SHA512_AMD64" ;; \
       arm64) amp_platform=linux-arm64; amp_sha512="$AMP_SHA512_ARM64" ;; \
@@ -932,13 +956,14 @@ RUN mkdir -p /home/worker/.codex/skills && \
 # NOTE: chown ONLY the skill trees written here. A `chown -R` over the parent
 # dotdirs (.opencode is 171 MB, .codex 90 MB) rewrites them into this layer
 # (runbook rule 1) — previously a 270 MB layer for 88 KB of skills.
-RUN mkdir -p /home/worker/.pi/agent/skills /home/worker/.codex/skills /home/worker/.opencode/skills /home/worker/.agents/skills && \
+RUN mkdir -p /home/worker/.pi/agent/skills /home/worker/.codex/skills /home/worker/.opencode/skills /home/worker/.gemini/config/skills /home/worker/.agents/skills && \
     cp -aL /home/worker/.claude/skills/. /home/worker/.pi/agent/skills/ || true && \
     cp -aL /home/worker/.claude/skills/. /home/worker/.codex/skills/ || true && \
     cp -aL /home/worker/.claude/skills/. /home/worker/.opencode/skills/ || true && \
+    cp -aL /home/worker/.claude/skills/. /home/worker/.gemini/config/skills/ || true && \
     cp -aL /home/worker/.claude/skills/. /home/worker/.agents/skills/ || true && \
     chown -R worker:worker /home/worker/.pi/agent/skills /home/worker/.codex/skills \
-      /home/worker/.opencode/skills /home/worker/.agents
+      /home/worker/.opencode/skills /home/worker/.gemini/config/skills /home/worker/.agents
 
 # OpenCode 2 runs in-process with the swarm plugin passed as an object, so no
 # plugin files are copied; only the config dir must stay worker-owned.

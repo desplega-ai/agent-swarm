@@ -306,9 +306,19 @@ export function parseOptions(
   }
   for (const provider of options.harness) {
     if (
-      !["claude", "codex", "pi", "opencode", "dsh", "cursor", "amp", "grok", "fx", "acp"].includes(
-        provider,
-      )
+      ![
+        "claude",
+        "codex",
+        "pi",
+        "opencode",
+        "dsh",
+        "cursor",
+        "amp",
+        "grok",
+        "fx",
+        "antigravity",
+        "acp",
+      ].includes(provider)
     ) {
       throw new Error(`Unknown harness provider: ${provider}`);
     }

@@ -97,13 +97,19 @@ export async function validateProviderDependencies(
     case "dsh":
       requireExecutable(
         env.DSH_BINARY || "dsh",
-        "Use worker-full, install @deepseek-ai/dsh@0.2.3-alpha.3, or set DSH_BINARY to a trusted executable.",
+        "Use worker-full, install @deepseek-ai/dsh@0.2.3-alpha.4, or set DSH_BINARY to a trusted executable.",
       );
       return;
     case "amp":
       requireExecutable(
         env.AMP_BINARY || "amp",
         "Use worker-full, install @ampcode/cli, or set AMP_BINARY to a trusted executable.",
+      );
+      return;
+    case "antigravity":
+      requireExecutable(
+        env.AGY_BINARY || env.ANTIGRAVITY_BINARY || "agy",
+        "Use worker-full, install the pinned Antigravity CLI (Dockerfile.worker AGY_VERSION), or set AGY_BINARY.",
       );
       return;
     case "grok":

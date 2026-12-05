@@ -8,6 +8,9 @@ export {
 } from "./chatgpt-subscription.ts";
 export { modelDisplayName } from "./display.ts";
 export {
+  ANTIGRAVITY_MODELS,
+  type AntigravityCatalogModel,
+  antigravityBaseModelId,
   buildClaudeShortnameMap,
   chatgptSubscriptionModel,
   compareNewestFirst,
@@ -19,9 +22,11 @@ export {
   harnessCatalogSection,
   harnessModelIds,
   harnessModelMismatch,
+  isAntigravityModelId,
   isHarnessCatalogModel,
   isHarnessModelJudged,
   modelFamilyKey,
+  normalizeAntigravityModel,
   normalizeGrokModel,
 } from "./harness-models.ts";
 export { type ModelsDevOverlay, mergeCatalog } from "./merge.ts";
@@ -56,6 +61,8 @@ export {
   withRegistryCatalogSections,
 } from "./openai-compatible-registry.ts";
 export {
+  antigravityCatalogRef,
+  antigravityKnownEffortLevels,
   claudeCatalogModelId,
   cursorCatalogRef,
   dshCatalogRef,

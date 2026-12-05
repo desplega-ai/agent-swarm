@@ -14,7 +14,9 @@ import { runBootScrubSweep } from "../be/boot-scrub-sweep";
 import { __resetEncryptionKeyForTests, encryptSecret, resolveEncryptionKey } from "../be/crypto";
 import {
   closeDb,
+  completeTask,
   createApprovalRequest,
+  createTaskExtended,
   createUser,
   createWaitState,
   createWorkflow,
@@ -425,8 +427,16 @@ describe("a live resume with an unreadable sealed context fails the run", () => 
 
   test("task.completed", async () => {
     const { runId, stepId } = await parkedRunWithRotatedContext("work", "agent-task");
+    // A task can only be created for a running step; park it again after.
+    await updateWorkflowRunStep(stepId, { status: "running" });
+    const task = await createTaskExtended("Work", {
+      workflowRunId: runId,
+      workflowRunStepId: stepId,
+    });
+    await updateWorkflowRunStep(stepId, { status: "waiting" });
+    await completeTask(task.id, "done");
     eventBus.emit("task.completed", {
-      taskId: crypto.randomUUID(),
+      taskId: task.id,
       output: "done",
       workflowRunId: runId,
       workflowRunStepId: stepId,

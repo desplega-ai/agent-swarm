@@ -7,6 +7,7 @@ import {
   useUpsertConfigsBatch,
 } from "@/api/hooks/use-config-api";
 import { Spinner } from "@/components/kibo-ui/spinner";
+import { AntigravityAccountsList } from "@/components/onboarding/antigravity-accounts-list";
 import { KEY_RULES, type SecretRule } from "@/components/onboarding/autosave-secret-field";
 import { CodexAccountsList } from "@/components/onboarding/codex-accounts-list";
 import { PoolKeysList } from "@/components/onboarding/pool-keys-list";
@@ -25,6 +26,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
+import { useAntigravityAuthFlow } from "@/hooks/use-antigravity-auth-flow";
 import { useCodexDeviceFlow } from "@/hooks/use-codex-device-flow";
 import { useConfig } from "@/hooks/use-config";
 import type { AiProvider, AiProviderField } from "@/lib/ai-providers";
@@ -306,8 +308,157 @@ function CodexSignIn() {
   );
 }
 
+/** The Google Antigravity OAuth sign-in (URL + pasted code/callback), stored accounts, and CLI fallback. */
+function AntigravitySignIn() {
+  const { config } = useConfig();
+  const { flow, start, complete, cancel } = useAntigravityAuthFlow();
+  const [codeInput, setCodeInput] = useState("");
+  const codeId = useId();
+  const apiUrl = config.apiUrl || window.location.origin;
+  const cli = `npx @desplega.ai/agent-swarm antigravity-login --api-url ${apiUrl}`;
+
+  const signInButton = (label: string) => (
+    <Button
+      type="button"
+      onClick={() => {
+        setCodeInput("");
+        void start();
+      }}
+    >
+      <LogIn />
+      {label}
+    </Button>
+  );
+
+  async function submitCode() {
+    const trimmed = codeInput.trim();
+    if (!trimmed) return;
+    const ok = await complete(trimmed);
+    if (ok) setCodeInput("");
+  }
+
+  return (
+    <>
+      <Section title="Accounts">
+        <AntigravityAccountsList />
+        {flow.phase === "idle" ? signInButton("Sign in with Google") : null}
+        {flow.phase === "starting" ? (
+          <Button type="button" disabled>
+            <Spinner className="size-4" />
+            Starting Google sign-in
+          </Button>
+        ) : null}
+        {flow.phase === "awaiting_code" || flow.phase === "completing" ? (
+          <div className="space-y-3 rounded-md border border-border bg-muted/40 p-3">
+            <div className="space-y-1.5">
+              <p className="text-xs font-medium">1. Open the Google sign-in page</p>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button asChild size="sm" variant="outline">
+                  <a href={flow.flow.authorizationUrl} target="_blank" rel="noopener noreferrer">
+                    Open Google sign-in
+                    <ExternalLink aria-hidden className="size-3.5" />
+                  </a>
+                </Button>
+                <CopyIconButton value={flow.flow.authorizationUrl} label="Copy sign-in URL" />
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <label htmlFor={codeId} className="block text-xs font-medium">
+                2. Paste the authorization code or callback URL
+              </label>
+              <Input
+                id={codeId}
+                value={codeInput}
+                onChange={(e) => setCodeInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && codeInput.trim() && flow.phase === "awaiting_code") {
+                    e.preventDefault();
+                    void submitCode();
+                  }
+                }}
+                placeholder="4/0A... or https://antigravity.google/oauth-callback?code=..."
+                className="font-mono text-xs"
+                spellCheck={false}
+                disabled={flow.phase === "completing"}
+              />
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => void submitCode()}
+                disabled={!codeInput.trim() || flow.phase === "completing"}
+              >
+                {flow.phase === "completing" ? (
+                  <>
+                    <Spinner className="size-3.5" />
+                    Completing sign-in…
+                  </>
+                ) : (
+                  "Complete sign-in"
+                )}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  setCodeInput("");
+                  void cancel();
+                }}
+                disabled={flow.phase === "completing"}
+              >
+                Cancel
+              </Button>
+            </div>
+          </div>
+        ) : null}
+        {flow.phase === "complete" ? (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <StatusLine tone="success">
+              {flow.email
+                ? `Signed in as ${flow.email} (slot ${flow.slot ?? 0}).`
+                : flow.slot === undefined
+                  ? "Signed in. The account joined the pool."
+                  : `Signed in. The account joined the pool as slot ${flow.slot}.`}
+            </StatusLine>
+            {signInButton("Sign in another account")}
+          </div>
+        ) : null}
+        {flow.phase === "error" ? (
+          <>
+            <AlertCallout tone="error" icon={AlertCircle}>
+              {flow.error}
+            </AlertCallout>
+            {signInButton("Try again")}
+          </>
+        ) : null}
+      </Section>
+      <Section title="Other ways to sign in">
+        <p className="text-sm text-muted-foreground">
+          No{" "}
+          <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-foreground">
+            agy
+          </code>{" "}
+          CLI on the API server, or prefer local browser sign-in? Run this on a machine with{" "}
+          <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-foreground">
+            agy
+          </code>{" "}
+          installed.
+        </p>
+        <div className="flex items-start gap-2">
+          <code className="min-w-0 flex-1 rounded-md border border-border bg-muted px-3 py-2 font-mono text-xs break-all">
+            {cli}
+          </code>
+          <CopyIconButton value={cli} label="Copy command" />
+        </div>
+      </Section>
+    </>
+  );
+}
+
 function stepsTitle(provider: AiProvider): string {
-  if (provider.id === "codex") return "How to sign in";
+  if (provider.id === "codex" || provider.id === "antigravity") return "How to sign in";
   if (provider.type === "System One") return `Get a ${provider.noun}`;
   if (!provider.poolVar) return "Before you start";
   return `Get a ${provider.noun}`;
@@ -315,7 +466,9 @@ function stepsTitle(provider: AiProvider): string {
 
 function liveCheckLine(provider: AiProvider): string {
   if (provider.footer) return provider.footer;
-  if (provider.id === "codex") return "Each sign-in adds one account to the pool.";
+  if (provider.id === "codex" || provider.id === "antigravity") {
+    return "Each sign-in adds one account to the pool.";
+  }
   if (!provider.fields.some((f) => f.kind === "pool")) {
     return "No live check here: the provider checks it when a task runs.";
   }
@@ -421,6 +574,8 @@ function PanelBody({ provider }: { provider: AiProvider }) {
 
         {provider.id === "codex" ? (
           <CodexSignIn />
+        ) : provider.id === "antigravity" ? (
+          <AntigravitySignIn />
         ) : (
           <Section
             title={

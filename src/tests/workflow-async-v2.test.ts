@@ -2,11 +2,13 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { unlink } from "node:fs/promises";
 import { z } from "zod";
 import {
+  cancelTask,
   closeDb,
   completeTask,
   createUser,
   createWorkflow,
   deleteWorkflow,
+  failTask,
   getTaskByWorkflowRunStepId,
   getWorkflowRun,
   getWorkflowRunStepsByRunId,
@@ -239,13 +241,8 @@ describe("Workflow Async v2 (Phase 4)", () => {
       const taskStep = steps.find((s) => s.nodeId === "task1")!;
       const task = (await getTaskByWorkflowRunStepId(taskStep.id))!;
 
-      // Simulate task completion via event bus
-      workflowEventBus.emit("task.completed", {
-        taskId: task.id,
-        output: "task result data",
-        workflowRunId: runId,
-        workflowRunStepId: taskStep.id,
-      });
+      // completeTask emits task.completed after commit
+      await completeTask(task.id, "task result data");
 
       // Workflow should be completed now
       const updatedRun = await waitForRunStatus(runId, "completed");
@@ -284,12 +281,7 @@ describe("Workflow Async v2 (Phase 4)", () => {
       )!;
       const firstTask = (await getTaskByWorkflowRunStepId(firstStep.id))!;
 
-      workflowEventBus.emit("task.completed", {
-        taskId: firstTask.id,
-        output: "done",
-        workflowRunId: runId,
-        workflowRunStepId: firstStep.id,
-      });
+      await completeTask(firstTask.id, "done");
       await waitForRunStatus(runId, "waiting", async () => {
         const step = (await getWorkflowRunStepsByRunId(runId)).find((s) => s.nodeId === "task2");
         return !!step && !!(await getTaskByWorkflowRunStepId(step.id));
@@ -326,13 +318,7 @@ describe("Workflow Async v2 (Phase 4)", () => {
       const taskStep = steps.find((s) => s.nodeId === "task1")!;
       const task = (await getTaskByWorkflowRunStepId(taskStep.id))!;
 
-      // Simulate task failure
-      workflowEventBus.emit("task.failed", {
-        taskId: task.id,
-        failureReason: "Agent could not complete",
-        workflowRunId: runId,
-        workflowRunStepId: taskStep.id,
-      });
+      await failTask(task.id, "Agent could not complete");
 
       const updatedRun = await waitForRunStatus(runId, "failed");
       expect(updatedRun!.status).toBe("failed");
@@ -357,11 +343,7 @@ describe("Workflow Async v2 (Phase 4)", () => {
       const taskStep = steps.find((s) => s.nodeId === "task1")!;
       const task = (await getTaskByWorkflowRunStepId(taskStep.id))!;
 
-      workflowEventBus.emit("task.cancelled", {
-        taskId: task.id,
-        workflowRunId: runId,
-        workflowRunStepId: taskStep.id,
-      });
+      await cancelTask(task.id);
 
       const updatedRun = await waitForRunStatus(runId, "failed");
       expect(updatedRun!.status).toBe("failed");
