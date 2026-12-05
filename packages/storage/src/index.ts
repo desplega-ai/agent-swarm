@@ -4,6 +4,7 @@ export {
   type DbClient,
   type DbExecutor,
   type DbParam,
+  DbTransactionAbortedError,
   DbTransactionDeadlineError,
   type StatementObserver,
   type TransactionObservation,

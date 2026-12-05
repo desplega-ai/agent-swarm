@@ -26,17 +26,10 @@ Merging to `main` does the rest (see [What happens on merge](#what-happens-on-me
 
 ## `bun run prepare-release`
 
-`scripts/prepare-release.ts` regenerates the three version-derived artifacts CI gates on, in one shot, and prints the changed files to commit:
-
-| Step | Command it runs | Regenerates | Gated by |
-|---|---|---|---|
-| Helm chart sync | `sync-chart-version` | `charts/agent-swarm/Chart.yaml` (`version` + `appVersion`) | `helm-publish.yml` (`check-chart-version`), `docker-and-deploy.yml` (`sync-chart-version --check`) |
-| Harness plugin descriptors | `sync-plugin-versions` | `version` in `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `.codex-plugin/`, `.cursor-plugin/`, `.devin-plugin/`, `.kimi-plugin/`, `gemini-extension.json` | `merge-gate.yml` (`Operator Skill Check`, `check:plugin-versions`) |
-| OpenAPI + docs | `docs:openapi` | `openapi.json` + `docs-site/content/docs/api-reference/**` | `merge-gate.yml` (`OpenAPI Spec Freshness Check`) |
-
-It does **not** stage or commit anything — it regenerates and reports. Commit the listed files yourself alongside the version bump.
-
-> **Why these two?** `openapi.json` embeds `package.json`'s `version`, and the api-reference MDX is generated from it. `Chart.yaml`'s `version`/`appVersion` must match `package.json`. Bumping the version without regenerating both makes CI fail the freshness/sync checks — see [runbooks/ci.md](./ci.md). `prepare-release` exists so you never have to remember which scripts those are.
+[prepare-release.ts](../scripts/prepare-release.ts) owns the ordered generator list and the paths to commit.
+It synchronizes Helm and harness plugin versions, then generates OpenAPI and API documentation.
+It reports changes without staging or committing them. Commit every reported output with the version change.
+See [runbooks/ci.md](./ci.md) for the corresponding freshness checks.
 
 ## What happens on merge
 

@@ -238,6 +238,7 @@ const LocalHarnessProviderSchema = z.enum([
   "cursor",
   "grok",
   "fx",
+  "antigravity",
 ]);
 const AcpRuntimeConfigSchema = z
   .object({

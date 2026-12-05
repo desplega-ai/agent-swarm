@@ -1,6 +1,7 @@
 import { useQueries } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { api } from "@/api/client";
+import { useAntigravityAccounts } from "@/api/hooks/use-antigravity-accounts";
 import { useApiKeyStatuses } from "@/api/hooks/use-api-keys";
 import { useCodexAccounts } from "@/api/hooks/use-codex-accounts";
 import { useUsageSummary } from "@/api/hooks/use-costs";
@@ -69,6 +70,7 @@ export function useLlmProviderRows(): LlmProviderRows {
     combine: combinePools,
   });
   const codex = useCodexAccounts();
+  const antigravity = useAntigravityAccounts();
   const statuses = useApiKeyStatuses();
   const today = utcDay(0);
   const weekStart = utcDay(6);
@@ -86,6 +88,7 @@ export function useLlmProviderRows(): LlmProviderRows {
           }),
         ),
         codexAccounts: codex.data,
+        antigravityAccounts: antigravity.data,
         statuses: statuses.data,
         usageToday: usageToday.data?.byCredential,
         usage7d: usage7d.data?.byCredential,
@@ -96,6 +99,7 @@ export function useLlmProviderRows(): LlmProviderRows {
       poolQueries.pools,
       presence,
       codex.data,
+      antigravity.data,
       statuses.data,
       usageToday.data?.byCredential,
       usage7d.data?.byCredential,
@@ -104,8 +108,9 @@ export function useLlmProviderRows(): LlmProviderRows {
 
   return {
     rows,
-    loading: presenceQuery.isLoading || codex.isLoading || poolQueries.loading,
+    loading:
+      presenceQuery.isLoading || codex.isLoading || antigravity.isLoading || poolQueries.loading,
     presence,
-    unhealthyKeys: unhealthyCredentialCount(statuses.data, codex.data),
+    unhealthyKeys: unhealthyCredentialCount(statuses.data, codex.data, antigravity.data),
   };
 }

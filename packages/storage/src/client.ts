@@ -49,6 +49,21 @@ export class DbTransactionDeadlineError extends Error {
   }
 }
 
+/**
+ * A statement, transaction or commit hook from the async context of a
+ * transaction attempt that already rolled back. It happens when the callback
+ * keeps running after `transaction()` rejected, for example when the server
+ * closed the connection while the callback awaited non-DB work. Without this
+ * error the late statement would run on the pool and commit alone.
+ */
+export class DbTransactionAbortedError extends Error {
+  /** `cause`: the statement error that made the engine roll the transaction back, when known. */
+  constructor(options?: { cause?: unknown }) {
+    super("db-client: statement from a transaction that already rolled back", options);
+    this.name = "DbTransactionAbortedError";
+  }
+}
+
 export interface DbClient extends DbExecutor {
   /**
    * Run `fn` atomically. Client-level calls made while the callback runs are

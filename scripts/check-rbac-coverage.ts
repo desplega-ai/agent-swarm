@@ -28,8 +28,7 @@
  */
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
-// Side-effect import: populates routeRegistry with every route() definition.
-import "../src/http/all-routes";
+import ts from "typescript";
 import { routeRegistry } from "../src/http/route-def";
 import { PERMISSION_VERBS } from "../src/rbac/permissions";
 
@@ -255,27 +254,59 @@ function checkRoutes(): string[] {
  * `routeRegistry`). A handler file that registers routes but is missing from
  * the list escapes the coverage check entirely AND generated OpenAPI — exactly
  * how `PUT /api/favorites` slipped through (codex review, PR #921). This guard
- * makes the list self-verifying: every `src/http` file that calls
- * `= route(` must be imported.
+ * checks every route() call, including imported aliases. Raw matchRoute()
+ * calls outside the factory bypass the registry, so this check rejects them.
  */
-function checkRouteImports(): string[] {
+export function checkRouteImports(httpDir: string): string[] {
   const errors: string[] = [];
-  const httpDir = join(REPO_ROOT, "src/http");
+  const parse = (file: string) =>
+    ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true);
 
   const imported = new Set<string>();
-  for (const m of readFileSync(join(httpDir, "all-routes.ts"), "utf8").matchAll(/"\.\/([^"]+)"/g)) {
-    imported.add(m[1]);
+  for (const node of parse(join(httpDir, "all-routes.ts")).statements) {
+    if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
+      const specifier = node.moduleSpecifier.text;
+      if (specifier.startsWith("./")) imported.add(specifier.slice(2).replace(/\.ts$/, ""));
+    }
   }
 
   for (const file of walk(httpDir)) {
     const rel = relative(httpDir, file).replace(/\.ts$/, "");
     if (rel === "all-routes" || rel === "route-def") continue;
-    // Real route definitions are `const x = route({ ... })`; the bare
-    // `route({` string also appears in comments, so key on the assignment.
-    if (!/=\s*route\(/.test(readFileSync(file, "utf8"))) continue;
-    if (!imported.has(rel)) {
+    const source = parse(file);
+    const factories = new Set(["route"]);
+    const matchers = new Set(["matchRoute"]);
+    for (const node of source.statements) {
+      if (!ts.isImportDeclaration(node)) continue;
+      const bindings = node.importClause?.namedBindings;
+      if (!bindings || !ts.isNamedImports(bindings)) continue;
+      for (const binding of bindings.elements) {
+        const name = (binding.propertyName ?? binding.name).text;
+        if (name === "route") factories.add(binding.name.text);
+        if (name === "matchRoute") matchers.add(binding.name.text);
+      }
+    }
+    let registersRoute = false;
+    const visit = (node: ts.Node) => {
+      if (ts.isCallExpression(node)) {
+        const callee = node.expression;
+        const name = ts.isIdentifier(callee)
+          ? callee.text
+          : ts.isPropertyAccessExpression(callee)
+            ? callee.name.text
+            : undefined;
+        if (name && matchers.has(name)) {
+          const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
+          errors.push(`src/http/${rel}.ts:${line}: use route() instead of raw matchRoute().`);
+        }
+        if (name && factories.has(name)) registersRoute = true;
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+    if (registersRoute && !imported.has(rel)) {
       errors.push(
-        `src/http/${rel}.ts registers routes but is not imported in src/http/all-routes.ts — ` +
+        `src/http/${rel}.ts registers routes but is not imported in src/http/all-routes.ts: ` +
           `its routes escape the coverage check and OpenAPI. Add \`import "./${rel}";\`.`,
       );
     }
@@ -285,33 +316,37 @@ function checkRouteImports(): string[] {
 
 // ─── Run ─────────────────────────────────────────────────────────────────────
 
-const sections: Array<[string, string[]]> = [
-  ["Route-import completeness", checkRouteImports()],
-  ["MCP tools", checkTools()],
-  ["Permission verbs", checkVerbs()],
-  ["HTTP routes", checkRoutes()],
-];
+if (import.meta.main) {
+  // Side-effect import: populates routeRegistry before the runtime audits.
+  await import("../src/http/all-routes");
+  const sections: Array<[string, string[]]> = [
+    ["Route-import completeness", checkRouteImports(join(REPO_ROOT, "src/http"))],
+    ["MCP tools", checkTools()],
+    ["Permission verbs", checkVerbs()],
+    ["HTTP routes", checkRoutes()],
+  ];
 
-let failed = false;
-for (const [name, errors] of sections) {
-  if (errors.length > 0) {
-    failed = true;
-    console.error(`\nERROR: RBAC coverage — ${name} (${errors.length}):\n`);
-    for (const e of errors) console.error(`  - ${e}`);
+  let failed = false;
+  for (const [name, errors] of sections) {
+    if (errors.length > 0) {
+      failed = true;
+      console.error(`\nERROR: RBAC coverage: ${name} (${errors.length}):\n`);
+      for (const e of errors) console.error(`  - ${e}`);
+    }
   }
-}
 
-if (failed) {
-  console.error(
-    "\nEvery tool file and non-GET route needs an explicit RBAC decision " +
-      "(gate via can(), or a documented ungated reason). See the header of " +
-      "scripts/check-rbac-coverage.ts.",
+  if (failed) {
+    console.error(
+      "\nEvery tool file and non-GET route needs an explicit RBAC decision " +
+        "(gate via can(), or a documented ungated reason). See the header of " +
+        "scripts/check-rbac-coverage.ts.",
+    );
+    process.exit(1);
+  }
+
+  const nonGet = routeRegistry.filter((d) => d.method !== "get").length;
+  console.log(
+    `RBAC coverage check passed (${PERMISSION_VERBS.length} verbs live, ` +
+      `${nonGet} non-GET routes and all tool files have explicit posture).`,
   );
-  process.exit(1);
 }
-
-const nonGet = routeRegistry.filter((d) => d.method !== "get").length;
-console.log(
-  `RBAC coverage check passed (${PERMISSION_VERBS.length} verbs live, ` +
-    `${nonGet} non-GET routes and all tool files have explicit posture).`,
-);

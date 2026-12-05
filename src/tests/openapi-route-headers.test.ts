@@ -77,6 +77,7 @@ describe("runtime identity header in OpenAPI", () => {
       "POST /api/mcp-bridge",
       "POST /api/scripts/run",
       "POST /api/tasks",
+      "POST /api/tasks/batch",
       "POST /api/workflows",
       "POST /api/workflows/{id}/trigger",
       "POST /close",

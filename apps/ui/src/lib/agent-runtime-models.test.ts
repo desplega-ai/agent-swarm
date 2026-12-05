@@ -684,3 +684,73 @@ describe("fx harness models", () => {
     );
   });
 });
+
+describe("antigravity harness models", () => {
+  test("gates hosted Claude models on OAuth while Gemini models accept OAuth, GEMINI_API_KEY, or AGY_ADC_AUTH", () => {
+    const disabled = modelGroupsForHarness("antigravity", [], {});
+    const geminiDisabled = disabled.find((g) => g.provider === "Google Antigravity");
+    const claudeDisabled = disabled.find((g) => g.provider === "Google Antigravity (Claude)");
+    expect(geminiDisabled?.enabled).toBe(false);
+    expect(claudeDisabled?.enabled).toBe(false);
+    expect(geminiDisabled?.models.some((m) => m.id === "gemini-4-neon")).toBe(true);
+    expect(geminiDisabled?.models.every((m) => m.providerId === "google")).toBe(true);
+    expect(claudeDisabled?.models.some((m) => m.id === "claude-opus-5-5")).toBe(true);
+    expect(claudeDisabled?.models.every((m) => m.providerId === "anthropic")).toBe(true);
+    // Every ModelOption.provider must match its enclosing ModelGroup.provider so Save enables.
+    for (const group of disabled) {
+      expect(group.models.every((m) => m.provider === group.provider)).toBe(true);
+    }
+
+    // Explicit AGY_ADC_AUTH="false" must NOT enable Antigravity.
+    const adcFalse = modelGroupsForHarness(
+      "antigravity",
+      [{ key: "AGY_ADC_AUTH", value: "false" }] as SwarmConfig[],
+      {},
+    );
+    expect(adcFalse.every((g) => !g.enabled)).toBe(true);
+
+    // GEMINI_API_KEY and AGY_ADC_AUTH enable Gemini models ONLY, NOT hosted Claude models.
+    for (const presence of [{ GEMINI_API_KEY: true }, { AGY_ADC_AUTH: true }]) {
+      const groups = modelGroupsForHarness("antigravity", [], presence);
+      expect(groups.find((g) => g.provider === "Google Antigravity")?.enabled).toBe(true);
+      expect(groups.find((g) => g.provider === "Google Antigravity (Claude)")?.enabled).toBe(false);
+    }
+
+    // Antigravity OAuth enables BOTH Gemini and hosted Claude models.
+    const oauthPresence = modelGroupsForHarness("antigravity", [], { ANTIGRAVITY_OAUTH: true });
+    expect(oauthPresence.find((g) => g.provider === "Google Antigravity")?.enabled).toBe(true);
+    expect(oauthPresence.find((g) => g.provider === "Google Antigravity (Claude)")?.enabled).toBe(
+      true,
+    );
+
+    for (const key of [
+      "ANTIGRAVITY_OAUTH",
+      "antigravity_oauth",
+      "antigravity_oauth_0",
+      "antigravity_oauth_2",
+    ]) {
+      const groups = modelGroupsForHarness(
+        "antigravity",
+        [{ key, value: "********" }] as SwarmConfig[],
+        {},
+      );
+      expect(groups.find((g) => g.provider === "Google Antigravity")?.enabled).toBe(true);
+      expect(groups.find((g) => g.provider === "Google Antigravity (Claude)")?.enabled).toBe(true);
+    }
+
+    expect(findKnownModel("gemini-4-neon")).toMatchObject({
+      id: "gemini-4-neon",
+      provider: "Google Antigravity",
+      providerId: "google",
+    });
+  });
+
+  test("effort levels keep low..xhigh and strip off", () => {
+    expect(effortLevelsFor("antigravity", "gemini-4-neon")).toEqual([
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+    ]);
+  });
+});

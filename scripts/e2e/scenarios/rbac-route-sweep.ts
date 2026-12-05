@@ -33,6 +33,7 @@ const skippedOperations = new Set([
   "POST /api/active-sessions/recover-orphaned-tasks",
   "POST /api/apps/{id}/actions/{name}",
   "POST /api/apps/{id}/sync",
+  "POST /api/antigravity-oauth/auth",
   "POST /api/codex-oauth/device",
   "POST /api/codex-oauth/device/{flowId}/poll",
   "POST /api/config/reload",

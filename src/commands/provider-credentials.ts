@@ -28,6 +28,8 @@ import {
 import { deriveDefaultRoute, validateRoute } from "@desplega/model-routing";
 import { ACP_TARGET_IDS, isAcpTarget } from "../providers/acp-target-catalog";
 import { checkAmpCredentials, liveTestAmpCredentials } from "../providers/amp-adapter";
+import { checkAntigravityCredentials } from "../providers/antigravity-adapter";
+import { hasAntigravityOAuthPoolSlots } from "../providers/antigravity-oauth/env-keys";
 import { checkClaudeCredentials } from "../providers/claude-adapter";
 import { checkClaudeManagedCredentials } from "../providers/claude-managed-adapter";
 import { checkCodexCredentials } from "../providers/codex-adapter";
@@ -51,10 +53,11 @@ import {
   CREDENTIAL_POOL_VARS,
   splitCredentialPool,
 } from "../utils/credentials";
-import { isEnvFlagEnabled } from "../utils/env-flag";
+import { isEnvFlagEnabled, parseEnvFlag } from "../utils/env-flag";
 import {
   checkAnthropicApiKey,
   checkDeepSeekApiKey,
+  checkGeminiApiKey,
   checkOpenAICompatibleProvider,
   checkOpenAiApiKey,
   checkOpenRouter,
@@ -68,6 +71,7 @@ import { scrubSecrets } from "../utils/secret-scrubber";
 export {
   checkAnthropicApiKey,
   checkDeepSeekApiKey,
+  checkGeminiApiKey,
   checkOpenAICompatibleProvider,
   checkOpenAiApiKey,
   checkOpenRouter,
@@ -88,7 +92,8 @@ export type SupportedProvider =
   | "cursor"
   | "amp"
   | "grok"
-  | "fx";
+  | "fx"
+  | "antigravity";
 
 /**
  * True when the pi harness authenticates against Bedrock rather than a provider
@@ -163,6 +168,7 @@ export const REQUIRED_CRED_VARS_BY_PROVIDER: Record<SupportedProvider, readonly 
   cursor: ["CURSOR_API_KEY"],
   grok: ["XAI_API_KEY", "OPENROUTER_API_KEY"],
   fx: ["OPENROUTER_API_KEY", "OPENAI_API_KEY", "AI_GATEWAY_API_KEY"],
+  antigravity: ["ANTIGRAVITY_OAUTH", "GEMINI_API_KEY"],
 };
 
 type CredentialChecker = (
@@ -177,6 +183,7 @@ export const CREDENTIAL_PROVIDER_CHECKERS: Record<SupportedProvider, CredentialC
   cursor: (env) => checkCursorCredentials(env),
   grok: (env) => checkGrokCredentials(env),
   fx: (env) => checkFxCredentials(env),
+  antigravity: (env, opts) => checkAntigravityCredentials(env, opts),
   claude: (env) => checkClaudeCredentials(env),
   "claude-managed": (env) => checkClaudeManagedCredentials(env),
   codex: (env, opts) => checkCodexCredentials(env, opts),
@@ -667,12 +674,35 @@ export async function validateProviderCredentials(
           latency_ms: Date.now() - startedAt,
         };
       }
+      case "antigravity": {
+        if (hasAntigravityOAuthPoolSlots(env) || env.ANTIGRAVITY_OAUTH?.trim()) {
+          return presenceCheckOk();
+        }
+        const geminiKey = env.GEMINI_API_KEY?.trim();
+        if (geminiKey) {
+          return checkEachKey("GEMINI_API_KEY", geminiKey, (member) =>
+            checkGeminiApiKey(member, { env }),
+          );
+        }
+        if (parseEnvFlag(env.AGY_ADC_AUTH, false)) {
+          return presenceCheckOk();
+        }
+        if (checkAntigravityCredentials(env).ready) {
+          return presenceCheckOk();
+        }
+        return {
+          ok: false,
+          error:
+            "Sign in with Google Antigravity, set GEMINI_API_KEY, or enable AGY_ADC_AUTH=true.",
+          latency_ms: Date.now() - startedAt,
+        };
+      }
       case "acp":
         return presenceCheckOk();
       default:
         return {
           ok: false,
-          error: `Unknown provider "${provider}". Supported: claude, claude-managed, codex, devin, opencode, pi, acp, dsh, cursor, amp, grok, fx.`,
+          error: `Unknown provider "${provider}". Supported: claude, claude-managed, codex, devin, opencode, pi, acp, dsh, cursor, amp, grok, fx, antigravity.`,
           latency_ms: Date.now() - startedAt,
         };
     }

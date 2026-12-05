@@ -74,6 +74,8 @@ const ROUTING_PREFIXES_BY_PROVIDER: Record<PricingProvider, readonly string[]> =
   // connection), `vercel/<vendor>/<id>` (AI Gateway) or a bare OpenAI id.
   // Stripping the route prefix lands the first two on `<vendor>/<id>` rows.
   fx: ["openrouter/", "vercel/"],
+  // Antigravity runs bare Gemini and hosted Claude ids (optionally prefixed).
+  antigravity: ["google/", "anthropic/"],
   // Keys are already `<host>/<model>`; the host is part of the price.
   "system-one": [],
 };

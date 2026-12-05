@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Agent Swarm API",
-    "version": "2.16.7",
+    "version": "2.17.1",
     "description": "Multi-agent orchestration API for Claude Code, Codex, and Gemini CLI. Enables task distribution, agent communication, and service discovery.\n\nMCP tools are documented separately in [MCP.md](./MCP.md)."
   },
   "servers": [
@@ -300,6 +300,25 @@
               "type": "string"
             },
             "default": []
+          },
+          "onDependencyFailed": {
+            "type": "string",
+            "enum": [
+              "cascade",
+              "hold"
+            ],
+            "default": "cascade",
+            "description": "Policy when a dependency in `dependsOn` fails or is cancelled: `cascade` (default) cascade-fails this task; `hold` leaves this task open so reopening and completing the failed dependency can unblock it."
+          },
+          "claimEpoch": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Monotonic claim/reopen epoch incremented on each start, claim, and reopen."
+          },
+          "reopenCount": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Number of times this task has been reopened in place after failure."
           },
           "offeredTo": {
             "type": "string"
@@ -680,7 +699,8 @@
               "amp",
               "cursor",
               "grok",
-              "fx"
+              "fx",
+              "antigravity"
             ]
           },
           "providerMeta": {
@@ -755,7 +775,8 @@
               "amp",
               "cursor",
               "grok",
-              "fx"
+              "fx",
+              "antigravity"
             ]
           },
           "capabilities": {
@@ -974,7 +995,8 @@
               "amp",
               "cursor",
               "grok",
-              "fx"
+              "fx",
+              "antigravity"
             ]
           },
           "harnessProvider": {
@@ -995,6 +1017,7 @@
               "cursor",
               "grok",
               "fx",
+              "antigravity",
               null
             ]
           },
@@ -1308,6 +1331,7 @@
               "cursor",
               "grok",
               "fx",
+              "antigravity",
               null
             ],
             "default": null
@@ -3840,6 +3864,8 @@
               "task_recovery_authorization",
               "task_model_group_resolved",
               "task_dependency_repointed",
+              "task_dependency_held",
+              "task_reopened",
               "task_released",
               "task_deferred_wait_woke",
               "task_follow_up_suppressed",
@@ -4294,6 +4320,7 @@
               "cursor",
               "grok",
               "fx",
+              "antigravity",
               "system-one"
             ]
           },
@@ -4904,6 +4931,7 @@
               "cursor",
               "grok",
               "fx",
+              "antigravity",
               null
             ]
           },
@@ -15005,7 +15033,8 @@
                       "amp",
                       "cursor",
                       "grok",
-                      "fx"
+                      "fx",
+                      "antigravity"
                     ]
                   },
                   "harness_provider": {
@@ -15022,7 +15051,8 @@
                       "amp",
                       "cursor",
                       "grok",
-                      "fx"
+                      "fx",
+                      "antigravity"
                     ]
                   },
                   "runtimeInstanceId": {
@@ -15375,7 +15405,8 @@
                       "amp",
                       "cursor",
                       "grok",
-                      "fx"
+                      "fx",
+                      "antigravity"
                     ]
                   }
                 },
@@ -15598,7 +15629,8 @@
                       "amp",
                       "cursor",
                       "grok",
-                      "fx"
+                      "fx",
+                      "antigravity"
                     ]
                   },
                   "model": {
@@ -16867,6 +16899,7 @@
                         "cursor",
                         "grok",
                         "fx",
+                        "antigravity",
                         null
                       ]
                     },
@@ -16888,6 +16921,7 @@
                         "cursor",
                         "grok",
                         "fx",
+                        "antigravity",
                         null
                       ]
                     },
@@ -17066,6 +17100,7 @@
                               "cursor",
                               "grok",
                               "fx",
+                              "antigravity",
                               null
                             ]
                           },
@@ -17087,6 +17122,7 @@
                               "cursor",
                               "grok",
                               "fx",
+                              "antigravity",
                               null
                             ]
                           },
@@ -21812,6 +21848,713 @@
           },
           "409": {
             "description": "Caller does not hold the slot's refresh lock",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/antigravity-oauth/auth": {
+      "post": {
+        "summary": "Start an Antigravity Google OAuth sign-in flow",
+        "tags": [
+          "Antigravity OAuth"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-rbac": {
+          "permission": "config.write.any"
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {}
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OAuth sign-in flow started",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "flowId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "authorizationUrl": {
+                      "type": "string",
+                      "format": "uri"
+                    },
+                    "expiresAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "mode": {
+                      "type": "string",
+                      "enum": [
+                        "cli",
+                        "direct"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "flowId",
+                    "authorizationUrl",
+                    "expiresAt",
+                    "mode"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Config administration required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Interactive Antigravity sign-in is unavailable on this API host",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many Antigravity sign-in flows are starting concurrently",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Failed to start Antigravity sign-in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/antigravity-oauth/auth/{flowId}/complete": {
+      "post": {
+        "summary": "Complete an Antigravity Google OAuth flow with the pasted authorization code or URL",
+        "tags": [
+          "Antigravity OAuth"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-rbac": {
+          "permission": "config.write.any"
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "flowId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "slot": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100
+                  }
+                },
+                "required": [
+                  "code"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Antigravity OAuth completion status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "complete",
+                        "failed",
+                        "expired"
+                      ]
+                    },
+                    "slot": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "email": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "status"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid code or state mismatch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Config administration required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown sign-in flow",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Antigravity sign-in flow was cancelled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Google token exchange failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/antigravity-oauth/auth/{flowId}": {
+      "delete": {
+        "summary": "Cancel an in-progress Antigravity Google OAuth flow",
+        "tags": [
+          "Antigravity OAuth"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-rbac": {
+          "permission": "config.write.any"
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "flowId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Flow cancelled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "cancelled": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "cancelled"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Config administration required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/antigravity-oauth/accounts": {
+      "get": {
+        "summary": "List stored Antigravity Google accounts",
+        "tags": [
+          "Antigravity OAuth"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-rbac": {
+          "permission": "config.read.secrets"
+        },
+        "responses": {
+          "200": {
+            "description": "Stored account metadata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "accounts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "slot": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "configKey": {
+                            "type": "string"
+                          },
+                          "suffix": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "email": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "authMethod": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "enum": [
+                              "consumer",
+                              "enterprise",
+                              null
+                            ]
+                          },
+                          "tier": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "ok",
+                              "needs_login",
+                              "unchecked"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "slot",
+                          "configKey",
+                          "suffix",
+                          "email",
+                          "authMethod",
+                          "tier",
+                          "status"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "accounts"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller cannot read all secrets",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Store an Antigravity Google account, allocating the first free slot atomically",
+        "tags": [
+          "Antigravity OAuth"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-rbac": {
+          "permission": "config.write.any"
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "credentials": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      {
+                        "type": "object",
+                        "additionalProperties": {}
+                      }
+                    ]
+                  },
+                  "slot": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100
+                  }
+                },
+                "required": [
+                  "credentials"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Stored account slot and updated account list",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "slot": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "configKey": {
+                      "type": "string"
+                    },
+                    "duplicateSlots": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    },
+                    "accounts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "slot": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "configKey": {
+                            "type": "string"
+                          },
+                          "suffix": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "email": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "authMethod": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "enum": [
+                              "consumer",
+                              "enterprise",
+                              null
+                            ]
+                          },
+                          "tier": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "ok",
+                              "needs_login",
+                              "unchecked"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "slot",
+                          "configKey",
+                          "suffix",
+                          "email",
+                          "authMethod",
+                          "tier",
+                          "status"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "slot",
+                    "configKey",
+                    "duplicateSlots",
+                    "accounts"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid Antigravity OAuth credentials payload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Config administration and permission to read all secrets required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No Antigravity OAuth slots are available",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/antigravity-oauth/accounts/{slot}": {
+      "delete": {
+        "summary": "Remove a stored Antigravity Google account",
+        "tags": [
+          "Antigravity OAuth"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-rbac": {
+          "permission": "config.delete.any"
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 100
+            },
+            "required": false,
+            "name": "slot",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Remaining accounts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "accounts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "slot": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "configKey": {
+                            "type": "string"
+                          },
+                          "suffix": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "email": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "authMethod": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "enum": [
+                              "consumer",
+                              "enterprise",
+                              null
+                            ]
+                          },
+                          "tier": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "ok",
+                              "needs_login",
+                              "unchecked"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "slot",
+                          "configKey",
+                          "suffix",
+                          "email",
+                          "authMethod",
+                          "tier",
+                          "status"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "accounts"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Config administration and permission to read all secrets required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Account slot does not exist",
             "content": {
               "application/json": {
                 "schema": {
@@ -35518,7 +36261,8 @@
                 "amp",
                 "cursor",
                 "grok",
-                "fx"
+                "fx",
+                "antigravity"
               ]
             },
             "required": false,
@@ -35559,7 +36303,8 @@
                               "amp",
                               "cursor",
                               "grok",
-                              "fx"
+                              "fx",
+                              "antigravity"
                             ]
                           },
                           "model": {
@@ -35756,7 +36501,8 @@
                       "amp",
                       "cursor",
                       "grok",
-                      "fx"
+                      "fx",
+                      "antigravity"
                     ]
                   },
                   "model": {
@@ -35850,7 +36596,8 @@
                         "amp",
                         "cursor",
                         "grok",
-                        "fx"
+                        "fx",
+                        "antigravity"
                       ]
                     },
                     "model": {
@@ -36083,7 +36830,8 @@
                         "amp",
                         "cursor",
                         "grok",
-                        "fx"
+                        "fx",
+                        "antigravity"
                       ]
                     },
                     "model": {
@@ -36361,7 +37109,8 @@
                         "amp",
                         "cursor",
                         "grok",
-                        "fx"
+                        "fx",
+                        "antigravity"
                       ]
                     },
                     "model": {
@@ -36797,7 +37546,8 @@
                               "amp",
                               "cursor",
                               "grok",
-                              "fx"
+                              "fx",
+                              "antigravity"
                             ]
                           },
                           "tier": {
@@ -39521,7 +40271,8 @@
                               "amp",
                               "cursor",
                               "grok",
-                              "fx"
+                              "fx",
+                              "antigravity"
                             ]
                           },
                           "providers": {
@@ -39543,7 +40294,8 @@
                                     "amp",
                                     "cursor",
                                     "grok",
-                                    "fx"
+                                    "fx",
+                                    "antigravity"
                                   ]
                                 },
                                 "state": {
@@ -39970,7 +40722,8 @@
                       "amp",
                       "cursor",
                       "grok",
-                      "fx"
+                      "fx",
+                      "antigravity"
                     ]
                   }
                 },
@@ -40684,7 +41437,8 @@
                                   "amp",
                                   "cursor",
                                   "grok",
-                                  "fx"
+                                  "fx",
+                                  "antigravity"
                                 ]
                               },
                               "state": {
@@ -41952,7 +42706,8 @@
                                   "amp",
                                   "cursor",
                                   "grok",
-                                  "fx"
+                                  "fx",
+                                  "antigravity"
                                 ]
                               },
                               "state": {
@@ -42927,6 +43682,18 @@
           {
             "schema": {
               "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            },
+            "required": false,
+            "name": "readyOnly",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
               "format": "date-time"
             },
             "required": false,
@@ -43236,7 +44003,8 @@
                                   "amp",
                                   "cursor",
                                   "grok",
-                                  "fx"
+                                  "fx",
+                                  "antigravity"
                                 ]
                               },
                               "requestedByUserId": {
@@ -43473,7 +44241,16 @@
                     "type": "array",
                     "items": {
                       "type": "string"
-                    }
+                    },
+                    "maxItems": 1000
+                  },
+                  "onDependencyFailed": {
+                    "type": "string",
+                    "enum": [
+                      "cascade",
+                      "hold"
+                    ],
+                    "description": "Policy when a dependency in `dependsOn` fails or is cancelled: `cascade` (default) cascade-fails this task; `hold` leaves this task open so reopening and completing the failed dependency can unblock it."
                   },
                   "offeredTo": {
                     "type": "string"
@@ -43675,6 +44452,439 @@
         }
       }
     },
+    "/api/tasks/batch": {
+      "post": {
+        "summary": "Create a batch DAG of tasks atomically",
+        "description": "Creates 1-50 tasks with optional symbolic plan keys and intra-plan or external UUID dependencies in a single storage transaction. Validates unknown keys, duplicate keys, cycles, external dependencies, models, profiles, routing, and permissions before writing any task.",
+        "tags": [
+          "Tasks"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-rbac": {
+          "permission": "task.create.own"
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[\\x21-\\x7E]{1,255}$",
+              "description": "Optional client-generated key, 1-255 visible ASCII characters (a UUID works). The first request the server accepts under a key creates all tasks in the plan atomically (a replay returns those tasks as they are now); a retry with the same key and an equivalent body gets that request's status and body back (with `Idempotent-Replayed: true`) and changes nothing. The key is scoped to the caller's identity and this operation; it is not a credential. The same key with a different body is a 409. A request rejected before it is accepted (validation, auth, not found, disabled) does not use up the key. Accepted keys do not expire."
+            },
+            "required": false,
+            "description": "Optional client-generated key, 1-255 visible ASCII characters (a UUID works). The first request the server accepts under a key creates all tasks in the plan atomically (a replay returns those tasks as they are now); a retry with the same key and an equivalent body gets that request's status and body back (with `Idempotent-Replayed: true`) and changes nothing. The key is scoped to the caller's identity and this operation; it is not a credential. The same key with a different body is a 409. A request rejected before it is accepted (validation, auth, not found, disabled) does not use up the key. Accepted keys do not expire.",
+            "name": "Idempotency-Key",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "tasks": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "key": {
+                          "type": "string",
+                          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$",
+                          "description": "Optional symbolic local key within this plan (e.g. 'fix', 'review'). Unique within the plan and referenced by sibling tasks via dependsOn: [{ key }]. Distinct from assetKey (AgentTask.key)."
+                        },
+                        "task": {
+                          "type": "string",
+                          "minLength": 1,
+                          "description": "The task description."
+                        },
+                        "dependsOn": {
+                          "type": "array",
+                          "items": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "format": "uuid",
+                                "description": "UUID of an existing task this task depends on."
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "key": {
+                                    "type": "string",
+                                    "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$",
+                                    "description": "Symbolic key of another task in this same plan."
+                                  }
+                                },
+                                "required": [
+                                  "key"
+                                ],
+                                "additionalProperties": false,
+                                "description": "Symbolic reference to a sibling task in the same plan."
+                              }
+                            ]
+                          },
+                          "maxItems": 100,
+                          "description": "Dependencies that must complete before this task starts (max 100): existing task UUID strings and/or { key } symbolic references to sibling tasks in this batch."
+                        },
+                        "agentId": {
+                          "type": "string",
+                          "minLength": 1,
+                          "description": "Explicit agent ID to assign or offer this task to. Omit to create an unassigned pool task."
+                        },
+                        "routingReason": {
+                          "type": "string",
+                          "enum": [
+                            "skill",
+                            "continuity",
+                            "overflow",
+                            "human_pinned",
+                            "reroute_fault"
+                          ],
+                          "description": "Why this agent was selected. Required when agentId is supplied; omit for pool routing."
+                        },
+                        "routingNote": {
+                          "type": "string",
+                          "maxLength": 200,
+                          "description": "Why this worker fits the task. On MCP, required when agentId is supplied (10-200 chars trimmed)."
+                        },
+                        "offerMode": {
+                          "type": "boolean",
+                          "description": "If true, offer the task to agentId instead of direct assignment. Requires agentId."
+                        },
+                        "taskType": {
+                          "type": "string",
+                          "maxLength": 50,
+                          "description": "Task type (e.g. 'bug', 'feature', 'review')."
+                        },
+                        "tags": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "Tags for filtering."
+                        },
+                        "requiredCapabilities": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "Capabilities required for pool routing."
+                        },
+                        "leadOnly": {
+                          "type": "boolean",
+                          "description": "If true, only Lead agents may be assigned, offered, or claim this task."
+                        },
+                        "priority": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 100,
+                          "description": "Priority 0-100 (default: 50)."
+                        },
+                        "parentTaskId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "description": "Parent task ID for session and context inheritance. Overrides plan-level parentTaskId."
+                        },
+                        "dir": {
+                          "type": "string",
+                          "minLength": 1,
+                          "description": "Working directory (absolute path)."
+                        },
+                        "vcsRepo": {
+                          "type": "string",
+                          "minLength": 1,
+                          "description": "VCS repo identifier (e.g. 'owner/repo' or repo URL)."
+                        },
+                        "model": {
+                          "type": "string",
+                          "minLength": 1,
+                          "description": "Concrete model override for this task."
+                        },
+                        "modelTier": {
+                          "type": "string",
+                          "enum": [
+                            "smol",
+                            "regular",
+                            "smart",
+                            "ultra"
+                          ],
+                          "description": "Deprecated portable model tier."
+                        },
+                        "allowCustomModel": {
+                          "type": "boolean",
+                          "description": "Accept a model id not listed in the model catalog."
+                        },
+                        "effort": {
+                          "type": "string",
+                          "enum": [
+                            "off",
+                            "low",
+                            "medium",
+                            "high",
+                            "xhigh",
+                            "max"
+                          ],
+                          "description": "Reasoning effort override for this task."
+                        },
+                        "profile": {
+                          "type": "string",
+                          "minLength": 1,
+                          "description": "Model profile name."
+                        },
+                        "modelGroup": {
+                          "type": "string",
+                          "minLength": 1,
+                          "description": "Model group name."
+                        },
+                        "slackChannelId": {
+                          "type": "string",
+                          "minLength": 1,
+                          "description": "Slack channel ID for progress updates. Set together with slackThreadTs."
+                        },
+                        "slackThreadTs": {
+                          "type": "string",
+                          "minLength": 1,
+                          "description": "Slack thread timestamp. Required with slackChannelId."
+                        },
+                        "slackUserId": {
+                          "type": "string",
+                          "description": "Slack user ID of the original requester."
+                        },
+                        "overrideSlackContext": {
+                          "type": "boolean",
+                          "description": "Explicitly route this task's Slack updates to a different channel/thread than its parent. Requires slackChannelId and slackThreadTs."
+                        },
+                        "requestedByUserId": {
+                          "type": "string",
+                          "pattern": "^[a-f0-9]{32}$",
+                          "description": "Registered requester ID (32 lowercase hexadecimal characters)."
+                        },
+                        "followUpConfig": {
+                          "allOf": [
+                            {
+                              "$ref": "#/components/schemas/FollowUpConfig"
+                            },
+                            {
+                              "description": "Control the lead follow-up created when this task finishes."
+                            }
+                          ]
+                        },
+                        "outputSchema": {
+                          "type": "object",
+                          "additionalProperties": {},
+                          "description": "Optional JSON Schema the assignee's final output must satisfy."
+                        },
+                        "assetKey": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 255,
+                          "description": "Logical asset namespace key stored on AgentTask.key (inherits parent namespace when omitted). Separate from symbolic plan key."
+                        },
+                        "source": {
+                          "type": "string",
+                          "enum": [
+                            "mcp",
+                            "slack",
+                            "api",
+                            "ui",
+                            "github",
+                            "gitlab",
+                            "azure-devops",
+                            "bitbucket",
+                            "agentmail",
+                            "system",
+                            "schedule",
+                            "workflow",
+                            "linear",
+                            "jira",
+                            "comb",
+                            "chat",
+                            "alert"
+                          ],
+                          "description": "Task origin source (default: 'api')."
+                        },
+                        "contextKey": {
+                          "type": "string",
+                          "description": "External conversation or tracker context key."
+                        }
+                      },
+                      "required": [
+                        "task"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "minItems": 1,
+                    "maxItems": 50,
+                    "description": "Ordered list of task specs forming a DAG (1-50 tasks)."
+                  },
+                  "idempotencyKey": {
+                    "type": "string",
+                    "pattern": "^[\\x21-\\x7E]{1,255}$",
+                    "description": "Optional plan-level idempotency key (1-255 visible ASCII chars). May also be passed via the Idempotency-Key HTTP header."
+                  },
+                  "parentTaskId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "Optional default parentTaskId for tasks in this plan that omit parentTaskId."
+                  }
+                },
+                "required": [
+                  "tasks"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Idempotent replay of an accepted task plan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "tasks": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/AgentTask"
+                      }
+                    },
+                    "keyMap": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "replayed": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "tasks",
+                    "keyMap",
+                    "replayed"
+                  ]
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Task plan created atomically",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "tasks": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/AgentTask"
+                      }
+                    },
+                    "keyMap": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "replayed": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "tasks",
+                    "keyMap",
+                    "replayed"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error, unknown field, duplicate/unknown plan key, dependency cycle, missing/failed/cancelled dependency, unknown agent/model/repo, or malformed/conflicting Idempotency-Key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Parent/session/dependency access denied, unauthorized chat-thread or Slack-thread binding, routing requirements reject an assignment, or an Idempotency-Key replay of tasks whose session the caller can no longer read",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Idempotency-Key was already used for a different request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "One or more tasks created under this Idempotency-Key were deleted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Task creation blocked by an extension",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "extension": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name"
+                      ]
+                    },
+                    "taskIndex": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "extension"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/tasks/{id}/promote-draft": {
       "post": {
         "summary": "Promote a draft task out of the pre-dispatch draft state",
@@ -43823,7 +45033,8 @@
                           "amp",
                           "cursor",
                           "grok",
-                          "fx"
+                          "fx",
+                          "antigravity"
                         ]
                       },
                       "model": {
@@ -43969,6 +45180,113 @@
           },
           "404": {
             "description": "Task not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/tasks/{id}/reopen": {
+      "post": {
+        "summary": "Reopen a failed task in place",
+        "description": "Transitions a `failed` task back to `pending` (if assigned to an existing agent, or when `agentId` is given) or `unassigned` (if unassigned, if the previous assignee no longer exists, or when `unassign: true`). Clears terminal fields (`finishedAt`, `failureReason`, `statusKind`, `output`, `notifiedAt`) while recording a `task_reopened` history entry. Refuses non-failed tasks and workflow-owned tasks (`workflowRunId` / `workflowRunStepId`).",
+        "tags": [
+          "Tasks"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-rbac": {
+          "permission": "task.action.own"
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1000
+                  },
+                  "unassign": {
+                    "type": "boolean"
+                  },
+                  "agentId": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Task reopened",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "task": {
+                      "$ref": "#/components/schemas/AgentTask"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "task"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error, task is not failed, task is workflow-owned, or target agent is an extension identity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller does not own this task, agent caller is neither a lead nor the task creator, or target agent violates task routing affinity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Task or target agent not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -45017,7 +46335,8 @@
                               "amp",
                               "cursor",
                               "grok",
-                              "fx"
+                              "fx",
+                              "antigravity"
                             ]
                           },
                           "requestedByUserId": {
@@ -45152,6 +46471,10 @@
                   "progress": {
                     "type": "string",
                     "minLength": 1
+                  },
+                  "claimEpoch": {
+                    "type": "integer",
+                    "minimum": 0
                   }
                 },
                 "required": [
@@ -45195,6 +46518,16 @@
           },
           "404": {
             "description": "Task not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale task claim epoch",
             "content": {
               "application/json": {
                 "schema": {
@@ -45268,8 +46601,13 @@
                       "amp",
                       "cursor",
                       "grok",
-                      "fx"
+                      "fx",
+                      "antigravity"
                     ]
+                  },
+                  "claimEpoch": {
+                    "type": "integer",
+                    "minimum": 0
                   }
                 },
                 "required": [
@@ -49340,6 +50678,7 @@
                 "cursor",
                 "grok",
                 "fx",
+                "antigravity",
                 "system-one"
               ]
             },
@@ -49430,6 +50769,7 @@
                 "cursor",
                 "grok",
                 "fx",
+                "antigravity",
                 "system-one"
               ]
             },
@@ -49550,6 +50890,7 @@
                 "cursor",
                 "grok",
                 "fx",
+                "antigravity",
                 "system-one"
               ]
             },
@@ -49641,6 +50982,7 @@
                 "cursor",
                 "grok",
                 "fx",
+                "antigravity",
                 "system-one"
               ]
             },
@@ -60640,6 +61982,7 @@
                       "cursor",
                       "grok",
                       "fx",
+                      "antigravity",
                       null
                     ]
                   },
@@ -60778,6 +62121,7 @@
                       "cursor",
                       "grok",
                       "fx",
+                      "antigravity",
                       "system-one"
                     ]
                   },
@@ -64131,7 +65475,8 @@
                                       "amp",
                                       "cursor",
                                       "grok",
-                                      "fx"
+                                      "fx",
+                                      "antigravity"
                                     ]
                                   },
                                   "requestedByUserId": {
@@ -83298,7 +84643,8 @@
                       "amp",
                       "cursor",
                       "grok",
-                      "fx"
+                      "fx",
+                      "antigravity"
                     ]
                   },
                   "maxTasks": {
