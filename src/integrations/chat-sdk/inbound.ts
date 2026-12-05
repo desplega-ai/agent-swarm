@@ -507,7 +507,7 @@ export async function flushChatThread(
         },
         {},
         getExecutorRegistry(),
-        { alreadyAuthenticated: true },
+        { alreadyAuthenticated: true, detach: adapter === "rocketchat" },
       );
       if (result.skipped) {
         // Header or body filter, or the events allowlist, dropped the delivery.

@@ -190,6 +190,8 @@ export interface HandleWebhookTriggerOptions {
   alreadyAuthenticated?: boolean;
   /** Canonical user resolved by an authenticated integration ingress. */
   requestedByUserId?: string;
+  /** Return after admission; let the engine supervise the graph walk in background. */
+  detach?: boolean;
 }
 
 /**
@@ -269,6 +271,7 @@ export async function handleWebhookTrigger(
   const runId = await startWorkflowExecution(workflow, triggerData, registry, {
     triggerType: "event",
     requestedByUserId: options.requestedByUserId,
+    detach: options.detach,
     accept: async (result) => {
       admitted = result.admitted;
     },

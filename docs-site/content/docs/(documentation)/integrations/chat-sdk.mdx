@@ -306,7 +306,7 @@ The adapter verifies the `token` field of each webhook payload against `webhookT
 
    Optional receipts do not consume shutdown's inbound-drain budget. A held warning may finish after shutdown/reload and keeps its slot meanwhile; four stuck operations suppress optional receipts until they settle or the process restarts, rather than building a queue or blocking work.
 
-   Workflow receipts use the dispatch admission result, not the presence or final status of a run record: setup/readiness/input rejection and cooldown skips are not acceptance, even when they reuse a failure record. If a pending receipt fails after the adapter has been stopped or replaced, its warning is suppressed rather than sent through the new integration.
+   Workflow receipts use the dispatch admission result, not the presence or final status of a run record: setup/readiness/input rejection and cooldown skips are not acceptance, even when they reuse a failure record. Rocket.Chat dispatch uses the engine's detached mode, so an admitted run receives its receipt without waiting for a long first node; other webhook callers keep their existing execution mode. If a pending receipt fails after the adapter has been stopped or replaced, its warning is suppressed rather than sent through the new integration.
 
    To get the text steering acknowledgement on a Telegram channel as well, store `{ "textAcks": true }` under the channel id (for example `telegram:-100123`) in the KV namespace `integrations:chat:channel-settings`:
 

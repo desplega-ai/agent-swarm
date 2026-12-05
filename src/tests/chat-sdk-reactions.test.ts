@@ -16,6 +16,7 @@ import { drainBackground } from "../integrations/chat-sdk/background";
 import { processPendingChatRelays, stopChatRelayWatcher } from "../integrations/chat-sdk/relay";
 import { getChatInstance, startChatSdk, stopChatSdk } from "../integrations/chat-sdk/runtime";
 import { chatSdkContextKey } from "../tasks/context-key";
+import { getExecutorRegistry } from "../workflows";
 import {
   flushChatBuffers,
   postRocketChatUpdate,
@@ -196,6 +197,65 @@ test("workflow setup rejection, including reused failure records, gets no receip
     [workflow.id],
   );
   expect(runs).toEqual([{ status: "failed" }]);
+});
+
+test("workflow receipt arrives after admission while the first instant node is still running", async () => {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let entered!: () => void;
+  const started = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const executor = getExecutorRegistry().get("property-match");
+  const run = spyOn(executor, "run").mockImplementation(async () => {
+    entered();
+    await held;
+    return { status: "success", output: {} };
+  });
+  const workflow = await createWorkflow({
+    name: "slow-instant-receipt",
+    definition: { nodes: [{ id: "held", type: "property-match", config: {} }] },
+  });
+  await upsertKv({
+    namespace: "integrations:chat:channels",
+    key: "rocketchat:slow-instant",
+    value: { workflowId: workflow.id },
+    valueType: "json",
+  });
+  const { flushAllChatBuffers } = await import("../integrations/chat-sdk/thread-buffer");
+  await postRocketChatUpdate(rocketChatUpdate("slow-instant", { channel_id: "slow-instant" }));
+  const flush = flushAllChatBuffers();
+  try {
+    await started;
+    const rows = await getDbClient().query<{ status: string }>(
+      "SELECT status FROM workflow_runs WHERE workflowId = ?",
+      [workflow.id],
+    );
+    expect(rows).toEqual([{ status: "running" }]);
+    const deadline = Date.now() + 300;
+    while (reactions("slow-instant").length === 0 && Date.now() < deadline) await Bun.sleep(5);
+    expect(reactions("slow-instant")).toEqual([
+      { messageId: "slow-instant", emoji: "eyes", shouldReact: true },
+    ]);
+  } finally {
+    release();
+    await flush;
+    // Detached execution owns its own walk; let it settle before restoring the
+    // executor or allowing the suite to close its database.
+    const deadline = Date.now() + 2_000;
+    while (Date.now() < deadline) {
+      const row = await getDbClient().get<{ status: string }>(
+        "SELECT status FROM workflow_runs WHERE workflowId = ?",
+        [workflow.id],
+      );
+      if (row?.status !== "running") break;
+      await Bun.sleep(5);
+    }
+    await drainBackground(5_000);
+    run.mockRestore();
+  }
 });
 
 test("late reaction refusal cannot post an old thread warning through a replacement adapter", async () => {
