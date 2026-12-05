@@ -182,13 +182,13 @@ read -r -d '' CHECKS <<'JS'
 JS
 
 # A signature of the page plus "busy" while a loading state shows: an aria-busy region, an
-# indeterminate progressbar, a status that starts with "Loading", or a visible element that reads
+# indeterminate progressbar, a dashboard skeleton (data-slot="skeleton"), a status that starts with "Loading", or a visible element that reads
 # "Loading" or "Loading <something>…". A determinate progressbar (aria-valuenow) is a value, not a
 # loading state: it only joins the signature, so the page settles once it stops moving.
 read -r -d '' SETTLE <<'JS'
 (() => {
   const vis = (e) => e.checkVisibility({ opacityProperty: true, visibilityProperty: true });
-  const busy = [...document.querySelectorAll('[aria-busy="true"], [role="progressbar"]:not([aria-valuenow]), progress:indeterminate')].some(vis)
+  const busy = [...document.querySelectorAll('[aria-busy="true"], [role="progressbar"]:not([aria-valuenow]), progress:indeterminate, [data-slot="skeleton"]')].some(vis)
     || [...document.querySelectorAll('[role="status"]')].some((e) => /^\s*loading\b/i.test(e.getAttribute('aria-label') || e.textContent) && vis(e))
     || [...document.body.querySelectorAll('*')].some((e) => !e.children.length && /^\s*loading(\b.{0,40}(\.{3}|…))?\s*$/is.test(e.textContent) && vis(e));
   const values = [...document.querySelectorAll('[aria-valuenow], progress[value]')].map((e) => e.getAttribute('aria-valuenow') ?? e.value).join();
