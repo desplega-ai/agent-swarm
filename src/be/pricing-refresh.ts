@@ -1,10 +1,5 @@
 import { scrubSecrets } from "../utils/secret-scrubber";
-import {
-  createLogEntry,
-  getActivePricingRow,
-  type InsertPricingRowInput,
-  insertPricingRow,
-} from "./db";
+import { createLogEntry, getActivePricingRow } from "./db";
 import {
   applyOverlayPricingRows,
   buildCatalogEntries,
@@ -56,8 +51,9 @@ function logPricingRefreshError(message: string, err: unknown): void {
 }
 
 /**
- * The per-row reads and writes go through the async client helpers; inside the
- * transaction callback they are routed into the same open BEGIN.
+ * The per-row reads go through the async client helpers; inside the transaction
+ * callback they are routed into the same open BEGIN. The changed rows are
+ * written in multi-row INSERTs, not one statement per row.
  */
 async function insertChangedPricingRows(
   rows: PricingSeedRow[],
@@ -67,25 +63,25 @@ async function insertChangedPricingRows(
   unchanged: number;
 }> {
   return await getStorage().transaction(async () => {
-    let inserted = 0;
-    let unchanged = 0;
-
+    const changed: PricingSeedRow[] = [];
     for (const row of rows) {
       const existing = await getActivePricingRow(row.provider, row.model, row.tokenClass, now);
-      if (existing?.pricePerMillionUsd === row.pricePerMillionUsd) {
-        unchanged += 1;
-        continue;
-      }
-
-      const input: InsertPricingRowInput = {
-        ...row,
-        effectiveFrom: now,
-      };
-      await insertPricingRow(input);
-      inserted += 1;
+      if (existing?.pricePerMillionUsd !== row.pricePerMillionUsd) changed.push(row);
     }
 
-    return { inserted, unchanged };
+    const createdAt = Date.now();
+    await getStorage().repos.sessions.insertPricingRows(
+      changed.map((row) => ({
+        provider: row.provider,
+        model: row.model,
+        token_class: row.tokenClass,
+        effective_from: now,
+        price_per_million_usd: row.pricePerMillionUsd,
+        createdAt,
+        lastUpdatedAt: createdAt,
+      })),
+    );
+    return { inserted: changed.length, unchanged: rows.length - changed.length };
   });
 }
 

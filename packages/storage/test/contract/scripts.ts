@@ -520,11 +520,12 @@ export function scriptsContract(engine: ContractEngine): void {
         created_by: null,
         updated_by: null,
         apiEndpointId: null,
-        sourceStepId: null,
+        sourceStepId: "st1",
         parentScriptRunId: "r2",
         objectScriptId: null,
         objectId: null,
         objectMethod: null,
+        workflowRunId: "wr1",
       });
       expect((await repo.findScriptRun("r1"))?.storedSource).toBe("console.log(1)");
       const wide = { maxRows: 10, maxDepth: 10 };
@@ -553,6 +554,15 @@ export function scriptsContract(engine: ContractEngine): void {
         "r1",
       ]);
       expect(await repo.countScriptRuns({ status: "completed" })).toBe(1);
+      // A workflow step's row (workflowRunId set) splits from every direct run.
+      expect(await repo.listScriptRuns({ source: "workflow" }, 10, 0)).toMatchObject([
+        { id: "r3", workflowRunId: "wr1", sourceStepId: "st1" },
+      ]);
+      expect((await repo.listScriptRuns({ source: "direct" }, 10, 0)).map((r) => r.id)).toEqual([
+        "r2",
+        "r1",
+      ]);
+      expect(await repo.countScriptRuns({ source: "direct" })).toBe(2);
       expect(await repo.countActiveScriptRuns()).toBe(2);
       expect((await repo.listActiveScriptRuns()).map((r) => r.id)).toEqual(["r1", "r2"]);
       // An in-process inline run recorded `running` (an app action's root) is
@@ -577,6 +587,7 @@ export function scriptsContract(engine: ContractEngine): void {
         objectScriptId: null,
         objectId: null,
         objectMethod: null,
+        workflowRunId: null,
       });
       expect(await repo.findScriptRun("r4")).toMatchObject({ status: "running", finishedAt: null });
       expect(await repo.countActiveScriptRuns()).toBe(2);

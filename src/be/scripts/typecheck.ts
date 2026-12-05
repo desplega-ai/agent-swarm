@@ -546,7 +546,7 @@ export interface SwarmSdk {
   modelProfile_check(args: { agentId: string; profile: string }): Promise<unknown>;
   // --- slack ---
   slack_read(args?: { inboxMessageId?: string; taskId?: string; channelId?: string; threadTs?: string; limit?: number; includeFiles?: boolean }): Promise<unknown>;
-  slack_listChannels(args?: { types?: Array<"public" | "private" | "dm" | "mpim">; limit?: number }): Promise<unknown>;
+  slack_listChannels(args?: { types?: Array<"public" | "private" | "dm" | "mpim">; limit?: number; name?: string; cursor?: string }): Promise<unknown>;
   // --- chat sdk ---
   chat_readThread(args: { threadId: string; limit?: number }): Promise<unknown>;
   // --- messaging ---

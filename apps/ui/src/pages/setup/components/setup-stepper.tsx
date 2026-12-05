@@ -5,6 +5,7 @@ import {
   Check,
   Fingerprint,
   FolderOpen,
+  Footprints,
   type LucideIcon,
   Plug,
   Send,
@@ -31,6 +32,7 @@ const ROUND = { borderRadius: 9999 };
 const STEP_ICON: Record<OnboardingStepId, LucideIcon> = {
   connect: Plug,
   name: Fingerprint,
+  source: Footprints,
   ai: Sparkles,
   agents: Bot,
   memory: Brain,
@@ -59,11 +61,11 @@ export function SetupStepper({ steps, statuses, current, onSelect }: SetupSteppe
   return (
     <nav aria-label="Setup steps">
       <LayoutGroup id="setup-stepper">
-        <ol className="flex items-center gap-0.5 sm:gap-1.5">
+        <ol className="flex items-center sm:gap-1.5">
           {steps.map(({ id, label }, index) => {
             const previous = index > 0 ? statuses[steps[index - 1].id] : null;
             return (
-              <li key={id} className="flex items-center gap-0.5 sm:gap-1.5">
+              <li key={id} className="flex items-center sm:gap-1.5">
                 {previous ? <Connector status={previous} /> : null}
                 <StepMarker
                   number={index + 1}
@@ -90,7 +92,7 @@ function Connector({ status }: { status: OnboardingStepStatus }) {
       layout="position"
       transition={SPRING}
       aria-hidden="true"
-      className="relative block h-0.5 w-2 overflow-hidden rounded-full bg-border sm:w-4 md:w-5"
+      className="relative block h-0.5 w-1 overflow-hidden rounded-full bg-border sm:w-4 md:w-5"
     >
       <motion.span
         initial={false}
@@ -135,8 +137,8 @@ function StepMarker({
           aria-current={current ? "step" : undefined}
           aria-label={`Step ${number}: ${label}, ${current ? `current, ${word.toLowerCase()}` : word.toLowerCase()}`}
           className={cn(
-            // 36px slop: the marker pitch, so neighbours' hit areas meet but never overlap.
-            "hit-area relative isolate flex h-6 min-w-6 shrink-0 [--hit-size:36px] items-center justify-center font-mono text-[11px] leading-none outline-none transition-colors",
+            // Slop = the phone marker pitch (28px; 36px from sm), so neighbours' hit areas meet but never overlap.
+            "hit-area relative isolate flex h-6 min-w-6 shrink-0 [--hit-size:28px] sm:[--hit-size:36px] items-center justify-center font-mono text-[11px] leading-none outline-none transition-colors",
             "focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-offset-2 focus-visible:ring-offset-background",
             current
               ? cn(

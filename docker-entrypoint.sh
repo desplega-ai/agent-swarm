@@ -1,6 +1,12 @@
 #!/bin/bash
 set -e
 
+# Root runs this script, and the image PATH starts with directories the worker
+# user owns (~/.local/bin, ~/.bun/bin). Resolve commands from system directories
+# only while root; the final exec hands the image PATH back to the worker.
+WORKER_PATH="$PATH"
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
 # ─── Boot model ──────────────────────────────────────────────────────────────
 # Harness-credential validation is intentionally NON-FATAL here. The worker
 # process runs a TS-level wait loop (`src/commands/credential-wait.ts`) that
@@ -15,6 +21,22 @@ set -e
 #
 # See thoughts/taras/plans/2026-05-06-worker-credential-safe-loop.md.
 # ────────────────────────────────────────────────────────────────────────────
+
+# BEGIN drop_api_only_env (run by src/tests/entrypoint-api-only-env.test.ts — keep markers stable)
+# Only the API server reads these: the reserved encryption key and
+# ENV_EXPORT_RESTRICTED_KEYS (src/utils/config-env-export.ts). A deployment that
+# shares one Secret or env file with the API (the Helm chart's auth Secret)
+# still hands them to this container, so drop them before anything inherits them.
+API_ONLY_ENV_KEYS="SECRETS_ENCRYPTION_KEY SECRETS_ENCRYPTION_KEY_FILE \
+SLACK_APP_TOKEN SLACK_SIGNING_SECRET GITHUB_APP_PRIVATE_KEY GITHUB_WEBHOOK_SECRET \
+GITLAB_WEBHOOK_SECRET LINEAR_CLIENT_SECRET LINEAR_SIGNING_SECRET JIRA_CLIENT_SECRET \
+JIRA_WEBHOOK_TOKEN AZURE_DEVOPS_WEBHOOK_SECRET BITBUCKET_WEBHOOK_SECRET \
+AGENTMAIL_WEBHOOK_SECRET API_AGENT_FS_API_KEY TRANSCRIPTION_API_KEY"
+for api_only_key in $API_ONLY_ENV_KEYS; do
+    unset "$api_only_key"
+done
+unset api_only_key
+# END drop_api_only_env
 
 # Validate required environment variables based on provider
 HARNESS_PROVIDER="${HARNESS_PROVIDER:-claude}"
@@ -1180,4 +1202,4 @@ chown worker:worker "$WORKER_BOOTSTRAP" 2>/dev/null || true
 # PID 1, those orphans become unreaped zombies that accumulate for the life of
 # the container (one per orphaned grandchild, unbounded over uptime). tini
 # calls waitpid(-1) and reaps every orphan, and forwards signals to the worker.
-exec tini -- gosu worker "$WORKER_BOOTSTRAP" "$@"
+exec tini -- gosu worker env PATH="$WORKER_PATH" "$WORKER_BOOTSTRAP" "$@"

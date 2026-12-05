@@ -1392,12 +1392,23 @@ export type TaskAttachment = z.infer<typeof TaskAttachmentSchema>;
 // User Identity Types
 // ============================================================================
 
+export const UserTitleFields = {
+  title: z.string().optional().describe("Free-form profile title."),
+  role: z.string().optional().openapi({ deprecated: true }).describe("Deprecated alias for title."),
+};
+
+export function userTitleFieldsAgree({ title, role }: { title?: string; role?: string }): boolean {
+  return title === undefined || role === undefined || title === role;
+}
+
+export const USER_TITLE_CONFLICT = "title and role must match when both are provided";
+
 export const UserSchema = z
   .object({
     id: z.string(),
     name: z.string().min(1),
     email: z.string().optional(),
-    role: z.string().optional(),
+    ...UserTitleFields,
     notes: z.string().optional(),
     emailAliases: z.array(z.string()).default([]),
     preferredChannel: z.string().default("slack"),
@@ -2978,7 +2989,19 @@ export type ExecutorMeta = z.infer<typeof ExecutorMetaSchema> & {
    * effect should forward it so a timed-out step stops instead of finishing.
    */
   signal?: AbortSignal;
+  /**
+   * Runtime-only. The swarm-script executor writes the script name it looked
+   * up and the source it ran here, so the attempt's history row records what
+   * ran even when the catalog changes or the step fails before any output.
+   */
+  scriptRun?: ScriptRunCapture;
 };
+
+/** What one swarm-script execution resolved; see `ExecutorMeta.scriptRun`. */
+export interface ScriptRunCapture {
+  scriptName?: string;
+  source?: string;
+}
 
 // --- Validation ---
 
@@ -4070,6 +4093,10 @@ export const ScriptRunSchema = z
     requestedByUserId: z.string().optional(),
     /** Task whose session launched the run; the follow-up re-delegation guard reads it. */
     sourceTaskId: z.string().optional(),
+    /** Workflow step that ran this script (`workflowRunId` set) or whose script called it. */
+    sourceStepId: z.string().optional(),
+    /** Set only on the row of a workflow swarm-script step: the run that step belongs to. */
+    workflowRunId: z.string().optional(),
   })
   .openapi("ScriptRun");
 export type ScriptRun = z.infer<typeof ScriptRunSchema>;

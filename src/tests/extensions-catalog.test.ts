@@ -41,6 +41,7 @@ const BUNDLED_ENTRIES = [
   "notify-on-complete",
   "require-ticket-ref",
   "require-verification-note",
+  "slack-agent-router",
   "slack-reply-gate",
   "sql-admin-only",
   "task-digest",

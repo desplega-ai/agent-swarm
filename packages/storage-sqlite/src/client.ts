@@ -1,4 +1,4 @@
-import type { Database } from "bun:sqlite";
+import { Database } from "bun:sqlite";
 import { AsyncLocalStorage } from "node:async_hooks";
 import {
   type DbClient,
@@ -790,6 +790,11 @@ class BunSqliteClient implements DbClient {
         }),
     };
   }
+}
+
+/** Open an existing database without running API startup work. */
+export function openExistingSqlite(path: string, readOnly: boolean): Database {
+  return new Database(path, { readonly: readOnly, create: false });
 }
 
 /**

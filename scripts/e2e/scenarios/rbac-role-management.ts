@@ -27,6 +27,8 @@ async function assertStoredRoles(ctx: ScenarioContext, name: string) {
   const base = await loadDbFixture("base-db");
   const protectedRole = "fixture-protected";
   const protectedVerb = "session.read.all";
+  // Scripts Manage, stored by a release that had fewer Manage verbs.
+  const olderRole = "fixture-older";
   const { fixture } = editDbFixture(
     base,
     "rbac-role-section-overlap",
@@ -35,6 +37,15 @@ async function assertStoredRoles(ctx: ScenarioContext, name: string) {
         "fixture-extra",
         "fixture-extra",
         '["sessions","files"]',
+      ]);
+      db.run("INSERT INTO roles (id, name, sections) VALUES (?, ?, ?)", [
+        olderRole,
+        olderRole,
+        '["scripts"]',
+      ]);
+      db.run('INSERT INTO role_permissions ("roleId", verb) VALUES (?, ?)', [
+        olderRole,
+        "script.run",
       ]);
       db.run("INSERT INTO roles (id, name) VALUES (?, ?)", [protectedRole, protectedRole]);
       db.run('INSERT INTO role_permissions ("roleId", verb) VALUES (?, ?)', [
@@ -68,6 +79,18 @@ async function assertStoredRoles(ctx: ScenarioContext, name: string) {
         { sections: null, updated_by: adminId },
       ),
       "description-only PATCH keeps the stored sections and records the editor",
+    );
+    const older = await api("PATCH", `${rolesPath}/${olderRole}`, {
+      body: { sections: ["scripts"] },
+    });
+    expectStatus(older, [200], "edit the pages of a role that misses a newer Manage verb");
+    const { areas, verbs } = asRecord(older.json);
+    expect(
+      asRecord(areas).scripts === "manage" &&
+        Array.isArray(verbs) &&
+        verbs.includes("script.run") &&
+        verbs.includes("script.api.create"),
+      "a page edit keeps Manage and adds its newer verbs",
     );
     const email = `${protectedRole}@example.com`;
     const denied = await api("POST", "/api/invites", {
@@ -250,8 +273,55 @@ export const rbacRoleManagement: Scenario = {
       Bun.deepEquals(asRecord(tuned.json).sections, initialSections),
       "patch retains requested tuning",
     );
-    const described = await api("PATCH", path, { body: { description: "Tuned again" } });
-    expectStatus(described, [200], "patch only the description");
+    const stored = { areas: asRecord(role.areas), sections: initialSections };
+    const staleEdit = await api("PATCH", path, {
+      body: { areas: { pages: "view" }, expected: { ...stored, sections: ["sessions"] } },
+    });
+    expectStatus(staleEdit, [409], "refuse an edit on access that changed since the read");
+    expect(asRecord(staleEdit.json).error === "role_changed", "stale edit names the conflict");
+    expectStatus(
+      await api("PATCH", path, {
+        body: {
+          areas: { pages: "view" },
+          expected: { ...stored, areas: { ...stored.areas, pages: "manage" } },
+        },
+      }),
+      [409],
+      "refuse an edit on another level",
+    );
+    const current = await api("PATCH", path, {
+      body: { sections: initialSections, expected: stored },
+    });
+    expectStatus(current, [200], "accept an edit on the access that the caller read");
+    expect(
+      Bun.deepEquals(asRecord(current.json).areas, role.areas),
+      "refused edits left the role as it was",
+    );
+    const expectedDescription = { ...stored, description: "Tuned" };
+    const cleared = await api("PATCH", path, {
+      body: { description: null, expected: expectedDescription },
+    });
+    expectStatus(cleared, [200], "patch the description on a matching expectation");
+    expect(asRecord(cleared.json).description === null, "clear the stored description");
+    const staleDescription = await api("PATCH", path, {
+      body: { description: "Stale description edit", expected: expectedDescription },
+    });
+    expectStatus(staleDescription, [409], "refuse a stale description edit");
+    expect(
+      asRecord(staleDescription.json).error === "role_changed",
+      "description conflict is role_changed",
+    );
+    expectStatus(
+      await api("PATCH", path, {
+        body: { description: "Set after null", expected: { ...stored, description: null } },
+      }),
+      [200],
+      "accept a null description expectation",
+    );
+    const described = await api("PATCH", path, {
+      body: { description: "Tuned again", expected: stored },
+    });
+    expectStatus(described, [200], "patch the description without expecting it");
     expect(
       Bun.deepEquals(asRecord(described.json).sections, initialSections),
       "a description-only patch keeps the page tuning",
@@ -272,7 +342,14 @@ export const rbacRoleManagement: Scenario = {
         "require exactly one main role",
       );
     }
-    const assigned = await api("PUT", assignment, { body: { roles: [name] } });
+    const stale = await api("PUT", assignment, { body: { roles: [name], expected: ["viewer"] } });
+    expectStatus(stale, [409], "refuse a write on roles that changed since the read");
+    expect(asRecord(stale.json).error === "roles_changed", "stale write names the conflict");
+    const read = await api("GET", assignment);
+    expectStatus(read, [200], "read the roles after the refused write");
+    const expected = asRecords(read.json, "roles").map((role) => asString(role.name, "role name"));
+    expect(!expected.includes(name), "the refused write left the roles as they were");
+    const assigned = await api("PUT", assignment, { body: { roles: [name], expected } });
     expectStatus(assigned, [200], "assign custom role alone");
     expect(asRecords(assigned.json, "roles")[0]?.holders === 1, "user role lists its holder count");
     const grants = await whoamiGrants(api, holderKey);

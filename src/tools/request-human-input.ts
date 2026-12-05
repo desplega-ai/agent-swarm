@@ -39,6 +39,12 @@ const QuestionSchema = z.object({
     .describe("Options (for single-select/multi-select types)"),
   minSelections: z.number().int().min(0).optional().describe("Min selections (for multi-select)"),
   maxSelections: z.number().int().min(1).optional().describe("Max selections (for multi-select)"),
+  allowOther: z
+    .boolean()
+    .optional()
+    .describe(
+      'Also offer "Other" with a free-text answer (for single-select/multi-select). The typed text is the answer: the value for single-select, one extra array entry for multi-select',
+    ),
   defaultValue: z.boolean().optional().describe("Default value (for boolean type)"),
   config: ConfigQuestionSettingsSchema.optional().describe(
     "Settings for a config question: the key and scope to set, plus options or defaultValue for non-secret keys",

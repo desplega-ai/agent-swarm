@@ -335,5 +335,18 @@ export function rbacContract(engine: ContractEngine): void {
       );
       expect(await repo.attachRoleToRolelessUsers("ct-default")).toEqual([]);
     });
+
+    test("restores a dropped default-role trigger", async () => {
+      await storage.executor.run(
+        engine.name === "postgres"
+          ? sql`DROP TRIGGER trg_users_default_role ON users`
+          : sql`DROP TRIGGER trg_users_default_role`,
+      );
+      await repo.ensureDefaultRoleTrigger();
+      await addUser("ct-restored-trigger");
+      expect((await repo.listUserRoles("ct-restored-trigger")).map(({ id }) => id)).toEqual([
+        ADMIN,
+      ]);
+    });
   });
 }

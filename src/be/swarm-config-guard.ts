@@ -11,6 +11,7 @@ import {
 } from "../ui-spec/script-allowlist";
 import { API_DRAIN_MAX_MS_LIMIT } from "../utils/api-drain";
 import {
+  ACQUISITION_DETAIL_MAX,
   COMPANY_ACQUISITION_SOURCES,
   COMPANY_TEAM_SIZES,
   COMPANY_USE_CASES,
@@ -26,6 +27,7 @@ import {
 import { INTERNAL_LLM_PROVIDER_OPTIONS, kindForModelString } from "../utils/internal-ai/models";
 import { CREDENTIAL_SELECTION_STRATEGIES } from "../utils/key-usage";
 import { normalizeOrgWebsite } from "../utils/org-website";
+import { systemOneEndpointFromBase } from "../utils/system-one-url";
 import { parseTaskToolManifest } from "../utils/task-tool-manifest";
 import { isTierConfigKey, validateTierConfigValue } from "./model-tier-keys";
 
@@ -70,6 +72,8 @@ export function teamsSdkEnvKeysSql(): string {
 
 const RESERVED_KEYS = new Set([
   "API_KEY",
+  // getApiKey() reads this name before API_KEY, so it is just as env-only.
+  "AGENT_SWARM_API_KEY",
   "SECRETS_ENCRYPTION_KEY",
   "CORS_ALLOW_ANY_ORIGIN",
   "EXTENSION_ALLOW_LEAD_ACTIVATION",
@@ -166,6 +170,14 @@ export const INTERNAL_CONFIG_KEYS = new Set([
 
 export function isInternalConfigKey(key: string): boolean {
   return INTERNAL_CONFIG_KEYS.has(key.toLowerCase());
+}
+
+/**
+ * Keys every generic config read (HTTP list, resolved and by-id routes, and the
+ * get-config / list-config MCP tools) leaves out, whatever the caller's role.
+ */
+export function isHiddenFromConfigReads(key: string): boolean {
+  return isApiOnlyConfigKey(key) || isInternalConfigKey(key);
 }
 
 export function internalConfigKeyError(key: string): Error {
@@ -642,6 +654,10 @@ const VALIDATED_KEYS: Record<string, ConfigValidator> = {
   // or a fragment would build a nonsense URL — reject those here rather than
   // letting workers fail one request at a time. Blank is meaningful and allowed:
   // it is how an operator reverts to openrouter.ai without deleting the row.
+  OPENAI_DECISIONS_BASE_URL: (value) =>
+    typeof value === "string" && (!value.trim() || systemOneEndpointFromBase(value, "/decisions"))
+      ? null
+      : "Invalid OpenAI Decisions base URL. Use HTTPS (HTTP for loopback) without credentials, query, or fragment.",
   OPENROUTER_BASE_URL: (value) =>
     validateHttpBaseUrl(
       value,
@@ -735,6 +751,11 @@ const VALIDATED_KEYS: Record<string, ConfigValidator> = {
   ...enumValidator("SWARM_ORG_TEAM_SIZE", ["", ...COMPANY_TEAM_SIZES]),
   ...enumValidator("SWARM_ORG_USE_CASE", ["", ...COMPANY_USE_CASES]),
   ...enumValidator("SWARM_ORG_ACQUISITION_SOURCE", ["", ...COMPANY_ACQUISITION_SOURCES]),
+  // Free text behind "Other". Stays on the swarm: never read into telemetry.
+  SWARM_ORG_ACQUISITION_DETAIL: (value) =>
+    typeof value === "string" && value.length <= ACQUISITION_DETAIL_MAX
+      ? null
+      : `Invalid SWARM_ORG_ACQUISITION_DETAIL (must be text of at most ${ACQUISITION_DETAIL_MAX} characters)`,
   ...booleanValidators([
     "SWARM_USED_BY_CONSENT",
     "PUBLIC_RANKING_ENABLED",
@@ -900,6 +921,7 @@ const VALIDATED_KEYS: Record<string, ConfigValidator> = {
   ),
   // 0 is meaningful here: "auto-assign nothing this sweep".
   ...integerValidators(["HEARTBEAT_MAX_AUTO_ASSIGN"], 0),
+  ...integerValidators(["RUNNER_PREP_CONCURRENCY"], 1),
   // 0 disables the `latest:...@stable` soak window.
   ...integerValidators(["MODEL_LATEST_SOAK_DAYS"], 0),
   // 0 turns approval auto-cancellation off.

@@ -236,6 +236,124 @@ export const modelGroupResolution: Scenario = {
         "finish the hop resume",
       );
 
+      // ===== dashboard Retry keeps group continuation after a provider hop =====
+      const regularBeforeRetry = asRecord(
+        (await ctx.api("GET", "/api/model-profiles/codex-regular")).json,
+      );
+      const restoreRegular = () =>
+        ctx.api("PATCH", "/api/model-profiles/codex-regular", {
+          body: { fallbacks: regularBeforeRetry.fallbacks ?? [] },
+        });
+      cleanup.add("restore retry member fallbacks", restoreRegular);
+      expectStatus(
+        await ctx.api("PATCH", "/api/model-profiles/codex-regular", {
+          body: { fallbacks: ["codex-ultra"] },
+        }),
+        [200],
+        "give current member an out-of-group fallback",
+      );
+      const retryGroup = await createGroup("retry", ["codex-smol", "codex-regular", "codex-smart"]);
+      response = await ctx.api("POST", "/api/tasks", {
+        body: {
+          task: `mgr retry ${ctx.nonce}`,
+          agentId: codexId,
+          routingReason: "human_pinned",
+          modelGroup: retryGroup,
+        },
+      });
+      expectStatus(response, [201], "create group retry parent");
+      const retryRootId = String(asRecord(response.json).id);
+      await claim(codexId, retryRootId, "claim group retry root");
+      response = await ctx.api("POST", `/api/tasks/${retryRootId}/supersede`, {
+        agentId: codexId,
+        body: { reason: "provider_fallback", errorClass: "model_window" },
+      });
+      expectStatus(response, [200], "hop to middle group member");
+      const failedHopId = String(asRecord(response.json).resumeTaskId);
+      await claim(codexId, failedHopId, "claim middle member");
+      expectStatus(
+        await ctx.api("POST", `/api/tasks/${failedHopId}/finish`, {
+          agentId: codexId,
+          body: { status: "failed", failureReason: "synthetic task failure" },
+        }),
+        [200],
+        "fail middle member task",
+      );
+      const retryBody = {
+        task: `mgr retry ${ctx.nonce}`,
+        parentTaskId: failedHopId,
+        agentId: codexId,
+        routingReason: "continuity",
+        profile: "codex-regular",
+        source: "ui",
+        continueModelGroup: true,
+      };
+      response = await ctx.api("POST", "/api/tasks", { body: retryBody });
+      expectStatus(response, [201], "retry middle member with server-owned group state");
+      const retried = asRecord(response.json);
+      const originalHop = asRecord((await ctx.api("GET", `/api/tasks/${failedHopId}`)).json);
+      expect(
+        retried.profile === "codex-regular" &&
+          retried.modelGroup === retryGroup &&
+          JSON.stringify(retried.fallbackHops) === JSON.stringify(originalHop.fallbackHops),
+        `Retry lost group continuation: ${JSON.stringify(retried)}`,
+      );
+      const retryId = String(retried.id);
+      expectStatus(
+        await ctx.api("POST", "/api/tasks", {
+          body: { ...retryBody, parentTaskId: retryId },
+        }),
+        [400],
+        "a running or pending parent is not a Retry continuation",
+      );
+      task = await claim(codexId, retryId, "claim retried middle member");
+      expect(task.resolvedProfile === "codex-regular", "Retry must start on its current member");
+      response = await ctx.api("POST", `/api/tasks/${retryId}/supersede`, {
+        agentId: codexId,
+        body: { reason: "provider_fallback", errorClass: "model_window" },
+      });
+      expectStatus(response, [200], "retried task continues through the group");
+      const lastId = String(asRecord(response.json).resumeTaskId);
+      const last = asRecord((await ctx.api("GET", `/api/tasks/${lastId}`)).json);
+      expect(
+        last.profile === "codex-smart" &&
+          last.modelGroup === retryGroup &&
+          (last.fallbackHops as unknown[])?.length === 2,
+        `Retry must select the remaining group member: ${JSON.stringify(last)}`,
+      );
+      await claim(codexId, lastId, "claim last group member");
+      expectStatus(
+        await ctx.api("POST", `/api/tasks/${lastId}/finish`, {
+          agentId: codexId,
+          body: { status: "completed", output: "done" },
+        }),
+        [200],
+        "finish last group member",
+      );
+
+      for (const [label, body] of [
+        ["missing parent", { ...retryBody, parentTaskId: undefined }],
+        ["unknown parent", { ...retryBody, parentTaskId: crypto.randomUUID() }],
+        ["missing profile", { ...retryBody, profile: undefined }],
+        ["different profile", { ...retryBody, profile: "codex-smart" }],
+        ["different agent", { ...retryBody, agentId: claudeId }],
+        ["offered to another agent", { ...retryBody, offeredTo: claudeId }],
+        ["non-group parent", { ...retryBody, parentTaskId: pinnedId, profile: "codex-smol" }],
+        ["caller-supplied group", { ...retryBody, modelGroup: retryGroup }],
+        ["conflicting model", { ...retryBody, model: "gpt-5.6-luna" }],
+      ] as const) {
+        expectStatus(await ctx.api("POST", "/api/tasks", { body }), [400], label);
+      }
+      expectStatus(
+        await ctx.api("POST", "/api/tasks", {
+          agentId: claudeId,
+          body: retryBody,
+        }),
+        [403],
+        "foreign agent cannot continue another agent's parent",
+      );
+      expectStatus(await restoreRegular(), [200], "restore current member fallbacks");
+
       // ===== a tier task its group resolved hops through the group order =====
       // The tier group is a boot seed shared by the run: restore its members and
       // the seeded profiles' fallbacks whatever happens below.

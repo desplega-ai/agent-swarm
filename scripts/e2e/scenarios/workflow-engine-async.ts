@@ -24,6 +24,7 @@ export const workflowEngineAsyncNodes: Scenario = {
   order: 320,
   async run(ctx) {
     const marker = `async-${ctx.nonce}`;
+    const wrongTypeEvent = `e2e.wait-type.${ctx.nonce}`;
     const workerId = await registerWorker(ctx, "wf-async");
 
     // The simulated worker settles every workflow task the engine pins to it.
@@ -131,7 +132,13 @@ export const workflowEngineAsyncNodes: Scenario = {
         {
           id: "n-wait-timeout",
           type: "wait",
-          config: { mode: "event", eventName: `e2e.never.${ctx.nonce}`, timeoutMs: 1000 },
+          config: {
+            mode: "event",
+            eventName: wrongTypeEvent,
+            filter: { items: [] },
+            scope: "run",
+            timeoutMs: 4000,
+          },
           next: { event: "n-never-event", timeout: "n-timed-out" },
         },
         { id: "n-never-event", type: "script", config: { runtime: "bash", script: "echo never" } },
@@ -225,6 +232,15 @@ export const workflowEngineAsyncNodes: Scenario = {
       workflowId,
       { kind: "async", items },
       { agentId: workerId },
+    );
+
+    await waitForStep(ctx, runId, "n-wait-timeout", "waiting");
+    expectStatus(
+      await ctx.api("POST", `/api/workflow-runs/${runId}/events`, {
+        body: { name: wrongTypeEvent, payload: { items: {} } },
+      }),
+      [200],
+      "signal with an object where the wait expects an array",
     );
 
     // Everything async parks; the instant tail of each branch has not run yet.
@@ -374,7 +390,10 @@ export const workflowEngineAsyncNodes: Scenario = {
     expect(outputOf(detail, "n-after-global").stdout === "after-global", "global wait branch");
 
     // wait: timeout port
-    expect(stepOf(detail, "n-wait-timeout").nextPort === "timeout", "wait timed out");
+    expect(
+      stepOf(detail, "n-wait-timeout").nextPort === "timeout",
+      "a plain object must not satisfy an array wait filter",
+    );
     expect(outputOf(detail, "n-timed-out").stdout === "timed-out", "timeout branch ran");
     expect(!detail.steps.some((s) => s.nodeId === "n-never-event"), "event branch did not run");
 

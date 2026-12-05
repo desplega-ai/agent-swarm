@@ -81,6 +81,7 @@ describe("describeModelResolution", () => {
       "fallback:cli-unsupported:model",
       "model",
       "profile:agent-default",
+      "profile:group",
       "profile:task",
       "profile:tier-alias",
       "tier-config",
@@ -92,6 +93,7 @@ describe("describeModelResolution", () => {
     );
     expect(modelSourceLabel("profile:tier-alias")).toBe("Tier (via profile)");
     expect(modelSourceLabel("profile:agent-default")).toBe("Agent default profile");
+    expect(modelSourceLabel("profile:group")).toBe("Model group");
     expect(modelSourceLabel("something-new")).toBe("something-new");
   });
 });

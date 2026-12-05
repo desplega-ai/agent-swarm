@@ -46,6 +46,7 @@ export type ModelSource =
   | "fallback:cli-unsupported:model"
   | "profile:task"
   | "profile:agent-default"
+  | "profile:group"
   | "profile:tier-alias";
 /**
  * One row of `GET /api/model-profiles`: a named harness, model and effort.
@@ -67,6 +68,76 @@ export interface ModelProfile {
   fallbacks?: string[];
   createdAt: string;
   lastUpdatedAt: string;
+  /** Seed status. Null for a custom profile; unset on older APIs. */
+  seed?: ModelProfileSeed | null;
+}
+
+/** The columns a tier seed writes. A PATCH with them resets the profile. */
+export interface ModelProfileSeedDefaults {
+  model: string;
+  effort: null;
+  allowCustomModel: boolean;
+  description: string;
+  fallbacks: string[];
+  credentials: null;
+}
+
+/**
+ * `default`: every column is the seed's. `refresh-pending`: only the model
+ * differs, and the next boot moves it. `edited`: the boot refresh leaves it.
+ */
+export type ModelProfileSeedState = "default" | "refresh-pending" | "edited";
+
+export interface ModelProfileSeed {
+  source: "tier" | "agent-config";
+  tier?: ModelTier;
+  state?: ModelProfileSeedState;
+  defaults?: ModelProfileSeedDefaults;
+}
+
+/** `POST /api/model-profiles`. Name and harness are fixed after create. */
+export interface ModelProfileCreateInput {
+  name: string;
+  harness: ProviderName;
+  model: string;
+  effort?: ReasoningEffortLevel | null;
+  allowCustomModel?: boolean;
+  description?: string | null;
+  fallbacks?: string[];
+}
+
+/** `PATCH /api/model-profiles/{name}`. An omitted field keeps its value. */
+export interface ModelProfileUpdateInput {
+  model?: string;
+  effort?: ReasoningEffortLevel | null;
+  allowCustomModel?: boolean;
+  description?: string | null;
+  fallbacks?: string[];
+  /** Only a reset sends it (null: the whole pool); the dialog never edits the allowlist. */
+  credentials?: null;
+}
+
+/**
+ * One row of `GET /api/model-groups`: a named, ordered list of profiles that
+ * may span harnesses. Not `ModelGroup`, which names a model picker section.
+ */
+export interface SwarmModelGroup {
+  id: string;
+  name: string;
+  description: string | null;
+  /** `tier:<tier>` for a boot seed, null otherwise. */
+  seededFrom: string | null;
+  /** Profile names, first preferred. */
+  members: string[];
+  createdAt: string;
+  lastUpdatedAt: string;
+  /** Seed status. Null for a custom group; unset on older APIs. */
+  seed?: {
+    source: "tier";
+    tier: ModelTier;
+    state: "default" | "edited";
+    defaults: { description: string; members: string[] };
+  } | null;
 }
 /** One check's verdict: only `fail` blocks; `unverified` means nothing to judge yet. */
 export type ModelProfileCheckState = "pass" | "warn" | "fail" | "unverified";
@@ -512,6 +583,8 @@ export interface AgentTask {
   modelAlias?: string;
   /** Model profile the creator asked for. */
   profile?: string;
+  /** Model group the creator asked for, resolved per agent at claim. */
+  modelGroup?: string;
   /** Model profile the server applied at claim (the ask, the agent default, or a tier alias). */
   resolvedProfile?: string;
   /** Provider-error fallback hops the work took, oldest first. */
@@ -683,6 +756,9 @@ export interface User {
   id: string;
   name: string;
   email?: string;
+  /** Free-text profile Title. It grants nothing. From API 2.16.5; read it with `userTitle()`. */
+  title?: string;
+  /** Deprecated alias of `title`, and the only copy on APIs before 2.16.5. */
   role?: string;
   notes?: string;
   emailAliases: string[];
@@ -702,6 +778,8 @@ export interface User {
   metadata?: Record<string, unknown>;
   /** Custom avatar, same shapes as an agent's. Null/missing = initials. */
   avatar?: MediaIcon | null;
+  /** RBAC role names. Only on `GET /api/users`, from API 2.16.4. */
+  roles?: string[];
   createdAt: string;
   lastUpdatedAt: string;
 }
@@ -737,6 +815,8 @@ export interface WhoamiGrants {
   verbs: string[];
   /** Role names, e.g. `["requester"]`. */
   roles: string[];
+  /** Dashboard pages the role lists (`src/rbac/sections.ts`). Absent on older APIs. */
+  sections?: string[];
 }
 
 export interface MintTokenResponse {
@@ -751,14 +831,12 @@ export interface ConnectorCodeResponse {
   connectUrl: string;
 }
 
-/** The roles `POST /api/invites` accepts. */
-export type InviteRole = "requester" | "viewer" | "admin";
-
 /** `POST /api/invites` body. */
 export interface CreateInviteInput {
   email: string;
   name?: string;
-  role: InviteRole;
+  /** A main role by name. APIs before 2.16.4 accept admin, requester and viewer only. */
+  role: string;
 }
 
 /** `POST /api/invites` 201. `inviteUrl` carries the one-time code: never log it. */
@@ -778,7 +856,13 @@ export interface InviteExchangeResponse {
   userId: string;
 }
 
-/** One role of `GET /api/rbac/roles`. */
+export type RbacLevel = "none" | "view" | "manage";
+
+/**
+ * One role of `GET /api/rbac/roles`. An API older than `RBAC_ROLES_MIN_VERSION`
+ * omits `sections`, `areas` and `holders`: read them only behind `useRolesGate`,
+ * on a response that carries the area catalog.
+ */
 export interface RbacRole {
   id: string;
   name: string;
@@ -786,10 +870,54 @@ export interface RbacRole {
   isBuiltin: boolean;
   grantsAll: boolean;
   primary: boolean;
+  createdAt: string;
   verbs: string[];
+  /** Dashboard page ids the role shows. */
+  sections: string[];
+  /** Level per area id. Custom roles only. */
+  areas?: Record<string, RbacLevel>;
+  /** How many people hold the role. */
+  holders: number;
+}
+
+/** One product area a custom role can grant a level on. */
+export interface RbacArea {
+  id: string;
+  label: string;
+  /** Dashboard page ids. */
+  pages: string[];
+  levels: RbacLevel[];
+  /** The label of the view level, when it is not "View". */
+  viewLabel?: string;
 }
 
 export interface RbacRolesResponse {
+  roles: RbacRole[];
+  areas: RbacArea[];
+  /** The role of people created outside invites. `effective` is what they get. */
+  defaultRole: { configured: string; effective: string; source: "config" | "env" | "builtin" };
+}
+
+/** Body of `POST /api/rbac/roles`. The name cannot change later. */
+export interface RbacRoleCreateInput {
+  name: string;
+  description: string | null;
+  areas: Record<string, RbacLevel>;
+  sections: string[];
+}
+
+/**
+ * Body of `PATCH /api/rbac/roles/{id}`. `areas` replaces every level. Without
+ * `areas` and `sections` the stored access stays as it is.
+ */
+export type RbacRoleInput = Partial<Omit<RbacRoleCreateInput, "name">> & {
+  /** The access the editor started from. Other stored access fails with `role_changed`. */
+  expected?: Pick<RbacRoleCreateInput, "areas" | "sections">;
+};
+
+/** `GET` and `PUT /api/users/{id}/roles`. */
+export interface UserRbacRoles {
+  userId: string;
   roles: RbacRole[];
 }
 
@@ -870,6 +998,8 @@ export interface UserCommsPrefs {
 export interface UpdateUserInput {
   name?: string;
   email?: string;
+  /** APIs before 2.16.5 drop it: send `role` there (`TITLE_MIN_VERSION`). */
+  title?: string;
   role?: string;
   notes?: string;
   emailAliases?: string[];
@@ -2064,6 +2194,9 @@ export interface ScriptRun {
   objectScriptId?: string;
   objectId?: string;
   objectMethod?: string;
+  /** Set on a workflow swarm-script step's row: its run and step (output stays on the step). */
+  workflowRunId?: string;
+  sourceStepId?: string;
 }
 
 export type ScriptRunListItem = Omit<ScriptRun, "source" | "args" | "output">;
@@ -2872,6 +3005,8 @@ export interface ApprovalQuestion {
   options?: Array<{ value: string; label: string; description?: string }>;
   minSelections?: number;
   maxSelections?: number;
+  /** Select questions: also offer "Other" with a free-text answer, stored as the typed string. */
+  allowOther?: boolean;
   defaultValue?: boolean;
   config?: ApprovalConfigSettings;
 }
@@ -3186,7 +3321,10 @@ export interface McpOAuthMetadataResponse {
   tokenUrl?: string;
   revocationUrl?: string | null;
   registrationEndpoint?: string | null;
+  /** Requested when Connect names no scopes. */
   scopes?: string[];
+  /** Everything the resource and its authorization server advertise. */
+  availableScopes?: string[];
   dcrSupported?: boolean;
   bearerMethodsSupported?: string[] | null;
 }
@@ -4443,6 +4581,7 @@ export type AppRow = Record<string, unknown> & {
 export type OnboardingStepId =
   | "connect"
   | "name"
+  | "source"
   | "ai"
   | "agents"
   | "memory"
@@ -4574,6 +4713,7 @@ export type OnboardingAction =
   | { action: "view"; step: OnboardingStepId }
   | { action: "complete"; step: "connect"; method: "api_key" }
   | { action: "complete"; step: "name"; method: "custom_name" | "default_name" }
+  | { action: "complete"; step: "source"; method: AcquisitionSource }
   | { action: "complete"; step: "ai"; method: OnboardingAiMethod }
   | { action: "complete"; step: "agents"; method: OnboardingAgentsMethod }
   | { action: "complete"; step: "integrations"; method: OnboardingIntegrationMethod }

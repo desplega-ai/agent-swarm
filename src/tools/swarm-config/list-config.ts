@@ -1,7 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
 import { getAgentById, getSwarmConfigs, maskSecrets } from "@/be/db";
-import { isInternalConfigKey } from "@/be/swarm-config-guard";
+import { isHiddenFromConfigReads } from "@/be/swarm-config-guard";
 import { can } from "@/rbac";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
 import { SwarmConfigScopeSchema } from "@/types";
@@ -62,7 +62,7 @@ export const registerListConfigTool = (server: McpServer) => {
             scopeId,
             key,
           })
-        ).filter((config) => !isInternalConfigKey(config.key));
+        ).filter((config) => !isHiddenFromConfigReads(config.key));
 
         // Reading UNMASKED secret values is lead-gated (DES-445 follow-up).
         // Non-lead callers don't hard-fail: we force-mask and note it.

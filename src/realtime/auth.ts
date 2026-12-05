@@ -1,7 +1,7 @@
 import type { IncomingMessage } from "node:http";
 import { decodeAppDefinition } from "../apps/store";
 import { getAgentById, getTaskById } from "../be/db";
-import { getUserGrant } from "../be/rbac-roles";
+import { canAccessUserNamespace, getUserGrant } from "../be/rbac-roles";
 import { getSessionRoot, sessionAccessForRoot } from "../be/session-shares";
 import { getStorage } from "../be/storage";
 import { getCombConfig } from "../comb/config";
@@ -185,6 +185,10 @@ export async function authorizeRoomNamespace(
   const reservedError = reservedNamespaceError(namespace);
   if (reservedError) return reservedError;
 
+  if (!info.isOperator && !(await canAccessUserNamespace(namespace, info.userId))) {
+    return "Accessing another user's room namespace requires full access";
+  }
+
   const write =
     typeof access === "boolean"
       ? access
@@ -264,7 +268,7 @@ async function authorizeAppRealtime(
   }
   if (info.userId && isRbacEnabled()) {
     const grant = await getUserGrant(info.userId);
-    if (!grant.grantsAll && !grant.verbs.has("app.use")) {
+    if (!grant.grantsAll && !grant.verbs.has("app.use") && !grant.verbs.has("app.read")) {
       return "App realtime requires the app.use permission";
     }
   }

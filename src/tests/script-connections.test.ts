@@ -746,8 +746,12 @@ describe("script connections", () => {
       markMigrationApplied(database, "388_workflow_runs_retention_order.sql");
       // 399 alters roles, which this fixture does not create.
       markMigrationApplied(database, "399_role_sections.sql");
-      // 401 alters runtime_instances, which this fixture does not create.
-      markMigrationApplied(database, "401_profile_sync_receipts.sql");
+      // 406 deletes from role_permissions, which this fixture does not create.
+      markMigrationApplied(database, "406_custom_roles_drop_code_running_verbs.sql");
+      // 411 alters script_runs, which this fixture does not create.
+      markMigrationApplied(database, "411_script_runs_workflow_run.sql");
+      // 416 alters runtime_instances, which this fixture does not create.
+      markMigrationApplied(database, "416_profile_sync_receipts.sql");
 
       const id = crypto.randomUUID();
       const now = new Date().toISOString();

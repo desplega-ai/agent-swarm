@@ -6,6 +6,12 @@ Swarm Apps are persistent, agent-authored internal applications: a schema-backed
 
 > **Capability gate**: app tools are available when the server's `CAPABILITIES` includes `pages` (for example `CAPABILITIES=core,task-pool,pages`). There is no separate `apps` capability. If these tools are absent from your MCP list, this is why.
 
+## Gotchas
+
+- Inline video: the catalog has no Video component, and `File` plays a video only for a viewer who has connected agent-fs. For a video every viewer can play, put a `<video>` in an HTML page, mount it with `PageFrame`, and use a public agent-fs share link as its `src`.
+- `visible` binds only `$state` (combined with `$and`/`$or`); the validator rejects an `$item` binding, so a node inside a `repeat` cannot hide per item. Split the list into one query or state path per variant, or render it in a `PageFrame` page.
+- An HTML page in a `PageFrame` measures the iframe, not the dashboard: `vw` and media queries see the frame width, and `appContext` carries no viewport width. Size with container query units, and check the preview inside the app at the frame's width, not only as a standalone page.
+
 ## Tools and iteration loop
 
 | Tool | Use it for |

@@ -24,6 +24,7 @@ import {
   densityHourTicks,
   densityPeak,
 } from "@/lib/activity-density";
+import { useCanSeeHref } from "@/lib/command-palette/routes-context";
 import { taskListTitle } from "@/lib/task-title";
 import { cn } from "@/lib/utils";
 import { HomeWidget, HomeWidgetCount } from "./home-widget";
@@ -47,9 +48,15 @@ function hhmm(ms: number): string {
 export function ActivityDensity({
   viewToggle,
   className,
+  tv,
 }: {
   viewToggle?: ReactNode;
   className?: string;
+  /**
+   * TV mode: never folded (Home's collapsed state is neither read nor
+   * changed), and the header controls fade out while `controlsHidden`.
+   */
+  tv?: { controlsHidden: boolean };
 }) {
   const isMobile = useIsMobile();
   const binMs = (isMobile ? 30 : 15) * 60 * 1000;
@@ -115,7 +122,8 @@ export function ActivityDensity({
         ) : null
       }
       action={viewToggle}
-      collapse={{ id: "activity" }}
+      actionHidden={tv?.controlsHidden}
+      collapse={tv ? undefined : { id: "activity" }}
       footer={
         <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <Legend className="bg-status-success/50">Done</Legend>
@@ -212,6 +220,8 @@ function Bar({
   peak: number;
   binMs: number;
 }) {
+  // A task whose page the caller's role hides keeps its row, with no link.
+  const canSeeHref = useCanSeeHref();
   const count = bin.done + bin.failed + bin.running;
   if (count === 0) {
     return <span aria-hidden className="h-px flex-1 rounded-full bg-border-subtle" />;
@@ -260,17 +270,24 @@ function Bar({
         <ul className="max-h-72 overflow-y-auto py-1">
           {bin.tasks.slice(0, LIST_ROWS).map((task) => (
             <li key={task.id}>
-              <Link
-                to={`/tasks/${task.id}`}
-                className="grid grid-cols-[14px_minmax(0,1fr)] items-center gap-2 px-3 py-1.5 text-[13px] outline-none hover:bg-accent focus-visible:bg-accent"
-              >
-                <TaskStatusIcon status={task.status} className="size-3.5" />
-                <span className="truncate">{taskListTitle(task)}</span>
-              </Link>
+              {canSeeHref(`/tasks/${task.id}`) ? (
+                <Link
+                  to={`/tasks/${task.id}`}
+                  className="grid grid-cols-[14px_minmax(0,1fr)] items-center gap-2 px-3 py-1.5 text-[13px] outline-none hover:bg-accent focus-visible:bg-accent"
+                >
+                  <TaskStatusIcon status={task.status} className="size-3.5" />
+                  <span className="truncate">{taskListTitle(task)}</span>
+                </Link>
+              ) : (
+                <div className="grid grid-cols-[14px_minmax(0,1fr)] items-center gap-2 px-3 py-1.5 text-[13px]">
+                  <TaskStatusIcon status={task.status} className="size-3.5" />
+                  <span className="truncate">{taskListTitle(task)}</span>
+                </div>
+              )}
             </li>
           ))}
         </ul>
-        {bin.tasks.length > LIST_ROWS ? (
+        {bin.tasks.length > LIST_ROWS && canSeeHref("/tasks") ? (
           <Link
             to="/tasks"
             className="block border-t border-border-subtle px-3 py-2 text-xs text-muted-foreground outline-none hover:bg-accent hover:text-foreground"

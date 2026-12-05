@@ -4,6 +4,7 @@ import {
   SYSTEM_ONE_EXTRACT_DEFAULT_KEY,
   SYSTEM_ONE_FALLBACK,
   SYSTEM_ONE_HOST_VIEWS,
+  systemOneRequiredKeys,
 } from "../../apps/ui/src/lib/system-one-hosts";
 import {
   SYSTEM_ONE_DEFAULT_PROVIDER,
@@ -26,9 +27,12 @@ function serviceShape(service: Service) {
   };
 }
 
-function configKeyOf(host: SystemOneHost): string | undefined {
+function endpointKeys(host: SystemOneHost) {
   const endpoint = (host.decide ?? host.extract)?.endpoint;
-  return endpoint && typeof endpoint !== "string" ? endpoint.configKey : undefined;
+  if (!endpoint || typeof endpoint === "string") return {};
+  return "defaultBase" in endpoint && endpoint.defaultBase
+    ? { optionalConfigKey: endpoint.configKey }
+    : { configKey: endpoint.configKey };
 }
 
 // The dashboard never imports `src/`: `apps/ui/src/lib/system-one-hosts.ts`
@@ -40,7 +44,7 @@ describe("System One hosts: the dashboard mirror", () => {
         id,
         keyName: host.keyName,
         fallbackKeyNames: host.fallbackKeyNames ? [...host.fallbackKeyNames] : undefined,
-        configKey: configKeyOf(host),
+        ...endpointKeys(host),
         decide: serviceShape(host.decide),
         extract: serviceShape(host.extract),
       }),
@@ -50,10 +54,16 @@ describe("System One hosts: the dashboard mirror", () => {
       keyName: host.keyName,
       fallbackKeyNames: host.fallbackKeyNames ? [...host.fallbackKeyNames] : undefined,
       configKey: host.configKey,
+      optionalConfigKey: host.optionalConfigKey,
       decide: serviceShape(host.decide as Service),
       extract: serviceShape(host.extract as Service),
     }));
     const byId = (a: { id: string }, b: { id: string }) => a.id.localeCompare(b.id);
+    for (const host of SYSTEM_ONE_HOST_VIEWS) {
+      if (host.optionalConfigKey) {
+        expect(systemOneRequiredKeys(host).flat()).not.toContain(host.optionalConfigKey);
+      }
+    }
     expect(ui.sort(byId)).toEqual(server.sort(byId));
   });
 

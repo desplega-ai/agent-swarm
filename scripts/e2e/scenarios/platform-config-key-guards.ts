@@ -18,10 +18,10 @@ function startProxy() {
 
 /**
  * Guards on swarm_config writes: `envPath` is stored but never written to disk,
- * keys that cannot be env names are refused, `OPENCODE_SDK_PATH` is deployment
- * env only, process-control keys stay out of the API process env on reload, API
- * self-calls ignore a stored `MCP_BASE_URL`, and an improvement send goes
- * through the outbound URL guard.
+ * keys that cannot be env names are refused, `OPENCODE_SDK_PATH` and
+ * `AGENT_SWARM_API_KEY` are deployment env only, process-control keys stay out
+ * of the API process env on reload, API self-calls ignore a stored
+ * `MCP_BASE_URL`, and an improvement send goes through the outbound URL guard.
  */
 export const platformConfigKeyGuards: Scenario = {
   name: "platform-config-key-guards",
@@ -65,18 +65,20 @@ export const platformConfigKeyGuards: Scenario = {
         expect(response.text.includes("Invalid config key"), `key error ${response.text}`);
       }
 
-      // ── OPENCODE_SDK_PATH is deployment env only ───────────────────────────
-      for (const scope of ["global", "agent"] as const) {
-        response = await ctx.api("PUT", "/api/config", {
-          body: {
-            scope,
-            scopeId: scope === "agent" ? crypto.randomUUID() : null,
-            key: "OPENCODE_SDK_PATH",
-            value: "/tmp/sdk.js",
-          },
-        });
-        expectStatus(response, [400], `PUT ${scope} OPENCODE_SDK_PATH`);
-        expect(response.text.includes("reserved"), `reserved error ${response.text}`);
+      // ── OPENCODE_SDK_PATH and AGENT_SWARM_API_KEY are deployment env only ──
+      for (const key of ["OPENCODE_SDK_PATH", "AGENT_SWARM_API_KEY"]) {
+        for (const scope of ["global", "agent"] as const) {
+          response = await ctx.api("PUT", "/api/config", {
+            body: {
+              scope,
+              scopeId: scope === "agent" ? crypto.randomUUID() : null,
+              key,
+              value: "dummy",
+            },
+          });
+          expectStatus(response, [400], `PUT ${scope} ${key}`);
+          expect(response.text.includes("reserved"), `reserved error ${response.text}`);
+        }
       }
 
       // ── process-control keys stay out of the API env ───────────────────────

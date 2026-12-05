@@ -392,18 +392,12 @@ export async function handlePoll(
     }
 
     // Use transaction for consistent reads across all trigger checks
-    type PollTxnResult =
-      | { error: string; status: number }
-      | {
-          trigger: { type: string; [key: string]: unknown } | null;
-          /**
-           * Phase 5: when the trigger is `budget_refused`, the txn captures
-           * the dedup-row state + the refused task's Slack context so the
-           * after-commit step can resolve the template and create the lead
-           * follow-up. Undefined for any other trigger.
-           */
-          refusalSideEffects?: { context: BudgetRefusalContext; inserted: boolean };
-        };
+    type PollTriggerResult = {
+      trigger: { type: string; [key: string]: unknown } | null;
+      // A pool claim for one requester can also notify the lead about another.
+      refusalSideEffects?: { context: BudgetRefusalContext; inserted: boolean };
+    };
+    type PollTxnResult = { error: string; status: number } | PollTriggerResult;
     let runtimeDraining = false;
     let result: PollTxnResult;
     try {
@@ -725,9 +719,10 @@ export async function handlePoll(
             // refusal, and the dedup is per-(task,date) so subsequent same-day
             // refusals on the same lead-candidate are suppressed.
             // Admission per requester: the agent and global caps are the same for
-            // every candidate, the user cap is not. A claim of a later candidate
-            // (the first one is locked or taken) checks its own requester first.
+            // every candidate, the user cap is not. If only the first requester
+            // is over budget, keep its refusal and try work for another requester.
             const admittedRequesters = new Map<string, boolean>();
+            let firstRefusal: PollTriggerResult | undefined;
             if (unassignedIds.length > 0) {
               if (probe) return NEEDS_WRITE;
               const candidateId = unassignedIds[0]!;
@@ -752,7 +747,7 @@ export async function handlePoll(
                   userSpendUsd: admission.userSpend,
                   userBudgetUsd: admission.userBudget,
                 });
-                return {
+                firstRefusal = {
                   trigger: buildBudgetRefusedTrigger(admission),
                   refusalSideEffects: candidateTask
                     ? {
@@ -780,6 +775,7 @@ export async function handlePoll(
                       }
                     : undefined,
                 };
+                if (admission.cause !== "user") return firstRefusal;
               }
             }
             // Decision D7: on Postgres this write pass runs at READ COMMITTED, so
@@ -803,7 +799,13 @@ export async function handlePoll(
                 // still holds stays at the top of the priority order. The read
                 // doubles each round, so a long held prefix costs few rounds.
                 batch = (
-                  await getUnassignedTaskIdsForAgent(myAgentId, tried.size * 2 + 5, runsHere)
+                  await getUnassignedTaskIdsForAgent(
+                    myAgentId,
+                    tried.size * 2 + 5,
+                    (task) =>
+                      admittedRequesters.get(task.requestedByUserId ?? "") !== false &&
+                      runsHere(task),
+                  )
                 ).filter((id) => !tried.has(id));
               }
             };
@@ -840,6 +842,7 @@ export async function handlePoll(
                   claimed.source,
                 );
                 return {
+                  refusalSideEffects: firstRefusal?.refusalSideEffects,
                   trigger: {
                     type: "task_assigned",
                     taskId: claimed.id,
@@ -856,6 +859,7 @@ export async function handlePoll(
               }
               // Claim failed (another worker got it) — try next
             }
+            if (firstRefusal) return firstRefusal;
           }
         }
 

@@ -4,7 +4,7 @@ import type { Agent, ProfileSyncReceipt } from "../../types";
 import { getStorage } from "../storage";
 
 /** The profile fields a worker syncs back from its workspace files. */
-const SYNCED_PROFILE_FIELDS = [
+export const SYNCED_PROFILE_FIELDS = [
   "soulMd",
   "identityMd",
   "toolsMd",

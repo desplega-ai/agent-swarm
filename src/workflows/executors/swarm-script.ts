@@ -19,7 +19,7 @@ import {
 import type { ExecutorMeta } from "../../types";
 import { findInterpolationTokens } from "../../utils/template";
 import { resolveWorkflowRunPrincipal } from "../run-principal";
-import { BaseExecutor, type ExecutorResult } from "./base";
+import { BaseExecutor, type ExecutorInput, type ExecutorResult } from "./base";
 
 export const SWARM_SCRIPT_DEFAULT_TIMEOUT_MS = DEFAULT_SCRIPT_RESOURCES.wallClockMs;
 export const SWARM_SCRIPT_MIN_TIMEOUT_MS = MIN_SCRIPT_WALL_CLOCK_MS;
@@ -76,6 +76,14 @@ export class SwarmScriptExecutor extends BaseExecutor<
   readonly configSchema = SwarmScriptConfigSchema;
   readonly outputSchema = SwarmScriptOutputSchema;
 
+  override async run(input: ExecutorInput): Promise<ExecutorResult<SwarmScriptOutput>> {
+    // The interpolated name, before config validation or any check: an attempt
+    // that fails before the lookup is still filed under the script it asked for.
+    const name = input.config.scriptName;
+    if (input.meta.scriptRun && typeof name === "string") input.meta.scriptRun.scriptName = name;
+    return super.run(input);
+  }
+
   protected async execute(
     config: SwarmScriptConfig,
     _context: Readonly<Record<string, unknown>>,
@@ -102,6 +110,10 @@ export class SwarmScriptExecutor extends BaseExecutor<
 
     if (!resolved.ok) {
       return { status: "failed", error: resolved.error };
+    }
+    if (meta.scriptRun) {
+      meta.scriptRun.scriptName = resolved.script.name;
+      meta.scriptRun.source = resolved.source;
     }
 
     // Catalog source is never workflow-interpolated. Only reject tokens whose
@@ -148,6 +160,7 @@ export class SwarmScriptExecutor extends BaseExecutor<
       },
       // Rows the script creates through its token point back at this step.
       { sourceStepId: meta.stepId },
+      "workflow_node",
     );
     if (output.exitCode === 0 && !output.error && !output.runtimeError) {
       await touchScratchScriptLastUsed(resolved.script.id);

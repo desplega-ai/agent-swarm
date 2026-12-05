@@ -16,6 +16,26 @@ export function breaksJsonValidity(before: string, after: string): boolean {
 }
 
 /**
+ * A high surrogate with no low one after it, or a low one with no high one
+ * before it. `String.prototype.toWellFormed` does the same, but it is ES2024
+ * and the extension type bundle compiles this file against ES2022.
+ */
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+
+/**
+ * `value` with the string values Postgres `jsonb` refuses made storable: NUL
+ * removed, a lone surrogate (text cut inside an emoji) as U+FFFD.
+ * shortcut: object keys stay as given, sanitize them too if one ever carries model or user text.
+ */
+export function jsonbStorable<T>(value: T): T {
+  return JSON.parse(
+    JSON.stringify(value, (_key, v) =>
+      typeof v === "string" ? v.replaceAll("\u0000", "").replace(LONE_SURROGATE, "\uFFFD") : v,
+    ),
+  );
+}
+
+/**
  * Serialize `value` for a JSON TEXT column with secrets redacted.
  *
  * Scrubs the serialized text first, so context-keyed passes (`"password":

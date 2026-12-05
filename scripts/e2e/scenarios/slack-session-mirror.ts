@@ -191,6 +191,43 @@ async function expectOneReplyCard(ctx: ScenarioContext, label: string): Promise<
   await expectPostedOnce(ctx, threadTs, output);
 }
 
+/**
+ * A follow-up whose output holds a markdown table posts it unconverted in a
+ * `markdown` block, the block the outcome card uses, so Slack renders the
+ * table instead of showing raw pipes in a `mrkdwn` section.
+ */
+async function expectMarkdownTableReply(ctx: ScenarioContext, label: string): Promise<void> {
+  const { leadId, threadTs, rootTaskId, userId } = await startMirroredSession(ctx, label);
+  await setMirrorMode(ctx, "both");
+  const followUpId = await sessionFollowUp(
+    ctx,
+    rootTaskId,
+    userId,
+    leadId,
+    `${label} prompt ${ctx.nonce}`,
+  );
+  await claim(ctx, leadId, followUpId);
+  const table = [
+    "| Worker build | amd64 | arm64 |",
+    "|---|---|---|",
+    "| Before | 211 s | 182 s |",
+    "| After | 194 s | 187 s |",
+  ].join("\n");
+  const output = `**${label} output ${ctx.nonce}**\n\n${table}\n\nSee [the run](https://example.com/run).`;
+  await finish(ctx, leadId, followUpId, { status: "completed", output });
+  await expectPostedOnce(ctx, threadTs, `${label} output ${ctx.nonce}`);
+  const reply = threadMessages(ctx, threadTs, `${label} output ${ctx.nonce}`)[0];
+  const blocks = (reply?.blocks ?? []) as Array<{ type?: string; text?: unknown }>;
+  expect(
+    blocks[0]?.type === "markdown" && blocks[0].text === output,
+    `Mirrored table reply is not the output in a markdown block: ${JSON.stringify(blocks)}`,
+  );
+  expect(
+    !blocks.some((block) => block.type === "section"),
+    `Mirrored table reply still has a mrkdwn section: ${JSON.stringify(blocks)}`,
+  );
+}
+
 function slackTaskCount(ctx: ScenarioContext): number {
   return (
     ctx.db.get<{ n: number }>(sql`SELECT COUNT(*) AS n FROM agent_tasks WHERE source = 'slack'`)
@@ -261,7 +298,7 @@ export const slackSessionMirror: Scenario = {
       const reply = threadMessages(ctx, threadTs, bothOutput)[0];
       const blocks = (reply?.blocks ?? []) as Array<{ type?: string; text?: { text?: string } }>;
       expect(
-        blocks[0]?.type === "section" && String(blocks[0].text?.text).includes(bothOutput),
+        blocks[0]?.type === "markdown" && JSON.stringify(blocks[0]).includes(bothOutput),
         `Mirrored reply does not open with the output: ${JSON.stringify(blocks)}`,
       );
       expect(
@@ -381,11 +418,13 @@ export const slackSessionMirror: Scenario = {
 /** Render v2 with delegation off: the mirror still owns the follow-up's reply card. */
 export const slackSessionMirrorRenderV2: Scenario = {
   name: "slack-session-mirror-render-v2",
-  // Shard 2 (130-140) runs with SLACK_RENDER_V2 on and delegation off.
+  // Runs with SLACK_RENDER_V2 on and delegation off (between orders 130 and 140).
   order: 139.5,
+  groups: ["visuals-v2"],
   run: withMirrorPerson(async (ctx) => {
     await enableSlackRenderV2Only(ctx);
     await expectOneReplyCard(ctx, "session-mirror-v2");
+    await expectMarkdownTableReply(ctx, "session-mirror-table");
   }),
 };
 

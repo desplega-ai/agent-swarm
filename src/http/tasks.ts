@@ -29,6 +29,7 @@ import {
   pauseTask,
   promoteDraftTask,
   recordTaskProviderIfUnset,
+  rejectTask,
   resumeTask,
   settleSupersededTaskDependents,
   skipTask,
@@ -41,6 +42,7 @@ import {
   updateTaskTitle,
   updateTaskVcs,
 } from "../be/db";
+import { getModelGroupByName } from "../be/db/model-groups";
 import {
   getModelProfileByName,
   hasUnreadableCredentialAllowlist,
@@ -415,6 +417,12 @@ const createTask = route({
       profile: z.string().trim().min(1).optional(),
       /** Model group name, resolved per agent at claim. Exclusive with `model`, `modelTier` and `profile`. */
       modelGroup: z.string().trim().min(1).optional(),
+      continueModelGroup: z
+        .boolean()
+        .optional()
+        .describe(
+          "Retry a terminal parent's current profile on the same agent, preserving its model group and fallback history. Requires parentTaskId, profile and agentId matching that parent; exclusive with model, modelTier, modelGroup and offeredTo. Continuation state is read from the authorized parent, never supplied by the caller.",
+        ),
       /**
        * Create in `draft` status instead of the normal pending/unassigned/offered
        * status (#1240) — the task exists and is visible to its owner, but is not
@@ -439,6 +447,23 @@ const createTask = route({
         .describe("Slack thread ts in `slackChannelId` the task posts into."),
     })
     .superRefine((body, ctx) => {
+      if (
+        body.continueModelGroup &&
+        (!body.parentTaskId ||
+          !body.profile ||
+          !body.agentId ||
+          body.model !== undefined ||
+          body.modelTier !== undefined ||
+          body.modelGroup !== undefined ||
+          body.offeredTo !== undefined)
+      ) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message:
+            "continueModelGroup requires parentTaskId, profile and agentId, without model, modelTier, modelGroup or offeredTo.",
+          path: ["continueModelGroup"],
+        });
+      }
       if ((body.slackChannelId === undefined) !== (body.slackThreadTs === undefined)) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
@@ -769,7 +794,7 @@ const finishTask = route({
   session: { taskParam: "id" },
   summary: "Mark task as completed, failed, or skipped (runner endpoint)",
   description:
-    "`skipped` ends a task that is not the caller's to handle. It needs a one-line reason in `failureReason` (or `output`), keeps `output` empty, posts nothing, and creates no follow-up.",
+    "`skipped` ends a task that is not the caller's to handle. It needs a one-line reason in `failureReason` (or `output`), keeps `output` empty, posts nothing, and creates no follow-up. `failed` on an offer the caller holds in review hands it back to the pool as `unassigned`.",
   tags: ["Tasks"],
   params: z.object({ id: z.string() }),
   body: z.object({
@@ -1334,6 +1359,26 @@ export async function handleTasks(
     if (parentTask && (await denyParentAttach(req, res, myAgentId, parentTask, principal))) {
       return true;
     }
+    if (parsed.body.continueModelGroup) {
+      const group = parentTask?.modelGroup
+        ? await getModelGroupByName(parentTask.modelGroup)
+        : null;
+      if (
+        !parentTask ||
+        !isTerminalTaskStatus(parentTask.status) ||
+        !parentTask.profile ||
+        parentTask.profile !== parsed.body.profile ||
+        parentTask.agentId !== parsed.body.agentId ||
+        !group?.members.includes(parentTask.profile)
+      ) {
+        jsonError(
+          res,
+          "continueModelGroup requires a terminal parent with the same agent and current member profile in its model group.",
+          400,
+        );
+        return true;
+      }
+    }
     // A chat-sdk contextKey binds the task to a chat thread that its assignee and creator
     // may then read and post to. Only a caller with chat post permission may name a thread
     // other than the parent's.
@@ -1454,9 +1499,30 @@ export async function handleTasks(
           effort: parsed.body.effort,
           profile: parsed.body.profile,
           modelGroup: parsed.body.modelGroup,
+          ...(parsed.body.continueModelGroup && parentTask
+            ? { modelGroup: parentTask.modelGroup, fallbackHops: parentTask.fallbackHops }
+            : {}),
         },
         { origin: "rest", allowCustomModel: parsed.body.allowCustomModel },
       );
+      if (
+        parsed.body.continueModelGroup &&
+        (prepared.options.agentId !== parentTask?.agentId ||
+          prepared.options.profile !== parentTask?.profile ||
+          prepared.options.modelGroup !== parentTask?.modelGroup ||
+          prepared.options.offeredTo ||
+          prepared.options.model ||
+          prepared.options.modelTier ||
+          JSON.stringify(prepared.options.fallbackHops) !==
+            JSON.stringify(parentTask?.fallbackHops))
+      ) {
+        jsonError(
+          res,
+          "A group continuation cannot change its agent, model selection or fallback history.",
+          400,
+        );
+        return true;
+      }
       // Extension pre-hooks ran above, outside the transaction; the key record
       // commits with the task, so a rollback drops both.
       const task = claim
@@ -2153,6 +2219,19 @@ export async function handleTasks(
         if (terminalResultGuard.handled) {
           const { handled: _handled, ...guardResult } = terminalResultGuard;
           return { ...guardResult, alreadyFinished: true };
+        }
+
+        // A runner that took an offer into review and could not start it
+        // (prep or spawn failed) hands it back to the pool: `failed` is not a
+        // transition out of `reviewing`, and the offer would hold capacity.
+        if (
+          task.status === "reviewing" &&
+          task.offeredTo === myAgentId &&
+          parsed.body.status === "failed"
+        ) {
+          const released = await rejectTask(task.id, myAgentId, parsed.body.failureReason);
+          await updateAgentStatusFromCapacity(myAgentId);
+          return { success: true, task: released ?? task, alreadyFinished: true };
         }
 
         if (task.status !== "in_progress") {

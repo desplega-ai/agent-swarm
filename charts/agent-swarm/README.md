@@ -55,7 +55,7 @@ Follow the [Kubernetes and Helm guide](https://docs.agent-swarm.dev/docs/guides/
 | Pool StatefulSets | yes | One per entry in `.Values.pools`. Each pod persists its `AGENT_ID` to its personal PVC on first boot — scaling up just bumps `replicas`. |
 | API Service | yes | ClusterIP by default. |
 | Auth Secret | conditional | Created from `auth.*` inline values, or skipped when `auth.existingSecret` is set. |
-| ServiceAccount | conditional | `serviceAccount.create: true` by default. |
+| ServiceAccounts | conditional | `serviceAccount` (API and agent-fs) and `poolServiceAccount` (every pool pod), both `create: true` by default. Put workload identity annotations on the one whose pods need the cloud role. |
 | Ingress | opt-in | `ingress.enabled: true`. Standard `networking.k8s.io/v1` Ingress. |
 | Litestream sidecar | opt-in | `litestream.enabled: true`. Streams the SQLite WAL to S3-compatible object storage. |
 | agent-fs | opt-in | `agentFs.enabled: true`. Cross-agent searchable filesystem service. |
@@ -107,7 +107,7 @@ Deploys the [agent-fs](https://github.com/desplega-ai/agent-fs) HTTP service alo
 agentFs:
   enabled: true
   image:
-    tag: 0.18.42
+    tag: 0.18.45
   bucket: my-agent-fs-bucket
   # Optional. When blank, the API boot seeder registers a service user with
   # agent-fs and stores the generated bootstrap key in encrypted swarm_config.

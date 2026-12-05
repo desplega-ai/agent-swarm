@@ -93,6 +93,33 @@ export const workflowApprovals: Scenario = {
         );
       }
 
+      const missingRole = `missing-${ctx.nonce}`;
+      const missingWarnings: string[] = [];
+      for (const [role, warning] of [
+        ["viewer", '"viewer" lacks approval.respond'],
+        ["admin", undefined],
+        [missingRole, `"${missingRole}" is not an RBAC role`],
+      ] as const) {
+        const response = await ctx.api("POST", "/api/approval-requests", {
+          body: request({ approvers: { roles: [role], policy: "any" } }),
+        });
+        expectStatus(response, [201], `create an approval listing ${role}`);
+        const { approvalRequest, warnings } = asRecord(response.json);
+        expect(
+          Bun.deepEquals(asRecord(approvalRequest).approvers, { roles: [role], policy: "any" }),
+          `keep ${role} on the approval`,
+        );
+        if (warning !== undefined) {
+          if (!Array.isArray(warnings) || !warnings.includes(warning)) missingWarnings.push(role);
+        } else {
+          expect(warnings === undefined || Bun.deepEquals(warnings, []), "admin has no warning");
+        }
+      }
+      expect(
+        missingWarnings.length === 0,
+        `approval warnings missing for ${missingWarnings.join(", ")}`,
+      );
+
       // `required` defaults to true, so a question that does not set it must be answered.
       const lax = await createRequest(
         ctx,
@@ -140,6 +167,45 @@ export const workflowApprovals: Scenario = {
           .approvalRequest,
       );
       expect(unanswered.status === "approved", "an unanswered optional question stays allowed");
+
+      // allowOther: one typed answer outside the options is accepted and stored as given.
+      const OPTIONS = [
+        { value: "a", label: "A" },
+        { value: "b", label: "B" },
+      ];
+      const openSelect = request({
+        questions: [
+          { id: "one", type: "single-select", label: "One", options: OPTIONS, allowOther: true },
+          { id: "many", type: "multi-select", label: "Many", options: OPTIONS, allowOther: true },
+        ],
+      });
+      const openAsk = await createRequest(ctx, openSelect);
+      expect(
+        asRecords(openAsk, "questions").every((question) => question.allowOther === true),
+        "allowOther is stored on the questions",
+      );
+      for (const [label, responses, needle] of [
+        ["a blank Other answer", { one: "  ", many: ["a"] }, "one"],
+        ["two Other answers", { one: "a", many: ["x", "y"] }, "many"],
+      ] as const) {
+        const refused = await respondApproval(ctx, String(openAsk.id), responses, 400);
+        expect(String(refused.error).includes(needle), `${label} is refused and names ${needle}`);
+      }
+      const otherAnswers = asRecord(
+        (
+          await respondApproval(ctx, String(openAsk.id), {
+            one: "my own answer",
+            many: ["b", "something else"],
+          })
+        ).approvalRequest,
+      );
+      expect(
+        otherAnswers.status === "approved" &&
+          asRecord(otherAnswers.responses).one === "my own answer" &&
+          JSON.stringify(asRecord(otherAnswers.responses).many) ===
+            JSON.stringify(["b", "something else"]),
+        `typed Other answers are stored: ${JSON.stringify(otherAnswers.responses)}`,
+      );
 
       const created = await createRequest(
         ctx,
@@ -334,7 +400,7 @@ export const workflowApprovals: Scenario = {
       expect(rejected.status === "rejected", "one rejection resolves a min-3 request");
 
       // ── people: user tokens, listed approvers, quorum ───────────────────────
-      const inviteUser = async (role: "requester" | "admin") => {
+      const inviteUser = async (role: string) => {
         const email = `appr-${role}-${ctx.nonce}@example.com`;
         const invite = await ctx.api("POST", "/api/invites", { body: { email, role } });
         expectStatus(invite, [201], `invite a ${role}`);
@@ -398,14 +464,68 @@ export const workflowApprovals: Scenario = {
       );
       await respondApproval(ctx, String(listedOther.id), { go: { approved: true } });
 
-      // Invited users carry no `role`, so a roles list can only refuse them. The
-      // operator is not bound by it.
-      const roleNo = await createRequest(
-        ctx,
-        request({ approvers: { roles: [`no-such-role-${ctx.nonce}`], policy: "any" } }),
+      const reviewerRole = `approval-review-${ctx.nonce}`;
+      expectStatus(
+        await ctx.api("POST", "/api/rbac/roles", {
+          body: { name: reviewerRole, areas: { approvals: "manage" }, sections: ["approvals"] },
+        }),
+        [201],
+        "create an Approvals Manage role",
       );
-      await asUser(String(roleNo.id), { go: { approved: true } }, 403);
-      await respondApproval(ctx, String(roleNo.id), { go: { approved: false } });
+      const reviewer = await inviteUser(reviewerRole);
+      expectStatus(
+        await ctx.api("PATCH", `/api/users/${userId}`, { body: { title: reviewerRole } }),
+        [200],
+        "give the admin a matching title only",
+      );
+      const roleOnly = await createRequest(
+        ctx,
+        request({ approvers: { roles: [reviewerRole], policy: "any" } }),
+      );
+      for (const [apiKey, eligible] of [
+        [token, false],
+        [reviewer.token, true],
+      ] as const) {
+        const detail = await ctx.api("GET", `/api/approval-requests/${roleOnly.id}`, { apiKey });
+        expectStatus(detail, [200], "read role-scoped approval detail");
+        expect(
+          asRecord(asRecord(detail.json).approvalRequest).viewerCanRespond === eligible,
+          `approval detail eligibility must use RBAC. Expected ${eligible}`,
+        );
+        const slim = await ctx.api("GET", "/api/approval-requests?fields=slim&status=pending", {
+          apiKey,
+        });
+        expectStatus(slim, [200], "read role-scoped approval list");
+        const row = asRecords(slim.json, "approvalRequests").find(({ id }) => id === roleOnly.id);
+        expect(
+          row?.viewerCanRespond === eligible,
+          `slim eligibility must use RBAC. Expected ${eligible}`,
+        );
+      }
+      await asUser(String(roleOnly.id), { go: { approved: true } }, 403);
+      const roleAnswer = await ctx.api("POST", `/api/approval-requests/${roleOnly.id}/respond`, {
+        apiKey: reviewer.token,
+        body: { responses: { go: { approved: true } } },
+      });
+      expectStatus(roleAnswer, [200], "custom role may answer");
+      expect(
+        asRecord(asRecord(roleAnswer.json).approvalRequest).resolvedBy === reviewer.userId,
+        "stores the RBAC approver",
+      );
+
+      const noVerb = await createRequest(
+        ctx,
+        request({ approvers: { roles: ["requester"], policy: "any" } }),
+      );
+      expectStatus(
+        await ctx.api("POST", `/api/approval-requests/${noVerb.id}/respond`, {
+          apiKey: requester.token,
+          body: { responses: { go: { approved: true } } },
+        }),
+        [403],
+        "a matching RBAC role still needs approval.respond",
+      );
+      await respondApproval(ctx, String(noVerb.id), { go: { approved: false } });
 
       // { min: 2 }: two distinct responders. The same responder answers once.
       const quorum = await createRequest(ctx, request({ approvers: { policy: { min: 2 } } }));
@@ -468,7 +588,12 @@ export const workflowApprovals: Scenario = {
         body: { responses: { go: { approved: true } } },
       });
       expectStatus(late, [409], "answer after the deadline");
-      expect(String(asRecord(late.json).error).includes("expired"), "late answer says expired");
+      const lateError = String(asRecord(late.json).error);
+      expect(
+        lateError.includes("expired") ||
+          lateError.includes("already resolved with status: timeout"),
+        `late answer reports expiry or prior timeout: ${lateError}`,
+      );
       const timedOut = asRecord(
         asRecord((await ctx.api("GET", `/api/approval-requests/${String(timed.id)}`)).json)
           .approvalRequest,

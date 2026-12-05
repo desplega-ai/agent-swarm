@@ -46,7 +46,8 @@
       "katex": "0.18.2",
       "baseline-browser-mapping": "2.11.0",
       "image-size": "2.0.3",
-      "zod": "4.6.6"
+      "zod": "4.6.6",
+      "fast-xml-parser": "5.12.1"
     }
   }
 }

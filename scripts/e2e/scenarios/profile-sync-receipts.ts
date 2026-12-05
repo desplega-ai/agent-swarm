@@ -44,6 +44,14 @@ export const profileSyncReceipts: Scenario = {
       "receipt with a malformed digest",
     );
     expectStatus(
+      await ctx.api("POST", path, {
+        agentId,
+        body: { taskIds: [taskId], status: "synced", fieldDigests: { notAProfileField: SHA } },
+      }),
+      [400],
+      "receipt with a digest for a field the runner never syncs",
+    );
+    expectStatus(
       await ctx.api("POST", path, { agentId, body: { taskIds: [], status: "synced" } }),
       [400],
       "receipt with no task",
@@ -122,7 +130,10 @@ export const profileSyncReceipts: Scenario = {
       "an agent token reads its own receipts",
     );
     expectStatus(
-      await ctx.api("GET", "/api/agents/00000000-0000-4000-8000-00000000dead/profile-sync-receipts"),
+      await ctx.api(
+        "GET",
+        "/api/agents/00000000-0000-4000-8000-00000000dead/profile-sync-receipts",
+      ),
       [404],
       "receipts of an unknown agent",
     );
