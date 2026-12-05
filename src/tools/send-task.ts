@@ -49,6 +49,7 @@ import {
   ReasoningEffortSchema,
   RoutingReasonSchema,
   splitLegacyModelAlias,
+  TaskDependencyFailurePolicySchema,
 } from "@/types";
 import { findJsonSchemaShapeErrors } from "@/workflows/json-schema-validator";
 import { isAgentReachable } from "../be/runtime-pools/reachability";
@@ -119,11 +120,15 @@ export const sendTaskInputSchema = z
     priority: z.number().int().min(0).max(100).optional().describe("Priority 0-100 (default: 50)."),
     dependsOn: z
       .array(z.uuid())
+      .max(1000)
       .refine((arr) => new Set(arr).size <= 100, {
         message: "Task cannot declare more than 100 unique dependencies.",
       })
       .optional()
       .describe("Task IDs this task depends on (max 100 unique IDs)."),
+    onDependencyFailed: TaskDependencyFailurePolicySchema.optional().describe(
+      "Policy when a task in dependsOn fails or is cancelled: 'cascade' (default) cascade-fails this task; 'hold' leaves this task open so reopening and completing the failed dependency can unblock it.",
+    ),
     parentTaskId: z
       .uuid()
       .optional()
@@ -317,6 +322,7 @@ export async function sendTaskHandler(
     leadOnly,
     priority,
     dependsOn,
+    onDependencyFailed,
     dir,
     parentTaskId,
     startSession,
@@ -598,6 +604,7 @@ export async function sendTaskHandler(
     tags,
     priority,
     dependsOn,
+    onDependencyFailed,
     dir,
     parentTaskId: effectiveParentTaskId,
     vcsRepo: effectiveVcsRepo,

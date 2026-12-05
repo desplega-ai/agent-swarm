@@ -229,6 +229,25 @@
             },
             "default": []
           },
+          "onDependencyFailed": {
+            "type": "string",
+            "enum": [
+              "cascade",
+              "hold"
+            ],
+            "default": "cascade",
+            "description": "Policy when a dependency in `dependsOn` fails or is cancelled: `cascade` (default) cascade-fails this task; `hold` leaves this task open so reopening and completing the failed dependency can unblock it."
+          },
+          "claimEpoch": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Monotonic claim/reopen epoch incremented on each start, claim, and reopen."
+          },
+          "reopenCount": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Number of times this task has been reopened in place after failure."
+          },
           "offeredTo": {
             "type": "string"
           },
@@ -3780,6 +3799,8 @@
               "task_recovery_authorization",
               "task_model_group_resolved",
               "task_dependency_repointed",
+              "task_dependency_held",
+              "task_reopened",
               "task_released",
               "task_deferred_wait_woke",
               "task_follow_up_suppressed",
@@ -43168,7 +43189,16 @@
                     "type": "array",
                     "items": {
                       "type": "string"
-                    }
+                    },
+                    "maxItems": 1000
+                  },
+                  "onDependencyFailed": {
+                    "type": "string",
+                    "enum": [
+                      "cascade",
+                      "hold"
+                    ],
+                    "description": "Policy when a dependency in `dependsOn` fails or is cancelled: `cascade` (default) cascade-fails this task; `hold` leaves this task open so reopening and completing the failed dependency can unblock it."
                   },
                   "offeredTo": {
                     "type": "string"
@@ -43664,6 +43694,113 @@
           },
           "404": {
             "description": "Task not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/tasks/{id}/reopen": {
+      "post": {
+        "summary": "Reopen a failed task in place",
+        "description": "Transitions a `failed` task back to `pending` (if assigned to an existing agent, or when `agentId` is given) or `unassigned` (if unassigned, if the previous assignee no longer exists, or when `unassign: true`). Clears terminal fields (`finishedAt`, `failureReason`, `statusKind`, `output`, `notifiedAt`) while recording a `task_reopened` history entry. Refuses non-failed tasks and workflow-owned tasks (`workflowRunId` / `workflowRunStepId`).",
+        "tags": [
+          "Tasks"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-rbac": {
+          "permission": "task.action.own"
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1000
+                  },
+                  "unassign": {
+                    "type": "boolean"
+                  },
+                  "agentId": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Task reopened",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "task": {
+                      "$ref": "#/components/schemas/AgentTask"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "task"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error, task is not failed, task is workflow-owned, or target agent is an extension identity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller does not own this task, agent caller is neither a lead nor the task creator, or target agent violates task routing affinity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Task or target agent not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -44847,6 +44984,10 @@
                   "progress": {
                     "type": "string",
                     "minLength": 1
+                  },
+                  "claimEpoch": {
+                    "type": "integer",
+                    "minimum": 0
                   }
                 },
                 "required": [
@@ -44890,6 +45031,16 @@
           },
           "404": {
             "description": "Task not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale task claim epoch",
             "content": {
               "application/json": {
                 "schema": {
@@ -44965,6 +45116,10 @@
                       "grok",
                       "fx"
                     ]
+                  },
+                  "claimEpoch": {
+                    "type": "integer",
+                    "minimum": 0
                   }
                 },
                 "required": [

@@ -25,6 +25,7 @@ import type {
   RoutingAffinity,
   RoutingReason,
   RoutingSource,
+  TaskDependencyFailurePolicy,
   TaskSlackParticipants,
   TaskStatusKind,
 } from "../../../types";
@@ -171,6 +172,11 @@ function taskPreview(task: TaskPreviewSource["task"]): string {
   return dependencies.previewText(text, TASK_PREVIEW_LENGTH);
 }
 
+/** Unknown or NULL policy reads as the default "cascade". */
+function parseOnDependencyFailed(value: string | null | undefined): TaskDependencyFailurePolicy {
+  return value === "hold" ? "hold" : "cascade";
+}
+
 /** A kind this build does not know (written by a newer one) reads as unknown. */
 function parseStatusKind(value: string | null | undefined): TaskStatusKind | undefined {
   const parsed = TaskStatusKindSchema.safeParse(value);
@@ -268,6 +274,9 @@ export function rowToAgentTask(row: AgentTaskRow): AgentTask {
     tags: row.tags ? JSON.parse(row.tags) : [],
     priority: row.priority ?? 50,
     dependsOn: row.dependsOn ? JSON.parse(row.dependsOn) : [],
+    onDependencyFailed: parseOnDependencyFailed(row.onDependencyFailed),
+    claimEpoch: row.claimEpoch ?? 0,
+    reopenCount: row.reopenCount ?? 0,
     offeredTo: row.offeredTo ?? undefined,
     offeredAt: row.offeredAt ?? undefined,
     acceptedAt: row.acceptedAt ?? undefined,

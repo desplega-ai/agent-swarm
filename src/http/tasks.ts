@@ -55,6 +55,7 @@ import {
   recordAcceptedTaskCreate,
   type TaskIdempotencyClaim,
 } from "../be/db/task-idempotency";
+import { reopenTask } from "../be/db/tasks/reopen";
 import { IdempotencyKeyTakenError, requestFingerprint } from "../be/db/workflow-idempotency";
 import { explicitModelErrorForAgent } from "../be/model-validation";
 import { getUserGrant } from "../be/rbac-roles";
@@ -113,6 +114,7 @@ import {
   SUPERSEDED_WORKFLOW_TASK_REASON,
   splitLegacyModelAlias,
   TaskAttachmentSchema,
+  TaskDependencyFailurePolicySchema,
   TaskStatusKindSchema,
 } from "../types";
 import { runTaskUiAction } from "../ui-spec/actions";
@@ -391,10 +393,14 @@ const createTask = route({
       priority: z.number().int().min(0).max(100).optional(),
       dependsOn: z
         .array(z.string())
+        .max(1000)
         .refine((arr) => new Set(arr).size <= 100, {
           message: "Task cannot declare more than 100 unique dependencies.",
         })
         .optional(),
+      onDependencyFailed: TaskDependencyFailurePolicySchema.optional().describe(
+        "Policy when a dependency in `dependsOn` fails or is cancelled: `cascade` (default) cascade-fails this task; `hold` leaves this task open so reopening and completing the failed dependency can unblock it.",
+      ),
       offeredTo: z.string().optional(),
       dir: z.string().optional(),
       vcsRepo: z
@@ -584,6 +590,46 @@ const cancelTaskRoute = route({
     400: { description: "Cannot cancel terminal task" },
     403: { description: "Agent caller is neither a lead nor the task creator" },
     404: { description: "Task not found" },
+  },
+});
+
+const reopenTaskRoute = route({
+  method: "post",
+  path: "/api/tasks/{id}/reopen",
+  pattern: ["api", "tasks", null, "reopen"],
+  session: { taskParam: "id" },
+  rbac: { permission: "task.action.own" },
+  summary: "Reopen a failed task in place",
+  description:
+    "Transitions a `failed` task back to `pending` (if assigned to an existing agent, or when `agentId` is given) or `unassigned` (if unassigned, if the previous assignee no longer exists, or when `unassign: true`). Clears terminal fields (`finishedAt`, `failureReason`, `statusKind`, `output`, `notifiedAt`) while recording a `task_reopened` history entry. Refuses non-failed tasks and workflow-owned tasks (`workflowRunId` / `workflowRunStepId`).",
+  tags: ["Tasks"],
+  params: z.object({ id: z.string() }),
+  body: z
+    .object({
+      reason: z.string().trim().min(1).max(1000).optional(),
+      unassign: z.boolean().optional(),
+      agentId: z.string().trim().min(1).optional(),
+    })
+    .superRefine((body, ctx) => {
+      if (body.unassign && body.agentId) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "Cannot specify both unassign and agentId.",
+          path: ["agentId"],
+        });
+      }
+    }),
+  responses: {
+    200: { description: "Task reopened", schema: TaskActionResultSchema },
+    400: {
+      description:
+        "Validation error, task is not failed, task is workflow-owned, or target agent is an extension identity",
+    },
+    403: {
+      description:
+        "Caller does not own this task, agent caller is neither a lead nor the task creator, or target agent violates task routing affinity",
+    },
+    404: { description: "Task or target agent not found" },
   },
 });
 
@@ -787,7 +833,10 @@ const updateTaskProgressRoute = route({
   tags: ["Tasks"],
   rbac: { permission: "task.progress.write" },
   params: z.object({ id: z.string() }),
-  body: z.object({ progress: z.string().min(1) }),
+  body: z.object({
+    progress: z.string().min(1),
+    claimEpoch: z.number().int().min(0).optional(),
+  }),
   responses: {
     200: {
       description: "Progress updated; a no-op once the task is terminal",
@@ -795,6 +844,7 @@ const updateTaskProgressRoute = route({
     },
     403: { description: "Task is assigned to another agent" },
     404: { description: "Task not found" },
+    409: { description: "Stale task claim epoch" },
   },
 });
 
@@ -815,6 +865,8 @@ const finishTask = route({
     force: z.boolean().optional(),
     /** Harness that ran the task. Recorded only when no session reported one (spawn failure). */
     provider: ProviderNameSchema.optional(),
+    /** Claim epoch from the poll/claim response; rejects delayed writes from an older attempt. */
+    claimEpoch: z.number().int().min(0).optional(),
   }),
   auth: { apiKey: true, agentId: true },
   responses: {
@@ -1485,6 +1537,7 @@ export async function handleTasks(
           tags: parsed.body.tags || undefined,
           priority: parsed.body.priority,
           dependsOn: parsed.body.dependsOn || undefined,
+          onDependencyFailed: parsed.body.onDependencyFailed,
           offeredTo: parsed.body.offeredTo || undefined,
           dir: parsed.body.dir || undefined,
           vcsRepo,
@@ -1804,6 +1857,55 @@ export async function handleTasks(
     return true;
   }
 
+  if (reopenTaskRoute.match(req.method, pathSegments)) {
+    const parsed = await reopenTaskRoute.parse(req, res, pathSegments, queryParams);
+    if (!parsed) return true;
+    const task = await getTaskById(parsed.params.id);
+
+    if (!task) {
+      jsonError(res, "Task not found", 404);
+      return true;
+    }
+
+    if (await deniesNonOwnerTaskWrite(req, task)) {
+      jsonError(res, NOT_YOUR_TASK_DENIED, 403);
+      return true;
+    }
+
+    const principal = await resolveTaskWritePrincipal(req, myAgentId);
+    if (
+      principal.kind === "agent" &&
+      !can({
+        principal,
+        verb: "task.reopen.any",
+        resource: { kind: "task", taskId: task.id, creatorAgentId: task.creatorAgentId },
+        source: "http",
+      }).allow
+    ) {
+      jsonError(res, "Only the lead or task creator can reopen tasks.", 403);
+      return true;
+    }
+
+    const reopened = await reopenTask(parsed.params.id, {
+      reason: parsed.body.reason,
+      unassign: parsed.body.unassign,
+      agentId: parsed.body.agentId,
+    });
+    if (!reopened.ok) {
+      const status =
+        reopened.code === "not_found" || reopened.code === "agent_not_found"
+          ? 404
+          : reopened.code === "routing_affinity"
+            ? 403
+            : 400;
+      jsonError(res, reopened.message, status);
+      return true;
+    }
+
+    reopenTaskRoute.respond(res, 200, { success: true, task: reopened.task });
+    return true;
+  }
+
   if (steerTaskRoute.match(req.method, pathSegments)) {
     const parsed = await steerTaskRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
@@ -2108,7 +2210,7 @@ export async function handleTasks(
     const principal = await resolveTaskWritePrincipal(req, myAgentId);
 
     // Check and write in one transaction so a reassignment cannot slip between.
-    const status = await getStorage().transaction(async (): Promise<200 | 403 | 404> => {
+    const status = await getStorage().transaction(async (): Promise<200 | 403 | 404 | 409> => {
       const task = await getTaskById(parsed.params.id);
       if (!task) return 404;
       const decision = can({
@@ -2118,6 +2220,13 @@ export async function handleTasks(
         source: "http",
       });
       if (!decision.allow) return 403;
+      const currentEpoch = task.claimEpoch ?? 0;
+      const staleEpoch =
+        (parsed.body.claimEpoch !== undefined && parsed.body.claimEpoch !== currentEpoch) ||
+        ((task.reopenCount ?? 0) > 0 && parsed.body.claimEpoch !== currentEpoch);
+      if (staleEpoch) {
+        return 409;
+      }
       // A harness keeps streaming after the agent finishes the task; its
       // late progress must not overwrite a terminal task's last line.
       if (!isTerminalTaskStatus(task.status)) {
@@ -2132,6 +2241,10 @@ export async function handleTasks(
     }
     if (status === 403) {
       jsonError(res, "Task is assigned to another agent", 403);
+      return true;
+    }
+    if (status === 409) {
+      jsonError(res, "Stale task claim epoch", 409);
       return true;
     }
     updateTaskProgressRoute.respond(res, 200, { success: true });
@@ -2212,6 +2325,17 @@ export async function handleTasks(
 
         if (task.agentId && task.agentId !== myAgentId) {
           return { error: "Task is assigned to another agent", status: 403 };
+        }
+
+        const currentEpoch = task.claimEpoch ?? 0;
+        const staleEpoch =
+          (parsed.body.claimEpoch !== undefined && parsed.body.claimEpoch !== currentEpoch) ||
+          ((task.reopenCount ?? 0) > 0 && parsed.body.claimEpoch !== currentEpoch);
+        if (staleEpoch) {
+          return {
+            error: `Stale task claim epoch: expected ${currentEpoch}, got ${parsed.body.claimEpoch ?? "none"}`,
+            status: 409,
+          };
         }
 
         const skipReason =

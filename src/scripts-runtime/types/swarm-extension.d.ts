@@ -36,6 +36,7 @@ declare module "swarm-extension" {
     tags?: string[] | undefined;
     priority?: number | undefined;
     dependsOn?: string[] | undefined;
+    onDependencyFailed?: "cascade" | "hold" | undefined;
     offeredTo?: string | undefined;
     status?: "draft" | "backlog" | "unassigned" | undefined;
     slackChannelId?: string | undefined;
@@ -178,6 +179,7 @@ declare module "swarm-extension" {
     tags: string[];
     priority: number;
     dependsOn: string[];
+    onDependencyFailed: "cascade" | "hold";
     createdAt: string;
     lastUpdatedAt: string;
     slackReplySent: boolean;
@@ -195,6 +197,8 @@ declare module "swarm-extension" {
     routingNote?: string | undefined;
     poolWakeAt?: string | undefined;
     taskType?: string | undefined;
+    claimEpoch?: number | undefined;
+    reopenCount?: number | undefined;
     offeredTo?: string | undefined;
     offeredAt?: string | undefined;
     acceptedAt?: string | undefined;
@@ -373,6 +377,7 @@ declare module "swarm-extension" {
     agentId: string | undefined;
     runtimeInstanceId: string | undefined;
     sourceTaskId: string | undefined;
+    taskClaimEpoch?: number | undefined;
     auditSourceTaskId: string | undefined;
     contextKey: string | undefined;
     callOrigin: "native" | "mcp" | "extension" | "script-sdk";

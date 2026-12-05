@@ -696,6 +696,7 @@ export interface SlackMessageRecord {
   taskId?: string;
   permalink?: string;
   finalizedAt?: string;
+  renderedFinishedAt?: string;
   streamChunksAppended: number;
   conclusionKind?: SlackConclusionKind;
   /** Set once a deferral card has been rewritten into its resolved state. */
@@ -734,6 +735,7 @@ export async function recordSlackMessage(input: {
   taskId?: string;
   permalink?: string;
   finalized?: boolean;
+  renderedFinishedAt?: string;
   streamChunksAppended?: number;
   conclusionKind?: SlackConclusionKind;
   actorId?: string;
@@ -750,6 +752,7 @@ export async function recordSlackMessage(input: {
     task_id: input.taskId ?? null,
     permalink: input.permalink ?? null,
     finalized_at: input.finalized ? now : null,
+    rendered_finished_at: input.renderedFinishedAt ?? null,
     stream_chunks_appended: input.streamChunksAppended ?? 0,
     conclusion_kind: input.conclusionKind ?? null,
     now,
@@ -815,6 +818,8 @@ export async function updateSlackMessageRecord(
   updates: {
     permalink?: string;
     finalized?: boolean;
+    refinalize?: boolean;
+    renderedFinishedAt?: string;
     streamChunksAppended?: number;
     conclusionKind?: SlackConclusionKind;
     actorId?: string;
@@ -825,6 +830,8 @@ export async function updateSlackMessageRecord(
   const row = await getStorage().repos.slack.updateSlackMessageRecord(id, {
     permalink: updates.permalink ?? null,
     finalize: !!updates.finalized,
+    refinalize: !!updates.refinalize,
+    renderedFinishedAt: updates.renderedFinishedAt,
     streamChunksAppended: updates.streamChunksAppended ?? null,
     conclusionKind: updates.conclusionKind ?? null,
     touch: updates.touchUpdatedAt !== false,
@@ -2437,6 +2444,7 @@ export async function createTaskExtended(
         tags: JSON.stringify(options?.tags ?? []),
         priority: options?.priority ?? 50,
         dependsOn: JSON.stringify(validatedDependsOn),
+        onDependencyFailed: options?.onDependencyFailed ?? "cascade",
         offeredTo: options?.offeredTo ?? null,
         offeredAt: options?.offeredTo ? now : null,
         slackChannelId: options?.slackChannelId ?? null,
@@ -3110,6 +3118,25 @@ export async function cascadeFailDependents(
 
   for (const dep of dependents) {
     if (seen.has(dep.id)) continue;
+
+    if (dep.onDependencyFailed === "hold") {
+      seen.add(dep.id);
+      try {
+        await createLogEntry({
+          eventType: "task_dependency_held",
+          taskId: dep.id,
+          agentId: dep.agentId ?? undefined,
+          oldValue: parentId,
+          newValue: parentStatus,
+          metadata: {
+            dependencyTaskId: parentId,
+            dependencyStatus: parentStatus,
+            policy: "hold",
+          },
+        });
+      } catch {}
+      continue;
+    }
 
     const reason = `Blocked dependency ${parentId.slice(0, 8)} was ${parentStatus}`;
     const failed = await failTask(dep.id, reason, { statusKind: "cascade" });

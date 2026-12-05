@@ -109,6 +109,9 @@ export type TaskRow = {
   tags: string | null;
   priority: number;
   dependsOn: string | null;
+  onDependencyFailed: string | null;
+  claimEpoch?: number;
+  reopenCount?: number;
   offeredTo: string | null;
   offeredAt: string | null;
   acceptedAt: string | null;
@@ -684,6 +687,7 @@ export type NewTaskRow = {
   tags: string;
   priority: number;
   dependsOn: string;
+  onDependencyFailed: string | null;
   offeredTo: string | null;
   offeredAt: string | null;
   slackChannelId: string | null;
@@ -1048,6 +1052,15 @@ export interface TasksRepository {
   setTaskTags(taskId: string, tagsJson: string, touch: boolean): Promise<TaskRow | null>;
   /** Moves a non-terminal task to a terminal status; `lastUpdatedAt` = now. */
   finishTask(id: string, finish: TaskFinish): Promise<TaskRow | null>;
+  /**
+   * Moves a non-workflow `failed` task back to `pending` or `unassigned`,
+   * clearing terminal fields (`finishedAt`, `failureReason`, `statusKind`,
+   * `output`, `notifiedAt`) and transient offer/pause/deferral fields.
+   */
+  reopenFailedTask(
+    id: string,
+    args: { status: "pending" | "unassigned"; agentId: string | null; now: string },
+  ): Promise<TaskRow | null>;
   /** Sets `output` and `lastUpdatedAt` = now. */
   setTaskOutput(id: string, output: string): Promise<TaskRow | null>;
   setTaskDeferral(
@@ -2374,7 +2387,8 @@ export abstract class BaseTasksRepository implements TasksRepository {
 
   startTask(taskId: string): Promise<TaskRow | null> {
     return this.db.get<TaskRow>(sql`
-      UPDATE agent_tasks SET status = 'in_progress', "lastUpdatedAt" = ${nowIso}
+      UPDATE agent_tasks
+      SET status = 'in_progress', "claimEpoch" = "claimEpoch" + 1, "lastUpdatedAt" = ${nowIso}
       WHERE id = ${taskId} AND status NOT IN ${TERMINAL} RETURNING *`);
   }
 
@@ -2440,6 +2454,37 @@ export abstract class BaseTasksRepository implements TasksRepository {
       UPDATE agent_tasks SET status = ${f.status}, "statusKind" = ${f.statusKind}${reason},
         "finishedAt" = ${f.finishedAt}, "lastUpdatedAt" = ${nowIso}
       WHERE id = ${id} AND status NOT IN ${TERMINAL}${cas} RETURNING *`);
+  }
+
+  reopenFailedTask(
+    id: string,
+    args: { status: "pending" | "unassigned"; agentId: string | null; now: string },
+  ): Promise<TaskRow | null> {
+    return this.db.get<TaskRow>(sql`
+      UPDATE agent_tasks
+      SET status = ${args.status},
+          "agentId" = ${args.agentId},
+          "finishedAt" = NULL,
+          "failureReason" = NULL,
+          "statusKind" = NULL,
+          output = NULL,
+          "notifiedAt" = NULL,
+          "offeredTo" = NULL,
+          "offeredAt" = NULL,
+          "acceptedAt" = NULL,
+          "rejectionReason" = NULL,
+          pool_wake_at = NULL,
+          was_paused = ${false},
+          "deferredAt" = NULL,
+          "deferredUntil" = NULL,
+          "claimEpoch" = "claimEpoch" + 1,
+          "reopenCount" = "reopenCount" + 1,
+          "lastUpdatedAt" = ${args.now}
+      WHERE id = ${id}
+        AND status = 'failed'
+        AND "workflowRunId" IS NULL
+        AND "workflowRunStepId" IS NULL
+      RETURNING *`);
   }
 
   setTaskOutput(id: string, output: string): Promise<TaskRow | null> {
@@ -3337,7 +3382,7 @@ export abstract class BaseTasksRepository implements TasksRepository {
       this.writeTaskText(sql`
       INSERT INTO agent_tasks (
         id, "key", "agentId", "creatorAgentId", task, status, source, routing_reason, routing_source,
-        routing_note, "taskType", tags, priority, "dependsOn", "offeredTo", "offeredAt",
+        routing_note, "taskType", tags, priority, "dependsOn", "onDependencyFailed", "offeredTo", "offeredAt",
         "slackChannelId", "slackThreadTs", "slackTriggerMessageTs", "slackUserId", "slackParticipants",
         "vcsProvider", "vcsRepo", "vcsEventType", "vcsNumber", "vcsCommentId", "vcsAuthor", "vcsUrl",
         "vcsInstallationId", "vcsNodeId",
@@ -3350,7 +3395,7 @@ export abstract class BaseTasksRepository implements TasksRepository {
       ) VALUES (
         ${r.id}, ${r.key}, ${r.agentId}, ${r.creatorAgentId}, ${r.task}, ${r.status}, ${r.source},
         ${r.routing_reason}, ${r.routing_source}, ${r.routing_note}, ${r.taskType}, ${jsonText(r.tags)},
-        ${r.priority}, ${jsonText(r.dependsOn)}, ${r.offeredTo}, ${r.offeredAt},
+        ${r.priority}, ${jsonText(r.dependsOn)}, ${r.onDependencyFailed}, ${r.offeredTo}, ${r.offeredAt},
         ${r.slackChannelId}, ${r.slackThreadTs}, ${r.slackTriggerMessageTs}, ${r.slackUserId},
         ${jsonText(r.slackParticipants)},
         ${r.vcsProvider}, ${r.vcsRepo}, ${r.vcsEventType}, ${r.vcsNumber}, ${r.vcsCommentId},
@@ -3378,7 +3423,8 @@ export abstract class BaseTasksRepository implements TasksRepository {
 
   claimUnassignedTask(taskId: string, agentId: string, now: string): Promise<TaskRow | null> {
     return this.db.get<TaskRow>(sql`
-      UPDATE agent_tasks SET "agentId" = ${agentId}, status = 'in_progress', "lastUpdatedAt" = ${now}
+      UPDATE agent_tasks
+      SET "agentId" = ${agentId}, status = 'in_progress', "claimEpoch" = "claimEpoch" + 1, "lastUpdatedAt" = ${now}
       WHERE id = (
         SELECT t.id FROM agent_tasks t
         WHERE t.id = ${taskId} AND t.status = 'unassigned'
