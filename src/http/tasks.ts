@@ -73,7 +73,11 @@ import { getTaskUiSpec, TaskUiSpecSchema } from "../be/task-ui-spec";
 import { can, isRbacEnabled, type RbacPrincipal, type RbacResource } from "../rbac";
 import { mirrorSessionPrompt } from "../slack/session-mirror";
 import { chatThreadOfContextKey } from "../tasks/context-key";
-import { TaskCreationBlockedError, TaskRoutingAuthorizationError } from "../tasks/errors";
+import {
+  TaskCreationBlockedError,
+  TaskDependencyValidationError,
+  TaskRoutingAuthorizationError,
+} from "../tasks/errors";
 import { prepareTaskWithSiblingAwareness } from "../tasks/sibling-awareness";
 import { slackChannelFromContextKey } from "../tasks/slack-routing";
 import { finalizeSkippedTaskReaction, skipReasonFrom } from "../tasks/task-skip";
@@ -313,6 +317,8 @@ const listTasks = route({
         "Search task text and title by word or phrase, with a prefix match on the last word, or a task id by prefix. Not a substring match: '2443' does not find '12443', and '%' and '_' are not wildcards.",
       ),
     includeHeartbeat: z.enum(["true", "false"]).optional(),
+    /** Return only tasks whose `dependsOn` prerequisites are all `completed` or `skipped`. */
+    readyOnly: z.enum(["true", "false"]).optional(),
     /** ISO 8601 — return only tasks created on/after this timestamp. */
     createdAfter: z.string().datetime().optional(),
     /** ISO 8601 — return only tasks created before this timestamp. */
@@ -1288,6 +1294,7 @@ export async function handleTasks(
       keyPrefix: parsed.query.keyPrefix,
       search: parsed.query.search || undefined,
       includeHeartbeat: parsed.query.includeHeartbeat === "true" || undefined,
+      readyOnly: parsed.query.readyOnly === "true" || undefined,
       createdAfter: parsed.query.createdAfter || undefined,
       createdBefore: parsed.query.createdBefore || undefined,
       source,
@@ -1639,7 +1646,10 @@ export async function handleTasks(
         createTask.respond(res, 422, { error: error.reason, extension: error.extension });
         return true;
       }
-      if (error instanceof ExtensionAgentAssignmentError) {
+      if (
+        error instanceof ExtensionAgentAssignmentError ||
+        error instanceof TaskDependencyValidationError
+      ) {
         jsonError(res, error.message, 400);
         return true;
       }

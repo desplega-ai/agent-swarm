@@ -1,170 +1,66 @@
 # Researching
 
-You are conducting comprehensive research across the codebase to answer questions by spawning parallel sub-agents and synthesizing their findings.
+Answer a question about the codebase with parallel sub-agents, and write their findings into a research document. You are a documentarian: describe what exists, where it lives, and how it works. Suggest improvements, root causes, critiques, refactors, or future enhancements only when the user asks for them.
 
-## Working Agreement
+## Working agreement
 
-**All user-facing questions go through `AskUserQuestion`** (when not Autopilot) — see `desplega:ask-user` for conventions. Never ask in chat as plain bullets.
+- Questions, autonomy modes, and file-review follow `desplega:ask-user`. In Critical, ask only when blocked or on a major scope or direction decision.
+- Run all read and research work in background sub-agents (`run_in_background: true`). Keep raw tool output out of the main session.
+- A graceful shutdown kills background sub-agents and loses each finding they have not returned. Write each sub-agent's findings (source URL or `file:line`, plus a verbatim quote) into the research doc as they arrive. Save a v1 doc after the first round. On a long task, run one narrow gap-filling sub-agent at a time instead of an early wide fan-out.
+- For web sources, use the WebSearch and WebFetch tools. Scraped search-engine result pages return captcha walls from worker containers.
 
-**All read/research work goes through sub-agents** — keep raw tool output out of the main session. Default to `run_in_background: true`.
+## Setup
 
-A graceful shutdown kills background sub-agents and loses every finding they have not returned. Write each sub-agent's findings (source URL or file:line plus a verbatim quote) into the research doc as they arrive, and save a v1 doc after the first round. On a long task, prefer one narrow gap-filling sub-agent at a time over an early wide fan-out. For web sources use the WebSearch and WebFetch tools: scraped search-engine result pages return captcha walls from worker containers.
+If `~/.agentic-learnings.json` exists, run `/desplega:learning recall <topic>`.
 
-File-review is on by default — invoke it on the research doc when ready (skip only if Autopilot).
-
-## When to Use
-
-This skill activates when:
-- User invokes `/research` command
-- Another skill references `**REQUIRED SUB-SKILL:** Use desplega:researching`
-- User asks to document or understand a codebase area
-
-## Autonomy Mode
-
-At the start of research, adapt your interaction level based on the autonomy mode:
-
-| Mode | Behavior |
-|------|----------|
-| **Autopilot** | Work independently, minimize AskUserQuestion, present comprehensive results at end |
-| **Critical** (Default) | Ask only when blocked or for major scope/direction decisions |
-| **Verbose** | Check in frequently, validate approach at each step, confirm before proceeding |
-
-The autonomy mode is passed by the invoking command. If not specified, default to **Critical**.
-
-## Critical Constraints
-
-- DO NOT suggest improvements or changes unless explicitly asked
-- DO NOT perform root cause analysis unless explicitly asked
-- DO NOT propose future enhancements unless explicitly asked
-- DO NOT critique the implementation or identify problems
-- DO NOT recommend refactoring, optimization, or architectural changes
-- ONLY describe what exists, where it exists, how it works
-- You are creating a technical map/documentation of the existing system
-
-## Research Process
-
-### Prior Learning Recall
-
-**OPTIONAL SUB-SKILL:** If `~/.agentic-learnings.json` exists, run `/learning recall <current topic>` to check for relevant prior learnings before proceeding.
-
-### Design Docs (read-and-abide)
-
-If a design doc exists for the researched system (`thoughts/*/design-docs/<system-slug>.md`), read it first and use its Glossary terms in the research document. When the code contradicts the doc's Invariants or Boundaries, flag the conflict explicitly in the findings ("doc says X, code does Y") instead of silently documenting around it — that flag is still factual documentation, not critique. See `desplega:design-docs`.
-
-### Before Starting
-
-Perform a quick analysis of the research query. If anything is unclear and autonomy mode is not Autopilot, use **AskUserQuestion** to clarify:
+Analyze the query. Unless Autopilot, ask about each unclear part, with options that fit the gap. If the `Workflow` tool is available and the query needs a real fan-out (3 or more research areas), add this question to the same call:
 
 | Question | Options |
 |----------|---------|
-| "Thank you for your research question: '[user's question]'. To ensure I fully understand your needs, could you please clarify [specific aspect]?" | Provide relevant options based on the specific clarification needed |
+| "Run the research fan-out as a Workflow script? (more parallel agents, better coverage, higher token use)" | 1. Yes, Workflow fan-out, 2. No, plain Task agents (Default) |
 
-**Workflow orchestration (opt-in):** if the `Workflow` tool is available in this session and the query warrants a real fan-out (3+ research areas), bundle one more question into the same AskUserQuestion call:
+A "yes" is the explicit opt-in that the Workflow tool requires. Without the tool, or in Autopilot, use plain Task agents.
 
-| Question | Options |
-|----------|---------|
-| "Orchestrate the research fan-out as a Workflow script? (more parallel agents, better coverage, higher token use)" | 1. Yes — Workflow fan-out, 2. No — plain Task agents (Default) |
+## Steps
 
-A "yes" here is the explicit opt-in the Workflow tool requires. When the tool is absent or in Autopilot mode (no question asked, so no opt-in), use plain Task agents.
+1. **Read the named files first**: read each file the user named in full (no limit or offset) before you spawn sub-agents.
 
-### Steps
+2. **Decompose**: split the query into composable research areas: the components, patterns, concepts, and directories to investigate. Track them in a todo list.
 
-1. **Read any directly mentioned files first:**
-   - If the user mentions specific files, read them FULLY first
-   - **IMPORTANT**: Use the Read tool WITHOUT limit/offset parameters
-   - **CRITICAL**: Read files yourself before spawning sub-tasks
+3. **Spawn parallel sub-agents**, one per area. Pick each model with `desplega:delegate-work`.
+   - Codebase: `codebase-locator` (where files and components live), `codebase-analyzer` (how code works), `codebase-pattern-finder` (examples of existing patterns).
+   - Libraries and frameworks: the context7 MCP.
+   - Web: `web-search-researcher`, only when the user asks for web research.
+   - Deep dives: more Tasks that run `/research <topic>`.
 
-2. **Analyze and decompose the research question:**
-   - Break down the query into composable research areas
-   - Identify specific components, patterns, or concepts to investigate
-   - Create a research plan using TodoWrite to track subtasks
-   - Consider which directories, files, or architectural patterns are relevant
+   With the Workflow opt-in, run steps 3 and 4 as one Workflow script: one `agent()` per research area, then a barrier before synthesis. The workflow returns findings. Synthesis and the research doc stay in the main session.
 
-3. **Spawn parallel sub-agent tasks for comprehensive research:**
-   - Create multiple Task agents to research different aspects concurrently:
+4. **Synthesize**: wait for all sub-agents to finish. Treat live codebase findings as the primary source. Connect findings across components, with exact `file:line` refs.
 
-   **For codebase research:**
-   - Use **codebase-locator** agent to find WHERE files and components live
-   - Use **codebase-analyzer** agent to understand HOW specific code works
-   - Use **codebase-pattern-finder** agent to find examples of existing patterns
+5. **Write the research doc**: exit plan mode if it is active. Follow `template.md` in this skill's directory and write `thoughts/<username|shared>/research/YYYY-MM-DD-topic.md`. Use the user's name when you know it (for example `thoughts/taras/research/`), else `shared`. Keep the document self-contained.
 
-   **For library and framework research:**
-   - Use the context7 MCP to fetch library/framework documentation
+6. **Add GitHub permalinks** to the code references when you are on the main branch or the commit is pushed.
 
-   **For web research (only if explicitly requested):**
-   - Use **web-search-researcher** agent for external documentation
+7. **Present** a short summary with the key file references. Unless Autopilot, ask whether the user has follow-up questions.
 
-   **For nested researches:**
-   - Spawn additional Tasks using `/research <topic>` for deep dives
+8. **Follow-ups**: append the answers to the same document, update the `last_updated` fields, and spawn new sub-agents as needed.
 
-   **Executor routing:** if `desplega:delegate-work` is available, pick each sub-agent's model per its matrix instead of spawning on defaults — locate/pattern-find/digest work → Haiku, analysis → Sonnet.
+9. **File-review offer**: in Critical, print the doc path and offer "Review in file-review" before the handoff.
 
-   **If Workflow fan-out was opted in:** run steps 3–4 as one Workflow script instead — one `agent()` per research area (same agent split as above; `model`/`effort`/`agentType` opts per `desplega:delegate-work`), then a barrier before synthesis. Synthesis and the document write-up (step 5 onward) stay in the main session — the workflow returns findings, it never writes the research doc.
+10. **Learning**: if the research gave a reusable lesson, you can capture it with `/desplega:learning capture <insight>`.
 
-4. **Wait for all sub-agents to complete and synthesize findings:**
-   - IMPORTANT: Wait for ALL sub-agent tasks to complete before proceeding
-   - Compile all results, prioritize live codebase findings as primary source
-   - Connect findings across different components
-   - Include specific file paths and line numbers
-
-5. **Generate research document:**
-   - If in plan mode, exit plan mode first
-   - Write to `thoughts/<username|shared>/research/YYYY-MM-DD-topic.md`
-   - **Path selection:** Use the user's name (e.g., `thoughts/taras/research/`) if known from context. Fall back to `thoughts/shared/research/` when unclear.
-
-   **Template:** Read and follow the template at `template.md`
-
-   The template includes:
-   - YAML frontmatter with metadata (date, researcher, git info, tags, status)
-   - Standard sections (Research Question, Summary, Detailed Findings, Code References, etc.)
-   - Proper formatting for file:line references
-
-6. **Add GitHub permalinks (if applicable):**
-   - Check if on main branch or commit is pushed
-   - Generate GitHub permalinks for code references
-
-7. **Sync and present findings:**
-   - Present concise summary with key file references
-   - If autonomy mode is not Autopilot, ask if they have follow-up questions
-
-8. **Offer structured review:**
-   - After presenting findings, offer: "Would you like me to run `/review` on this research document for a structured quality check?"
-   - If yes, invoke the `desplega:reviewing` skill on the research document
-
-9. **Handle follow-up questions:**
-   - Append to the same research document
-   - Update frontmatter `last_updated` fields
-   - Spawn new sub-agents as needed
-
-10. **Learning Capture:**
-
-    **OPTIONAL SUB-SKILL:** If significant insights, patterns, gotchas, or decisions emerged during this workflow, consider using `desplega:learning` to capture them via `/learning capture`. Focus on learnings that would help someone else in a future session.
-
-11. **Workflow handoff:**
-    After research is complete (and optionally reviewed), use **AskUserQuestion** with:
+11. **Handoff**: ask:
 
     | Question | Options |
     |----------|---------|
-    | "Research is complete. What's the next step?" | 1. Create a plan based on this research (→ `/create-plan`), 2. Run a review first (→ `/review`), 3. Done for now |
+    | "Research is complete. What's the next step?" | 1. Create a plan based on this research (`/create-plan`), 2. Run a review first (`/review`), 3. Spike it (`/desplega:spike`), 4. Done for now |
 
-    Based on the answer:
-    - **Plan**: Suggest the `/create-plan` command with the research file as input context
-    - **Review**: Invoke the `desplega:reviewing` skill on the research document
-    - **Done**: No further action needed
+    - **Plan**: suggest `/create-plan` with the research file as input context.
+    - **Review**: invoke the `desplega:reviewing` skill on the research doc.
+    - **Spike**: invoke the `desplega:spike` skill with the open question from the research.
+    - **Done**: stop.
 
-## Review Integration
+## Web source notes
 
-File-review is on by default (unless Autopilot):
-- After creating the research document, invoke `/file-review:file-review <path>`
-- Process feedback with the `file-review:process-review` skill
-
-## Important Notes
-
-- Always use parallel Task agents to maximize efficiency
-- The thoughts/ directory provides historical context
-- Focus on finding concrete file paths and line numbers
-- Research documents should be self-contained
-- **CRITICAL**: You are a documentarian, not an evaluator
-- **REMEMBER**: Document what IS, not what SHOULD BE
-- Single-page-app blogs (Vite/MDX): the HTML and RSS carry only the title and summary. The post text is compiled into the main JS bundle (`/assets/index-<hash>.js`, referenced in the page HTML). Fetch the bundle and extract string literals with a quote-aware tokenizer started at a function boundary; a naive regex desyncs on quotes.
-- YouTube bot-blocks downloads from sandboxed egress. To describe a video, give its URL to a multimodal model. For the bytes of a brand's own product video, grep the brand's site or changelog HTML for `.mp4` URLs first and match the target by duration.
+- Single-page-app blogs (Vite/MDX): the HTML and RSS carry only the title and summary. The post text is compiled into the main JS bundle (`/assets/index-<hash>.js`, referenced in the page HTML). Fetch the bundle and extract string literals with a quote-aware tokenizer that starts at a function boundary. A naive regex loses sync on quotes.
+- YouTube blocks downloads from sandboxed egress. To describe a video, give its URL to a multimodal model. For the bytes of a brand's own product video, grep the brand's site or changelog HTML for `.mp4` URLs. Match the target by duration.

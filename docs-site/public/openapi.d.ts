@@ -17099,6 +17099,7 @@ export interface paths {
                     /** @description Search task text and title by word or phrase, with a prefix match on the last word, or a task id by prefix. Not a substring match: '2443' does not find '12443', and '%' and '_' are not wildcards. */
                     search?: string;
                     includeHeartbeat?: "true" | "false";
+                    readyOnly?: "true" | "false";
                     createdAfter?: string;
                     createdBefore?: string;
                     source?: string;

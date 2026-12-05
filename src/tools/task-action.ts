@@ -34,6 +34,7 @@ import { touchRuntimeInstance } from "@/be/multi-runtime";
 import { getStorage } from "@/be/storage";
 import { applyPreTaskCreate } from "@/extensions/apply-task-create";
 import { can } from "@/rbac";
+import { TaskDependencyValidationError } from "@/tasks/errors";
 import { assertOwnsTask, ownerCtx, type ToolCtx } from "@/tools/task-tool-ctx";
 import {
   createToolRegistrar,
@@ -566,7 +567,7 @@ export async function taskActionHandler(
         if (!existingTask) {
           return { success: false, message: `Task "${taskId}" not found.` };
         }
-        if (existingTask.status !== "offered") {
+        if (existingTask.status !== "offered" && existingTask.status !== "reviewing") {
           return { success: false, message: `Task "${taskId}" is not offered.` };
         }
         if (existingTask.offeredTo !== agentId) {
@@ -662,7 +663,7 @@ export async function taskActionHandler(
         if (!existingTask) {
           return { success: false, message: `Task "${taskId}" not found.` };
         }
-        if (existingTask.status !== "offered") {
+        if (existingTask.status !== "offered" && existingTask.status !== "reviewing") {
           return { success: false, message: `Task "${taskId}" is not offered.` };
         }
         if (existingTask.offeredTo !== agentId) {
@@ -777,6 +778,9 @@ export async function taskActionHandler(
     }
   });
   const result = await transacted.catch((error: unknown): TaskActionResult => {
+    if (error instanceof TaskDependencyValidationError) {
+      return { success: false, message: error.message };
+    }
     // A create whose profile or group was deleted between taskProfileError and the insert.
     if (modelGroupRefError(error)) {
       return { success: false, message: `Unknown model group "${input.modelGroup}".` };

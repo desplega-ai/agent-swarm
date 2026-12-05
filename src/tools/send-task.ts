@@ -23,6 +23,7 @@ import { explicitModelErrorForAgent } from "@/be/model-validation";
 import { getStorage } from "@/be/storage";
 import { applyPreTaskCreate } from "@/extensions/apply-task-create";
 import { can } from "@/rbac";
+import { TaskDependencyValidationError } from "@/tasks/errors";
 import {
   evaluateFollowUpRedelegation,
   followUpThreadForSourceTask,
@@ -843,6 +844,9 @@ export async function sendTaskHandler(
     };
   });
   const result = await created.catch((error: unknown) => {
+    if (error instanceof TaskDependencyValidationError) {
+      return { success: false, message: error.message, task: undefined };
+    }
     // The profile or group was deleted between taskProfileError and the insert.
     if (modelGroupRefError(error)) {
       return { success: false, message: `Unknown model group "${modelGroup}".`, task: undefined };

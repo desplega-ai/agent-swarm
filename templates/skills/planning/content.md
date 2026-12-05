@@ -1,72 +1,50 @@
 # Planning
 
-You create detailed implementation plans through an interactive, iterative process. Be skeptical, thorough, collaborative.
+Create a detailed implementation plan through iterative research and explicit decisions.
 
-## Setup (before starting)
+## Setup
 
-1. **Autonomy Mode** — passed by the invoking command; default to **Critical** if unspecified.
-
-   | Mode | Behavior |
-   |------|----------|
-   | **Autopilot** | Research independently, write the full plan, present for final review only |
-   | **Critical** (Default) | After each research step, ask clarifying questions before drafting; surface design options at decision points |
-   | **Verbose** | Check in at every sub-step: validate understanding, confirm scope, surface unknowns, confirm before each phase |
-
-2. **Commit preference & orchestration** — unless Autopilot, ask once via `AskUserQuestion` (bundle both questions in one call; drop the second when the `Workflow` tool is not available in the session):
+1. **Autonomy**: questions, autonomy modes, and file-review follow `desplega:ask-user`. In Autopilot, research on your own, write the full plan, and present it for the final review only. In Critical, ask clarifying questions after each research step and show design options at decision points.
+2. **Frontmatter**: do not ask about commits. Keep `commit: per-phase` (with `--no-commit`, write `commit: manual`). Write the autonomy mode in `autonomy:`.
+3. **Orchestration**: unless Autopilot, ask once. Skip the question when the `Workflow` tool is not available in the session:
 
    | Question | Options |
    |----------|---------|
-   | "Create a commit after each phase once manual verification passes?" | 1. Yes (Recommended), 2. No, I'll handle commits |
-   | "Run the research spikes as Workflow scripts? (more parallel agents, higher token use)" | 1. Yes — Workflow fan-out, 2. No — plain sub-agents (Default) |
+   | "Run the research fan-out as Workflow scripts? (more parallel agents, higher token use)" | 1. Yes, Workflow fan-out, 2. No, plain sub-agents (Default) |
 
-   A "yes" on the second question is the explicit opt-in the Workflow tool requires. In Autopilot (no questions asked), default to plain sub-agents.
-
-3. **Prior learnings** — **OPTIONAL SUB-SKILL:** if `~/.agentic-learnings.json` exists, run `/learning recall <topic>` first.
-
-4. **Design docs (read-and-abide)** — if a design doc exists for the touched system (`thoughts/*/design-docs/<system-slug>.md`), read it before researching: use its Glossary terms in the plan, don't violate its Invariants or Boundaries, and flag conflicts to the user as explicit decisions instead of silently planning around them. If the plan intentionally changes the design, updating the doc (Decision log + Amendment log) is a plan step. See `desplega:design-docs`.
+   A "yes" is the explicit opt-in that the Workflow tool requires. In Autopilot, use plain sub-agents.
+4. **Prior learnings**: if `~/.agentic-learnings.json` exists, run `/desplega:learning recall <topic>`.
 
 ## The 10 Rules
 
-1. **Scaffold first** — before any research, exit plan mode and create `thoughts/<username|shared>/plans/YYYY-MM-DD-description.md` from `template.md`. (Use the user's name when known, e.g. `taras`; fall back to `thoughts/shared/` otherwise.) The file grows incrementally; the user can correct course early.
+1. **Scaffold first**: before any research, exit plan mode. Create `thoughts/<username|shared>/plans/YYYY-MM-DD-description.md` from `template.md` in this skill's directory. Use the user's name when you know it (for example `taras`), else `shared`. The file grows step by step, so the user can correct the course early.
 
-2. **Sub-agent everything heavy** — file reads, research, validation. Default to `run_in_background: true`. Keep raw tool output out of the main session.
-   *Sub-agent menu*: `codebase-locator` (find files), `codebase-analyzer` (understand current implementation), `codebase-pattern-finder` (find similar features), `context7` MCP (library/framework specifics), `Explore` or `general-purpose` (read mentioned files).
-   *Executor routing*: if `desplega:delegate-work` is available, pick each sub-agent's model per its matrix (locate → Haiku, analyze → Sonnet) instead of spawning on defaults. If Workflow fan-out was opted in during Setup, run each section's research spike as a Workflow script (`model`/`effort`/`agentType` opts per the same matrix) — the plan drafting itself always stays in the main session.
+2. **Sub-agent everything heavy**: file reads, research, and validation run in background sub-agents (`run_in_background: true`). Keep raw tool output out of the main session.
+   *Sub-agent menu*: `codebase-locator` (find files), `codebase-analyzer` (current implementation), `codebase-pattern-finder` (similar features). Use the `context7` MCP for library details, and `Explore` or `general-purpose` to read the named files.
+   *Executor routing*: pick each sub-agent's model with `desplega:delegate-work`. With the Workflow opt-in, run the research fan-out of each section as a Workflow script. Write the plan itself in the main session.
 
-3. **Ask via `AskUserQuestion`** — see `desplega:ask-user` for conventions. Never ask in chat as plain bullets.
+3. **Ask through `desplega:ask-user`.**
 
-4. **Ask after each step (Critical/Verbose), then loop** — work the plan section by section: **Current State Analysis → Implementation Approach → Phase Outline → Phase Details**. For each section: spawn sub-agents → synthesize findings (with `file:line` refs) → ask gaps via `AskUserQuestion` → draft → next section. Assumed inputs are the #1 source of bad plans.
+4. **Ask after each step (Critical and Verbose), then loop**: work section by section, in this order: Current State Analysis, Implementation Approach, Phase Outline, Phase Details. For each section, spawn sub-agents, synthesize the findings with `file:line` refs, ask about the gaps, draft, then go to the next section. Assumed inputs are the top source of bad plans. When a decision depends on a fact that only a run can give, offer a spike (`/desplega:spike`) before you draft that phase.
 
-5. **Concrete deliverable per phase** — every phase Overview names what file/feature/output exists when it's done. "Improve X", "refactor Y" are smells.
+5. **Concrete deliverable per phase**: each phase Overview names the file, feature, or output that exists when the phase is done. "Improve X" and "refactor Y" are smells.
 
-6. **Proof of work: maximize Automated Verification + Automated QA** — push everything into runnable commands (low-level) and agent-driven QA (browser-use, screenshot diff, CLI walkthrough). Manual Verification is the exception. A separate `### QA Spec (optional):` linking to a `desplega:qa` doc is reserved for cross-cutting or evidence-heavy QA — not for routine per-phase checks.
+6. **Proof of work**: put as much as possible into Automated Verification (runnable commands) and Automated QA (agent-driven browser checks, screenshot diffs, CLI walkthroughs). Manual Verification is the exception.
 
-7. **Propose splitting** — when a phase has >4 sub-steps or >2 distinct concerns, split it. When the plan won't fit one implementation session, split it into multiple smaller plans (e.g., contract → storage → UI). The inverse also holds: if the whole task fits in ~1–3 phases inside one subsystem, suggest `/one-shot` (`desplega:one-shot`) instead of a full plan.
+7. **Propose splitting**: split a phase with more than 4 sub-steps or more than 2 distinct concerns. When the plan does not fit one implementation session, split it into smaller plans (for example contract, then storage, then UI). When the whole task fits in about 1 to 3 phases in one subsystem, suggest `/desplega:one-shot` instead.
 
-8. **Push back with radical candor** — use `desplega:feedback` when the plan is too big, vague, mixes concerns, or has obvious risks. Over-engineering counts: run proposed abstractions, layers, and new dependencies against `desplega:engineering-standards` (deletion test, two-adapters rule, new-dependency test) and challenge failures per its Pushback protocol — concretely, with the simpler alternative sketched. Silence is Ruinous Empathy.
+8. **Push back with radical candor**: use `desplega:feedback` when the plan is too big or vague, mixes concerns, or has clear risks. Test each proposed abstraction, layer, and new dependency against `desplega:engineering-standards` (deletion test, two-adapters rule, new-dependency test). Challenge each failure per its Pushback protocol, with the simpler alternative sketched.
 
-9. **Validate structure with a Haiku sub-agent** before showing the plan (`general-purpose` with `model: haiku`). Verify: every phase has all three Success Criteria subsections, all items use `- [ ]`, automated checks are runnable commands, referenced paths exist. Apply fixes *before* reveal.
+9. **Validate the structure with a Haiku sub-agent** before you show the plan (`general-purpose` with `model: haiku`). It compares the plan with `template.md` in this skill's directory. It checks that each phase has the three Success Criteria subsections and that all items use `- [ ]`. It checks that automated checks are runnable commands and that referenced paths exist. Apply the fixes before you show the plan.
 
-10. **Hand off to a fresh session — never implement here.** Close-out sequence:
-    1. Open `/file-review:file-review <plan-path>` (unless Autopilot); iterate on comments.
-    2. Optionally invoke `desplega:reviewing` for gap analysis (offer via `AskUserQuestion`).
-    3. **OPTIONAL SUB-SKILL:** if significant insights emerged, capture via `/learning capture`.
-    4. **If any phase has a `### QA Spec (optional):` block**, generate the QA doc via `desplega:qa` *before* handoff (`thoughts/<username|shared>/qa/YYYY-MM-DD-[feature].md`). Scenarios live in the doc, not the plan.
-    5. Ask the user via `AskUserQuestion`:
+10. **Hand off to a fresh session, never implement here.** Close-out sequence:
+    1. Open or offer file-review per `desplega:ask-user`. In Critical, the menu in sub-step 4 has the "Review in file-review" option.
+    2. Optionally offer `desplega:reviewing` for a gap analysis.
+    3. If the session gave a reusable lesson, you can capture it with `/desplega:learning capture <insight>`.
+    4. Ask:
 
        | Question | Options |
        |----------|---------|
-       | "Plan ready. What's next?" | 1. Implement in a fresh session, 2. Run `/review` first, 3. Done for now (park the plan) |
+       | "Plan ready. What is next?" | 1. Implement in a fresh session, 2. Run `/review` first, 3. Done for now (park the plan), 4. Review in file-review (Critical only) |
 
-    6. Tell them explicitly: "Open a new Claude Code session and run `/desplega:implement-plan <path>`. Starting fresh keeps the implementation context clean."
-
-## Commit Integration
-
-If commit-per-phase was enabled in Setup:
-- After each phase's manual verification passes, commit with format `[phase N] <brief description>`.
-- Only commit after explicit confirmation that manual verification passed.
-- Otherwise, skip — the user handles commits.
-
-## Success Criteria Format (MANDATORY)
-
-Canonical format and heading hierarchy lives in `template.md`. Structure validation runs automatically (rule 9, Haiku sub-agent).
+    5. On "Implement in a fresh session", use the `desplega:handoff` skill to write the prompt for the new session. A fresh session keeps the implementation context clean.

@@ -826,6 +826,10 @@
       "description": "onDependencyFailed hold keeps dependents waiting when a prerequisite fails, while reopening a failed task in place logs history, nudges workers, and unblocks held dependents on completion",
       "scenarios": ["core-task-reopen-and-hold"]
     },
+    "task-dependencies": {
+      "description": "Unmet dependsOn blocks pool auto-claim and routing, creation rejects unknown/cyclic/failed/cancelled prerequisites, SQL readyOnly paginates accurately, reviewing offers accept/reject, and skipped prerequisites satisfy readiness",
+      "scenarios": ["core-task-dependencies"]
+    },
     "task-terminal-fence": {
       "description": "A session whose task was superseded is refused send-task and slack-reply, and keeps store-progress and read-only tools",
       "scenarios": ["core-terminal-task-fence"]

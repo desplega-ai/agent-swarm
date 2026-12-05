@@ -6,6 +6,7 @@ import { workflowEventBus } from "../../workflows/event-bus";
 import { canClaim } from "../budget-admission";
 import {
   assignUnassignedTaskPending,
+  checkDependencies,
   createLogEntry,
   getAllAgents,
   getIdleWorkersWithCapacity,
@@ -224,6 +225,7 @@ export async function routePoolTasks(
     let assignedInBatch = 0;
     for (const task of batch) {
       if (assigned.length >= limit) break;
+      if (task.dependsOn.length > 0 && !(await checkDependencies(task.id)).ready) continue;
       let worker: Agent | undefined;
       let poolWakeAt: string | undefined;
       for (const agent of warm) {

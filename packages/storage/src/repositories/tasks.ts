@@ -363,6 +363,7 @@ export type TaskListFilters = {
   search?: string;
   unassigned?: boolean;
   offeredTo?: string;
+  readyOnly?: boolean;
   taskType?: string;
   tags?: readonly string[];
   scheduleId?: string;
@@ -1631,6 +1632,11 @@ export interface TasksRepository {
    */
   findRootTaskSource(taskId: string, maxDepth: number): Promise<{ source: string | null } | null>;
   findTaskStatus(taskId: string): Promise<string | null>;
+  findTaskStatusesByIds(taskIds: readonly string[]): Promise<Map<string, string>>;
+  findTaskDependenciesByIds(taskIds: readonly string[]): Promise<Map<string, string>>;
+  lockTasksForDependencyCheck(
+    taskIds: readonly string[],
+  ): Promise<Array<{ id: string; status: string; dependsOn: string }>>;
   findTaskParentId(taskId: string): Promise<{ parentTaskId: string | null } | null>;
   /** Records the claim-time model resolution of a task. */
   setTaskModelResolution(
@@ -2256,6 +2262,7 @@ export abstract class BaseTasksRepository implements TasksRepository {
     if (f.search) c.push(await this.taskSearchCondition(f.search, purpose));
     if (f.unassigned) c.push(sql`("agentId" IS NULL OR status = 'unassigned')`);
     if (f.offeredTo) c.push(sql`"offeredTo" = ${f.offeredTo}`);
+    if (f.readyOnly) c.push(this.dependenciesSatisfiedCondition("agent_tasks"));
     if (f.taskType) c.push(sql`"taskType" = ${f.taskType}`);
     if (f.tags && f.tags.length > 0) {
       const tags = f.tags.map(
@@ -3965,6 +3972,56 @@ export abstract class BaseTasksRepository implements TasksRepository {
       sql`SELECT status FROM agent_tasks WHERE id = ${taskId}`,
     );
     return row?.status ?? null;
+  }
+
+  /** Batch-load statuses for a set of task IDs in constant chunked queries. */
+  async findTaskStatusesByIds(taskIds: readonly string[]): Promise<Map<string, string>> {
+    const unique = [...new Set(taskIds)];
+    if (unique.length === 0) return new Map();
+    const out = new Map<string, string>();
+    const CHUNK = 500;
+    for (let i = 0; i < unique.length; i += CHUNK) {
+      const chunk = unique.slice(i, i + CHUNK);
+      const rows = await this.db.query<{ id: string; status: string }>(
+        sql`SELECT id, status FROM agent_tasks WHERE id IN (${sqlList(chunk)})`,
+      );
+      for (const row of rows) out.set(row.id, row.status);
+    }
+    return out;
+  }
+
+  /** Batch-load raw dependsOn JSON strings for a set of task IDs in chunked queries. */
+  async findTaskDependenciesByIds(taskIds: readonly string[]): Promise<Map<string, string>> {
+    const unique = [...new Set(taskIds)];
+    if (unique.length === 0) return new Map();
+    const out = new Map<string, string>();
+    const CHUNK = 500;
+    for (let i = 0; i < unique.length; i += CHUNK) {
+      const chunk = unique.slice(i, i + CHUNK);
+      const rows = await this.db.query<{ id: string; dependsOn: string }>(
+        sql`SELECT id, "dependsOn" FROM agent_tasks WHERE id IN (${sqlList(chunk)})`,
+      );
+      for (const row of rows) out.set(row.id, row.dependsOn);
+    }
+    return out;
+  }
+
+  /**
+   * Lock direct prerequisite rows in stable ID order inside an active
+   * transaction (`FOR UPDATE` on Postgres; no-op under SQLite `BEGIN IMMEDIATE`)
+   * so a concurrent cancel/fail cannot commit between validation and child insert.
+   */
+  async lockTasksForDependencyCheck(
+    taskIds: readonly string[],
+  ): Promise<Array<{ id: string; status: string; dependsOn: string }>> {
+    const sorted = [...new Set(taskIds)].sort();
+    if (sorted.length === 0) return [];
+    return this.db.query<{ id: string; status: string; dependsOn: string }>(sql`
+      SELECT id, status, "dependsOn"
+        FROM agent_tasks
+       WHERE id IN (${sqlList(sorted)})
+       ORDER BY id ASC
+       ${forUpdate}`);
   }
 
   findTaskParentId(taskId: string): Promise<{ parentTaskId: string | null } | null> {

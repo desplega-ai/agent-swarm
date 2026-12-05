@@ -292,6 +292,7 @@ import {
 import { searchSkillRowsRanked } from "./db/skill-search";
 import { rowToSlackMessage } from "./db/slack-messages";
 import { taskAttachmentWrite } from "./db/tasks/attachment-write";
+import { validateTaskDependencies } from "./db/tasks/dependencies";
 import { getEligibilityScanCap } from "./db/tasks/eligibility-scan";
 import { classifyTaskHumanFree, reclassifyTaskHumanFree } from "./db/tasks/human-free";
 import {
@@ -564,7 +565,6 @@ configureSessionMoveDependencies({
 });
 
 configureTaskReadDependencies({
-  checkDependencies: (taskId) => checkDependencies(taskId),
   assetKeyPrefixPattern: (input) => assetKeyPrefixPattern(input),
   previewText: (text, maxChars) => previewText(text, maxChars),
 });
@@ -2369,13 +2369,16 @@ export async function createTaskExtended(
   // SERIALIZABLE, 58% of unkeyed creates retried in the seeded bench (ledger
   // part 9), from predicate reads of agent_tasks and agents (routing snapshot,
   // human-free class). What SERIALIZABLE guarded, and how each holds here:
-  // the Linear tracker dedup and the workflow step check have no row to lock,
-  // so a create that needs either stays SERIALIZABLE; the parent key re-read
-  // locks the parent row first (`FOR UPDATE`), so an in-flight chain move
-  // commits before the read. Scenario: stress-task-create.
+  // the Linear tracker dedup, workflow step check, and dependsOn creation have
+  // no single locked index covering concurrent cascade scans, so a create that
+  // needs any of them stays SERIALIZABLE (ensuring SSI catches a concurrent
+  // transactional cancel/fail whose snapshot predates the child insert); the
+  // parent key re-read locks the parent row first (`FOR UPDATE`), so an
+  // in-flight chain move commits before the read. Scenario: stress-task-create.
   const readCommitted =
     txMode?.readCommitted === true &&
     !options?.workflowRunStepId &&
+    (!options?.dependsOn || options.dependsOn.length === 0) &&
     (options?.bypassTrackerContextDedup || !isLinearTrackerContextKey(options?.contextKey));
   const claim = await getStorage().transaction<
     { existing: ExistingTrackerContextWork } | { row: AgentTaskRow }
@@ -2389,6 +2392,7 @@ export async function createTaskExtended(
         const blocked = await getStepExecutionBlock(options.workflowRunStepId);
         if (blocked) throw new WorkflowStepNotExecutableError(options.workflowRunStepId, blocked);
       }
+      const validatedDependsOn = await validateTaskDependencies(id, options?.dependsOn);
       const existingTrackerWork = options?.bypassTrackerContextDedup
         ? null
         : await findExistingLinearTrackerContextWork(options?.contextKey);
@@ -2423,13 +2427,6 @@ export async function createTaskExtended(
         workflowRunId: options?.workflowRunId,
       });
 
-      const normalizedDependsOn = options?.dependsOn?.length ? [...new Set(options.dependsOn)] : [];
-      if (normalizedDependsOn.length > 100) {
-        throw new Error(
-          `Task cannot declare more than 100 unique dependencies (received ${normalizedDependsOn.length}).`,
-        );
-      }
-
       const provenance = getCurrentRunProvenance();
       const inserted = await tasks.insertTask({
         id,
@@ -2446,7 +2443,7 @@ export async function createTaskExtended(
         taskType: options?.taskType ?? null,
         tags: JSON.stringify(options?.tags ?? []),
         priority: options?.priority ?? 50,
-        dependsOn: JSON.stringify(normalizedDependsOn),
+        dependsOn: JSON.stringify(validatedDependsOn),
         onDependencyFailed: options?.onDependencyFailed ?? "cascade",
         offeredTo: options?.offeredTo ?? null,
         offeredAt: options?.offeredTo ? now : null,
@@ -2610,6 +2607,9 @@ export async function claimTask(taskId: string, agentId: string): Promise<AgentT
           },
         });
       } catch {}
+      return null;
+    }
+    if (task && task.dependsOn.length > 0 && !(await checkDependencies(taskId)).ready) {
       return null;
     }
   }
@@ -3029,6 +3029,9 @@ export async function getUnassignedTaskIdsForAgent(
 
     for (const row of rows) {
       const task = rowToAgentTask(row);
+      if (task.dependsOn.length > 0 && !(await checkDependencies(task.id)).ready) {
+        continue;
+      }
       if (isAgentEligibleForTask(agent, task) && (!accept || (await accept(task)))) {
         eligible.push(task.id);
         if (eligible.length >= limit) break;
@@ -3055,12 +3058,14 @@ export async function checkDependencies(taskId: string): Promise<{
     return { ready: true, blockedBy: [] };
   }
 
+  const uniqueDeps = [...new Set(task.dependsOn)];
+  const statuses = await getStorage().repos.tasks.findTaskStatusesByIds(uniqueDeps);
   const blockedBy: string[] = [];
-  for (const depId of task.dependsOn) {
-    const depTask = await getTaskById(depId);
+  for (const depId of uniqueDeps) {
+    const status = statuses.get(depId);
     // A skipped dependency settled without work to hand on; it does not
     // block, the same as a completed one.
-    if (!depTask || (depTask.status !== "completed" && depTask.status !== "skipped")) {
+    if (status !== "completed" && status !== "skipped") {
       blockedBy.push(depId);
     }
   }
