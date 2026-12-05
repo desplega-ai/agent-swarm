@@ -13,10 +13,12 @@ import {
   getTaskById,
   initDb,
   startTask,
+  supersedeTask,
   upsertKv,
 } from "../be/db";
 import { installExtension } from "../be/extensions/db";
 import { enableExtension, stopExtensionRuntime } from "../extensions/lifecycle";
+import * as chatAttachments from "../integrations/chat-sdk/attachments";
 import {
   CHAT_CHANNEL_SETTINGS_NAMESPACE,
   clearChatMessageReactions,
@@ -507,6 +509,231 @@ describe("Rocket.Chat lifecycle through the shared Chat SDK", () => {
       parentTaskId: direct!.id,
     });
     expect(harness.calls).toHaveLength(before);
+  });
+
+  for (const outcomes of [
+    ["failed", "completed"],
+    ["completed", "failed"],
+    ["completed", "completed"],
+    ["cancelled", "completed"],
+  ] as const) {
+    test(`broadcast ${outcomes.join(" then ")} reacts only after every result is delivered`, async () => {
+      const messageId = `broadcast-${outcomes.join("-")}`;
+      await postRocketChatUpdate(
+        rocketChatUpdate(messageId, { text: "@swarm swarm#all check it" }),
+      );
+      await flushChatBuffers();
+      const tasks = await tasksIn(`rocketchat:room:thread-${messageId}`);
+      expect(tasks).toHaveLength(2);
+      const finish = async (index: number) => {
+        const task = tasks[index]!;
+        await startTask(task.id);
+        const status = outcomes[index];
+        if (status === "completed") await completeTask(task.id, `result-${index}`);
+        else if (status === "failed") await failTask(task.id, `failure-${index}`);
+        else await cancelTask(task.id);
+      };
+      await finish(0);
+      await processPendingChatRelays();
+      expect(harness.reactions.get(messageId)?.get("eyes")?.has("swarm")).toBe(true);
+      expect(settersOn(messageId).filter((call) => call.shouldReact === true)).toHaveLength(1);
+      const earlySummary = await createTaskExtended("Early lead summary", {
+        agentId: leadId,
+        source: "system",
+        taskType: "follow-up",
+        parentTaskId: tasks[0]!.id,
+      });
+      await completeTask(earlySummary.id, "Other sibling still running");
+      await processPendingChatRelays();
+      expect(settersOn(messageId).filter((call) => call.shouldReact === true)).toHaveLength(1);
+      await finish(1);
+      // A terminal task is not enough: its result must be accepted by the platform.
+      harness.respond = (path, body) =>
+        path === "/api/v1/chat.postMessage" && body.tmid === `thread-${messageId}`
+          ? Response.json({ success: false }, { status: 503 })
+          : undefined;
+      try {
+        await processPendingChatRelays();
+        expect(harness.reactions.get(messageId)?.get("eyes")?.has("swarm")).toBe(true);
+      } finally {
+        harness.respond = undefined;
+      }
+      await processPendingChatRelays(Date.now() + 60_000);
+      const emoji = outcomes.every((status) => status === "completed") ? "+1" : "-1";
+      expect(harness.reactions.get(messageId)?.get(emoji)?.has("swarm")).toBe(true);
+      expect(harness.reactions.get(messageId)?.get("eyes")?.has("swarm")).toBe(false);
+      expect(settersOn(messageId).filter((call) => call.shouldReact === true)).toHaveLength(2);
+      const calls = settersOn(messageId).length;
+      await processPendingChatRelays(Date.now() + 120_000);
+      expect(settersOn(messageId)).toHaveLength(calls);
+      const followUp = await createTaskExtended("Later lead summary", {
+        agentId: leadId,
+        source: "system",
+        taskType: "follow-up",
+        parentTaskId: tasks[0]!.id,
+      });
+      await startTask(followUp.id);
+      await completeTask(followUp.id, "Summary must not erase a sibling failure");
+      await processPendingChatRelays(Date.now() + 180_000);
+      expect(settersOn(messageId)).toHaveLength(calls);
+    });
+  }
+
+  test("broadcast relay cannot observe a partially created fan-out", async () => {
+    const messageId = "broadcast-admission-race";
+    await postRocketChatUpdate(rocketChatUpdate(messageId, { text: "@swarm swarm#all check it" }));
+    const create = chatAttachments.createChatTaskWithFiles;
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let entered!: () => void;
+    const started = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    let count = 0;
+    const createSpy = spyOn(chatAttachments, "createChatTaskWithFiles").mockImplementation(
+      async (...args) => {
+        if (++count === 2) {
+          entered();
+          await held;
+        }
+        return create(...args);
+      },
+    );
+    const flush = flushChatBuffers();
+    let relay: Promise<void> | undefined;
+    try {
+      await started;
+      const [first] = await tasksIn(`rocketchat:room:thread-${messageId}`);
+      await startTask(first!.id);
+      await completeTask(first!.id, "Fast worker result");
+      relay = processPendingChatRelays();
+      await Bun.sleep(20);
+      expect(harness.reactions.get(messageId)?.get("eyes")?.has("swarm")).toBe(true);
+      release();
+      await flush;
+      await relay;
+      expect(await tasksIn(`rocketchat:room:thread-${messageId}`)).toHaveLength(2);
+      expect(harness.reactions.get(messageId)?.get("eyes")?.has("swarm")).toBe(true);
+    } finally {
+      release();
+      await flush;
+      await relay;
+      createSpy.mockRestore();
+    }
+  });
+
+  for (const kind of ["follow-up", "resume", "deferred"] as const) {
+    test(`a single ask preserves its existing ${kind} terminal lifecycle`, async () => {
+      const messageId = `single-${kind}`;
+      await postRocketChatUpdate(rocketChatUpdate(messageId));
+      await flushChatBuffers();
+      const [task] = await tasksIn(`rocketchat:room:thread-${messageId}`);
+      if (kind === "deferred")
+        await completeTask(task!.id, "Waiting", { deferredAt: new Date().toISOString() });
+      else if (kind === "resume")
+        await supersedeTask(task!.id, { reason: "graceful_shutdown", resumeTaskId: null });
+      else {
+        await failTask(task!.id, "First answer failed");
+        await processPendingChatRelays();
+      }
+      const continuation = await createTaskExtended("Continuation", {
+        agentId: leadId,
+        source: kind === "deferred" ? "schedule" : "system",
+        taskType: kind,
+        parentTaskId: task!.id,
+      });
+      await completeTask(continuation.id, "Final answer");
+      await processPendingChatRelays();
+      expect(harness.reactions.get(messageId)?.get("+1")?.has("swarm")).toBe(true);
+    });
+  }
+
+  for (const kind of ["resume", "deferred", "rerouted-resume"] as const) {
+    test(`broadcast ${kind} waits for the continued branch's actual delivery`, async () => {
+      const messageId = `broadcast-${kind}`;
+      await postRocketChatUpdate(
+        rocketChatUpdate(messageId, { text: "@swarm swarm#all check it" }),
+      );
+      await flushChatBuffers();
+      const [first, second] = await tasksIn(`rocketchat:room:thread-${messageId}`);
+      // Resume relay is lead-only in the existing contract; retain the branch
+      // identity while using a lead-owned task for this continuation fixture.
+      await getDbClient().run("UPDATE agent_tasks SET agentId = ? WHERE id = ?", [
+        leadId,
+        second!.id,
+      ]);
+      if (kind === "deferred")
+        await completeTask(second!.id, "Waiting", { deferredAt: new Date().toISOString() });
+      else await supersedeTask(second!.id, { reason: "graceful_shutdown", resumeTaskId: null });
+      await failTask(first!.id, "Sibling failure");
+      await processPendingChatRelays();
+      expect(harness.reactions.get(messageId)?.get("eyes")?.has("swarm")).toBe(true);
+      const continuation = await createTaskExtended("Continued branch", {
+        agentId:
+          kind === "rerouted-resume"
+            ? (await createAgent({ name: "RecoveryLead", isLead: true, status: "idle" })).id
+            : leadId,
+        source: kind === "deferred" ? "schedule" : "system",
+        taskType: kind === "rerouted-resume" ? "resume" : kind,
+        parentTaskId: second!.id,
+      });
+      await completeTask(continuation.id, "Continued answer delivered");
+      await processPendingChatRelays();
+      expect(harness.reactions.get(messageId)?.get("-1")?.has("swarm")).toBe(true);
+      expect(harness.reactions.get(messageId)?.get("eyes")?.has("swarm")).toBe(false);
+    });
+  }
+
+  test("relay aborted during an intake flush wait claims no new obligation", async () => {
+    const messageId = "broadcast-abort";
+    await postRocketChatUpdate(
+      rocketChatUpdate(messageId, { text: "@swarm swarm#all abort test" }),
+    );
+    const create = chatAttachments.createChatTaskWithFiles;
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let entered!: () => void;
+    const started = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    let count = 0;
+    const createSpy = spyOn(chatAttachments, "createChatTaskWithFiles").mockImplementation(
+      async (...args) => {
+        if (++count === 2) {
+          entered();
+          await held;
+        }
+        return create(...args);
+      },
+    );
+    const flush = flushChatBuffers();
+    let relay: Promise<void> | undefined;
+    try {
+      await started;
+      const [first] = await tasksIn(`rocketchat:room:thread-${messageId}`);
+      await completeTask(first!.id, "Ready before abort");
+      const controller = new AbortController();
+      relay = processPendingChatRelays(Date.now(), controller.signal);
+      await Bun.sleep(20);
+      controller.abort();
+      release();
+      await flush;
+      await relay;
+      const row = await getDbClient().get<{ attempt_count: number }>(
+        "SELECT attempt_count FROM chat_relay_obligations WHERE task_id = ?",
+        [first!.id],
+      );
+      expect(row?.attempt_count).toBe(0);
+    } finally {
+      release();
+      await flush;
+      await relay;
+      createSpy.mockRestore();
+    }
   });
 
   test("SDK deduplicates the same webhook message before lifecycle handling", async () => {

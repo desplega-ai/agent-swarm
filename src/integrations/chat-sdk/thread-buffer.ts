@@ -45,6 +45,11 @@ let draining = false;
  */
 const flushChains = new Map<string, Promise<void>>();
 
+/** Intake may still be creating siblings; a relay must not observe a partial fan-out. */
+export async function waitForChatThreadFlush(threadId: string): Promise<void> {
+  await flushChains.get(threadId);
+}
+
 /** Run `work` after every earlier flush of `threadId`. A failed flush does not block the next one. */
 function runInThreadOrder(threadId: string, work: () => Promise<void>): Promise<void> {
   const previous = flushChains.get(threadId) ?? Promise.resolve();

@@ -14,6 +14,7 @@ test("facade exposes repository bindings without internal exports", () => {
         "rowToAgentTask",
         "rowToAgentTaskSummary",
         "configureTaskReadDependencies",
+        "getChatMessageRelayOutcome",
         "NEVER_STARTED_TASK_STATUSES",
         "readableSessionCondition",
       ].includes(name)

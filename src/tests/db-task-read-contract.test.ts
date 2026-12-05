@@ -703,6 +703,7 @@ value:resetTasksNotified`.split("\n");
 const internal = [
   "type:AgentTaskRow",
   "value:configureTaskReadDependencies",
+  "value:getChatMessageRelayOutcome",
   "value:NEVER_STARTED_TASK_STATUSES",
   "value:readableSessionCondition",
   "value:rowToAgentTask",

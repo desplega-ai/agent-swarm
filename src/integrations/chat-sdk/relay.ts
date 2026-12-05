@@ -9,6 +9,7 @@ import {
   markChatRelayGivenUp,
   recordChatRelayError,
 } from "@/be/db";
+import { getChatMessageRelayOutcome } from "@/be/db/tasks/read";
 import { getTaskUiSpec } from "@/be/task-ui-spec";
 import { terminalReactionEvent } from "@/integrations/reaction-events";
 import { chatThreadOfContextKey } from "@/tasks/context-key";
@@ -25,6 +26,7 @@ import { taskOutputChatFiles } from "./outbound-files";
 import { setChatMessageReaction, warnChatReactionFailure } from "./reactions";
 import { getChatInstance, getChatSdkHealth } from "./runtime";
 import { sweepExpired } from "./state";
+import { waitForChatThreadFlush } from "./thread-buffer";
 import { stopTypingKeepalive } from "./typing";
 
 /**
@@ -235,6 +237,9 @@ export async function processPendingChatRelays(
     // Stopping adapter: skip without counting an attempt.
     if (!getChatInstance(target.adapter)) continue;
 
+    if (target.adapter === "rocketchat") await waitForChatThreadFlush(target.threadId);
+    if (signal?.aborted) return;
+
     if (!(await markChatRelayAttempted(task.id, now))) continue;
     try {
       const agent = task.agentId ? await getAgentById(task.agentId) : null;
@@ -254,11 +259,19 @@ export async function processPendingChatRelays(
       console.log(`[chat-sdk] Relayed ${task.status} task ${task.id} to ${target.adapter}`);
       // The ask's reaction ends with the answer. Never throws: delivery already landed.
       if (task.mentionMessageId) {
+        const aggregate =
+          target.adapter === "rocketchat"
+            ? await getChatMessageRelayOutcome(task.contextKey!, task.mentionMessageId, task.id)
+            : undefined;
+        const event = aggregate === undefined ? terminalReactionEvent(task.status) : aggregate;
+        // Every intake sibling must have delivered, not merely reached terminal.
+        // Any unsuccessful sibling wins over later successes on the shared ask.
+        if (!event) continue;
         const reaction = await setChatMessageReaction(
           target.adapter,
           target.threadId,
           task.mentionMessageId,
-          terminalReactionEvent(task.status),
+          event,
         );
         if (reaction === "unconfirmed")
           await warnChatReactionFailure(target.adapter, target.threadId, true);

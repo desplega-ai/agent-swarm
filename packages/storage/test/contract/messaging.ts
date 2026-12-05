@@ -96,6 +96,90 @@ export function messagingContract(engine: ContractEngine): void {
       expect(left?.last_error).toBe("old");
     });
 
+    test("chat message relays include only original intake siblings and preserve missing delivery", async () => {
+      const contextKey = "task:chat-sdk:rocketchat:shared";
+      const base = {
+        contextKey,
+        mentionMessageId: "ask",
+        source: "chat",
+        taskType: "chat-inbound",
+      };
+      await seedTask(storage, { id: "first", ...base, status: "failed" });
+      await seedTask(storage, { id: "second", ...base, status: "pending" });
+      await seedTask(storage, { id: "follow-up", ...base, taskType: "follow-up" });
+      await seedTask(storage, { id: "other-message", ...base, mentionMessageId: "other" });
+      await seedTask(storage, { id: "other-thread", ...base, contextKey: "other" });
+      const first = await repo.listChatMessageRelays(contextKey, "ask");
+      expect(ids(first).sort()).toEqual(["first", "second"]);
+      expect(first.every((row) => row.delivered_at === null)).toBe(true);
+      expect(await repo.markChatRelayDelivered("first", T1)).toBe(1);
+      const after = await repo.listChatMessageRelays(contextKey, "ask");
+      expect(after.find((row) => row.id === "first")).toEqual({
+        id: "first",
+        root_id: "first",
+        status: "failed",
+        delivered_at: T1,
+      });
+      expect(after.find((row) => row.id === "second")).toEqual({
+        id: "second",
+        root_id: "second",
+        status: "pending",
+        delivered_at: null,
+      });
+      expect(await repo.listChatMessageRelays(contextKey, "missing")).toEqual([]);
+    });
+
+    test("chat message relays follow resume and deferred continuations without including summaries", async () => {
+      const contextKey = "task:chat-sdk:rocketchat:continued";
+      await storage.executor.run(sql`
+        INSERT INTO agents (id, name, "isLead", status, "createdAt", "lastUpdatedAt")
+        VALUES ('continue-lead', 'Continue Lead', ${true}, 'idle', ${T0}, ${T0})`);
+      const base = { contextKey, mentionMessageId: "ask", agentId: "continue-lead" };
+      await seedTask(storage, {
+        id: "resumed-root",
+        ...base,
+        source: "chat",
+        taskType: "chat-inbound",
+        status: "superseded",
+      });
+      await seedTask(storage, {
+        id: "deferred-root",
+        ...base,
+        source: "chat",
+        taskType: "chat-inbound",
+        status: "completed",
+        deferredAt: T0,
+      });
+      await seedTask(storage, {
+        id: "resume",
+        ...base,
+        parentTaskId: "resumed-root",
+        source: "system",
+        taskType: "resume",
+        status: "failed",
+      });
+      await seedTask(storage, {
+        id: "wake",
+        ...base,
+        parentTaskId: "deferred-root",
+        source: "schedule",
+        taskType: "deferred",
+        status: "completed",
+      });
+      await seedTask(storage, {
+        id: "summary",
+        ...base,
+        parentTaskId: "resumed-root",
+        source: "system",
+        taskType: "follow-up",
+        status: "completed",
+      });
+      const rows = await repo.listChatMessageRelays(contextKey, "ask");
+      expect(ids(rows).sort()).toEqual(["resume", "wake"]);
+      expect(rows.find((row) => row.id === "resume")?.root_id).toBe("resumed-root");
+      expect(rows.find((row) => row.id === "wake")?.root_id).toBe("deferred-root");
+    });
+
     const addAgent = (id: string) =>
       storage.executor.run(sql`
         INSERT INTO agents (id, name, "isLead", status, "createdAt", "lastUpdatedAt")

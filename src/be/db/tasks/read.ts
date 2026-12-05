@@ -983,6 +983,22 @@ export async function markChatRelayDelivered(
   return (await getStorage().repos.messaging.markChatRelayDelivered(taskId, at)) > 0;
 }
 
+/** Intake fan-out and its continuations; ordinary summaries do not join the batch.
+ * `undefined` keeps single-ask semantics, `null` suppresses an unfinished/non-owning relay.
+ */
+export async function getChatMessageRelayOutcome(
+  contextKey: string,
+  messageId: string,
+  taskId: string,
+): Promise<"completed" | "failed" | null | undefined> {
+  const rows = await getStorage().repos.messaging.listChatMessageRelays(contextKey, messageId);
+  // Only a fan-out changes lifecycle policy. Keep existing single-task
+  // resume/defer/follow-up behavior; later summaries cannot overwrite fan-out.
+  if (new Set(rows.map((row) => row.root_id)).size < 2) return undefined;
+  if (!rows.some((row) => row.id === taskId) || rows.some((row) => !row.delivered_at)) return null;
+  return rows.every((row) => row.status === "completed") ? "completed" : "failed";
+}
+
 /** Stop retrying a chat relay obligation. The reason is scrubbed before it is stored. */
 export async function markChatRelayGivenUp(
   taskId: string,
