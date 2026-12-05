@@ -491,6 +491,25 @@ registerTemplate({
   category: "system",
 });
 
+/**
+ * First message of an antigravity session. `agy` keeps its own system prompt,
+ * so the swarm instructions ride on top of the task prompt.
+ */
+registerTemplate({
+  eventType: "system.agent.antigravity.first_message",
+  header: "",
+  defaultBody: `<system_instructions>
+{{systemPrompt}}
+</system_instructions>
+
+{{prompt}}`,
+  variables: [
+    { name: "systemPrompt", description: "The swarm system prompt for the session" },
+    { name: "prompt", description: "The task prompt" },
+  ],
+  category: "system",
+});
+
 // ============================================================================
 // I. Tools and skills, K. Repository (appended by base-prompt; the dynamic
 // lists are rendered at the call site and interpolated into the static text)

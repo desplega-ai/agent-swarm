@@ -759,7 +759,8 @@ class ApiClient {
       | "cursor"
       | "amp"
       | "grok"
-      | "fx";
+      | "fx"
+      | "antigravity";
     /** Ignored when `profile` is set. */
     model?: string | null;
     allowCustomModel?: boolean;
@@ -1205,6 +1206,61 @@ class ApiClient {
     const url = `${this.getBaseUrl()}/api/codex-oauth/accounts/${encodeURIComponent(String(slot))}`;
     const res = await fetch(url, { method: "DELETE", headers: this.getHeaders() });
     return credentialResponse(res, "Could not remove the ChatGPT account");
+  }
+
+  /** Start an Antigravity Google OAuth flow. */
+  async startAntigravityAuth(): Promise<import("./types").AntigravityAuthStartResponse> {
+    const url = `${this.getBaseUrl()}/api/antigravity-oauth/auth`;
+    const res = await fetch(url, { method: "POST", headers: this.getHeaders(), body: "{}" });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ error: "Failed to start Antigravity sign-in" }));
+      throw new Error(err.error || `Failed to start Antigravity sign-in: ${res.status}`);
+    }
+    return res.json();
+  }
+
+  /** Complete an Antigravity Google OAuth flow with the pasted authorization code or URL. */
+  async completeAntigravityAuth(
+    flowId: string,
+    code: string,
+  ): Promise<import("./types").AntigravityAuthCompleteResponse> {
+    const url = `${this.getBaseUrl()}/api/antigravity-oauth/auth/${encodeURIComponent(flowId)}/complete`;
+    const res = await fetch(url, {
+      method: "POST",
+      headers: this.getHeaders(),
+      body: JSON.stringify({ code }),
+    });
+    if (!res.ok) {
+      const err = await res
+        .json()
+        .catch(() => ({ error: "Failed to complete Antigravity sign-in" }));
+      throw new Error(err.error || `Failed to complete Antigravity sign-in: ${res.status}`);
+    }
+    return res.json();
+  }
+
+  /** Cancel an in-progress Antigravity Google OAuth flow. */
+  async cancelAntigravityAuth(flowId: string): Promise<{ cancelled: boolean }> {
+    const url = `${this.getBaseUrl()}/api/antigravity-oauth/auth/${encodeURIComponent(flowId)}`;
+    const res = await fetch(url, { method: "DELETE", headers: this.getHeaders() });
+    if (!res.ok) return { cancelled: false };
+    return res.json();
+  }
+
+  /** The stored Antigravity Google accounts (`antigravity_oauth_<n>` slots), sorted by slot. */
+  async fetchAntigravityAccounts(): Promise<import("./types").AntigravityAccountsResponse> {
+    const url = `${this.getBaseUrl()}/api/antigravity-oauth/accounts`;
+    const res = await fetch(url, { headers: this.getHeaders() });
+    return credentialResponse(res, "Could not load the Antigravity accounts");
+  }
+
+  /** Delete one Antigravity Google account slot. Returns the accounts that are left. */
+  async removeAntigravityAccount(
+    slot: number,
+  ): Promise<import("./types").AntigravityAccountsResponse> {
+    const url = `${this.getBaseUrl()}/api/antigravity-oauth/accounts/${encodeURIComponent(String(slot))}`;
+    const res = await fetch(url, { method: "DELETE", headers: this.getHeaders() });
+    return credentialResponse(res, "Could not remove the Antigravity account");
   }
 
   /** The keys of one credential pool var. Only suffixes leave the server. */

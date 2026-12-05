@@ -52,7 +52,10 @@ describe("provider runtime dependencies", () => {
     ["amp", "AMP_BINARY", "@ampcode/cli"],
     ["grok", "GROK_BINARY", "@xai-official/grok"],
     ["fx", "FX_BINARY", "FX_VERSION"],
+    ["antigravity", "AGY_BINARY", "AGY_VERSION"],
+    ["antigravity", "ANTIGRAVITY_BINARY", "AGY_VERSION"],
   ])("%s checks %s and gives installation guidance", async (provider, variable, hint) => {
+    const defaultCommand = provider === "antigravity" ? "agy" : provider;
     for (const value of [undefined, "", "/custom/provider executable"]) {
       const deps = probes();
       const session = config({
@@ -60,7 +63,9 @@ describe("provider runtime dependencies", () => {
         ...(value !== undefined ? { [variable]: value } : {}),
       });
       await validateProviderDependencies(provider as ProviderName, session, deps);
-      expect(deps.which.mock.calls.some(([command]) => command === (value || provider))).toBe(true);
+      expect(deps.which.mock.calls.some(([command]) => command === (value || defaultCommand))).toBe(
+        true,
+      );
       deps.which.mockReturnValue(null);
       deps.resolveModule.mockImplementation(() => {
         throw new Error("missing module");
