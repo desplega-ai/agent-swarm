@@ -9,6 +9,16 @@ export interface ChatThreadSteeringResult {
   result: SteerResult;
 }
 
+/** Preserve the exact task snapshot whose steer was blocked, even if it ends meanwhile. */
+export class ChatSteeringBlockedError extends SteeringBlockedError {
+  constructor(
+    error: SteeringBlockedError,
+    readonly task: AgentTask,
+  ) {
+    super(error.reason, error.extension);
+  }
+}
+
 /**
  * Steer the lead's in-progress task on this thread with a new message. Same
  * rule as the Slack default (`SLACK_THREAD_STEERING=lead`, queue mode) as
@@ -45,7 +55,7 @@ export async function requestChatThreadSteering(args: {
     return { task, result };
   } catch (error) {
     // A policy block must not fall back to task creation.
-    if (error instanceof SteeringBlockedError) throw error;
+    if (error instanceof SteeringBlockedError) throw new ChatSteeringBlockedError(error, task);
     const detail = error instanceof Error ? error.message : String(error);
     const what = error instanceof SteeringRequestError ? "was refused" : "failed";
     console.warn(

@@ -6,6 +6,8 @@ import {
   completeTask,
   createAgent,
   createTaskExtended,
+  createWorkflow,
+  createWorkflowRun,
   failTask,
   getDbClient,
   getTaskById,
@@ -71,6 +73,152 @@ afterAll(async () => {
 });
 
 describe("Rocket.Chat lifecycle through the shared Chat SDK", () => {
+  test("a subscribed plain !now follow-up gets zap without a dependency", async () => {
+    const tmid = "plain-now-review";
+    await postRocketChatUpdate(rocketChatUpdate("plain-now-owner", { tmid }));
+    await flushChatBuffers();
+    await postRocketChatUpdate(rocketChatUpdate("plain-now-second", { tmid, text: "!now second" }));
+    const tasks = await tasksIn(`rocketchat:room:${tmid}`);
+    expect(tasks).toHaveLength(2);
+    const second = await getTaskById(tasks[1]!.id);
+    expect(second?.dependsOn ?? []).toEqual([]);
+    expect(settersOn("plain-now-second").filter((call) => call.shouldReact === true)).toEqual([
+      { messageId: "plain-now-second", emoji: "zap", shouldReact: true },
+    ]);
+  });
+
+  test("a slow !now reaction cannot let the timer claim a dependent batch", async () => {
+    const tmid = "slow-now-review";
+    await postRocketChatUpdate(rocketChatUpdate("slow-now-owner", { tmid }));
+    await flushChatBuffers();
+    const adapter = getChatInstance("rocketchat")!.getAdapter("rocketchat");
+    const original = adapter.addReaction.bind(adapter);
+    const add = spyOn(adapter, "addReaction").mockImplementation(async (...args) => {
+      if (args[1] === "slow-now-second") await Bun.sleep(125);
+      await original(...args);
+    });
+    process.env.CHAT_SDK_BUFFER_MS = "20";
+    try {
+      await postRocketChatUpdate(
+        rocketChatUpdate("slow-now-second", { tmid, text: "@swarm !now second" }),
+      );
+      await flushChatBuffers();
+      const tasks = await tasksIn(`rocketchat:room:${tmid}`);
+      expect(tasks).toHaveLength(2);
+      expect((await getTaskById(tasks[1]!.id))?.dependsOn ?? []).toEqual([]);
+    } finally {
+      add.mockRestore();
+      process.env.CHAT_SDK_BUFFER_MS = "60000";
+    }
+  });
+
+  test("a blocked replayed original ask keeps its running lifecycle reaction", async () => {
+    const messageId = "blocked-edit-review";
+    await postRocketChatUpdate(rocketChatUpdate(messageId));
+    await flushChatBuffers();
+    const [task] = await tasksIn(`rocketchat:room:thread-${messageId}`);
+    await startTask(task!.id);
+    await new SqliteChatState().delete(`dedupe:rocketchat:${messageId}`);
+    const bundle = await loadBundleFixture("steering-policy");
+    const { extension } = await installExtension({ ...bundle, config: { action: "block" } });
+    await enableExtension(extension.id);
+    const before = settersOn(messageId).slice();
+    try {
+      await postRocketChatUpdate(rocketChatUpdate(messageId, { text: "@swarm blocked edit" }));
+      expect((await getTaskById(task!.id))?.status).toBe("in_progress");
+      expect(settersOn(messageId)).toEqual(before);
+      expect(harness.reactions.get(messageId)?.get("eyes")?.has("swarm")).toBe(true);
+      await postRocketChatUpdate(
+        rocketChatUpdate("blocked-edit-new", { tmid: `thread-${messageId}` }),
+      );
+      expect(settersOn("blocked-edit-new").at(-1)).toEqual({
+        messageId: "blocked-edit-new",
+        emoji: "-1",
+        shouldReact: true,
+      });
+    } finally {
+      await stopExtensionRuntime();
+      await getDbClient().run("DELETE FROM extensions WHERE id = ?", [extension.id]);
+    }
+  });
+
+  for (const admission of ["accepted", "skipped", "disabled", "cooldown"] as const) {
+    for (const failure of ["acceptance", "cleanup"] as const) {
+      test(`workflow ${admission} with uncertain ${failure} warns only after admission`, async () => {
+        const messageId = `workflow-${admission}-${failure}`;
+        const channelId = `room-${messageId}`;
+        const workflow = await createWorkflow({
+          name: messageId,
+          definition: { nodes: [] },
+          enabled: admission !== "disabled",
+          triggers:
+            admission === "skipped"
+              ? [{ type: "webhook", filter: { headers: { "x-required": "yes" } } }]
+              : [],
+          cooldown: admission === "cooldown" ? { hours: 1 } : undefined,
+        });
+        if (admission === "cooldown") {
+          await createWorkflowRun({ id: crypto.randomUUID(), workflowId: workflow.id });
+        }
+        await upsertKv({
+          namespace: CHAT_CHANNELS_NAMESPACE,
+          key: `rocketchat:${channelId}`,
+          value: { workflowId: workflow.id },
+          valueType: "json",
+        });
+        harness.respond = (path, body) =>
+          failure === "acceptance" &&
+          path === "/api/v1/chat.react" &&
+          body.messageId === messageId &&
+          body.shouldReact === true
+            ? Response.json({ success: false })
+            : undefined;
+        try {
+          const update = rocketChatUpdate(messageId, { channel_id: channelId });
+          await postRocketChatUpdate(update);
+          if (failure === "cleanup") {
+            expect(harness.reactions.get(messageId)?.get("eyes")?.has("swarm")).toBe(true);
+            harness.respond = (path, body) =>
+              path === "/api/v1/chat.react" && body.messageId === messageId
+                ? Response.json({ success: false })
+                : undefined;
+          }
+          const beforeFlush = settersOn(messageId).length;
+          await flushChatBuffers();
+          if (failure === "cleanup") {
+            expect(settersOn(messageId).slice(beforeFlush)).toEqual([
+              { messageId, emoji: "eyes", shouldReact: false },
+            ]);
+          }
+          const posts = harness.calls.filter(
+            (call) =>
+              call.path === "/api/v1/chat.postMessage" && call.body.tmid === `thread-${messageId}`,
+          );
+          expect(posts.map((call) => call.body.text)).toEqual(
+            admission === "accepted"
+              ? ["Could not clear the reaction. Your workflow request was accepted."]
+              : [],
+          );
+          const runs = await getDbClient().query<{ status: string }>(
+            "SELECT status FROM workflow_runs WHERE workflowId = ?",
+            [workflow.id],
+          );
+          expect(runs).toHaveLength(
+            admission === "cooldown" ? 2 : admission === "accepted" ? 1 : 0,
+          );
+          if (admission === "cooldown")
+            expect(runs.some((run) => run.status === "skipped")).toBe(true);
+          const attempts = settersOn(messageId).length;
+          await postRocketChatUpdate(update);
+          await flushChatBuffers();
+          expect(settersOn(messageId)).toHaveLength(attempts);
+        } finally {
+          harness.respond = undefined;
+        }
+      });
+    }
+  }
+
   test("a mention creates a task and accepts the exact incoming message by default", async () => {
     const messageId = "acceptance";
     expect((await postRocketChatUpdate(rocketChatUpdate(messageId))).status).toBe(200);

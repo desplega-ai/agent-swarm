@@ -9,6 +9,7 @@ import {
   getLatestActiveTaskByContextKey,
   getLatestTaskByContextKey,
   getLeadAgent,
+  getWorkflowRun,
   isExtensionAgent,
 } from "@/be/db";
 import { rememberSessionLabel } from "@/be/db/session-labels";
@@ -56,7 +57,11 @@ import {
 } from "./router";
 import { getChatInstance } from "./runtime";
 import { readPersistedThreadHistory, SqliteChatState } from "./state";
-import { formatChatSteeringAck, requestChatThreadSteering } from "./steering";
+import {
+  ChatSteeringBlockedError,
+  formatChatSteeringAck,
+  requestChatThreadSteering,
+} from "./steering";
 import {
   bufferChatMessage,
   type ChatBufferedMessage,
@@ -156,7 +161,15 @@ export async function handleChatInbound(
       if (!(error instanceof SteeringBlockedError)) throw error;
       console.info(`[chat-sdk] ${thread.id}: steering blocked: ${error.reason}`);
       stopTypingKeepalive(thread.id);
-      await setChatMessageReaction(adapter, thread.id, message.id, "failed");
+      if (
+        !(
+          adapter === "rocketchat" &&
+          error instanceof ChatSteeringBlockedError &&
+          message.id === error.task.mentionMessageId
+        )
+      ) {
+        await setChatMessageReaction(adapter, thread.id, message.id, "failed");
+      }
       return;
     }
     if (steering) {
@@ -221,6 +234,10 @@ export async function handleChatInbound(
       facts,
       attachments,
     });
+    // Claim !now before awaiting outbound I/O; otherwise the debounce timer
+    // could flush this batch as dependent work while the reaction is pending.
+    const immediateFlush =
+      immediate && adapter === "rocketchat" ? instantFlushChat(thread.id) : undefined;
     if (acknowledge) {
       startTypingKeepalive(adapter, thread.id);
       if (adapter === "rocketchat") await reactionOutcome;
@@ -231,6 +248,10 @@ export async function handleChatInbound(
           message.id,
           immediate ? "now" : "accepted",
         );
+    }
+    if (immediateFlush) {
+      await immediateFlush;
+      return;
     }
   }
   if (immediate) await instantFlushChat(thread.id);
@@ -512,7 +533,7 @@ export async function flushChatThread(
   if (target.kind === "workflow") {
     // A workflow run has no relay that would stop the indicator or end the reaction.
     stopTypingKeepalive(threadId);
-    await clearChatMessageReactions(adapter, threadId, reacted);
+    const cleanup = await clearChatMessageReactions(adapter, threadId, reacted);
     try {
       // The adapter verified the platform signature, and the workflow id comes
       // from an operator mapping or an extension, never from the message.
@@ -538,8 +559,13 @@ export async function flushChatThread(
         console.warn(`[chat-sdk] ${threadId}: workflow webhook trigger skipped (${result.reason})`);
         return;
       }
+      if (adapter === "rocketchat" && (await getWorkflowRun(result.runId))?.status === "skipped")
+        return;
       console.log(`[chat-sdk] ${threadId}: started workflow run ${result.runId}`);
       await subscribe(thread);
+      if (cleanup === "unconfirmed" || reactionOutcomes.includes("unconfirmed")) {
+        await warnChatReactionFailure(adapter, threadId, "workflow");
+      }
     } catch (error) {
       console.error(`[chat-sdk] ${threadId}: workflow dispatch failed: ${errorMessage(error)}`);
     }
@@ -607,7 +633,12 @@ export async function flushChatThread(
       reacted.filter((id) => id !== answered.messageId),
     );
     const acceptance = !answered.reacted
-      ? await setChatMessageReaction(adapter, threadId, answered.messageId, "accepted")
+      ? await setChatMessageReaction(
+          adapter,
+          threadId,
+          answered.messageId,
+          immediate ? "now" : "accepted",
+        )
       : undefined;
     reactionUnconfirmed ||= cleanup === "unconfirmed" || acceptance === "unconfirmed";
     if (acceptance === "unconfirmed") uncertainMessageIds.add(answered.messageId);

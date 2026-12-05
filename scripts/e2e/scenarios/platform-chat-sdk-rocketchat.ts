@@ -216,6 +216,23 @@ export const platformChatSdkRocketchat: Scenario = {
         "The bot removes its old eyes reaction",
       );
 
+      const nowId = `rc-now-${ctx.nonce}`;
+      expectStatus(
+        await webhook({ message_id: nowId, tmid: askId, text: `!now independent ${ctx.nonce}` }),
+        [200],
+        "a plain immediate follow-up in the subscribed thread",
+      );
+      expect(
+        await pollUntil(
+          () => reactions.some(
+            (body) => body.messageId === nowId && body.emoji === "zap" && body.shouldReact === true,
+          ),
+          10_000,
+        ),
+        "A subscribed plain !now follow-up gets zap, not eyes",
+      );
+      expect(chatTasks(`independent ${ctx.nonce}`) === 1, "The immediate follow-up creates one task");
+
       refuseMessageId = `rc-refused-${ctx.nonce}`;
       expectStatus(
         await webhook({

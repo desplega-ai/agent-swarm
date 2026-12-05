@@ -49,7 +49,7 @@ export type ChatReactionOutcome = "applied" | "unconfirmed" | "unsupported";
 export async function warnChatReactionFailure(
   adapter: string,
   threadId: string,
-  terminal = false,
+  terminal: boolean | "workflow" = false,
 ): Promise<void> {
   if (adapter !== "rocketchat") return;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -57,9 +57,12 @@ export async function warnChatReactionFailure(
     const delivery = postChatMessage({
       adapter,
       threadId,
-      text: terminal
-        ? "Could not update the reaction. The result is posted above."
-        : "Could not confirm the reaction. Your request was accepted.",
+      text:
+        terminal === "workflow"
+          ? "Could not clear the reaction. Your workflow request was accepted."
+          : terminal
+            ? "Could not update the reaction. The result is posted above."
+            : "Could not confirm the reaction. Your request was accepted.",
     });
     // The safe outbound path has no cancellation contract. Bound our wait, not
     // its external outcome: a late send may still land, so never retry it.
