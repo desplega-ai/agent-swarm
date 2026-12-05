@@ -263,7 +263,7 @@ function ProfilesTab({ readOnly, onForbidden }: { readOnly: boolean; onForbidden
 
   /** The grid's row actions, as 44px tap targets beside a phone row. */
   function phoneControls(row: ModelProfile) {
-    return [
+    const controls = [
       canResetProfileSeed(row) ? (
         <Button
           key="reset"
@@ -291,6 +291,8 @@ function ProfilesTab({ readOnly, onForbidden }: { readOnly: boolean; onForbidden
         </Button>
       ),
     ];
+    // An empty slot on a row without actions keeps every row's chevron in one column.
+    return controls.some(Boolean) ? controls : [<span key="slot" aria-hidden />];
   }
 
   if (profiles.isLoading) return <PageSkeleton />;
@@ -524,7 +526,7 @@ function GroupsTab({ readOnly, onForbidden }: { readOnly: boolean; onForbidden: 
         headerName: "Name",
         field: "name",
         flex: 1,
-        minWidth: 220,
+        minWidth: 170,
         cellRenderer: (p: ICellRendererParams<SwarmModelGroup>) =>
           p.data ? <NameCell name={p.data.name} subtitle={p.data.description} /> : null,
       },
@@ -532,7 +534,9 @@ function GroupsTab({ readOnly, onForbidden }: { readOnly: boolean; onForbidden: 
         headerName: "Members",
         colId: "members",
         flex: 2,
-        minWidth: 260,
+        // The four columns' floor (644px) must fit the grid beside the settings rail: a wider
+        // floor scrolled the grid and clipped the actions column at the right edge.
+        minWidth: 200,
         // One line, first preferred; the tooltip holds the whole list.
         cellClass: "font-mono text-xs",
         valueGetter: (p) => p.data?.members.join(" › ") ?? "",
@@ -608,7 +612,7 @@ function GroupsTab({ readOnly, onForbidden }: { readOnly: boolean; onForbidden: 
 
   /** The grid's row actions, as 44px tap targets beside a phone row. */
   function phoneControls(row: SwarmModelGroup) {
-    return [
+    const controls = [
       canResetGroupSeed(row) ? (
         <Button
           key="reset"
@@ -636,6 +640,8 @@ function GroupsTab({ readOnly, onForbidden }: { readOnly: boolean; onForbidden: 
         </Button>
       ),
     ];
+    // An empty slot on a row without actions keeps every row's chevron in one column.
+    return controls.some(Boolean) ? controls : [<span key="slot" aria-hidden />];
   }
 
   if (groups.isLoading) return <PageSkeleton />;
