@@ -198,6 +198,17 @@ export type TaskIdempotencyKeyRow = {
   updated_by: string | null;
 };
 
+export type TaskBatchIdempotencyKeyRow = {
+  id: string;
+  principal: string;
+  keyHash: string;
+  requestFingerprint: string;
+  entriesJson: string;
+  createdAt: string;
+  created_by: string | null;
+  updated_by: string | null;
+};
+
 /** VCS scope of a task lookup. `includeNullProvider` also matches legacy rows with no provider. */
 export type TaskVcsScope = {
   repo: string;
@@ -1331,6 +1342,14 @@ export interface TasksRepository {
   findTaskIdempotencyKey(principal: string, keyHash: string): Promise<TaskIdempotencyKeyRow | null>;
   /** Plain insert: a duplicate `(principal, keyHash)` throws the engine's unique violation. */
   insertTaskIdempotencyKey(row: TaskIdempotencyKeyRow): Promise<void>;
+
+  // ---- task_batch_idempotency_keys ----
+  findTaskBatchIdempotencyKey(
+    principal: string,
+    keyHash: string,
+  ): Promise<TaskBatchIdempotencyKeyRow | null>;
+  /** Plain insert: a duplicate `(principal, keyHash)` throws the engine's unique violation. */
+  insertTaskBatchIdempotencyKey(row: TaskBatchIdempotencyKeyRow): Promise<void>;
   // ---- agent_tasks: Slack and VCS tracking ----
   /** Tasks of one Slack thread, by `createdAt` then insertion order. */
   listTasksInSlackThread(channelId: string, threadTs: string): Promise<TaskRow[]>;
@@ -1633,6 +1652,10 @@ export interface TasksRepository {
   findRootTaskSource(taskId: string, maxDepth: number): Promise<{ source: string | null } | null>;
   findTaskStatus(taskId: string): Promise<string | null>;
   findTaskStatusesByIds(taskIds: readonly string[]): Promise<Map<string, string>>;
+  findReadableTaskIds(
+    taskIds: readonly string[],
+    readableBy: { userId: string | null },
+  ): Promise<Set<string>>;
   findTaskDependenciesByIds(taskIds: readonly string[]): Promise<Map<string, string>>;
   lockTasksForDependencyCheck(
     taskIds: readonly string[],
@@ -3122,6 +3145,24 @@ export abstract class BaseTasksRepository implements TasksRepository {
         ${r.created_by}, ${r.updated_by})`);
   }
 
+  // ---- task_batch_idempotency_keys ----
+
+  findTaskBatchIdempotencyKey(
+    principal: string,
+    keyHash: string,
+  ): Promise<TaskBatchIdempotencyKeyRow | null> {
+    return this.db.get<TaskBatchIdempotencyKeyRow>(sql`
+      SELECT * FROM task_batch_idempotency_keys WHERE principal = ${principal} AND "keyHash" = ${keyHash}`);
+  }
+
+  async insertTaskBatchIdempotencyKey(r: TaskBatchIdempotencyKeyRow): Promise<void> {
+    await this.db.run(sql`
+      INSERT INTO task_batch_idempotency_keys
+        (id, principal, "keyHash", "requestFingerprint", "entriesJson", "createdAt", created_by, updated_by)
+      VALUES (${r.id}, ${r.principal}, ${r.keyHash}, ${r.requestFingerprint}, ${r.entriesJson}, ${r.createdAt},
+        ${r.created_by}, ${r.updated_by})`);
+  }
+
   // ---- agent_tasks: Slack and VCS tracking ----
 
   listTasksInSlackThread(channelId: string, threadTs: string): Promise<TaskRow[]> {
@@ -3990,6 +4031,26 @@ export abstract class BaseTasksRepository implements TasksRepository {
     return out;
   }
 
+  /** Batch-check which task IDs are readable by `readableBy` in chunked queries. */
+  async findReadableTaskIds(
+    taskIds: readonly string[],
+    readableBy: { userId: string | null },
+  ): Promise<Set<string>> {
+    const unique = [...new Set(taskIds)];
+    if (unique.length === 0) return new Set();
+    const out = new Set<string>();
+    const CHUNK = 500;
+    for (let i = 0; i < unique.length; i += CHUNK) {
+      const chunk = unique.slice(i, i + CHUNK);
+      const rows = await this.db.query<{ id: string }>(sql`
+        SELECT id FROM agent_tasks
+         WHERE id IN (${sqlList(chunk)})
+           AND ${readableSessionSql(readableBy.userId, sql`agent_tasks.id`)}`);
+      for (const row of rows) out.add(row.id);
+    }
+    return out;
+  }
+
   /** Batch-load raw dependsOn JSON strings for a set of task IDs in chunked queries. */
   async findTaskDependenciesByIds(taskIds: readonly string[]): Promise<Map<string, string>> {
     const unique = [...new Set(taskIds)];
@@ -4023,7 +4084,6 @@ export abstract class BaseTasksRepository implements TasksRepository {
        ORDER BY id ASC
        ${forUpdate}`);
   }
-
   findTaskParentId(taskId: string): Promise<{ parentTaskId: string | null } | null> {
     return this.db.get(sql`SELECT "parentTaskId" FROM agent_tasks WHERE id = ${taskId}`);
   }

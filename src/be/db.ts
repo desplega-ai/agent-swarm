@@ -3023,16 +3023,41 @@ export async function getUnassignedTaskIdsForAgent(
   const scanCap = getEligibilityScanCap();
   let offset = 0;
 
+  const depStatusCache = new Map<string, string | null>();
+  const isBatchTaskReady = (dependsOn: string[]): boolean => {
+    for (const depId of dependsOn) {
+      const st = depStatusCache.get(depId);
+      if (st !== "completed" && st !== "skipped") return false;
+    }
+    return true;
+  };
+
   while (eligible.length < limit && offset < scanCap) {
     const rows = await getStorage().repos.tasks.listUnassignedTasks(batchSize, offset);
     if (rows.length === 0) break;
 
-    for (const row of rows) {
-      const task = rowToAgentTask(row);
-      if (task.dependsOn.length > 0 && !(await checkDependencies(task.id)).ready) {
-        continue;
+    const tasks = rows.map(rowToAgentTask);
+    const neededDepIds: string[] = [];
+    for (const task of tasks) {
+      if (task.dependsOn.length > 0 && isAgentEligibleForTask(agent, task)) {
+        for (const depId of task.dependsOn) {
+          if (!depStatusCache.has(depId)) neededDepIds.push(depId);
+        }
       }
-      if (isAgentEligibleForTask(agent, task) && (!accept || (await accept(task)))) {
+    }
+    if (neededDepIds.length > 0) {
+      const fetched = await getStorage().repos.tasks.findTaskStatusesByIds(neededDepIds);
+      for (const depId of neededDepIds) {
+        depStatusCache.set(depId, fetched.get(depId) ?? null);
+      }
+    }
+
+    for (const task of tasks) {
+      if (
+        isAgentEligibleForTask(agent, task) &&
+        (task.dependsOn.length === 0 || isBatchTaskReady(task.dependsOn)) &&
+        (!accept || (await accept(task)))
+      ) {
         eligible.push(task.id);
         if (eligible.length >= limit) break;
       }

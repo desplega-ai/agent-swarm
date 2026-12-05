@@ -43400,6 +43400,439 @@
         }
       }
     },
+    "/api/tasks/batch": {
+      "post": {
+        "summary": "Create a batch DAG of tasks atomically",
+        "description": "Creates 1-50 tasks with optional symbolic plan keys and intra-plan or external UUID dependencies in a single storage transaction. Validates unknown keys, duplicate keys, cycles, external dependencies, models, profiles, routing, and permissions before writing any task.",
+        "tags": [
+          "Tasks"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-rbac": {
+          "permission": "task.create.own"
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[\\x21-\\x7E]{1,255}$",
+              "description": "Optional client-generated key, 1-255 visible ASCII characters (a UUID works). The first request the server accepts under a key creates all tasks in the plan atomically (a replay returns those tasks as they are now); a retry with the same key and an equivalent body gets that request's status and body back (with `Idempotent-Replayed: true`) and changes nothing. The key is scoped to the caller's identity and this operation; it is not a credential. The same key with a different body is a 409. A request rejected before it is accepted (validation, auth, not found, disabled) does not use up the key. Accepted keys do not expire."
+            },
+            "required": false,
+            "description": "Optional client-generated key, 1-255 visible ASCII characters (a UUID works). The first request the server accepts under a key creates all tasks in the plan atomically (a replay returns those tasks as they are now); a retry with the same key and an equivalent body gets that request's status and body back (with `Idempotent-Replayed: true`) and changes nothing. The key is scoped to the caller's identity and this operation; it is not a credential. The same key with a different body is a 409. A request rejected before it is accepted (validation, auth, not found, disabled) does not use up the key. Accepted keys do not expire.",
+            "name": "Idempotency-Key",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "tasks": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "key": {
+                          "type": "string",
+                          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$",
+                          "description": "Optional symbolic local key within this plan (e.g. 'fix', 'review'). Unique within the plan and referenced by sibling tasks via dependsOn: [{ key }]. Distinct from assetKey (AgentTask.key)."
+                        },
+                        "task": {
+                          "type": "string",
+                          "minLength": 1,
+                          "description": "The task description."
+                        },
+                        "dependsOn": {
+                          "type": "array",
+                          "items": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "format": "uuid",
+                                "description": "UUID of an existing task this task depends on."
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "key": {
+                                    "type": "string",
+                                    "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$",
+                                    "description": "Symbolic key of another task in this same plan."
+                                  }
+                                },
+                                "required": [
+                                  "key"
+                                ],
+                                "additionalProperties": false,
+                                "description": "Symbolic reference to a sibling task in the same plan."
+                              }
+                            ]
+                          },
+                          "maxItems": 100,
+                          "description": "Dependencies that must complete before this task starts (max 100): existing task UUID strings and/or { key } symbolic references to sibling tasks in this batch."
+                        },
+                        "agentId": {
+                          "type": "string",
+                          "minLength": 1,
+                          "description": "Explicit agent ID to assign or offer this task to. Omit to create an unassigned pool task."
+                        },
+                        "routingReason": {
+                          "type": "string",
+                          "enum": [
+                            "skill",
+                            "continuity",
+                            "overflow",
+                            "human_pinned",
+                            "reroute_fault"
+                          ],
+                          "description": "Why this agent was selected. Required when agentId is supplied; omit for pool routing."
+                        },
+                        "routingNote": {
+                          "type": "string",
+                          "maxLength": 200,
+                          "description": "Why this worker fits the task. On MCP, required when agentId is supplied (10-200 chars trimmed)."
+                        },
+                        "offerMode": {
+                          "type": "boolean",
+                          "description": "If true, offer the task to agentId instead of direct assignment. Requires agentId."
+                        },
+                        "taskType": {
+                          "type": "string",
+                          "maxLength": 50,
+                          "description": "Task type (e.g. 'bug', 'feature', 'review')."
+                        },
+                        "tags": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "Tags for filtering."
+                        },
+                        "requiredCapabilities": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "Capabilities required for pool routing."
+                        },
+                        "leadOnly": {
+                          "type": "boolean",
+                          "description": "If true, only Lead agents may be assigned, offered, or claim this task."
+                        },
+                        "priority": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 100,
+                          "description": "Priority 0-100 (default: 50)."
+                        },
+                        "parentTaskId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "description": "Parent task ID for session and context inheritance. Overrides plan-level parentTaskId."
+                        },
+                        "dir": {
+                          "type": "string",
+                          "minLength": 1,
+                          "description": "Working directory (absolute path)."
+                        },
+                        "vcsRepo": {
+                          "type": "string",
+                          "minLength": 1,
+                          "description": "VCS repo identifier (e.g. 'owner/repo' or repo URL)."
+                        },
+                        "model": {
+                          "type": "string",
+                          "minLength": 1,
+                          "description": "Concrete model override for this task."
+                        },
+                        "modelTier": {
+                          "type": "string",
+                          "enum": [
+                            "smol",
+                            "regular",
+                            "smart",
+                            "ultra"
+                          ],
+                          "description": "Deprecated portable model tier."
+                        },
+                        "allowCustomModel": {
+                          "type": "boolean",
+                          "description": "Accept a model id not listed in the model catalog."
+                        },
+                        "effort": {
+                          "type": "string",
+                          "enum": [
+                            "off",
+                            "low",
+                            "medium",
+                            "high",
+                            "xhigh",
+                            "max"
+                          ],
+                          "description": "Reasoning effort override for this task."
+                        },
+                        "profile": {
+                          "type": "string",
+                          "minLength": 1,
+                          "description": "Model profile name."
+                        },
+                        "modelGroup": {
+                          "type": "string",
+                          "minLength": 1,
+                          "description": "Model group name."
+                        },
+                        "slackChannelId": {
+                          "type": "string",
+                          "minLength": 1,
+                          "description": "Slack channel ID for progress updates. Set together with slackThreadTs."
+                        },
+                        "slackThreadTs": {
+                          "type": "string",
+                          "minLength": 1,
+                          "description": "Slack thread timestamp. Required with slackChannelId."
+                        },
+                        "slackUserId": {
+                          "type": "string",
+                          "description": "Slack user ID of the original requester."
+                        },
+                        "overrideSlackContext": {
+                          "type": "boolean",
+                          "description": "Explicitly route this task's Slack updates to a different channel/thread than its parent. Requires slackChannelId and slackThreadTs."
+                        },
+                        "requestedByUserId": {
+                          "type": "string",
+                          "pattern": "^[a-f0-9]{32}$",
+                          "description": "Registered requester ID (32 lowercase hexadecimal characters)."
+                        },
+                        "followUpConfig": {
+                          "allOf": [
+                            {
+                              "$ref": "#/components/schemas/FollowUpConfig"
+                            },
+                            {
+                              "description": "Control the lead follow-up created when this task finishes."
+                            }
+                          ]
+                        },
+                        "outputSchema": {
+                          "type": "object",
+                          "additionalProperties": {},
+                          "description": "Optional JSON Schema the assignee's final output must satisfy."
+                        },
+                        "assetKey": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 255,
+                          "description": "Logical asset namespace key stored on AgentTask.key (inherits parent namespace when omitted). Separate from symbolic plan key."
+                        },
+                        "source": {
+                          "type": "string",
+                          "enum": [
+                            "mcp",
+                            "slack",
+                            "api",
+                            "ui",
+                            "github",
+                            "gitlab",
+                            "azure-devops",
+                            "bitbucket",
+                            "agentmail",
+                            "system",
+                            "schedule",
+                            "workflow",
+                            "linear",
+                            "jira",
+                            "comb",
+                            "chat",
+                            "alert"
+                          ],
+                          "description": "Task origin source (default: 'api')."
+                        },
+                        "contextKey": {
+                          "type": "string",
+                          "description": "External conversation or tracker context key."
+                        }
+                      },
+                      "required": [
+                        "task"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "minItems": 1,
+                    "maxItems": 50,
+                    "description": "Ordered list of task specs forming a DAG (1-50 tasks)."
+                  },
+                  "idempotencyKey": {
+                    "type": "string",
+                    "pattern": "^[\\x21-\\x7E]{1,255}$",
+                    "description": "Optional plan-level idempotency key (1-255 visible ASCII chars). May also be passed via the Idempotency-Key HTTP header."
+                  },
+                  "parentTaskId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "Optional default parentTaskId for tasks in this plan that omit parentTaskId."
+                  }
+                },
+                "required": [
+                  "tasks"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Idempotent replay of an accepted task plan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "tasks": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/AgentTask"
+                      }
+                    },
+                    "keyMap": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "replayed": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "tasks",
+                    "keyMap",
+                    "replayed"
+                  ]
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Task plan created atomically",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "tasks": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/AgentTask"
+                      }
+                    },
+                    "keyMap": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "replayed": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "tasks",
+                    "keyMap",
+                    "replayed"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error, unknown field, duplicate/unknown plan key, dependency cycle, missing/failed/cancelled dependency, unknown agent/model/repo, or malformed/conflicting Idempotency-Key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Parent/session/dependency access denied, unauthorized chat-thread or Slack-thread binding, routing requirements reject an assignment, or an Idempotency-Key replay of tasks whose session the caller can no longer read",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Idempotency-Key was already used for a different request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "One or more tasks created under this Idempotency-Key were deleted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Task creation blocked by an extension",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "extension": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name"
+                      ]
+                    },
+                    "taskIndex": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "extension"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/tasks/{id}/promote-draft": {
       "post": {
         "summary": "Promote a draft task out of the pre-dispatch draft state",
