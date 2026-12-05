@@ -78,6 +78,7 @@ function newTaskRow(id: string, task: string): NewTaskRow {
     tags: "[]",
     priority: 50,
     dependsOn: "[]",
+    onDependencyFailed: none,
     offeredTo: none,
     offeredAt: none,
     slackChannelId: none,
@@ -709,6 +710,94 @@ export function tasksContract(engine: ContractEngine): void {
       expect(await repo.pauseTask("b")).toMatchObject({ status: "paused", was_paused: 1 });
       expect(await repo.pauseTask("b")).toBeNull();
       expect(await repo.resumePausedTask("b")).toMatchObject({ status: "in_progress" });
+    });
+
+    test("reopenFailedTask guards status and workflow ownership and clears terminal fields", async () => {
+      const inserted = await repo.insertTask({
+        ...newTaskRow("hold-row", "depends with hold"),
+        onDependencyFailed: "hold",
+      });
+      expect(inserted?.onDependencyFailed).toBe("hold");
+
+      await seedTask(storage, {
+        id: "failed-task",
+        agentId: "worker-1",
+        status: "failed",
+        statusKind: "error",
+        failureReason: "boom",
+        output: "partial",
+        finishedAt: T0,
+        notifiedAt: T0,
+        was_paused: 1,
+        lastUpdatedAt: T0,
+      });
+      const reopened = await repo.reopenFailedTask("failed-task", {
+        status: "pending",
+        agentId: "worker-1",
+        now: T1,
+      });
+      expect(reopened).toMatchObject({
+        id: "failed-task",
+        status: "pending",
+        agentId: "worker-1",
+        finishedAt: null,
+        failureReason: null,
+        statusKind: null,
+        output: null,
+        notifiedAt: null,
+        was_paused: 0,
+        lastUpdatedAt: T1,
+      });
+
+      // Non-failed task cannot be reopened
+      expect(
+        await repo.reopenFailedTask("failed-task", {
+          status: "unassigned",
+          agentId: null,
+          now: T1,
+        }),
+      ).toBeNull();
+
+      await seedTask(storage, { id: "cancelled-task", status: "cancelled", finishedAt: T0 });
+      expect(
+        await repo.reopenFailedTask("cancelled-task", {
+          status: "unassigned",
+          agentId: null,
+          now: T1,
+        }),
+      ).toBeNull();
+
+      await seedTask(storage, { id: "completed-task", status: "completed", finishedAt: T0 });
+      expect(
+        await repo.reopenFailedTask("completed-task", {
+          status: "unassigned",
+          agentId: null,
+          now: T1,
+        }),
+      ).toBeNull();
+
+      // Workflow-owned failed task cannot be reopened
+      await storage.executor.run(
+        sql`INSERT INTO workflows (id, name, definition, "createdAt", "lastUpdatedAt")
+            VALUES (${"wf-reopen"}, ${"wf-reopen"}, ${"{}"}, ${T0}, ${T0})`,
+      );
+      await storage.executor.run(
+        sql`INSERT INTO workflow_runs (id, "workflowId", status, "startedAt", "lastUpdatedAt")
+            VALUES (${"wfr-reopen"}, ${"wf-reopen"}, ${"failed"}, ${T0}, ${T0})`,
+      );
+      await seedTask(storage, {
+        id: "wf-failed-task",
+        status: "failed",
+        workflowRunId: "wfr-reopen",
+        finishedAt: T0,
+      });
+      expect(
+        await repo.reopenFailedTask("wf-failed-task", {
+          status: "unassigned",
+          agentId: null,
+          now: T1,
+        }),
+      ).toBeNull();
     });
 
     test("titles, tags, session columns and provider", async () => {
@@ -1695,6 +1784,90 @@ export function tasksContract(engine: ContractEngine): void {
       expect(ids(await repo.listOfferedTasksForAgent("w"))).toEqual(["o"]);
     });
 
+    test("pool queries, claims, assignments, and readyOnly lists enforce dependsOn in SQL", async () => {
+      await addAgent("w", false);
+      await seedTask(storage, { id: "open", status: "in_progress", lastUpdatedAt: T0 });
+      await seedTask(storage, { id: "done", status: "completed", lastUpdatedAt: T0 });
+      await seedTask(storage, { id: "skip", status: "skipped", lastUpdatedAt: T0 });
+      await seedTask(storage, {
+        id: "blocked",
+        status: "unassigned",
+        priority: 100,
+        lastUpdatedAt: T1,
+        dependsOn: '["open"]',
+      });
+      await seedTask(storage, {
+        id: "missing-dep",
+        status: "unassigned",
+        priority: 95,
+        lastUpdatedAt: T1,
+        dependsOn: '["does-not-exist"]',
+      });
+      await seedTask(storage, {
+        id: "ready-done",
+        status: "unassigned",
+        priority: 80,
+        lastUpdatedAt: T1,
+        dependsOn: '["done"]',
+      });
+      await seedTask(storage, {
+        id: "ready-skip",
+        status: "unassigned",
+        priority: 70,
+        lastUpdatedAt: T1,
+        dependsOn: '["skip"]',
+      });
+
+      expect(await repo.listUnassignedTaskIds(10)).toEqual(["ready-done", "ready-skip"]);
+      expect(ids(await repo.listUnassignedTasks(10, 0))).toEqual(["ready-done", "ready-skip"]);
+      expect(await repo.claimUnassignedTask("blocked", "w", T1)).toBeNull();
+      expect(await repo.claimUnassignedTask("missing-dep", "w", T1)).toBeNull();
+      expect(
+        await repo.assignUnassignedTask({
+          taskId: "blocked",
+          agentId: "w",
+          now: T1,
+          poolWakeAt: null,
+          guards: {},
+        }),
+      ).toBeNull();
+
+      // readyOnly filters in SQL before LIMIT/OFFSET and matches countTasks.
+      expect(
+        ids(
+          await repo.listTasks(
+            { statuses: ["unassigned"], readyOnly: true },
+            { limit: 1, offset: 0 },
+            "full",
+          ),
+        ),
+      ).toEqual(["ready-done"]);
+      expect(
+        ids(
+          await repo.listTasks(
+            { statuses: ["unassigned"], readyOnly: true },
+            { limit: 1, offset: 1 },
+            "full",
+          ),
+        ),
+      ).toEqual(["ready-skip"]);
+      expect(await repo.countTasks({ statuses: ["unassigned"], readyOnly: true })).toBe(2);
+
+      // Satisfied dependencies can be claimed and assigned.
+      expect((await repo.claimUnassignedTask("ready-done", "w", T1))?.status).toBe("in_progress");
+      expect(
+        (
+          await repo.assignUnassignedTask({
+            taskId: "ready-skip",
+            agentId: "w",
+            now: T1,
+            poolWakeAt: null,
+            guards: {},
+          })
+        )?.status,
+      ).toBe("pending");
+    });
+
     test("dependents and recent similar tasks", async () => {
       await seedTask(storage, { id: "p" });
       await seedTask(storage, { id: "d2", dependsOn: '["p","x"]' });
@@ -2021,6 +2194,11 @@ export function tasksContract(engine: ContractEngine): void {
         oldestClaimableAt: null,
       });
       await seedTask(storage, { id: "dep", status: "completed", finishedAt: T1 });
+      await seedTask(storage, {
+        id: "skipped-dep",
+        status: "skipped",
+        finishedAt: "2026-11-21T10:15:00.000Z",
+      });
       await seedTask(storage, { id: "open", status: "in_progress" });
       await seedTask(storage, {
         id: "q1",
@@ -2028,12 +2206,18 @@ export function tasksContract(engine: ContractEngine): void {
         createdAt: T0,
         dependsOn: '["dep"]',
       });
+      await seedTask(storage, {
+        id: "q-skip",
+        status: "pending",
+        createdAt: T0,
+        dependsOn: '["skipped-dep"]',
+      });
       await seedTask(storage, { id: "q2", createdAt: "2026-11-21T10:30:00.000Z" });
       await seedTask(storage, { id: "blocked", dependsOn: '["open"]' });
       expect(await repo.queueStallOldest()).toEqual({
-        claimableCount: 2,
-        oldestTaskId: "q2",
-        oldestClaimableAt: "2026-11-21T10:30:00.000Z",
+        claimableCount: 3,
+        oldestTaskId: "q-skip",
+        oldestClaimableAt: "2026-11-21T10:15:00.000Z",
       });
     });
 
@@ -2172,6 +2356,96 @@ export function tasksContract(engine: ContractEngine): void {
       expect(() => repo.shippingEvidenceSql("t; x", "github.com")).toThrow(
         "Invalid task SQL alias",
       );
+    });
+
+    test("findTaskStatusesByIds batches lookups and lockTasksForDependencyCheck serializes concurrent cancel vs create", async () => {
+      await seedTask(storage, { id: "dep-b", status: "pending" });
+      await seedTask(storage, { id: "dep-a", status: "completed" });
+      await seedTask(storage, { id: "dep-c", status: "skipped" });
+
+      const map = await repo.findTaskStatusesByIds(["dep-b", "dep-a", "dep-c", "dep-b", "missing"]);
+      expect(map.size).toBe(3);
+      expect(map.get("dep-a")).toBe("completed");
+      expect(map.get("dep-b")).toBe("pending");
+      expect(map.get("dep-c")).toBe("skipped");
+      expect((await repo.findTaskStatusesByIds([])).size).toBe(0);
+
+      await seedTask(storage, { id: "dep-d", status: "pending", dependsOn: '["dep-a","dep-b"]' });
+      const depMap = await repo.findTaskDependenciesByIds(["dep-d", "dep-a", "missing"]);
+      expect(depMap.size).toBe(2);
+      expect(depMap.get("dep-d")).toBe('["dep-a","dep-b"]');
+      expect(depMap.get("dep-a")).toBe("[]");
+      expect((await repo.findTaskDependenciesByIds([])).size).toBe(0);
+
+      // Stable ascending lock order regardless of input order.
+      const locked = await storage.transaction(() =>
+        repo.lockTasksForDependencyCheck(["dep-c", "dep-a", "dep-b"]),
+      );
+      expect(locked.map((r) => r.id)).toEqual(["dep-a", "dep-b", "dep-c"]);
+
+      // Commit order 1: creator locks prerequisite before cancel runs -> cancel blocks until
+      // child is committed, so listDependentTasks sees the new child immediately after update.
+      await seedTask(storage, { id: "p-order-1", status: "pending" });
+      let releaseCreate!: () => void;
+      const createLocked = new Promise<void>((r) => {
+        releaseCreate = r;
+      });
+      let unlockCreate!: () => void;
+      const allowCreateCommit = new Promise<void>((r) => {
+        unlockCreate = r;
+      });
+
+      const createTx1 = storage.transaction(async () => {
+        const rows = await repo.lockTasksForDependencyCheck(["p-order-1"]);
+        expect(rows[0]?.status).toBe("pending");
+        releaseCreate();
+        await allowCreateCommit;
+        await seedTask(storage, {
+          id: "c-order-1",
+          status: "unassigned",
+          dependsOn: JSON.stringify(["p-order-1"]),
+        });
+      });
+
+      await createLocked;
+      const cancelTx1 = storage.transaction(async () => {
+        await storage.executor.run(
+          sql`UPDATE agent_tasks SET status = 'cancelled' WHERE id = 'p-order-1'`,
+        );
+        return repo.listDependentTasks("p-order-1");
+      });
+      unlockCreate();
+      const [, seenDependents] = await Promise.all([createTx1, cancelTx1]);
+      expect(seenDependents.map((r) => r.id)).toContain("c-order-1");
+
+      // Commit order 2: cancel updates prerequisite before creator locks -> creator sees
+      // committed 'cancelled' status once cancel commits.
+      await seedTask(storage, { id: "p-order-2", status: "pending" });
+      let signalCancelLocked!: () => void;
+      const cancelLocked = new Promise<void>((r) => {
+        signalCancelLocked = r;
+      });
+      let allowCancelCommit!: () => void;
+      const releaseCancelCommit = new Promise<void>((r) => {
+        allowCancelCommit = r;
+      });
+
+      const cancelTx2 = storage.transaction(async () => {
+        await storage.executor.run(
+          sql`UPDATE agent_tasks SET status = 'cancelled' WHERE id = 'p-order-2'`,
+        );
+        signalCancelLocked();
+        await releaseCancelCommit;
+      });
+
+      await cancelLocked;
+      const createTx2 = storage.transaction(async () => {
+        const rows = await repo.lockTasksForDependencyCheck(["p-order-2"]);
+        return rows[0]?.status;
+      });
+      allowCancelCommit();
+      const [, observedStatus] = await Promise.all([cancelTx2, createTx2]);
+      expect(observedStatus).toBe("cancelled");
     });
   });
 }

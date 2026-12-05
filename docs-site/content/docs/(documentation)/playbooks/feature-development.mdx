@@ -57,7 +57,8 @@ A request arrives in Slack or as a [Linear](https://linear.app) ticket. The [lea
 
 ### From ai-toolbox
 
-- **Research → plan → implement command chains** — optional [Claude Code](https://www.anthropic.com/claude-code) command wrappers can enforce "research before plan before code" and persist artifacts in [agent-fs](https://github.com/desplega-ai/agent-fs).
+- **`researching` → `planning` → `implementing`** — seeded skills that enforce "research before plan before code". The same chain runs as [Claude Code](https://www.anthropic.com/claude-code) commands in the `desplega` plugin, and agents persist the artifacts in [agent-fs](https://github.com/desplega-ai/agent-fs).
+- **`babysit-pr`** — keeps a PR moving until it is clean on its head commit: CI fixes, the review-thread sweep, rebases, and re-requested reviews.
 
 ### Custom (swarm-managed)
 

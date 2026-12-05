@@ -17099,6 +17099,7 @@ export interface paths {
                     /** @description Search task text and title by word or phrase, with a prefix match on the last word, or a task id by prefix. Not a substring match: '2443' does not find '12443', and '%' and '_' are not wildcards. */
                     search?: string;
                     includeHeartbeat?: "true" | "false";
+                    readyOnly?: "true" | "false";
                     createdAfter?: string;
                     createdBefore?: string;
                     source?: string;
@@ -17243,6 +17244,11 @@ export interface paths {
                         tags?: string[];
                         priority?: number;
                         dependsOn?: string[];
+                        /**
+                         * @description Policy when a dependency in `dependsOn` fails or is cancelled: `cascade` (default) cascade-fails this task; `hold` leaves this task open so reopening and completing the failed dependency can unblock it.
+                         * @enum {string}
+                         */
+                        onDependencyFailed?: "cascade" | "hold";
                         offeredTo?: string;
                         dir?: string;
                         /** @description A registered repo (`swarm_repos`), as `owner/repo` or its URL. The worker clones or refreshes it and loads its `CLAUDE.md`. Stored as the registered repo's URL; an unregistered or ambiguous repo is a 400. */
@@ -17744,6 +17750,86 @@ export interface paths {
                     };
                 };
                 /** @description Task not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tasks/{id}/reopen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reopen a failed task in place
+         * @description Transitions a `failed` task back to `pending` (if assigned to an existing agent, or when `agentId` is given) or `unassigned` (if unassigned, if the previous assignee no longer exists, or when `unassign: true`). Clears terminal fields (`finishedAt`, `failureReason`, `statusKind`, `output`, `notifiedAt`) while recording a `task_reopened` history entry. Refuses non-failed tasks and workflow-owned tasks (`workflowRunId` / `workflowRunStepId`).
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        reason?: string;
+                        unassign?: boolean;
+                        agentId?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Task reopened */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {boolean} */
+                            success: true;
+                            task: components["schemas"]["AgentTask"];
+                        };
+                    };
+                };
+                /** @description Validation error, task is not failed, task is workflow-owned, or target agent is an extension identity */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Caller does not own this task, agent caller is neither a lead nor the task creator, or target agent violates task routing affinity */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Task or target agent not found */
                 404: {
                     headers: {
                         [name: string]: unknown;
@@ -18451,6 +18537,7 @@ export interface paths {
                 content: {
                     "application/json": {
                         progress: string;
+                        claimEpoch?: number;
                     };
                 };
             };
@@ -18478,6 +18565,15 @@ export interface paths {
                 };
                 /** @description Task not found */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Stale task claim epoch */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -18525,6 +18621,7 @@ export interface paths {
                         force?: boolean;
                         /** @enum {string} */
                         provider?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx";
+                        claimEpoch?: number;
                     };
                 };
             };
@@ -34031,6 +34128,16 @@ export interface components {
             priority: number;
             /** @default [] */
             dependsOn: string[];
+            /**
+             * @description Policy when a dependency in `dependsOn` fails or is cancelled: `cascade` (default) cascade-fails this task; `hold` leaves this task open so reopening and completing the failed dependency can unblock it.
+             * @default cascade
+             * @enum {string}
+             */
+            onDependencyFailed: "cascade" | "hold";
+            /** @description Monotonic claim/reopen epoch incremented on each start, claim, and reopen. */
+            claimEpoch?: number;
+            /** @description Number of times this task has been reopened in place after failure. */
+            reopenCount?: number;
             offeredTo?: string;
             /** Format: date-time */
             offeredAt?: string;
@@ -34909,7 +35016,7 @@ export interface components {
             /** Format: uuid */
             id: string;
             /** @enum {string} */
-            eventType: "agent_joined" | "agent_status_change" | "agent_left" | "task_created" | "task_status_change" | "task_progress" | "task_steering" | "task_offered" | "task_accepted" | "task_rejected" | "task_claimed" | "task_claim_rejected_affinity" | "task_dispatch_rejected_affinity" | "task_authorization_rejected" | "task_recovery_authorization" | "task_model_group_resolved" | "task_dependency_repointed" | "task_released" | "task_deferred_wait_woke" | "task_follow_up_suppressed" | "task_follow_up_gate_shadow" | "task_citation_check_refused" | "task_ui_spec_check_refused" | "task_ui_script_action_failed" | "channel_message" | "service_registered" | "service_unregistered" | "service_status_change" | "budget.upserted" | "budget.deleted" | "pricing.inserted" | "pricing.deleted" | "pricing.refresh" | "pricing.refresh.failed" | "task_superseded" | "slack_delivery";
+            eventType: "agent_joined" | "agent_status_change" | "agent_left" | "task_created" | "task_status_change" | "task_progress" | "task_steering" | "task_offered" | "task_accepted" | "task_rejected" | "task_claimed" | "task_claim_rejected_affinity" | "task_dispatch_rejected_affinity" | "task_authorization_rejected" | "task_recovery_authorization" | "task_model_group_resolved" | "task_dependency_repointed" | "task_dependency_held" | "task_reopened" | "task_released" | "task_deferred_wait_woke" | "task_follow_up_suppressed" | "task_follow_up_gate_shadow" | "task_citation_check_refused" | "task_ui_spec_check_refused" | "task_ui_script_action_failed" | "channel_message" | "service_registered" | "service_unregistered" | "service_status_change" | "budget.upserted" | "budget.deleted" | "pricing.inserted" | "pricing.deleted" | "pricing.refresh" | "pricing.refresh.failed" | "task_superseded" | "slack_delivery";
             agentId?: string;
             taskId?: string;
             oldValue?: string;

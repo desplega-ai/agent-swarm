@@ -131,6 +131,6 @@ A user-OAuth GitHub connector (for example `codex_apps`) must not author swarm r
 
 ## Related skills
 
-- `tackle-gh-comments`: working through every review thread on a PR.
+- `babysit-pr`: working through every review thread on a PR (its review sweep).
 - `engineering-standards`: the code-shape bar a reviewer holds the diff to.
 - `code-reviewing`: the two-axis review (standards and spec) for a phase or a branch.

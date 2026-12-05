@@ -61,6 +61,8 @@ export type RequestInfo = {
   /** Calling worker process, when multi-runtime mode is on. */
   runtimeInstanceId: string | undefined;
   sourceTaskId: string | undefined;
+  /** Claim epoch stamped on the worker's MCP session headers (`X-Task-Claim-Epoch`). */
+  taskClaimEpoch?: number;
   /**
    * Task for audit attribution only: `sourceTaskId`, else the
    * `X-Audit-Source-Task-Id` header script `ctx.swarm` calls send. Use it only
@@ -78,6 +80,7 @@ export type RequestInfo = {
 export const getRequestInfo = (req: Meta): RequestInfo => {
   const agentIdHeader = req.requestInfo?.headers?.["x-agent-id"];
   const sourceTaskIdHeader = req.requestInfo?.headers?.["x-source-task-id"];
+  const taskClaimEpochHeader = req.requestInfo?.headers?.["x-task-claim-epoch"];
   const auditSourceTaskIdHeader = req.requestInfo?.headers?.["x-audit-source-task-id"];
   const contextKeyHeader = req.requestInfo?.headers?.["x-context-key"];
   const runtimeHeader = req.requestInfo?.headers?.["x-runtime-instance-id"];
@@ -104,11 +107,23 @@ export const getRequestInfo = (req: Meta): RequestInfo => {
     contextKey = contextKeyHeader;
   }
 
+  let taskClaimEpoch: number | undefined;
+  const rawClaimEpoch = Array.isArray(taskClaimEpochHeader)
+    ? taskClaimEpochHeader[0]
+    : taskClaimEpochHeader;
+  if (typeof rawClaimEpoch === "string" && /^\d+$/.test(rawClaimEpoch.trim())) {
+    const parsedEpoch = Number(rawClaimEpoch.trim());
+    if (Number.isSafeInteger(parsedEpoch) && parsedEpoch >= 0) {
+      taskClaimEpoch = parsedEpoch;
+    }
+  }
+
   return {
     sessionId: req.sessionId || undefined,
     agentId,
     runtimeInstanceId: typeof runtimeInstanceId === "string" ? runtimeInstanceId : undefined,
     sourceTaskId,
+    taskClaimEpoch,
     auditSourceTaskId:
       sourceTaskId ??
       (Array.isArray(auditSourceTaskIdHeader)

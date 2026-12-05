@@ -543,7 +543,7 @@ ampcode.com Settings → Security; see [Provider Auth: Amp](/docs/guides/provide
 in the worker environment or agent-scoped config. The adapter runs
 Amp's CLI in execute mode, `amp -x --stream-json --stream-json-input`, with the
 prompt as the first stdin message. The full worker image pins the CLI
-(`@ampcode/cli@0.0.1796356840-gef8b1b`, SHA-512 verified, auto-update off); the
+(`@ampcode/cli@0.0.1796443236-gd6e5b2`, SHA-512 verified, auto-update off); the
 slim image does not include it. `AMP_BINARY` selects another trusted executable.
 Amp's licence is proprietary ([terms](https://ampcode.com/terms)): confirm it
 before publishing an image that contains the binary.
@@ -557,7 +557,7 @@ private`, but there is no local-only mode.
   modes: smol `low`, regular `medium`, smart `high`, ultra `ultra`. Amp's plugin agents
   must name a model, so each mode runs the model Amp ran for it when measured on 2026-10-05
   (`AMP_MODE_MODELS`): `low` GLM-5.3 Flash at `low` effort, `medium` Claude Opus 5.5,
-  `high` GPT-6 Astra and `ultra` Claude Fable 5.1, each with that model's own Amp prompt and
+  `high` GPT-6 Astra and `ultra` Claude Fable 5.2 (re-measured 2026-12-04), each with that model's own Amp prompt and
   tools. A concrete `model` is a `provider/model` id
   (`openai/gpt-5-nano`, `anthropic/claude-haiku-4-5-20251001`), run the same way by the
   per-task plugin agent. Anything

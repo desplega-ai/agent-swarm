@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import * as db from "../be/db";
-import { getStorage } from "../be/storage";
 
 beforeEach(async () => {
   db.initDb(":memory:");
@@ -175,22 +174,27 @@ test("search matches the title as well as the prompt and id", async () => {
   }
 });
 
-test("facade dependency callback preserves post-pagination readiness and propagates errors", async () => {
+test("readyOnly filters dependencies in SQL before pagination and matches count", async () => {
   await db.getDbClient().run("UPDATE agent_tasks SET dependsOn = '[\"a\"]' WHERE id = 'c'");
-  expect(await db.getAllTasks({ readyOnly: true, limit: 1 })).toEqual([]);
-  expect(await db.getAllTasks({ readyOnly: true, limit: 1 }, { slim: true })).toEqual([]);
+  // c is blocked by pending a, so SQL skips c before LIMIT 1 and returns a.
+  expect((await db.getAllTasks({ readyOnly: true, limit: 1 })).map((t) => t.id)).toEqual(["a"]);
+  expect(
+    (await db.getAllTasks({ readyOnly: true, limit: 1 }, { slim: true })).map((t) => t.id),
+  ).toEqual(["a"]);
+  expect((await db.getAllTasks({ readyOnly: true, limit: 1, offset: 1 })).map((t) => t.id)).toEqual(
+    ["b"],
+  );
+  expect(await db.getTasksCount({ readyOnly: true })).toBe(2);
+
+  // Completed prerequisite makes c ready again.
   await db.getDbClient().run("UPDATE agent_tasks SET status = 'completed' WHERE id = 'a'");
   expect((await db.getAllTasks({ readyOnly: true, limit: 1 })).map((t) => t.id)).toEqual(["c"]);
-  const lookup = spyOn(getStorage().repos.tasks, "findTaskStatusesByIds").mockRejectedValueOnce(
-    new Error("dependency lookup failed"),
-  );
-  try {
-    await expect(db.getAllTasks({ readyOnly: true, limit: 1 })).rejects.toThrow(
-      "dependency lookup failed",
-    );
-  } finally {
-    lookup.mockRestore();
-  }
+  expect(await db.getTasksCount({ readyOnly: true })).toBe(3);
+
+  // Skipped prerequisite also satisfies dependsOn.
+  await db.getDbClient().run("UPDATE agent_tasks SET status = 'skipped' WHERE id = 'a'");
+  expect((await db.getAllTasks({ readyOnly: true, limit: 1 })).map((t) => t.id)).toEqual(["c"]);
+  expect(await db.getTasksCount({ readyOnly: true })).toBe(3);
 });
 
 test("row defaults, malformed guarded JSON and slim preview remain unchanged", async () => {

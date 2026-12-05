@@ -51,10 +51,15 @@ export type SerializeStart = <T>(fn: () => Promise<T>) => Promise<T>;
  * (fx `settings.json`, the Codex pool's `auth.json`).
  */
 export async function dispatchPrep<C>(opts: {
-  state: { prepConcurrency?: number; preparingTasks?: Map<string, Promise<void>> };
+  state: {
+    prepConcurrency?: number;
+    preparingTasks?: Map<string, Promise<void>>;
+    preparingTaskEpochs?: Map<string, number>;
+  };
   locks: KeyedQueue;
   taskId?: string;
   parentTaskId?: string;
+  claimEpoch?: number;
   claim: () => Promise<C | null>;
   run: (claimed: C, start: SerializeStart) => Promise<void>;
   /** A throw from `run` in background prep. Inline, the throw propagates. */
@@ -74,7 +79,11 @@ export async function dispatchPrep<C>(opts: {
     .catch((err) => opts.fail(claimed, err))
     .finally(() => {
       state.preparingTasks?.delete(key);
+      state.preparingTaskEpochs?.delete(key);
       opts.settled(key);
     });
+  if (opts.taskId && opts.claimEpoch !== undefined) {
+    state.preparingTaskEpochs?.set(opts.taskId, opts.claimEpoch);
+  }
   state.preparingTasks?.set(key, prep);
 }

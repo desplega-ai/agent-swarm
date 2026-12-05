@@ -714,7 +714,7 @@ export class SqliteTasksRepository extends BaseTasksRepository {
               SELECT 1
               FROM json_each(COALESCE(queued."dependsOn", '[]')) dep
               LEFT JOIN agent_tasks prerequisite ON prerequisite.id = dep.value
-              WHERE prerequisite.id IS NULL OR prerequisite.status != 'completed'
+              WHERE prerequisite.id IS NULL OR prerequisite.status NOT IN ('completed', 'skipped')
             )
         ),
         oldest AS (
