@@ -49,6 +49,68 @@ export interface OpencodeSwarmPluginOptions {
    * `<server>_<tool>`; any other tool is a built-in and goes to native-tool extensions.
    */
   mcpServers?: readonly string[];
+  /** Shared profile mirrors superseded by the runner's private copies. */
+  ignoredInstructionPaths?: readonly string[];
+}
+
+type SessionHook = Parameters<Plugin.Context["session"]["hook"]>[1];
+type SessionRequest = Extract<Parameters<SessionHook>[0], { system: unknown }>;
+
+/** Keep native discovery (including nested project notes). Strip only profile
+ * file blocks from OpenCode's rendered discovery sources and update notices. */
+function omitProfileMirrors(event: SessionRequest, ignored: ReadonlySet<string>): void {
+  const strip = (text: string) => {
+    const blocks = text.split(
+      /(?=^(?:Instructions from: |The instructions from |New instructions apply from:$|The instructions changed:$))/m,
+    );
+    const kept = blocks.filter((block) => {
+      const source =
+        /^Instructions from: ([^\r\n]+)/.exec(block)?.[1] ??
+        /^The instructions from (.+?) (?:no longer apply\.|changed\. Here's the diff:)/.exec(
+          block,
+        )?.[1];
+      return !source || !ignored.has(source);
+    });
+    return kept.length === blocks.length ? text : kept.join("").trimEnd();
+  };
+  for (const [index, part] of event.system.entries()) {
+    const experimental = part.metadata?.experimental as
+      | { instructions?: { key: string; text: string }[] }
+      | undefined;
+    if (!experimental?.instructions) continue;
+    const instructions = experimental.instructions.map((source) =>
+      source.key === "core/instructions" || source.key === "core/cwd-instructions"
+        ? { ...source, text: strip(source.text) }
+        : source,
+    );
+    event.system[index] = {
+      ...part,
+      text: instructions
+        .map((source) => source.text)
+        .filter(Boolean)
+        .join("\n\n"),
+      metadata: { ...part.metadata, experimental: { ...experimental, instructions } },
+    };
+  }
+  // OpenCode's transcript conversion drops metadata on system notices. Only
+  // look for the SDK's instruction headers there, never in ordinary chat text.
+  for (const [index, message] of event.messages.entries()) {
+    if (message.role === "system") {
+      event.messages[index] = {
+        ...message,
+        content: message.content.map((part) =>
+          part.type === "text" ? { ...part, text: strip(part.text) } : part,
+        ),
+      };
+    } else if (message.role === "user" && message.metadata?.instruction) {
+      event.messages[index] = {
+        ...message,
+        content: message.content.map((part) =>
+          part.type === "text" ? { ...part, text: strip(part.text) } : part,
+        ),
+      };
+    }
+  }
 }
 
 /** The parts of OpenCode's `context` hook event the request measurement reads. */
@@ -92,6 +154,7 @@ export function createOpencodeSwarmPlugin(
   options: OpencodeSwarmPluginOptions = {},
 ): Plugin.Plugin {
   const mcpServers = options.mcpServers ?? [];
+  const ignoredInstructions = new Set(options.ignoredInstructionPaths);
   /** Built-in calls in flight, so the post report carries a real duration. */
   const nativeStartedAt = new Map<string, number>();
   const nativeCall = (event: { tool: string; id: string; input: unknown }) => ({
@@ -169,6 +232,7 @@ export function createOpencodeSwarmPlugin(
       // Lead only: tell the model what other sessions are already handling.
       // Then hand the final request to the composition measurement.
       await ctx.session.hook("context", async (event) => {
+        if (ignoredInstructions.size) omitProfileMirrors(event, ignoredInstructions);
         if (config.isLead) {
           const concurrent = await fetchConcurrentContext(config);
           if (concurrent) event.system.push({ type: "text", text: concurrent });
@@ -196,6 +260,7 @@ export function createOpencodeSwarmPlugin(
 
       // PreCompact parity: keep the task goal in the checkpoint summary.
       await ctx.session.hook("compaction", async (event) => {
+        if (ignoredInstructions.size) omitProfileMirrors(event, ignoredInstructions);
         if (!config.taskId) return;
         const task = await fetchTaskDetails(config);
         if (!task) return;

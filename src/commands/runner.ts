@@ -162,7 +162,11 @@ import {
   EX_CONFIG,
   retryBootStep,
 } from "./credential-wait.ts";
-import { refreshIdentityIfChanged } from "./identity-refresh.ts";
+import {
+  type IdentityProfileFields,
+  refreshIdentityIfChanged,
+  stageSessionInstructions,
+} from "./identity-refresh.ts";
 import {
   bootIdentityBaselines,
   fetchProfileSyncRejectionBanner,
@@ -2886,6 +2890,8 @@ export interface RunningTask {
    * provider before it completed, and vice versa).
    */
   hasLocalEnvironment: boolean;
+  /** This session used private copies rather than the shared instruction mirrors. */
+  hasSessionInstructionFiles?: boolean;
   /** Harness variant captured on session_init (e.g. "bridge" or "stock") */
   harnessVariant?: string;
   /** Harness metadata captured on session_init (currently includes provider package version) */
@@ -3927,9 +3933,8 @@ export type TaskSessionContext = Omit<TaskContextPromptArgs, keyof BasePromptArg
 
 /**
  * The two prompts of one task session. The system prompt depends only on the
- * agent (profile, harness, deployment), so it is byte-identical across that
- * agent's sessions and the provider reads it from cache instead of re-writing
- * it. Everything that varies per task (repository block, scripts-only Slack
+ * agent (profile, harness, deployment) and, for OpenCode, the private
+ * instruction paths. Other task context (repository block, scripts-only Slack
  * note, use-case key, requester profile, checklist nudge, cwd warning) is appended to the task prompt.
  */
 export async function buildTaskSessionPrompts(input: {
@@ -3988,6 +3993,32 @@ export async function buildTaskSessionPrompts(input: {
   });
 
   return { systemPrompt, prompt, parts };
+}
+
+function usesSessionInstructions(adapter: Awaited<ReturnType<typeof createProviderAdapter>>) {
+  return adapter.name === "opencode" && adapter.traits.hasLocalEnvironment;
+}
+
+/** Prepare both forms of the same snapshot before the provider can start. */
+async function prepareTaskSession(
+  input: Parameters<typeof buildTaskSessionPrompts>[0],
+  profile?: IdentityProfileFields,
+) {
+  const instructions = profile ? await stageSessionInstructions(profile) : undefined;
+  try {
+    const prompts = await buildTaskSessionPrompts({
+      ...input,
+      basePromptArgs: { ...input.basePromptArgs, instructionFiles: instructions?.files },
+    });
+    return {
+      ...prompts,
+      instructionFiles: instructions?.files,
+      cleanupInstructions: instructions?.cleanup,
+    };
+  } catch (error) {
+    await instructions?.cleanup();
+    throw error;
+  }
 }
 
 /** A non-2xx answer from `POST /api/agents`; carries the status for retry triage. */
@@ -4773,6 +4804,8 @@ export async function spawnProviderProcess(
     prompt: string;
     logFile: string;
     systemPrompt?: string;
+    instructionFiles?: ProviderSessionConfig["instructionFiles"];
+    cleanupInstructions?: () => Promise<void>;
     additionalArgs?: string[];
     role: string;
     apiUrl: string;
@@ -5009,6 +5042,7 @@ export async function spawnProviderProcess(
   const config: ProviderSessionConfig = {
     prompt: opts.prompt,
     systemPrompt: opts.systemPrompt || "",
+    instructionFiles: opts.instructionFiles,
     model,
     role: opts.role,
     agentId: opts.agentId,
@@ -5640,8 +5674,20 @@ export async function spawnProviderProcess(
   }
 
   // Create promise that handles completion
-  const promise: Promise<ProviderResult> = session
-    .waitForCompletion()
+  let completion: Promise<ProviderResult>;
+  try {
+    completion = session.waitForCompletion();
+  } catch (error) {
+    clearInterval(eventFlushTimer);
+    closeActiveToolSpans("error");
+    sessionSpan.end();
+    Promise.resolve()
+      .then(() => session.abort())
+      .catch(() => {});
+    throw error;
+  }
+  const promise: Promise<ProviderResult> = completion
+    .finally(opts.cleanupInstructions)
     .then((result) =>
       withSpanContext(sessionSpan, async () => {
         // Stop event flush timer and do a final flush
@@ -5848,6 +5894,7 @@ export async function spawnProviderProcess(
     // swap that mutates the global RunnerState (review finding 2).
     harnessProvider: opts.harnessProvider,
     hasLocalEnvironment: adapter.traits.hasLocalEnvironment,
+    hasSessionInstructionFiles: !!config.instructionFiles,
     model: model || undefined,
     resolvedProfile: opts.resolvedProfile,
     assistantText: assistantTextHolder,
@@ -6136,6 +6183,7 @@ export async function checkCompletedProcesses(
     credentialInfo?: RunningTask["credentialInfo"];
     harnessProvider: ProviderName;
     hasLocalEnvironment: boolean;
+    hasSessionInstructionFiles?: boolean;
     harnessVariant?: string;
     harnessVariantMeta?: Record<string, unknown>;
     model?: string;
@@ -6163,6 +6211,7 @@ export async function checkCompletedProcesses(
         credentialInfo: task.credentialInfo,
         harnessProvider: task.harnessProvider,
         hasLocalEnvironment: task.hasLocalEnvironment,
+        hasSessionInstructionFiles: task.hasSessionInstructionFiles,
         harnessVariant: task.harnessVariant,
         harnessVariantMeta: task.harnessVariantMeta,
         model: task.model,
@@ -6467,12 +6516,14 @@ export async function checkCompletedProcesses(
   // CLAUDE.md source from those sessions' providers (review finding 2 + 1).
   const localCompleted = completedTasks.filter((t) => t.hasLocalEnvironment);
   if (apiConfig && localCompleted.length > 0) {
+    const mirrorUsers = localCompleted.filter((t) => !t.hasSessionInstructionFiles);
     await syncProfileFilesToServer({
       agentId: apiConfig.agentId,
       apiUrl: apiConfig.apiUrl,
       apiKey: apiConfig.apiKey,
       changeSource: "session_sync",
-      claudeMdPath: resolveClaudeMdPath(localCompleted.map((t) => t.harnessProvider)),
+      claudeMdPath: resolveClaudeMdPath(mirrorUsers.map((t) => t.harnessProvider)),
+      skipInstructionMirrors: mirrorUsers.length === 0,
     }).catch((err) => {
       console.warn(`[${role}] ${scrubSecrets(`Profile sync failed: ${err}`)}`);
     });
@@ -6792,7 +6843,16 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
   // Traits are read fresh on each call so a live adapter swap (Section 4)
   // produces a prompt matching the new provider's capabilities. Per-task
   // context never enters it; see buildTaskSessionPrompts.
-  const basePromptArgs = (forAdapter = adapter): BasePromptArgs => {
+  const basePromptArgs = (
+    forAdapter = adapter,
+    profile: IdentityProfileFields = {
+      name: agentProfileName,
+      description: agentDescription,
+      soulMd: agentSoulMd,
+      identityMd: agentIdentityMd,
+      claudeMd: agentClaudeMd,
+    },
+  ): BasePromptArgs => {
     const { traits } = forAdapter;
     return {
       role,
@@ -6802,13 +6862,13 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
       traits,
       provider: forAdapter.name as ProviderName,
       scriptsOnly: resolvedScriptsOnly,
-      name: agentProfileName,
-      description: agentDescription,
+      name: profile.name,
+      description: profile.description,
       // SOUL.md is the persona and travels to every provider. base-prompt
       // gates IDENTITY.md and CLAUDE.md (inject when edited) itself.
-      soulMd: agentSoulMd,
-      identityMd: agentIdentityMd,
-      claudeMd: agentClaudeMd,
+      soulMd: profile.soulMd,
+      identityMd: profile.identityMd,
+      claudeMd: profile.claudeMd,
       ...(traits.hasMcp && {
         skillsSummary: agentSkillsSummary,
         mcpServers: agentMcpServers,
@@ -7404,13 +7464,11 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
 
       // Generate default templates if missing (runner registers via POST /api/agents
       // which doesn't generate templates like join-swarm does)
-      if (
-        !agentSoulMd ||
-        !agentIdentityMd ||
-        !agentToolsMd ||
-        !agentClaudeMd ||
-        !agentHeartbeatMd
-      ) {
+      const keepEmptyInstructions = state.harnessProvider === "opencode";
+      const missingTools = !profile.toolsMd && !(keepEmptyInstructions && profile.toolsMd === "");
+      const missingClaude =
+        !profile.claudeMd && !(keepEmptyInstructions && profile.claudeMd === "");
+      if (!agentSoulMd || !agentIdentityMd || missingTools || missingClaude || !agentHeartbeatMd) {
         // Use already-fetched template (from pre-registration step)
         if (cachedTemplate) {
           const ctx = {
@@ -7424,9 +7482,8 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
           if (!agentSoulMd) agentSoulMd = interpolate(cachedTemplate.files.soulMd, ctx).result;
           if (!agentIdentityMd)
             agentIdentityMd = interpolate(cachedTemplate.files.identityMd, ctx).result;
-          if (!agentToolsMd) agentToolsMd = interpolate(cachedTemplate.files.toolsMd, ctx).result;
-          if (!agentClaudeMd)
-            agentClaudeMd = interpolate(cachedTemplate.files.claudeMd, ctx).result;
+          if (missingTools) agentToolsMd = interpolate(cachedTemplate.files.toolsMd, ctx).result;
+          if (missingClaude) agentClaudeMd = interpolate(cachedTemplate.files.claudeMd, ctx).result;
           if (!agentSetupScript)
             agentSetupScript = interpolate(cachedTemplate.files.setupScript, ctx).result;
           if (!agentHeartbeatMd)
@@ -7443,19 +7500,21 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
         };
         if (!agentSoulMd) agentSoulMd = generateDefaultSoulMd(agentInfo);
         if (!agentIdentityMd) agentIdentityMd = generateDefaultIdentityMd(agentInfo);
-        if (!agentToolsMd) agentToolsMd = generateDefaultToolsMd(agentInfo);
-        if (!agentClaudeMd) agentClaudeMd = generateDefaultClaudeMd(agentInfo);
+        if (missingTools && !agentToolsMd) agentToolsMd = generateDefaultToolsMd(agentInfo);
+        if (missingClaude && !agentClaudeMd) agentClaudeMd = generateDefaultClaudeMd(agentInfo);
 
         // Push generated templates to server
         const profileUpdate: Record<string, string> = {};
         if (!profile.soulMd) profileUpdate.soulMd = agentSoulMd;
         if (!profile.identityMd) profileUpdate.identityMd = agentIdentityMd;
-        if (!profile.toolsMd) profileUpdate.toolsMd = agentToolsMd;
-        if (!profile.claudeMd && agentClaudeMd) profileUpdate.claudeMd = agentClaudeMd;
+        if (missingTools && agentToolsMd) profileUpdate.toolsMd = agentToolsMd;
+        if (missingClaude && agentClaudeMd) profileUpdate.claudeMd = agentClaudeMd;
         if (!profile.setupScript && agentSetupScript) profileUpdate.setupScript = agentSetupScript;
         if (!profile.heartbeatMd && agentHeartbeatMd) profileUpdate.heartbeatMd = agentHeartbeatMd;
 
-        await saveGeneratedProfile({ apiUrl, apiKey, agentId, role, profileUpdate });
+        if (Object.keys(profileUpdate).length > 0) {
+          await saveGeneratedProfile({ apiUrl, apiKey, agentId, role, profileUpdate });
+        }
       }
 
       // Fetch installed MCP servers for system prompt
@@ -7601,6 +7660,33 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
   // helper per task to hot-reload skills mid-flight. Skipped for
   // `claude-managed` (cloud sandbox owns skill delivery).
   const lastSkillHash: { current: string | null } = { current: null };
+  const refreshTaskIdentity = async (): Promise<IdentityProfileFields> => {
+    const { fields, changed, changedFields } = await refreshIdentityIfChanged(
+      { apiUrl, apiKey, agentId, role },
+      {
+        soulMd: agentSoulMd,
+        identityMd: agentIdentityMd,
+        toolsMd: agentToolsMd,
+        claudeMd: agentClaudeMd,
+        heartbeatMd: agentHeartbeatMd,
+        name: agentProfileName,
+        description: agentDescription,
+      },
+    );
+    if (changed) {
+      agentSoulMd = fields.soulMd;
+      agentIdentityMd = fields.identityMd;
+      agentToolsMd = fields.toolsMd;
+      agentClaudeMd = fields.claudeMd;
+      agentHeartbeatMd = fields.heartbeatMd;
+      agentProfileName = fields.name;
+      agentDescription = fields.description;
+      console.log(
+        `[${role}] Identity changed — refreshing system prompt (${changedFields.join(", ")})`,
+      );
+    }
+    return fields;
+  };
   if (state.harnessProvider !== "claude-managed") {
     console.log(`[${role}] Syncing skills to filesystem...`);
     const skillResult = await refreshSkillsIfChanged(
@@ -7704,6 +7790,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
         const resumeWithSyncWarning = await prependProfileSyncRejectionBanner(resumePrompt, {
           ...apiConfig,
           claudeMdPath: resolveClaudeMdPath([state.harnessProvider]),
+          skipInstructionMirrors: usesSessionInstructions(adapter),
         });
         resumePrompt = resumeWithSyncWarning.prompt;
         if (resumeWithSyncWarning.injected) {
@@ -7735,7 +7822,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
         const resumeResolution = resolveResumeSession(state.harnessProvider, resumeCandidates);
         logResumeResolution(role, resumeResolution);
 
-        // Spawn Claude process for resumed task
+        // Spawn a fresh provider session for the resumed task.
         iteration++;
         const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
         const logFile = `${logDir}/${timestamp}-resume-${task.id.slice(0, 8)}.jsonl`;
@@ -7791,31 +7878,6 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
           }
         }
 
-        // Same split as the main task path: stable system prompt, per-task
-        // context (repository, scripts-only Slack note, requester profile,
-        // cwd warning) in the task prompt.
-        const resumeSlackChannelId = (task as { slackChannelId?: string }).slackChannelId;
-        const resumeSession = await buildTaskSessionPrompts({
-          basePromptArgs: basePromptArgs(),
-          additionalSystemPrompt,
-          taskPrompt: resumePrompt,
-          memoryChars: resumeMemoryChars,
-          context: {
-            repoContext: resumeRepoContext,
-            slackContext: resumeSlackChannelId
-              ? {
-                  channelId: resumeSlackChannelId,
-                  threadTs: (task as { slackThreadTs?: string }).slackThreadTs,
-                }
-              : undefined,
-            requestedBy: task.requestedBy,
-            taskKey: task.key,
-            threadParticipants: task.threadParticipants,
-            cwdWarning: missingTaskDirWarning(task.dir, resumeCwd),
-          },
-        });
-        resumePrompt = resumeSession.prompt;
-
         // Per-task runner session ID so session logs are scoped to this task
         const resumeRunnerSessionId = crypto.randomUUID();
 
@@ -7830,13 +7892,43 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
         });
 
         let runningTask: RunningTask;
+        let cleanupInstructions: (() => Promise<void>) | undefined;
         try {
+          const profile = usesSessionInstructions(adapter)
+            ? await refreshTaskIdentity()
+            : undefined;
+          const resumeSlackChannelId = (task as { slackChannelId?: string }).slackChannelId;
+          const resumeSession = await prepareTaskSession(
+            {
+              basePromptArgs: basePromptArgs(adapter, profile),
+              additionalSystemPrompt,
+              taskPrompt: resumePrompt,
+              memoryChars: resumeMemoryChars,
+              context: {
+                repoContext: resumeRepoContext,
+                slackContext: resumeSlackChannelId
+                  ? {
+                      channelId: resumeSlackChannelId,
+                      threadTs: (task as { slackThreadTs?: string }).slackThreadTs,
+                    }
+                  : undefined,
+                requestedBy: task.requestedBy,
+                taskKey: task.key,
+                threadParticipants: task.threadParticipants,
+                cwdWarning: missingTaskDirWarning(task.dir, resumeCwd),
+              },
+            },
+            profile,
+          );
+          cleanupInstructions = resumeSession.cleanupInstructions;
           runningTask = await spawnProviderProcess(
             adapter,
             {
-              prompt: resumePrompt,
+              prompt: resumeSession.prompt,
               logFile,
               systemPrompt: resumeSession.systemPrompt,
+              instructionFiles: resumeSession.instructionFiles,
+              cleanupInstructions: resumeSession.cleanupInstructions,
               additionalArgs: opts.additionalArgs,
               // Native resume deprecated: always undefined. Follow-up continuity flows through
               // the context preamble injected above (see context-preamble.ts).
@@ -7868,6 +7960,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
             logDir,
           );
         } catch (spawnErr) {
+          await cleanupInstructions?.();
           const errMsg = spawnErr instanceof Error ? spawnErr.message : String(spawnErr);
           console.error(
             `[${role}] Failed to spawn process for resumed task ${task.id.slice(0, 8)}: ${errMsg}`,
@@ -8228,6 +8321,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
           { adapter, provider, iteration, taskRunnerSessionId }: Claimed,
           serializeStart: SerializeStart,
         ): Promise<void> => {
+          const useSessionInstructions = usesSessionInstructions(adapter);
           // Build prompt based on trigger
           let taskMemoryChars = 0;
           let triggerPrompt = await buildPromptForTrigger(
@@ -8285,6 +8379,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
             fetchProfileSyncRejectionBanner({
               ...apiConfig,
               claudeMdPath: resolveClaudeMdPath([provider]),
+              skipInstructionMirrors: useSessionInstructions,
             }),
             taskObj?.parentTaskId
               ? fetchProviderSessionInfo(apiUrl, apiKey, taskObj.parentTaskId)
@@ -8430,68 +8525,23 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
           // probe short-circuits when nothing changed. Skipped for
           // `claude-managed`, read from the provider the task was claimed on.
           //
-          // Refresh prompt inputs per task without rewriting files shared with
-          // active sessions. A failed or bounded-out /me read keeps the cache.
-          // Neither refresh reads the other's output and neither throws, so the
-          // two reads run together. Parallel preps take turns: both write files.
-          const [skillResult, identityResult] = await prepLocks("profile-refresh", () =>
-            Promise.all([
+          // Refresh the cache under the same lock as the read. Keep the returned
+          // snapshot for this task even if another prep refreshes it again.
+          const profile = await prepLocks("profile-refresh", async () => {
+            const [skillResult, fields] = await Promise.all([
               provider !== "claude-managed"
                 ? refreshSkillsIfChanged({ apiUrl, swarmUrl, apiKey, agentId, role }, lastSkillHash)
                 : null,
-              refreshIdentityIfChanged(
-                { apiUrl, apiKey, agentId, role },
-                {
-                  soulMd: agentSoulMd,
-                  identityMd: agentIdentityMd,
-                  toolsMd: agentToolsMd,
-                  claudeMd: agentClaudeMd,
-                  heartbeatMd: agentHeartbeatMd,
-                  name: agentProfileName,
-                  description: agentDescription,
-                },
-              ),
-            ]),
-          );
-          if (skillResult?.changed && skillResult.summary) {
-            agentSkillsSummary = skillResult.summary;
-            console.log(
-              `[${role}] Skills changed — refreshing system prompt (${agentSkillsSummary.length} skills)`,
-            );
-          }
-          if (identityResult.changed) {
-            agentSoulMd = identityResult.fields.soulMd;
-            agentIdentityMd = identityResult.fields.identityMd;
-            agentToolsMd = identityResult.fields.toolsMd;
-            agentClaudeMd = identityResult.fields.claudeMd;
-            agentHeartbeatMd = identityResult.fields.heartbeatMd;
-            agentProfileName = identityResult.fields.name;
-            agentDescription = identityResult.fields.description;
-            console.log(
-              `[${role}] Identity changed — refreshing system prompt (${identityResult.changedFields.join(", ")})`,
-            );
-          }
-
-          // Rebuild the system prompt (profile or skills may have changed) and
-          // append the per-task context to the task prompt.
-          const taskSession = await buildTaskSessionPrompts({
-            basePromptArgs: basePromptArgs(adapter),
-            additionalSystemPrompt,
-            taskPrompt: triggerPrompt,
-            memoryChars: taskMemoryChars,
-            context: {
-              repoContext: currentRepoContext,
-              slackContext: taskSlackContext,
-              requestedBy: trigger.requestedBy,
-              checklistNudge: trigger.checklistNudge,
-              workflowSuggest: trigger.workflowSuggest,
-              taskKey: (trigger.task as { key?: string } | undefined)?.key,
-              threadParticipants: trigger.threadParticipants,
-              cwdWarning,
-            },
+              refreshTaskIdentity(),
+            ]);
+            if (skillResult?.changed && skillResult.summary) {
+              agentSkillsSummary = skillResult.summary;
+              console.log(
+                `[${role}] Skills changed — refreshing system prompt (${agentSkillsSummary.length} skills)`,
+              );
+            }
+            return fields;
           });
-          const taskSystemPrompt = taskSession.systemPrompt;
-          triggerPrompt = taskSession.prompt;
 
           // The server refused the task's explicit model for this worker's CLI
           // version (harness_model_support = unsupported): fail fast, no spawn.
@@ -8508,33 +8558,57 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
           const taskIdSlice = trigger.taskId?.slice(0, 8) || "notask";
           const logFile = `${logDir}/${timestamp}-${taskIdSlice}.jsonl`;
 
-          console.log(`\n[${role}] === Iteration ${iteration} ===`);
-          console.log(`[${role}] Logging to: ${logFile}`);
-          console.log(`[${role}] Prompt: ${scrubSecrets(triggerPrompt).slice(0, 100)}...`);
-          if (effectiveCwd) {
-            console.log(`[${role}] Working directory: ${effectiveCwd}`);
-          }
-
-          const metadata = {
-            type: metadataType,
-            sessionId,
-            iteration,
-            timestamp: new Date().toISOString(),
-            prompt: scrubSecrets(triggerPrompt),
-            trigger: trigger.type,
-          };
-          await Bun.write(logFile, `${JSON.stringify(metadata)}\n`);
-
-          // Spawn without blocking (await to set up session, but process runs async)
           let runningTask: RunningTask;
+          let cleanupInstructions: (() => Promise<void>) | undefined;
           try {
+            const taskSession = await prepareTaskSession(
+              {
+                basePromptArgs: basePromptArgs(adapter, profile),
+                additionalSystemPrompt,
+                taskPrompt: triggerPrompt,
+                memoryChars: taskMemoryChars,
+                context: {
+                  repoContext: currentRepoContext,
+                  slackContext: taskSlackContext,
+                  requestedBy: trigger.requestedBy,
+                  checklistNudge: trigger.checklistNudge,
+                  workflowSuggest: trigger.workflowSuggest,
+                  taskKey: (trigger.task as { key?: string } | undefined)?.key,
+                  threadParticipants: trigger.threadParticipants,
+                  cwdWarning,
+                },
+              },
+              useSessionInstructions ? profile : undefined,
+            );
+            cleanupInstructions = taskSession.cleanupInstructions;
+            triggerPrompt = taskSession.prompt;
+
+            console.log(`\n[${role}] === Iteration ${iteration} ===`);
+            console.log(`[${role}] Logging to: ${logFile}`);
+            console.log(`[${role}] Prompt: ${scrubSecrets(triggerPrompt).slice(0, 100)}...`);
+            if (effectiveCwd) {
+              console.log(`[${role}] Working directory: ${effectiveCwd}`);
+            }
+            const metadata = {
+              type: metadataType,
+              sessionId,
+              iteration,
+              timestamp: new Date().toISOString(),
+              prompt: scrubSecrets(triggerPrompt),
+              trigger: trigger.type,
+            };
+            await Bun.write(logFile, `${JSON.stringify(metadata)}\n`);
+
+            // Await session setup, without waiting for execution to finish.
             runningTask = await serializeStart(() =>
               spawnProviderProcess(
                 adapter,
                 {
                   prompt: triggerPrompt,
                   logFile,
-                  systemPrompt: taskSystemPrompt,
+                  systemPrompt: taskSession.systemPrompt,
+                  instructionFiles: taskSession.instructionFiles,
+                  cleanupInstructions: taskSession.cleanupInstructions,
                   additionalArgs: opts.additionalArgs,
                   resumeSessionId,
                   role,
@@ -8571,6 +8645,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
               ),
             );
           } catch (spawnErr) {
+            await cleanupInstructions?.();
             const errMsg = spawnErr instanceof Error ? spawnErr.message : String(spawnErr);
             console.error(
               `[${role}] Failed to spawn process for task ${trigger.taskId?.slice(0, 8) || "unknown"}: ${errMsg}`,

@@ -6,6 +6,9 @@ import { CHILD_PROCESS_TEST_BUDGET_MS, expectChildOk, runChild } from "./test-pr
 
 interface FixtureResult {
   captures: string[];
+  taskPrompts: string[];
+  instructionFiles: { claudeMd: string; toolsMd: string }[];
+  readPaths: { claudeMdPath: string; toolsMdPath: string }[];
   profileReads: number;
   claims: number;
   firstCompleted: boolean;
@@ -14,7 +17,19 @@ interface FixtureResult {
   baselineAtFirstSpawn: string;
   baselineAtSecondSpawn: string;
   workspaceClaudeMdAtFirstSpawn: string;
+  workspaceClaudeMd: string;
+  firstFilesAfterRefresh?: FixtureResult["instructionFiles"][number];
+  firstCleanedUp: boolean;
+  finishStatus?: string;
+  resumeSessionRemoved: boolean;
+  resumeSessionAborted: boolean;
+  snapshotDirs: string[];
+  profile: FixtureResult["instructionFiles"][number];
+  profileWrites: unknown[];
 }
+
+const notesA = `Notes before boot refresh\n${"a".repeat(22_000)}\nEnd of CLAUDE A`;
+const notesB = `Notes changed after task A\n${"b".repeat(22_000)}\nEnd of CLAUDE B`;
 
 async function runFixture(scenario: string): Promise<FixtureResult> {
   const directory = mkdtempSync(join(tmpdir(), "runner-identity-"));
@@ -32,11 +47,12 @@ async function runFixture(scenario: string): Promise<FixtureResult> {
           env: {
             PATH: process.env.PATH,
             HOME: directory,
+            TMPDIR: directory,
             SWARM_WORKSPACE_DIR: directory,
             AGENT_ID: "11111111-1111-4111-8111-111111111111",
             API_KEY: "example-fixture-key",
             MCP_BASE_URL: "http://runner.invalid",
-            HARNESS_PROVIDER: "pi",
+            HARNESS_PROVIDER: "opencode",
             CRED_CHECK_DISABLE: "1",
             DATABASE_PATH: ":memory:",
             ANONYMIZED_TELEMETRY: "false",
@@ -54,6 +70,39 @@ async function runFixture(scenario: string): Promise<FixtureResult> {
 
 describe("runner per-task identity refresh", () => {
   test(
+    "a paused OpenCode task resumes with the profile read after boot and two private copies",
+    async () => {
+      const result = await runFixture("resume-success");
+      expect(result.taskPrompts[0]).toContain("Resume identity fixture");
+      expect(result.captures[0]?.includes("Notes changed after task A")).toBe(true);
+      expect(result.instructionFiles[0]).toEqual({
+        claudeMd: notesB,
+        toolsMd: "Tools changed after task A",
+      });
+      expect(result.workspaceClaudeMdAtFirstSpawn).toBe(notesA);
+      expect(result.firstCleanedUp).toBe(true);
+    },
+    CHILD_PROCESS_TEST_BUDGET_MS,
+  );
+
+  for (const scenario of ["resume-start-failure", "resume-wait-failure"]) {
+    test(
+      `${scenario}: failed resume removes the snapshot and finishes the task`,
+      async () => {
+        const result = await runFixture(scenario);
+        expect(result.instructionFiles[0]).toEqual({
+          claudeMd: notesB,
+          toolsMd: "Tools changed after task A",
+        });
+        expect(result.finishStatus).toBe("failed");
+        expect(result.resumeSessionRemoved).toBe(true);
+        expect(result.resumeSessionAborted).toBe(scenario === "resume-wait-failure");
+        expect(result.snapshotDirs).toEqual([]);
+      },
+      CHILD_PROCESS_TEST_BUDGET_MS,
+    );
+  }
+  test(
     "two sequential claimed tasks spawn with the latest post-boot identity",
     async () => {
       const result = await runFixture("sequential");
@@ -65,9 +114,19 @@ describe("runner per-task identity refresh", () => {
       expect(result.captures[1]).toContain("Identity changed after task A");
       expect(result.captures[0]).toContain("Notes before boot refresh");
       expect(result.captures[1]).not.toContain("Notes before boot refresh");
-      // A non-Claude (pi) boot still materializes the workspace CLAUDE.md it reads and syncs.
-      expect(result.workspaceClaudeMdAtFirstSpawn).toBe("Notes before boot refresh");
+      expect(result.workspaceClaudeMdAtFirstSpawn).toStartWith("Notes before boot refresh");
       expect(result.captures[1]).toContain("Additional fixture instructions");
+      expect(result.captures[1]).toContain("Notes changed after task A");
+      expect(result.instructionFiles[1]).toEqual({
+        claudeMd: notesB,
+        toolsMd: "Tools changed after task A",
+      });
+      expect(result.instructionFiles[0]).toEqual({
+        claudeMd: notesA,
+        toolsMd: "Tools before boot refresh",
+      });
+      expect(result.readPaths[0]).not.toEqual(result.readPaths[1]);
+      expect(result.firstCleanedUp).toBe(true);
     },
     CHILD_PROCESS_TEST_BUDGET_MS,
   );
@@ -76,13 +135,25 @@ describe("runner per-task identity refresh", () => {
     "concurrent task refresh preserves task A local edit and identity baselines",
     async () => {
       const result = await runFixture("concurrent");
-      expect(result.firstCompleted).toBe(false);
+      expect(result.firstCompleted).toBe(true);
       expect(result.editDuringRefresh).toBe(true);
       expect(result.claims).toBe(2);
       expect(result.captures[0]).toContain("Soul before boot refresh");
       expect(result.captures[1]).toContain("Soul changed after task A");
       expect(result.tools).toBe("Task A local edit");
+      expect(result.workspaceClaudeMd).toBe("Task A workspace notes edit");
       expect(result.baselineAtSecondSpawn).toBe(result.baselineAtFirstSpawn);
+      expect(result.firstFilesAfterRefresh).toEqual({
+        claudeMd: notesA,
+        toolsMd: "Tools before boot refresh\nTask A session edit",
+      });
+      expect(result.instructionFiles[1]).toEqual({
+        claudeMd: notesB,
+        toolsMd: "Tools changed after task A",
+      });
+      expect(result.profile.claudeMd).toBe(notesB);
+      expect(result.profile.toolsMd).toBe("Tools changed after task A");
+      expect(result.profileWrites).toEqual([]);
     },
     CHILD_PROCESS_TEST_BUDGET_MS,
   );
@@ -93,6 +164,7 @@ describe("runner per-task identity refresh", () => {
       const result = await runFixture("null");
       expect(result.claims).toBe(2);
       expect(result.captures[1]).toContain("Soul before boot refresh");
+      expect(result.instructionFiles[1]).toEqual(result.instructionFiles[0]);
     },
     CHILD_PROCESS_TEST_BUDGET_MS,
   );
@@ -101,8 +173,51 @@ describe("runner per-task identity refresh", () => {
     "hanging post-claim profile still spawns the next task with cached identity",
     async () => {
       const result = await runFixture("timeout");
+      expect(result.claims).toBe(3);
+      expect(result.captures[2]).toContain("Soul changed after task A");
+      expect(result.captures[2]).toContain("Notes changed after task A");
+      expect(result.instructionFiles[2]).toEqual({
+        claudeMd: notesB,
+        toolsMd: "Tools changed after task A",
+      });
+    },
+    CHILD_PROCESS_TEST_BUDGET_MS,
+  );
+
+  test(
+    "explicitly cleared instructions stay empty in the new session",
+    async () => {
+      const result = await runFixture("empty");
+      expect(result.profileReads).toBe(3);
+      expect(result.captures[1]).toContain("Soul changed after task A");
+      expect(result.captures[1]).not.toContain("Notes before boot refresh");
+      expect(result.instructionFiles[1]).toEqual({ claudeMd: "", toolsMd: "" });
+      expect(result.taskPrompts[1]).not.toContain("/TOOLS.md");
+      expect(result.workspaceClaudeMd).toBe(notesA);
+    },
+    CHILD_PROCESS_TEST_BUDGET_MS,
+  );
+
+  test(
+    "the first session after boot respects explicitly empty profile instructions",
+    async () => {
+      const result = await runFixture("empty-at-boot");
+      expect(result.captures[0]).not.toContain("Notes before boot refresh");
+      expect(result.instructionFiles[0]).toEqual({ claudeMd: "", toolsMd: "" });
+      expect(result.profileWrites).toEqual([]);
+      expect(result.workspaceClaudeMd).toBe(notesA);
+    },
+    CHILD_PROCESS_TEST_BUDGET_MS,
+  );
+
+  test(
+    "a partial instruction write fails the task without spawning a session",
+    async () => {
+      const result = await runFixture("write-failure");
       expect(result.claims).toBe(2);
-      expect(result.captures[1]).toContain("Soul before boot refresh");
+      expect(result.captures).toHaveLength(1);
+      expect(result.finishStatus).toBe("failed");
+      expect(result.snapshotDirs).toEqual([]);
     },
     CHILD_PROCESS_TEST_BUDGET_MS,
   );

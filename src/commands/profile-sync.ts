@@ -280,7 +280,10 @@ async function fetchLatestProfileSyncEventsPerField(
 
 /** Fetch every field's latest unresolved rejection before a provider session. */
 export async function fetchProfileSyncRejectionBanner(
-  config: Pick<ProfileSyncOptions, "agentId" | "apiUrl" | "apiKey" | "claudeMdPath">,
+  config: Pick<
+    ProfileSyncOptions,
+    "agentId" | "apiUrl" | "apiKey" | "claudeMdPath" | "skipInstructionMirrors"
+  >,
   fetchImpl: typeof fetch = fetch,
   readFile: FileReader = readFileIfExists,
 ): Promise<string> {
@@ -288,9 +291,11 @@ export async function fetchProfileSyncRejectionBanner(
     const responses =
       (await fetchLatestProfileSyncEventsBatched(config, fetchImpl)) ??
       (await fetchLatestProfileSyncEventsPerField(config, fetchImpl));
-    const latestEvents = responses.flatMap(({ rejection, reconciliation }) =>
-      rejection ? [{ rejection, reconciliation }] : [],
-    );
+    const latestEvents = responses.flatMap(({ rejection, reconciliation }) => {
+      const field = rejection?.data?.field;
+      if (config.skipInstructionMirrors && (field === "claudeMd" || field === "toolsMd")) return [];
+      return rejection ? [{ rejection, reconciliation }] : [];
+    });
     if (latestEvents.length === 0) return "";
 
     let profile: Record<string, unknown> | null = null;
@@ -299,6 +304,7 @@ export async function fetchProfileSyncRejectionBanner(
         Authorization: `Bearer ${config.apiKey}`,
         "X-Agent-ID": config.agentId,
       },
+      signal: AbortSignal.timeout(2_000),
     });
     if (profileResponse.ok) {
       profile = (await profileResponse.json()) as Record<string, unknown>;
@@ -310,7 +316,7 @@ export async function fetchProfileSyncRejectionBanner(
         soulMd: await readFile(SOUL_MD_PATH),
         identityMd: await readFile(IDENTITY_MD_PATH),
         claudeMd: await readFile(config.claudeMdPath),
-        toolsMd: await readFile(TOOLS_MD_PATH),
+        toolsMd: config.skipInstructionMirrors ? undefined : await readFile(TOOLS_MD_PATH),
       };
     }
 
@@ -340,7 +346,7 @@ export async function fetchProfileSyncRejectionBanner(
 
 export async function prependProfileSyncRejectionBanner(
   prompt: string,
-  config: Pick<ProfileSyncOptions, "agentId" | "apiUrl" | "apiKey" | "claudeMdPath">,
+  config: Parameters<typeof fetchProfileSyncRejectionBanner>[0],
   fetchImpl: typeof fetch = fetch,
   readFile: FileReader = readFileIfExists,
 ): Promise<{ prompt: string; injected: boolean }> {
@@ -671,6 +677,8 @@ export interface ProfileSyncOptions {
   changeSource?: ProfileChangeSource;
   /** Subset of field groups to sync. Defaults to all three. */
   fields?: ProfileSyncField[];
+  /** Sessions with private instructions do not edit/sync the shared instruction mirrors. */
+  skipInstructionMirrors?: boolean;
   /**
    * Path to read the CLAUDE.md source from. Defaults to CLAUDE_MD_PATH (Claude
    * Code's personal-file path). Non-Claude local harnesses must pass
@@ -1093,7 +1101,10 @@ function baselineFieldsOf(payload: ProfilePayload): Record<string, string> {
  */
 export async function syncProfileFilesToServer(opts: ProfileSyncOptions): Promise<void> {
   const changeSource = opts.changeSource ?? "session_sync";
-  const fields = opts.fields ?? ["identity", "claude", "setup"];
+  const requestedFields = opts.fields ?? ["identity", "claude", "setup"];
+  const fields = opts.skipInstructionMirrors
+    ? requestedFields.filter((field) => field !== "claude")
+    : requestedFields;
 
   const claudeMdPath = opts.claudeMdPath ?? CLAUDE_MD_PATH;
   // The personal file is rewritten together with its lineage record by the
@@ -1107,7 +1118,9 @@ export async function syncProfileFilesToServer(opts: ProfileSyncOptions): Promis
   const payloads = await collectProfilePayloads(
     unlockedFields,
     changeSource,
-    io.readFile,
+    opts.skipInstructionMirrors
+      ? (path) => (path === TOOLS_MD_PATH ? Promise.resolve(undefined) : io.readFile(path))
+      : io.readFile,
     claudeMdPath,
     opts.agentId,
   );

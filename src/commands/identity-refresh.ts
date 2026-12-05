@@ -1,8 +1,37 @@
 /**
- * Per-task DB → prompt refresh. Like skills-refresh, transient API failures keep
+ * Per-task DB → prompt and instruction snapshot. Transient API failures keep
  * the cached identity. Workspace files and profile-sync baselines remain owned
  * by boot/session sync: rewriting them here could clobber an active local task.
  */
+
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { SessionInstructionFiles } from "../providers/types";
+import { scrubSecrets } from "../utils/secret-scrubber";
+
+export async function stageSessionInstructions(profile: IdentityProfileFields): Promise<{
+  files: SessionInstructionFiles;
+  cleanup: () => Promise<void>;
+}> {
+  const directory = await mkdtemp(join(tmpdir(), "swarm-instructions-"));
+  const files = {
+    claudeMdPath: join(directory, "CLAUDE.md"),
+    toolsMdPath: join(directory, "TOOLS.md"),
+  };
+  const cleanup = () =>
+    rm(directory, { recursive: true, force: true }).catch((err) => {
+      console.warn(scrubSecrets(`[runner] Could not remove session instruction files: ${err}`));
+    });
+  try {
+    await writeFile(files.claudeMdPath, profile.claudeMd ?? "", { mode: 0o600 });
+    await writeFile(files.toolsMdPath, profile.toolsMd ?? "", { mode: 0o600 });
+    return { files, cleanup };
+  } catch (err) {
+    await cleanup();
+    throw err;
+  }
+}
 
 /** The identity-derived prompt inputs the runner caches at boot. */
 export interface IdentityProfileFields {

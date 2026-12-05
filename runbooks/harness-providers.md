@@ -59,6 +59,14 @@ directory for the profile mirrors, pre-boot backups, `identity-baselines.json`
 and its lock. With the variable unset, workers use the container's `/workspace`
 and keep the baseline file in `/tmp`.
 
+New and resumed local OpenCode tasks build the prompt and private `CLAUDE.md`
+and `TOOLS.md` copies from one `/me` snapshot. The worker keeps the last valid
+snapshot if refresh fails and preserves explicit empty fields. OpenCode reads
+the copies from the paths in the prompt while keeping the task's working
+directory and repository instructions. Changes to the copies are not synced;
+use `update-profile` for persistent edits. The worker removes the copies when
+the session ends or fails to start.
+
 ## Worker MCP config
 
 Boot writes `/workspace/.mcp.json` with only the swarm HTTP server (plus the
