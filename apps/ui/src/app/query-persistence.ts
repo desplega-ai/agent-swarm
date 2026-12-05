@@ -17,6 +17,8 @@ const MEMORY_ONLY = new Set<unknown>([
   // Person detail. The persister writes at most once a second, so a reload right after a
   // profile save restored the pre-save copy, and the form showed the old Title first.
   "user",
+  // Model groups: same once-a-second race, a reload right after a reorder restored the old order.
+  "model-groups",
 ]);
 
 /**
