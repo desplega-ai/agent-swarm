@@ -70,6 +70,7 @@ export function generateOpenApiSpec(opts: OpenApiOptions): string {
     if (routeDef.headers) request.headers = routeDef.headers;
     if (routeDef.body) {
       request.body = {
+        ...(routeDef.bodyRequired ? { required: true } : {}),
         content: { "application/json": { schema: routeDef.body } },
       };
     }

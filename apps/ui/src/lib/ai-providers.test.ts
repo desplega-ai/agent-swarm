@@ -52,17 +52,18 @@ describe("AI provider registry", () => {
   test("ids are unique, and every provider can be set up", () => {
     const ids = AI_PROVIDERS.map((p) => p.id);
     expect(new Set(ids).size).toBe(ids.length);
-    expect(ids.length).toBe(18);
+    expect(ids.length).toBe(20);
     for (const p of AI_PROVIDERS) {
       expect(p.steps.length).toBeGreaterThan(0);
-      // Codex signs in through the device flow; every other provider has a field.
-      if (p.id !== "codex") expect(p.fields.length).toBeGreaterThan(0);
+      // Codex and Antigravity sign in via interactive OAuth; every other provider has a field.
+      if (p.id !== "codex" && p.id !== "antigravity") expect(p.fields.length).toBeGreaterThan(0);
       expect(Boolean(p.poolVar) || Boolean(p.configuredBy?.length)).toBe(true);
     }
   });
 
-  test("the list reads every pool var once and never the Codex accounts", () => {
+  test("the list reads every pool var once and never the Codex or Antigravity OAuth accounts", () => {
     expect(LIST_POOL_VARS).not.toContain("CODEX_OAUTH");
+    expect(LIST_POOL_VARS).not.toContain("ANTIGRAVITY_OAUTH");
     expect(new Set(LIST_POOL_VARS).size).toBe(LIST_POOL_VARS.length);
   });
 
@@ -284,5 +285,55 @@ describe("status roll-up", () => {
     });
     expect(codex?.health).toBe("failing");
     expect(codex?.reason).toBe("Account in slot 1: sign in again");
+  });
+
+  test("Antigravity accounts appear as a subscription row and count toward unhealthy credentials", () => {
+    const [antigravity] = buildProviderRows({
+      pools: {},
+      codexAccounts: [],
+      antigravityAccounts: [
+        {
+          slot: 0,
+          configKey: "antigravity_oauth_0",
+          suffix: "abc12",
+          email: "taras@desplega.sh",
+          authMethod: "consumer",
+          tier: "pro",
+          status: "ok",
+        },
+        {
+          slot: 1,
+          configKey: "antigravity_oauth_1",
+          suffix: null,
+          email: null,
+          authMethod: null,
+          tier: null,
+          status: "needs_login",
+        },
+      ],
+      statuses: [],
+      usageToday: [],
+      usage7d: [],
+    });
+    expect(antigravity?.provider.id).toBe("antigravity");
+    expect(antigravity?.health).toBe("failing");
+    expect(antigravity?.keys[0]).toMatchObject({ label: "taras@desplega.sh", planRaw: "pro" });
+    expect(
+      unhealthyCredentialCount(
+        [],
+        [],
+        [
+          {
+            slot: 1,
+            configKey: "antigravity_oauth_1",
+            suffix: null,
+            email: null,
+            authMethod: null,
+            tier: null,
+            status: "needs_login",
+          },
+        ],
+      ),
+    ).toBe(1);
   });
 });

@@ -82,6 +82,10 @@ const RESERVED_KEYS = new Set([
   // config writer must not be able to point the Codex device login or the telemetry
   // relay at a host of their choosing.
   "CODEX_OAUTH_DEVICE_BASE_URL",
+  "ANTIGRAVITY_OAUTH_BASE_URL",
+  "ANTIGRAVITY_OAUTH_CLIENT_ID",
+  "ANTIGRAVITY_OAUTH_CLIENT_SECRET",
+  "ANTIGRAVITY_OAUTH_REDIRECT_URI",
   "DESPLEGA_TELEMETRY_ENDPOINT",
   "CLOUDFLARE_API_BASE_URL",
   // GitHub host (GHES): the API base receives the PAT, the App JWT and installation
@@ -128,6 +132,9 @@ const API_PROCESS_CONTROL_ENV_KEYS = new Set([
   // Names the executable the API runs for its own `claude -p` calls
   // (`defaultSpawnClaudeCli`). Workers read it from their config overlay.
   "CLAUDE_BINARY",
+  // Names the executable the API runs for interactive `agy acp --login`.
+  "AGY_BINARY",
+  "ANTIGRAVITY_BINARY",
 ]);
 const API_PROCESS_CONTROL_ENV_PREFIXES = ["LD_", "DYLD_", "BASH_", "BUN_INSPECT"];
 

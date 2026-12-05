@@ -1,6 +1,7 @@
 import { CircleAlert, MoreHorizontal, RotateCcw, Timer } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { useRemoveAntigravityAccount } from "@/api/hooks/use-antigravity-accounts";
 import {
   useClearApiKeyRateLimit,
   useSetApiKeyName,
@@ -241,9 +242,12 @@ export function PoolKeyRow({
   const clearRateLimit = useClearApiKeyRateLimit();
   const removePoolKey = useRemovePoolKey(k.keyType);
   const removeAccount = useRemoveCodexAccount();
+  const removeAntigravityAccount = useRemoveAntigravityAccount();
   const { data: plans } = useSubscriptionPlans();
   const nowMs = useMinuteClock();
   const isCodex = k.keyType === "CODEX_OAUTH";
+  const isAntigravity = k.keyType === "ANTIGRAVITY_OAUTH";
+  const isOAuthAccount = isCodex || isAntigravity;
   const subscription = isSubscriptionKeyType(k.keyType);
   const status = k.status;
   const plan = planDisplay(k, plans?.plans);
@@ -254,7 +258,8 @@ export function PoolKeyRow({
   const hasDetails =
     subscription || windows.length > 0 || k.statuses.some((row) => row.providerAccount);
   const suffix = k.suffix ? `…${k.suffix}` : null;
-  const removing = removePoolKey.isPending || removeAccount.isPending;
+  const removing =
+    removePoolKey.isPending || removeAccount.isPending || removeAntigravityAccount.isPending;
 
   function close() {
     setDialog(null);
@@ -299,13 +304,15 @@ export function PoolKeyRow({
     const onError = (err: Error) => toast.error(err.message);
     if (isCodex) {
       removeAccount.mutate(k.index, { onError });
+    } else if (isAntigravity) {
+      removeAntigravityAccount.mutate(k.index, { onError });
     } else if (k.suffix) {
       removePoolKey.mutate({ index: k.index, suffix: k.suffix }, { onError });
     }
     close();
   }
 
-  const canRemove = !readOnly && (isCodex || k.suffix !== null);
+  const canRemove = !readOnly && (isOAuthAccount || k.suffix !== null);
   const hasMenu = Boolean(status) || canRemove;
 
   return (

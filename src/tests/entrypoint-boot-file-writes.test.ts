@@ -69,7 +69,7 @@ async function syncSkills(skills: { name: string; content: string }[]): Promise<
   return home;
 }
 
-const skillTrees = [".claude/skills", ".pi/agent/skills", ".codex/skills"];
+const skillTrees = [".claude/skills", ".pi/agent/skills", ".codex/skills", ".gemini/config/skills"];
 
 describe("docker-entrypoint.sh skill sync", () => {
   test("control: a plain skill lands in every skill tree", async () => {

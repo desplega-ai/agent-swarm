@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:tes
 import { unlink } from "node:fs/promises";
 import {
   closeDb,
+  completeTask,
   createAgent,
   createWorkflow,
   getDbClient,
@@ -195,6 +196,7 @@ spawnDescribe("workflow e2e swarm-script", () => {
     const task = await getTaskByWorkflowRunStepId(taskStep!.id);
     expect(task?.task).toBe("Use 2");
 
+    await completeTask(task!.id, JSON.stringify({ value: 41 }));
     eventBus.emit("task.completed", {
       taskId: task!.id,
       output: JSON.stringify({ value: 41 }),

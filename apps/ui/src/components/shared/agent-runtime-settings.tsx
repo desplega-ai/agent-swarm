@@ -101,6 +101,9 @@ const CREDENTIAL_KEYS = [
   "AMP_API_KEY",
   "CURSOR_API_KEY",
   "XAI_API_KEY",
+  "ANTIGRAVITY_OAUTH",
+  "GEMINI_API_KEY",
+  "AGY_ADC_AUTH",
   "OPENCODE_API_KEY",
   // OpenAI-compatible registry provider keys, canonical and alias.
   ...openAICompatibleKeyVars(),
