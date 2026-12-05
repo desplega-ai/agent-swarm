@@ -3,7 +3,6 @@ import { type AdditiveBuffer, createAdditiveBuffer } from "@/tasks/additive-buff
 import { trackBackground } from "./background";
 import type { ChatAddressedReason, ChatMessageFacts } from "./facts";
 import { flushChatThread } from "./inbound";
-import type { ChatReactionOutcome } from "./reactions";
 import { stopTypingKeepalive } from "./typing";
 
 /** One inbound message waiting in its thread's buffer. */
@@ -18,10 +17,8 @@ export interface ChatBufferedMessage {
   isDirectMessage: boolean;
   /** Why the message was taken; `none` when it is unaddressed. */
   addressed: ChatAddressedReason;
-  /** An acceptance attempt was started; prevents replay even when its result is unknown. */
+  /** The message got the `accepted` reaction when it was buffered. */
   reacted?: boolean;
-  /** Keep the in-flight outcome across a timer flush without treating attempted as applied. */
-  reactionOutcome?: Promise<ChatReactionOutcome>;
   facts: ChatMessageFacts;
   attachments: Attachment[];
 }
@@ -44,11 +41,6 @@ let draining = false;
  * task order (and `dependsOn`) of one thread; different threads run in parallel.
  */
 const flushChains = new Map<string, Promise<void>>();
-
-/** Intake may still be creating siblings; a relay must not observe a partial fan-out. */
-export async function waitForChatThreadFlush(threadId: string): Promise<void> {
-  await flushChains.get(threadId);
-}
 
 /** Run `work` after every earlier flush of `threadId`. A failed flush does not block the next one. */
 function runInThreadOrder(threadId: string, work: () => Promise<void>): Promise<void> {

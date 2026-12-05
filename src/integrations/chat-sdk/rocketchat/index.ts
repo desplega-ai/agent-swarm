@@ -499,8 +499,7 @@ export class RocketChatAdapter implements Adapter<RocketChatThreadId, RocketChat
     emoji: EmojiValue | string,
     shouldReact: boolean,
   ): Promise<void> {
-    // Each lifecycle update makes at most six bounded calls. Never retry an
-    // unanswered POST: the platform may have applied it before the timeout.
+    // Never retry an unanswered POST: the platform may already have applied it.
     const response = await this.request<{ success?: unknown } | null>("POST", "/chat.react", {
       signal: AbortSignal.timeout(1_000),
       body: {

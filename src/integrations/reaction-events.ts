@@ -14,9 +14,6 @@ import type { AgentTaskStatus } from "@/types";
  */
 export type ReactionEvent = "accepted" | "buffered" | "now" | "steered" | "completed" | "failed";
 
-/** Persist expected intake cardinality before per-agent admission can reject a branch. */
-export const CHAT_FANOUT_TAG_PREFIX = "chat-fanout:";
-
 /** The terminal event for an ended task: anything but `completed` shows as `failed`. */
 export function terminalReactionEvent(status: AgentTaskStatus): "completed" | "failed" {
   return status === "completed" ? "completed" : "failed";

@@ -1,6 +1,7 @@
 import { getKv } from "@/be/db";
 import type { ReactionEvent } from "@/integrations/reaction-events";
 import { scrubSecrets } from "@/utils/secret-scrubber";
+import { trackBackground } from "./background";
 import { errorMessage } from "./logger";
 import { postChatMessage } from "./outbound";
 import { chatChannelKey } from "./router";
@@ -22,20 +23,9 @@ export const TELEGRAM_REACTIONS: Record<ReactionEvent, string> = {
   failed: "👎",
 };
 
-/** Same visuals as Telegram; the resolver accepts names, not Unicode-to-shortcode lookup. */
-export const ROCKETCHAT_REACTIONS: Record<ReactionEvent, string> = {
-  accepted: "eyes",
-  buffered: "eyes",
-  now: "lightning",
-  steered: "writing_hand",
-  completed: "thumbs_up",
-  failed: "thumbs_down",
-};
-
 /** Adapters that show the task lifecycle as a reaction on the user's message. */
 const CHAT_REACTIONS: Readonly<Record<string, Record<ReactionEvent, string>>> = {
   telegram: TELEGRAM_REACTIONS,
-  rocketchat: ROCKETCHAT_REACTIONS,
 };
 
 /** True when `adapter` shows the lifecycle as reactions instead of text acknowledgements. */
@@ -43,40 +33,46 @@ export function chatAdapterReacts(adapter: string): boolean {
   return adapter in CHAT_REACTIONS;
 }
 
-export type ChatReactionOutcome = "applied" | "unconfirmed" | "unsupported";
+// No queue: overload skips optional acknowledgement, never work admission.
+// Keep the slot until actual platform work settles (including a held warning).
+const acknowledgingThreads = new Set<string>();
+const MAX_ROCKETCHAT_ACKS = 4;
 
-/** Only call after admission, or after a terminal result was delivered. Never throws. */
-export async function warnChatReactionFailure(
-  adapter: string,
+/** One persistent receipt per admitted batch, not a task-state indicator.
+ * Call only after task creation, accepted steering or successful workflow dispatch.
+ * Does not await platform I/O, remove reactions, retry, or enqueue deferred work.
+ */
+export function acknowledgeRocketChat(
   threadId: string,
-  terminal: boolean | "workflow" = false,
-): Promise<void> {
-  if (adapter !== "rocketchat") return;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    const delivery = postChatMessage({
-      adapter,
-      threadId,
-      text:
-        terminal === "workflow"
-          ? "Could not clear the reaction. Your workflow request was accepted."
-          : terminal
-            ? "Could not update the reaction. The result is posted above."
-            : "Could not confirm the reaction. Your request was accepted.",
-    });
-    // The safe outbound path has no cancellation contract. Bound our wait, not
-    // its external outcome: a late send may still land, so never retry it.
-    await Promise.race([
-      delivery,
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error("Warning outcome unknown")), 1_000);
-      }),
-    ]);
-  } catch {
-    console.warn("[chat-sdk] Reaction warning delivery unconfirmed");
-  } finally {
-    clearTimeout(timer);
+  messageId: string,
+  immediate = false,
+): void {
+  if (acknowledgingThreads.has(threadId) || acknowledgingThreads.size >= MAX_ROCKETCHAT_ACKS) {
+    console.warn("[chat-sdk] Rocket.Chat acknowledgement skipped: capacity");
+    return;
   }
+  const target = getChatInstance("rocketchat")?.getAdapter("rocketchat");
+  if (!target) return;
+  acknowledgingThreads.add(threadId);
+  const work = (async () => {
+    try {
+      await target.addReaction(threadId, messageId, immediate ? "lightning" : "eyes");
+    } catch {
+      console.warn("[chat-sdk] Rocket.Chat acknowledgement unconfirmed");
+      try {
+        await postChatMessage({
+          adapter: "rocketchat",
+          threadId,
+          text: "Could not confirm the reaction. Your request was accepted.",
+        });
+      } catch {
+        console.warn("[chat-sdk] Rocket.Chat acknowledgement warning unconfirmed");
+      }
+    } finally {
+      acknowledgingThreads.delete(threadId);
+    }
+  })();
+  trackBackground(work, { optional: true });
 }
 
 /**
@@ -90,35 +86,20 @@ export async function setChatMessageReaction(
   threadId: string,
   messageId: string,
   event: ReactionEvent,
-): Promise<ChatReactionOutcome> {
+): Promise<void> {
   const emoji = CHAT_REACTIONS[adapter]?.[event];
-  if (!emoji) return "unsupported";
+  if (!emoji) return;
   try {
     const target = getChatInstance(adapter)?.getAdapter(adapter);
-    if (!target) return "unsupported";
+    if (!target) return;
     assertTrustedChatTarget(threadId);
-    if (adapter === "rocketchat") {
-      // Rocket.Chat adds instead of replacing. Touch only our known lifecycle
-      // emoji through this bot's explicit setter, never people's reactions or
-      // arbitrary emoji added by generic callers. Stop on an uncertain removal;
-      // no retry or compensating write after an ambiguous platform result.
-      for (const previous of new Set(Object.values(ROCKETCHAT_REACTIONS))) {
-        if (previous !== emoji) await target.removeReaction(threadId, messageId, previous);
-      }
-    }
     await target.addReaction(threadId, messageId, emoji);
-    return "applied";
   } catch (error) {
-    if (adapter === "rocketchat") {
-      console.warn("[chat-sdk] Lifecycle reaction unconfirmed");
-      return "unconfirmed";
-    }
     console.warn(
       scrubSecrets(
         `[chat-sdk] Could not set the ${event} reaction on ${messageId} in ${threadId}: ${errorMessage(error)}`,
       ),
     );
-    return "unconfirmed";
   }
 }
 
@@ -127,26 +108,15 @@ export async function clearChatMessageReactions(
   adapter: string,
   threadId: string,
   messageIds: readonly string[],
-): Promise<ChatReactionOutcome> {
-  if (!chatAdapterReacts(adapter) || messageIds.length === 0) return "unsupported";
+): Promise<void> {
+  if (!chatAdapterReacts(adapter) || messageIds.length === 0) return;
   const target = getChatInstance(adapter)?.getAdapter(adapter);
-  if (!target) return "unsupported";
-  let outcome: ChatReactionOutcome = "applied";
-  const emojiToClear =
-    adapter === "rocketchat"
-      ? [...new Set(Object.values(ROCKETCHAT_REACTIONS))]
-      : [TELEGRAM_REACTIONS.accepted];
+  if (!target) return;
   for (const messageId of messageIds) {
     try {
-      assertTrustedChatTarget(threadId);
       // Telegram clears the bot's whole reaction whatever emoji is named.
-      for (const emoji of emojiToClear) await target.removeReaction(threadId, messageId, emoji);
+      await target.removeReaction(threadId, messageId, TELEGRAM_REACTIONS.accepted);
     } catch (error) {
-      outcome = "unconfirmed";
-      if (adapter === "rocketchat") {
-        console.warn("[chat-sdk] Lifecycle reaction cleanup unconfirmed");
-        continue;
-      }
       console.warn(
         scrubSecrets(
           `[chat-sdk] Could not clear the reaction on ${messageId} in ${threadId}: ${errorMessage(error)}`,
@@ -154,7 +124,6 @@ export async function clearChatMessageReactions(
       );
     }
   }
-  return outcome;
 }
 
 /** KV namespace of per-channel Chat SDK settings, keyed like the channel mappings. */

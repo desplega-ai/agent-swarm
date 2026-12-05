@@ -171,6 +171,13 @@ export const platformChatSdkRocketchat: Scenario = {
         "Rejected and self messages create no task",
       );
       expect(
+        await pollUntil(
+          () => reactions.some((body) => body.messageId === askId && body.emoji === "eyes" && body.shouldReact === true),
+          10_000,
+        ),
+        "The admitted mention receives its asynchronous eyes receipt",
+      );
+      expect(
         reactions.filter((body) => body.shouldReact === true).length === 1 &&
           reactions.some(
             (body) => body.messageId === askId && body.emoji === "eyes" && body.shouldReact === true,
@@ -198,22 +205,18 @@ export const platformChatSdkRocketchat: Scenario = {
       );
       expect(
         await pollUntil(
-          () => reactions.some(
-            (body) => body.messageId === askId && body.emoji === "+1" && body.shouldReact === true,
-          ),
+          () => posts.some((post) => String(post.body.text).includes(output) && post.body.tmid === askId),
           10_000,
         ),
-        "Delivered result ends the reaction lifecycle",
+        "The result posts without changing the persistent acceptance receipt",
       );
       expect(
         posts.some((post) => String(post.body.text).includes(output) && post.body.tmid === askId),
         "The result posts in the original thread",
       );
       expect(
-        reactions.some(
-          (body) => body.messageId === askId && body.emoji === "eyes" && body.shouldReact === false,
-        ),
-        "The bot removes its old eyes reaction",
+        reactions.filter((body) => body.messageId === askId).length === 1,
+        "Acceptance is one additive write: no cleanup or terminal setter",
       );
 
       const nowId = `rc-now-${ctx.nonce}`;
@@ -258,7 +261,7 @@ export const platformChatSdkRocketchat: Scenario = {
         "Reaction refusal warns only once",
       );
       ctx.log(
-        `Synthetic Rocket.Chat: accepted ${askId} with eyes; posted result then +1; reaction refusal kept one task and one warning.`,
+        `Synthetic Rocket.Chat: accepted ${askId} with one eyes setter; posted result without reaction changes; plain !now got zap; refusal kept one task and one warning.`,
       );
       expect(
         await pollUntil(async () => {

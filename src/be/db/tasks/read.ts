@@ -11,7 +11,6 @@ import {
   type TaskStatus,
 } from "@desplega/storage";
 import { normalizeAssetKey } from "../../../assets/key";
-import { CHAT_FANOUT_TAG_PREFIX } from "../../../integrations/reaction-events";
 import type {
   Agent,
   AgentTask,
@@ -982,42 +981,6 @@ export async function markChatRelayDelivered(
 ): Promise<boolean> {
   const at = new Date(now).toISOString();
   return (await getStorage().repos.messaging.markChatRelayDelivered(taskId, at)) > 0;
-}
-
-/** Intake fan-out and its continuations; ordinary summaries do not join the batch.
- * `undefined` keeps single-ask semantics, `null` suppresses an unfinished/non-owning relay.
- */
-export async function getChatMessageRelayOutcome(
-  contextKey: string,
-  messageId: string,
-  taskId: string,
-): Promise<"completed" | "failed" | null | undefined> {
-  const rows = await getStorage().repos.messaging.listChatMessageRelays(contextKey, messageId);
-  const roots = new Set(rows.map((row) => row.root_id)).size;
-  let expected = roots;
-  for (const row of rows) {
-    let tags: unknown;
-    try {
-      tags = JSON.parse(row.root_tags ?? "[]");
-    } catch {
-      return null;
-    }
-    if (!Array.isArray(tags)) return null;
-    for (const tag of tags) {
-      if (typeof tag !== "string" || !tag.startsWith(CHAT_FANOUT_TAG_PREFIX)) continue;
-      const count = Number(tag.slice(CHAT_FANOUT_TAG_PREFIX.length));
-      if (!Number.isSafeInteger(count) || count < 2) return null;
-      expected = Math.max(expected, count);
-    }
-  }
-  // Partial admission (or a crash mid-intake) is not overall success. Root
-  // metadata survives restart and continuations without inventing failed tasks.
-  if (roots < expected) return null;
-  // Only a fan-out changes lifecycle policy. Keep existing single-task
-  // resume/defer/follow-up behavior; later summaries cannot overwrite fan-out.
-  if (expected < 2) return undefined;
-  if (!rows.some((row) => row.id === taskId) || rows.some((row) => !row.delivered_at)) return null;
-  return rows.every((row) => row.status === "completed") ? "completed" : "failed";
 }
 
 /** Stop retrying a chat relay obligation. The reason is scrubbed before it is stored. */

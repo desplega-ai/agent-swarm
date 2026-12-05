@@ -17,13 +17,6 @@ export type PendingChatRelayRow = TaskRow & {
   relay_last_error: string | null;
 };
 
-/** Leaves of original intake branches (including resume/defer), with durable delivery state. */
-export type ChatMessageRelayRow = Pick<TaskRow, "id" | "status"> & {
-  root_id: string;
-  root_tags: string | null;
-  delivered_at: string | null;
-};
-
 /** One `channels` row (`participants` as JSON text). */
 export type ChannelRow = {
   id: string;
@@ -131,7 +124,6 @@ export interface MessagingRepository {
   recordChatRelayError(taskId: string, error: string, now: string): Promise<number>;
   markChatRelayDelivered(taskId: string, now: string): Promise<number>;
   markChatRelayGivenUp(taskId: string, error: string, now: string): Promise<number>;
-  listChatMessageRelays(contextKey: string, messageId: string): Promise<ChatMessageRelayRow[]>;
   // ---- channels ----
   insertChannel(row: ChannelRow): Promise<ChannelRow | null>;
   findChannelById(id: string): Promise<ChannelRow | null>;
@@ -324,30 +316,6 @@ export abstract class BaseMessagingRepository implements MessagingRepository {
   }
 
   abstract markChatRelayAttempted(taskId: string, now: string): Promise<number>;
-
-  listChatMessageRelays(contextKey: string, messageId: string): Promise<ChatMessageRelayRow[]> {
-    return this.db.query<ChatMessageRelayRow>(sql`
-      WITH RECURSIVE branches AS (
-        SELECT task.id AS root_id, task.tags AS root_tags, task.id, task.status, task."agentId", task."deferredAt", 0 AS depth
-        FROM agent_tasks task
-        WHERE task.source = 'chat' AND task."taskType" = 'chat-inbound'
-          AND task."contextKey" = ${contextKey} AND task."mentionMessageId" = ${messageId}
-        UNION ALL
-        SELECT parent.root_id, parent.root_tags, child.id, child.status, child."agentId", child."deferredAt", parent.depth + 1
-        FROM branches parent JOIN agent_tasks child ON child."parentTaskId" = parent.id
-        WHERE parent.depth < 32
-          AND child."contextKey" = ${contextKey} AND child."mentionMessageId" = ${messageId}
-          AND ((parent.status = 'superseded' AND child.source = 'system' AND child."taskType" = 'resume')
-            OR (parent."deferredAt" IS NOT NULL AND child.source = 'schedule' AND child."taskType" = 'deferred'
-              AND child."agentId" = parent."agentId"))
-      )
-      SELECT branch.root_id, branch.root_tags, branch.id, branch.status, obligation.delivered_at
-      FROM branches branch
-      LEFT JOIN chat_relay_obligations obligation ON obligation.task_id = branch.id
-      WHERE NOT EXISTS (SELECT 1 FROM branches child
-        JOIN agent_tasks task ON task.id = child.id
-        WHERE task."parentTaskId" = branch.id AND child.root_id = branch.root_id)`);
-  }
 
   async recordChatRelayError(taskId: string, error: string, now: string): Promise<number> {
     const result = await this.db.run(sql`
