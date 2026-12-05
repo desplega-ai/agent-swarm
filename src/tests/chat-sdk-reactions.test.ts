@@ -154,6 +154,83 @@ for (const enabled of [true, false]) {
   });
 }
 
+test("an admitted workflow that fails during execution still gets its acceptance receipt", async () => {
+  const workflow = await createWorkflow({
+    name: "runtime-failure-receipt",
+    definition: { nodes: [{ id: "bad-node", type: "unknown-receipt-executor", config: {} }] },
+  });
+  await upsertKv({
+    namespace: "integrations:chat:channels",
+    key: "rocketchat:runtime-failure",
+    value: { workflowId: workflow.id },
+    valueType: "json",
+  });
+  await postRocketChatUpdate(
+    rocketChatUpdate("runtime-failure", { channel_id: "runtime-failure" }),
+  );
+  await flushChatBuffers();
+  expect(reactions("runtime-failure")).toEqual([
+    { messageId: "runtime-failure", emoji: "eyes", shouldReact: true },
+  ]);
+});
+
+test("workflow setup rejection, including reused failure records, gets no receipt", async () => {
+  const workflow = await createWorkflow({
+    name: "missing-setup-receipt",
+    definition: { nodes: [] },
+    requiredParams: ["MISSING_PARAM"],
+  });
+  await upsertKv({
+    namespace: "integrations:chat:channels",
+    key: "rocketchat:missing-setup",
+    value: { workflowId: workflow.id },
+    valueType: "json",
+  });
+  for (const messageId of ["missing-setup-one", "missing-setup-two"]) {
+    await postRocketChatUpdate(rocketChatUpdate(messageId, { channel_id: "missing-setup" }));
+    await flushChatBuffers();
+    expect(reactions(messageId)).toEqual([]);
+  }
+  const runs = await getDbClient().query<{ status: string }>(
+    "SELECT status FROM workflow_runs WHERE workflowId = ?",
+    [workflow.id],
+  );
+  expect(runs).toEqual([{ status: "failed" }]);
+});
+
+test("late reaction refusal cannot post an old thread warning through a replacement adapter", async () => {
+  const originalAdapter = getChatInstance("rocketchat")!.getAdapter("rocketchat");
+  let refuse!: () => void;
+  const held = new Promise<void>((_, reject) => {
+    refuse = () => reject(new Error("late refusal"));
+  });
+  const add = spyOn(originalAdapter, "addReaction").mockImplementation(async () => {
+    await held;
+  });
+  const { flushAllChatBuffers } = await import("../integrations/chat-sdk/thread-buffer");
+  try {
+    await postRocketChatUpdate(rocketChatUpdate("old-server-request"));
+    await flushAllChatBuffers();
+    await stopChatSdk(300);
+    await startChatSdk();
+    await stopChatRelayWatcher();
+    const replacement = getChatInstance("rocketchat")!.getAdapter("rocketchat");
+    expect(replacement).not.toBe(originalAdapter);
+    const post = spyOn(replacement, "postMessage");
+    try {
+      refuse();
+      expect(await drainBackground(5_000)).toBe(true);
+      expect(post).not.toHaveBeenCalled();
+    } finally {
+      post.mockRestore();
+    }
+  } finally {
+    refuse();
+    await drainBackground(5_000);
+    add.mockRestore();
+  }
+});
+
 test("hook-modified broadcast options need no lifecycle metadata or aggregate", async () => {
   const first = await createAgent({ name: "ReceiptWorkerOne", isLead: false, status: "idle" });
   const second = await createAgent({ name: "ReceiptWorkerTwo", isLead: false, status: "idle" });

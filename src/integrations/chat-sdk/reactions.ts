@@ -59,6 +59,9 @@ export function acknowledgeRocketChat(
       await target.addReaction(threadId, messageId, immediate ? "lightning" : "eyes");
     } catch {
       console.warn("[chat-sdk] Rocket.Chat acknowledgement unconfirmed");
+      // Reload may replace credentials/origin while the optional write is in
+      // flight. Never resolve an old destination through the new integration.
+      if (getChatInstance("rocketchat")?.getAdapter("rocketchat") !== target) return;
       try {
         await postChatMessage({
           adapter: "rocketchat",

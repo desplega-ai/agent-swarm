@@ -9,7 +9,6 @@ import {
   getLatestActiveTaskByContextKey,
   getLatestTaskByContextKey,
   getLeadAgent,
-  getWorkflowRun,
   isExtensionAgent,
 } from "@/be/db";
 import { rememberSessionLabel } from "@/be/db/session-labels";
@@ -516,8 +515,7 @@ export async function flushChatThread(
         console.warn(`[chat-sdk] ${threadId}: workflow webhook trigger skipped (${result.reason})`);
         return;
       }
-      if (adapter === "rocketchat" && (await getWorkflowRun(result.runId))?.status === "skipped")
-        return;
+      if (adapter === "rocketchat" && !result.admitted) return;
       console.log(`[chat-sdk] ${threadId}: started workflow run ${result.runId}`);
       await subscribe(thread);
       acknowledgeRocketChatIfApplicable(adapter, threadId, answered.messageId, immediate);
