@@ -20,6 +20,7 @@
 #   console      uncaught page errors and console.error lines (FAIL)
 #   http-status  the page itself answered 4xx/5xx (FAIL)
 #   loading      the page still shows a loading state after SETTLE_MS (default 15000) (FAIL)
+#   wide-table   at phone width, a table wider than its box, so its columns scroll (WARN)
 #
 # Output: one line per finding on stdout, <out-dir>/findings.json and one screenshot per
 # width in <out-dir>. Exit 0 = clean, 1 = FAIL findings, 2 = the gate could not run.
@@ -148,6 +149,13 @@ read -r -d '' CHECKS <<'JS'
       seen.add(key);
       add('tap-size', sev, e, `${Math.round(r.width)}x${Math.round(r.height)}px target` + (sev === 'FAIL' ? `, ${Math.round(near)}px from ${sel(next)}` : ', under 44px tall'));
     }
+  }
+
+  // wide-table, phone widths only: a table that scrolls inside its box hides columns off-screen
+  if (W <= 600) for (const t of els) {
+    if (t.tagName !== 'TABLE' || !t.parentElement) continue;
+    const tw = Math.round(t.getBoundingClientRect().width), bw = t.parentElement.clientWidth;
+    if (tw > bw + 1) add('wide-table', 'WARN', t, `${tw}px table in a ${bw}px box scrolls sideways; keep the label and main number, move or hide the rest`);
   }
 
   // font-size and contrast, on elements that hold text themselves

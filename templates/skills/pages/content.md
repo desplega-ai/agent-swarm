@@ -605,8 +605,10 @@ over "Things We Found".
 
 Most readers open a page on a phone from Slack. Build for 375px first, then let it widen.
 
-- Layout: one column below 640px. Use `grid-cols-1 md:grid-cols-2`, never a bare multi-column grid. Give no element a fixed width over 343px unless it sits in a `.swarm-table-wrap`. Images and SVGs get `max-width: 100%; height: auto`.
-- Long tokens: wrap URLs, hashes and paths with `overflow-wrap: anywhere`, or cut them with `truncate` and a `title`, so one id cannot push the page sideways.
+- Layout: one column below 640px, except number tiles: `.swarm-metrics` stays two-up. Use `grid-cols-1 md:grid-cols-2`, never a bare multi-column grid. Give no element a fixed width over 343px unless it sits in a `.swarm-table-wrap`. Images and SVGs get `max-width: 100%; height: auto`.
+- First screen on a phone: at 375px it holds the headline numbers and the start of the main content. Keep number tiles under about 80px tall, and drop a tile that repeats a number the lede already states.
+- Phone tables: at 375px a table shows its label column and its main number without sideways scroll. Move the other columns under the label (a `<div class="md:hidden">` inside the label cell) or hide them (`hidden md:table-cell` on their `th` and `td`). The gate warns when a table is wider than its box at 375px.
+- Ids in tables: shorten them, never wrap them. Show a 7-character hash and the file name, keep the full value in a `title` or a link, and put `.nowrap` on those cells. `overflow-wrap: anywhere` is for URLs and ids inside running text only.
 - Type: keep the body at 15px and line-height near 1.5. No text under 11px, the size of a `th` label. Keep prose at 65-75 characters (`max-w-prose`), even inside a wide grid.
 - Headings: one `h1`, then `h2` for sections and `h3` inside them, with no skipped levels. A heading is a label a reader scans for, not a sentence.
 - Spacing: more space between sections (`40px`) than inside them (`16px`), so groups read as groups.
@@ -622,7 +624,7 @@ Before publishing:
 - The first viewport states what the page is, why it matters, and the key numbers.
 - The page has a clear hierarchy: `h1`, short lede, metrics, sections, evidence.
 - Body text is readable on mobile and desktop.
-- Tables scroll horizontally on mobile instead of crushing columns.
+- On a phone, each table shows its label and main number without sideways scroll (see Taste baseline).
 - Status colors are semantic and not the whole visual identity.
 - Raw JSON/logs are collapsed or linked, not the primary experience.
 - No nested cards, decorative gradients, oversized art, or cramped default browser styles.

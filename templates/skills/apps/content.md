@@ -884,7 +884,7 @@ SearchInput, Select, NumberInput, Chips, and Tree are client-side controls: each
 People open apps on phones too. Check every page at 375px and 1280px wide.
 
 - Structure: each page has one `Heading` with `level: "h1"` and a one-line `Text` lede, then `h2` headings or `Section`s. The first screen says what the page is for and shows its key numbers: `Metric` tiles in a `Grid` above the tables.
-- Layout: a `Stack` is the page spine. Every row `Stack` and `Split` sets `collapseBelow`, so it stacks on phones. Give `Grid` a bare column count (responsive by default), or a `base` of 1.
+- Layout: a `Stack` is the page spine. Every row `Stack` and `Split` sets `collapseBelow`, so it stacks on phones. Give `Grid` a bare column count (responsive by default), or a `base` of 1. `Metric` tiles are the exception: `columns: { "base": 2, "md": 4 }` keeps them two-up on phones, so the first screen shows the numbers and the start of the table. Drop a tile that repeats a number the lede already states.
 - Tables: set `mobileFields` so the phone card list leads with the column people scan for. Pin the id and actions columns, and use `truncate: "middle"` for ids and paths.
 - Copy: headings are labels, in sentence case. A button names its action ("Run tick now", not "Submit"). Every Table and list has an `emptyState` that says what fills it.
 - Restraint: a tone means a status, never decoration. One filled (default variant) button per view; the rest `outline` or `secondary`. No Card inside a Card.

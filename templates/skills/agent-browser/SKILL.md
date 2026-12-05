@@ -55,7 +55,7 @@ bash <skill-dir>/taste-gate.sh "<url>" /tmp/<topic>/taste-gate   # exit 0 clean,
 ```
 
 - A public page: its `api_url`. An authed page: start `agent-swarm ui-dev --page <id>`, then run `PRIME=<ready-line url> bash taste-gate.sh <ready-line origin>/p/<id>` (PRIME opens the dashboard first so the page gets its session cookie). An app: the ready-line `url` of `agent-swarm ui-dev --app <id>` plus `?mode=chromeless`.
-- WARN lines (a tap target under 44px tall) do not block. Fix them when it is cheap.
+- WARN lines (a tap target under 44px tall, a table wider than its box at phone width) do not block. Fix them when it is cheap.
 - `IGNORE='<regex>'` drops findings you cannot fix in this change, such as the dashboard's own components. Name every ignored pattern in the handoff.
 - If the gate's verdict looks wrong, run `bash <skill-dir>/taste-gate.test.sh`: it checks the gate on fixture pages.
 - The run writes `findings.json` and one screenshot per width. Look at the 375 and 1280 shots yourself: the gate checks rules, not taste.
