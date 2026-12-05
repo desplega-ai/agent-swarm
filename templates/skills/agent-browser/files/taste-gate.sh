@@ -19,6 +19,7 @@
 #   broken-image an <img> that failed to load (FAIL)
 #   console      uncaught page errors and console.error lines (FAIL)
 #   http-status  the page itself answered 4xx/5xx (FAIL)
+#   loading      the page still shows a loading state after SETTLE_MS (default 15000) (FAIL)
 #
 # Output: one line per finding on stdout, <out-dir>/findings.json and one screenshot per
 # width in <out-dir>. Exit 0 = clean, 1 = FAIL findings, 2 = the gate could not run.
@@ -34,7 +35,7 @@ SESSION="taste-gate-$$"
 [[ -n "$URL" ]] || { echo "usage: taste-gate.sh <url> [out-dir]" >&2; exit 2; }
 command -v agent-browser >/dev/null || { echo "taste-gate: agent-browser is not installed (slim image?)" >&2; exit 2; }
 command -v jq >/dev/null || { echo "taste-gate: jq is not installed" >&2; exit 2; }
-mkdir -p "$OUT"
+mkdir -p "$OUT" && [[ -w "$OUT" ]] || { echo "taste-gate: cannot write to $OUT" >&2; exit 2; }
 ab() { agent-browser --session "$SESSION" "$@"; }
 trap 'ab close >/dev/null 2>&1' EXIT
 
@@ -56,7 +57,8 @@ read -r -d '' CHECKS <<'JS'
   const shown = (e) => {
     if (e.closest('[hidden], [aria-hidden="true"], [inert], dialog:not([open])')) return false;
     const s = cs(e), r = e.getBoundingClientRect();
-    if (s.display === 'none' || s.visibility === 'hidden' || +s.opacity === 0) return false;
+    if (s.display === 'none' || s.visibility === 'hidden') return false;
+    for (let p = e; p; p = p.parentElement) if (+cs(p).opacity === 0) return false; // a closed tooltip hides through its parent
     if (r.width <= 1 || r.height <= 1) return false; // sr-only text and empty boxes
     if (r.right + scrollX <= 0 || r.bottom + scrollY <= 0) return false; // parked off-canvas (a closed drawer)
     if (/^rect\(0/.test(s.clip) || s.clipPath === 'inset(50%)') return false;
@@ -81,16 +83,24 @@ read -r -d '' CHECKS <<'JS'
   const rgba = (c) => { cv.clearRect(0, 0, 1, 1); cv.fillStyle = '#000'; cv.fillStyle = c; cv.fillRect(0, 0, 1, 1); const d = cv.getImageData(0, 0, 1, 1).data; return [d[0], d[1], d[2], d[3] / 255]; };
   const lum = ([r, g, b]) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
   const blend = (top, under) => top.slice(0, 3).map((v, i) => v * top[3] + under[i] * (1 - top[3]));
-  // The solid colour behind an element, or null when a picture or gradient is behind it.
+  // What shows through a transparent page: the canvas, dark under `color-scheme: dark`.
+  const probe = document.documentElement.appendChild(document.createElement('div'));
+  probe.style.background = 'Canvas';
+  const canvasRgb = rgba(cs(probe).backgroundColor).slice(0, 3);
+  probe.remove();
+  const painted = (s) => s.backgroundImage !== 'none' || rgba(s.backgroundColor)[3] > 0;
+  // The solid colour behind an element, or null when a picture, gradient or painted
+  // ::before/::after is behind it (its box is unknown, so the colour is too).
   const ground = (e) => {
     const layers = [];
     for (let n = e; n; n = n.parentElement) {
       const s = cs(n);
       if (s.backgroundImage !== 'none') return null;
+      for (const ps of ['::before', '::after']) { const p = getComputedStyle(n, ps); if (p.content !== 'none' && painted(p)) return null; }
       const c = rgba(s.backgroundColor);
       if (c[3] > 0) { layers.push(c); if (c[3] >= 1) break; }
     }
-    let base = [255, 255, 255];
+    let base = canvasRgb;
     for (const c of layers.reverse()) base = blend(c, base);
     return base;
   };
@@ -163,6 +173,31 @@ read -r -d '' CHECKS <<'JS'
 })()
 JS
 
+# A signature of the page plus "busy" while a loading state shows: an aria-busy region,
+# a progressbar, or a visible element that reads only "Loading".
+read -r -d '' SETTLE <<'JS'
+(() => {
+  const vis = (e) => e.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+  const busy = [...document.querySelectorAll('[aria-busy="true"], [role="progressbar"]')].some(vis)
+    || [...document.body.querySelectorAll('*')].some((e) => !e.children.length && /^\s*loading(\.{3}|…)?\s*$/i.test(e.textContent) && vis(e));
+  return (busy ? 'busy ' : '') + document.body.innerText.length + ':' + document.getElementsByTagName('*').length;
+})()
+JS
+SETTLE_MS="${SETTLE_MS:-15000}"
+
+# Wait until the page shows no loading state and its DOM holds still for ~0.6 s.
+# Prints the last signature; it starts with "busy" when the page never finished loading.
+settle() {
+  local prev="" sig="" same=0 end=$((SECONDS + SETTLE_MS / 1000))
+  while ((SECONDS < end)); do
+    sig=$(printf '%s' "$SETTLE" | ab --json eval --stdin | jq -r '.data.result // .result // ""' 2>/dev/null)
+    if [[ -n "$sig" && "$sig" != busy* && "$sig" == "$prev" ]]; then ((++same >= 2)) && break; else same=0; fi
+    prev="$sig"
+    ab wait 300 >/dev/null
+  done
+  printf '%s' "$sig"
+}
+
 if [[ -n "${PRIME:-}" ]]; then
   ab open "$PRIME" >/dev/null || { echo "taste-gate: could not open PRIME $PRIME" >&2; exit 2; }
   ab wait 3000 >/dev/null # shortcut: fixed wait for the page-session cookie, poll for it if 3 s proves short
@@ -175,17 +210,22 @@ for W in $WIDTHS; do
   ab errors --clear >/dev/null 2>&1; ab console --clear >/dev/null 2>&1
   ab open "$URL" >/dev/null || { echo "taste-gate: could not open $URL" >&2; exit 2; }
   ab wait --load load >/dev/null 2>&1
-  ab wait 800 >/dev/null # late layout: fonts, client-rendered sections
+  SIG=$(settle) # late layout: fonts, client-rendered sections, data that loads after the first paint
   RES=$(printf '%s' "$CHECKS" | ab --json eval --stdin) || { echo "taste-gate: eval failed at ${W}px" >&2; exit 2; }
   FOUND=$(jq -c --argjson w "$W" '(.data.result // .result // []) | map(. + {width: $w})' <<<"$RES") || { echo "taste-gate: unreadable eval output at ${W}px" >&2; exit 2; }
   ERRS=$(ab --json errors 2>/dev/null | jq -c --argjson w "$W" '[(.data.errors // [])[] | {check: "console", sev: "FAIL", sel: "", detail: ((.text // .message // tostring) | split("\n")[0] | .[0:200]), width: $w}]' 2>/dev/null || echo '[]')
   LOGS=$(ab --json console 2>/dev/null | jq -c --argjson w "$W" '[(.data.messages // [])[] | select(.type == "error") | {check: "console", sev: "FAIL", sel: "", detail: ((.text // tostring) | .[0:200]), width: $w}]' 2>/dev/null || echo '[]')
-  ALL=$(jq -c -n --argjson a "$ALL" --argjson b "$FOUND" --argjson c "$ERRS" --argjson d "$LOGS" '$a + $b + $c + $d')
+  [[ "$SIG" == busy* ]] && FOUND=$(jq -c --argjson w "$W" --arg s "$((SETTLE_MS / 1000))" '. + [{check: "loading", sev: "FAIL", sel: "", detail: "still shows a loading state after \($s)s; the checks above ran on the placeholder", width: $w}]' <<<"$FOUND")
+  ALL=$(jq -c -n --argjson a "$ALL" --argjson b "$FOUND" --argjson c "$ERRS" --argjson d "$LOGS" '$a + $b + $c + $d') || { echo "taste-gate: could not merge findings at ${W}px" >&2; exit 2; }
+  rm -f "$OUT/w$W.png"
   ab screenshot --full "$OUT/w$W.png" >/dev/null 2>&1 || ab screenshot "$OUT/w$W.png" >/dev/null 2>&1
+  [[ -s "$OUT/w$W.png" ]] || { echo "taste-gate: could not write $OUT/w$W.png" >&2; exit 2; }
 done
 
-[[ -n "${IGNORE:-}" ]] && ALL=$(jq -c --arg re "$IGNORE" '[.[] | select("\(.check) \(.sel) \(.detail)" | test($re) | not)]' <<<"$ALL")
-jq . <<<"$ALL" >"$OUT/findings.json"
+if [[ -n "${IGNORE:-}" ]]; then
+  ALL=$(jq -c --arg re "$IGNORE" '[.[] | select("\(.check) \(.sel) \(.detail)" | test($re) | not)]' <<<"$ALL") || { echo "taste-gate: IGNORE is not a valid regex: $IGNORE" >&2; exit 2; }
+fi
+jq . <<<"$ALL" >"$OUT/findings.json" || { echo "taste-gate: could not write $OUT/findings.json" >&2; exit 2; }
 # One line per fault, with every width it shows at.
 jq -r 'group_by([.sev, .check, .sel, .detail])[] | "\(.[0].sev) \(.[0].check) at \(map(.width | tostring + "px") | join(",")): \(.[0].sel) \(.[0].detail)"' <<<"$ALL"
 FAILS=$(jq '[.[] | select(.sev == "FAIL")] | length' <<<"$ALL")
