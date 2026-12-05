@@ -607,6 +607,10 @@
       "description": "The seeded tool-usage script counts tool_use lines from session_logs, filters by the task owner's agent, and binds every argument as a SQL parameter.",
       "scenarios": ["script-tool-usage"]
     },
+    "schedule-health": {
+      "description": "The seeded schedule-health script counts agent-task schedule runs from agent_tasks and script schedule runs from the scheduler's script_runs rows (manual runs left out), and fails with an incomplete-report error when the db-query row cap cuts a result.",
+      "scenarios": ["script-schedule-health"]
+    },
     "script-input-handling": {
       "description": "The quickjs bundler accepts only stdlib, swarm-sdk and zod imports (other imports fail the build), and the seeded memory-eval script validates its stored history and escapes it inside the dashboard script.",
       "scenarios": ["script-input-handling"]

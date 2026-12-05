@@ -29,6 +29,7 @@ import taskFailureAudit from "../be/seed-scripts/catalog/task-failure-audit";
 import waitForTask from "../be/seed-scripts/catalog/wait-for-task";
 import { extractScriptSignature } from "../scripts-runtime/extract-signature";
 import { validateScriptImports } from "../scripts-runtime/import-allowlist";
+import { createScriptDb } from "../scripts-runtime/script-db";
 
 const TEST_DB_PATH = "./test-seed-scripts.sqlite";
 
@@ -329,6 +330,11 @@ describe("seed-scripts catalog", () => {
           return { schedules: [{ id: scheduleId, name: "Regression schedule", enabled: true }] };
         },
       },
+      // The real db_query envelope, so a failed query would throw here too.
+      db: createScriptDb("sqlite", async (args) => ({
+        success: true,
+        data: { columns: [], rows: await db.query(args.sql, args.params as string[]) },
+      })),
     };
     try {
       if (name === "task-failure-audit") {
