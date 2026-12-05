@@ -138,10 +138,18 @@ async function waitFor(
   }
 }
 
-/** Waits out in-flight requests, then asserts no further heartbeat arrives. */
+/** Waits until heartbeats go quiet, then asserts no further heartbeat arrives. */
 async function expectHeartbeatsStopped(harness: Harness): Promise<void> {
-  await Bun.sleep(TICK_MS * 3);
-  const settled = harness.count();
+  // The stop signal crosses the fixture's control-file poll, a pipe and a parse;
+  // on a loaded runner that outlasts any fixed sleep. Settle on the first window
+  // with no new heartbeat; a keepalive that never stops times out here instead.
+  let settled = harness.count();
+  await waitFor(async () => {
+    await Bun.sleep(TICK_MS * 3);
+    const previous = settled;
+    settled = harness.count();
+    return settled === previous;
+  }, "keepalive heartbeats to stop");
   await Bun.sleep(TICK_MS * 8);
   expect(harness.count()).toBe(settled);
 }
