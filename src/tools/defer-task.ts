@@ -1,4 +1,5 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { find as findLinks } from "linkifyjs";
 import * as z from "zod";
 import { resolveTaskAuditUserId } from "@/be/audit-user";
 import {
@@ -9,6 +10,7 @@ import {
   getTaskById,
   updateAgentStatusFromCapacity,
 } from "@/be/db";
+import { vcsRepoId } from "@/be/model-profile-check";
 import { resolveRequesterTimezone } from "@/be/requester-timezone";
 import { getStorage } from "@/be/storage";
 import {
@@ -32,7 +34,15 @@ import { getTaskOutputValidationError } from "@/tasks/terminal-result-guard";
 import { assertOwnsTask, ownerCtx } from "@/tools/task-tool-ctx";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
 import { isTerminalTaskStatus } from "@/types";
-import { formatDeferralDateTime } from "@/utils/deferral-time";
+import {
+  DEFAULT_DEFERRAL_CHECKING,
+  DEFAULT_DEFERRAL_WAITING,
+  isValidTimezone,
+  renderDeferralCard,
+  validateDeferralTemplate,
+} from "@/utils/deferral-time";
+import { parseEnvFlag } from "@/utils/env-flag";
+import { scrubSecrets } from "@/utils/secret-scrubber";
 import { ensure } from "../utils/business-use";
 import { getCurrentRequestAuth } from "../utils/request-auth-context";
 
@@ -126,43 +136,20 @@ export function renderWaitingOn(
   return `${watchedCount} task${watchedCount === 1 ? "" : "s"}`;
 }
 
-/** "today at 18:38" / "tomorrow at 18:38" / "on 09-24 at 18:38". */
-function renderWhen(nextRunAt: string, tz: string, isFallbackTz: boolean): string {
-  const { date, time } = formatDeferralDateTime(new Date(nextRunAt), new Date(), tz);
-  const timeLabel = isFallbackTz ? `${time} UTC` : time;
-  const day = date === "today" || date === "tomorrow" ? date : `on ${date}`;
-  return `${day} at ${timeLabel}`;
-}
-
-/**
- * Human-facing deferral text for tasks without an outputSchema — the task's
- * terminal output, shown in the UI's task-detail output row. Slack reads it
- * through `slackTaskOutput`, which re-renders the wake-up time from
- * `deferredUntil`.
- *
- * It answers one question — when does this come back — in the two shapes a
- * deferral actually has:
- *
- *   time-based  (no wakeOn)  `Checking back today at 18:38`
- *   event-based (wakeOn)     `Waiting on Researcher — or today at 18:38 at the latest`
- *
- * A wakeOn deferral always carries a time ceiling too (`delayMs`/`runAt` is
- * required), so the "both" wording is the only event shape reachable — which
- * is also the honest one: the event resumes it, the ceiling guarantees it.
- *
- * Deliberately absent: the agent's `note` (written for the wake-up agent, not
- * for a human — it goes to the task log and the wake-up task's template), the
- * `checks` list, the schedule UUID and its app.agent-swarm.dev link. The glyph
- * is added by the Slack renderer, matching how ✅/❌ outcomes are composed.
- */
-function renderHumanFacingDeferral(
-  nextRunAt: string,
-  tz: string,
-  isFallbackTz: boolean,
-  waitingOn: string | undefined,
-): string {
-  const when = renderWhen(nextRunAt, tz, isFallbackTz);
-  return waitingOn ? `Waiting on ${waitingOn} — or ${when} at the latest` : `Checking back ${when}`;
+/** A secret override returns null without reading its value. An absent setting returns undefined. */
+async function deferralSetting(
+  key: string,
+  agentId: string,
+  repoId?: string,
+): Promise<string | null | undefined> {
+  const config = getStorage().repos.config;
+  const row =
+    (repoId ? await config.findConfigByScopeKey("repo", repoId, key) : null) ??
+    (await config.findConfigByScopeKey("agent", agentId, key)) ??
+    (await config.findConfigByScopeKey("global", null, key));
+  if (row) return row.isSecret ? null : row.value;
+  const { getDeploymentEnvValue } = await import("@/http/core");
+  return getDeploymentEnvValue(key);
 }
 
 export const registerDeferTaskTool = (server: McpServer) => {
@@ -172,7 +159,7 @@ export const registerDeferTaskTool = (server: McpServer) => {
       title: "Defer Task",
       annotations: { destructiveHint: false, idempotentHint: false },
       description:
-        'Completes this task now with status `completed` and books a wake-up for you. Use when the result needs time: a build, a deploy, a reply. The task reaches its final state on this call; the lead sees your summary as its output unless the task has an outputSchema. For a task with an outputSchema, provide output as a JSON string matching that schema; it is stored verbatim as terminal output, while deferral details remain visible in the task log. A one-off schedule wakes you up later with a child task that carries this task as its parent. Optionally provide wakeOn with taskId or taskIds to wake early on task outcomes; mode defaults to all, or use any for the first match. Or provide wakeOn {event, source, match} to wake on an external event, e.g. {event: "vcs.pr.merged", source: "github", match: {repo, number}}. delayMs or runAt remains required as the ceiling for the whole set. Provide delayMs or runAt, a summary of what you did, and a note that says what is pending and what to check.',
+        'Completes this task now with status `completed` and books a wake-up for you. Use when the result needs time: a build, a deploy, a reply. The task reaches its final state on this call; the requester sees a deferral update as its output unless the task has an outputSchema. For a task with an outputSchema, provide output as a JSON string matching that schema; it is stored verbatim as terminal output, while deferral details remain visible in the task log. A one-off schedule wakes you up later with a child task that carries this task as its parent. Optionally provide wakeOn with taskId or taskIds to wake early on task outcomes; mode defaults to all, or use any for the first match. Or provide wakeOn {event, source, match} to wake on an external event, e.g. {event: "vcs.pr.merged", source: "github", match: {repo, number}}. delayMs or runAt remains required as the ceiling for the whole set. Provide delayMs or runAt, a summary of what you did, and a note that says what is pending and what to check.',
       inputSchema: z.object({
         taskId: z.string().describe("The ID of the task you are working on."),
         delayMs: z
@@ -227,9 +214,7 @@ export const registerDeferTaskTool = (server: McpServer) => {
           .string()
           .min(1)
           .max(4000)
-          .describe(
-            "What you did so far and where things stand. Stored in the task log for tasks with an outputSchema; otherwise becomes the task's output.",
-          ),
+          .describe("What you did so far and where things stand. Stored in the task log."),
         output: z
           .string()
           .optional()
@@ -241,6 +226,24 @@ export const registerDeferTaskTool = (server: McpServer) => {
           .min(1)
           .max(2000)
           .describe("What is pending, and what to check on wake-up."),
+        statusText: z
+          .string()
+          .max(160)
+          .regex(/^[^\r\n\u0085\u2028\u2029]*$/u, "statusText must be a single line")
+          .refine(
+            (text) =>
+              !findLinks(text).some((link) => link.type === "url") &&
+              !Array.from(text.matchAll(/\b[a-z][a-z\d+.-]*:[^\s]+/gi), (match) => match[0]).some(
+                (candidate) => URL.canParse(candidate),
+              ),
+            "statusText must not contain URLs",
+          )
+          .trim()
+          .min(1)
+          .optional()
+          .describe(
+            "A short update for the requester, e.g. 'Editing slide 13 now.' The engine adds the next update time.",
+          ),
         checks: z
           .array(z.string().min(1))
           .max(20)
@@ -255,7 +258,7 @@ export const registerDeferTaskTool = (server: McpServer) => {
       }),
     },
     async (
-      { taskId, delayMs, runAt, wakeOn, summary, output, note, checks },
+      { taskId, delayMs, runAt, wakeOn, summary, output, note, statusText, checks },
       requestInfo,
       _meta,
     ) => {
@@ -334,9 +337,19 @@ export const registerDeferTaskTool = (server: McpServer) => {
         if (outputValidationError) return toolErr(outputValidationError);
       }
 
-      const { tz: requesterTz, isFallback: isFallbackTz } = await resolveRequesterTimezone(
-        task.requestedByUserId,
-      );
+      const repoId = (await vcsRepoId(task.vcsRepo)) ?? undefined;
+      const [template, hideSetting] = await Promise.all([
+        deferralSetting(
+          wakeOn ? "DEFERRAL_TEXT_WAITING" : "DEFERRAL_TEXT_CHECKING",
+          agent.id,
+          repoId,
+        ),
+        deferralSetting("DEFERRAL_HIDE_AGENT_NAMES", agent.id, repoId),
+      ]);
+      const hideNames = hideSetting === null || parseEnvFlag(hideSetting, false);
+      const fallbackZone = process.env.SLACK_DEFAULT_TIMEZONE || process.env.TZ;
+      const defaultTimezone = isValidTimezone(fallbackZone) ? fallbackZone : "UTC";
+      const { tz } = await resolveRequesterTimezone(task.requestedByUserId, defaultTimezone);
 
       // Read the provider before the transaction: no network call under the write lock.
       let admitted: { adapter: ExternalEventAdapter; match: EventMatch } | undefined;
@@ -456,22 +469,33 @@ export const registerDeferTaskTool = (server: McpServer) => {
           // through taskTemplate instead.
           const deferralDetails = `${summary}\n\nDeferred until ${nextRunAt} (schedule ${schedule.id}). Pending: ${note}${checksBlock}`;
 
+          const target =
+            admitted && eventWait
+              ? (admitted.adapter.waitingOn?.(eventWait.event, admitted.match) ??
+                describeEventWait(admitted.adapter.source, eventWait.event, admitted.match))
+              : wakeOn
+                ? renderWaitingOn(watchedAgentNames, watchedTaskIds.length, watchedTitles)
+                : undefined;
+          const deferralCard = {
+            waitingOn: target ? (hideNames ? "the team" : scrubSecrets(target)) : undefined,
+            statusText: statusText ? scrubSecrets(statusText) : undefined,
+            deferralTemplate:
+              template?.trim() && !validateDeferralTemplate(template)
+                ? scrubSecrets(template)
+                : wakeOn
+                  ? DEFAULT_DEFERRAL_WAITING
+                  : DEFAULT_DEFERRAL_CHECKING,
+            deferralTimezone: tz,
+            deferralDefaultTimezone: defaultTimezone,
+          };
           const terminalOutput = task.outputSchema
             ? output!
-            : renderHumanFacingDeferral(
-                nextRunAt,
-                requesterTz,
-                isFallbackTz,
-                admitted && eventWait
-                  ? describeEventWait(admitted.adapter.source, eventWait.event, admitted.match)
-                  : wakeOn
-                    ? renderWaitingOn(watchedAgentNames, watchedTaskIds.length, watchedTitles)
-                    : undefined,
-              );
+            : renderDeferralCard({ ...deferralCard, deferredUntil: nextRunAt })!.text;
           const completed = await completeTask(taskId, terminalOutput, {
             addTags: ["deferred"],
             deferredAt: new Date().toISOString(),
             deferredUntil: nextRunAt,
+            deferralCard,
             statusKind: "deferred",
           });
           if (!completed) {

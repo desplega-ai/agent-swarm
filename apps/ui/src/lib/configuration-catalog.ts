@@ -1289,6 +1289,32 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
         docsUrl: `${DOCS}integrations/slack`,
       },
       {
+        key: "DEFERRAL_TEXT_WAITING",
+        label: "Update while waiting on work",
+        description:
+          "Template for a task or external event. Supports {who}, {when}, {time}, {date}, and {tz}. An empty value uses the default.",
+        kind: "string",
+        defaultValue: "",
+        docsUrl: `${DOCS}ui/configuration#slack-deferral-timezone`,
+      },
+      {
+        key: "DEFERRAL_TEXT_CHECKING",
+        label: "Scheduled update",
+        description:
+          "Template for a timed check-in. Supports {when}, {time}, {date}, {tz}, and {who} (empty for timers). An empty value uses the default.",
+        kind: "string",
+        defaultValue: "",
+        docsUrl: `${DOCS}ui/configuration#slack-deferral-timezone`,
+      },
+      {
+        key: "DEFERRAL_HIDE_AGENT_NAMES",
+        label: "Hide names in deferral updates",
+        description: "Use “the team” for the subject of requester-facing deferrals.",
+        kind: "boolean",
+        defaultValue: "false",
+        docsUrl: `${DOCS}ui/configuration#slack-deferral-timezone`,
+      },
+      {
         key: "SLACK_DEFAULT_TIMEZONE",
         label: "Default Slack deferral timezone",
         description:

@@ -92,8 +92,8 @@ function reactionNames(ctx: ScenarioContext, ts: string): string[] {
 
 /**
  * The event-based half of the deferral card lifecycle, end to end on v2:
- * a lead defers on a delegated child (`wakeOn`), the card reads "Waiting on
- * <agent> — or <when> at the latest", the child settles, the wake-up task
+ * a lead defers on a delegated child (`wakeOn`), the card names the worker and the
+ * next update time, the child settles, the wake-up task
  * answers, and the ⏳ card is rewritten IN PLACE (same ts) by
  * `refreshResolvedDeferralCards()` with the answer. The wake-up posts no card
  * of its own, so the answer lands in the thread exactly once.
@@ -145,13 +145,17 @@ async function deferOnChildAndWake(ctx: ScenarioContext): Promise<void> {
   const storedOutput = String(asRecord(stored.json).output);
   const deferredUntil = String(asRecord(stored.json).deferredUntil);
   expect(
-    storedOutput.startsWith(`Waiting on ${workerName} — or `) &&
-      storedOutput.endsWith(" at the latest"),
+    asRecord(stored.json).waitingOn === workerName &&
+      storedOutput.startsWith(`Working on it with ${workerName}. Next update by `),
     `Stored output must keep the event card with its ceiling, got: ${JSON.stringify(storedOutput)}`,
   );
 
-  // Slack shows who the deferral waits on and the labelled UTC ceiling for an unknown requester.
-  const card = await waitForOutcome(ctx, message.ts, `Waiting on ${workerName} · resumes by `);
+  // Slack shows who the deferral waits on and the next update in the default clock.
+  const card = await waitForOutcome(
+    ctx,
+    message.ts,
+    `Working on it with ${workerName}. Next update by `,
+  );
   expect(card.bot_id === ctx.slack.bot.botId, "Deferral card must come from the bot");
   const stopped = await ctx.slack.waitForApiCall("chat.stopStream", {
     timeoutMs: 30_000,
@@ -318,7 +322,11 @@ async function deferThenReplyFromWake(ctx: ScenarioContext): Promise<void> {
       note: "Merge once the review is approved.",
     });
     expect(!result.isError, `defer-task failed: ${JSON.stringify(result)}`);
-    const card = await waitForOutcome(ctx, message.ts, `Waiting on ${workerName} · resumes by `);
+    const card = await waitForOutcome(
+      ctx,
+      message.ts,
+      `Working on it with ${workerName}. Next update by `,
+    );
     await ctx.slack.waitForApiCall("chat.stopStream", {
       timeoutMs: 30_000,
       where: (call) => call.args.ts === card.ts,

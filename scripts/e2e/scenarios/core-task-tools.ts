@@ -18,6 +18,8 @@ import {
   withMcp,
 } from "./core-helpers";
 
+import { deleteConfig, putConfig } from "./platform-helpers";
+
 const GHOST = "00000000-0000-4000-8000-00000000dead";
 
 function sendArgs(
@@ -308,7 +310,7 @@ async function deferral(ctx: ScenarioContext, bystander: McpConnection) {
     const done = await readTask(ctx, taskId);
     expect(done.status === "completed", `Deferred task is ${String(done.status)}`);
     expect(
-      String(done.output).startsWith("Checking back"),
+      String(done.output).startsWith("Next update by "),
       `Deferred output: ${String(done.output)}`,
     );
     expect(
@@ -391,6 +393,145 @@ async function deferral(ctx: ScenarioContext, bystander: McpConnection) {
     );
     await sim.stop();
   });
+}
+
+/** Check how scoped settings and terminal corrections reach public task reads. */
+async function publicDeferrals(
+  ctx: ScenarioContext,
+  worker: McpConnection,
+  workerId: string,
+  watchedAgentId: string,
+) {
+  const name = `deferrals-${ctx.nonce}`;
+  const vcsRepo = `acme/${name}`;
+  const repo = await ctx.api("POST", "/api/repos", {
+    body: { name, url: `https://github.com/${vcsRepo}.git` },
+  });
+  expectStatus(repo, [201], "register the deferral repo");
+  const repoId = String(asRecord(repo.json).id);
+  const configs = new Set<string>();
+  const checking = "DEFERRAL_TEXT_CHECKING";
+
+  async function set(input: Parameters<typeof putConfig>[1]) {
+    const row = await putConfig(ctx, { ...input, exportToEnv: false });
+    configs.add(String(row.id));
+  }
+  async function defer(label: string, repoScoped = false, extra: Record<string, unknown> = {}) {
+    const id = await createAssignedTask(
+      ctx,
+      workerId,
+      `${label} ${ctx.nonce}`,
+      repoScoped ? { vcsRepo } : {},
+    );
+    await claimTask(ctx, workerId, id);
+    await expectToolOk(worker, "defer-task", {
+      taskId: id,
+      delayMs: 3_600_000,
+      summary: label,
+      note: "private handoff",
+      ...extra,
+    });
+    return readTask(ctx, id);
+  }
+
+  try {
+    for (const key of [checking, "DEFERRAL_TEXT_WAITING"]) {
+      const bad = await ctx.api("PUT", "/api/config", {
+        body: { scope: "agent", scopeId: workerId, key, value: "{when} {typo}" },
+      });
+      expectStatus(bad, [400], "reject an unknown deferral placeholder");
+      expect(
+        JSON.stringify(bad.json).includes("{typo}"),
+        "validation should name the unknown placeholder",
+      );
+    }
+    await set({ key: checking, value: "Global {when}" });
+    expect(
+      String((await defer("global template")).output).startsWith("Global "),
+      "missing global template",
+    );
+    await set({ scope: "agent", scopeId: workerId, key: checking, value: "Agent {when}" });
+    expect(
+      String((await defer("agent template")).output).startsWith("Agent "),
+      "agent template should override global",
+    );
+    const scoped = { scope: "repo" as const, scopeId: repoId, key: checking };
+    await set({ ...scoped, value: "Repo {date} {time} {tz}" });
+    expect(
+      /^Repo (today|tomorrow) \d\d:\d\d \S+$/.test(
+        String((await defer("repo template", true)).output),
+      ),
+      "repo template should override agent",
+    );
+    const update = await defer("public status", true, { statusText: "Editing slide 13 now." });
+    expect(
+      update.statusText === "Editing slide 13 now." &&
+        String(update.output).startsWith("Editing slide 13 now. Next update by "),
+      "public status should override the template",
+    );
+    const correction = { taskId: update.id, force: true };
+    await expectToolOk(worker, "store-progress", {
+      ...correction,
+      failureReason: "metadata correction",
+    });
+    expect(
+      (await readTask(ctx, String(update.id))).statusText === update.statusText,
+      "a metadata correction retracted the card",
+    );
+    await expectToolOk(worker, "store-progress", { ...correction, output: "Corrected result." });
+    const corrected = await readTask(ctx, String(update.id));
+    expect(
+      corrected.output === "Corrected result." &&
+        !corrected.deferralTemplate &&
+        !corrected.statusText &&
+        corrected.deferredUntil === update.deferredUntil,
+      "a corrected card should keep its wake and retract the old wording",
+    );
+    await set({ ...scoped, value: "" });
+    expect(
+      String((await defer("default template", true)).output).startsWith("Next update by "),
+      "an empty template should restore the default",
+    );
+    const hideNames = {
+      key: "DEFERRAL_HIDE_AGENT_NAMES",
+      scope: "agent" as const,
+      scopeId: workerId,
+    };
+    async function expectHidden(label: string) {
+      const watchedId = await createAssignedTask(
+        ctx,
+        watchedAgentId,
+        `watched work for ${label} ${ctx.nonce}`,
+      );
+      try {
+        const hidden = await defer(label, false, {
+          wakeOn: { event: "settled", taskId: watchedId },
+        });
+        expect(
+          hidden.waitingOn === "the team" &&
+            String(hidden.output).startsWith("Working on it with the team. Next update by "),
+          `${label}: the public subject and output should both hide the agent name`,
+        );
+      } finally {
+        await cancelQuietly(ctx, watchedId);
+      }
+    }
+    await set({ ...hideNames, value: "1" });
+    await expectHidden("hide agent names");
+    await set({ key: hideNames.key, value: "true" });
+    await set({ ...hideNames, isSecret: true, value: "true" });
+    await expectHidden("secret agent flag over a global true flag");
+    await set({ key: hideNames.key, value: "false" });
+    await set({ ...hideNames, isSecret: true, value: "false" });
+    await expectHidden("unreadable agent flag with hiding otherwise disabled");
+  } finally {
+    for (const id of configs) await deleteConfig(ctx, id);
+    expectStatus(
+      await ctx.api("DELETE", `/api/repos/${repoId}`),
+      [200],
+      "delete the deferral repo",
+    );
+  }
 }
 
 /** The read-only SQL tool and route share one guard. */
@@ -477,6 +618,7 @@ export const coreTaskTools: Scenario = {
               await delegation(ctx, creator, creatorId, assignee, assigneeId, bystander, lead);
               await deferral(ctx, bystander);
               const probe = await createAssignedTask(ctx, bystanderId, `sql probe ${ctx.nonce}`);
+              await publicDeferrals(ctx, assignee, assigneeId, bystanderId);
               await sqlTools(ctx, bystander, probe);
               await cancelQuietly(ctx, probe);
             });

@@ -299,6 +299,11 @@ declare module "swarm-extension" {
       | undefined;
     deferredAt?: string | undefined;
     deferredUntil?: string | undefined;
+    waitingOn?: string | undefined;
+    statusText?: string | undefined;
+    deferralTemplate?: string | undefined;
+    deferralTimezone?: string | undefined;
+    deferralDefaultTimezone?: string | undefined;
     compactionCount?: number | undefined;
     peakContextPercent?: number | undefined;
     peakContextTokens?: number | undefined;

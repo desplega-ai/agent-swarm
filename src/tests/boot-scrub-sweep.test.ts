@@ -105,14 +105,17 @@ describe("boot retro-sweep", () => {
       [ids.log, secretText("log"), now, ids.logControl, "plain log line, nothing to hide", now],
     );
     await db.run(
-      `INSERT INTO agent_tasks (id, task, output, failureReason, progress, createdAt, lastUpdatedAt)
-       VALUES (?, ?, ?, ?, ?, ?, ?), (?, 'control task', 'control output', NULL, NULL, ?, ?)`,
+      `INSERT INTO agent_tasks (id, task, output, failureReason, progress, waitingOn, statusText, deferralTemplate, createdAt, lastUpdatedAt)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?), (?, 'control task', 'control output', NULL, NULL, NULL, NULL, NULL, ?, ?)`,
       [
         ids.task,
         secretText("task"),
         secretText("output"),
         secretText("failure"),
         secretText("progress"),
+        secretText("target"),
+        secretText("status"),
+        secretText("template"),
         now,
         now,
         ids.taskControl,
@@ -219,10 +222,18 @@ describe("boot retro-sweep", () => {
     expect(log!.content).toContain(MARKER_WORD);
 
     const task = await db.get<Record<string, string>>(
-      "SELECT task, output, failureReason, progress FROM agent_tasks WHERE id = ?",
+      "SELECT task, output, failureReason, progress, waitingOn, statusText, deferralTemplate FROM agent_tasks WHERE id = ?",
       [ids.task],
     );
-    for (const col of ["task", "output", "failureReason", "progress"]) {
+    for (const col of [
+      "task",
+      "output",
+      "failureReason",
+      "progress",
+      "waitingOn",
+      "statusText",
+      "deferralTemplate",
+    ]) {
       expectRedacted(task?.[col], `agent_tasks.${col}`);
     }
 

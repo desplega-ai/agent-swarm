@@ -382,7 +382,7 @@ export function expectChannelWakeTime(
   label: string,
   deferredUntil: string,
   timeZone = "UTC",
-  fallback = true,
+  labelZone = false,
 ): void {
   const visible = JSON.stringify(
     ctx.slack
@@ -404,13 +404,16 @@ export function expectChannelWakeTime(
     minute: "2-digit",
     hourCycle: "h23",
   }).format(target);
-  const abbreviation = new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: "short" })
+  const abbreviation = new Intl.DateTimeFormat(timeZone.startsWith("Europe/") ? "en-GB" : "en-US", {
+    timeZone,
+    timeZoneName: "short",
+  })
     .formatToParts(target)
     .find((part) => part.type === "timeZoneName")!.value;
   const labelled = `${clock} ${abbreviation}`;
   expect(
-    visible.includes(labelled) === fallback,
-    `${label} expected fallback label: ${fallback}, got ${visible}`,
+    visible.includes(labelled) === labelZone,
+    `${label} expected timezone label: ${labelZone}, got ${visible}`,
   );
   expect(visible.includes(clock), `${label} Slack thread did not show the wake-up time ${clock}`);
 }

@@ -7,7 +7,16 @@ import {
   nowIso,
 } from "../dialect";
 import type { SqlExecutor } from "../executor";
-import { dialectFragment, EMPTY, SqlQuery, sql, sqlIdent, sqlJoin, sqlList, sqlWhere } from "../sql";
+import {
+  dialectFragment,
+  EMPTY,
+  SqlQuery,
+  sql,
+  sqlIdent,
+  sqlJoin,
+  sqlList,
+  sqlWhere,
+} from "../sql";
 
 /**
  * Domain: tasks (`agent_tasks`, `agent_tasks_fts*`, `task_attachments`,
@@ -162,6 +171,11 @@ export type TaskRow = {
   was_paused: number;
   deferredAt: string | null;
   deferredUntil: string | null;
+  waitingOn: string | null;
+  statusText: string | null;
+  deferralTemplate: string | null;
+  deferralTimezone: string | null;
+  deferralDefaultTimezone: string | null;
   credentialKeySuffix: string | null;
   credentialKeyType: string | null;
   requestedByUserId: string | null;
@@ -174,6 +188,13 @@ export type TaskRow = {
   totalCostUsd?: number | null;
   routingAffinity: string | null;
 };
+
+type TaskDeferralCard = Partial<
+  Pick<
+    TaskRow,
+    "waitingOn" | "statusText" | "deferralTemplate" | "deferralTimezone" | "deferralDefaultTimezone"
+  >
+>;
 
 export type TaskIdempotencyKeyRow = {
   id: string;
@@ -1044,12 +1065,14 @@ export interface TasksRepository {
     id: string,
     deferredAt: string,
     deferredUntil: string | null,
+    card: TaskDeferralCard,
   ): Promise<TaskRow | null>;
   /** Rewrites output and failure reason of a terminal task; no timestamp moves. */
   overwriteTerminalResultText(
     id: string,
     output: string | null,
     failureReason: string | null,
+    clearDeferralCard?: boolean,
   ): Promise<TaskRow | null>;
   /** `failed` with `reason` to `superseded` (`workflow_retry`); null when it was not that failure. */
   markWorkflowStepTaskSuperseded(id: string, reason: string): Promise<TaskRow | null>;
@@ -2427,9 +2450,15 @@ export abstract class BaseTasksRepository implements TasksRepository {
     id: string,
     deferredAt: string,
     deferredUntil: string | null,
+    card: TaskDeferralCard,
   ): Promise<TaskRow | null> {
     return this.db.get<TaskRow>(sql`
       UPDATE agent_tasks SET "deferredAt" = ${deferredAt}, "deferredUntil" = ${deferredUntil},
+        "waitingOn" = ${card.waitingOn ?? null},
+        "statusText" = ${card.statusText ?? null},
+        "deferralTemplate" = ${card.deferralTemplate ?? null},
+        "deferralTimezone" = ${card.deferralTimezone ?? null},
+        "deferralDefaultTimezone" = ${card.deferralDefaultTimezone ?? null},
         "lastUpdatedAt" = ${nowIso}
       WHERE id = ${id} RETURNING *`);
   }
@@ -2438,9 +2467,14 @@ export abstract class BaseTasksRepository implements TasksRepository {
     id: string,
     output: string | null,
     failureReason: string | null,
+    clearDeferralCard = false,
   ): Promise<TaskRow | null> {
+    const clearCard = clearDeferralCard
+      ? sql`, "waitingOn" = NULL, "statusText" = NULL,
+      "deferralTemplate" = NULL, "deferralTimezone" = NULL, "deferralDefaultTimezone" = NULL`
+      : EMPTY;
     return this.db.get<TaskRow>(sql`
-      UPDATE agent_tasks SET output = ${output}, "failureReason" = ${failureReason}
+      UPDATE agent_tasks SET output = ${output}, "failureReason" = ${failureReason}${clearCard}
       WHERE id = ${id} AND status IN ${TERMINAL}
       RETURNING *`);
   }

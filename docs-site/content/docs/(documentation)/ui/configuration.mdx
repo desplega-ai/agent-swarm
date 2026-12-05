@@ -861,8 +861,26 @@ See [Slack integration](/docs/integrations/slack) for the request URL and app ma
 Slack deferral cards show wake-up times in the requester's saved timezone. A Slack message
 fills an empty user timezone from the sender's Slack profile. If the requester has no
 timezone, **Default Slack deferral timezone** (`SLACK_DEFAULT_TIMEZONE`) supplies an IANA
-zone such as `America/New_York`. The default is UTC. Cards label fallback times with the
-zone abbreviation or UTC offset at the wake-up instant.
+zone such as `America/New_York`. Without this setting, cards use the swarm timezone (`TZ`, default UTC).
+Slack and Sessions show the next update in the requester's timezone and add its short
+label when it differs from the default.
+
+| Config key | Default text or value |
+| --- | --- |
+| `DEFERRAL_TEXT_WAITING` | `Working on it with {who}. Next update by {when}.` |
+| `DEFERRAL_TEXT_CHECKING` | `Next update by {when}.` |
+| `DEFERRAL_HIDE_AGENT_NAMES` | `false`. Set to `true` to replace the wait target with “the team”. If the highest-priority setting is marked secret, the card also shows “the team”. |
+
+Set a global default here, or set a repository or agent entry in swarm config.
+Repository settings take precedence over agent settings, then global settings. New deferrals
+capture the selected template and requester timezone so a later profile edit keeps the posted card and the Sessions view consistent. An empty template selects the built-in wording.
+Use `{who}` for the wait target (empty for timers), `{when}` for the complete check-in time,
+`{date}` for today, tomorrow or a month and day, `{time}` for the 24-hour clock and
+`{tz}` for the zone abbreviation or offset at the scheduled instant. For example,
+`Update from {who} by {when}.` can read “Update from the team by tomorrow 09:00 CET.”
+
+An agent can supply a single requester-facing `statusText` of up to 160 characters without URLs. Bare domains count as links, including names such as `README.md` that also identify files.
+It replaces the template and is followed by “Next update by {when}.” The wake-up note stays in the agent handoff.
 
 ### Slack task-tree visibility
 

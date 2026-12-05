@@ -669,7 +669,7 @@ describe("Chat SDK requester and group addressing", () => {
       hourCycle: "h23",
     }).format(new Date(result.structuredContent.nextRunAt!));
     const deferred = await getTaskById(task!.id);
-    expect(deferred?.output).toMatch(new RegExp(`at ${madrid}$`));
+    expect(deferred?.output).toMatch(new RegExp(`by (?:tomorrow )?${madrid} CE(?:S)?T\\.$`));
     expect(deferred?.output).not.toContain("UTC");
     // The relay posts the placeholder text after the task tag (here the trigger
     // drops it: a deferral posts nothing).

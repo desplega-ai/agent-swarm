@@ -16,9 +16,6 @@ import {
 } from "./slack-helpers";
 import { setGlobalConfig } from "./workflow-helpers";
 
-/** The time-based card `defer-task` stores: `Checking back tomorrow at 18:38`. */
-const STORED_TIME_CARD = /^Checking back (?:today|tomorrow|on \S+) at \d{1,2}:\d{2}/;
-
 async function deferAndCheckSlack(ctx: ScenarioContext, renderer: "legacy" | "v2") {
   await registerLead(ctx, `e2e-lead-defer-${renderer}`);
   await announceLiveView(ctx, "/c/general");
@@ -54,6 +51,7 @@ async function deferAndCheckSlack(ctx: ScenarioContext, renderer: "legacy" | "v2
     const result = await mcp.callTool("defer-task", {
       taskId,
       delayMs: 86_400_000,
+      statusText: "Checking the staging deployment.",
       summary: "Deployment started; waiting for it to finish.",
       note: `Pending: ${pendingWork}`,
     });
@@ -67,11 +65,9 @@ async function deferAndCheckSlack(ctx: ScenarioContext, renderer: "legacy" | "v2
   expectStatus(response, [200], "read deferred task");
   const deferred = asRecord(response.json);
   expect(deferred.status === "completed", "Deferred task did not complete");
-  // This defer is time-based (delayMs, no wakeOn), so the card is the
-  // "checking back" shape. A wakeOn defer instead reads "Waiting on <agent> —
-  // or <when> at the latest"; both are asserted as units in defer-task.test.ts.
   expect(
-    typeof deferred.output === "string" && STORED_TIME_CARD.test(deferred.output),
+    deferred.statusText === "Checking the staging deployment." &&
+      String(deferred.output).startsWith("Checking the staging deployment. Next update by "),
     `Stored output must be the human-facing defer ETA, got: ${JSON.stringify(deferred.output)}`,
   );
   // The schedule UUID link used to ride along in the stored output, where Slack
@@ -86,7 +82,11 @@ async function deferAndCheckSlack(ctx: ScenarioContext, renderer: "legacy" | "v2
   );
 
   expect(typeof deferred.deferredUntil === "string", "Deferred task must store deferredUntil");
-  const outcome = await waitForOutcome(ctx, message.ts, "Checking back ");
+  const outcome = await waitForOutcome(
+    ctx,
+    message.ts,
+    "Checking the staging deployment. Next update by ",
+  );
   expect(outcome.bot_id === ctx.slack.bot.botId, "Deferral outcome must come from the bot");
   if (renderer === "v2") {
     // Require the outcome stream to finish, so a tree update cannot satisfy this assertion.
@@ -152,7 +152,7 @@ async function deferAndCheckSlack(ctx: ScenarioContext, renderer: "legacy" | "v2
     renderer,
     String(deferred.deferredUntil),
     profileZone || "America/New_York",
-    !profileZone,
+    !!profileZone,
   );
 }
 

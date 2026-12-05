@@ -1,4 +1,5 @@
 import { renderTaskCitations } from "../../../../../src/utils/task-citations";
+import { requesterOutput } from "../../lib/requester-output";
 /**
  * Sessions surface (Phase 4 ≥1.76.0) — task-detail Sheet, opened from a
  * timeline `<TaskCard>` click.
@@ -76,8 +77,8 @@ export function TaskDetailSheet({ taskId, task, open, onOpenChange }: TaskDetail
 
   const totalCost = costs?.reduce((sum, c) => sum + c.totalCostUsd, 0) ?? 0;
   const totalSessions = costs?.length ?? 0;
-  const outputJson = task?.status === "completed" ? parseJsonOutput(task.output) : null;
-  const output = task?.status === "completed" ? task.output?.trim() : undefined;
+  const output = task?.status === "completed" ? requesterOutput(task)?.trim() : undefined;
+  const outputJson = parseJsonOutput(output);
   const reason = task ? taskReason(task) : null;
   // The outcome, the transcript's last message: the answer as plain text, or
   // the error in the error color, clamped with "Show more".

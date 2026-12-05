@@ -471,7 +471,13 @@ export interface SwarmSdk {
   task_list(args?: Record<string, unknown>): Promise<unknown>;
   task_get(args: { taskId: string }): Promise<unknown>;
   task_storeProgress(args: Record<string, unknown>): Promise<unknown>;
-  task_defer(args: { taskId: string; delayMs?: number; runAt?: string; wakeOn?: { event: "task.completed" | "task.failed" | "settled"; taskId: string }; summary: string; note: string; checks?: string[] }): Promise<unknown>;
+  task_defer(args: {
+    taskId: string; delayMs?: number; runAt?: string;
+    wakeOn?: ({ event: "task.completed" | "task.failed" | "settled"; mode?: "all" | "any" } &
+      ({ taskId: string; taskIds?: never } | { taskIds: string[]; taskId?: never })) |
+      { event: "vcs.pr.merged" | "vcs.pr.checks_done"; source: string; match: Record<string, string | number> };
+    summary: string; output?: string; note: string; statusText?: string; checks?: string[];
+  }): Promise<unknown>;
   task_poll(args?: Record<string, unknown>): Promise<unknown>;
   // --- kv ---
   /** path/offset/limit return a view: \`value\` is the slice at a dot path (JSON strings count as JSON), paged over items/keys/chars; \`view\` describes it. */

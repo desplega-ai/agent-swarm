@@ -22,15 +22,17 @@ import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard";
 import { parseJsonOutput } from "@/lib/json-output";
 import { type TaskReason, taskReason } from "@/lib/task-reason";
 import { cn, normalizeNewlines } from "@/lib/utils";
+import { requesterOutput } from "../../lib/requester-output";
 
 /**
  * The text a completed task's Copy writes: the output with citations
  * rendered, or the raw JSON. Null when there is nothing to copy.
  */
 export function outcomeCopyText(task: AgentTask): string | null {
-  if (task.status !== "completed" || !task.output?.trim()) return null;
-  if (parseJsonOutput(task.output)) return task.output.trim();
-  return renderTaskCitations(task.output, task.citations ?? [], "markdown").trim();
+  const output = requesterOutput(task);
+  if (task.status !== "completed" || !output?.trim()) return null;
+  if (parseJsonOutput(output)) return output.trim();
+  return renderTaskCitations(output, task.citations ?? [], "markdown").trim();
 }
 
 export function TaskOutcome({
@@ -49,13 +51,14 @@ export function TaskOutcome({
   fallbackLines = fallbackLines ?? [];
   const reason = taskReason(task);
   if (reason) return <OutcomeFrame label={reason.label} text={reason.text} tone={reason.tone} />;
-  if (task.status === "completed" && task.output && task.output.trim().length > 0) {
-    const json = parseJsonOutput(task.output);
+  const output = requesterOutput(task);
+  if (task.status === "completed" && output && output.trim().length > 0) {
+    const json = parseJsonOutput(output);
     const uiSpec = task.uiSpec ? <TaskUiSpecView task={task} /> : null;
     if (json) {
       return (
         <>
-          <OutcomeJson data={json} raw={task.output.trim()} hideCopy={hideCopy} />
+          <OutcomeJson data={json} raw={output.trim()} hideCopy={hideCopy} />
           {uiSpec}
         </>
       );
@@ -63,7 +66,7 @@ export function TaskOutcome({
     return (
       <>
         <OutcomeProse
-          text={renderTaskCitations(task.output, task.citations ?? [], "markdown")}
+          text={renderTaskCitations(output, task.citations ?? [], "markdown")}
           hideCopy={hideCopy}
           clamp={clamp}
         />
