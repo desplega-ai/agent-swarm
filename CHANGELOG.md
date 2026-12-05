@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.17.1] - 2026-12-05
+
+### Changed
+- Worker image: agent-fs pins bumped 0.18.45 -> 0.18.46 (Dockerfile, compose files, Helm chart, onboarding, docs).
+- Worker image: amp bumped to 0.0.1796389827-ge331e4 (#3946).
+- Repository: contributor instructions trimmed and repository rules enforced by new checks (`check:test-ports`, `check:business-use`, boot-transaction and API-key-boundary checks) (#3944).
+
+### Fixed
+- Amp: ultra mode runs and is priced on Claude Fable 5.2 (#3947).
+- Storage: statements after an aborted transaction are rejected (#3940).
+- CI: the test-timings download retries once on a runner network error (#3954); the page-guest-session test retries its server boot when another server owns its port (#3945).
+
 ## [2.17.0] - 2026-12-04
 
 ### Added
