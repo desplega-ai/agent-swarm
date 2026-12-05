@@ -1,6 +1,6 @@
 {
   "category": "skills",
-  "description": "Conventions for asking the user questions during a workflow via the AskUserQuestion tool. Other skills reference this to keep prompts consistent and structured.",
+  "description": "Conventions for user questions in desplega workflows. Covers the AskUserQuestion format, the autonomy modes (Autopilot, Critical, Verbose), and when to open file-review. Other desplega skills point here.",
   "displayName": "Ask User",
   "kind": "skill",
   "name": "ask-user",

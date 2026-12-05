@@ -1,73 +1,38 @@
 # Ask User
 
-Thin helper that codifies how to ask the user questions during a workflow. Other skills (planning, research, brainstorming, implementing) reference this skill instead of duplicating AskUserQuestion conventions.
+Ask every user decision through the `AskUserQuestion` tool. The user answers with one click, and the answer is structured. Do not ask in chat as plain bullets.
 
-## Core Rule
+## Autonomy modes
 
-**Use the AskUserQuestion tool — never as plain-text bullets in chat.**
+The invoking command passes the mode. The default is **Critical**, unless the skill sets another default. Each workflow skill states only how it differs from this table.
 
-Asking in chat looks like a request for free-form prose; AskUserQuestion gives the user one click per decision and the answer is structured. Always prefer the tool.
+| Mode | Questions | file-review |
+|------|-----------|-------------|
+| **Autopilot** | Ask only on a blocker or a manual verification step. Make the other calls yourself and record them in the document. | Do not open it. |
+| **Critical** | Ask at decision points, on mismatches, and when blocked. | Do not open it. Print the path, and add "Review in file-review" to the skill's next-step menu. |
+| **Verbose** | Check in at each step. Confirm before each major change. | Open `/file-review:file-review <path>` when the document is ready. |
 
-## When to Use
+When file-review opens, process the comments with the `file-review:process-review` skill before you continue.
 
-- Clarifying ambiguous user input
-- Choosing between viable design options
-- Confirming a non-trivial assumption before acting on it
-- Approving a phase boundary, plan structure, or destructive action
-- Capturing a workflow preference (e.g., commit-per-phase)
+## When to ask
 
-## When NOT to Use
+- Ambiguous user input, or a choice between viable designs.
+- A non-trivial assumption, a phase boundary, the plan structure, or a destructive action.
+- A workflow preference, for example the Workflow fan-out.
 
-- Rhetorical questions or thinking-out-loud
-- Asking permission for trivial, reversible actions (just do them)
-- "Is the plan ready?" / "Should I proceed?" — those are not decisions, they're checkpoints; just present the artifact and stop
+## When to skip
+
+- Trivial, reversible actions: do them.
+- Checkpoints such as "Should I proceed?": present the artifact and stop.
+- Rhetorical questions.
 
 ## Conventions
 
-### Question shape
-
-- **One sentence**, ends with `?`
-- Include enough context that the user doesn't need to scroll back
-- Don't reference invisible artifacts ("does the plan look good?" — they may not see it yet)
-
-### Options
-
-- 2–4 mutually exclusive choices
-- Each option: 1–5 word **label**, plus a one-sentence **description** explaining the trade-off or implication
-- If you have a recommendation, put it **first** and append `(Recommended)` to the label
-- Never include "Other" — the tool adds it automatically
-
-### Header chip
-
-- Max 12 characters, names the *axis* of the choice (e.g. `Auth method`, `Approach`, `Scope`)
-
-### Multi-select
-
-Use `multiSelect: true` only when choices are non-exclusive (e.g., "which features to enable?"). Default is single-select.
-
-### Batching
-
-If you have multiple independent questions to ask at the same checkpoint, send them in **one** AskUserQuestion call (up to 4 questions) — don't ping-pong.
-
-## Good Example
-
-```
-question: "Which storage backend should the worker use?"
-header: "Storage"
-options:
-  - label: "Postgres (Recommended)"
-    description: "Existing infra, transactional, easy to query. Adds one new schema."
-  - label: "Redis"
-    description: "Faster but requires new ops. Lossy on eviction — bad fit for audit data."
-  - label: "S3 + manifest"
-    description: "Cheapest at scale but adds latency and a sync layer."
-```
-
-## Bad Examples
-
-```
-"What do you think?"                      → too vague, no options
-"Should I continue? (yes/no)"             → checkpoint, not a decision; just stop
-"Pick one: A, B, C, D, E, F, G"           → too many options; collapse or split
-"Want me to also fix the typo?"           → trivial reversible action; just do it
-```
+- **Question**: one sentence that ends with `?`. Give enough context that the user does not scroll back. Do not refer to an artifact that the user has not seen yet.
+- **Stand-alone text**: each question and each option makes sense alone. Do not write "option 1", "A4", or a label that only earlier chat text defines.
+- **Options**: 2 to 4 mutually exclusive choices. Each has a label of 1 to 5 words and a one-sentence description of the trade-off. Put your recommendation first, with `(Recommended)` at the end of its label. The tool adds "Other", so leave it out.
+- **Header**: 12 characters or fewer. It names the axis of the choice, for example `Storage` or `Scope`.
+- **Multi-select**: set `multiSelect: true` only when the choices are not exclusive.
+- **Batching**: send up to 4 independent questions of one checkpoint in one call.
+- **More than 4 questions, or questions that need long context**: write them in a document and open it with `/file-review:file-review <path>`. Do this in Critical and in Verbose. The Critical file-review rule covers work documents, such as plans and research. It does not cover question documents.
+- **Free-text answers**: a free-text answer that asks something back is a question. Answer it first. Then ask your question again.

@@ -1,0 +1,18 @@
+{
+  "category": "skills",
+  "description": "Keep a GitHub PR moving until it is clean on its head commit. Each round fixes CI, handles review findings, rebases, re-triggers reviewers, and waits in the background for the next event. Opens the PR when the branch has none. Use when the user asks to babysit, watch, or monitor a PR until it is approved, to tackle or resolve its review comments, or to land it, or invokes /babysit-pr or /land. Merges only when the user asks for it.",
+  "displayName": "Babysit PR",
+  "kind": "skill",
+  "name": "babysit-pr",
+  "placeholders": [],
+  "runAllSeedersCandidate": true,
+  "slug": "babysit-pr",
+  "systemDefault": true,
+  "tags": [
+    "github",
+    "code-review",
+    "pull-requests"
+  ],
+  "title": "Babysit PR",
+  "version": "1.0.0"
+}

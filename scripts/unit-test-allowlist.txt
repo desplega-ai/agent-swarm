@@ -47,6 +47,7 @@ src/claude.ts  # Claude CLI launcher, worker runtime
 src/tests/acp-adapter.test.ts  # the ACP subprocess environment is built inside the worker harness, which the contract E2E suite never starts
 
 # Tooling and packages.
+templates/skills/  # vendored skill assets (ai-toolbox babysit-pr pr-state.test.ts); bunfig ignores them, they run in agent workspaces
 packages/  # workspace packages with their own unit suites
 scripts/  # repo tooling and CI checks, not the API
 tools/  # lint plugins and dev tooling, not the API

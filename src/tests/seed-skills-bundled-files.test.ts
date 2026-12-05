@@ -77,7 +77,7 @@ describe("seeded skills with bundled files", () => {
     const embedded = await loadSeedSkills();
     const fromDisk = await loadSeedSkills(TEMPLATES_DIR);
 
-    for (const name of ["pages", "script-builder"]) {
+    for (const name of ["pages", "babysit-pr"]) {
       const a = embedded.find((skill) => skill.name === name);
       const b = fromDisk.find((skill) => skill.name === name);
       expect(a?.files).toEqual(b?.files ?? []);
