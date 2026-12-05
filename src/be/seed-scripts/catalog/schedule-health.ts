@@ -17,14 +17,6 @@ export const argsSchema = z.object({
 
 type RunStats = { total: number; failed: number; completed: number };
 
-function rowsToObjects(res: any): any[] {
-  const p = res?.data ?? res;
-  const cols: string[] = p?.columns ?? [];
-  return (p?.rows ?? []).map((r: any) =>
-    Array.isArray(r) ? Object.fromEntries(cols.map((c, i) => [c, r[i]])) : r,
-  );
-}
-
 function toStats(row: any): RunStats {
   return {
     total: Number(row.total) || 0,
@@ -33,21 +25,50 @@ function toStats(row: any): RunStats {
   };
 }
 
-// db_query runs the engine's own dialect and each response states it (a
-// response without the field is SQLite). A statement with no portable form
-// carries one text per dialect.
-function createQuery(ctx: any) {
-  let dialect: "sqlite" | "postgres" | undefined;
-  return async (sql: string | { sqlite: string; postgres: string }, params: unknown[]) => {
-    if (typeof sql !== "string" && dialect === undefined) {
-      const probe: any = await ctx.swarm.db_query({ sql: "SELECT 1 AS one" });
-      dialect = (probe?.data ?? probe)?.dialect === "postgres" ? "postgres" : "sqlite";
+// The scheduler writes this prefix into `script_runs.source` for every
+// schedule-driven script run (`executeScheduleScript` in src/scheduler/scheduler.ts).
+// A manual run of the same script carries its own source, so the prefix keeps
+// manual runs out of a script schedule's count.
+const SCHEDULED_SOURCE_PREFIX = "// Scheduled run of ";
+const KEYS_PER_QUERY = 200;
+
+type DialectSql = string | { sqlite: string; postgres: string };
+
+/**
+ * Run stats per key, one row per key. The keys come in as a UNION of
+ * parameters LEFT JOINed to the runs, so a key with no runs still returns a
+ * zero row. Fewer rows than keys means the db_query row cap
+ * (DB_QUERY_HTTP_MAX_ROWS) cut the result, which would report real schedules
+ * as never run, so that throws. Parameters appear in the text in numeric
+ * order: the keys, then the window start.
+ */
+async function statsByKey(
+  ctx: any,
+  keys: string[],
+  since: string,
+  build: (keyTable: string, sinceParam: string) => DialectSql,
+): Promise<Map<string, RunStats>> {
+  const stats = new Map<string, RunStats>();
+  const unique = [...new Set(keys)];
+  for (let offset = 0; offset < unique.length; offset += KEYS_PER_QUERY) {
+    const chunk = unique.slice(offset, offset + KEYS_PER_QUERY);
+    const keyTable = chunk
+      .map((_, i) => `SELECT CAST($${i + 1} AS TEXT) AS k`)
+      .join(" UNION ALL ");
+    // ctx.db.query picks the dialect and throws when db_query fails (a 408
+    // timeout, a 429, a 400), so a failed query never reads as zero runs.
+    const rows: any[] = await ctx.db.query(build(keyTable, `$${chunk.length + 1}`), [
+      ...chunk,
+      since,
+    ]);
+    if (rows.length < chunk.length) {
+      throw new Error(
+        `schedule-health: incomplete report: db_query returned ${rows.length} of ${chunk.length} rows (row cap DB_QUERY_HTTP_MAX_ROWS)`,
+      );
     }
-    const text = typeof sql === "string" ? sql : sql[dialect ?? "sqlite"];
-    const res: any = await ctx.swarm.db_query({ sql: text, params });
-    dialect = (res?.data ?? res)?.dialect === "postgres" ? "postgres" : "sqlite";
-    return res;
-  };
+    for (const row of rows) stats.set(String(row.k), toStats(row));
+  }
+  return stats;
 }
 
 /** Per-schedule health check: failure rates and flagging unhealthy schedules. */
@@ -99,51 +120,53 @@ export default async function scheduleHealth(args: any, ctx: any) {
 
   // Count runs in SQL: `task_list` rows carry no scheduleId, so grouping them
   // matched nothing and every schedule reported runs=0. Agent-task schedules
-  // count agent_tasks by scheduleId. Script schedules count script_runs by
-  // scriptName (script_runs has no schedule column, so manual runs of the same
-  // script are included).
-  const query = createQuery(ctx);
-  const taskRows = rowsToObjects(
-    await query(
-      `SELECT "scheduleId" AS sid, count(*) AS total,
-              sum(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed,
-              sum(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS completed
-         FROM agent_tasks
-        WHERE "scheduleId" IS NOT NULL AND "createdAt" >= $1
-        GROUP BY "scheduleId"`,
-      [since],
-    ),
+  // count agent_tasks by scheduleId. Script schedules count the scheduler's
+  // script_runs rows by scriptName.
+  const isScript = (s: any) => s.targetType === "script" && Boolean(s.scriptName);
+  const bySchedule = await statsByKey(
+    ctx,
+    schedules.filter((s: any) => !isScript(s)).map((s: any) => String(s.id)),
+    since,
+    (keys, sinceParam) => `SELECT k.k AS k, count(t.id) AS total,
+              sum(CASE WHEN t.status = 'failed' THEN 1 ELSE 0 END) AS failed,
+              sum(CASE WHEN t.status = 'completed' THEN 1 ELSE 0 END) AS completed
+         FROM (${keys}) k
+         LEFT JOIN agent_tasks t ON t."scheduleId" = k.k AND t."createdAt" >= ${sinceParam}
+        GROUP BY k.k`,
   );
   // script_runs.startedAt is text with mixed formats in both engines, so it is
-  // normalized before the comparison.
-  const scriptRows = rowsToObjects(
-    await query(
-      {
-        sqlite: `SELECT "scriptName" AS sname, count(*) AS total,
-                        sum(CASE WHEN status IN ('failed', 'aborted_limit') THEN 1 ELSE 0 END) AS failed,
-                        sum(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS completed
-                   FROM script_runs
-                  WHERE "scriptName" IS NOT NULL AND datetime("startedAt") >= datetime($1)
-                  GROUP BY "scriptName"`,
-        postgres: `SELECT "scriptName" AS sname, count(*) AS total,
-                          sum(CASE WHEN status IN ('failed', 'aborted_limit') THEN 1 ELSE 0 END) AS failed,
-                          sum(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS completed
-                     FROM script_runs
-                    WHERE "scriptName" IS NOT NULL AND CAST("startedAt" AS timestamp) >= CAST($1 AS timestamp)
-                    GROUP BY "scriptName"`,
-      },
-      [since],
-    ),
+  // normalized before the comparison. The run's source text lives in
+  // script_run_sources (by sourceHash); rows not yet backfilled keep it in
+  // script_runs.source.
+  const scheduled = `substr(COALESCE(s.source, r.source), 1, ${SCHEDULED_SOURCE_PREFIX.length}) = '${SCHEDULED_SOURCE_PREFIX}'`;
+  const scriptRunsSql = (keys: string, startedAfter: string) => `SELECT k.k AS k,
+              sum(CASE WHEN ${scheduled} THEN 1 ELSE 0 END) AS total,
+              sum(CASE WHEN ${scheduled} AND r.status IN ('failed', 'aborted_limit') THEN 1 ELSE 0 END) AS failed,
+              sum(CASE WHEN ${scheduled} AND r.status = 'completed' THEN 1 ELSE 0 END) AS completed
+         FROM (${keys}) k
+         LEFT JOIN script_runs r ON r."scriptName" = k.k AND ${startedAfter}
+         LEFT JOIN script_run_sources s ON s.hash = r."sourceHash"
+        GROUP BY k.k`;
+  const byScript = await statsByKey(
+    ctx,
+    schedules.filter(isScript).map((s: any) => String(s.scriptName)),
+    since,
+    (keys, sinceParam) => ({
+      sqlite: scriptRunsSql(keys, `datetime(r."startedAt") >= datetime(${sinceParam})`),
+      postgres: scriptRunsSql(
+        keys,
+        `CAST(r."startedAt" AS timestamp) >= CAST(${sinceParam} AS timestamp)`,
+      ),
+    }),
   );
-  const bySchedule = new Map<string, RunStats>();
-  for (const r of taskRows) bySchedule.set(String(r.sid), toStats(r));
-  const byScript = new Map<string, RunStats>();
-  for (const r of scriptRows) byScript.set(String(r.sname), toStats(r));
-  const scannedRuns = [...taskRows, ...scriptRows].reduce((n, r) => n + toStats(r).total, 0);
+  const scannedRuns = [...bySchedule.values(), ...byScript.values()].reduce(
+    (n, r) => n + r.total,
+    0,
+  );
 
   const results = schedules.map((s: any) => {
     const stats =
-      (s.targetType === "script" && s.scriptName ? byScript.get(s.scriptName) : bySchedule.get(s.id)) ??
+      (isScript(s) ? byScript.get(String(s.scriptName)) : bySchedule.get(String(s.id))) ??
       { total: 0, failed: 0, completed: 0 };
     const failureRate = stats.total > 0 ? stats.failed / stats.total : 0;
     return {
