@@ -8,7 +8,9 @@ import {
   createAssignedTask,
   createUser,
   readTask,
+  registerLead,
   registerWorker,
+  retireAgent,
   UUID,
 } from "./core-helpers";
 
@@ -156,6 +158,61 @@ async function sessionLogs(ctx: ScenarioContext, taskId: string, owner: string, 
       String(asRecord(response.json).error).includes(field),
       `Log validation error must name ${field}: ${label}`,
     );
+  }
+}
+
+/** An agent token writes logs only into a task its agent holds, even with no active session row. */
+async function sessionLogHolder(ctx: ScenarioContext) {
+  const workerA = await registerWorker(ctx, "log-holder-a");
+  const workerB = await registerWorker(ctx, "log-holder-b");
+  const leadId = await registerLead(ctx, "log-holder");
+  const taskA = await createAssignedTask(ctx, workerA, `log holder A ${ctx.nonce}`);
+  const tokens: Record<string, string> = {};
+  try {
+    for (const agentId of [workerA, workerB, leadId]) {
+      const minted = await ctx.api("POST", `/api/agents/${agentId}/token`, { body: {} });
+      expectStatus(minted, [200], `mint agent token for ${agentId}`);
+      tokens[agentId] = String(asRecord(minted.json).plaintext);
+    }
+    expect(
+      ctx.db.query(sql`SELECT id FROM active_sessions WHERE "taskId" = ${taskA}`).length === 0,
+      "The holder task must have no active session row",
+    );
+    const write = (sessionId: string, apiKey?: string) =>
+      ctx.api("POST", "/api/session-logs", {
+        ...(apiKey ? { apiKey } : {}),
+        body: { sessionId, iteration: 1, taskId: taskA, lines: [`line ${sessionId}`] },
+      });
+    const stored = (sessionId: string) =>
+      ctx.db.query(sql`SELECT id FROM session_logs WHERE "sessionId" = ${sessionId}`).length;
+
+    const foreign = `core-sl-foreign-${ctx.nonce}`;
+    expectStatus(await write(foreign, tokens[workerB]), [403], "agent B writes A's task logs");
+    expect(stored(foreign) === 0, "The refused log batch was stored");
+    for (const [label, sessionId, apiKey] of [
+      ["the holder's token", `core-sl-holder-${ctx.nonce}`, tokens[workerA]],
+      ["a lead token", `core-sl-lead-${ctx.nonce}`, tokens[leadId]],
+      ["the shared key", `core-sl-shared-${ctx.nonce}`, undefined],
+    ] as const) {
+      expectStatus(await write(sessionId, apiKey), [201], `${label} writes the task's logs`);
+      expect(stored(sessionId) === 1, `The log batch from ${label} was not stored`);
+    }
+
+    // The holder still cannot write once another agent owns the task's active session.
+    const session = await ctx.api("POST", "/api/active-sessions", {
+      body: { agentId: workerB, taskId: taskA, triggerType: "task_assigned" },
+    });
+    expectStatus(session, [201], "open agent B's active session on A's task");
+    const mismatched = `core-sl-mismatch-${ctx.nonce}`;
+    expectStatus(await write(mismatched, tokens[workerA]), [403], "holder writes into B's session");
+    expect(stored(mismatched) === 0, "The log batch for another agent's session was stored");
+  } finally {
+    for (const agentId of Object.keys(tokens)) {
+      await ctx.api("DELETE", `/api/agents/${agentId}/token`);
+    }
+    await ctx.api("DELETE", `/api/active-sessions/by-task/${taskA}`);
+    await cancelQuietly(ctx, taskA);
+    await retireAgent(ctx, leadId);
   }
 }
 
@@ -579,6 +636,7 @@ export const coreSessionData: Scenario = {
     });
     await claimTask(ctx, workerId, taskId);
     await sessionLogs(ctx, taskId, owner, stranger);
+    await sessionLogHolder(ctx);
     await sessionCosts(ctx, workerId, taskId, owner);
     await credentialAttribution(ctx, workerId, taskId);
     // Orphan recovery is per agent: a dedicated worker keeps the logs task out of it.
