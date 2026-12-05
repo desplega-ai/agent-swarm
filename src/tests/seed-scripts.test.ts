@@ -29,6 +29,8 @@ import taskFailureAudit from "../be/seed-scripts/catalog/task-failure-audit";
 import waitForTask from "../be/seed-scripts/catalog/wait-for-task";
 import { extractScriptSignature } from "../scripts-runtime/extract-signature";
 import { validateScriptImports } from "../scripts-runtime/import-allowlist";
+import { getTasksHandler } from "../tools/get-tasks";
+import { ownerCtx } from "../tools/task-tool-ctx";
 
 const TEST_DB_PATH = "./test-seed-scripts.sqlite";
 
@@ -350,6 +352,76 @@ describe("seed-scripts catalog", () => {
       }
     } finally {
       await db.run("DELETE FROM agent_tasks WHERE scheduleId = ?", [scheduleId]);
+    }
+  });
+
+  test("schedule-health counts runs from the DB, not task_list rows", async () => {
+    // The live task_list (get-tasks) projects scheduleId away, so a script that
+    // groups its rows by scheduleId reports runs=0 for every schedule.
+    const db = getDbClient();
+    const taskScheduleId = crypto.randomUUID();
+    const scriptScheduleId = crypto.randomUUID();
+    const scriptName = `schedule-health-fixture-${crypto.randomUUID()}`;
+    const now = new Date();
+    const createdAt = now.toISOString();
+    const taskStatuses = ["completed", "completed", "completed", "failed"];
+    for (const status of taskStatuses) {
+      await db.run(
+        `INSERT INTO agent_tasks (id, task, status, scheduleId, createdAt, lastUpdatedAt)
+         VALUES (?, 'Schedule health fixture', ?, ?, ?, ?)`,
+        [crypto.randomUUID(), status, taskScheduleId, createdAt, createdAt],
+      );
+    }
+    // One run outside the 1-day window, in SQLite's space-separated format.
+    const old = new Date(now.getTime() - 3 * 86_400_000).toISOString();
+    for (const [status, startedAt] of [
+      ["completed", createdAt],
+      ["aborted_limit", `${createdAt.slice(0, 10)} ${createdAt.slice(11, 19)}`],
+      ["completed", `${old.slice(0, 10)} ${old.slice(11, 19)}`],
+    ]) {
+      await db.run(
+        `INSERT INTO script_runs (id, agentId, scriptName, source, status, startedAt)
+         VALUES (?, ?, ?, 'x', ?, ?)`,
+        [crypto.randomUUID(), crypto.randomUUID(), scriptName, status, startedAt],
+      );
+    }
+    const ctx = {
+      swarm: {
+        async task_list(args: Record<string, unknown>) {
+          return getTasksHandler(ownerCtx({ agentId: crypto.randomUUID() }), args);
+        },
+        async db_query(args: { sql: string; params?: string[] }) {
+          return { rows: await db.query(args.sql, args.params) };
+        },
+        async schedule_list() {
+          return {
+            schedules: [
+              {
+                id: taskScheduleId,
+                name: "Task schedule",
+                enabled: true,
+                targetType: "agent-task",
+              },
+              {
+                id: scriptScheduleId,
+                name: "Script schedule",
+                enabled: true,
+                targetType: "script",
+                scriptName,
+              },
+            ],
+          };
+        },
+      },
+    };
+    try {
+      const report = await scheduleHealth({ days: 1, publishPage: false }, ctx);
+      const byId = Object.fromEntries(report.schedules.map((s: { id: string }) => [s.id, s]));
+      expect(byId[taskScheduleId]).toMatchObject({ runs: 4, failed: 1, completed: 3 });
+      expect(byId[scriptScheduleId]).toMatchObject({ runs: 2, failed: 1, completed: 1 });
+    } finally {
+      await db.run("DELETE FROM agent_tasks WHERE scheduleId = ?", [taskScheduleId]);
+      await db.run("DELETE FROM script_runs WHERE scriptName = ?", [scriptName]);
     }
   });
 

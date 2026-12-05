@@ -15,6 +15,41 @@ export const argsSchema = z.object({
   publishPage: z.boolean().optional().describe("Publish an authed HTML page (default true)"),
 });
 
+type RunStats = { total: number; failed: number; completed: number };
+
+function rowsToObjects(res: any): any[] {
+  const p = res?.data ?? res;
+  const cols: string[] = p?.columns ?? [];
+  return (p?.rows ?? []).map((r: any) =>
+    Array.isArray(r) ? Object.fromEntries(cols.map((c, i) => [c, r[i]])) : r,
+  );
+}
+
+function toStats(row: any): RunStats {
+  return {
+    total: Number(row.total) || 0,
+    failed: Number(row.failed) || 0,
+    completed: Number(row.completed) || 0,
+  };
+}
+
+// db_query runs the engine's own dialect and each response states it (a
+// response without the field is SQLite). A statement with no portable form
+// carries one text per dialect.
+function createQuery(ctx: any) {
+  let dialect: "sqlite" | "postgres" | undefined;
+  return async (sql: string | { sqlite: string; postgres: string }, params: unknown[]) => {
+    if (typeof sql !== "string" && dialect === undefined) {
+      const probe: any = await ctx.swarm.db_query({ sql: "SELECT 1 AS one" });
+      dialect = (probe?.data ?? probe)?.dialect === "postgres" ? "postgres" : "sqlite";
+    }
+    const text = typeof sql === "string" ? sql : sql[dialect ?? "sqlite"];
+    const res: any = await ctx.swarm.db_query({ sql: text, params });
+    dialect = (res?.data ?? res)?.dialect === "postgres" ? "postgres" : "sqlite";
+    return res;
+  };
+}
+
 /** Per-schedule health check: failure rates and flagging unhealthy schedules. */
 export default async function scheduleHealth(args: any, ctx: any) {
   const parsed = argsSchema.safeParse(args);
@@ -62,24 +97,54 @@ export default async function scheduleHealth(args: any, ctx: any) {
     return result;
   }
 
-  // Get recent tasks to correlate with schedules
-  const taskRes: any = await ctx.swarm.task_list({ createdAfter: since, limit: 2000, includeHeartbeat: true });
-  const taskPayload = taskRes?.data ?? taskRes;
-  const tasks: any[] = taskPayload?.tasks ?? [];
-
-  // Group by scheduleId
-  const bySchedule = new Map<string, { total: number; failed: number; completed: number }>();
-  for (const t of tasks) {
-    if (!t.scheduleId) continue;
-    const entry = bySchedule.get(t.scheduleId) ?? { total: 0, failed: 0, completed: 0 };
-    entry.total++;
-    if (t.status === "failed") entry.failed++;
-    if (t.status === "completed") entry.completed++;
-    bySchedule.set(t.scheduleId, entry);
-  }
+  // Count runs in SQL: `task_list` rows carry no scheduleId, so grouping them
+  // matched nothing and every schedule reported runs=0. Agent-task schedules
+  // count agent_tasks by scheduleId. Script schedules count script_runs by
+  // scriptName (script_runs has no schedule column, so manual runs of the same
+  // script are included).
+  const query = createQuery(ctx);
+  const taskRows = rowsToObjects(
+    await query(
+      `SELECT "scheduleId" AS sid, count(*) AS total,
+              sum(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed,
+              sum(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS completed
+         FROM agent_tasks
+        WHERE "scheduleId" IS NOT NULL AND "createdAt" >= $1
+        GROUP BY "scheduleId"`,
+      [since],
+    ),
+  );
+  // script_runs.startedAt is text with mixed formats in both engines, so it is
+  // normalized before the comparison.
+  const scriptRows = rowsToObjects(
+    await query(
+      {
+        sqlite: `SELECT "scriptName" AS sname, count(*) AS total,
+                        sum(CASE WHEN status IN ('failed', 'aborted_limit') THEN 1 ELSE 0 END) AS failed,
+                        sum(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS completed
+                   FROM script_runs
+                  WHERE "scriptName" IS NOT NULL AND datetime("startedAt") >= datetime($1)
+                  GROUP BY "scriptName"`,
+        postgres: `SELECT "scriptName" AS sname, count(*) AS total,
+                          sum(CASE WHEN status IN ('failed', 'aborted_limit') THEN 1 ELSE 0 END) AS failed,
+                          sum(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS completed
+                     FROM script_runs
+                    WHERE "scriptName" IS NOT NULL AND CAST("startedAt" AS timestamp) >= CAST($1 AS timestamp)
+                    GROUP BY "scriptName"`,
+      },
+      [since],
+    ),
+  );
+  const bySchedule = new Map<string, RunStats>();
+  for (const r of taskRows) bySchedule.set(String(r.sid), toStats(r));
+  const byScript = new Map<string, RunStats>();
+  for (const r of scriptRows) byScript.set(String(r.sname), toStats(r));
+  const scannedRuns = [...taskRows, ...scriptRows].reduce((n, r) => n + toStats(r).total, 0);
 
   const results = schedules.map((s: any) => {
-    const stats = bySchedule.get(s.id) ?? { total: 0, failed: 0, completed: 0 };
+    const stats =
+      (s.targetType === "script" && s.scriptName ? byScript.get(s.scriptName) : bySchedule.get(s.id)) ??
+      { total: 0, failed: 0, completed: 0 };
     const failureRate = stats.total > 0 ? stats.failed / stats.total : 0;
     return {
       id: s.id,
@@ -128,7 +193,7 @@ export default async function scheduleHealth(args: any, ctx: any) {
               totalSchedules: schedules.length,
               flaggedSchedules: flagged.length,
               threshold,
-              scannedTasks: tasks.length,
+              scannedTasks: scannedRuns,
             },
             findings: flagged.map((schedule: any) => ({
               id: `schedule.${schedule.id}`,
