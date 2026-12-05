@@ -348,7 +348,11 @@ export interface AgentsRepository {
   findActiveSessionById(id: string): Promise<ActiveSessionRow | null>;
   findActiveSessionByTask(taskId: string): Promise<ActiveSessionRow | null>;
   /** With `agentId`, every active-session write below touches only that agent's rows. */
-  deleteActiveSessionByTask(taskId: string, agentId?: string): Promise<number>;
+  deleteActiveSessionByTask(
+    taskId: string,
+    agentId?: string,
+    runnerSessionId?: string,
+  ): Promise<number>;
   deleteActiveSessionById(id: string, agentId?: string): Promise<number>;
   deleteActiveSessionsByAgent(agentId: string): Promise<number>;
   deleteActiveSessionsBefore(cutoff: string): Promise<number>;
@@ -893,10 +897,15 @@ export abstract class BaseAgentsRepository implements AgentsRepository {
     );
   }
 
-  async deleteActiveSessionByTask(taskId: string, agentId?: string): Promise<number> {
+  async deleteActiveSessionByTask(
+    taskId: string,
+    agentId?: string,
+    runnerSessionId?: string,
+  ): Promise<number> {
+    const sessionGuard = runnerSessionId ? sql` AND "runnerSessionId" = ${runnerSessionId}` : sql``;
     return (
       await this.db.run(
-        sql`DELETE FROM active_sessions WHERE "taskId" = ${taskId}${ownedBy(agentId)}`,
+        sql`DELETE FROM active_sessions WHERE "taskId" = ${taskId}${ownedBy(agentId)}${sessionGuard}`,
       )
     ).changes;
   }

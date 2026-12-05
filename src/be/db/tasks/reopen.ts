@@ -190,6 +190,11 @@ export async function reopenTask(
       };
     }
 
+    // Clear any lingering active_sessions row left behind by the failed attempt's
+    // wind-down process so the unique active_sessions(taskId) index never refuses
+    // the reopened attempt's immediate session claim.
+    await getStorage().repos.agents.deleteActiveSessionByTask(id);
+
     const scrubbedReason = opts.reason ? scrubSecrets(opts.reason) : undefined;
     try {
       await createLogEntry({
