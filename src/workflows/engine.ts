@@ -103,9 +103,10 @@ export interface WorkflowExecutionOptions {
    * Runs inside the transaction that commits a top-level run (or reuses the
    * day's setup-failure run), after the run row is written. A throw rolls the
    * run back and nothing else happens: no walk, no alert, no telemetry. The
-   * HTTP trigger records its `Idempotency-Key` here.
+   * HTTP trigger records its `Idempotency-Key` here. `admitted` is false for
+   * initial setup/readiness/input failures and cooldown skips, not runtime failures.
    */
-  accept?: (run: { runId: string; skipped: boolean }) => Promise<void>;
+  accept?: (run: { runId: string; skipped: boolean; admitted: boolean }) => Promise<void>;
   /**
    * Return once the run is committed and walk it in the background, as a
    * child run does. By default a top-level start resolves only after the
@@ -174,7 +175,7 @@ export async function startWorkflowExecution(
         failureReason: preflight.failureReason!,
         createdBy: options.requestedByUserId,
       });
-      await options.accept?.({ runId: failure.runId, skipped: false });
+      await options.accept?.({ runId: failure.runId, skipped: false, admitted: false });
       return failure;
     });
     if (recorded) await notifyAutomationPreflightFailure(preflight);
@@ -401,7 +402,7 @@ async function createRunWithInitialState(
       state.status === "failed" && state.preflight
         ? await isFirstWorkflowPreflightFailureToday(workflow.id, runId)
         : undefined;
-    await options.accept?.({ runId, skipped: state.status === "skipped" });
+    await options.accept?.({ runId, skipped: state.status === "skipped", admitted: !state.status });
     return { runId, created: true, preflightAlert, status: state.status };
   });
 }

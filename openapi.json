@@ -14029,6 +14029,17 @@
             "required": true,
             "name": "taskId",
             "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Optional runner session ID guard so a finishing prior attempt cannot delete a newer reopened attempt's active session."
+            },
+            "required": false,
+            "description": "Optional runner session ID guard so a finishing prior attempt cannot delete a newer reopened attempt's active session.",
+            "name": "runnerSessionId",
+            "in": "query"
           }
         ],
         "responses": {
@@ -44529,6 +44540,14 @@
                           },
                           "maxItems": 100,
                           "description": "Dependencies that must complete before this task starts (max 100): existing task UUID strings and/or { key } symbolic references to sibling tasks in this batch."
+                        },
+                        "onDependencyFailed": {
+                          "type": "string",
+                          "enum": [
+                            "cascade",
+                            "hold"
+                          ],
+                          "description": "Policy when a dependency in dependsOn fails or is cancelled: 'cascade' (default) cascade-fails this task; 'hold' leaves this task open so reopening and completing the failed dependency can unblock it."
                         },
                         "agentId": {
                           "type": "string",

@@ -217,6 +217,8 @@ import {
   createKeyedQueue,
   dispatchPrep,
   type KeyedQueue,
+  pruneTaskClaimEpochIfIdle,
+  recordTaskClaimEpoch,
   resolvePrepConcurrency,
   type SerializeStart,
   UNTRACKED_PREP_KEY,
@@ -3016,6 +3018,10 @@ export interface RunningTask {
   taskId: string;
   /** Claim epoch stamped by the server when this attempt was claimed or started. */
   claimEpoch?: number;
+  /** Per-attempt runner session ID used to scope active_sessions deletion. */
+  runnerSessionId?: string;
+  /** Internal latch ensuring `checkCompletedProcesses` finalizes and saves cost at most once. */
+  finalizing?: boolean;
   session: ProviderSession;
   logFile: string;
   startTime: Date;
@@ -3102,6 +3108,12 @@ export interface RunnerState {
   /** Older callers without a mode retain poll delivery. */
   deliveryMode?: DeliveryMode;
   activeTasks: Map<string, RunningTask>;
+  /**
+   * Older attempts displaced by a newer reopened claim for the same `taskId`.
+   * Tracked through settlement so `checkCompletedProcesses` still saves their
+   * cost once and cleans up their scoped active_sessions row.
+   */
+  displacedTasks?: Set<RunningTask>;
   maxConcurrent: number;
   startedAt: number;
   tasksProcessed: number;
@@ -3142,11 +3154,23 @@ export interface RunnerState {
   preparingTasks?: Map<string, Promise<void>>;
   /** Claim epoch for each task currently in background prep, by task id. */
   preparingTaskEpochs?: Map<string, number>;
+  /** Number of in-flight preps per task id, pinning `latestTaskEpochs[taskId]` until all preps exit. */
+  preparingTaskCounts?: Map<string, number>;
+  /**
+   * Highest claim epoch observed per task id. Lifecycle-pinned while any prep
+   * or active attempt for that task id exists and pruned once the task is idle,
+   * so an older paused prep stays invalid even after a newer retry completes.
+   */
+  latestTaskEpochs?: Map<string, number>;
 }
 
-/** The active tasks as the worktree reaper sees them: id plus working dir. */
+/** The active tasks (plus displaced attempts still winding down) as the worktree reaper sees them. */
 export function activeTaskRefs(state: RunnerState): ActiveTaskRef[] {
-  return [...state.activeTasks.values()].map((t) => ({
+  const tasks: RunningTask[] = [...state.activeTasks.values()];
+  if (state.displacedTasks) {
+    for (const displaced of state.displacedTasks) tasks.push(displaced);
+  }
+  return tasks.map((t) => ({
     taskId: t.taskId,
     workingDir: t.workingDir,
   }));
@@ -3704,17 +3728,156 @@ export async function releaseUnconfirmedSessions(
   }
 }
 
-/** Remove an active session by taskId with a bounded retry. */
-async function removeActiveSession(config: ApiConfig, taskId: string): Promise<void> {
+/**
+ * Returns true when `state` has already observed a live, preparing, or
+ * completed attempt for `taskId` whose `claimEpoch` supersedes `claimEpoch`.
+ */
+export function isStaleTaskAttempt(
+  state: Pick<RunnerState, "activeTasks" | "preparingTaskEpochs" | "latestTaskEpochs">,
+  taskId: string,
+  claimEpoch: number | undefined,
+): boolean {
+  const activeEpoch = state.activeTasks.get(taskId)?.claimEpoch;
+  if (activeEpoch !== undefined && (claimEpoch === undefined || claimEpoch <= activeEpoch)) {
+    return true;
+  }
+  const prepEpoch = state.preparingTaskEpochs?.get(taskId);
+  if (prepEpoch !== undefined && (claimEpoch === undefined || claimEpoch < prepEpoch)) {
+    return true;
+  }
+  const latestEpoch = state.latestTaskEpochs?.get(taskId);
+  if (latestEpoch !== undefined && (claimEpoch === undefined || claimEpoch < latestEpoch)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Register a newly spawned attempt in `state.activeTasks`.
+ * - Rejects a stale attempt whose `claimEpoch` is superseded by an active,
+ *   preparing, or already-completed higher-epoch retry, aborting the stale
+ *   attempt and tracking it in `state.displacedTasks` so its cost and scoped
+ *   cleanup still run once.
+ * - When a newer retry supersedes an older attempt in `state.activeTasks`,
+ *   aborts the older attempt and moves it to `state.displacedTasks` so its
+ *   cost is saved once upon settlement.
+ * Returns `true` when `runningTask` was installed as the active attempt.
+ */
+export function registerActiveTask(
+  state: Pick<
+    RunnerState,
+    "activeTasks" | "preparingTaskEpochs" | "latestTaskEpochs" | "displacedTasks"
+  >,
+  runningTask: RunningTask,
+  role: string,
+): boolean {
+  const existing = state.activeTasks.get(runningTask.taskId);
+  if (existing === runningTask) return true;
+
+  const activeEpoch = existing?.claimEpoch;
+  const prepEpoch = state.preparingTaskEpochs?.get(runningTask.taskId);
+  const latestEpoch = state.latestTaskEpochs?.get(runningTask.taskId);
+  let highestKnown: number | undefined;
+  for (const candidate of [activeEpoch, prepEpoch, latestEpoch]) {
+    if (candidate !== undefined && (highestKnown === undefined || candidate > highestKnown)) {
+      highestKnown = candidate;
+    }
+  }
+
+  const staleAgainstActive =
+    activeEpoch !== undefined &&
+    (runningTask.claimEpoch === undefined || runningTask.claimEpoch <= activeEpoch);
+  const staleAgainstHigherClaim =
+    highestKnown !== undefined &&
+    (runningTask.claimEpoch === undefined || runningTask.claimEpoch < highestKnown);
+
+  if (staleAgainstActive || staleAgainstHigherClaim) {
+    console.warn(
+      `[${role}] Rejecting stale active session for task ${runningTask.taskId.slice(0, 8)} (epoch ${runningTask.claimEpoch ?? "?"} superseded by epoch ${highestKnown ?? activeEpoch})`,
+    );
+    runningTask.serverTerminalStatus ??= "reopened";
+    runningTask.session.abort("task_reopened").catch(() => {});
+    if (!runningTask.finalizing) {
+      state.displacedTasks ??= new Set();
+      state.displacedTasks.add(runningTask);
+    }
+    return false;
+  }
+
+  if (existing) {
+    console.warn(
+      `[${role}] Replacing stale active session for reopened task ${runningTask.taskId.slice(0, 8)} (epoch ${existing.claimEpoch ?? "?"} -> ${runningTask.claimEpoch ?? "?"})`,
+    );
+    existing.serverTerminalStatus ??= "reopened";
+    existing.session.abort("task_reopened").catch(() => {});
+    if (!existing.finalizing) {
+      state.displacedTasks ??= new Set();
+      state.displacedTasks.add(existing);
+    }
+  }
+
+  recordTaskClaimEpoch(state, runningTask.taskId, runningTask.claimEpoch);
+  state.activeTasks.set(runningTask.taskId, runningTask);
+  return true;
+}
+
+/**
+ * Guarded task startup path shared by `prepareAndStart` and runner tests:
+ * checks staleness before acquiring `serializeStart`, re-checks inside
+ * `serializeStart` before invoking `spawn()`, and installs the spawned task via
+ * `registerActiveTask`. Returns `{ kind: "stale" }` when a newer claim epoch
+ * superseded this attempt at any point before registration.
+ */
+export async function spawnAndRegisterTaskAttempt(opts: {
+  state: Pick<
+    RunnerState,
+    "activeTasks" | "preparingTaskEpochs" | "latestTaskEpochs" | "displacedTasks"
+  >;
+  serializeStart: SerializeStart;
+  taskId: string | undefined;
+  claimEpoch: number | undefined;
+  role: string;
+  spawn: () => Promise<RunningTask>;
+}): Promise<{ kind: "started"; runningTask: RunningTask } | { kind: "stale" }> {
+  const { state, serializeStart, taskId, claimEpoch, role, spawn } = opts;
+  if (taskId && isStaleTaskAttempt(state, taskId, claimEpoch)) {
+    return { kind: "stale" };
+  }
+  const runningTask = await serializeStart(async () => {
+    if (taskId && isStaleTaskAttempt(state, taskId, claimEpoch)) {
+      return null;
+    }
+    const spawned = await spawn();
+    if (!registerActiveTask(state, spawned, role)) {
+      return null;
+    }
+    return spawned;
+  });
+  if (!runningTask) {
+    return { kind: "stale" };
+  }
+  return { kind: "started", runningTask };
+}
+
+/** Remove an active session by taskId (scoped to runnerSessionId when provided) with a bounded retry. */
+async function removeActiveSession(
+  config: ApiConfig,
+  taskId: string,
+  runnerSessionId?: string,
+): Promise<void> {
   const headers: Record<string, string> = { "X-Agent-ID": config.agentId };
   if (config.apiKey) headers.Authorization = `Bearer ${config.apiKey}`;
+  const query = runnerSessionId ? `?runnerSessionId=${encodeURIComponent(runnerSessionId)}` : "";
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
-      const response = await fetch(`${config.apiUrl}/api/active-sessions/by-task/${taskId}`, {
-        method: "DELETE",
-        headers,
-        signal: AbortSignal.timeout(1_000),
-      });
+      const response = await fetch(
+        `${config.apiUrl}/api/active-sessions/by-task/${taskId}${query}`,
+        {
+          method: "DELETE",
+          headers,
+          signal: AbortSignal.timeout(1_000),
+        },
+      );
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       return;
     } catch (error) {
@@ -6066,6 +6229,7 @@ export async function spawnProviderProcess(
   const runningTask: RunningTask = {
     taskId: effectiveTaskId,
     claimEpoch: opts.claimEpoch,
+    runnerSessionId: opts.runnerSessionId,
     session,
     logFile: opts.logFile,
     startTime: new Date(),
@@ -6358,7 +6522,10 @@ export async function checkCompletedProcesses(
 ): Promise<void> {
   const completedTasks: Array<{
     taskId: string;
+    runningTask: RunningTask;
+    displaced: boolean;
     claimEpoch?: number;
+    runnerSessionId?: string;
     result: ProviderResult;
     triggerType?: string;
     triggerSurface?: string | null;
@@ -6378,33 +6545,48 @@ export async function checkCompletedProcesses(
     serverTerminalStatus?: string;
   }> = [];
 
-  for (const [taskId, task] of state.activeTasks) {
+  const collectSettled = (taskId: string, task: RunningTask, displaced: boolean): void => {
     // Non-blocking check: result is set by a .then() callback when the promise resolves
-    if (task.result !== null) {
-      console.log(
-        `[${role}] Task ${taskId.slice(0, 8)} completed with exit code ${task.result.exitCode} (trigger: ${task.triggerType || "unknown"})`,
-      );
-      completedTasks.push({
-        taskId,
-        claimEpoch: task.claimEpoch,
-        result: task.result,
-        triggerType: task.triggerType,
-        triggerSurface: task.triggerSurface,
-        requestedByUserId: task.requestedByUserId,
-        cursorUpdates: task.cursorUpdates,
-        workingDir: task.workingDir,
-        credentialInfo: task.credentialInfo,
-        harnessProvider: task.harnessProvider,
-        hasLocalEnvironment: task.hasLocalEnvironment,
-        harnessVariant: task.harnessVariant,
-        harnessVariantMeta: task.harnessVariantMeta,
-        model: task.model,
-        resolvedProfile: task.resolvedProfile,
-        durationMs: Date.now() - task.startTime.getTime(),
-        assistantText: task.assistantText,
-        finalProgress: task.finalProgress,
-        serverTerminalStatus: task.serverTerminalStatus,
-      });
+    if (task.result === null || task.finalizing) return;
+    task.finalizing = true;
+    if (displaced) {
+      state.displacedTasks?.delete(task);
+    }
+    console.log(
+      `[${role}] Task ${taskId.slice(0, 8)} completed with exit code ${task.result.exitCode} (trigger: ${task.triggerType || "unknown"}${displaced ? ", displaced" : ""})`,
+    );
+    completedTasks.push({
+      taskId,
+      runningTask: task,
+      displaced,
+      claimEpoch: task.claimEpoch,
+      runnerSessionId: task.runnerSessionId,
+      result: task.result,
+      triggerType: task.triggerType,
+      triggerSurface: task.triggerSurface,
+      requestedByUserId: task.requestedByUserId,
+      cursorUpdates: task.cursorUpdates,
+      workingDir: task.workingDir,
+      credentialInfo: task.credentialInfo,
+      harnessProvider: task.harnessProvider,
+      hasLocalEnvironment: task.hasLocalEnvironment,
+      harnessVariant: task.harnessVariant,
+      harnessVariantMeta: task.harnessVariantMeta,
+      model: task.model,
+      resolvedProfile: task.resolvedProfile,
+      durationMs: Date.now() - task.startTime.getTime(),
+      assistantText: task.assistantText,
+      finalProgress: task.finalProgress,
+      serverTerminalStatus: task.serverTerminalStatus,
+    });
+  };
+
+  for (const [taskId, task] of state.activeTasks) {
+    collectSettled(taskId, task, false);
+  }
+  if (state.displacedTasks) {
+    for (const task of [...state.displacedTasks]) {
+      collectSettled(task.taskId, task, true);
     }
   }
 
@@ -6414,7 +6596,10 @@ export async function checkCompletedProcesses(
     completedTasks.map(
       async ({
         taskId,
+        runningTask,
+        displaced,
         claimEpoch,
+        runnerSessionId,
         result,
         triggerType,
         triggerSurface,
@@ -6661,10 +6846,17 @@ export async function checkCompletedProcesses(
           try {
             await costSave;
             // A local session keeps its active session until the final profile sync below ran.
-            if (apiConfig && !hasLocalEnvironment) await removeActiveSession(apiConfig, taskId);
+            if (apiConfig && !hasLocalEnvironment)
+              await removeActiveSession(apiConfig, taskId, runnerSessionId);
           } finally {
-            state.activeTasks.delete(taskId);
-            if (triggerType === "task_assigned" || triggerType === "task_resumed") {
+            // Only remove our own RunningTask entry: a fast reopen on the same
+            // worker may have already installed a newer attempt for `taskId`.
+            if (state.activeTasks.get(taskId) === runningTask) {
+              state.activeTasks.delete(taskId);
+            }
+            state.displacedTasks?.delete(runningTask);
+            pruneTaskClaimEpochIfIdle(state, taskId);
+            if (!displaced && (triggerType === "task_assigned" || triggerType === "task_resumed")) {
               state.tasksProcessed += 1;
             }
             // Fire-and-forget: a large removal must never hold the loop or shutdown.
@@ -6719,7 +6911,9 @@ export async function checkCompletedProcesses(
     } catch (err) {
       console.warn(`[${role}] ${scrubSecrets(`Profile sync failed: ${err}`)}`);
     } finally {
-      await Promise.all(localCompleted.map((t) => removeActiveSession(apiConfig, t.taskId)));
+      await Promise.all(
+        localCompleted.map((t) => removeActiveSession(apiConfig, t.taskId, t.runnerSessionId)),
+      );
     }
   }
 }
@@ -6881,7 +7075,11 @@ export async function fetchTemplate(
  * path and `preparingTaskEpochs` lifecycle.
  */
 export async function dispatchRunnerTaskPrep<C extends { taskRunnerSessionId: string }>(opts: {
-  state: Pick<RunnerState, "prepConcurrency" | "preparingTasks" | "preparingTaskEpochs">;
+  state: Pick<
+    RunnerState,
+    "prepConcurrency" | "preparingTasks" | "preparingTaskEpochs" | "latestTaskEpochs"
+  > &
+    Partial<Pick<RunnerState, "activeTasks" | "preparingTaskCounts">>;
   locks: KeyedQueue;
   apiConfig: ApiConfig;
   role: string;
@@ -7233,6 +7431,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
   // Initialize runner state for parallel execution
   const state: RunnerState = {
     activeTasks: new Map(),
+    displacedTasks: new Set(),
     deliveryMode: "poll",
     maxConcurrent,
     startedAt: Date.now(),
@@ -7243,6 +7442,8 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
     prepConcurrency: resolvePrepConcurrency(process.env),
     preparingTasks: new Map(),
     preparingTaskEpochs: new Map(),
+    preparingTaskCounts: new Map(),
+    latestTaskEpochs: new Map(),
   };
   console.log(`[${role}] Task prep concurrency: ${state.prepConcurrency}`);
   // Agents create worktrees under /workspace/personal; without it (local dev) the reaper stays off.
@@ -8203,12 +8404,12 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
             undefined,
             task.claimEpoch,
           );
-          await removeActiveSession(apiConfig, task.id);
+          await removeActiveSession(apiConfig, task.id, resumeRunnerSessionId);
           continue;
         }
 
         runningTask.workingDir = resumeCwd;
-        state.activeTasks.set(task.id, runningTask);
+        registerActiveTask(state, runningTask, role);
         state.worktreeReaper?.observe(activeTaskRefs(state)).catch(reaperFailed);
         console.log(
           `[${role}] Resumed task ${task.id.slice(0, 8)} (${state.activeTasks.size}/${state.maxConcurrent} active)`,
@@ -8260,6 +8461,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
     provider: ProviderName,
     err: unknown,
     claimEpoch?: number,
+    runnerSessionId?: string,
   ): Promise<void> => {
     const message = err instanceof Error ? err.message : String(err);
     console.error(
@@ -8280,7 +8482,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
         undefined,
         claimEpoch,
       );
-      await removeActiveSession(apiConfig, taskId);
+      await removeActiveSession(apiConfig, taskId, runnerSessionId);
     } catch (finishErr) {
       console.error(
         `[${role}] Could not fail task ${taskId.slice(0, 8)}: ${scrubSecrets(String(finishErr))}`,
@@ -8841,7 +9043,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
               undefined,
               triggerClaimEpoch,
             );
-            await removeActiveSession(apiConfig, trigger.taskId);
+            await removeActiveSession(apiConfig, trigger.taskId, taskRunnerSessionId);
             return;
           }
 
@@ -8866,52 +9068,72 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
           };
           await Bun.write(logFile, `${JSON.stringify(metadata)}\n`);
 
-          // Spawn without blocking (await to set up session, but process runs async)
-          let runningTask: RunningTask;
+          // Spawn without blocking (await to set up session, but process runs async).
+          // `spawnAndRegisterTaskAttempt` checks staleness before and inside the
+          // `serializeStart` startup lock and installs via `registerActiveTask`.
+          let startOutcome: Awaited<ReturnType<typeof spawnAndRegisterTaskAttempt>>;
           try {
-            runningTask = await serializeStart(() =>
-              spawnProviderProcess(
-                adapter,
-                {
-                  prompt: triggerPrompt,
-                  logFile,
-                  systemPrompt: taskSystemPrompt,
-                  additionalArgs: opts.additionalArgs,
-                  resumeSessionId,
-                  role,
-                  apiUrl,
-                  apiKey,
-                  agentId,
-                  runnerSessionId: taskRunnerSessionId,
-                  iteration,
-                  taskId: trigger.taskId,
-                  triggerSurface: trigger.triggerSurface,
-                  requestedByUserId: trigger.requestedBy?.id,
-                  model: taskModel,
-                  modelTier: taskModelTier,
-                  resolvedModel: (trigger.task as { resolvedModel?: string } | undefined)
-                    ?.resolvedModel,
-                  modelSource: (trigger.task as { modelSource?: string } | undefined)?.modelSource,
-                  effort: taskEffort,
-                  harnessProvider: provider,
-                  cwd: effectiveCwd,
-                  vcsRepo: taskVcsRepo,
-                  contextKey: taskContextKey,
-                  localBlocks: state.modelWindowBlocks,
-                  compositionParts: taskSession.parts,
-                  outputSchema: normalizeOutputSchema(
-                    (trigger.task as { outputSchema?: unknown } | undefined)?.outputSchema,
-                  ),
-                  resolvedProfile: (trigger.task as { resolvedProfile?: string } | undefined)
-                    ?.resolvedProfile,
-                  credentialAllowlist: (
-                    trigger.task as { credentialAllowlist?: Record<string, string[]> } | undefined
-                  )?.credentialAllowlist,
-                  claimEpoch: triggerClaimEpoch,
-                },
-                logDir,
-              ),
-            );
+            startOutcome = await spawnAndRegisterTaskAttempt({
+              state,
+              serializeStart,
+              taskId: trigger.taskId,
+              claimEpoch: triggerClaimEpoch,
+              role,
+              spawn: async () => {
+                const spawned = await spawnProviderProcess(
+                  adapter,
+                  {
+                    prompt: triggerPrompt,
+                    logFile,
+                    systemPrompt: taskSystemPrompt,
+                    additionalArgs: opts.additionalArgs,
+                    resumeSessionId,
+                    role,
+                    apiUrl,
+                    apiKey,
+                    agentId,
+                    runnerSessionId: taskRunnerSessionId,
+                    iteration,
+                    taskId: trigger.taskId,
+                    triggerSurface: trigger.triggerSurface,
+                    requestedByUserId: trigger.requestedBy?.id,
+                    model: taskModel,
+                    modelTier: taskModelTier,
+                    resolvedModel: (trigger.task as { resolvedModel?: string } | undefined)
+                      ?.resolvedModel,
+                    modelSource: (trigger.task as { modelSource?: string } | undefined)
+                      ?.modelSource,
+                    effort: taskEffort,
+                    harnessProvider: provider,
+                    cwd: effectiveCwd,
+                    vcsRepo: taskVcsRepo,
+                    contextKey: taskContextKey,
+                    localBlocks: state.modelWindowBlocks,
+                    compositionParts: taskSession.parts,
+                    outputSchema: normalizeOutputSchema(
+                      (trigger.task as { outputSchema?: unknown } | undefined)?.outputSchema,
+                    ),
+                    resolvedProfile: (trigger.task as { resolvedProfile?: string } | undefined)
+                      ?.resolvedProfile,
+                    credentialAllowlist: (
+                      trigger.task as { credentialAllowlist?: Record<string, string[]> } | undefined
+                    )?.credentialAllowlist,
+                    claimEpoch: triggerClaimEpoch,
+                  },
+                  logDir,
+                );
+                // Attach trigger metadata before `registerActiveTask` exposes the task.
+                spawned.triggerType = trigger.type;
+                spawned.workingDir = effectiveCwd;
+                if (trigger.type === "channel_activity" && trigger.cursorUpdates) {
+                  spawned.cursorUpdates = trigger.cursorUpdates as Array<{
+                    channelId: string;
+                    ts: string;
+                  }>;
+                }
+                return spawned;
+              },
+            });
           } catch (spawnErr) {
             const errMsg = spawnErr instanceof Error ? spawnErr.message : String(spawnErr);
             console.error(
@@ -8931,10 +9153,22 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
                 undefined,
                 triggerClaimEpoch,
               );
-              await removeActiveSession(apiConfig, trigger.taskId);
+              await removeActiveSession(apiConfig, trigger.taskId, taskRunnerSessionId);
             }
             return;
           }
+
+          if (startOutcome.kind === "stale") {
+            if (trigger.taskId) {
+              console.warn(
+                `[${role}] Skipping stale task ${trigger.taskId.slice(0, 8)} (epoch ${triggerClaimEpoch ?? "?"})`,
+              );
+              await removeActiveSession(apiConfig, trigger.taskId, taskRunnerSessionId);
+            }
+            return;
+          }
+
+          const runningTask = startOutcome.runningTask;
 
           ensure({
             id: "worker_process_spawned",
@@ -8952,19 +9186,6 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
             conditions: [{ timeout_ms: 60_000 }], // 1 min: process startup
           });
 
-          // Attach trigger metadata for logging
-          runningTask.triggerType = trigger.type;
-          runningTask.workingDir = effectiveCwd;
-
-          // Attach deferred cursor updates for channel_activity triggers
-          if (trigger.type === "channel_activity" && trigger.cursorUpdates) {
-            runningTask.cursorUpdates = trigger.cursorUpdates as Array<{
-              channelId: string;
-              ts: string;
-            }>;
-          }
-
-          state.activeTasks.set(runningTask.taskId, runningTask);
           state.worktreeReaper?.observe(activeTaskRefs(state)).catch(reaperFailed);
 
           // Pool triggers have no task id before the spawn; their session is
@@ -9006,7 +9227,13 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
           }),
           run: prepareAndStart,
           fail: (claimed, err, claimEpoch) =>
-            failTaskPrep(trigger.taskId, claimed.provider, err, claimEpoch),
+            failTaskPrep(
+              trigger.taskId,
+              claimed.provider,
+              err,
+              claimEpoch,
+              claimed.taskRunnerSessionId,
+            ),
           settled: (key) => {
             pushDelivery.releasePrepNudges(key);
             pushDelivery.wakeWork();

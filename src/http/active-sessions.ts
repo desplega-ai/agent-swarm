@@ -86,6 +86,15 @@ const deleteSessionByTask = route({
   summary: "Delete active session by task ID",
   tags: ["Active Sessions"],
   params: z.object({ taskId: z.string() }),
+  query: z.object({
+    runnerSessionId: z
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "Optional runner session ID guard so a finishing prior attempt cannot delete a newer reopened attempt's active session.",
+      ),
+  }),
   responses: {
     200: { description: "Session deleted", schema: z.object({ deleted: z.boolean() }) },
     403: { description: "Session belongs to another agent" },
@@ -374,11 +383,23 @@ export async function handleActiveSessions(
     const parsed = await deleteSessionByTask.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
     const caller = tokenAgentId(req);
-    if (caller && isForeignRow(await getActiveSessionForTask(parsed.params.taskId), caller)) {
+    const existing = await getActiveSessionForTask(parsed.params.taskId);
+    if (caller && isForeignRow(existing, caller)) {
+      if (
+        parsed.query.runnerSessionId &&
+        existing?.runnerSessionId !== parsed.query.runnerSessionId
+      ) {
+        deleteSessionByTask.respond(res, 200, { deleted: false });
+        return true;
+      }
       jsonError(res, FOREIGN_SESSION_DENIED, 403);
       return true;
     }
-    const deleted = await deleteActiveSession(parsed.params.taskId, caller);
+    const deleted = await deleteActiveSession(
+      parsed.params.taskId,
+      caller,
+      parsed.query.runnerSessionId,
+    );
     deleteSessionByTask.respond(res, 200, { deleted });
     return true;
   }
