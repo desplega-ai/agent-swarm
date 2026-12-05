@@ -347,6 +347,24 @@ const COMMAND_HELP: Record<
       `  ${binName} codex-login --api-url https://swarm.example.com --api-key <api-key>`,
     ].join("\n"),
   },
+  "antigravity-login": {
+    usage: `${binName} antigravity-login [options]`,
+    description:
+      "Authenticate Google Antigravity via OAuth (local browser, remote code paste, or token file import).\nStores credentials in the swarm API config store (`antigravity_oauth_<n>`) for deployed workers.",
+    options: [
+      "  --api-url <url>        Swarm API URL (default: MCP_BASE_URL or http://localhost:3013)",
+      "  --api-key <key>        Swarm API key (default: AGENT_SWARM_API_KEY or API_KEY, falling back to 123123)",
+      "  --slot <n>             Target pool slot (0-100; default: next free slot)",
+      "  --remote               Use remote code paste instead of local browser callback",
+      "  --from-file [path]     Import an existing antigravity-oauth-token file",
+      "  -h, --help             Show this help",
+    ].join("\n"),
+    examples: [
+      `  ${binName} antigravity-login`,
+      `  ${binName} antigravity-login --remote --api-url https://swarm.example.com`,
+      `  ${binName} antigravity-login --from-file`,
+    ].join("\n"),
+  },
   "claude-managed-setup": {
     usage: `${binName} claude-managed-setup [options]`,
     description:
@@ -486,6 +504,7 @@ function printHelp(command?: string) {
     ["db-copy", "Copy a SQLite database into an empty Postgres database"],
     ["docs", "Open documentation (--open to launch in browser)"],
     ["codex-login", "Authenticate Codex via ChatGPT OAuth"],
+    ["antigravity-login", "Authenticate Google Antigravity via OAuth"],
     ["claude-managed-setup", "Bootstrap Anthropic Managed Agents (agent + env + skills)"],
     ["worker-token", "Mint, rotate, or revoke an agent-bound worker token"],
     ["ui-dev", "Open a swarm app or page in a pre-connected dashboard"],
@@ -844,6 +863,10 @@ if (args.showHelp || args.command === "help" || args.command === undefined) {
   const { runCodexLogin } = await import("./commands/codex-login");
   const codexLoginArgs = process.argv.slice(process.argv.indexOf("codex-login") + 1);
   await runCodexLogin(codexLoginArgs);
+} else if (args.command === "antigravity-login") {
+  const { runAntigravityLogin } = await import("./commands/antigravity-login");
+  const agyLoginArgs = process.argv.slice(process.argv.indexOf("antigravity-login") + 1);
+  await runAntigravityLogin(agyLoginArgs);
 } else if (args.command === "codex-session-runner") {
   // Internal subcommand — invoked by CodexSubprocessSession to host a single
   // codex session in a throwaway subprocess. See src/commands/codex-session-runner.ts

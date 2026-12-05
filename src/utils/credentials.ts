@@ -22,6 +22,8 @@ export const CREDENTIAL_POOL_VARS = [
   "AMP_API_KEY",
   "CURSOR_API_KEY",
   "XAI_API_KEY",
+  "ANTIGRAVITY_OAUTH",
+  "GEMINI_API_KEY",
   // The canonical key var of every OpenAI-compatible registry provider
   // (`@desplega/model-catalog`). Aliases are normalized into these by the
   // runner (`normalizeProviderKeyAliases`), so they never pool.
@@ -64,6 +66,7 @@ export const PROVIDER_CREDENTIAL_VARS: Record<string, readonly string[]> = {
   cursor: ["CURSOR_API_KEY"],
   grok: ["XAI_API_KEY", "OPENROUTER_API_KEY"],
   fx: ["OPENROUTER_API_KEY", "OPENAI_API_KEY", "AI_GATEWAY_API_KEY"],
+  antigravity: ["ANTIGRAVITY_OAUTH", "GEMINI_API_KEY"],
   opencode: ["OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"],
 };
 
@@ -113,6 +116,11 @@ export function getModelAwareCredentialVars(provider: string, model?: string): r
   // `helmcode/<id>` never pool an OpenRouter or Anthropic key.
   const direct = providerForModel(model);
   if (direct) return [direct.envVar];
+  if (model.toLowerCase().startsWith("google/")) {
+    return provider === "pi"
+      ? ["GEMINI_API_KEY", "OPENROUTER_API_KEY"]
+      : ["GEMINI_API_KEY", ...base.filter((v) => v !== "OPENAI_API_KEY")];
+  }
   if (model.includes("/")) {
     return base.filter((v) => v !== "OPENAI_API_KEY");
   }
@@ -147,6 +155,9 @@ export function deriveProviderFromKeyType(keyType: string): string {
       return "cursor";
     case "XAI_API_KEY":
       return "grok";
+    case "ANTIGRAVITY_OAUTH":
+    case "GEMINI_API_KEY":
+      return "antigravity";
     case "DEVIN_API_KEY":
       return "devin";
     default:

@@ -191,6 +191,11 @@ export interface ConfigRepository {
    * caller sorts by slot.
    */
   listCodexOauthConfigs(): Promise<{ key: string; value: string; encrypted: number }[]>;
+  /**
+   * Global `antigravity_oauth` and `antigravity_oauth_<digit>...` rows.
+   * Insertion order; the caller sorts by slot.
+   */
+  listAntigravityOauthConfigs(): Promise<{ key: string; value: string; encrypted: number }[]>;
 
   // ---- swarm_repos ----
   /** Ordered by name (unique). */
@@ -448,6 +453,9 @@ export abstract class BaseConfigRepository implements ConfigRepository {
   abstract listSecretConfigs(): Promise<{ key: string; value: string; encrypted: number }[]>;
   /** SQLite GLOB pattern; insertion order. */
   abstract listCodexOauthConfigs(): Promise<{ key: string; value: string; encrypted: number }[]>;
+  abstract listAntigravityOauthConfigs(): Promise<
+    { key: string; value: string; encrypted: number }[]
+  >;
 
   // ---- swarm_repos ----
 

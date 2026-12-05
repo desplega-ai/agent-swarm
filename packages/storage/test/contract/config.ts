@@ -162,6 +162,23 @@ export function configContract(engine: ContractEngine): void {
         "codex_oauth",
         "codex_oauth_10a",
       ]);
+
+      for (const key of [
+        "antigravity_oauth_0",
+        "antigravity_oauth",
+        "antigravity_oauth_x",
+        "antigravity_oauth_2a",
+      ]) {
+        await repo.insertConfig(newConfig({ key }));
+      }
+      await repo.insertConfig(
+        newConfig({ key: "antigravity_oauth_3", scope: "agent", scopeId: "a" }),
+      );
+      expect((await repo.listAntigravityOauthConfigs()).map((r) => r.key)).toEqual([
+        "antigravity_oauth_0",
+        "antigravity_oauth",
+        "antigravity_oauth_2a",
+      ]);
     });
 
     test("repos: insert shape, filters, name order, column update, delete", async () => {

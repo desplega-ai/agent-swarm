@@ -97,6 +97,8 @@ import { handleActiveSessions } from "./active-sessions";
 import { handleAgentLifecycle } from "./agent-lifecycle";
 import { handleAgentFsProxy } from "./agentfs-proxy";
 import { handleAgentRegister, handleAgentsRest } from "./agents";
+import { handleAntigravityOAuthAccounts } from "./antigravity-oauth-accounts";
+import { handleAntigravityOAuthAuth } from "./antigravity-oauth-auth";
 import { handleApiKeys } from "./api-keys";
 import { handleApprovalRequests } from "./approval-requests";
 import { handleApps } from "./apps";
@@ -423,6 +425,8 @@ const httpServer = createHttpServer(async (req, res) => {
         () => handleCodexOAuthDevice(req, res, pathSegments, queryParams),
         () => handleCodexOAuthAccounts(req, res, pathSegments, queryParams),
         () => handleCodexOAuthSlots(req, res, pathSegments, queryParams),
+        () => handleAntigravityOAuthAuth(req, res, pathSegments, queryParams),
+        () => handleAntigravityOAuthAccounts(req, res, pathSegments, queryParams),
         () => handleActiveSessions(req, res, pathSegments, queryParams, myAgentId),
         () => handlePricing(req, res, pathSegments, queryParams, myAgentId),
         () => handleSchedules(req, res, pathSegments, queryParams, myAgentId),

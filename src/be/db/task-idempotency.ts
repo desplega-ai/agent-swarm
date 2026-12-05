@@ -1,6 +1,15 @@
+import { ConstraintViolationError } from "@desplega/storage";
 import { getCurrentRequestUserId } from "../../utils/request-auth-context";
 import { getStorage } from "../storage";
 import { IdempotencyKeyTakenError, sha256 } from "./workflow-idempotency";
+
+function isUniqueViolationError(err: unknown): boolean {
+  if (err instanceof ConstraintViolationError && err.kind === "unique") return true;
+  if (!(err instanceof Error)) return false;
+  if (err.message.includes("UNIQUE constraint failed")) return true;
+  const coded = err as Error & { code?: string; sqlstate?: string; errno?: string };
+  return coded.code === "23505" || coded.sqlstate === "23505" || coded.errno === "23505";
+}
 
 /**
  * Server-side `Idempotency-Key` records for `POST /api/tasks`. A record is
@@ -50,7 +59,54 @@ export async function recordAcceptedTaskCreate(
       updated_by: actor,
     });
   } catch (err) {
-    if (err instanceof Error && err.message.includes("UNIQUE constraint failed")) {
+    if (isUniqueViolationError(err)) {
+      throw new IdempotencyKeyTakenError();
+    }
+    throw err;
+  }
+}
+
+/** One created task recorded under a batch DAG idempotency key, in submission order. */
+export interface TaskBatchIdempotencyEntry {
+  taskId: string;
+  key?: string;
+}
+
+export async function findAcceptedTaskBatchCreate(
+  claim: TaskIdempotencyClaim,
+): Promise<{ fingerprint: string; entries: TaskBatchIdempotencyEntry[] } | null> {
+  const row = await getStorage().repos.tasks.findTaskBatchIdempotencyKey(
+    claim.principal,
+    sha256(claim.key),
+  );
+  if (!row) return null;
+  const entries = JSON.parse(row.entriesJson) as TaskBatchIdempotencyEntry[];
+  return { fingerprint: row.requestFingerprint, entries };
+}
+
+/**
+ * Record the created tasks of an atomic batch plan. Call it inside the same
+ * transaction that inserts all tasks: a rollback drops every task and this
+ * record together. Throws `IdempotencyKeyTakenError` on concurrent winner.
+ */
+export async function recordAcceptedTaskBatchCreate(
+  claim: TaskIdempotencyClaim,
+  entries: TaskBatchIdempotencyEntry[],
+): Promise<void> {
+  const actor = getCurrentRequestUserId() ?? null;
+  try {
+    await getStorage().repos.tasks.insertTaskBatchIdempotencyKey({
+      id: crypto.randomUUID(),
+      principal: claim.principal,
+      keyHash: sha256(claim.key),
+      requestFingerprint: claim.fingerprint,
+      entriesJson: JSON.stringify(entries),
+      createdAt: new Date().toISOString(),
+      created_by: actor,
+      updated_by: actor,
+    });
+  } catch (err) {
+    if (isUniqueViolationError(err)) {
       throw new IdempotencyKeyTakenError();
     }
     throw err;

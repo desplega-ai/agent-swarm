@@ -19,6 +19,7 @@ const EM_DASH = "\u2014";
 
 /** The prompt v2 block set. Every entry is registered under category "system". */
 const SYSTEM_TEMPLATES = [
+  "system.agent.antigravity.first_message",
   "system.agent.communication",
   "system.agent.communication.remote",
   "system.agent.compaction.goal_reminder",
@@ -130,11 +131,11 @@ describe("Session templates: registration", () => {
     expect(sessionSystemEventTypes("session")).toEqual([...SESSION_TEMPLATES].sort());
   });
 
-  test("registers 44 system and session templates in total", () => {
+  test("registers 45 system and session templates in total", () => {
     const all = getAllTemplateDefinitions();
     const sessionSystem = all.filter((d) => d.category === "system" || d.category === "session");
-    // 39 system blocks + 5 session composites.
-    expect(sessionSystem.length).toBe(44);
+    // 40 system blocks + 5 session composites.
+    expect(sessionSystem.length).toBe(45);
   });
 
   test("drops the v1 blocks that prompt v2 deleted", () => {

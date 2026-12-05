@@ -216,6 +216,7 @@ export async function dispatchDeferredTaskWait(
     // that settled earlier already got its follow-up, and a member that settles
     // concurrently keeps its follow-up rather than risk a silent drop.
     if (triggerTaskId && resolved.matchedTaskIds.includes(triggerTaskId)) {
+      const triggerRow = await repo.findTaskById(triggerTaskId);
       await createLogEntry({
         eventType: DEFERRED_WAIT_WOKE_EVENT,
         taskId: triggerTaskId,
@@ -226,6 +227,8 @@ export async function dispatchDeferredTaskWait(
           wakeTaskId: task.id,
           wakeAgentId: task.agentId ?? null,
           mode: resolved.mode,
+          triggerFinishedAt: triggerRow?.finishedAt ?? null,
+          triggerClaimEpoch: triggerRow?.claimEpoch ?? null,
         },
       });
     }

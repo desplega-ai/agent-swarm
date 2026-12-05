@@ -32,7 +32,14 @@ export interface SkillFsEntry {
   files: { path: string; content: string; isBinary: boolean }[];
 }
 
-export type SkillHarnessTarget = "claude" | "pi" | "codex" | "opencode" | "agents" | "all";
+export type SkillHarnessTarget =
+  | "claude"
+  | "pi"
+  | "codex"
+  | "opencode"
+  | "antigravity"
+  | "agents"
+  | "all";
 
 /**
  * Marker file written into every swarm-managed skill directory. Cleanup
@@ -131,6 +138,9 @@ export function writeSkillsToFilesystem(
   }
   if (harnessType === "opencode" || harnessType === "all") {
     skillDirs.push(join(home, ".opencode", "skills"));
+  }
+  if (harnessType === "antigravity" || harnessType === "all") {
+    skillDirs.push(join(home, ".gemini", "config", "skills"));
   }
   if (harnessType === "agents" || harnessType === "all") {
     skillDirs.push(join(home, ".agents", "skills"));

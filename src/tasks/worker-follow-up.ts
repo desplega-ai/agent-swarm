@@ -494,20 +494,50 @@ type DeferredWake = { scheduleId: string; waiterTaskId: string | null; wakeTaskI
  * the event-bus listener claims first, its commit is visible here because our
  * reconcile only returns after its own claim attempt lost to that commit.
  */
-async function findDeferredWakeFor(taskId: string, agentId: string): Promise<DeferredWake | null> {
+async function findDeferredWakeFor(task: AgentTask, agentId: string): Promise<DeferredWake | null> {
+  const taskId = task.id;
   try {
     await reconcileDeferredTaskWaits(taskId);
+    const reopenLogs = await getLogsByTaskIdAndEventType(taskId, "task_reopened");
+    let latestReopenAt: string | null = null;
+    for (const reopenLog of reopenLogs) {
+      if (!latestReopenAt || reopenLog.createdAt > latestReopenAt) {
+        latestReopenAt = reopenLog.createdAt;
+      }
+    }
+    const currentFinishedAt = task.finishedAt ?? null;
+    const currentClaimEpoch = task.claimEpoch ?? null;
+
     for (const log of await getLogsByTaskIdAndEventType(taskId, DEFERRED_WAIT_WOKE_EVENT)) {
       const meta = JSON.parse(log.metadata ?? "{}") as Partial<DeferredWake> & {
         wakeAgentId?: string | null;
+        triggerFinishedAt?: string | null;
+        triggerClaimEpoch?: number | null;
       };
-      if (meta.wakeAgentId === agentId && meta.scheduleId && meta.wakeTaskId) {
-        return {
-          scheduleId: meta.scheduleId,
-          waiterTaskId: meta.waiterTaskId ?? null,
-          wakeTaskId: meta.wakeTaskId,
-        };
+      if (meta.wakeAgentId !== agentId || !meta.scheduleId || !meta.wakeTaskId) continue;
+
+      // Match the wake record to the current settlement so a prior attempt's
+      // wake (retained in agent_log history) does not suppress a reopened retry's follow-up.
+      if (meta.triggerFinishedAt !== undefined && meta.triggerFinishedAt !== null) {
+        if (currentFinishedAt !== null && meta.triggerFinishedAt !== currentFinishedAt) continue;
       }
+      if (
+        meta.triggerClaimEpoch !== undefined &&
+        meta.triggerClaimEpoch !== null &&
+        currentClaimEpoch !== null &&
+        meta.triggerClaimEpoch !== currentClaimEpoch
+      ) {
+        continue;
+      }
+      if (latestReopenAt && log.createdAt < latestReopenAt) {
+        continue;
+      }
+
+      return {
+        scheduleId: meta.scheduleId,
+        waiterTaskId: meta.waiterTaskId ?? null,
+        wakeTaskId: meta.wakeTaskId,
+      };
     }
   } catch (err) {
     // Fail open: a broken lookup must never drop the follow-up.
@@ -709,7 +739,7 @@ export async function createWorkerTaskFollowUp(args: {
   // wake-up task does not carry the rejected id or the reason.
   const wake =
     followUpAgentId && !instructions && !chainRejection
-      ? await findDeferredWakeFor(task.id, followUpAgentId)
+      ? await findDeferredWakeFor(task, followUpAgentId)
       : null;
   if (wake) {
     try {

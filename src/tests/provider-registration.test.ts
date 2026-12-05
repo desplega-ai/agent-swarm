@@ -214,10 +214,10 @@ const bootstrapBlock = entrypoint.slice(
   entrypoint.indexOf(bootstrapEnd),
 );
 const codexHomeAssignment = 'WORKER_CODEX_HOME="/home/worker/.codex"';
-const isolatedBootstrapBlock = bootstrapBlock.replace(
-  codexHomeAssignment,
-  'WORKER_CODEX_HOME="$TEST_WORKER_CODEX_HOME"',
-);
+const agyDirAssignment = 'WORKER_AGY_DIR="/home/worker/.gemini/antigravity-cli"';
+const isolatedBootstrapBlock = bootstrapBlock
+  .replace(codexHomeAssignment, 'WORKER_CODEX_HOME="$TEST_WORKER_CODEX_HOME"')
+  .replace(agyDirAssignment, 'WORKER_AGY_DIR="$TEST_WORKER_AGY_DIR"');
 if (isolatedBootstrapBlock === bootstrapBlock) {
   throw new Error(`Could not isolate entrypoint assignment: ${codexHomeAssignment}`);
 }
@@ -239,6 +239,7 @@ const BOOTSTRAP: Record<ProviderName, { expect: string } | { exempt: string }> =
   "claude-managed": { expect: "Warning: claude-managed provider missing:" },
   devin: { expect: "Warning: devin provider missing DEVIN_API_KEY / DEVIN_ORG_ID" },
   codex: { expect: "Warning: codex provider has no auth.json yet" },
+  antigravity: { expect: "Warning: antigravity provider has no credentials yet" },
   acp: {
     exempt:
       "KNOWN GAP (#1559): no acp branch, so it falls into the claude else branch and prints the claude warning.",
@@ -256,6 +257,7 @@ async function runCredentialBootstrap(provider: string): Promise<{
         PATH: process.env.PATH ?? "",
         HOME: join(testRoot, "home"),
         TEST_WORKER_CODEX_HOME: join(testRoot, "codex"),
+        TEST_WORKER_AGY_DIR: join(testRoot, "antigravity"),
         HARNESS_PROVIDER: provider,
         API_KEY: "",
         MCP_BASE_URL: "",

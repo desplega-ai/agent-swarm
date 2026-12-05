@@ -239,6 +239,14 @@ export const registerStoreProgressTool = (server: McpServer) => {
           .describe(
             "On an already-terminal task, overwrite explicitly provided output and/or failureReason text while preserving status and finishedAt and without replaying events, memory writes, follow-up creation, business-use ensure, or capacity updates. Differing terminal text is otherwise discarded and reported as a failure.",
           ),
+        claimEpoch: z
+          .number()
+          .int()
+          .min(0)
+          .optional()
+          .describe(
+            "Claim epoch from task dispatch (or X-Task-Claim-Epoch header); rejects stale progress or settlement writes from an earlier attempt after reopen.",
+          ),
         // Phase 11: `costData` removed. The harness adapter is the sole
         // writer of `session_costs` (see POST /api/session-costs in the
         // runner). If a payload still includes the field, Zod's
@@ -260,6 +268,7 @@ export const registerStoreProgressTool = (server: McpServer) => {
         persistMemory,
         chainedTaskId,
         force,
+        claimEpoch,
       },
       requestInfo,
       _meta,
@@ -346,6 +355,18 @@ export const registerStoreProgressTool = (server: McpServer) => {
         }
         const foreignError = await foreignTaskWriteError(caller, target, requestInfo.sourceTaskId);
         if (foreignError) return toolErr(foreignError);
+        const preEffectiveClaimEpoch =
+          (requestInfo.sourceTaskId === taskId ? requestInfo.taskClaimEpoch : undefined) ??
+          claimEpoch;
+        const preCurrentEpoch = target.claimEpoch ?? 0;
+        if (
+          (preEffectiveClaimEpoch !== undefined && preEffectiveClaimEpoch !== preCurrentEpoch) ||
+          ((target.reopenCount ?? 0) > 0 && preEffectiveClaimEpoch !== preCurrentEpoch)
+        ) {
+          return toolErr(
+            `Stale task claim epoch for task "${taskId}": expected ${preCurrentEpoch}, got ${preEffectiveClaimEpoch ?? "none"}.`,
+          );
+        }
 
         const configs = await getResolvedConfig(requestInfo.agentId ?? undefined);
         const configValue = (key: string) => configs.find((c) => c.key === key)?.value?.trim();
@@ -456,6 +477,21 @@ export const registerStoreProgressTool = (server: McpServer) => {
         );
         if (foreignError) {
           return { success: false, message: foreignError };
+        }
+
+        const effectiveClaimEpoch =
+          (requestInfo.sourceTaskId === existingTask.id ? requestInfo.taskClaimEpoch : undefined) ??
+          claimEpoch;
+        const currentEpoch = existingTask.claimEpoch ?? 0;
+        const staleEpoch =
+          (effectiveClaimEpoch !== undefined && effectiveClaimEpoch !== currentEpoch) ||
+          ((existingTask.reopenCount ?? 0) > 0 && effectiveClaimEpoch !== currentEpoch);
+        if (staleEpoch) {
+          return {
+            success: false,
+            message: `Stale task claim epoch for task "${taskId}": expected ${currentEpoch}, got ${effectiveClaimEpoch ?? "none"}.`,
+            task: existingTask,
+          };
         }
 
         let updatedTask = existingTask;
