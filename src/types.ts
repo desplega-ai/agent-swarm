@@ -967,6 +967,9 @@ export const TaskSlackParticipantsSchema = z.object({
 });
 export type TaskSlackParticipants = z.infer<typeof TaskSlackParticipantsSchema>;
 
+export const TaskDependencyFailurePolicySchema = z.enum(["cascade", "hold"]);
+export type TaskDependencyFailurePolicy = z.infer<typeof TaskDependencyFailurePolicySchema>;
+
 export const AgentTaskSchema = z
   .object({
     id: z.uuid(),
@@ -995,6 +998,21 @@ export const AgentTaskSchema = z
     // body accepts arbitrary strings and the DB stores them verbatim, so a
     // uuid pin here would make response validation reject honest rows.
     dependsOn: z.array(z.string()).default([]),
+    onDependencyFailed: TaskDependencyFailurePolicySchema.default("cascade").describe(
+      "Policy when a dependency in `dependsOn` fails or is cancelled: `cascade` (default) cascade-fails this task; `hold` leaves this task open so reopening and completing the failed dependency can unblock it.",
+    ),
+    claimEpoch: z
+      .number()
+      .int()
+      .min(0)
+      .optional()
+      .describe("Monotonic claim/reopen epoch incremented on each start, claim, and reopen."),
+    reopenCount: z
+      .number()
+      .int()
+      .min(0)
+      .optional()
+      .describe("Number of times this task has been reopened in place after failure."),
 
     // Acceptance tracking
     offeredTo: z.string().optional(), // Agent the task was offered to
@@ -1190,6 +1208,7 @@ export const CreateTaskOptionsSchema = z.object({
   tags: z.array(z.string()).optional(),
   priority: z.number().int().min(0).max(100).optional(),
   dependsOn: z.array(z.string()).optional(),
+  onDependencyFailed: TaskDependencyFailurePolicySchema.optional(),
   offeredTo: z.string().optional(),
   /** Explicitly set initial status. */
   status: z.enum(["draft", "backlog", "unassigned"]).optional(),
@@ -2179,6 +2198,10 @@ export const AgentLogEventTypeSchema = z.enum([
   "task_model_group_resolved",
   // Reboot sweep moved a never-started dependent from the swept task to its retry
   "task_dependency_repointed",
+  // A dependent with onDependencyFailed="hold" stayed open when a dependency failed or was cancelled
+  "task_dependency_held",
+  // A failed task was reopened in place back to pending or unassigned
+  "task_reopened",
   "task_released",
   // A settled task's settlement fired a deferred wait (metadata names the waiter)
   "task_deferred_wait_woke",

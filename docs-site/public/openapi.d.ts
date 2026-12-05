@@ -17525,6 +17525,7 @@ export interface paths {
                     /** @description Search task text and title by word or phrase, with a prefix match on the last word, or a task id by prefix. Not a substring match: '2443' does not find '12443', and '%' and '_' are not wildcards. */
                     search?: string;
                     includeHeartbeat?: "true" | "false";
+                    readyOnly?: "true" | "false";
                     createdAfter?: string;
                     createdBefore?: string;
                     source?: string;
@@ -17669,6 +17670,11 @@ export interface paths {
                         tags?: string[];
                         priority?: number;
                         dependsOn?: string[];
+                        /**
+                         * @description Policy when a dependency in `dependsOn` fails or is cancelled: `cascade` (default) cascade-fails this task; `hold` leaves this task open so reopening and completing the failed dependency can unblock it.
+                         * @enum {string}
+                         */
+                        onDependencyFailed?: "cascade" | "hold";
                         offeredTo?: string;
                         dir?: string;
                         /** @description A registered repo (`swarm_repos`), as `owner/repo` or its URL. The worker clones or refreshes it and loads its `CLAUDE.md`. Stored as the registered repo's URL; an unregistered or ambiguous repo is a 400. */
@@ -17760,6 +17766,217 @@ export interface paths {
                                 id: string;
                                 name: string;
                             };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tasks/batch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create a batch DAG of tasks atomically
+         * @description Creates 1-50 tasks with optional symbolic plan keys and intra-plan or external UUID dependencies in a single storage transaction. Validates unknown keys, duplicate keys, cycles, external dependencies, models, profiles, routing, and permissions before writing any task.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /** @description Optional client-generated key, 1-255 visible ASCII characters (a UUID works). The first request the server accepts under a key creates all tasks in the plan atomically (a replay returns those tasks as they are now); a retry with the same key and an equivalent body gets that request's status and body back (with `Idempotent-Replayed: true`) and changes nothing. The key is scoped to the caller's identity and this operation; it is not a credential. The same key with a different body is a 409. A request rejected before it is accepted (validation, auth, not found, disabled) does not use up the key. Accepted keys do not expire. */
+                    "Idempotency-Key"?: string;
+                };
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        /** @description Ordered list of task specs forming a DAG (1-50 tasks). */
+                        tasks: {
+                            /** @description Optional symbolic local key within this plan (e.g. 'fix', 'review'). Unique within the plan and referenced by sibling tasks via dependsOn: [{ key }]. Distinct from assetKey (AgentTask.key). */
+                            key?: string;
+                            /** @description The task description. */
+                            task: string;
+                            /** @description Dependencies that must complete before this task starts (max 100): existing task UUID strings and/or { key } symbolic references to sibling tasks in this batch. */
+                            dependsOn?: (string | {
+                                /** @description Symbolic key of another task in this same plan. */
+                                key: string;
+                            })[];
+                            /** @description Explicit agent ID to assign or offer this task to. Omit to create an unassigned pool task. */
+                            agentId?: string;
+                            /**
+                             * @description Why this agent was selected. Required when agentId is supplied; omit for pool routing.
+                             * @enum {string}
+                             */
+                            routingReason?: "skill" | "continuity" | "overflow" | "human_pinned" | "reroute_fault";
+                            /** @description Why this worker fits the task. On MCP, required when agentId is supplied (10-200 chars trimmed). */
+                            routingNote?: string;
+                            /** @description If true, offer the task to agentId instead of direct assignment. Requires agentId. */
+                            offerMode?: boolean;
+                            /** @description Task type (e.g. 'bug', 'feature', 'review'). */
+                            taskType?: string;
+                            /** @description Tags for filtering. */
+                            tags?: string[];
+                            /** @description Capabilities required for pool routing. */
+                            requiredCapabilities?: string[];
+                            /** @description If true, only Lead agents may be assigned, offered, or claim this task. */
+                            leadOnly?: boolean;
+                            /** @description Priority 0-100 (default: 50). */
+                            priority?: number;
+                            /**
+                             * Format: uuid
+                             * @description Parent task ID for session and context inheritance. Overrides plan-level parentTaskId.
+                             */
+                            parentTaskId?: string;
+                            /** @description Working directory (absolute path). */
+                            dir?: string;
+                            /** @description VCS repo identifier (e.g. 'owner/repo' or repo URL). */
+                            vcsRepo?: string;
+                            /** @description Concrete model override for this task. */
+                            model?: string;
+                            /**
+                             * @description Deprecated portable model tier.
+                             * @enum {string}
+                             */
+                            modelTier?: "smol" | "regular" | "smart" | "ultra";
+                            /** @description Accept a model id not listed in the model catalog. */
+                            allowCustomModel?: boolean;
+                            /**
+                             * @description Reasoning effort override for this task.
+                             * @enum {string}
+                             */
+                            effort?: "off" | "low" | "medium" | "high" | "xhigh" | "max";
+                            /** @description Model profile name. */
+                            profile?: string;
+                            /** @description Model group name. */
+                            modelGroup?: string;
+                            /** @description Slack channel ID for progress updates. Set together with slackThreadTs. */
+                            slackChannelId?: string;
+                            /** @description Slack thread timestamp. Required with slackChannelId. */
+                            slackThreadTs?: string;
+                            /** @description Slack user ID of the original requester. */
+                            slackUserId?: string;
+                            /** @description Explicitly route this task's Slack updates to a different channel/thread than its parent. Requires slackChannelId and slackThreadTs. */
+                            overrideSlackContext?: boolean;
+                            /** @description Registered requester ID (32 lowercase hexadecimal characters). */
+                            requestedByUserId?: string;
+                            followUpConfig?: components["schemas"]["FollowUpConfig"] & unknown;
+                            /** @description Optional JSON Schema the assignee's final output must satisfy. */
+                            outputSchema?: {
+                                [key: string]: unknown;
+                            };
+                            /** @description Logical asset namespace key stored on AgentTask.key (inherits parent namespace when omitted). Separate from symbolic plan key. */
+                            assetKey?: string;
+                            /**
+                             * @description Task origin source (default: 'api').
+                             * @enum {string}
+                             */
+                            source?: "mcp" | "slack" | "api" | "ui" | "github" | "gitlab" | "azure-devops" | "bitbucket" | "agentmail" | "system" | "schedule" | "workflow" | "linear" | "jira" | "comb" | "chat" | "alert";
+                            /** @description External conversation or tracker context key. */
+                            contextKey?: string;
+                        }[];
+                        /** @description Optional plan-level idempotency key (1-255 visible ASCII chars). May also be passed via the Idempotency-Key HTTP header. */
+                        idempotencyKey?: string;
+                        /**
+                         * Format: uuid
+                         * @description Optional default parentTaskId for tasks in this plan that omit parentTaskId.
+                         */
+                        parentTaskId?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Idempotent replay of an accepted task plan */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            tasks: components["schemas"]["AgentTask"][];
+                            keyMap: {
+                                [key: string]: string;
+                            };
+                            replayed: boolean;
+                        };
+                    };
+                };
+                /** @description Task plan created atomically */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            tasks: components["schemas"]["AgentTask"][];
+                            keyMap: {
+                                [key: string]: string;
+                            };
+                            replayed: boolean;
+                        };
+                    };
+                };
+                /** @description Validation error, unknown field, duplicate/unknown plan key, dependency cycle, missing/failed/cancelled dependency, unknown agent/model/repo, or malformed/conflicting Idempotency-Key */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Parent/session/dependency access denied, unauthorized chat-thread or Slack-thread binding, routing requirements reject an assignment, or an Idempotency-Key replay of tasks whose session the caller can no longer read */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Idempotency-Key was already used for a different request */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description One or more tasks created under this Idempotency-Key were deleted */
+                410: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Task creation blocked by an extension */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: string;
+                            extension: {
+                                id: string;
+                                name: string;
+                            };
+                            taskIndex?: number;
                         };
                     };
                 };
@@ -17959,6 +18176,86 @@ export interface paths {
                     };
                 };
                 /** @description Task not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tasks/{id}/reopen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reopen a failed task in place
+         * @description Transitions a `failed` task back to `pending` (if assigned to an existing agent, or when `agentId` is given) or `unassigned` (if unassigned, if the previous assignee no longer exists, or when `unassign: true`). Clears terminal fields (`finishedAt`, `failureReason`, `statusKind`, `output`, `notifiedAt`) while recording a `task_reopened` history entry. Refuses non-failed tasks and workflow-owned tasks (`workflowRunId` / `workflowRunStepId`).
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        reason?: string;
+                        unassign?: boolean;
+                        agentId?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Task reopened */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {boolean} */
+                            success: true;
+                            task: components["schemas"]["AgentTask"];
+                        };
+                    };
+                };
+                /** @description Validation error, task is not failed, task is workflow-owned, or target agent is an extension identity */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Caller does not own this task, agent caller is neither a lead nor the task creator, or target agent violates task routing affinity */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Task or target agent not found */
                 404: {
                     headers: {
                         [name: string]: unknown;
@@ -18666,6 +18963,7 @@ export interface paths {
                 content: {
                     "application/json": {
                         progress: string;
+                        claimEpoch?: number;
                     };
                 };
             };
@@ -18693,6 +18991,15 @@ export interface paths {
                 };
                 /** @description Task not found */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Stale task claim epoch */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -18740,6 +19047,7 @@ export interface paths {
                         force?: boolean;
                         /** @enum {string} */
                         provider?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity";
+                        claimEpoch?: number;
                     };
                 };
             };
@@ -34246,6 +34554,16 @@ export interface components {
             priority: number;
             /** @default [] */
             dependsOn: string[];
+            /**
+             * @description Policy when a dependency in `dependsOn` fails or is cancelled: `cascade` (default) cascade-fails this task; `hold` leaves this task open so reopening and completing the failed dependency can unblock it.
+             * @default cascade
+             * @enum {string}
+             */
+            onDependencyFailed: "cascade" | "hold";
+            /** @description Monotonic claim/reopen epoch incremented on each start, claim, and reopen. */
+            claimEpoch?: number;
+            /** @description Number of times this task has been reopened in place after failure. */
+            reopenCount?: number;
             offeredTo?: string;
             /** Format: date-time */
             offeredAt?: string;
@@ -35124,7 +35442,7 @@ export interface components {
             /** Format: uuid */
             id: string;
             /** @enum {string} */
-            eventType: "agent_joined" | "agent_status_change" | "agent_left" | "task_created" | "task_status_change" | "task_progress" | "task_steering" | "task_offered" | "task_accepted" | "task_rejected" | "task_claimed" | "task_claim_rejected_affinity" | "task_dispatch_rejected_affinity" | "task_authorization_rejected" | "task_recovery_authorization" | "task_model_group_resolved" | "task_dependency_repointed" | "task_released" | "task_deferred_wait_woke" | "task_follow_up_suppressed" | "task_follow_up_gate_shadow" | "task_citation_check_refused" | "task_ui_spec_check_refused" | "task_ui_script_action_failed" | "channel_message" | "service_registered" | "service_unregistered" | "service_status_change" | "budget.upserted" | "budget.deleted" | "pricing.inserted" | "pricing.deleted" | "pricing.refresh" | "pricing.refresh.failed" | "task_superseded" | "slack_delivery";
+            eventType: "agent_joined" | "agent_status_change" | "agent_left" | "task_created" | "task_status_change" | "task_progress" | "task_steering" | "task_offered" | "task_accepted" | "task_rejected" | "task_claimed" | "task_claim_rejected_affinity" | "task_dispatch_rejected_affinity" | "task_authorization_rejected" | "task_recovery_authorization" | "task_model_group_resolved" | "task_dependency_repointed" | "task_dependency_held" | "task_reopened" | "task_released" | "task_deferred_wait_woke" | "task_follow_up_suppressed" | "task_follow_up_gate_shadow" | "task_citation_check_refused" | "task_ui_spec_check_refused" | "task_ui_script_action_failed" | "channel_message" | "service_registered" | "service_unregistered" | "service_status_change" | "budget.upserted" | "budget.deleted" | "pricing.inserted" | "pricing.deleted" | "pricing.refresh" | "pricing.refresh.failed" | "task_superseded" | "slack_delivery";
             agentId?: string;
             taskId?: string;
             oldValue?: string;

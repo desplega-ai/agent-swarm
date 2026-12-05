@@ -45,7 +45,10 @@ export interface IdempotencyKeyRequest {
  * that key, so this keeps their keys apart (it is not an access boundary; the
  * swarm key may act as any agent). A guest page session has no identity.
  */
-function idempotencyPrincipal(req: IncomingMessage, myAgentId: string | undefined): string | null {
+export function idempotencyPrincipal(
+  req: IncomingMessage,
+  myAgentId: string | undefined,
+): string | null {
   const auth = getRequestAuth(req);
   switch (auth?.kind) {
     case "user":

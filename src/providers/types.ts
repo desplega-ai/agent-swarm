@@ -164,6 +164,8 @@ export interface ProviderSessionConfig {
   role: string;
   agentId: string;
   taskId: string;
+  /** Claim epoch stamped by the server when this attempt was claimed or started. */
+  claimEpoch?: number;
   apiUrl: string;
   apiKey: string;
   cwd: string;

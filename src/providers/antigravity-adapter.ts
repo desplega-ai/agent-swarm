@@ -157,6 +157,9 @@ export function buildAntigravityMcpConfig(config: {
   apiUrl: string;
   apiKey: string;
   agentId: string;
+  taskId?: string;
+  claimEpoch?: number;
+  contextKey?: string;
   traceHeaders?: Record<string, string>;
   installedServers?: Record<string, Record<string, unknown>> | null;
 }): { mcpServers: Record<string, Record<string, unknown>> } {
@@ -164,6 +167,9 @@ export function buildAntigravityMcpConfig(config: {
   const headers: Record<string, string> = {
     Authorization: `Bearer ${config.apiKey}`,
     "X-Agent-ID": config.agentId,
+    ...(config.taskId ? { "X-Source-Task-Id": config.taskId } : {}),
+    ...(config.claimEpoch !== undefined ? { "X-Task-Claim-Epoch": String(config.claimEpoch) } : {}),
+    ...(config.contextKey ? { "X-Context-Key": config.contextKey } : {}),
     ...(config.traceHeaders ?? {}),
   };
   const mcpServers: Record<string, Record<string, unknown>> = {};
@@ -1034,6 +1040,9 @@ export class AntigravityAdapter implements ProviderAdapter {
         apiUrl: config.apiUrl,
         apiKey: config.apiKey,
         agentId: config.agentId,
+        taskId: config.taskId,
+        claimEpoch: config.claimEpoch,
+        contextKey: config.contextKey,
         traceHeaders: config.traceHeaders,
         installedServers,
       });

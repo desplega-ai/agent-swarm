@@ -16,6 +16,7 @@ import {
   startTask,
   supersedeTask,
 } from "../be/db";
+import { validateTaskDependencies } from "../be/db/tasks/dependencies";
 
 const TEST_DB_PATH = "./test-task-cascade-fail.sqlite";
 
@@ -172,6 +173,14 @@ describe("cascadeFailDependents", () => {
       JSON.stringify([taskB.id]),
       taskA.id,
     ]);
+
+    // Creation-time validation rejects both self-dependencies and transitive cycles.
+    await expect(validateTaskDependencies(taskA.id, [taskA.id])).rejects.toThrow(
+      "cannot depend on itself",
+    );
+    await expect(
+      createTaskExtended("Cycle C", { agentId: agent.id, dependsOn: [taskA.id] }),
+    ).rejects.toThrow("Dependency cycle detected");
 
     // This should not infinite-loop — the visited set protects us
     await startTask(taskA.id);
