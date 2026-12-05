@@ -307,7 +307,7 @@ export const PERMISSIONS = {
   },
   "models.groups.write": {
     description:
-      "Create, update, reorder, or delete model groups (named, ordered lists of model profiles). Lead, operator, or dashboard user.",
+      "Create, update, reorder, or delete model groups (named, ordered lists of model profiles). Lead, operator, or admin user.",
     namespace: "models",
   },
   "config.read.secrets": {

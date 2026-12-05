@@ -13439,7 +13439,7 @@ export interface paths {
         put?: never;
         /**
          * Create a model group
-         * @description A group is an ordered list of model profiles that may span harnesses. Every member must be an existing profile, listed once. The name may not be a model profile's (groups and profiles share one name space; 409). Lead, operator or dashboard user.
+         * @description A group is an ordered list of model profiles that may span harnesses. Every member must be an existing profile, listed once. The name may not be a model profile's (groups and profiles share one name space; 409). Lead, operator or admin user.
          */
         post: {
             parameters: {
@@ -13586,7 +13586,7 @@ export interface paths {
         post?: never;
         /**
          * Delete a model group
-         * @description Refused (409) for a shipped tier group (`smol`, `regular`, `smart`, `ultra`; edit it instead, it would come back at the next boot), and while a schedule names the group or a task holds it (unfinished, or superseded and still owed its resume). Lead, operator or dashboard user.
+         * @description Refused (409) for a shipped tier group (`smol`, `regular`, `smart`, `ultra`; edit it instead, it would come back at the next boot), and while a schedule names the group or a task holds it (unfinished, or superseded and still owed its resume). Lead, operator or admin user.
          */
         delete: {
             parameters: {
@@ -13644,7 +13644,7 @@ export interface paths {
         head?: never;
         /**
          * Update a model group
-         * @description Changes the description (`null` clears it). The name is fixed; reorder or replace members with `PUT /api/model-groups/{name}/members`. Lead, operator or dashboard user.
+         * @description Changes the description (`null` clears it). The name is fixed; reorder or replace members with `PUT /api/model-groups/{name}/members`. Lead, operator or admin user.
          */
         patch: {
             parameters: {
@@ -13733,7 +13733,7 @@ export interface paths {
         get?: never;
         /**
          * Replace a model group's members
-         * @description Replaces the whole ordered member list in one transaction; send the full list to reorder. Every member must be an existing profile, listed once. Lead, operator or dashboard user.
+         * @description Replaces the whole ordered member list in one transaction; send the full list to reorder. Every member must be an existing profile, listed once. Lead, operator or admin user.
          */
         put: {
             parameters: {
