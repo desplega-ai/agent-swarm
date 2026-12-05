@@ -23,6 +23,7 @@ import { explicitModelErrorForAgent } from "@/be/model-validation";
 import { getStorage } from "@/be/storage";
 import { applyPreTaskCreate } from "@/extensions/apply-task-create";
 import { can } from "@/rbac";
+import { TaskDependencyValidationError } from "@/tasks/errors";
 import {
   evaluateFollowUpRedelegation,
   followUpThreadForSourceTask,
@@ -116,7 +117,13 @@ export const sendTaskInputSchema = z
         "Structured authorization constraint for merge or other privileged work. Only Lead agents may be assigned, offered, or claim it; never inferred from task text.",
       ),
     priority: z.number().int().min(0).max(100).optional().describe("Priority 0-100 (default: 50)."),
-    dependsOn: z.array(z.uuid()).optional().describe("Task IDs this task depends on."),
+    dependsOn: z
+      .array(z.uuid())
+      .refine((arr) => new Set(arr).size <= 100, {
+        message: "Task cannot declare more than 100 unique dependencies.",
+      })
+      .optional()
+      .describe("Task IDs this task depends on (max 100 unique IDs)."),
     parentTaskId: z
       .uuid()
       .optional()
@@ -830,6 +837,9 @@ export async function sendTaskHandler(
     };
   });
   const result = await created.catch((error: unknown) => {
+    if (error instanceof TaskDependencyValidationError) {
+      return { success: false, message: error.message, task: undefined };
+    }
     // The profile or group was deleted between taskProfileError and the insert.
     if (modelGroupRefError(error)) {
       return { success: false, message: `Unknown model group "${modelGroup}".`, task: undefined };

@@ -32,6 +32,7 @@ import { explicitModelErrorForAgent } from "@/be/model-validation";
 import { touchRuntimeInstance } from "@/be/multi-runtime";
 import { getStorage } from "@/be/storage";
 import { applyPreTaskCreate } from "@/extensions/apply-task-create";
+import { TaskDependencyValidationError } from "@/tasks/errors";
 import { assertOwnsTask, ownerCtx, type ToolCtx } from "@/tools/task-tool-ctx";
 import {
   createToolRegistrar,
@@ -79,7 +80,13 @@ export const taskActionInputSchema = z.object({
     .optional()
     .describe("Tags for filtering (e.g., ['urgent', 'frontend'])."),
   priority: z.number().int().min(0).max(100).optional().describe("Priority 0-100, default 50."),
-  dependsOn: z.array(z.uuid()).optional().describe("Task IDs this task depends on."),
+  dependsOn: z
+    .array(z.uuid())
+    .refine((arr) => new Set(arr).size <= 100, {
+      message: "Task cannot declare more than 100 unique dependencies.",
+    })
+    .optional()
+    .describe("Task IDs this task depends on (max 100 unique IDs)."),
   // For claim/release/accept/reject actions:
   taskId: z.uuid().optional().describe("Task ID (required for claim/release/accept/reject)."),
   // For 'reject' action:
@@ -511,7 +518,7 @@ export async function taskActionHandler(
         if (!existingTask) {
           return { success: false, message: `Task "${taskId}" not found.` };
         }
-        if (existingTask.status !== "offered") {
+        if (existingTask.status !== "offered" && existingTask.status !== "reviewing") {
           return { success: false, message: `Task "${taskId}" is not offered.` };
         }
         if (existingTask.offeredTo !== agentId) {
@@ -607,7 +614,7 @@ export async function taskActionHandler(
         if (!existingTask) {
           return { success: false, message: `Task "${taskId}" not found.` };
         }
-        if (existingTask.status !== "offered") {
+        if (existingTask.status !== "offered" && existingTask.status !== "reviewing") {
           return { success: false, message: `Task "${taskId}" is not offered.` };
         }
         if (existingTask.offeredTo !== agentId) {
@@ -679,6 +686,9 @@ export async function taskActionHandler(
     }
   });
   const result = await transacted.catch((error: unknown): TaskActionResult => {
+    if (error instanceof TaskDependencyValidationError) {
+      return { success: false, message: error.message };
+    }
     // A create whose profile or group was deleted between taskProfileError and the insert.
     if (modelGroupRefError(error)) {
       return { success: false, message: `Unknown model group "${input.modelGroup}".` };

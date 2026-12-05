@@ -241,6 +241,13 @@ export async function assignUnassignedTaskPending(
       } catch {}
       return null;
     }
+    if (
+      task &&
+      task.dependsOn.length > 0 &&
+      !(await dependencies.checkDependencies(taskId)).ready
+    ) {
+      return null;
+    }
   }
 
   const now = new Date().toISOString();
