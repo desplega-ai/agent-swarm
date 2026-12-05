@@ -85,7 +85,7 @@ export const scriptScheduleHealth: Scenario = {
       const runsOf = (name: string) =>
         Number(
           ctx.db.get<{ n: number }>(
-            sql`SELECT count(*) AS n FROM script_runs WHERE scriptName = ${name}`,
+            sql`SELECT count(*) AS n FROM script_runs WHERE "scriptName" = ${name}`,
           )?.n ?? 0,
         );
       expect(
@@ -98,7 +98,7 @@ export const scriptScheduleHealth: Scenario = {
             Number(
               ctx.db.get<{ n: number }>(
                 sql`SELECT count(*) AS n FROM agent_tasks
-                     WHERE scheduleId = ${taskSchedule} AND status IN ('completed', 'failed')`,
+                     WHERE "scheduleId" = ${taskSchedule} AND status IN ('completed', 'failed')`,
               )?.n ?? 0,
             ) === 3,
           15_000,
