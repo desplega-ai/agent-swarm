@@ -388,6 +388,7 @@ value:getRecentBudgetRefusalNotifications
 value:getRecentCompletedCount
 value:getRecentFailedCount
 value:getRecentFailedTasks
+value:getRecentlyCancelledTaskIdsForAgent
 value:getRecentlyCancelledTasksForAgent
 value:getRecentlyFinishedWorkerTasks
 value:getRemainingCapacity
@@ -676,6 +677,7 @@ value:failTask
 value:getOrphanedInProgressTasksForAgent
 value:getPausedTasksForAgent
 value:getPendingTaskForAgent
+value:getRecentlyCancelledTaskIdsForAgent
 value:getRecentlyCancelledTasksForAgent
 value:markWorkflowStepTaskSuperseded
 value:overwriteTerminalTaskResultText
