@@ -217,9 +217,11 @@ function verticalChart(chart: KitChartSpec, width: number, height: number): stri
         parts.push(
           `<rect x="${f1(x)}" y="${f1(yTop)}" width="${f1(barW)}" height="${f1(Math.max(0, yBase - yTop))}" rx="${stacked ? 0 : 2}" fill="${colors[j]}"><title>${escapeHtml(category)}, ${escapeHtml(s.name)}: ${escapeHtml(formatValue(v, chart.unit))}</title></rect>`,
         );
+        // A negative label sits under its bar, or above the 0 line when that would reach the category row.
+        const labelY = v < 0 && yBase + 14 <= top + innerH ? yBase + 14 : yTop - 6;
         if (!stacked && n * k <= 14 && barW >= 22)
           parts.push(
-            `<text class="${s.role === "baseline" ? "" : "val"}" x="${f1(x + barW / 2)}" y="${f1(v < 0 ? yBase + 14 : yTop - 6)}" text-anchor="middle">${formatValue(v)}</text>`,
+            `<text class="${s.role === "baseline" ? "" : "val"}" x="${f1(x + barW / 2)}" y="${f1(labelY)}" text-anchor="middle">${formatValue(v)}</text>`,
           );
       });
       if (stacked)

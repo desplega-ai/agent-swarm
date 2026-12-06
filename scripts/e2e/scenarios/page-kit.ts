@@ -175,6 +175,23 @@ export const pageKit: Scenario = {
           `vertical: -10 hangs below the 0 line that 10 stands on: ${JSON.stringify({ neg, pos })}`,
         );
         expect(bar("b, S: 0").h === 0, "vertical: a 0 value draws no bar");
+        // 11px chart text: box from baseline - ascent to baseline + descent, ~0.62em per char.
+        // Centred text only, so the y-axis tick "-10" (text-anchor="end") is not picked up.
+        const svg = signedHtml.split('aria-label="vertical"')[1]?.split("</svg>")[0] ?? "";
+        const textBox = (text: string) => {
+          const centred = /<text[^>]* x="([-\d.]+)" y="([-\d.]+)" text-anchor="middle">([^<]*)<\/text>/g;
+          const m = [...svg.matchAll(centred)].find(
+            (t) => t[3] === text,
+          );
+          expect(m !== undefined, `vertical: a text "${text}"`);
+          const [x, y, w] = [+m![1]!, +m![2]!, text.length * 11 * 0.62];
+          return { x1: x - w / 2, x2: x + w / 2, y1: y - 11 * 0.8, y2: y + 11 * 0.25 };
+        };
+        const [label, cat] = [textBox("-10"), textBox("a")];
+        expect(
+          label.x2 <= cat.x1 || cat.x2 <= label.x1 || label.y2 <= cat.y1 || cat.y2 <= label.y1,
+          `vertical: the -10 value label clears the "a" category label: ${JSON.stringify({ label, cat })}`,
+        );
       }
       {
         const bar = chartRects("horizontal");
