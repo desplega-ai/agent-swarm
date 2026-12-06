@@ -1,14 +1,11 @@
 # OAuth token runbook
 
-Operational notes for OAuth providers stored in `oauth_apps` and `oauth_tokens`, with Jira as the highest-risk provider because Atlassian rotates refresh tokens.
+Jira rotates refresh tokens. Use the default authorization for the provider when checking its connection.
 
 ## Invariants
 
-- `oauth_tokens` is authoritative for provider access and refresh tokens.
-- Refresh tokens are server-side only. Tools and logs may return or display access tokens only when explicitly requested.
-- Every successful `grant_type=refresh_token` exchange must persist the returned access token, refresh token, expiry, and `updatedAt` before the caller uses the new access token.
-- Refresh persistence is compare-and-swap guarded by the previous refresh token. A caller that loses the race must not use the token it just received.
-- Provider refreshes are serialized in-process and guarded with the `oauth_refresh_locks` table across API processes.
+The [refresh implementation](../src/oauth/ensure-token.ts) serializes refreshes per authorization and checks `tokenVersion` before saving.
+
 - Do not use provider-specific refresh-token config overrides as normal operation. For Jira, replaying a consumed refresh token can invalidate the rotating-token chain.
 
 ## Getting an access token
@@ -55,9 +52,8 @@ curl -s -H "Authorization: Bearer ${AGENT_SWARM_API_KEY:-123123}" \
 Then call `get-oauth-access-token` with a validity window larger than the remaining lifetime to force one refresh. Verify only booleans/counts in ad-hoc scripts:
 
 - the tool returned an access token,
-- the returned token matches the `oauth_tokens.accessToken` row,
-- `oauth_tokens.refreshToken` changed,
-- `oauth_tokens.expiresAt` moved forward,
+- the default authorization has a higher `tokenVersion`,
+- its expiry moved forward,
 - `tracker-status` still reports connected.
 
 Never paste token values, OAuth callback `code` or `state`, cloud IDs, account IDs, site URLs, or customer issue keys into logs, tickets, or chat.
@@ -66,15 +62,15 @@ Never paste token values, OAuth callback `code` or `state`, cloud IDs, account I
 
 ### `tracker-status` says disconnected
 
-Check whether the provider app config exists and whether the OAuth callback completed. A missing row in `oauth_apps` means the environment was not loaded or the integration is disabled. A missing row in `oauth_tokens` means the user has not completed OAuth consent for that provider.
+Check whether the provider app config exists and whether the OAuth callback completed. A missing row in `oauth_apps` means the environment was not loaded or the integration is disabled. Check whether the app has a default row in `oauth_authorizations` and whether that authorization is active.
 
 ### Refresh returns `invalid_grant` or `unauthorized_client`
 
-For rotating providers, assume the stored refresh token may already have been consumed. Do not retry the same refresh token repeatedly. Re-auth the provider once, then verify that subsequent refreshes update `oauth_tokens.refreshToken`.
+For rotating providers, assume the stored refresh token may already have been consumed. Do not retry the same refresh token repeatedly. Re-auth the provider once, then verify that `tokenVersion` advances on the default authorization.
 
 ### Concurrent refresh errors
 
-The expected path is one caller obtains the provider lock, refreshes, and persists. Other callers wait, reread `oauth_tokens`, and return without refreshing if the row already changed. If multiple processes still hit the provider with the same refresh token, inspect `oauth_refresh_locks` and the API process clocks.
+If two processes attempt the same refresh, inspect the lock for `authz:<authorizationId>` in `oauth_refresh_locks` and compare the API process clocks.
 
 ### Token appears in logs
 

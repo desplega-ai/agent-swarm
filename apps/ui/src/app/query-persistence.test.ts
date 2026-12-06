@@ -10,7 +10,7 @@ import {
 const connection = { apiUrl: "http://swarm.test", apiKey: "operator-key" };
 
 describe("shouldPersistQuery", () => {
-  test("agent-fs, Cmd+K search, favorites, page body and person detail queries are not dehydrated, other successful queries are", () => {
+  test("agent-fs, Cmd+K search, favorites, page body, person detail and model group queries are not dehydrated, other successful queries are", () => {
     const client = new QueryClient();
     client.setQueryData(["agent-fs", "http://fs.test", "user-1", "org-1", "drive-1", "ls", "/"], {
       entries: [],
@@ -22,6 +22,7 @@ describe("shouldPersistQuery", () => {
     client.setQueryData(["favorites", "key", undefined], { favoriteIds: ["group-1"] });
     client.setQueryData(["page-metadata", "page-1"], { id: "page-1", body: "{}" });
     client.setQueryData(["user", "user-1", { recentEvents: null }], { user: { id: "user-1" } });
+    client.setQueryData(["model-groups", "list"], []);
     client.setQueryData(["users", { recentEvents: null }], { users: [] });
     client.setQueryData(["tasks"], []);
     client.setQueryData(["status"], { ok: true });

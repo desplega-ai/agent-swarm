@@ -226,7 +226,7 @@ export class PostgresSavingsRepository extends BaseSavingsRepository {
     return this.via(reader).query(
       sql`SELECT ${bucketOfText(sql`"startedAt"`, bucket)} d, coalesce("scriptName",${literal(filter.inlineName)}) nm, count(*) n, sum(CASE WHEN "apiEndpointId" IS NOT NULL THEN 1 ELSE 0 END) api,
       sum(${secondsBetween(started, sql`coalesce("finishedAt",${started})`)}) secs
-      FROM script_runs WHERE "startedAt">=${span.start} AND "startedAt"<${span.end}${one} GROUP BY 1,2`,
+      FROM script_runs WHERE "workflowRunId" IS NULL AND "startedAt">=${span.start} AND "startedAt"<${span.end}${one} GROUP BY 1,2`,
     );
   }
 
@@ -293,7 +293,7 @@ export class PostgresSavingsRepository extends BaseSavingsRepository {
     return this.via(reader).query(
       sql`SELECT p."workflowId" pid, coalesce(r."scriptName",${literal(inlineName)}) nm, count(*) n FROM script_runs r
       JOIN workflow_run_steps s ON s.id=r."sourceStepId" JOIN workflow_runs p ON p.id=s."runId"
-      WHERE r."sourceStepId" IS NOT NULL AND r."startedAt">=${span.start} AND r."startedAt"<${span.end} GROUP BY 1,2`,
+      WHERE r."sourceStepId" IS NOT NULL AND r."workflowRunId" IS NULL AND r."startedAt">=${span.start} AND r."startedAt"<${span.end} GROUP BY 1,2`,
     );
   }
 

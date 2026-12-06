@@ -55,6 +55,7 @@ import { StepFirstTask } from "./steps/step-first-task";
 import { StepIntegrations } from "./steps/step-integrations";
 import { StepMemory } from "./steps/step-memory";
 import { StepName } from "./steps/step-name";
+import { StepSource } from "./steps/step-source";
 
 const STEP_COPY: Record<OnboardingStepId, { title: string; description: string }> = {
   connect: {
@@ -64,6 +65,10 @@ const STEP_COPY: Record<OnboardingStepId, { title: string; description: string }
   name: {
     title: "Name your swarm",
     description: "Your team sees it in the sidebar, in Slack, and on pages.",
+  },
+  source: {
+    title: "How did you hear about us?",
+    description: "One tap, optional. It helps us find more teams like yours.",
   },
   ai: {
     title: "Choose your AI providers",
@@ -111,6 +116,7 @@ const SKIP_HINT: Partial<Record<OnboardingStepId, string>> = {
 
 const STEP_BODIES: Record<Exclude<OnboardingStepId, "connect">, ComponentType<StepProps>> = {
   name: StepName,
+  source: StepSource,
   ai: StepAi,
   agents: StepAgents,
   memory: StepMemory,

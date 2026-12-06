@@ -16,14 +16,15 @@ export type AmpMode = (typeof AMP_MODES)[number];
  * nothing (a cancelled thread can lag behind on the server or never reach it).
  * Each is the agent model Amp ran for that mode, read from
  * `amp threads usage --details` on 2026-10-05 and matching ampcode.com/modes:
- * low GLM-5.3 Flash, medium Claude Opus 5.5, high GPT-6 Astra, ultra Claude
- * Fable 5.1. Amp re-routes modes as models change; re-measure on a CLI bump.
+ * low GLM-5.3 Flash, medium Claude Opus 5.5, high GPT-6 Astra. Amp moved ultra
+ * from Claude Fable 5.1 to Fable 5.2 by 2026-12-04 (measured on CLI 0.0.1795060840
+ * and 0.0.1796389827). Amp re-routes modes as models change; re-measure on a CLI bump.
  */
 export const AMP_ESTIMATE_MODELS: Readonly<Record<AmpMode, string>> = {
   low: "accounts/fireworks/models/glm-5p3-flash",
   medium: "claude-opus-5-5",
   high: "gpt-6-astra",
-  ultra: "claude-fable-5-1",
+  ultra: "claude-fable-5-2",
 };
 
 /** Anthropic bills prompt-cache writes; every other vendor's cache-creation count is plain input. */
@@ -41,7 +42,7 @@ export const AMP_MODE_MODELS: Readonly<Record<AmpMode, string>> = {
   low: "zhipuai/glm-5.3-flash",
   medium: "anthropic/claude-opus-5-5",
   high: "openai/gpt-6-astra",
-  ultra: "anthropic/claude-fable-5-1",
+  ultra: "anthropic/claude-fable-5-2",
 };
 
 /** Amp's plugin agents default to `medium` effort, which GLM-5.3 Flash rejects (low, high, max). */

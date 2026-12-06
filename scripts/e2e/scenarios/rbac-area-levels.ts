@@ -221,7 +221,6 @@ function areaProbes(missing: string, agentId: string, nonce: string): Record<str
       ["design-system.write", "PUT", "/api/design-system", 200, {}],
     ],
     configuration: [
-      ["models.groups.write", "POST", "/api/model-groups", 400, {}],
       ["heartbeat.trigger", "POST", "/api/heartbeat/checklist", 200],
       ["prompt-template.write", "PUT", "/api/prompt-templates", 400, {}],
       ["repo.merge-policy.write", "POST", "/api/repos", 400, {}],
@@ -445,6 +444,10 @@ export const rbacAreaLevels: Scenario = {
               `Configuration Manage excludes ${verb}: it runs code on workers or in the API`,
             );
           }
+          expect(
+            Array.isArray(verbs) && !verbs.includes("models.groups.write"),
+            "Configuration Manage excludes models.groups.write: Settings > Models is admin only",
+          );
         }
         if (area === "agents-runtime") {
           expect(
@@ -492,6 +495,13 @@ export const rbacAreaLevels: Scenario = {
             asRecord(deleted.json).error ===
               "Forbidden: admission: missing permission 'config.delete.any'",
             "the RBAC config delete fails at admission",
+          );
+          const group = await api("POST", "/api/model-groups", { apiKey, body: {} });
+          expectStatus(group, [403], "Configuration Manage cannot write model groups");
+          expect(
+            asRecord(group.json).error ===
+              "Forbidden: admission: missing permission 'models.groups.write'",
+            "the model group write fails at admission",
           );
           const scoped = await api("POST", "/api/tasks", {
             apiKey,

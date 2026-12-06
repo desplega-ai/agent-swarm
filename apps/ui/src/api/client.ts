@@ -688,6 +688,49 @@ class ApiClient {
     return modelsResponse<{ groups: SwarmModelGroup[] }>(res, "Failed to fetch model groups");
   }
 
+  async createModelGroup(input: {
+    name: string;
+    description: string | null;
+    members: string[];
+  }): Promise<SwarmModelGroup> {
+    const res = await fetch(`${this.getBaseUrl()}/api/model-groups`, {
+      method: "POST",
+      headers: this.getHeaders(),
+      body: JSON.stringify(input),
+    });
+    return modelsResponse<SwarmModelGroup>(res, "Failed to create model group");
+  }
+
+  /** The description only: the name is fixed and members go through `setModelGroupMembers`. */
+  async updateModelGroupDescription(
+    name: string,
+    description: string | null,
+  ): Promise<SwarmModelGroup> {
+    const res = await fetch(`${this.getBaseUrl()}/api/model-groups/${encodeURIComponent(name)}`, {
+      method: "PATCH",
+      headers: this.getHeaders(),
+      body: JSON.stringify({ description }),
+    });
+    return modelsResponse<SwarmModelGroup>(res, "Failed to update model group");
+  }
+
+  /** Replaces the whole ordered member list, so it also reorders. */
+  async setModelGroupMembers(name: string, members: string[]): Promise<SwarmModelGroup> {
+    const res = await fetch(
+      `${this.getBaseUrl()}/api/model-groups/${encodeURIComponent(name)}/members`,
+      { method: "PUT", headers: this.getHeaders(), body: JSON.stringify({ members }) },
+    );
+    return modelsResponse<SwarmModelGroup>(res, "Failed to set model group members");
+  }
+
+  async deleteModelGroup(name: string): Promise<void> {
+    const res = await fetch(`${this.getBaseUrl()}/api/model-groups/${encodeURIComponent(name)}`, {
+      method: "DELETE",
+      headers: this.getHeaders(),
+    });
+    await modelsResponse<{ deleted: true }>(res, "Failed to delete model group");
+  }
+
   /** Whether the agent, on its saved harness, can run the profile. Read-only. */
   async fetchModelProfileCheck(agentId: string, profile: string): Promise<ModelProfileCheckResult> {
     const query = new URLSearchParams({ profile });
@@ -796,7 +839,8 @@ class ApiClient {
       | "cursor"
       | "amp"
       | "grok"
-      | "fx";
+      | "fx"
+      | "antigravity";
     /** Ignored when `profile` is set. */
     model?: string | null;
     allowCustomModel?: boolean;
@@ -1247,6 +1291,61 @@ class ApiClient {
     const url = `${this.getBaseUrl()}/api/codex-oauth/accounts/${encodeURIComponent(String(slot))}`;
     const res = await fetch(url, { method: "DELETE", headers: this.getHeaders() });
     return credentialResponse(res, "Could not remove the ChatGPT account");
+  }
+
+  /** Start an Antigravity Google OAuth flow. */
+  async startAntigravityAuth(): Promise<import("./types").AntigravityAuthStartResponse> {
+    const url = `${this.getBaseUrl()}/api/antigravity-oauth/auth`;
+    const res = await fetch(url, { method: "POST", headers: this.getHeaders(), body: "{}" });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ error: "Failed to start Antigravity sign-in" }));
+      throw new Error(err.error || `Failed to start Antigravity sign-in: ${res.status}`);
+    }
+    return res.json();
+  }
+
+  /** Complete an Antigravity Google OAuth flow with the pasted authorization code or URL. */
+  async completeAntigravityAuth(
+    flowId: string,
+    code: string,
+  ): Promise<import("./types").AntigravityAuthCompleteResponse> {
+    const url = `${this.getBaseUrl()}/api/antigravity-oauth/auth/${encodeURIComponent(flowId)}/complete`;
+    const res = await fetch(url, {
+      method: "POST",
+      headers: this.getHeaders(),
+      body: JSON.stringify({ code }),
+    });
+    if (!res.ok) {
+      const err = await res
+        .json()
+        .catch(() => ({ error: "Failed to complete Antigravity sign-in" }));
+      throw new Error(err.error || `Failed to complete Antigravity sign-in: ${res.status}`);
+    }
+    return res.json();
+  }
+
+  /** Cancel an in-progress Antigravity Google OAuth flow. */
+  async cancelAntigravityAuth(flowId: string): Promise<{ cancelled: boolean }> {
+    const url = `${this.getBaseUrl()}/api/antigravity-oauth/auth/${encodeURIComponent(flowId)}`;
+    const res = await fetch(url, { method: "DELETE", headers: this.getHeaders() });
+    if (!res.ok) return { cancelled: false };
+    return res.json();
+  }
+
+  /** The stored Antigravity Google accounts (`antigravity_oauth_<n>` slots), sorted by slot. */
+  async fetchAntigravityAccounts(): Promise<import("./types").AntigravityAccountsResponse> {
+    const url = `${this.getBaseUrl()}/api/antigravity-oauth/accounts`;
+    const res = await fetch(url, { headers: this.getHeaders() });
+    return credentialResponse(res, "Could not load the Antigravity accounts");
+  }
+
+  /** Delete one Antigravity Google account slot. Returns the accounts that are left. */
+  async removeAntigravityAccount(
+    slot: number,
+  ): Promise<import("./types").AntigravityAccountsResponse> {
+    const url = `${this.getBaseUrl()}/api/antigravity-oauth/accounts/${encodeURIComponent(String(slot))}`;
+    const res = await fetch(url, { method: "DELETE", headers: this.getHeaders() });
+    return credentialResponse(res, "Could not remove the Antigravity account");
   }
 
   /** The keys of one credential pool var. Only suffixes leave the server. */

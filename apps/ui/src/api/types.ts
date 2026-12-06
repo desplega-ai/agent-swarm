@@ -656,6 +656,7 @@ export const PROVIDER_NAMES = [
   "cursor",
   "grok",
   "fx",
+  "antigravity",
 ] as const;
 export type ProviderName = (typeof PROVIDER_NAMES)[number];
 export function isProviderName(value: string | null | undefined): value is ProviderName {
@@ -2194,6 +2195,9 @@ export interface ScriptRun {
   objectScriptId?: string;
   objectId?: string;
   objectMethod?: string;
+  /** Set on a workflow swarm-script step's row: its run and step (output stays on the step). */
+  workflowRunId?: string;
+  sourceStepId?: string;
 }
 
 export type ScriptRunListItem = Omit<ScriptRun, "source" | "args" | "output">;
@@ -4578,6 +4582,7 @@ export type AppRow = Record<string, unknown> & {
 export type OnboardingStepId =
   | "connect"
   | "name"
+  | "source"
   | "ai"
   | "agents"
   | "memory"
@@ -4709,6 +4714,7 @@ export type OnboardingAction =
   | { action: "view"; step: OnboardingStepId }
   | { action: "complete"; step: "connect"; method: "api_key" }
   | { action: "complete"; step: "name"; method: "custom_name" | "default_name" }
+  | { action: "complete"; step: "source"; method: AcquisitionSource }
   | { action: "complete"; step: "ai"; method: OnboardingAiMethod }
   | { action: "complete"; step: "agents"; method: OnboardingAgentsMethod }
   | { action: "complete"; step: "integrations"; method: OnboardingIntegrationMethod }
@@ -4827,6 +4833,38 @@ export interface CodexAccount {
 export interface CodexAccountsResponse {
   /** Sorted by slot. */
   accounts: CodexAccount[];
+}
+
+// ─── Antigravity Google OAuth (`/api/antigravity-oauth/*`) ──────────────────
+
+export interface AntigravityAuthStartResponse {
+  flowId: string;
+  authorizationUrl: string;
+  expiresAt: string;
+  mode: "cli" | "direct";
+}
+
+export interface AntigravityAuthCompleteResponse {
+  status: "complete" | "failed" | "expired";
+  slot?: number;
+  email?: string | null;
+  error?: string;
+}
+
+export type AntigravityAccountStatus = "ok" | "needs_login" | "unchecked";
+
+export interface AntigravityAccount {
+  slot: number;
+  configKey: string;
+  suffix: string | null;
+  email: string | null;
+  authMethod: "consumer" | "enterprise" | null;
+  tier: string | null;
+  status: AntigravityAccountStatus;
+}
+
+export interface AntigravityAccountsResponse {
+  accounts: AntigravityAccount[];
 }
 
 // ─── Fleet benchmark (`GET /api/fleet-benchmark`) ───────────────────────────

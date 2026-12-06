@@ -32,14 +32,19 @@ import { cn } from "@/lib/utils";
 import { formatCount, formatDay, formatUsd } from "./usage-format";
 
 /** Subscription providers, in display order: label and mark. */
-const SUBSCRIPTION_PROVIDERS: Record<string, { label: string; icon: "anthropic" | "openai" }> = {
+const SUBSCRIPTION_PROVIDERS: Record<
+  string,
+  { label: string; icon: "anthropic" | "openai" | "google" }
+> = {
   CLAUDE_CODE_OAUTH_TOKEN: { label: "Claude", icon: "anthropic" },
   CODEX_OAUTH: { label: "ChatGPT", icon: "openai" },
+  ANTIGRAVITY_OAUTH: { label: "Google Antigravity", icon: "google" },
 };
 
 const PAY_AS_YOU_GO_LABELS: Record<string, string> = {
   ANTHROPIC_API_KEY: "Anthropic API key",
   OPENAI_API_KEY: "OpenAI API key",
+  GEMINI_API_KEY: "Google Gemini API key",
   OPENROUTER_API_KEY: "OpenRouter API key",
   DEEPSEEK_API_KEY: "DeepSeek API key",
   // OpenAI-compatible registry providers, canonical key and aliases.
@@ -327,7 +332,7 @@ function FoldedList({
 }
 
 /** Subscription cards under a header per provider, providers in a fixed order. */
-function SubscriptionGroups({ lines }: { lines: SubscriptionLine[] }) {
+export function SubscriptionGroups({ lines }: { lines: SubscriptionLine[] }) {
   // Quota windows come from the key status rows, the same source as the AI providers page.
   const { data: statuses } = useApiKeyStatuses();
   const nowMs = useMinuteClock();

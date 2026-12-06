@@ -118,7 +118,6 @@ export const PERMISSION_AREA_MAP = {
   // A signed-in page session keeps the user principal, and the handler edits as the page agent.
   "memory.edit.any": { area: "memory", level: "manage" },
 
-  "models.groups.write": { area: "configuration", level: "manage" },
   "heartbeat.trigger": { area: "configuration", level: "manage" },
   "prompt-template.write": { area: "configuration", level: "manage" },
   "repo.merge-policy.write": { area: "configuration", level: "manage" },
@@ -143,6 +142,8 @@ export const PERMISSION_AREA_MAP = {
   // Swarm config holds security switches (RBAC_ENABLED, budget admission, SSRF guards) that the
   // server applies, so a config writer can lift every limit. Admin only.
   "config.write.any": { excluded: "grant-all only" },
+  // Settings > Models is an admin page; a group decides which model every task on it runs.
+  "models.groups.write": { excluded: "grant-all only" },
   "config.delete.any": { excluded: "grant-all only" },
 
   "config.read.secrets": { excluded: "secret read" },
@@ -157,6 +158,7 @@ export const PERMISSION_AREA_MAP = {
   "user.manage": { excluded: "no effect for a user" },
   "agent.context.read.any": { excluded: "no effect for a user" },
   "task.cancel.any": { excluded: "no effect for a user" },
+  "task.reopen.any": { excluded: "no effect for a user" },
   "task.steer.any": { excluded: "no effect for a user" },
   "memory.learning.inject": { excluded: "no effect for a user" },
   // From #3802: checked only through can(), whose legacy rules admit every user.

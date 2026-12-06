@@ -46,6 +46,15 @@ check_task sqlite "$sqlite_task"
 check_task postgres-api "$postgres_task"
 echo "Both replacement API containers served their original task."
 
+# Verify stock API image can start and cancel an interactive Antigravity OAuth flow via bundled agy.
+agy_flow=$(api sqlite /api/antigravity-oauth/auth -X POST -H "Content-Type: application/json" -d '{}')
+agy_flow_id=$(jq -er '.flowId | select(type == "string" and length > 0)' <<<"$agy_flow")
+jq -e '.mode == "cli" and (.authorizationUrl | startswith("https://accounts.google.com/o/oauth2/"))' <<<"$agy_flow" >/dev/null ||
+  { echo "Unexpected Antigravity auth flow payload: $agy_flow" >&2; exit 1; }
+api sqlite "/api/antigravity-oauth/auth/$agy_flow_id" -X DELETE | jq -e '.cancelled == true' >/dev/null ||
+  { echo "Failed to cancel Antigravity auth flow $agy_flow_id" >&2; exit 1; }
+echo "Antigravity interactive sign-in flow started and cancelled cleanly on the stock API image."
+
 # db-copy runs from the same image without booting the API (runbooks/postgres.md,
 # "Production cutover"). A booted API never exits, so `timeout` fails a broken dispatch.
 db_copy() {

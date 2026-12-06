@@ -80,6 +80,7 @@
         "task-action",
         "store-progress",
         "send-task",
+        "create-task-plan",
         "cancel-task",
         "defer-task",
         "steer-task",
@@ -393,18 +394,24 @@
       "scenarios": ["script-credential-bindings"]
     },
     "credential-pool": {
-      "description": "Worker key telemetry (usage, rate limit, auth bench, validation, windows) feeding the available/status read side and its pace ranking, pool-key config routes and Codex accounts.",
+      "description": "Worker key telemetry (usage, rate limit, auth bench, validation, windows) feeding the available/status read side and its pace ranking, pool-key config routes and Codex/Antigravity accounts.",
       "scenarios": [
         "platform-keys",
         "platform-key-pace",
         "key-window-usage",
         "platform-pool-keys",
-        "platform-codex-accounts"
+        "platform-codex-accounts",
+        "platform-antigravity-accounts",
+        "antigravity-emulate-oauth"
       ]
     },
     "extension-lead-gating": {
       "description": "Install by catalog name, enable and disable by lead tool, hook blocks and unblocks, run log, version list, owner delete",
       "scenarios": ["extensions", "platformb-extensions"]
+    },
+    "extension-credential-select": {
+      "description": "A pre.credential.select extension filters and reorders the keys GET /api/keys/available returns; no hook, a throw, a timeout, a block or a key not offered leaves the list unchanged",
+      "scenarios": ["credential-select-hook"]
     },
     "extension-native-tools": {
       "description": "The real hook and codex-hook commands report native tool calls to an extension: sentinel blocked, rewritten, control passes, API down passes, no extension means no round trip",
@@ -601,6 +608,10 @@
     "script-tool-usage": {
       "description": "The seeded tool-usage script counts tool_use lines from session_logs, filters by the task owner's agent, and binds every argument as a SQL parameter.",
       "scenarios": ["script-tool-usage"]
+    },
+    "schedule-health": {
+      "description": "The seeded schedule-health script counts agent-task schedule runs from agent_tasks and script schedule runs from the scheduler's script_runs rows (manual runs left out), and fails with an incomplete-report error when the db-query row cap cuts a result.",
+      "scenarios": ["script-schedule-health"]
     },
     "script-input-handling": {
       "description": "The quickjs bundler accepts only stdlib, swarm-sdk and zod imports (other imports fail the build), and the seeded memory-eval script validates its stored history and escapes it inside the dashboard script.",
@@ -818,6 +829,14 @@
       "description": "Every terminal write records why the task ended in statusKind (agent, error, cascade, runner, user, graceful_shutdown), and status filters still match every kind",
       "scenarios": ["core-task-status-kind"]
     },
+    "task-reopen-and-hold": {
+      "description": "onDependencyFailed hold keeps dependents waiting when a prerequisite fails, while reopening a failed task in place logs history, nudges workers, and unblocks held dependents on completion",
+      "scenarios": ["core-task-reopen-and-hold"]
+    },
+    "task-dependencies": {
+      "description": "Unmet dependsOn blocks pool auto-claim and routing, creation rejects unknown/cyclic/failed/cancelled prerequisites, SQL readyOnly paginates accurately, reviewing offers accept/reject, and skipped prerequisites satisfy readiness",
+      "scenarios": ["core-task-dependencies"]
+    },
     "task-terminal-fence": {
       "description": "A session whose task was superseded is refused send-task and slack-reply, and keeps store-progress and read-only tools",
       "scenarios": ["core-terminal-task-fence"]
@@ -853,6 +872,10 @@
     "task-create-idempotency": {
       "description": "POST /api/tasks with an Idempotency-Key: a retry and a three-way race on one key return one task, a different body under the key is a 409, unkeyed creates stay separate, a malformed key is a 400",
       "scenarios": ["task-create-idempotency"]
+    },
+    "task-batch-dag-plan": {
+      "description": "Atomic batch DAG task creation (POST /api/tasks/batch and create-task-plan MCP tool): strict unknown-key refusal, cycle/duplicate/unknown-ref/failed-dep refusal, all-or-nothing atomicity, topological resolution of symbolic keys, plan-level idempotency replay and 409 conflict, and DAG execution order",
+      "scenarios": ["task-batch-dag-plan"]
     },
     "task-lifecycle-http": {
       "description": "Register a worker, assign a task, poll it, store progress, finish it, filter and search it over HTTP with the DB row checked",
@@ -917,7 +940,7 @@
       ]
     },
     "workflow-engine-nodes": {
-      "description": "Every executor type runs to a terminal state: instant chain, async fan-out (wait, agent-task, foreach, sub-workflow, human-in-the-loop), SystemOne decision and extraction; code-match and string wait filters run outside the API realm and read only config interpolation sources; swarm-script and sub-workflow nodes act as the creator only when the pinned definition was last saved by the creator, a lead or a person",
+      "description": "Every executor type runs to a terminal state: instant chain, async fan-out (wait, agent-task, foreach, sub-workflow, human-in-the-loop), SystemOne decision and extraction; code-match and string wait filters run outside the API realm and read only config interpolation sources; swarm-script and sub-workflow nodes act as the creator only when the pinned definition was last saved by the creator, a lead or a person; a swarm-script step writes a thin script_runs row (status, error, run and step pointer) that the source=workflow|direct filter splits from direct runs",
       "scenarios": [
         "workflow-engine-instant-nodes",
         "workflow-engine-async-nodes",
@@ -929,6 +952,7 @@
         "workflow-script-node-executor-setting",
         "workflow-executable-config-sources",
         "workflow-edited-script-principal",
+        "workflow-script-node-run-row",
         "workflow-jsonb-unsafe-output"
       ]
     },

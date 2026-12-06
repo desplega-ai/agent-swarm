@@ -16,6 +16,9 @@ bunx tsc -b
 The development server proxies API requests to `http://localhost:3013`. Set
 `VITE_PROXY_TARGET` to use another local API origin.
 
+The [product brief](./PRODUCT.md) and [design guide](./DESIGN.md) describe the dashboard.
+The [component guide](./docs/primitives.md) covers shared controls and confirmation dialogs.
+
 ## Fixed deployment configuration
 
 A dedicated UI deployment can connect to one swarm without showing connection or user switchers.

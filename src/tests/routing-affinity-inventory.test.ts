@@ -36,7 +36,7 @@ const EXPECTED_INVENTORY: InventoryEntry[] = [
     file: "src/http/tasks.ts",
     owner: "handleTasks",
     syntax: "PropertyAssignment",
-    count: 1,
+    count: 3,
     kind: "producer",
     dispatchProof: {
       file: "src/tests/human-thread-routing.test.ts",
@@ -123,6 +123,17 @@ const EXPECTED_INVENTORY: InventoryEntry[] = [
     dispatchProof: {
       file: "src/tests/heartbeat.test.ts",
       text: "privileged crash recovery preserves parent capabilities on an unassigned child",
+    },
+  },
+  {
+    file: "src/tools/create-task-plan.ts",
+    owner: "createTaskPlanHandler",
+    syntax: "ShorthandPropertyAssignment",
+    count: 2,
+    kind: "producer",
+    dispatchProof: {
+      file: "scripts/e2e/scenarios/task-batch-dag-plan.ts",
+      text: "leadOnly refusal on MCP wrote zero tasks",
     },
   },
   {

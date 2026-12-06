@@ -46,8 +46,10 @@ export type ModelDetailsTask = Pick<
 const CREDENTIAL_LABELS: Record<string, { label: string; kind: "Subscription" | "API key" }> = {
   CLAUDE_CODE_OAUTH_TOKEN: { label: "Claude subscription", kind: "Subscription" },
   CODEX_OAUTH: { label: "ChatGPT subscription", kind: "Subscription" },
+  ANTIGRAVITY_OAUTH: { label: "Google Antigravity subscription", kind: "Subscription" },
   ANTHROPIC_API_KEY: { label: "Anthropic", kind: "API key" },
   OPENAI_API_KEY: { label: "OpenAI", kind: "API key" },
+  GEMINI_API_KEY: { label: "Google Gemini", kind: "API key" },
   OPENROUTER_API_KEY: { label: "OpenRouter", kind: "API key" },
 };
 
@@ -62,10 +64,15 @@ export function credentialLabel(keyType: string): string {
 export function acceptedCredentials(
   harness: string | undefined,
   catalogKey: string | undefined,
+  model?: string | undefined,
 ): string[] {
   if (harness === "claude") return ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"];
   if (harness === "codex") {
     return catalogKey === "CODEX_OAUTH" ? ["CODEX_OAUTH"] : ["CODEX_OAUTH", "OPENAI_API_KEY"];
+  }
+  if (harness === "antigravity") {
+    const isHostedClaude = Boolean(model && /^claude-/i.test(model.replace(/^anthropic\//i, "")));
+    return isHostedClaude ? ["ANTIGRAVITY_OAUTH"] : ["ANTIGRAVITY_OAUTH", "GEMINI_API_KEY"];
   }
   return catalogKey ? [catalogKey] : [];
 }
@@ -175,7 +182,7 @@ export function ModelDetails({
   const profileName = taskDisplayProfile(task);
   const known = findKnownModel(model, catalog);
   const harness = profile?.harness ?? task.provider;
-  const accepted = acceptedCredentials(harness, known?.requiredKey);
+  const accepted = acceptedCredentials(harness, known?.requiredKey, model ?? undefined);
   const pinned = profile?.credentials ? Object.keys(profile.credentials) : [];
   const rate = known?.cost;
 

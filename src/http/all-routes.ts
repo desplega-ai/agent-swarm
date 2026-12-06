@@ -19,6 +19,8 @@ import "./codex-oauth-device";
 import "./codex-oauth-accounts";
 import "./codex-oauth-keep-warm";
 import "./codex-oauth-slots";
+import "./antigravity-oauth-auth";
+import "./antigravity-oauth-accounts";
 import "./comb";
 import "./config";
 import "./pool-keys";

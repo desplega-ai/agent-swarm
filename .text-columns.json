@@ -286,6 +286,9 @@
     "dependsOn": {
       "pending": "unassigned: no batch yet scrubs this writer"
     },
+    "onDependencyFailed": {
+      "exempt": "enum or fixed-format value"
+    },
     "offeredTo": {
       "pending": "unassigned: no batch yet scrubs this writer"
     },
@@ -2658,6 +2661,9 @@
     "parentScriptRunId": {
       "exempt": "identifier"
     },
+    "workflowRunId": {
+      "exempt": "identifier"
+    },
     "objectScriptId": {
       "exempt": "identifier"
     },
@@ -3276,6 +3282,9 @@
     },
     "merged_into_id": {
       "exempt": "identifier"
+    },
+    "rendered_finished_at": {
+      "exempt": "timestamp"
     }
   },
   "slack_relay_obligations": {
@@ -4375,6 +4384,32 @@
       "exempt": "identifier"
     }
   },
+  "task_batch_idempotency_keys": {
+    "id": {
+      "exempt": "identifier"
+    },
+    "principal": {
+      "exempt": "identifier (user:/agent:/controller:<id> or operator)"
+    },
+    "keyHash": {
+      "exempt": "hash or digest"
+    },
+    "requestFingerprint": {
+      "exempt": "hash or digest"
+    },
+    "entriesJson": {
+      "exempt": "JSON array of task UUIDs and symbolic plan keys (identifiers only)"
+    },
+    "createdAt": {
+      "exempt": "timestamp"
+    },
+    "created_by": {
+      "exempt": "identifier"
+    },
+    "updated_by": {
+      "exempt": "identifier"
+    }
+  },
   "workflow_idempotency_keys": {
     "id": {
       "exempt": "identifier"
@@ -4545,7 +4580,9 @@
     "userId": { "exempt": "identifier" },
     "tokenId": { "exempt": "identifier" },
     "eventName": { "exempt": "enum or fixed-format value" },
-    "argumentsJson": { "exempt": "canonical JSON of validated subscription arguments (an optional task id)" },
+    "argumentsJson": {
+      "exempt": "canonical JSON of validated subscription arguments (an optional task id)"
+    },
     "url": { "exempt": "client-supplied callback URL, must round-trip byte-exact for delivery" },
     "secretSealed": { "exempt": "ciphertext (encryptSecret)" },
     "previousSecretSealed": { "exempt": "ciphertext (encryptSecret)" },

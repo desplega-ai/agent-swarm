@@ -11,6 +11,7 @@ import {
 } from "../ui-spec/script-allowlist";
 import { API_DRAIN_MAX_MS_LIMIT } from "../utils/api-drain";
 import {
+  ACQUISITION_DETAIL_MAX,
   COMPANY_ACQUISITION_SOURCES,
   COMPANY_TEAM_SIZES,
   COMPANY_USE_CASES,
@@ -81,6 +82,10 @@ const RESERVED_KEYS = new Set([
   // config writer must not be able to point the Codex device login or the telemetry
   // relay at a host of their choosing.
   "CODEX_OAUTH_DEVICE_BASE_URL",
+  "ANTIGRAVITY_OAUTH_BASE_URL",
+  "ANTIGRAVITY_OAUTH_CLIENT_ID",
+  "ANTIGRAVITY_OAUTH_CLIENT_SECRET",
+  "ANTIGRAVITY_OAUTH_REDIRECT_URI",
   "DESPLEGA_TELEMETRY_ENDPOINT",
   "CLOUDFLARE_API_BASE_URL",
   // GitHub host (GHES): the API base receives the PAT, the App JWT and installation
@@ -127,6 +132,9 @@ const API_PROCESS_CONTROL_ENV_KEYS = new Set([
   // Names the executable the API runs for its own `claude -p` calls
   // (`defaultSpawnClaudeCli`). Workers read it from their config overlay.
   "CLAUDE_BINARY",
+  // Names the executable the API runs for interactive `agy acp --login`.
+  "AGY_BINARY",
+  "ANTIGRAVITY_BINARY",
 ]);
 const API_PROCESS_CONTROL_ENV_PREFIXES = ["LD_", "DYLD_", "BASH_", "BUN_INSPECT"];
 
@@ -750,6 +758,11 @@ const VALIDATED_KEYS: Record<string, ConfigValidator> = {
   ...enumValidator("SWARM_ORG_TEAM_SIZE", ["", ...COMPANY_TEAM_SIZES]),
   ...enumValidator("SWARM_ORG_USE_CASE", ["", ...COMPANY_USE_CASES]),
   ...enumValidator("SWARM_ORG_ACQUISITION_SOURCE", ["", ...COMPANY_ACQUISITION_SOURCES]),
+  // Free text behind "Other". Stays on the swarm: never read into telemetry.
+  SWARM_ORG_ACQUISITION_DETAIL: (value) =>
+    typeof value === "string" && value.length <= ACQUISITION_DETAIL_MAX
+      ? null
+      : `Invalid SWARM_ORG_ACQUISITION_DETAIL (must be text of at most ${ACQUISITION_DETAIL_MAX} characters)`,
   ...booleanValidators([
     "SWARM_USED_BY_CONSENT",
     "PUBLIC_RANKING_ENABLED",

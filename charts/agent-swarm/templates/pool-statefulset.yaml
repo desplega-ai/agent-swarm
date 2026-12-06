@@ -55,7 +55,7 @@ spec:
         app.kubernetes.io/component: {{ $role }}
         agent-swarm.dev/pool: {{ $poolName }}
     spec:
-      serviceAccountName: {{ include "agent-swarm.serviceAccountName" $ }}
+      serviceAccountName: {{ include "agent-swarm.poolServiceAccountName" $ }}
       {{- with $.Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
