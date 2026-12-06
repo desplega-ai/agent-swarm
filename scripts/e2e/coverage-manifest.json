@@ -901,6 +901,10 @@
       "description": "The org.activity rollup counts script runs, HITL requests and workflow steps by kind, flushes at shutdown with no content, and counts nothing with telemetry off",
       "scenarios": ["platform-telemetry-activity"]
     },
+    "tool-call-intents": {
+      "description": "The real hook and codex-hook commands write an intent row before a side-effecting call and clear it after; read-only calls write nothing, a dead API never blocks, only the task's agent may write",
+      "scenarios": ["tool-call-intents"]
+    },
     "tracker-disabled-contract": {
       "description": "Linear and Jira routes answer the unconfigured contract; tracker tools keep sync and agent mappings without a provider",
       "scenarios": ["platformb-trackers"]
