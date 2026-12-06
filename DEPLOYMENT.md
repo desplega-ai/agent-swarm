@@ -286,7 +286,7 @@ docker build -f Dockerfile.worker --build-arg CLAUDE_CODE_VERSION=2.2.0 -t agent
 Current worker-image defaults in `Dockerfile.worker`:
 
 - `CLAUDE_CODE_VERSION=2.1.337`
-- `PI_CODING_AGENT_VERSION=1.7.0`
+- `PI_CODING_AGENT_VERSION=1.8.0`
 - `CODEX_VERSION=0.174.0`
 - `OPENCODE_VERSION=2.4.5` (installs `@opencode/cli` and `@opencode/sdk`)
 
