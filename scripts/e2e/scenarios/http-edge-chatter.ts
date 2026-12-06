@@ -58,6 +58,53 @@ export const httpEdgeChatter: Scenario = {
       "a repeat gzip request gets the same spec bytes (cached compression)",
     );
 
+    // The repo routes answer through json(), so they cover the 1 KiB threshold there.
+    const viaJson = async (path: string) => {
+      const response = await fetch(`${ctx.baseUrl}${path}`, {
+        headers: { Authorization: `Bearer ${ctx.apiKey}`, "Accept-Encoding": "gzip" },
+        decompress: false,
+      } as RequestInit);
+      ctx.recordHttpCall("GET", path.split("?")[0] ?? path, response.status);
+      expect(response.status === 200, `GET ${path} returns 200 (got ${response.status})`);
+      return {
+        encoding: response.headers.get("content-encoding"),
+        raw: Buffer.from(await response.arrayBuffer()),
+      };
+    };
+    const small = await viaJson(`/api/repos?name=no-such-repo-${ctx.nonce}`);
+    expect(
+      small.encoding === null && small.raw.length < 1024,
+      `a json() body under 1 KiB goes out plain (${small.encoding}, ${small.raw.length} bytes)`,
+    );
+    expect(
+      JSON.stringify(JSON.parse(small.raw.toString())) === '{"repos":[]}',
+      "the plain small body is readable JSON",
+    );
+    const review = "r".repeat(8000);
+    const repo = await ctx.api("POST", "/api/repos", {
+      body: {
+        url: `https://github.com/http-edge/${ctx.nonce}`,
+        name: `http-edge-${ctx.nonce}`,
+        guidelines: { prChecks: [], mergeChecks: [], review: [review] },
+      },
+    });
+    expectStatus(repo, [201], "create a repo with a large body");
+    const repoId = String(asRecord(repo.json).id);
+    try {
+      const large = await viaJson(`/api/repos/${repoId}`);
+      expect(
+        large.encoding === "gzip",
+        `a json() body over 1 KiB is gzipped (got ${large.encoding})`,
+      );
+      const body = asRecord(JSON.parse(gunzipSync(large.raw).toString()));
+      expect(
+        (asRecord(body.guidelines).review as string[])[0] === review && large.raw.length < 1024,
+        `the gzipped json() body decodes to the repo and shrinks (${large.raw.length} bytes)`,
+      );
+    } finally {
+      await ctx.api("DELETE", `/api/repos/${repoId}`);
+    }
+
     // ── preflight cache ──────────────────────────────────────────────────────
     const preflight = await fetch(`${ctx.baseUrl}/ping`, {
       method: "OPTIONS",
