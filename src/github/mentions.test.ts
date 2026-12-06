@@ -31,6 +31,14 @@ describe("detectMention", () => {
     expect(detectMention(`@${GITHUB_BOT_NAME}ting`)).toBe(false);
   });
 
+  test("is stable across repeated calls", () => {
+    const text = `@${GITHUB_BOT_NAME} review`;
+    expect(detectMention(text)).toBe(true);
+    expect(detectMention(text)).toBe(true);
+    expect(extractMentionContext(text)).toBe("review");
+    expect(detectMention(text)).toBe(true);
+  });
+
   test("returns false for null or undefined", () => {
     expect(detectMention(null)).toBe(false);
     expect(detectMention(undefined)).toBe(false);

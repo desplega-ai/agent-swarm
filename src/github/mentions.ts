@@ -22,22 +22,27 @@ function computeBotNames(): string[] {
   return [...new Set([primary, ...aliases])];
 }
 
-function computeMentionPattern(names: string[]): RegExp {
+function computeMentionPattern(names: string[], flags: string): RegExp {
+  // `(?![\w-])` rather than `\b`, so `@agent-swarm-bot-two` is not the bot.
   return new RegExp(
-    `@(${names.map((a) => a.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})\\b`,
-    "i",
+    `@(${names.map((a) => a.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(?![\\w-])`,
+    flags,
   );
 }
 
 export let BOT_NAMES: string[] = computeBotNames();
 
-// Pattern to detect @<any-name> mentions (case-insensitive)
-let MENTION_PATTERN = computeMentionPattern(BOT_NAMES);
+// Pattern to detect @<any-name> mentions (case-insensitive, non-global so
+// `.test()` stays stateless)
+let MENTION_PATTERN = computeMentionPattern(BOT_NAMES, "i");
+// Global variant used to strip every mention from text
+let MENTION_PATTERN_GLOBAL = computeMentionPattern(BOT_NAMES, "gi");
 
 /** Recompute BOT_NAMES and MENTION_PATTERN from current env. For testing only. */
 export function _resetBotNamesForTesting(): void {
   BOT_NAMES = computeBotNames();
-  MENTION_PATTERN = computeMentionPattern(BOT_NAMES);
+  MENTION_PATTERN = computeMentionPattern(BOT_NAMES, "i");
+  MENTION_PATTERN_GLOBAL = computeMentionPattern(BOT_NAMES, "gi");
 }
 
 /**
@@ -49,12 +54,12 @@ export function detectMention(text: string | null | undefined): boolean {
 }
 
 /**
- * Extract context by removing the @<bot-name-or-alias> mention from text
+ * Extract context by removing every @<bot-name-or-alias> mention from text
  * Returns the remaining text trimmed
  */
 export function extractMentionContext(text: string | null | undefined): string {
   if (!text) return "";
-  return text.replace(MENTION_PATTERN, "").trim();
+  return text.replace(MENTION_PATTERN_GLOBAL, "").trim();
 }
 
 /**

@@ -5,7 +5,8 @@
 // reaches the SUT the way GitHub delivers it: HMAC-signed, with the `installation` block.
 // The API restarts once with App credentials and GITHUB_API_URL pointed at the emulator.
 //   - inbound: a maintainer's mention in an issue comment and in a PR body become tasks;
-//     an outsider's mention and a mention-free issue do not.
+//     an outsider's mention, a mention-free issue and a hyphenated-suffix mention do not;
+//     every mention, punctuation included, is stripped from the task prompt.
 //   - installation token: the SUT mints it from the emulator with the App JWT, and the token
 //     writes to the repo as the App's bot user (what a worker's `gh` call does).
 //   - PR state: defer-task waits on `vcs.pr.merged`; a real merge in the emulator sends the
@@ -135,6 +136,11 @@ export const githubEmulateFlows: Scenario = {
         `the outsider's comment must carry author_association NONE: ${JSON.stringify(outsider)}`,
       );
 
+      // ── inbound: a hyphenated suffix names another account, not the bot (#3977) ──
+      await gh("POST", `/repos/${REPO}/issues/${issueNumber}/comments`, maintainerToken, {
+        body: `${MENTION}-two please look at the deploy ${ctx.nonce}`,
+      });
+
       // ── inbound: the maintainer's mention becomes a task ──
       const comment = await gh(
         "POST",
@@ -159,7 +165,7 @@ export const githubEmulateFlows: Scenario = {
           row.vcsInstallationId === INSTALLATION_ID,
         `the comment task must carry the event, issue and installation: ${JSON.stringify(row)}`,
       );
-      // Webhooks arrive in write order, so by now the issue and outsider deliveries landed too.
+      // Webhooks arrive in write order, so by now the issue, outsider and suffix deliveries landed too.
       const others = webhookTasks(
         ctx,
         REPO,
@@ -167,7 +173,31 @@ export const githubEmulateFlows: Scenario = {
       );
       expect(
         others.length === 0,
-        `the mention-free issue and the outsider's comment must not create tasks: ${JSON.stringify(others)}`,
+        `the mention-free issue, the outsider's comment and the hyphenated-suffix mention must not create tasks: ${JSON.stringify(others)}`,
+      );
+
+      // ── inbound: every mention is stripped from the task prompt, punctuation included ──
+      const repeated = await gh(
+        "POST",
+        `/repos/${REPO}/issues/${issueNumber}/comments`,
+        maintainerToken,
+        { body: `${MENTION} recheck the deploy ${ctx.nonce}, thanks ${MENTION}.` },
+      );
+      const repeatedId = Number(repeated.id);
+      const repeatedCreated = await pollUntil(
+        () => webhookTasks(ctx, REPO, sql`"vcsCommentId" = ${repeatedId}`).length === 1,
+        15_000,
+      );
+      expect(repeatedCreated, `no task for the repeated-mention comment ${repeatedId} on ${REPO}`);
+      const [repeatedTask] = webhookTasks(ctx, REPO, sql`"vcsCommentId" = ${repeatedId}`);
+      cleanupTasks.push(repeatedTask!.id);
+      const repeatedText =
+        ctx.db.get<{ task: string }>(
+          sql`SELECT task FROM agent_tasks WHERE id = ${repeatedTask!.id}`,
+        )?.task ?? "";
+      expect(
+        repeatedText.includes(`Comment:\nrecheck the deploy ${ctx.nonce}, thanks .\n`),
+        `both mentions must be stripped from the comment context: ${repeatedText}`,
       );
 
       // ── installation token: minted from the emulator, writes as the App bot ──
