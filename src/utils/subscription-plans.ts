@@ -23,8 +23,8 @@ export interface SubscriptionPlan {
   excludedModelFamilies?: readonly ModelFamily[];
 }
 
-/** List prices from claude.com/pricing and chatgpt.com/pricing, checked 2026-11-08. */
-export const SUBSCRIPTION_PLANS_CHECKED_AT = "2026-11-08";
+/** List prices from claude.com/pricing, chatgpt.com/pricing, and antigravity.google, checked 2026-12-06. */
+export const SUBSCRIPTION_PLANS_CHECKED_AT = "2026-12-06";
 
 export const SUBSCRIPTION_PLANS: readonly SubscriptionPlan[] = [
   { id: "claude_pro", label: "Claude Pro", keyType: "CLAUDE_CODE_OAUTH_TOKEN", monthlyUsd: 20 },
@@ -79,10 +79,34 @@ export const SUBSCRIPTION_PLANS: readonly SubscriptionPlan[] = [
     monthlyUsd: 20,
   },
   {
-    id: "google_ai_ultra",
-    label: "Google AI Ultra",
+    id: "google_ai_ultra_5x",
+    label: "Google AI Ultra 5x",
     keyType: "ANTIGRAVITY_OAUTH",
-    monthlyUsd: 250,
+    monthlyUsd: 100,
+  },
+  {
+    id: "google_ai_ultra",
+    label: "Google AI Ultra 20x",
+    keyType: "ANTIGRAVITY_OAUTH",
+    monthlyUsd: 200,
+  },
+  {
+    id: "gemini_enterprise_business",
+    label: "Gemini Enterprise Business",
+    keyType: "ANTIGRAVITY_OAUTH",
+    monthlyUsd: 25,
+  },
+  {
+    id: "gemini_enterprise_standard",
+    label: "Gemini Enterprise Standard",
+    keyType: "ANTIGRAVITY_OAUTH",
+    monthlyUsd: 35,
+  },
+  {
+    id: "gemini_enterprise_plus",
+    label: "Gemini Enterprise Plus",
+    keyType: "ANTIGRAVITY_OAUTH",
+    monthlyUsd: 60,
   },
 ];
 
