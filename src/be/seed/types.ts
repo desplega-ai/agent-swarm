@@ -34,6 +34,12 @@ export interface SeedItem {
    * hashing scheme as {@link Seeder.upstreamHash} so the two are comparable.
    */
   readonly contentHash: string;
+  /**
+   * Exact hashes of earlier hand-promoted copies the seeder may replace although no
+   * `seed_state` row records them. Only a byte-identical live copy matches, so any other
+   * edit is still preserved.
+   */
+  readonly adoptHashes?: readonly string[];
 }
 
 export type SeederRunOptions = {

@@ -68,8 +68,8 @@ afterAll(async () => {
 });
 
 describe("seed-scripts catalog", () => {
-  test("manifest holds 43 unique, well-described scripts", () => {
-    expect(SEED_SCRIPTS.length).toBe(43);
+  test("manifest holds 44 unique, well-described scripts", () => {
+    expect(SEED_SCRIPTS.length).toBe(44);
     const names = SEED_SCRIPTS.map((s) => s.name);
     expect(new Set(names).size).toBe(names.length);
     for (const s of SEED_SCRIPTS) {
@@ -442,6 +442,42 @@ describe("seed-scripts catalog", () => {
     // The user's edit survived — the seed did not clobber it.
     const row = await getScript({ name: target.name, scope: "global" });
     expect(row?.source).toBe(userSource);
+
+    // procmem-mine: a hand-promoted copy with no seed_state row. Any copy other than the
+    // known prototype hash is preserved; the known prototype is replaced by the catalog.
+    const procmem = SEED_SCRIPTS.find((s) => s.name === "procmem-mine")!;
+    const legacyHash = procmem.adoptHashes?.[0] ?? "";
+    expect(legacyHash).toMatch(/^804886dd[0-9a-f]{56}$/);
+    const procmemSource = `${procmem.source}\n// promoted by hand\n`;
+    await upsertScriptByName({
+      name: procmem.name,
+      scope: "global",
+      scopeId: null,
+      source: procmemSource,
+      description: procmem.description,
+      intent: procmem.intent,
+      signatureJson: JSON.stringify(extractScriptSignature(procmem.source)),
+      fsMode: "none",
+      agentId: null,
+      isScratch: false,
+      typeChecked: true,
+    });
+    const db = getDbClient();
+    await db.run(`DELETE FROM seed_state WHERE kind = 'script' AND key = 'procmem-mine'`);
+    const other = await runSeeder(scriptsSeeder, { quiet: true });
+    expect(other.updated).toBe(0);
+    expect(other.skippedUserModified).toBe(2);
+    expect((await getScript({ name: procmem.name, scope: "global" }))?.source).toBe(procmemSource);
+
+    await db.run(
+      `UPDATE scripts SET "contentHash" = ? WHERE name = 'procmem-mine' AND scope = 'global'`,
+      [legacyHash],
+    );
+    const adopted = await runSeeder(scriptsSeeder, { quiet: true });
+    expect(adopted.failed).toEqual([]);
+    expect(adopted.updated).toBe(1);
+    expect(adopted.skippedUserModified).toBe(1);
+    expect((await getScript({ name: procmem.name, scope: "global" }))?.source).toBe(procmem.source);
   });
 
   test("compound-insights decodes numeric-key SQLite blob objects for similarity checks", async () => {
