@@ -1187,7 +1187,10 @@ test.describe("role sections @local", () => {
     const allowedHref = (href: string) => {
       const path = href.split(/[?#]/)[0];
       return (
-        path === "/" || allowed.some((prefix) => path === prefix || path.startsWith(`${prefix}/`))
+        path === "/" ||
+        // TV mode sits outside the app shell, guarded by `<SectionRoute section="home">`.
+        path === "/activity/tv" ||
+        allowed.some((prefix) => path === prefix || path.startsWith(`${prefix}/`))
       );
     };
     // A GitHub check that needs attention: its Fix link opens the integration's page.
