@@ -312,6 +312,10 @@
       "description": "Health endpoint and the operator-key gate: no key and a wrong key are 401, the right key passes",
       "scenarios": ["health", "auth"]
     },
+    "http-edge-chatter": {
+      "description": "Worker chatter at the HTTP edge: JSON bodies over 1 KiB are gzipped for a gzip client and smaller ones are not, CORS preflights are cacheable, and the cancelled-task poll can return IDs only",
+      "scenarios": ["http-edge-chatter"]
+    },
     "app-engine": {
       "description": "app definition write, rows, queries, actions, swarm-tasks sync, versions, lossy migration, rollback, delete, bundle export and import",
       "scenarios": [
