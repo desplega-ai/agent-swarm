@@ -1130,4 +1130,71 @@ describe("runScript", () => {
       /Cannot query field nope/,
     );
   });
+
+  test("ctx.api GraphQL client throws when errors are returned with data: null", async () => {
+    const client = createApiRegistryClient(
+      [
+        {
+          slug: "demo",
+          kind: "graphql",
+          baseUrl: "https://api.example.com/graphql",
+          credential: null,
+        },
+      ],
+      {
+        fetch: (async () =>
+          Response.json({
+            data: null,
+            errors: [{ message: "Authentication required" }],
+          })) as typeof fetch,
+      },
+    );
+
+    await expect(client.demo.graphql("query { viewer { id } }")).rejects.toThrow(
+      "ctx.api.demo.graphql failed: Authentication required",
+    );
+  });
+
+  test("ctx.api GraphQL client returns null for data: null without errors or with empty errors", async () => {
+    for (const payload of [{ data: null }, { data: null, errors: [] }]) {
+      const client = createApiRegistryClient(
+        [
+          {
+            slug: "demo",
+            kind: "graphql",
+            baseUrl: "https://api.example.com/graphql",
+            credential: null,
+          },
+        ],
+        {
+          fetch: (async () => Response.json(payload)) as typeof fetch,
+        },
+      );
+
+      await expect(client.demo.graphql("query { nullableField }")).resolves.toBeNull();
+    }
+  });
+
+  test("ctx.api GraphQL client returns partial data when non-null data accompanies errors", async () => {
+    const partial = { viewer: { id: "user-1" }, secret: null };
+    const client = createApiRegistryClient(
+      [
+        {
+          slug: "demo",
+          kind: "graphql",
+          baseUrl: "https://api.example.com/graphql",
+          credential: null,
+        },
+      ],
+      {
+        fetch: (async () =>
+          Response.json({
+            data: partial,
+            errors: [{ message: "Forbidden field: secret" }],
+          })) as typeof fetch,
+      },
+    );
+
+    await expect(client.demo.graphql("query { viewer { id } secret }")).resolves.toEqual(partial);
+  });
 });
