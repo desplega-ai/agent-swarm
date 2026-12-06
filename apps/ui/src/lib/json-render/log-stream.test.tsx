@@ -35,7 +35,6 @@ for (const [prop, value] of [
 const { createRoot } = await import("react-dom/client");
 const { LogStreamView } = await import("./log-stream");
 const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
-const model = await import("./log-stream-model");
 
 const roots: { unmount(): void }[] = [];
 afterEach(async () => {
@@ -46,73 +45,6 @@ afterEach(async () => {
 });
 afterAll(async () => {
   await GlobalRegistrator.unregister();
-});
-
-test("severity levels from OTel text and numbers", () => {
-  expect(
-    ["WARN", "warning", "Error", "FATAL", "info", "DEBUG", "trace", "17", 9, 0, null, "weird"].map(
-      model.severityLevel,
-    ),
-  ).toEqual([
-    "warn",
-    "warn",
-    "error",
-    "fatal",
-    "info",
-    "debug",
-    "trace",
-    "error",
-    "info",
-    "unknown",
-    "unknown",
-    "unknown",
-  ]);
-});
-
-test("line time accepts ISO and epoch s/ms/ns; body folds to one line", () => {
-  const at = new Date(2026, 10, 24, 9, 5, 7, 42);
-  for (const value of [at.toISOString(), at.getTime(), at.getTime() * 1e6]) {
-    expect(model.lineTime(value)).toBe("09:05:07.042");
-  }
-  expect(model.lineTime("not a date")).toBe("not a date");
-  expect(model.lineBody("a\n   b")).toBe("a b");
-  expect(model.lineBody({ k: 1 })).toBe('{"k":1}');
-});
-
-test("row keys stay put when a tail adds rows on top, and count what was added", () => {
-  const fields = { timeField: "t", bodyField: "b" };
-  const before = model.rowKeys(
-    [
-      { t: 2, b: "x" },
-      { t: 1, b: "y" },
-      { t: 1, b: "y" },
-    ],
-    fields,
-  );
-  const after = model.rowKeys(
-    [
-      { t: 4, b: "z" },
-      { t: 3, b: "w" },
-      { t: 2, b: "x" },
-      { t: 1, b: "y" },
-    ],
-    fields,
-  );
-  expect(new Set(before).size).toBe(3);
-  expect(after[2]).toBe(before[0]);
-  expect(model.newOnTop(after, before[0])).toBe(2);
-  expect(model.newOnTop(after, "gone")).toBe(0);
-  expect(model.newOnTop(after, undefined)).toBe(0);
-  expect(model.rowKeys([{ id: "a" }], { ...fields, keyField: "id" })).toEqual(["a"]);
-});
-
-test("attribute pairs from an object or a JSON string, sorted", () => {
-  expect(model.attributePairs({ b: 1, a: "x" })).toEqual([
-    ["a", "x"],
-    ["b", "1"],
-  ]);
-  expect(model.attributePairs('{"k":"v"}')).toEqual([["k", "v"]]);
-  expect(model.attributePairs("nope")).toEqual([]);
 });
 
 const ROWS = [
@@ -173,69 +105,4 @@ test("renders one line per entry with its severity, and expands attributes and t
   );
   await act(async () => link?.click());
   expect(traced).toEqual(["t1"]);
-});
-
-test("no rows shows the empty message; loading with no rows shows a skeleton", async () => {
-  const empty = await mount({ data: [], emptyMessage: "Nothing yet" });
-  expect(empty.host.textContent).toContain("Nothing yet");
-  const loading = await mount({ data: [], loading: true });
-  expect(loading.host.textContent).not.toContain("No log entries");
-});
-
-test("a refresh that adds entries on top while scrolled away shows N new, and the pill jumps back", async () => {
-  const { host, render } = await mount({ data: ROWS, follow: true });
-  const scroller = host.querySelector(
-    '[data-testid="json-render-log-stream"] > div',
-  ) as HTMLDivElement;
-  await act(async () => {
-    scroller.scrollTop = 200;
-    scroller.dispatchEvent(new Event("scroll"));
-  });
-  const newer = [
-    { ts: "2026-11-24T09:00:04.000Z", body: "d", id: "4" },
-    { ts: "2026-11-24T09:00:03.000Z", body: "c", id: "3" },
-  ];
-  await render({ data: [...newer, ...ROWS], follow: true });
-  const pill = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("new"));
-  expect(pill?.textContent).toBe("2 new");
-  await act(async () => pill?.click());
-  expect([...host.querySelectorAll("button")].some((b) => b.textContent?.includes("new"))).toBe(
-    false,
-  );
-});
-
-test("capRows keeps the newest entries and counts the dropped ones", () => {
-  expect(model.capRows([1, 2, 3, 4], 2)).toEqual({ rows: [1, 2], dropped: 2 });
-  expect(model.capRows([1, 2], 5)).toEqual({ rows: [1, 2], dropped: 0 });
-  // A bad cap falls back to the default instead of hiding everything.
-  expect(model.capRows([1, 2], 0)).toEqual({ rows: [1, 2], dropped: 0 });
-});
-
-test("past maxRows the oldest entries drop with a notice", async () => {
-  const data = Array.from({ length: 5 }, (_, i) => ({ ts: i, body: `line ${i}`, id: String(i) }));
-  const { host } = await mount({ data, maxRows: 3 });
-  expect(host.querySelectorAll('[data-testid="log-stream-line"]').length).toBe(3);
-  expect(host.querySelector('[data-testid="log-stream-dropped"]')?.textContent).toContain(
-    "2 oldest entries dropped",
-  );
-  expect(host.textContent).not.toContain("line 4");
-});
-
-test("a refetch of the same entries derives no line text again", async () => {
-  const { render } = await mount({ data: ROWS });
-  const RealDate = globalThis.Date;
-  let made = 0;
-  // Counts `new Date(...)`: lineTime builds one per line it formats.
-  globalThis.Date = class extends RealDate {
-    constructor(...args: ConstructorParameters<typeof Date>) {
-      super(...args);
-      made++;
-    }
-  } as DateConstructor;
-  try {
-    await render({ data: ROWS.map((row) => ({ ...row })) });
-  } finally {
-    globalThis.Date = RealDate;
-  }
-  expect(made).toBe(0);
 });

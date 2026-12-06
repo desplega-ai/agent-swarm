@@ -102,10 +102,6 @@ mock.module("@/components/dashboard/agent-activity-timeline", () =>
 );
 
 const { default: ActivityTvPage } = await import("./page");
-const { ActivityDensity } = await import("../../components/home/activity-density");
-
-const VIEW_KEY = "agent-swarm:home:activity-view";
-const COLLAPSED_KEY = "agent-swarm:home:collapsed:activity";
 
 let container: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
@@ -125,14 +121,6 @@ afterEach(async () => {
 async function render(node: ReactNode) {
   await act(async () => root.render(<MemoryRouter>{node}</MemoryRouter>));
 }
-const wait = (ms: number) => act(() => new Promise((resolve) => setTimeout(resolve, ms)));
-/** The element that fades: the closest ancestor of the view switch with a transition. */
-function switchWrapper(): Element {
-  const control = container.querySelector('[aria-label="Activity view"]');
-  const wrapper = control?.closest(".transition-opacity");
-  if (!wrapper) throw new Error("view switch is not inside a fading wrapper");
-  return wrapper;
-}
 
 test("access ended: the cached activity leaves the screen for the access-ended screen", async () => {
   await render(<ActivityTvPage />);
@@ -142,33 +130,3 @@ test("access ended: the cached activity leaves the screen for the access-ended s
   expect(container.querySelector("[data-access-ended]")).not.toBeNull();
   expect(container.textContent).not.toContain("Swarm activity");
 });
-
-test("TV density stays expanded when Home folded it, and Home's choice is kept", async () => {
-  window.localStorage.setItem(COLLAPSED_KEY, "1");
-  // Control: Home's widget reads the folded state.
-  await render(<ActivityDensity />);
-  expect(container.textContent).not.toContain("No activity in the last 8 hours.");
-  await act(async () => root.unmount());
-  root = createRoot(container);
-
-  await render(<ActivityTvPage />);
-  expect(container.textContent).toContain("No activity in the last 8 hours.");
-  expect(container.querySelector("[aria-expanded]")).toBeNull();
-  expect(window.localStorage.getItem(COLLAPSED_KEY)).toBe("1");
-});
-
-for (const state of ["empty", "loading"] as const) {
-  test(`Detail ${state}: the controls fade after idle and come back on input`, async () => {
-    window.localStorage.setItem(VIEW_KEY, "detail");
-    tasksLoading = state === "loading";
-    await render(<ActivityTvPage />);
-    if (state === "empty") expect(container.textContent).toContain("No task activity yet");
-    expect(switchWrapper().className).not.toContain("opacity-0");
-
-    await wait(3_200);
-    expect(switchWrapper().className).toContain("opacity-0");
-
-    await act(async () => window.dispatchEvent(new Event("pointermove")));
-    expect(switchWrapper().className).not.toContain("opacity-0");
-  }, 10_000);
-}

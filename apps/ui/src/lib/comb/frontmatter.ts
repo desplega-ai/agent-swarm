@@ -86,7 +86,7 @@ function firstLine(message: string): string {
 }
 
 /** Scalars as text, a list of scalars as chips, anything nested as a YAML block. */
-export function toValue(value: unknown): FrontmatterValue {
+function toValue(value: unknown): FrontmatterValue {
   if (value === null || value === undefined) return { kind: "text", text: "" };
   if (value instanceof Date) return { kind: "text", text: value.toISOString() };
   if (typeof value !== "object") return { kind: "text", text: String(value) };

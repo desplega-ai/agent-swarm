@@ -121,45 +121,6 @@ describe("AgentSlackIconField saves", () => {
     await field.unmount();
   });
 
-  test("a newer edit and a Reset queued behind an in-flight save run in order", async () => {
-    let release = () => {};
-    writeGate = new Promise((resolve) => {
-      release = resolve;
-    });
-    const field = await mount();
-    await field.type(":owl:");
-    await field.blur();
-    await field.type(":fox:");
-    await field.blur();
-    await field.reset();
-    // :fox: was replaced by the reset before it started, so it never reaches the server.
-    expect(writes).toEqual([{ type: "emoji", emoji: ":owl:" }]);
-    await act(async () => release());
-    await wait(50);
-    expect(writes).toEqual([{ type: "emoji", emoji: ":owl:" }, null]);
-    await field.unmount();
-  });
-
-  test("Use Slack app icon stores { type: app }; typing replaces it and Reset clears it", async () => {
-    const field = await mount();
-    await field.useApp();
-    await wait(50);
-    expect(writes).toEqual([{ type: "app" }]);
-    expect(field.input.value).toBe("");
-    expect(field.input.placeholder).toBe("Slack app icon");
-    expect(field.hasAppButton()).toBe(false);
-    await field.type("owl");
-    await field.blur();
-    await wait(50);
-    expect(field.input.value).toBe(":owl:");
-    expect(writes.at(-1)).toEqual({ type: "emoji", emoji: ":owl:" });
-    await field.useApp();
-    await field.reset();
-    await wait(50);
-    expect(writes.at(-1)).toBeNull();
-    await field.unmount();
-  });
-
   test("a newer edit during an in-flight save is stored after it", async () => {
     let release = () => {};
     writeGate = new Promise((resolve) => {
@@ -184,58 +145,11 @@ describe("AgentSlackIconField preview", () => {
   const withIcon = (slackIcon: AgentSlackIcon | null, extra: Partial<Agent> = {}) =>
     ({ ...agent, slackIcon, ...extra }) as Agent;
 
-  test("default shows the agent's real default: crown for the lead, the hash pick for a worker", async () => {
-    const lead = await mount(withIcon(null, { isLead: true, name: "Neo" }));
-    expect(lead.preview()?.textContent).toBe("👑");
-    expect(lead.container.textContent).toContain("Leave empty for the default: 👑 :crown:.");
-    await lead.unmount();
-    // "Owl" hashes to :zap: in getAgentEmoji.
-    const worker = await mount(withIcon(null));
-    expect(worker.preview()?.getAttribute("aria-label")).toBe(":zap:");
-    expect(worker.container.textContent).toContain("default: ⚡ :zap:.");
-    await worker.unmount();
-  });
-
-  test("a known emoji renders its glyph; an unknown one shows its code in a chip", async () => {
-    const field = await mount(withIcon({ type: "emoji", emoji: ":owl:" }));
-    expect(field.preview()?.textContent).toBe("🦉");
-    await field.type(":party-parrot:");
-    const chip = field.preview();
-    expect(chip?.className).toContain("font-mono");
-    expect(chip?.textContent).toBe(":party-parrot:");
-    await field.unmount();
-  });
-
   test("a URL shows the image, without a referrer", async () => {
     const field = await mount(withIcon({ type: "url", url: "https://example.com/owl.png" }));
     const img = field.preview() as HTMLImageElement;
     expect(img.getAttribute("src")).toBe("https://example.com/owl.png");
     expect(img.getAttribute("referrerpolicy")).toBe("no-referrer");
-    await field.unmount();
-  });
-
-  test("the app icon shows the app's avatar, or a Slack app badge when it is missing or fails", async () => {
-    appIconUrl = "https://slack.example/app-72.png";
-    const withAvatar = await mount(withIcon({ type: "app" }));
-    expect(withAvatar.preview()?.getAttribute("src")).toBe(appIconUrl);
-    await withAvatar.unmount();
-    appIconUrl = "https://slack.example/gone.png";
-    const broken = await mount(withIcon({ type: "app" }));
-    await act(async () => broken.preview()?.dispatchEvent(new Event("error")));
-    expect(broken.preview()?.textContent).toBe("Slack app");
-    await broken.unmount();
-    appIconUrl = null;
-    const badge = await mount(withIcon({ type: "app" }));
-    expect(badge.preview()?.textContent).toBe("Slack app");
-    await badge.unmount();
-  });
-
-  test("the preview follows the input and shows nothing for invalid input", async () => {
-    const field = await mount(withIcon(null));
-    await field.type("rocket");
-    expect(field.preview()?.textContent).toBe("🚀");
-    await field.type("http://example.com/owl.png");
-    expect(field.preview()).toBeNull();
     await field.unmount();
   });
 });

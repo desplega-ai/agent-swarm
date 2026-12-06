@@ -64,7 +64,7 @@ export function mediaIconFileError(file: { type: string; size: number }): string
 }
 
 /** `<prefix>-<now>.<ext>`, absolute. Throws on a type `mediaIconFileError` rejects. */
-export function mediaIconPath(filePrefix: string, mimeType: string, now: number): string {
+function mediaIconPath(filePrefix: string, mimeType: string, now: number): string {
   const ext = Object.hasOwn(MEDIA_ICON_TYPES, mimeType) ? MEDIA_ICON_TYPES[mimeType] : undefined;
   if (!ext) throw new Error("Use a PNG, JPEG, WebP, GIF, or SVG image.");
   const prefix = `/${filePrefix.replace(/^\/+/, "")}`;

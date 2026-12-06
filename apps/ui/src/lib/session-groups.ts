@@ -21,7 +21,7 @@ export function sourceOfGroupKey(key: string): SessionSource | null {
  * agent session in a Slack thread is Slack), else the chat adapter of a
  * `chat` root (its `telegram` or `discord` tag), else the task source.
  */
-export function sessionSourceOf(root: Pick<AgentTask, "key" | "source" | "tags">): string {
+function sessionSourceOf(root: Pick<AgentTask, "key" | "source" | "tags">): string {
   const fromKey = sourceOfGroupKey(root.key ?? "");
   if (fromKey) return fromKey;
   if (root.source === "chat") {
@@ -205,10 +205,7 @@ export function resourceSectionLabel(kind: SessionResourceKind): string {
  * workflow name, the action name), else `<Kind> · <short id>` for a deleted
  * resource. Never the raw `<kind>:<id>`.
  */
-export function resourceGroupLabel(
-  key: string,
-  labels: Readonly<Record<string, string>> = {},
-): string {
+function resourceGroupLabel(key: string, labels: Readonly<Record<string, string>> = {}): string {
   const resource = resourceOfGroupKey(key);
   if (!resource) return "";
   if (labels[key]) return labels[key];
@@ -371,10 +368,7 @@ export function sidebarGroupKey(key: string): string {
  * label can be a prompt preview, so it reads as one title line, without
  * wrapper blocks or Slack tokens.
  */
-export function sourceGroupLabel(
-  key: string,
-  labels: Readonly<Record<string, string>> = {},
-): string {
+function sourceGroupLabel(key: string, labels: Readonly<Record<string, string>> = {}): string {
   const label = labels[key];
   if (label) return (isThreadGroupKey(key) && promptTitle(label)) || label;
   const ids = sourceIds(key);

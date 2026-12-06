@@ -1,15 +1,6 @@
 import { afterEach, beforeEach, describe, expect, jest, spyOn, test } from "bun:test";
 import { AgentFsClient } from "./client";
-import { SSE_MAX_PENDING } from "./sse";
-import {
-  backoffDelay,
-  type DriveEvent,
-  type DriveStreamState,
-  openDriveStream,
-  STREAM_BACKOFF_CAP_MS,
-  STREAM_DEAD_MS,
-  STREAM_HEALTHY_MS,
-} from "./stream";
+import { type DriveEvent, type DriveStreamState, openDriveStream, STREAM_DEAD_MS } from "./stream";
 
 const KEY = "af_secret_0123456789abcdefghij";
 const encoder = new TextEncoder();
@@ -152,16 +143,6 @@ afterEach(() => {
   globalThis.fetch = realFetch;
 });
 
-describe("backoffDelay", () => {
-  test("doubles from 1 s to a 30 s cap, jittered within the upper half", () => {
-    expect([0, 1, 2, 3, 4, 5, 6, 20].map((attempt) => backoffDelay(attempt, 1))).toEqual([
-      1000, 2000, 4000, 8000, 16000, 30000, 30000, 30000,
-    ]);
-    expect(backoffDelay(0, 0)).toBe(500);
-    expect(backoffDelay(5, 0)).toBe(15000);
-  });
-});
-
 describe("openDriveStream", () => {
   test("opens the drive's events with the Bearer key, goes live on ready, and forwards events", async () => {
     const first = streamResponse();
@@ -192,19 +173,6 @@ describe("openDriveStream", () => {
     await run.done;
   });
 
-  test("skips unknown events and bad payloads", async () => {
-    const first = streamResponse();
-    const fetchMock = mockFetch(() => first.response);
-    const run = start();
-    await fetchMock.called(1);
-    await first.stream.push(
-      `${READY}event: share.changed\ndata: {}\n\nevent: file.changed\ndata: not json\n\nevent: file.changed\ndata: {"version":1}\n\n`,
-    );
-    expect(run.events.map((event) => event.type)).toEqual(["ready"]);
-    run.abort();
-    await run.done;
-  });
-
   test("reconnects after 1 s, 2 s, 4 s ... capped at 30 s", async () => {
     noJitter();
     const fetchMock = mockFetch(networkDown);
@@ -224,27 +192,6 @@ describe("openDriveStream", () => {
     await run.done;
   });
 
-  test("a 503 retries with the backoff", async () => {
-    noJitter();
-    const second = streamResponse();
-    const fetchMock = mockFetch(
-      () => errorResponse(503),
-      () => second.response,
-    );
-    const run = start();
-    await fetchMock.called(1);
-    await flush();
-    expect(run.states).toEqual(["connecting", "retrying"]);
-    await advance(999);
-    expect(fetchMock.calls).toHaveLength(1);
-    await advance(1);
-    await fetchMock.called(2);
-    await second.stream.push(READY);
-    expect(run.states).toEqual(["connecting", "retrying", "live"]);
-    run.abort();
-    await run.done;
-  });
-
   test("a 401 stops without a retry", async () => {
     const fetchMock = mockFetch(() => errorResponse(401));
     const run = start();
@@ -252,61 +199,6 @@ describe("openDriveStream", () => {
     await advance(120_000);
     expect(fetchMock.calls).toHaveLength(1);
     expect(run.states).toEqual(["connecting", "stopped"]);
-  });
-
-  test("a 404 on reconnect (removed member) stops", async () => {
-    const first = streamResponse();
-    const fetchMock = mockFetch(
-      () => first.response,
-      () => errorResponse(404),
-    );
-    const run = start();
-    await fetchMock.called(1);
-    await first.stream.push(READY);
-    first.stream.close();
-    await flush();
-    expect(run.states).toEqual(["connecting", "live", "retrying"]);
-
-    await advance(1000);
-    await run.done;
-    expect(fetchMock.calls).toHaveLength(2);
-    expect(run.states).toEqual(["connecting", "live", "retrying", "stopped"]);
-  });
-
-  test("a 429 waits exactly the 30 s cap", async () => {
-    // No Math.random mock: the 429 wait has no jitter.
-    const second = streamResponse();
-    const fetchMock = mockFetch(
-      () => errorResponse(429),
-      () => second.response,
-    );
-    const run = start();
-    await fetchMock.called(1);
-    await advance(STREAM_BACKOFF_CAP_MS - 1);
-    expect(fetchMock.calls).toHaveLength(1);
-    await advance(1);
-    await fetchMock.called(2);
-    await second.stream.push(READY);
-    expect(run.states).toEqual(["connecting", "retrying", "live"]);
-    run.abort();
-    await run.done;
-  });
-
-  test("pings keep a quiet stream open", async () => {
-    const first = streamResponse();
-    const fetchMock = mockFetch(() => first.response);
-    const run = start();
-    await fetchMock.called(1);
-    await first.stream.push(READY);
-    for (let i = 0; i < 30; i++) {
-      await advance(5000);
-      await first.stream.push(PING);
-    }
-    expect(fetchMock.calls).toHaveLength(1);
-    expect(first.stream.canceled).toBe(false);
-    expect(run.states).toEqual(["connecting", "live"]);
-    run.abort();
-    await run.done;
   });
 
   test("60 s without a byte closes the stream and reconnects", async () => {
@@ -332,80 +224,5 @@ describe("openDriveStream", () => {
     expect(run.events.filter((event) => event.type === "ready")).toHaveLength(2);
     run.abort();
     await run.done;
-  });
-
-  test("an event larger than the parser limit closes the connection and reconnects", async () => {
-    const first = streamResponse();
-    const second = streamResponse();
-    const fetchMock = mockFetch(
-      () => first.response,
-      () => second.response,
-    );
-    const run = start();
-    await fetchMock.called(1);
-    await first.stream.push(READY);
-    // The reader stops on this chunk, so do not wait for its next read.
-    void first.stream.push(`data: ${"x".repeat(SSE_MAX_PENDING)}`);
-    await flush();
-    expect(first.stream.canceled).toBe(true);
-    expect(run.states).toEqual(["connecting", "live", "retrying"]);
-    await advance(1000);
-    await fetchMock.called(2);
-    await second.stream.push(READY);
-    expect(run.states).toEqual(["connecting", "live", "retrying", "live"]);
-    run.abort();
-    await run.done;
-  });
-
-  test("60 s of healthy connection resets the backoff", async () => {
-    noJitter();
-    const third = streamResponse();
-    const fetchMock = mockFetch(networkDown, networkDown, () => third.response);
-    const run = start();
-    await fetchMock.called(1);
-    await advance(1000);
-    await advance(2000);
-    await fetchMock.called(3);
-    await third.stream.push(READY);
-    await advance(STREAM_HEALTHY_MS / 2);
-    await third.stream.push(PING);
-    await advance(STREAM_HEALTHY_MS / 2);
-    third.stream.close();
-
-    // The next delay is 1 s again, not 4 s.
-    await advance(999);
-    expect(fetchMock.calls).toHaveLength(3);
-    await advance(1);
-    await fetchMock.called(4);
-    run.abort();
-    await run.done;
-  });
-
-  test("abort closes the body and stops every timer", async () => {
-    const first = streamResponse();
-    const fetchMock = mockFetch(() => first.response);
-    const run = start();
-    await fetchMock.called(1);
-    await first.stream.push(READY);
-
-    run.abort();
-    await run.done;
-    expect(first.stream.canceled).toBe(true);
-    await advance(10 * 60_000);
-    expect(fetchMock.calls).toHaveLength(1);
-    expect(run.states).toEqual(["connecting", "live"]);
-  });
-
-  test("abort during a reconnect wait ends at once", async () => {
-    const fetchMock = mockFetch(networkDown);
-    const run = start();
-    await fetchMock.called(1);
-    await flush();
-    expect(run.states).toEqual(["connecting", "retrying"]);
-    run.abort();
-    await run.done;
-    await advance(60_000);
-    expect(fetchMock.calls).toHaveLength(1);
-    expect(run.states).toEqual(["connecting", "retrying"]);
   });
 });

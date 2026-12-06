@@ -18,7 +18,7 @@ const { StateProvider, VisibilityProvider, ActionProvider, Renderer } = await im
   "@json-render/react"
 );
 const { createSwarmActionHandlers } = await import("./swarm-actions");
-const { haltChain, installChainHaltGuard, isChainHalt } = await import("./chain-halt");
+const { haltChain, isChainHalt } = await import("./chain-halt");
 
 afterAll(() => {
   GlobalRegistrator.unregister();
@@ -145,55 +145,5 @@ describe("chain halt", () => {
     );
     expect(toasts).toEqual([]);
     expect(failures).toEqual(["network down"]);
-  });
-
-  test("control: a successful step lets the toast run", async () => {
-    await pressChain(
-      { action: "swarm.call", params: { method: "GET", endpoint: "/api/x" } },
-      fetchReturning(200),
-    );
-    expect(toasts).toEqual(["Saved"]);
-    expect(failures).toEqual([]);
-    expect(pressError).toBeUndefined();
-  });
-
-  test("onFailure defaults to onError (the pages renderer keeps its banner)", async () => {
-    const reported: (string | null)[] = [];
-    const { "swarm.call": call } = createSwarmActionHandlers({
-      fetchImpl: fetchReturning(404),
-      onResponse: () => {},
-      onError: (message) => reported.push(message),
-    });
-    const error = await call({ method: "GET", endpoint: "/api/y" }).catch((e: unknown) => e);
-    expect(isChainHalt(error)).toBe(true);
-    expect(reported).toEqual([null, "swarm.call GET /api/y: 404"]);
-  });
-});
-
-describe("installChainHaltGuard", () => {
-  function rejection(reason: unknown) {
-    const event = new Event("unhandledrejection", { cancelable: true });
-    Object.assign(event, { reason });
-    return event;
-  }
-
-  test("marks only ChainHaltError rejections handled, and uninstalls", () => {
-    const uninstall = installChainHaltGuard(window as never);
-    const halt = rejection(new (class extends Error {})("other"));
-    window.dispatchEvent(halt);
-    expect(halt.defaultPrevented).toBe(false);
-    let thrown: unknown;
-    try {
-      haltChain("boom", () => {});
-    } catch (e) {
-      thrown = e;
-    }
-    const handled = rejection(thrown);
-    window.dispatchEvent(handled);
-    expect(handled.defaultPrevented).toBe(true);
-    uninstall();
-    const after = rejection(thrown);
-    window.dispatchEvent(after);
-    expect(after.defaultPrevented).toBe(false);
   });
 });

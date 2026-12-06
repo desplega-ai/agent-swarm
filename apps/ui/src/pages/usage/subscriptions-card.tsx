@@ -332,7 +332,7 @@ function FoldedList({
 }
 
 /** Subscription cards under a header per provider, providers in a fixed order. */
-export function SubscriptionGroups({ lines }: { lines: SubscriptionLine[] }) {
+function SubscriptionGroups({ lines }: { lines: SubscriptionLine[] }) {
   // Quota windows come from the key status rows, the same source as the AI providers page.
   const { data: statuses } = useApiKeyStatuses();
   const nowMs = useMinuteClock();

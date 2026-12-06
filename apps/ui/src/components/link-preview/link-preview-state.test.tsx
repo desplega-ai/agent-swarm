@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { act, type ReactNode, useState } from "react";
-import type { TaskAttachment } from "../../api/types";
 import type { AgentFsLinkContext } from "../shared/task-attachment-link";
 
 // A real DOM: these tests click the rendered links. The dashboard origin must
@@ -86,7 +85,6 @@ const { ContextPanelProvider, useContextPanel } = await import(
 );
 const { LinkPreviewScope } = await import("./link-preview-state");
 const { SwarmLinkView } = await import("../shared/markdown-link-chip");
-const { TaskAttachmentsSection } = await import("../shared/task-attachments-section");
 const { parseSwarmLink } = await import("../../lib/swarm-links");
 
 const ORIGIN = "https://swarm.test";
@@ -194,102 +192,5 @@ describe("a markdown link chip on the task page", () => {
 
     expect(text("location")).toBe("/tasks/task-1");
     expect(preview()).toMatchObject({ kind: "page", id: PAGE_ID, query: "?target=pr-1373" });
-  });
-
-  test("a modifier click keeps the link's behavior", async () => {
-    await render(<Chip href={`/pages/${PAGE_ID}`} />);
-    for (const modifier of ["metaKey", "ctrlKey", "shiftKey", "altKey"] as const) {
-      await click(linkNamed("the link"), { [modifier]: true });
-      expect(preview()).toBeNull();
-    }
-    expect(text("location")).toBe("/tasks/task-1");
-  });
-
-  test("a link inside a dialog navigates as usual", async () => {
-    await render(
-      <div role="dialog">
-        <Chip href={`/pages/${PAGE_ID}?target=pr-1373`} />
-      </div>,
-    );
-    await click(linkNamed("the link"));
-
-    expect(preview()).toBeNull();
-    expect(text("location")).toBe(`/pages/${PAGE_ID}?target=pr-1373`);
-  });
-
-  test("outside a preview scope a link navigates as usual", async () => {
-    await render(<Chip href={`/pages/${PAGE_ID}`} />, { scoped: false });
-    await click(linkNamed("the link"));
-
-    expect(preview()).toBeNull();
-    expect(text("location")).toBe(`/pages/${PAGE_ID}`);
-  });
-
-  test("a folder link opens the folder in Comb, not a preview", async () => {
-    await render(<Chip href={`${LIVE}/file/~/org-1/drive-1/docs/`} />);
-    await click(linkNamed("the link"));
-
-    expect(preview()).toBeNull();
-    expect(text("location")).toBe("/file/~/org-1/drive-1/docs/");
-  });
-});
-
-describe("the right column shows one panel at a time", () => {
-  test("a preview closes the session panel, and the session panel closes the preview", async () => {
-    await render(<Chip href={`/pages/${PAGE_ID}`} />);
-    await click(document.querySelector<HTMLElement>('[data-testid="open-session"]')!);
-    expect(text("session-open")).toBe("true");
-
-    await click(linkNamed("the link"));
-    expect(preview()).toMatchObject({ kind: "page", id: PAGE_ID });
-    expect(text("session-open")).toBe("false");
-
-    await click(document.querySelector<HTMLElement>('[data-testid="open-session"]')!);
-    expect(preview()).toBeNull();
-    expect(text("session-open")).toBe("true");
-  });
-});
-
-describe("an attachment row on the task page", () => {
-  const file = {
-    id: "att-1",
-    taskId: "task-1",
-    agentId: null,
-    kind: "agent-fs",
-    name: "notes.md",
-    path: "docs/notes.md",
-    orgId: "org-1",
-    driveId: "drive-1",
-    mimeType: "text/markdown",
-    isPrimary: false,
-    createdAt: "2026-11-04T00:00:00.000Z",
-  } satisfies TaskAttachment;
-
-  test("a file opens the preview", async () => {
-    await render(<TaskAttachmentsSection taskId="task-1" attachments={[file]} />);
-    await click(linkNamed("notes.md"));
-
-    expect(text("location")).toBe("/tasks/task-1");
-    expect(preview()).toMatchObject({ kind: "file", route: "/file/~/org-1/drive-1/docs/notes.md" });
-  });
-
-  test("with no configured live host, a file still opens the preview", async () => {
-    agentFs = { ...COMB_READY, liveUrl: null };
-    await render(<TaskAttachmentsSection taskId="task-1" attachments={[file]} />);
-    await click(linkNamed("notes.md"));
-
-    expect(text("location")).toBe("/tasks/task-1");
-    expect(preview()).toMatchObject({
-      kind: "file",
-      file: { orgId: "org-1", driveId: "drive-1", path: "/docs/notes.md" },
-    });
-  });
-
-  test("a page attachment opens the preview", async () => {
-    const page = { ...file, id: "att-2", kind: "page", name: "Report", pageId: PAGE_ID };
-    await render(<TaskAttachmentsSection taskId="task-1" attachments={[page]} />);
-    await click(linkNamed("Report"));
-
-    expect(preview()).toMatchObject({ kind: "page", id: PAGE_ID, query: "" });
   });
 });

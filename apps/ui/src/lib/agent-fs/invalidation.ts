@@ -24,7 +24,7 @@ export interface LiveKeyContext {
 export const LIVE_QUERY_KINDS: readonly string[] = ["stat", "ls", "comments", "recent"];
 
 /** The poll of a drive query while its stream is not live. */
-export const COMB_POLL_MS = LIVE_POLL_MS;
+const COMB_POLL_MS = LIVE_POLL_MS;
 
 /**
  * `refetchInterval` for a drive query of `kind` (the key part after the

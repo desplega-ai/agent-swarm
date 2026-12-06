@@ -406,6 +406,8 @@ export interface AgentsRepository {
   listAgentNames(): Promise<(string | null)[]>;
   /** The earliest agent `createdAt`, or null with no agent. */
   firstAgentCreatedAt(): Promise<string | null>;
+  /** `id` and `name` of the agents among `ids`. Ordered by id. */
+  listAgentNamesByIds(ids: readonly string[]): Promise<{ id: string; name: string }[]>;
   /** `isLead`, `provider`, `harness_provider` of the agents among `ids`. Ordered by id. */
   listSteeringFieldsByIds(
     ids: readonly string[],
@@ -1023,6 +1025,13 @@ export abstract class BaseAgentsRepository implements AgentsRepository {
       sql`SELECT MIN("createdAt") AS first FROM agents`,
     );
     return row?.first ?? null;
+  }
+
+  async listAgentNamesByIds(ids: readonly string[]): Promise<{ id: string; name: string }[]> {
+    if (ids.length === 0) return [];
+    return this.db.query<{ id: string; name: string }>(
+      sql`SELECT id, name FROM agents WHERE id IN (${sqlList(ids)}) ORDER BY id`,
+    );
   }
 
   async listSteeringFieldsByIds(

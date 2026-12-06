@@ -106,7 +106,12 @@ beforeAll(async () => {
     },
   });
   // swarm-update-check: the seeded daily-swarm-update-check schedule targets it.
-  for (const name of ["dreaming-gather", "dreaming-reports-check", "swarm-update-check"]) {
+  for (const name of [
+    "dreaming-gather",
+    "dreaming-reports-check",
+    "procmem-mine",
+    "swarm-update-check",
+  ]) {
     await upsertScriptByName({
       name,
       scope: "global",

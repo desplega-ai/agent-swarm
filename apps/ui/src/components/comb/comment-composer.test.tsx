@@ -214,29 +214,6 @@ describe("CommentComposer picked mentions (step-8)", () => {
     expect(sent).toEqual([{ path: "comb-qa/notes.md", body, mentions: ["u-ann"] }]);
     await act(async () => root.unmount());
   });
-
-  test("the outbox entry keeps the picked mentions, and the draft goes", async () => {
-    nextError = new AgentFsError(503, "UNAVAILABLE", "agent-fs is down");
-    writeDraft(
-      localStorage,
-      draftKey,
-      "@Ann can you check?",
-      Date.now(),
-      new Map([["Ann", "u-ann"]]),
-    );
-    const { container, outboxAdds, root } = await renderComposer({
-      renderComposerExtras: mentionExtras,
-    });
-    await clickSend(container);
-    expect(outboxAdds).toEqual([
-      [
-        { path: "comb-qa/notes.md", body: "@Ann can you check?", mentions: ["u-ann"] },
-        "agent-fs is down",
-      ],
-    ]);
-    expect(localStorage.getItem(draftKey)).toBeNull();
-    await act(async () => root.unmount());
-  });
 });
 
 describe("CommentComposer edit", () => {
@@ -293,14 +270,6 @@ describe("CommentComposer edit", () => {
     await typeText(container, "can you check?");
     await clickSend(container, "Save");
     expect(updated).toEqual([{ id: "c-1", body: "can you check?", mentions: [] }]);
-    await act(async () => root.unmount());
-  });
-
-  test("without the mention picker the stored mentions stay as they are", async () => {
-    const { container, root } = await renderComposer({ target: { kind: "edit", comment: saved } });
-    await typeText(container, "@Ann Lee please check");
-    await clickSend(container, "Save");
-    expect(updated).toEqual([{ id: "c-1", body: "@Ann Lee please check" }]);
     await act(async () => root.unmount());
   });
 

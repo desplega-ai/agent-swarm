@@ -54,6 +54,7 @@ import linearIssueSrc from "./catalog/linear-issue.ts" with { type: "text" };
 import memoryDedupCheckSrc from "./catalog/memory-dedup-check.ts" with { type: "text" };
 import memoryEvalSrc from "./catalog/memory-eval.ts" with { type: "text" };
 import opsCatalogAuditSrc from "./catalog/ops-catalog-audit.inline.ts" with { type: "text" };
+import procmemMineSrc from "./catalog/procmem-mine.ts" with { type: "text" };
 import reportProgressSrc from "./catalog/report-progress.ts" with { type: "text" };
 import scheduleHealthSrc from "./catalog/schedule-health.ts" with { type: "text" };
 import slackThreadFlattenSrc from "./catalog/slack-thread-flatten.ts" with { type: "text" };
@@ -75,6 +76,8 @@ export type SeedScript = {
   description: string;
   intent: string;
   source: string;
+  /** Exact source hashes of hand-promoted earlier copies this entry may replace. */
+  adoptHashes?: readonly string[];
 };
 
 // Text imports resolve to a string at runtime; TypeScript types them as the
@@ -419,6 +422,17 @@ export const SEED_SCRIPTS: SeedScript[] = [
     source: asText(dreamingVerifySrc),
   },
   {
+    name: "procmem-mine",
+    description:
+      "Dreaming procedure miner: clusters the tool-call sequences of completed agent tasks over the last days and ranks repeats by tool calls, with scripted share and sample task ids. Read-only, Postgres only.",
+    intent:
+      "Find measured, repeated procedures that a script or a skill-wired script could replace, as evidence for the scriptify lane.",
+    source: asText(procmemMineSrc),
+    // The prototype promoted by hand before this seed existed: it throws on a failed read
+    // and returns `top` without `ok`, so the dreaming synthesis read it as "no measurement".
+    adoptHashes: ["804886dd92fd88b60ef9f9e82e1fc3ebabb366dbd239146d69f78511787e6437"],
+  },
+  {
     name: "workflow-suggest-scan",
     description:
       "Lead, on a person's ask: their similar earlier asks (word Jaccard, one per day), the workflow-suggest ledger, install workflows ranked by fit with run health, maturity and connected integrations. Read-only.",
@@ -447,6 +461,7 @@ export const scriptsSeeder: Seeder<ScriptSeedItem> = {
     return SEED_SCRIPTS.map((script) => ({
       key: script.name,
       contentHash: computeContentHash(script.source),
+      adoptHashes: script.adoptHashes,
       script,
     }));
   },

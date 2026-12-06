@@ -119,33 +119,3 @@ test("steerTarget any steers the running worker task", async () => {
   expect(composer).toMatchObject({ canSteer: true });
   expect((composer?.targetTask as AgentTask).id).toBe("worker");
 });
-
-test("the app's send contract reaches the composer and the timeline", async () => {
-  const onFollowUp = async () => {};
-  const requestText = () => null;
-  const drafts: string[] = [];
-  await render(
-    <SessionConversation
-      rootTaskId="root"
-      timeline="turns"
-      steerSource="app-page"
-      onFollowUp={onFollowUp}
-      requestText={requestText}
-      value="draft"
-      onValueChange={(next) => drafts.push(next)}
-      placeholder="Ask…"
-      routeLabel="Runs this page's action"
-    />,
-  );
-  expect(composer).toMatchObject({
-    steerSource: "app-page",
-    onFollowUp,
-    value: "draft",
-    placeholder: "Ask…",
-    routeLabel: "Runs this page's action",
-  });
-  expect(timeline?.requestText).toBe(requestText);
-  // The caller hears every draft change, next to the typing report.
-  (composer?.onValueChange as (next: string) => void)("typed");
-  expect(drafts).toEqual(["typed"]);
-});

@@ -10,7 +10,7 @@
 
 export const BUILD_ID_META_NAME = "app-build-id";
 export const VERSION_FILE_PATH = "/version.json";
-export const DISMISSED_BUILD_ID_STORAGE_KEY = "agent-swarm:dismissed-build-id";
+const DISMISSED_BUILD_ID_STORAGE_KEY = "agent-swarm:dismissed-build-id";
 
 /** Reads `buildId` from a parsed `/version.json` body; anything else is null. */
 export function parseBuildId(body: unknown): string | null {

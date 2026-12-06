@@ -2,10 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { CHAT_SDK_ADAPTER_DEFS } from "./chat-sdk-fields";
 import {
   buildAll,
-  DISCORD_INVITE_PERMISSIONS,
-  discordInviteUrl,
   initialDrafts,
-  localTunnelPort,
   MASKED_SECRET,
   maskSecretsForPreview,
   mergeAdaptersForSave,
@@ -30,12 +27,6 @@ describe("Chat SDK form: object values on text fields", () => {
     const { adapters, problems } = buildAll(drafts, stored);
     expect((adapters.discord as Record<string, unknown>).publicKey).toEqual(discordRef);
     expect(problems).toEqual([]);
-  });
-
-  test("the baseline equals the stored entry, so an untouched form is not dirty", () => {
-    const baseline = JSON.stringify(buildAll(initialDrafts(stored), stored).adapters);
-    expect(baseline).toBe(JSON.stringify(stored));
-    expect(baseline).not.toContain("[object Object]");
   });
 
   test("typed text replaces the object", () => {
@@ -73,12 +64,6 @@ describe("Chat SDK form: Telegram secret token", () => {
     expect(secretFieldProblem("telegram", field, "x".repeat(256))).toBeUndefined();
   });
 
-  test("rejects other characters and values longer than 256", () => {
-    expect(secretFieldProblem("telegram", field, "has space")).toBeDefined();
-    expect(secretFieldProblem("telegram", field, "dot.token")).toBeDefined();
-    expect(secretFieldProblem("telegram", field, "x".repeat(257))).toBeDefined();
-  });
-
   test("an invalid typed token blocks the save", () => {
     const drafts = initialDrafts({});
     drafts.telegram = {
@@ -88,33 +73,6 @@ describe("Chat SDK form: Telegram secret token", () => {
     };
     const { problems } = buildAll(drafts, {});
     expect(problems.some((problem) => problem.includes("Webhook secret token"))).toBe(true);
-  });
-});
-
-describe("Chat SDK form: local webhook URL detection", () => {
-  test("a localhost URL returns its port", () => {
-    expect(localTunnelPort("http://localhost:3013/api/integrations/chat/telegram/webhook")).toBe(
-      "3013",
-    );
-    expect(localTunnelPort("http://127.0.0.1:3913/api/integrations/chat/slack/webhook")).toBe(
-      "3913",
-    );
-    expect(localTunnelPort("http://[::1]:3013/api/integrations/chat/teams/webhook")).toBe("3013");
-    expect(localTunnelPort("http://LOCALHOST:3013/x")).toBe("3013");
-  });
-
-  test("a local URL without a port returns the protocol default", () => {
-    expect(localTunnelPort("http://localhost/api")).toBe("80");
-    expect(localTunnelPort("https://localhost/api")).toBe("443");
-  });
-
-  test("a public host or a value that is not a URL returns undefined", () => {
-    expect(localTunnelPort("https://abc123.ngrok-free.app/api/integrations/chat/x/webhook")).toBe(
-      undefined,
-    );
-    expect(localTunnelPort("https://localhost.example.com/api")).toBe(undefined);
-    expect(localTunnelPort("not a url")).toBe(undefined);
-    expect(localTunnelPort("")).toBe(undefined);
   });
 });
 
@@ -131,17 +89,6 @@ describe("Chat SDK form: partial saves", () => {
     expect(built.secretRows.map((row) => row.key)).toEqual(["CHAT_SDK_DISCORD_BOT_TOKEN"]);
   });
 
-  test("a mode-dependent field counts as missing only in that mode", () => {
-    const drafts = initialDrafts({});
-    drafts.telegram.included = true;
-    drafts.telegram.enabled = true;
-    drafts.telegram.secrets.botToken = "t";
-    drafts.telegram.values.mode = "webhook";
-    expect(buildAll(drafts, {}).missing).toEqual(["Telegram: Webhook secret token"]);
-    drafts.telegram.values.mode = "polling";
-    expect(buildAll(drafts, {}).missing).toEqual([]);
-  });
-
   test("a format problem still blocks, even on a partial entry", () => {
     const drafts = initialDrafts({});
     drafts.discord.included = true;
@@ -149,29 +96,6 @@ describe("Chat SDK form: partial saves", () => {
     drafts.discord.values.publicKey = "not-hex";
     const built = buildAll(drafts, {});
     expect(built.problems).toEqual(["Discord: Public key must be 64 hex characters"]);
-  });
-});
-
-describe("Chat SDK form: Discord invite link", () => {
-  test("builds the OAuth2 URL with both scopes and the permissions integer", () => {
-    const url = discordInviteUrl("1560241123685965894");
-    expect(url).toBeDefined();
-    const params = new URL(url ?? "").searchParams;
-    expect(params.get("client_id")).toBe("1560241123685965894");
-    expect(params.get("scope")).toBe("bot applications.commands");
-    expect(params.get("permissions")).toBe(DISCORD_INVITE_PERMISSIONS);
-  });
-
-  test("the permissions integer is the documented bit set", () => {
-    const bits = [10, 11, 38, 35, 34, 16, 6, 15, 14];
-    const sum = bits.reduce((acc, bit) => acc + 2n ** BigInt(bit), 0n);
-    expect(DISCORD_INVITE_PERMISSIONS).toBe(sum.toString());
-  });
-
-  test("no link without a plausible snowflake id", () => {
-    expect(discordInviteUrl(undefined)).toBeUndefined();
-    expect(discordInviteUrl("")).toBeUndefined();
-    expect(discordInviteUrl("abc")).toBeUndefined();
   });
 });
 

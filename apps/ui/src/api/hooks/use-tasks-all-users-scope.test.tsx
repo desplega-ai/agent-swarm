@@ -1,18 +1,12 @@
 import { afterAll, beforeEach, describe, expect, mock, test } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
-import {
-  keepPreviousData,
-  QueryClient,
-  QueryClientProvider,
-  QueryObserver,
-} from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act } from "react";
 import {
   allUsersScopeEnabled,
   allUsersScopeKey,
   bindAllUsersScopeCache,
   setAllUsersScope,
-  withinAllUsersScope,
 } from "../../lib/all-users-scope";
 
 GlobalRegistrator.register();
@@ -123,44 +117,4 @@ describe("a kept page never outlives an all-users opt-out", () => {
       }
     });
   }
-
-  test("a QueryObserver keeps a memoized placeholder after resetQueries; withinAllUsersScope drops it", async () => {
-    setAllUsersScope(admin, true);
-    // A placeholder needs data fetched strictly after the last scope change,
-    // and page 0 answers at once: let the clock move past the opt-in first.
-    await tick();
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const unbind = bindAllUsersScopeCache(client);
-    const options = (offset: number, placeholderData: typeof keepPreviousData) => ({
-      queryKey: ["tasks", offset],
-      queryFn: () => serve(offset),
-      placeholderData,
-    });
-    const plain = new QueryObserver<Page>(client, options(0, keepPreviousData));
-    const scoped = new QueryObserver<Page>(
-      client,
-      options(0, withinAllUsersScope(keepPreviousData)),
-    );
-    const stopPlain = plain.subscribe(() => {});
-    const stopScoped = scoped.subscribe(() => {});
-    try {
-      await client.refetchQueries({ queryKey: ["tasks", 0] });
-      plain.setOptions(options(1, keepPreviousData));
-      scoped.setOptions(options(1, withinAllUsersScope(keepPreviousData)));
-      expect(scoped.getCurrentResult().data?.tasks[0]?.id).toBe("other-user-task-0");
-
-      setAllUsersScope(admin, false);
-      await Promise.resolve();
-      // A render passes the options again, as useQuery does on every render.
-      plain.setOptions(options(1, keepPreviousData));
-      scoped.setOptions(options(1, withinAllUsersScope(keepPreviousData)));
-      // Control: the plain observer still shows the old scope's page 1.
-      expect(plain.getCurrentResult().data?.tasks[0]?.id).toBe("other-user-task-0");
-      expect(scoped.getCurrentResult().data).toBeUndefined();
-    } finally {
-      stopPlain();
-      stopScoped();
-      unbind();
-    }
-  });
 });

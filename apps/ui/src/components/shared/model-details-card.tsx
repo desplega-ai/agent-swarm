@@ -61,7 +61,7 @@ export function credentialLabel(keyType: string): string {
 }
 
 /** The credential variables a harness can run this model on. Empty when unknown. */
-export function acceptedCredentials(
+function acceptedCredentials(
   harness: string | undefined,
   catalogKey: string | undefined,
   model?: string | undefined,

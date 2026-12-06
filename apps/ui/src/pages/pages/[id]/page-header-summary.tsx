@@ -4,7 +4,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { cn } from "@/lib/utils";
 
 /** The full description and slug, shown by both the hover tooltip and the tap popover. */
-export function PageHeaderSummaryDetails({
+function PageHeaderSummaryDetails({
   description,
   slug,
 }: {

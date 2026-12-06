@@ -125,11 +125,7 @@ function UiSpecNode({ id, ctx }: { id: string; ctx: RenderCtx }) {
 }
 
 /** One case per name in `UI_SPEC_COMPONENTS`; an unknown name throws to the fallback. */
-export function renderUiSpecElement(
-  type: UiSpecComponent,
-  el: SpecElement,
-  ctx: RenderCtx,
-): ReactNode {
+function renderUiSpecElement(type: UiSpecComponent, el: SpecElement, ctx: RenderCtx): ReactNode {
   const p = el.props;
   switch (type) {
     case "Card": {
@@ -359,7 +355,7 @@ function UiSpecChart({ props }: { props: Record<string, unknown> }) {
 }
 
 /** Pie segments → slices with a distinct color each (zero and negative values draw nothing). */
-export function uiSpecPieSlices(chart: Record<string, unknown>) {
+function uiSpecPieSlices(chart: Record<string, unknown>) {
   const segments = (Array.isArray(chart.segments) ? chart.segments : []).filter(isRecord);
   return toPieSlices(segments, "label", "value");
 }

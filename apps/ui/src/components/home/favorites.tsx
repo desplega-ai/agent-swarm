@@ -82,7 +82,7 @@ export const NEW_USE_CASE_HREF = `/sessions?seed=${encodeURIComponent(
   "Help me set up a new use case: what it should do, how often it runs, and where its outputs go.",
 )}`;
 
-export function FavoritesView({
+function FavoritesView({
   className,
   favorites,
   state,

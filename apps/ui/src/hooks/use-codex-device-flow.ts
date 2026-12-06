@@ -13,7 +13,7 @@ export type CodexFlow =
   | { phase: "complete"; slot?: number }
   | { phase: "failed"; error: string };
 
-export const CODEX_EXPIRED_MESSAGE = "The code expired. Start again to get a new one.";
+const CODEX_EXPIRED_MESSAGE = "The code expired. Start again to get a new one.";
 /** Consecutive failed poll requests before the flow stops and offers "Try again". */
 const MAX_POLL_ERRORS = 3;
 
