@@ -18,7 +18,7 @@ import {
 const originalAliases = process.env.GITHUB_BOT_ALIASES;
 
 beforeAll(() => {
-  process.env.GITHUB_BOT_ALIASES = "alias1,alias2";
+  process.env.GITHUB_BOT_ALIASES = "alias1,alias2,alias1-two";
   _resetBotNamesForTesting();
 });
 
@@ -70,5 +70,13 @@ describe("GITHUB_BOT_ALIASES support", () => {
   test("extractMentionContext works with aliases", () => {
     expect(extractMentionContext("@alias1 review this PR")).toBe("review this PR");
     expect(extractMentionContext("Hey @alias2 help me")).toBe("Hey  help me");
+  });
+
+  test("removes the full hyphenated alias when a shorter alias shares its prefix", () => {
+    expect(extractMentionContext("@alias1-two help")).toBe("help");
+  });
+
+  test("removes primary and alias mentions from the same comment", () => {
+    expect(extractMentionContext(`@alias1 @${GITHUB_BOT_NAME} help @ALIAS2`)).toBe("help");
   });
 });
