@@ -172,7 +172,11 @@ export {
 } from "./use-skills";
 export { useApiVersion, useHealth, useLogs, useStats, useSteeringEnabled } from "./use-stats";
 export { useStatus, useTestConnection } from "./use-status";
-export { useSwarmModelGroups } from "./use-swarm-model-groups";
+export {
+  useDeleteModelGroup,
+  useSaveModelGroup,
+  useSwarmModelGroups,
+} from "./use-swarm-model-groups";
 export type { UseTaskTemplatesOptions } from "./use-task-templates";
 export { useTaskTemplates } from "./use-task-templates";
 export type { SteerTaskInput, TaskFilters } from "./use-tasks";

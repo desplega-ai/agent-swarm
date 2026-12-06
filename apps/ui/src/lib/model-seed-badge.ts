@@ -64,3 +64,8 @@ export function canResetProfileSeed(profile: Pick<ModelProfile, "seed">): boolea
 export function isTierSeed(row: { seededFrom: string | null }): boolean {
   return row.seededFrom?.startsWith("tier:") ?? false;
 }
+
+/** A tier group whose members or description differ from the seed can be reset. */
+export function canResetGroupSeed(group: Pick<SwarmModelGroup, "seed">): boolean {
+  return group.seed?.state === "edited" && Boolean(group.seed.defaults);
+}

@@ -244,3 +244,173 @@ test.describe("phone", () => {
     }
   });
 });
+
+interface Group {
+  name: string;
+  description: string | null;
+  members: string[];
+  seed?: { state?: string; defaults?: { description: string; members: string[] } } | null;
+}
+
+async function addMember(page: Page, name: string) {
+  await page.getByRole("dialog").getByRole("combobox", { name: "Add member", exact: true }).click();
+  await page.getByRole("option", { name: new RegExp(`^${name}`) }).click();
+}
+
+/** The dialog's member names, in order (read from the drag handles' labels). */
+function memberNames(page: Page) {
+  return page
+    .getByRole("dialog")
+    .getByRole("button", { name: /^Drag / })
+    .evaluateAll((handles) => handles.map((h) => h.getAttribute("aria-label")?.slice(5)));
+}
+
+// Remote-safe: it touches only a group it creates.
+test("model groups: create, reorder, edit and delete a group", async ({ page, api, clean }) => {
+  const name = `qa-group-${Date.now()}`;
+  let created = false;
+  try {
+    await page.goto("/settings/models?tab=groups");
+    await page.getByRole("button", { name: "New group", exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("textbox", { name: "Name", exact: false }).fill(name);
+    // Three members on two harnesses.
+    await addMember(page, "claude-smart");
+    await addMember(page, "claude-regular");
+    await addMember(page, "codex-smart");
+    await dialog.getByRole("button", { name: "Create group", exact: true }).click();
+    await expect(dialog).not.toBeVisible();
+    created = true;
+    expect((await api.get<Group>(`/api/model-groups/${name}`)).members).toEqual([
+      "claude-smart",
+      "claude-regular",
+      "codex-smart",
+    ]);
+
+    // Reorder by buttons, edit the description, then reload: both persist.
+    await profileRow(page, name).getByText(name, { exact: true }).click();
+    await dialog.getByRole("button", { name: "Move codex-smart up", exact: true }).click();
+    await dialog.getByRole("button", { name: "Move codex-smart up", exact: true }).click();
+    await expect
+      .poll(() => memberNames(page))
+      .toEqual(["codex-smart", "claude-smart", "claude-regular"]);
+    await dialog.getByRole("textbox", { name: "Description", exact: true }).fill("QA group");
+    await dialog.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(dialog).not.toBeVisible();
+    await page.reload();
+    await profileRow(page, name).getByText(name, { exact: true }).click();
+    await expect
+      .poll(() => memberNames(page))
+      .toEqual(["codex-smart", "claude-smart", "claude-regular"]);
+    await expect(dialog.getByRole("textbox", { name: "Description", exact: true })).toHaveValue(
+      "QA group",
+    );
+    await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+
+    await page.getByRole("button", { name: `Delete ${name}`, exact: true }).click();
+    await page
+      .getByRole("alertdialog")
+      .getByRole("button", { name: "Delete", exact: true })
+      .click();
+    await expect(profileRow(page, name)).toHaveCount(0);
+    created = false;
+    await clean.assertClean();
+  } finally {
+    if (created) await api.delete(`/api/model-groups/${name}`);
+  }
+});
+
+test("model groups: edit and reset a tier seed", { tag: "@local" }, async ({
+  page,
+  api,
+  clean,
+}) => {
+  const smart = await api.get<Group>("/api/model-groups/smart");
+  expect(smart.seed?.state).toBe("default");
+  try {
+    await page.goto("/settings/models?tab=groups");
+    const row = profileRow(page, "smart");
+    await expect(row.getByText("Default", { exact: true })).toBeVisible();
+    // A tier seed is never deletable.
+    await expect(page.getByRole("button", { name: "Delete smart", exact: true })).toHaveCount(0);
+    await row.getByText("smart", { exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("textbox", { name: "Description", exact: true }).fill("QA edit");
+    await dialog.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(dialog).not.toBeVisible();
+    await expect(row.getByText("Differs from default", { exact: true })).toBeVisible();
+
+    await page.getByRole("button", { name: "Reset smart to default", exact: true }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Reset", exact: true }).click();
+    await expect(row.getByText("Default", { exact: true })).toBeVisible();
+    expect(await api.get<Group>("/api/model-groups/smart")).toMatchObject({
+      description: smart.description,
+      members: smart.members,
+    });
+    await clean.assertClean();
+  } finally {
+    await api.put("/api/model-groups/smart/members", { members: smart.members });
+    await api.patch("/api/model-groups/smart", { description: smart.description });
+  }
+});
+
+// Its own test: the expected 409 is a failed API response, which `clean` would flag.
+test("model groups: a profile's name shows the 409 reason inline", async ({ page }) => {
+  await page.goto("/settings/models?tab=groups");
+  await page.getByRole("button", { name: "New group", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("textbox", { name: "Name", exact: false }).fill("claude-smart");
+  await addMember(page, "claude-smart");
+  await dialog.getByRole("button", { name: "Create group", exact: true }).click();
+  await expect(
+    dialog.getByText(
+      '"claude-smart" is a model profile; groups and profiles share one name space.',
+    ),
+  ).toBeVisible();
+});
+
+// Its own test: the mocked 403 is a failed response, which `clean` would flag.
+test("model groups: a 403 closes the dialog and turns the tab read only", async ({ page }) => {
+  await page.route("**/api/model-groups/*/members", (route) =>
+    route.fulfill({
+      status: 403,
+      contentType: "application/json",
+      body: JSON.stringify({ error: "Forbidden: admin required" }),
+    }),
+  );
+  try {
+    await page.goto("/settings/models?tab=groups");
+    await profileRow(page, "smart").getByText("smart", { exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog
+      .getByRole("button", { name: /^Move .+ down$/ })
+      .first()
+      .click();
+    await dialog.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(
+      page.getByText("Read only: writing model groups needs an admin.", { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: "New group", exact: true })).toHaveCount(0);
+    // Profiles keep their own latch.
+    await page.getByRole("tab", { name: "Profiles", exact: true }).click();
+    await expect(page.getByRole("button", { name: "New profile", exact: true })).toBeVisible();
+  } finally {
+    await page.unroute("**/api/model-groups/*/members");
+  }
+});
+
+test.describe("phone groups", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+
+  test("model groups: the reorder buttons fit at 390px", async ({ page }) => {
+    await page.goto("/settings/models?tab=groups");
+    await page.getByRole("button", { name: "New group", exact: true }).click();
+    await addMember(page, "claude-smart");
+    await addMember(page, "codex-smart");
+    const up = page.getByRole("dialog").getByRole("button", { name: "Move codex-smart up" });
+    await expect(up).toBeInViewport();
+    await up.click();
+    await expect.poll(() => memberNames(page)).toEqual(["codex-smart", "claude-smart"]);
+  });
+});
