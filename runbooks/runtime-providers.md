@@ -126,7 +126,8 @@ The API inserts the provisioning row and mints a scoped runtime token before the
 Registration activates that row. Termination revokes its runtime and child tokens and reconciles agent liveness.
 A terminate call that throws is checked with `status`: `exited` or `failed` (Docker maps a missing container to `exited`) confirms the stop.
 Anything else fences the row (offline, tokens revoked) and records `runtime_instances.terminate_error`, exposed as `terminateError` on runtime instance reads.
-A runtime is stopped only when it is offline with no `terminateError`. Orphan reconciliation retries the terminate of a listed offline row and clears the error once the terminate succeeds or the provider listing no longer has the runtime.
+A runtime is stopped only when it is offline with no `terminateError`.
+A maintenance pause (`POST /api/maintenance/pause`) makes the supervisor treat every pool as disabled: it provisions nothing and drains, then terminates, pool runtimes until resume. Orphan reconciliation retries the terminate of a listed offline row and clears the error once the terminate succeeds or the provider listing no longer has the runtime.
 Registration timeouts and provision failures use persisted retry deadlines and a pool circuit breaker.
 Provider death triggers heartbeat recovery for sessions and sessionless tasks dispatched to that runtime.
 With runtime pools enabled, dispatch records each task's runtime in `agent_tasks.runtime_instance_id` within the claim transaction.

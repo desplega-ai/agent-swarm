@@ -29,6 +29,7 @@ import {
 } from "@/be/db";
 import { modelGroupRefError, modelProfileRefError, taskProfileError } from "@/be/db/model-profiles";
 import { reopenTask } from "@/be/db/tasks/reopen";
+import { isMaintenancePaused } from "@/be/maintenance-pause";
 import { explicitModelErrorForAgent } from "@/be/model-validation";
 import { touchRuntimeInstance } from "@/be/multi-runtime";
 import { getStorage } from "@/be/storage";
@@ -244,6 +245,13 @@ function apiDrainingResult(action: "claim" | "accept"): TaskActionResult {
   };
 }
 
+function maintenancePausedResult(action: "claim" | "accept"): TaskActionResult {
+  return {
+    success: false,
+    message: `The swarm is paused for maintenance and dispatches no new work, so this ${action} was not made. Retry after it resumes.`,
+  };
+}
+
 function taskActionResult(result: TaskActionResult, agentId?: string): SwarmToolResult {
   const { refusalSideEffects: _omit, success, message, ...rest } = result;
   const data = {
@@ -453,6 +461,7 @@ export async function taskActionHandler(
         const staleClaimRuntime = await staleRuntimeResult(ctx, agentId);
         if (staleClaimRuntime) return staleClaimRuntime;
         if (isApiDraining()) return apiDrainingResult("claim");
+        if (await isMaintenancePaused()) return maintenancePausedResult("claim");
         // Check capacity before claiming
         if (!(await hasCapacity(agentId))) {
           const activeCount = await getActiveTaskCount(agentId);
@@ -563,6 +572,7 @@ export async function taskActionHandler(
         const staleAcceptRuntime = await staleRuntimeResult(ctx, agentId);
         if (staleAcceptRuntime) return staleAcceptRuntime;
         if (isApiDraining()) return apiDrainingResult("accept");
+        if (await isMaintenancePaused()) return maintenancePausedResult("accept");
         const existingTask = await getTaskById(taskId);
         if (!existingTask) {
           return { success: false, message: `Task "${taskId}" not found.` };

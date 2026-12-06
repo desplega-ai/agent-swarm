@@ -13,6 +13,7 @@ import {
   upsertBudget,
   upsertSwarmConfig,
 } from "../be/db";
+import { pauseMaintenance, resumeMaintenance } from "../be/maintenance-pause";
 import {
   expireStaleRuntimeInstances,
   getRuntimeInstanceById,
@@ -774,6 +775,15 @@ test("static and disabled pools never provision", async () => {
   await createTaskExtended("disabled", { agentId: agent.id });
   await reconcileOnce();
   expect(fake.requests).toHaveLength(0);
+  // A maintenance pause holds an enabled pool the same way until resume.
+  const enabled = await setup();
+  await createTaskExtended("paused", { agentId: enabled.agent.id });
+  await pauseMaintenance(null);
+  await reconcileOnce();
+  expect(fake.requests).toHaveLength(0);
+  await resumeMaintenance();
+  await reconcileOnce();
+  expect(fake.requests).toHaveLength(1);
 });
 
 test("flag off never starts the loop", async () => {

@@ -32,6 +32,7 @@
     "kv",
     "mcp-oauth",
     "mcp-servers",
+    "maintenance",
     "memory",
     "metrics",
     "models",

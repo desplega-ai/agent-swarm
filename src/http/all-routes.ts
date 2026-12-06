@@ -29,6 +29,7 @@ import "./core";
 import "./db-query";
 import "./design-system";
 import "./link-preview";
+import "./maintenance";
 
 import "./api-keys";
 import "./events";
