@@ -164,6 +164,24 @@ bunx @desplega.ai/agent-swarm codex-login --api-url https://swarm.example.com
 
 See [Provider Auth: Codex OAuth](/docs/guides/provider-auth/codex-oauth) for the full ChatGPT OAuth flow.
 
+### antigravity-login
+
+Authenticate Google Antigravity (the `antigravity` harness, driving the native `agy` CLI) via OAuth: local browser callback, remote code paste, or import of an existing token file. Stores credentials in the swarm API config store (`antigravity_oauth_<n>`) for deployed workers. Run from your laptop, **not** inside a worker container.
+
+```bash
+bunx @desplega.ai/agent-swarm antigravity-login
+bunx @desplega.ai/agent-swarm antigravity-login --remote --api-url https://swarm.example.com
+bunx @desplega.ai/agent-swarm antigravity-login --from-file
+```
+
+| Option | Description |
+|--------|-------------|
+| `--api-url <url>` | Swarm API URL (default: `MCP_BASE_URL` or `http://localhost:3013`) |
+| `--api-key <key>` | Swarm API key (default: `AGENT_SWARM_API_KEY` or `API_KEY`, falling back to `123123`) |
+| `--slot <n>` | Target pool slot (`0-100`; default: next free slot) |
+| `--remote` | Use remote code paste instead of the local browser callback |
+| `--from-file [path]` | Import an existing `antigravity-oauth-token` file |
+
 ### rbac bootstrap
 
 Seed the built-in RBAC roles and backfill the default role onto any zero-role

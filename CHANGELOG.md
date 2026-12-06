@@ -6,6 +6,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.17.2] - 2026-12-06
+
+### Added
+- Tasks: atomic batch DAG task creation. `POST /api/tasks/batch` and the `create-task-plan` MCP tool create 1-50 dependent tasks in one transaction, with symbolic plan keys, cycle validation and plan-level idempotency (#3952).
+- Tasks: `task-action` `reopen` moves a failed non-workflow task back to `pending` or `unassigned` in place, and `onDependencyFailed: "hold"` keeps a dependent task open so a reopened dependency can still unblock it (#3951).
+- Harnesses: `antigravity`, a native adapter for Google Antigravity's `agy` CLI, with OAuth or CLI auth (`antigravity-login`) and dashboard setup (#3948).
+- Chat SDK: Rocket.Chat requests get lifecycle reactions as acknowledgements (#3949).
+
+### Changed
+- Worker image: agent-fs pins bumped 0.18.46 -> 0.18.47 (#3965), then 0.18.47 -> 0.18.48 (Dockerfile, compose files, Helm chart, onboarding, docs).
+- Worker image: claude-code, opencode, cursor, amp, copilot and grok bumped (#3958); dsh and amp bumped (#3962).
+- Skills: vendored ai-toolbox skills synced to desplega v3.3.0 (#3953).
+
+### Fixed
+- Tasks: `dependsOn` is enforced across pool claiming, routing, creation and `readyOnly` SQL pagination, and `task-action` can accept or reject reviewing offers (#3950).
+- Tasks: a fast reopen clears stale active sessions, stale claim epochs are rejected (`store-progress` `claimEpoch`), and batch plans accept `onDependencyFailed` (#3964).
+- Workflows: a task step resumes only when its bound task row is already in the matching terminal status (#3955).
+- Seed scripts: schedule-health counts runs from the database instead of reporting zero for every schedule (#3959).
+- Dashboard: Streamdown popup close buttons stay clear of headers (#3960).
+- Tests: the Claude keepalive and UI link-preview tests wait for their conditions instead of racing (#3963, #3966).
+
 ## [2.17.1] - 2026-12-05
 
 ### Changed
