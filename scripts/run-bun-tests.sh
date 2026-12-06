@@ -9,19 +9,37 @@
 #   - Unscoped runs default to `--changed=<merge-base>` against origin/main so
 #     routine runs do not execute all 1,590+ files. Pass `--all` or set
 #     `SWARM_TEST_FULL=1` to run the full suite.
-#   - Multi-file and full runs use a CPU-aware `--parallel=N` default
-#     (`min(4, max(1, cores/2))`, override via `SWARM_TEST_PARALLEL`) when
-#     `--parallel` and `--watch` are not passed.
-#   - Multi-file and full runs serialize per user across worktrees via a
-#     machine-wide lock (`/tmp/agent-swarm-tests-<uid>.lock`, `flock` on Linux,
-#     `lockf -k` on macOS), shared with `scripts/pre-push-tests.sh`.
-#   - Exports a short non-indexed `TMPDIR` (`/tmp/as-t-<uid>.noindex`, <= 27
-#     bytes so macOS Unix sockets stay under the 104-byte sun_path limit) with
-#     `.metadata_never_index` to keep temp I/O out of Spotlight.
+#   - Multi-file, directory, filter, and full runs use a CPU-aware `--parallel=N`
+#     default (`min(4, max(1, cores/2))`, override via `SWARM_TEST_PARALLEL`)
+#     when `--parallel` and `--watch` are not passed.
+#   - Multi-file, directory, filter, and full runs serialize per user across
+#     worktrees via a validated 0700 per-user lock directory (`$XDG_RUNTIME_DIR`
+#     or `${XDG_CACHE_HOME:-$HOME/.cache}` + `/agent-swarm-tests/tests.lock`,
+#     `flock` on Linux, `lockf -k` on macOS), shared with `scripts/pre-push-tests.sh`.
+#   - Exports a validated 0700 short non-indexed `TMPDIR` (`/tmp/as-t-<uid>.noindex`
+#     or private `mktemp -d /tmp/as-XXXXXX`, <= 27 bytes so macOS Unix sockets
+#     stay under the 104-byte sun_path limit) with `.metadata_never_index` to
+#     keep temp I/O out of Spotlight.
 #   - Disables idle warm-spare script harnesses (`SWARM_SCRIPT_WARM_DEPTH=0`)
 #     and pre-warms the SQLite migration template cache once before workers start.
 
 set -o pipefail
+
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=scripts/test-runner-paths.sh
+source "${script_dir}/test-runner-paths.sh"
+
+swarm_temp_fallback_dir=""
+test_log=""
+cleanup() {
+  if [[ -n "$test_log" ]]; then
+    rm -f "$test_log"
+  fi
+  if [[ -n "$swarm_temp_fallback_dir" ]]; then
+    rm -rf "$swarm_temp_fallback_dir"
+  fi
+}
+trap cleanup EXIT
 
 is_ci=0
 if [[ -n "${CI:-}" || -n "${GITHUB_ACTIONS:-}" ]]; then
@@ -39,12 +57,14 @@ if [[ "$is_ci" -eq 0 ]]; then
   has_shard=0
   has_watch=0
   positional_count=0
+  first_positional=""
   after_double_dash=0
   skip_next=0
 
   for arg in "$@"; do
     if [[ "$after_double_dash" -eq 1 ]]; then
       filtered_args+=("$arg")
+      (( positional_count == 0 )) && first_positional="$arg"
       positional_count=$((positional_count + 1))
       continue
     fi
@@ -61,21 +81,13 @@ if [[ "$is_ci" -eq 0 ]]; then
       --all)
         want_full=1
         ;;
-      --parallel)
-        has_parallel=1
-        filtered_args+=("$arg")
-        skip_next=1
-        ;;
-      --parallel=*)
+      --parallel|--parallel=*)
+        # Optional-value flag: Bun accepts `--parallel=N`; bare `--parallel` takes no next token.
         has_parallel=1
         filtered_args+=("$arg")
         ;;
-      --changed)
-        has_changed=1
-        filtered_args+=("$arg")
-        skip_next=1
-        ;;
-      --changed=*)
+      --changed|--changed=*)
+        # Optional-value flag: Bun accepts `--changed=REF`; bare `--changed` takes no next token.
         has_changed=1
         filtered_args+=("$arg")
         ;;
@@ -92,7 +104,11 @@ if [[ "$is_ci" -eq 0 ]]; then
         has_watch=1
         filtered_args+=("$arg")
         ;;
-      -t|--test-name-pattern|--timeout|--rerun-each|--max-concurrency|--reporter|--reporter-outfile|--timings|--preload|--path-ignore-patterns|--seed|--bail|--coverage-reporter|--coverage-dir)
+      --bail|--bail=*)
+        # Optional-value flag: Bun accepts `--bail=N`; bare `--bail` takes no next token.
+        filtered_args+=("$arg")
+        ;;
+      -t|--test-name-pattern|--timeout|--rerun-each|--retry|--max-concurrency|--parallel-delay|--reporter|--reporter-outfile|--timings|-r|--preload|--require|--path-ignore-patterns|--seed|--coverage-reporter|--coverage-dir|-c|--config|--cwd|--env-file)
         filtered_args+=("$arg")
         skip_next=1
         ;;
@@ -101,38 +117,35 @@ if [[ "$is_ci" -eq 0 ]]; then
         ;;
       *)
         filtered_args+=("$arg")
+        (( positional_count == 0 )) && first_positional="$arg"
         positional_count=$((positional_count + 1))
         ;;
     esac
   done
 
+  # Reserve the unlocked, unthrottled fast path for a single existing test file.
+  # Directories (e.g. `src/tests/`) and substring filters (e.g. `auth`) can match
+  # many files and must run through the shared lock and worker cap.
+  is_single_test_file=0
+  if [[ "$positional_count" -eq 1 && -f "$first_positional" ]]; then
+    first_base="${first_positional##*/}"
+    if [[ "$first_base" =~ (^|[._])(test|spec)\.[cm]?[jt]sx?$ ]]; then
+      is_single_test_file=1
+    fi
+  fi
+
   is_suite=0
-  if [[ "$has_watch" -eq 0 && ( "$positional_count" -eq 0 || "$positional_count" -gt 1 ) ]]; then
+  if [[ "$has_watch" -eq 0 && "$is_single_test_file" -eq 0 ]]; then
     is_suite=1
   fi
 
-  # Machine-wide per-user lock for multi-file and full local runs, shared with
-  # scripts/pre-push-tests.sh so concurrent worktrees serialize cleanly.
-  lock_file="/tmp/agent-swarm-tests-$(id -u).lock"
+  # Machine-wide per-user lock for suite, directory, and filter local runs,
+  # shared with scripts/pre-push-tests.sh so concurrent worktrees serialize cleanly.
   if [[ "$is_suite" -eq 1 && "${SWARM_TESTS_LOCKED:-}" != 1 && "${SWARM_TEST_NO_LOCK:-}" != 1 ]]; then
-    try_lock=()
-    hold_lock=()
-    if command -v flock >/dev/null 2>&1; then
-      try_lock=(flock -n "$lock_file" true)
-      hold_lock=(flock "$lock_file")
-    elif command -v lockf >/dev/null 2>&1; then
-      try_lock=(lockf -k -t 0 "$lock_file" true)
-      hold_lock=(lockf -k "$lock_file")
-    fi
-    if [[ "${#hold_lock[@]}" -gt 0 ]]; then
-      if ! "${try_lock[@]}" 2>/dev/null; then
-        echo "[test:root] waiting for the test run of another worktree ($(cat "$lock_file.owner" 2>/dev/null || echo "owner unknown"))" >&2
-      fi
-      SWARM_TESTS_LOCKED=1 exec "${hold_lock[@]}" bash "${BASH_SOURCE[0]}" "$@"
-    fi
+    swarm_acquire_test_lock "test:root" "${BASH_SOURCE[0]}" "test-root" "$@"
   fi
-  if [[ "$is_suite" -eq 1 && "${SWARM_TESTS_LOCKED:-}" == 1 && "${PRE_PUSH_TESTS_LOCKED:-}" != 1 ]]; then
-    echo "pid $$ in $PWD since $(date +%H:%M:%S)" >"$lock_file.owner" 2>/dev/null || true
+  if [[ "$is_suite" -eq 1 && "${SWARM_TESTS_LOCKED:-}" == 1 && "${PRE_PUSH_TESTS_LOCKED:-}" != 1 && -n "${SWARM_TEST_ACTIVE_LOCK_DIR:-}" ]]; then
+    swarm_write_lock_owner "$SWARM_TEST_ACTIVE_LOCK_DIR" || true
   fi
 
   # Default unscoped local runs to --changed=<merge-base> unless --all or SWARM_TEST_FULL=1.
@@ -166,16 +179,10 @@ if [[ "$is_ci" -eq 0 ]]; then
 
   run_args=("${injected_args[@]}" "${filtered_args[@]}")
 
-  # Route local temp files into a short non-indexed dir (<= 27 bytes so macOS
-  # capability.sock stays under the 104-byte Unix domain socket path limit).
+  # Route local temp files into a validated private 0700 short non-indexed dir
+  # (<= 27 bytes so macOS capability.sock stays under the 104-byte sun_path limit).
   if [[ "${SWARM_TEST_KEEP_TMPDIR:-}" != 1 ]]; then
-    noindex_tmp="/tmp/as-t-$(id -u).noindex"
-    if [[ "${#noindex_tmp}" -gt 27 ]]; then
-      noindex_tmp="/tmp/as-t.noindex"
-    fi
-    mkdir -p "$noindex_tmp" 2>/dev/null || true
-    touch "$noindex_tmp/.metadata_never_index" 2>/dev/null || true
-    export TMPDIR="$noindex_tmp"
+    swarm_prepare_private_tmpdir || true
   fi
 
   # Avoid spawning 3 idle warm-spare bun subprocesses per isolated test worker.
@@ -192,8 +199,8 @@ if [[ "$is_ci" -eq 0 ]]; then
 fi
 
 log_dir="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
-test_log="$(mktemp "${log_dir}/bun-test.log.XXXXXX")"
-trap 'rm -f "$test_log"' EXIT
+log_dir="${log_dir%/}"
+test_log="$(umask 077 && mktemp "${log_dir}/bun-test.log.XXXXXX")"
 
 set +e
 bun test "${run_args[@]}" 2>&1 | tee "$test_log"
