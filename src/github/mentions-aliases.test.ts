@@ -18,7 +18,7 @@ import {
 const originalAliases = process.env.GITHUB_BOT_ALIASES;
 
 beforeAll(() => {
-  process.env.GITHUB_BOT_ALIASES = "alias1,alias2";
+  process.env.GITHUB_BOT_ALIASES = "alias1,alias2,bot,bot-two";
   _resetBotNamesForTesting();
 });
 
@@ -70,5 +70,20 @@ describe("GITHUB_BOT_ALIASES support", () => {
   test("extractMentionContext works with aliases", () => {
     expect(extractMentionContext("@alias1 review this PR")).toBe("review this PR");
     expect(extractMentionContext("Hey @alias2 help me")).toBe("Hey  help me");
+  });
+
+  test("hyphenated alias is matched in full when a prefix alias also exists", () => {
+    expect(detectMention("@bot-two help")).toBe(true);
+    expect(extractMentionContext("@bot-two help")).toBe("help");
+    expect(extractMentionContext("@bot help")).toBe("help");
+  });
+
+  test("unknown hyphenated suffix of an alias is not a mention", () => {
+    expect(detectMention("@alias1-extra help")).toBe(false);
+    expect(detectMention("@bot-three help")).toBe(false);
+  });
+
+  test("extractMentionContext removes every alias mention", () => {
+    expect(extractMentionContext(`@alias1 @bot-two hi @${GITHUB_BOT_NAME}`)).toBe("hi");
   });
 });
