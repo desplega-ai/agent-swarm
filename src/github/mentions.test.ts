@@ -31,6 +31,22 @@ describe("detectMention", () => {
     expect(detectMention(`@${GITHUB_BOT_NAME}ting`)).toBe(false);
   });
 
+  test("returns false when followed by hyphenated suffix", () => {
+    expect(detectMention(`@${GITHUB_BOT_NAME}-two please review`)).toBe(false);
+  });
+
+  test("returns true when followed by punctuation", () => {
+    expect(detectMention(`@${GITHUB_BOT_NAME}, please review`)).toBe(true);
+    expect(detectMention(`@${GITHUB_BOT_NAME}: please review`)).toBe(true);
+  });
+
+  test("remains stateless across repeated calls", () => {
+    const comment = `@${GITHUB_BOT_NAME} please review`;
+    expect(detectMention(comment)).toBe(true);
+    expect(detectMention(comment)).toBe(true);
+    expect(detectMention(comment)).toBe(true);
+  });
+
   test("returns false for null or undefined", () => {
     expect(detectMention(null)).toBe(false);
     expect(detectMention(undefined)).toBe(false);
@@ -76,6 +92,16 @@ describe("extractMentionContext", () => {
 
   test("preserves text without mention", () => {
     expect(extractMentionContext("no mention here")).toBe("no mention here");
+  });
+
+  test("preserves hyphenated non-bot mentions", () => {
+    expect(extractMentionContext(`@${GITHUB_BOT_NAME}-two please review`)).toBe(
+      `@${GITHUB_BOT_NAME}-two please review`,
+    );
+  });
+
+  test("removes repeated mentions throughout text", () => {
+    expect(extractMentionContext(`@${GITHUB_BOT_NAME} hi @${GITHUB_BOT_NAME}`)).toBe("hi");
   });
 });
 
