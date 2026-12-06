@@ -219,6 +219,12 @@ export async function createAgent(
   return importChanged ? ((await getAgentById(id)) ?? rowToAgent(row)) : rowToAgent(row);
 }
 
+/** Names of the agents among `ids`, in one narrow read; unknown ids are absent. */
+export async function getAgentNamesByIds(ids: readonly string[]): Promise<Map<string, string>> {
+  const rows = await agentsRepo().listAgentNamesByIds([...new Set(ids)]);
+  return new Map(rows.map((row) => [row.id, row.name]));
+}
+
 export async function getAgentById(id: string): Promise<Agent | null> {
   return memoizedRead("agent", id, async () => {
     const row = await agentsRepo().findAgentById(id);

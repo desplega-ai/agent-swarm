@@ -32,7 +32,7 @@ import {
   type SessionLogRow,
   type SessionShareRow,
   type SessionSummaryDriftRow,
-  type SqlQuery,
+  SqlQuery,
   sql,
   sqlList,
   sqlWhere,
@@ -51,6 +51,7 @@ import {
   threadPromptSql,
   threadRootsSql,
 } from "./session-tree";
+import { LIST_COLUMNS } from "./tasks";
 
 type SumRow = { total: number };
 
@@ -121,7 +122,13 @@ type DriftRowParts = {
   st: string | null;
 };
 
+const SLIM_ROOT_COLUMNS = new SqlQuery([LIST_COLUMNS.slim.replaceAll("agent_tasks.", "r.")], []);
+
 export class PostgresSessionsRepository extends BaseSessionsRepository {
+  protected slimRootColumns(): SqlQuery {
+    return SLIM_ROOT_COLUMNS;
+  }
+
   // ---- session_logs ----
   // "_rowid" is the SQLite rowid: insert order.
 
