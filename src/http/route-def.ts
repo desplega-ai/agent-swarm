@@ -77,6 +77,8 @@ export interface RouteDef<
    */
   headers?: z.ZodObject;
   body?: TBody;
+  /** When true, emit `requestBody.required: true` in the OpenAPI spec. */
+  bodyRequired?: boolean;
   /** Maximum JSON request body size in bytes. */
   maxBodyBytes?: number;
   responses: TResponses;

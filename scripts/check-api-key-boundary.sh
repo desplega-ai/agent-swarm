@@ -13,6 +13,7 @@
 # worker-side runtime code under src/scripts-runtime/):
 #   - process.env.API_KEY
 #   - process.env.AGENT_SWARM_API_KEY
+#   - Static bracket access, optional access, and destructuring of either key
 #
 # Tests (`src/tests/**`) are exempt — they intentionally mutate the raw env
 # to exercise back-compat with the legacy variable name.
@@ -22,31 +23,6 @@
 
 set -euo pipefail
 
-ALLOW_FILES=(
-  src/utils/api-key.ts
-)
-
-# Scan production source only — exclude tests.
-MATCHES=$(grep -rn --include='*.ts' --include='*.tsx' \
-  -E 'process\.env\.(AGENT_SWARM_)?API_KEY' \
-  src/ 2>/dev/null \
-  | grep -v '^src/tests/' \
-  | grep -v '^src/utils/api-key\.ts:' \
-  || true)
-
-if [ -n "$MATCHES" ]; then
-  echo "ERROR: Direct API_KEY env access detected outside src/utils/api-key.ts."
-  echo ""
-  echo "All swarm code must use getApiKey() / setApiKey() from src/utils/api-key.ts"
-  echo "so the env-var precedence (AGENT_SWARM_API_KEY > API_KEY) stays centralized."
-  echo ""
-  echo "Violations:"
-  echo "$MATCHES"
-  echo ""
-  echo "Fix: replace with"
-  echo "    import { getApiKey } from '<...>/utils/api-key';"
-  echo "    const apiKey = getApiKey();"
-  exit 1
-fi
-
-echo "API_KEY boundary check passed."
+# Keep the existing CI entry point. Parse syntax so bracket access and
+# destructuring receive the same check as dot access. Comments are not code.
+exec bun "$(dirname "$0")/check-api-key-boundary.ts"

@@ -178,6 +178,20 @@ const mv = (from: string, to: string) => async (repo: string) => {
 };
 
 describe("merge-gate detect-changes flags", () => {
+  test(
+    "the changelog belongs to release PRs",
+    async () => {
+      const repo = await repoWith(["CHANGELOG.md"], edit("CHANGELOG.md"));
+      const step = await loadFlagStep();
+      const run = (title: string) =>
+        runStep(repo, step, { EVENT_NAME: "pull_request", PR_TITLE: title });
+      await expect(run("fix: update notes")).rejects.toThrow("Only release PRs");
+      await expect(run("release: notes")).rejects.toThrow("Only release PRs");
+      await run("release: v2.16.7 + docs");
+    },
+    CHILD_PROCESS_TEST_BUDGET_MS,
+  );
+
   test.each([
     "src/types.ts",
     "src/providers/swarm-events-shared.ts",

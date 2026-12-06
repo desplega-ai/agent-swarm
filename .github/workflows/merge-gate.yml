@@ -71,6 +71,7 @@ jobs:
         id: check
         env:
           EVENT_NAME: ${{ github.event_name }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
         run: |
           set -euo pipefail
           # --no-renames: with rename detection on (git's default), a move
@@ -82,6 +83,13 @@ jobs:
           echo "Changed files:"
           echo "$CHANGED"
           echo "---"
+
+          if [[ "${EVENT_NAME:-}" == pull_request ]] && grep -Fxq 'CHANGELOG.md' <<<"$CHANGED"; then
+            if [[ ! "${PR_TITLE:-}" =~ ^release:[[:space:]]+v[0-9]+\.[0-9]+\.[0-9]+([[:space:]]|$) ]]; then
+              echo 'Only release PRs can change CHANGELOG.md.' >&2
+              exit 1
+            fi
+          fi
 
           # Always re-run everything if the merge-gate workflow itself changed.
           GATE_CHANGED=$(echo "$CHANGED" | grep -E '^\.github/workflows/merge-gate\.yml$' || true)
@@ -105,7 +113,7 @@ jobs:
           # load-bearing for this job since the workspace migration. The Dockerfiles
           # feed the Bun version-pin check (check:bun-version); Dockerfile.worker and
           # packages/ui-e2e/package.json feed the Playwright pin check.
-          LINT=$(match '^(src/|packages/(model-catalog|model-routing|agent-swarm-sdk)/|apps/evals/|package\.json$|bun\.lock|bunfig\.toml$|turbo\.json$|konsistent\.json$|tsconfig\.json$|biome\.json$|oxlint\.config\.ts$|tools/oxlint/|\.dependency-cruiser\.cjs$|apps/(ui|templates-ui)/package\.json$|Dockerfile$|Dockerfile\.worker$|Dockerfile\.ui$|scripts/check-bun-version\.ts$|packages/ui-e2e/package\.json$|scripts/check-playwright-version\.ts$|\.text-columns\.json$|scripts/check-text-columns\.ts$|templates/extensions/|scripts/build-extension-(catalog|manifest-schema)\.ts$|scripts/(sync-telemetry-contract|gen-telemetry-docs)\.ts$|docs-site/content/docs/\(documentation\)/reference/telemetry\.mdx$)')
+          LINT=$(match '^(src/|packages/(model-catalog|model-routing|agent-swarm-sdk)/|apps/evals/|package\.json$|bun\.lock|bunfig\.toml$|turbo\.json$|konsistent\.json$|tsconfig\.json$|biome\.json$|oxlint\.config\.ts$|tools/oxlint/|\.dependency-cruiser\.cjs$|apps/(ui|templates-ui)/package\.json$|Dockerfile$|Dockerfile\.worker$|Dockerfile\.ui$|packages/storage-sqlite/src/boot/|scripts/storage-checks/scan\.ts$|(apps|packages|scripts)/.*[._](test|spec)\.[cm]?[jt]sx?$|scripts/check-(bun-version|worker-leaves|api-key-boundary|rbac-coverage|unit-test-allowlist|test-ports|(boot-transactions|business-use)(\.test)?)\.ts$|scripts/check-(api-key-boundary|async-db-seam)\.sh$|packages/ui-e2e/package\.json$|scripts/check-playwright-version\.ts$|\.text-columns\.json$|scripts/check-text-columns\.ts$|templates/extensions/|scripts/build-extension-(catalog|manifest-schema)\.ts$|scripts/(sync-telemetry-contract|gen-telemetry-docs)\.ts$|docs-site/content/docs/\(documentation\)/reference/telemetry\.mdx$)')
 
           # tests: src/ + scripts that tests import + lockfile/tsconfig + bunfig ([test]
           # preload + pathIgnorePatterns) + member manifests (root frozen install).
@@ -422,6 +430,9 @@ jobs:
           echo "status=$([ $code -eq 0 ] && echo success || echo failure)" >> "$GITHUB_OUTPUT"
           exit $code
 
+      - name: Check fixed listener ports in tests
+        run: bun run check:test-ports
+
       - name: Check test spawnSync boundary
         id: test-spawn-sync-boundary
         run: |
@@ -556,6 +567,15 @@ jobs:
 
       - name: Check OpenAPI response-schema coverage
         run: bun scripts/check-openapi-response-coverage.ts
+
+      - name: Check serialized business-use callbacks
+        run: bun run check:business-use
+
+      - name: Test boot transactions and serialized callbacks
+        run: bun test scripts/check-boot-transactions.test.ts scripts/check-business-use.test.ts
+
+      - name: Check worker image stages
+        run: bun scripts/check-worker-leaves.ts
 
       # Dockerfile `FROM oven/bun:<tag>` pins must equal package.json packageManager
       # (the version setup-bun installs in every job above).
@@ -1242,7 +1262,27 @@ jobs:
       # The per-file durations resolved once by restore-timings (see that job for
       # why every shard must read the SAME files). Each shard writes only its own
       # durations to next/N.json; save-timings merges them into the next cache.
+      #
+      # The download sometimes dies on the runner's own network ("Failed to
+      # ListArtifacts: Unable to make request: ENOTFOUND"), which failed the shard
+      # and, through the gate's needs, the whole run. A shard must not run without
+      # the snapshot (the shards would split the files differently and some could
+      # be skipped or run twice), so one retry under the same name is the safe
+      # fix; if it fails too, the shard fails as before.
       - name: Download test timings
+        id: timings
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: timings-snapshot
+          path: .bun-test-timings
+
+      - name: Wait before retrying the timings download
+        if: steps.timings.outcome == 'failure'
+        run: sleep 15
+
+      - name: Download test timings (retry)
+        if: steps.timings.outcome == 'failure'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: timings-snapshot

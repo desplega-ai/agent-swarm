@@ -65,6 +65,7 @@ const EMOJI_PLACEHOLDER_REGEX = /\{\{emoji:([a-z0-9_]+)\}\}/gi;
 interface RequestOptions {
   body?: unknown;
   query?: Record<string, string | number | undefined>;
+  signal?: AbortSignal;
 }
 
 /**
@@ -200,7 +201,13 @@ export class RocketChatAdapter implements Adapter<RocketChatThreadId, RocketChat
       // Refuse redirects. `fetch` drops only `Authorization` on a
       // cross-origin redirect, so a followed redirect would carry
       // `x-auth-token` to whatever host the instance points at.
-      response = await fetch(url, { method, headers, body, redirect: "error" });
+      response = await fetch(url, {
+        method,
+        headers,
+        body,
+        redirect: "error",
+        signal: options.signal,
+      });
     } catch (error) {
       throw new NetworkError(
         "rocketchat",
@@ -210,6 +217,12 @@ export class RocketChatAdapter implements Adapter<RocketChatThreadId, RocketChat
     }
 
     if (!response.ok) {
+      // Reaction failures are diagnostics only: never log or forward protected
+      // platform bodies, which may echo credentials or a user's text.
+      if (path === "/chat.react") {
+        await response.body?.cancel();
+        throw new NetworkError("rocketchat", `Reaction HTTP refusal (${response.status}).`);
+      }
       await this.throwApiError(response, method, path);
     }
     return (await response.json()) as T;
@@ -467,13 +480,7 @@ export class RocketChatAdapter implements Adapter<RocketChatThreadId, RocketChat
     messageId: string,
     emoji: EmojiValue | string,
   ): Promise<void> {
-    await this.request<{ success: boolean }>("POST", "/chat.react", {
-      body: {
-        messageId,
-        emoji: this.toRocketChatEmoji(emoji),
-        shouldReact: true,
-      },
-    });
+    await this.setReaction(messageId, emoji, true);
   }
 
   /**
@@ -484,13 +491,26 @@ export class RocketChatAdapter implements Adapter<RocketChatThreadId, RocketChat
     messageId: string,
     emoji: EmojiValue | string,
   ): Promise<void> {
-    await this.request<{ success: boolean }>("POST", "/chat.react", {
+    await this.setReaction(messageId, emoji, false);
+  }
+
+  private async setReaction(
+    messageId: string,
+    emoji: EmojiValue | string,
+    shouldReact: boolean,
+  ): Promise<void> {
+    // Never retry an unanswered POST: the platform may already have applied it.
+    const response = await this.request<{ success?: unknown } | null>("POST", "/chat.react", {
+      signal: AbortSignal.timeout(1_000),
       body: {
         messageId,
         emoji: this.toRocketChatEmoji(emoji),
-        shouldReact: false,
+        shouldReact,
       },
     });
+    if (response?.success !== true) {
+      throw new NetworkError("rocketchat", "Reaction acceptance could not be confirmed.");
+    }
   }
 
   /**

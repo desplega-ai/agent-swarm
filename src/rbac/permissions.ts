@@ -54,6 +54,10 @@ export const PERMISSIONS = {
     description: "Cancel any task (beyond tasks the caller created).",
     namespace: "task",
   },
+  "task.reopen.any": {
+    description: "Reopen any failed task (beyond tasks the caller created).",
+    namespace: "task",
+  },
   "approval.cancel.any": {
     description: "Cancel a pending approval request.",
     namespace: "approval",

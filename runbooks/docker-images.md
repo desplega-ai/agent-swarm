@@ -28,13 +28,12 @@ worker-base              minimal apt set + bun + ALL four harness CLIs +
                          postgres/redis servers, /opt/global-deps-full
                          (agent-browser, playwright, sentry-cli, localtunnel,
                          claude-bridge)
-   └─ worker-full        worker-full-base + leaf block. Default; MUST stay the
-      (target, LAST)     last stage so untargeted builds produce it.
+   └─ worker-full        Default build target.
 ```
 
 Placement rules:
 
-- **Code-dependent COPYs (the "leaf block") live ONLY in the two leaf stages**, duplicated verbatim and marked `KEEP IN SYNC`. Putting them in `worker-base` would invalidate every heavy `worker-full-base` layer on each `src/` edit.
+- **Code-dependent COPYs (the "leaf block") live ONLY in the two leaf stages**. This keeps changes to `src/` from invalidating the heavy base layers. [CI checks both targets](../scripts/check-worker-leaves.ts).
 - New heavy tool? Decide slim-vs-full deliberately: `worker-base` if the entrypoint or a harness needs it to boot, `worker-full-base` otherwise. If a tool is full-only and the entrypoint references it, guard the entrypoint with `command -v` (see the glab / postgres / redis guards in `docker-entrypoint.sh`).
 - Full-only npm globals go in `/opt/global-deps-full` (separate staging dir) — never extend the base `/opt/global-deps` from `worker-full-base`, that rewrites its node_modules into a duplicate layer.
 - **Order layers by how often they change.** A changed layer rebuilds every layer under it in its stage and in every stage built on it. In `worker-full-base`, the pinned standalone CLIs (amp, qwen, copilot, kiro, …; amp moves almost daily) sit below the Playwright/Chromium layers, in ascending bump frequency. In the leaf block and the API runtime stage, the `src/`-derived COPYs (compiled binary, entrypoint helpers, script bundles) come last. A new pinned CLI goes in that tail by its expected bump rate, never above Playwright.
@@ -165,7 +164,11 @@ The worker historically installed Bun once globally (`USER root`) and once for `
 
 ### 4b. Every Bun pin equals `package.json` `packageManager`
 
-Five pins: the builder `FROM oven/bun:<tag>` in `Dockerfile` and in `Dockerfile.worker`, the `bun` stage `FROM oven/bun:<tag>` in `Dockerfile.worker` (`worker-base` copies its `/usr/local/bin/bun`; never pipe an install script into a shell, `src/tests/dockerfile-remote-scripts.test.ts` fails on it), `FROM oven/bun:<tag>` in `apps/evals/Dockerfile`, and the builder in `Dockerfile.ui`. The nginx base of `Dockerfile.ui` is pinned by digest and updated by Dependabot. `bun run check:bun-version` (merge gate) fails when any of them differs from `packageManager`. The `Dockerfile` runtime stage also copies `/usr/local/bin/bun` out of the builder, so the scripts-runtime sandbox children run the builder's Bun; keeping the pins equal is what makes "tested in CI on X, runs in prod on X" true.
+Use [ci.md § Bun version](./ci.md#bun-version) for version updates.
+[check-bun-version.ts](../scripts/check-bun-version.ts) owns the required pin inventory and rejects missing or mismatched pins.
+The API runtime copies Bun from its builder, so sandbox children use that version too.
+Do not replace the worker's runtime Bun copy with a remote install script. `src/tests/dockerfile-remote-scripts.test.ts` protects that boundary.
+The nginx base in `Dockerfile.ui` uses a digest that Dependabot updates.
 
 ### 4c. The worker binary is bytecode-compiled; the API binary is not
 

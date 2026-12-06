@@ -30,6 +30,12 @@ import attioInteractionConfig from "../../../templates/skills/attio-interaction/
 import attioInteractionContent from "../../../templates/skills/attio-interaction/content.md" with {
   type: "text",
 };
+import babysitPrConfig from "../../../templates/skills/babysit-pr/config.json" with {
+  type: "text",
+};
+import babysitPrContent from "../../../templates/skills/babysit-pr/content.md" with {
+  type: "text",
+};
 import boardsAndSheetsConfig from "../../../templates/skills/boards-and-sheets/config.json" with {
   type: "text",
 };
@@ -92,12 +98,6 @@ import delegateWorkConfig from "../../../templates/skills/delegate-work/config.j
 import delegateWorkContent from "../../../templates/skills/delegate-work/content.md" with {
   type: "text",
 };
-import designDocsConfig from "../../../templates/skills/design-docs/config.json" with {
-  type: "text",
-};
-import designDocsContent from "../../../templates/skills/design-docs/content.md" with {
-  type: "text",
-};
 import downloadTaskAttachmentConfig from "../../../templates/skills/download-task-attachment/config.json" with {
   type: "text",
 };
@@ -116,6 +116,8 @@ import engineeringStandardsConfig from "../../../templates/skills/engineering-st
 import engineeringStandardsContent from "../../../templates/skills/engineering-standards/content.md" with {
   type: "text",
 };
+import handoffConfig from "../../../templates/skills/handoff/config.json" with { type: "text" };
+import handoffContent from "../../../templates/skills/handoff/content.md" with { type: "text" };
 import heartbeatRunbookConfig from "../../../templates/skills/heartbeat-runbook/config.json" with {
   type: "text",
 };
@@ -126,12 +128,6 @@ import implementingConfig from "../../../templates/skills/implementing/config.js
   type: "text",
 };
 import implementingContent from "../../../templates/skills/implementing/content.md" with {
-  type: "text",
-};
-import improveAgentsMdConfig from "../../../templates/skills/improve-agents-md/config.json" with {
-  type: "text",
-};
-import improveAgentsMdContent from "../../../templates/skills/improve-agents-md/content.md" with {
   type: "text",
 };
 import kvStorageConfig from "../../../templates/skills/kv-storage/config.json" with {
@@ -162,16 +158,8 @@ import phaseRunningContent from "../../../templates/skills/phase-running/content
 };
 import planningConfig from "../../../templates/skills/planning/config.json" with { type: "text" };
 import planningContent from "../../../templates/skills/planning/content.md" with { type: "text" };
-import qaConfig from "../../../templates/skills/qa/config.json" with { type: "text" };
-import qaContent from "../../../templates/skills/qa/content.md" with { type: "text" };
 import qaLoomConfig from "../../../templates/skills/qa-loom/config.json" with { type: "text" };
 import qaLoomContent from "../../../templates/skills/qa-loom/content.md" with { type: "text" };
-import questioningConfig from "../../../templates/skills/questioning/config.json" with {
-  type: "text",
-};
-import questioningContent from "../../../templates/skills/questioning/content.md" with {
-  type: "text",
-};
 import researchingConfig from "../../../templates/skills/researching/config.json" with {
   type: "text",
 };
@@ -198,12 +186,6 @@ import schedulingConfig from "../../../templates/skills/scheduling/config.json" 
 import schedulingContent from "../../../templates/skills/scheduling/content.md" with {
   type: "text",
 };
-import scriptBuilderConfig from "../../../templates/skills/script-builder/config.json" with {
-  type: "text",
-};
-import scriptBuilderContent from "../../../templates/skills/script-builder/content.md" with {
-  type: "text",
-};
 import scriptWorkflowsConfig from "../../../templates/skills/script-workflows/config.json" with {
   type: "text",
 };
@@ -216,12 +198,8 @@ import slackInteractionConfig from "../../../templates/skills/slack-interaction/
 import slackInteractionContent from "../../../templates/skills/slack-interaction/content.md" with {
   type: "text",
 };
-import stepRunningConfig from "../../../templates/skills/step-running/config.json" with {
-  type: "text",
-};
-import stepRunningContent from "../../../templates/skills/step-running/content.md" with {
-  type: "text",
-};
+import spikeConfig from "../../../templates/skills/spike/config.json" with { type: "text" };
+import spikeContent from "../../../templates/skills/spike/content.md" with { type: "text" };
 import swarmDocsConfig from "../../../templates/skills/swarm-docs/config.json" with {
   type: "text",
 };
@@ -240,40 +218,14 @@ import swarmScriptsConfig from "../../../templates/skills/swarm-scripts/config.j
 import swarmScriptsContent from "../../../templates/skills/swarm-scripts/content.md" with {
   type: "text",
 };
-import tackleGhCommentsConfig from "../../../templates/skills/tackle-gh-comments/config.json" with {
-  type: "text",
-};
-import tackleGhCommentsContent from "../../../templates/skills/tackle-gh-comments/content.md" with {
-  type: "text",
-};
 import tasteMinimalistSkillConfig from "../../../templates/skills/taste-minimalist-skill/config.json" with {
   type: "text",
 };
 import tasteMinimalistSkillContent from "../../../templates/skills/taste-minimalist-skill/content.md" with {
   type: "text",
 };
-import tddPlanningConfig from "../../../templates/skills/tdd-planning/config.json" with {
-  type: "text",
-};
-import tddPlanningContent from "../../../templates/skills/tdd-planning/content.md" with {
-  type: "text",
-};
 import uiSpecConfig from "../../../templates/skills/ui-spec/config.json" with { type: "text" };
 import uiSpecContent from "../../../templates/skills/ui-spec/content.md" with { type: "text" };
-import vImplementingConfig from "../../../templates/skills/v-implementing/config.json" with {
-  type: "text",
-};
-import vImplementingContent from "../../../templates/skills/v-implementing/content.md" with {
-  type: "text",
-};
-import vPlanningConfig from "../../../templates/skills/v-planning/config.json" with {
-  type: "text",
-};
-import vPlanningContent from "../../../templates/skills/v-planning/content.md" with {
-  type: "text",
-};
-import verifyingConfig from "../../../templates/skills/verifying/config.json" with { type: "text" };
-import verifyingContent from "../../../templates/skills/verifying/content.md" with { type: "text" };
 import workOnTaskConfig from "../../../templates/skills/work-on-task/config.json" with {
   type: "text",
 };
@@ -296,12 +248,6 @@ import workflowSuggestionConfig from "../../../templates/skills/workflow-suggest
   type: "text",
 };
 import workflowSuggestionContent from "../../../templates/skills/workflow-suggestion/content.md" with {
-  type: "text",
-};
-import wtsExpertConfig from "../../../templates/skills/wts-expert/config.json" with {
-  type: "text",
-};
-import wtsExpertContent from "../../../templates/skills/wts-expert/content.md" with {
   type: "text",
 };
 import type { Skill } from "../../types";
@@ -360,6 +306,7 @@ const BUILT_IN_SKILL_SOURCES = [
   { config: agentBrowserConfig, body: agentBrowserContent },
   { config: appsConfig, body: appsContent },
   { config: askUserConfig, body: askUserContent },
+  { config: babysitPrConfig, body: babysitPrContent },
   { config: assetNamespacesConfig, body: assetNamespacesContent },
   { config: attioInteractionConfig, body: attioInteractionContent },
   { config: boardsAndSheetsConfig, body: boardsAndSheetsContent },
@@ -375,13 +322,12 @@ const BUILT_IN_SKILL_SOURCES = [
   { config: dataConfig, body: dataContent },
   { config: dbQueryGuidanceConfig, body: dbQueryGuidanceContent },
   { config: delegateWorkConfig, body: delegateWorkContent },
-  { config: designDocsConfig, body: designDocsContent },
   { config: downloadTaskAttachmentConfig, body: downloadTaskAttachmentContent },
   { config: emailDomainHealthConfig, body: emailDomainHealthContent },
   { config: engineeringStandardsConfig, body: engineeringStandardsContent },
+  { config: handoffConfig, body: handoffContent },
   { config: heartbeatRunbookConfig, body: heartbeatRunbookContent },
   { config: implementingConfig, body: implementingContent },
-  { config: improveAgentsMdConfig, body: improveAgentsMdContent },
   { config: kvStorageConfig, body: kvStorageContent },
   { config: learningConfig, body: learningContent },
   { config: memoryConfig, body: memoryContent },
@@ -390,9 +336,7 @@ const BUILT_IN_SKILL_SOURCES = [
   { config: pagesConfig, body: pagesContent },
   { config: phaseRunningConfig, body: phaseRunningContent },
   { config: planningConfig, body: planningContent },
-  { config: qaConfig, body: qaContent },
   { config: qaLoomConfig, body: qaLoomContent },
-  { config: questioningConfig, body: questioningContent },
   { config: researchingConfig, body: researchingContent },
   { config: reviewOfferedTaskConfig, body: reviewOfferedTaskContent },
   { config: reviewingConfig, body: reviewingContent },
@@ -400,23 +344,16 @@ const BUILT_IN_SKILL_SOURCES = [
   { config: schedulingConfig, body: schedulingContent },
   { config: swarmDocsConfig, body: swarmDocsContent },
   { config: swarmExtensionsConfig, body: swarmExtensionsContent },
-  { config: scriptBuilderConfig, body: scriptBuilderContent },
   { config: scriptWorkflowsConfig, body: scriptWorkflowsContent },
   { config: slackInteractionConfig, body: slackInteractionContent },
-  { config: stepRunningConfig, body: stepRunningContent },
+  { config: spikeConfig, body: spikeContent },
   { config: swarmScriptsConfig, body: swarmScriptsContent },
-  { config: tackleGhCommentsConfig, body: tackleGhCommentsContent },
   { config: tasteMinimalistSkillConfig, body: tasteMinimalistSkillContent },
-  { config: tddPlanningConfig, body: tddPlanningContent },
   { config: uiSpecConfig, body: uiSpecContent },
-  { config: vImplementingConfig, body: vImplementingContent },
-  { config: vPlanningConfig, body: vPlanningContent },
-  { config: verifyingConfig, body: verifyingContent },
   { config: workOnTaskConfig, body: workOnTaskContent },
   { config: workflowIterateConfig, body: workflowIterateContent },
   { config: workflowSuggestionConfig, body: workflowSuggestionContent },
   { config: workflowStructuredOutputConfig, body: workflowStructuredOutputContent },
-  { config: wtsExpertConfig, body: wtsExpertContent },
 ];
 
 /** Canonical, order-independent rendering of a bundled file set for hashing. */
@@ -578,7 +515,22 @@ async function syncSeededSkillFiles(skillId: string, files: SeedSkillFile[]): Pr
  * keep reading instructions for a removed feature. `artifacts` documented the
  * PM2 + localtunnel serving path, removed together with PM2.
  */
-export const RETIRED_SEED_SKILLS: readonly string[] = ["artifacts"];
+export const RETIRED_SEED_SKILLS: readonly string[] = [
+  "artifacts",
+  // Dropped upstream in ai-toolbox v3.3.0 (desplega plugin); wts-expert left with the wts plugin.
+  "design-docs",
+  "improve-agents-md",
+  "qa",
+  "questioning",
+  "script-builder",
+  "step-running",
+  "tackle-gh-comments",
+  "tdd-planning",
+  "v-implementing",
+  "v-planning",
+  "verifying",
+  "wts-expert",
+];
 
 /**
  * True when every user-editable column outside the seed hash still holds what

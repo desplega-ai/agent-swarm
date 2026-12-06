@@ -523,6 +523,9 @@ export async function buildCodexConfig(
       Authorization: `Bearer ${config.apiKey}`,
       "X-Agent-ID": config.agentId,
       "X-Source-Task-Id": config.taskId ?? "",
+      ...(config.claimEpoch !== undefined
+        ? { "X-Task-Claim-Epoch": String(config.claimEpoch) }
+        : {}),
       ...(runtimeInstanceId ? { "X-Runtime-Instance-ID": runtimeInstanceId } : {}),
       ...config.traceHeaders,
     },

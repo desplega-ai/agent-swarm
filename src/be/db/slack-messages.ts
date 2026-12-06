@@ -13,6 +13,7 @@ export function rowToSlackMessage(row: SlackMessageRow): SlackMessageRecord {
     taskId: row.task_id ?? undefined,
     permalink: row.permalink ?? undefined,
     finalizedAt: row.finalized_at ?? undefined,
+    renderedFinishedAt: row.rendered_finished_at ?? undefined,
     streamChunksAppended: row.stream_chunks_appended,
     conclusionKind: (row.conclusion_kind as SlackConclusionKind | null) ?? undefined,
     deferralResolvedAt: row.deferral_resolved_at ?? undefined,

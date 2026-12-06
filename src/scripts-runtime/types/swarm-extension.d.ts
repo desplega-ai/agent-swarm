@@ -36,6 +36,7 @@ declare module "swarm-extension" {
     tags?: string[] | undefined;
     priority?: number | undefined;
     dependsOn?: string[] | undefined;
+    onDependencyFailed?: "cascade" | "hold" | undefined;
     offeredTo?: string | undefined;
     status?: "draft" | "backlog" | "unassigned" | undefined;
     slackChannelId?: string | undefined;
@@ -74,7 +75,7 @@ declare module "swarm-extension" {
     parentTaskId?: string | undefined;
     model?: string | undefined;
     modelTier?: "smol" | "regular" | "smart" | "ultra" | undefined;
-    effort?: "low" | "medium" | "high" | "max" | "off" | "xhigh" | undefined;
+    effort?: "low" | "medium" | "high" | "xhigh" | "max" | "off" | undefined;
     profile?: string | undefined;
     modelGroup?: string | undefined;
     fallbackHops?:
@@ -127,6 +128,7 @@ declare module "swarm-extension" {
             | "claude-managed"
             | "grok"
             | "fx"
+            | "antigravity"
             | "dsh"
             | "cursor"
             | "amp"
@@ -178,6 +180,7 @@ declare module "swarm-extension" {
     tags: string[];
     priority: number;
     dependsOn: string[];
+    onDependencyFailed: "cascade" | "hold";
     createdAt: string;
     lastUpdatedAt: string;
     slackReplySent: boolean;
@@ -195,6 +198,8 @@ declare module "swarm-extension" {
     routingNote?: string | undefined;
     poolWakeAt?: string | undefined;
     taskType?: string | undefined;
+    claimEpoch?: number | undefined;
+    reopenCount?: number | undefined;
     offeredTo?: string | undefined;
     offeredAt?: string | undefined;
     acceptedAt?: string | undefined;
@@ -260,11 +265,11 @@ declare module "swarm-extension" {
     claudeSessionId?: string | undefined;
     model?: string | undefined;
     modelTier?: "smol" | "regular" | "smart" | "ultra" | undefined;
-    effort?: "low" | "medium" | "high" | "max" | "off" | "xhigh" | undefined;
+    effort?: "low" | "medium" | "high" | "xhigh" | "max" | "off" | undefined;
     resolvedModel?: string | undefined;
     modelSource?: string | undefined;
     modelAlias?: string | undefined;
-    resolvedEffort?: "low" | "medium" | "high" | "max" | "off" | "xhigh" | undefined;
+    resolvedEffort?: "low" | "medium" | "high" | "xhigh" | "max" | "off" | undefined;
     profile?: string | undefined;
     resolvedProfile?: string | undefined;
     modelGroup?: string | undefined;
@@ -315,6 +320,7 @@ declare module "swarm-extension" {
       | "claude-managed"
       | "grok"
       | "fx"
+      | "antigravity"
       | "dsh"
       | "cursor"
       | "amp"
@@ -338,6 +344,7 @@ declare module "swarm-extension" {
             | "claude-managed"
             | "grok"
             | "fx"
+            | "antigravity"
             | "dsh"
             | "cursor"
             | "amp"
@@ -373,6 +380,7 @@ declare module "swarm-extension" {
     agentId: string | undefined;
     runtimeInstanceId: string | undefined;
     sourceTaskId: string | undefined;
+    taskClaimEpoch?: number | undefined;
     auditSourceTaskId: string | undefined;
     contextKey: string | undefined;
     callOrigin: "native" | "mcp" | "extension" | "script-sdk";

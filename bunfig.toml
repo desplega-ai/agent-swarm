@@ -28,4 +28,6 @@ preload = ["./src/tests/preload.ts"]
 # them and @playwright/test throws when it detects a Jest-like runner.
 # packages/storage-postgres needs a Postgres server (STORAGE_TEST_POSTGRES_URL); it runs
 # through `bun run test:storage:postgres` only, so the SQLite-only unit run (D17) skips it.
-pathIgnorePatterns = ["apps/evals/**", "packages/ui-e2e/**", "packages/storage-postgres/**"]
+# templates/skills/*/files holds vendored skill assets (ai-toolbox babysit-pr ships
+# its own pr-state.test.ts); they run in agent workspaces, not in this suite.
+pathIgnorePatterns = ["apps/evals/**", "packages/ui-e2e/**", "packages/storage-postgres/**", "templates/skills/*/files/**"]
