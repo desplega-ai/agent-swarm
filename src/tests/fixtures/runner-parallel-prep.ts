@@ -129,6 +129,11 @@ mock.module("../../utils/credentials", () => ({
     return [];
   },
 }));
+const runtimeDependencies = await import("../../providers/runtime-dependencies");
+mock.module("../../providers/runtime-dependencies", () => ({
+  ...runtimeDependencies,
+  async validateProviderDependencies() {},
+}));
 
 // ---- provider: records each session start ----
 const fxModels: Record<string, string> = {
