@@ -302,6 +302,13 @@ describe("outbox", () => {
     expect(readOutbox(storage, key).map((e) => e.id)).toEqual(["theirs"]);
   });
 
+  test("a per-entry retry sends only that entry", async () => {
+    const { storage, key, sent, options } = retrySetup([entry("a"), entry("b")]);
+    await retryOutboxEntries(options({ ids: new Set(["b"]) }));
+    expect(sent).toEqual(["body b"]);
+    expect(readOutbox(storage, key).map((e) => e.id)).toEqual(["a"]);
+  });
+
   test("an entry the page put back mid-retry (pagehide) is not sent by that retry", async () => {
     const { storage, key, sent, inFlight, options } = retrySetup([entry("a"), entry("b")]);
     await retryOutboxEntries(

@@ -702,6 +702,29 @@ describe("TaskComposer on Sessions, while files upload", () => {
     expect(textOf(container)).toBe("");
     await unmount();
   });
+
+  test("a failed file send keeps the cited passage, quoted in the text, for the retry", async () => {
+    rejectUploads = true;
+    function Cited() {
+      const [quotes, setQuotes] = useState(["quoted passage"]);
+      return (
+        <TaskComposer
+          targetTask={completedWorkerTask}
+          canSteer={false}
+          citations={{ quotes, remove: () => {}, clear: () => setQuotes([]) }}
+          renderActions={(add) => (
+            <button type="button" aria-label="Add test file" onClick={() => add(screenshot)} />
+          )}
+        />
+      );
+    }
+    const { container, unmount } = await mount(<Cited />);
+    await attachAndSend(container);
+    await waitFor(() => container.textContent?.includes("nothing was sent") ?? false);
+    expect(textOf(container)).toContain("> quoted passage");
+    expect(fileInBox(container)).toBe(true);
+    await unmount();
+  });
 });
 
 describe("TaskComposer mode", () => {
