@@ -71,4 +71,18 @@ describe("GITHUB_BOT_ALIASES support", () => {
     expect(extractMentionContext("@alias1 review this PR")).toBe("review this PR");
     expect(extractMentionContext("Hey @alias2 help me")).toBe("Hey  help me");
   });
+
+  test("matches longer hyphenated alias in full and strips repeated alias mentions", () => {
+    process.env.GITHUB_BOT_ALIASES = "bot,bot-two";
+    _resetBotNamesForTesting();
+    try {
+      expect(detectMention("@bot-two help")).toBe(true);
+      expect(detectMention("@bot-three help")).toBe(false);
+      expect(extractMentionContext("@bot-two help")).toBe("help");
+      expect(extractMentionContext("@bot hi @bot-two")).toBe("hi");
+    } finally {
+      process.env.GITHUB_BOT_ALIASES = "alias1,alias2";
+      _resetBotNamesForTesting();
+    }
+  });
 });
