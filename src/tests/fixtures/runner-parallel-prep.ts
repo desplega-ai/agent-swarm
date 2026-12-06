@@ -392,16 +392,17 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
             : [],
     });
   }
+  // The runner reads both lists agent-wide: no taskId means every task of this agent.
   if (path === "/cancelled-tasks") {
-    const taskId = url.searchParams.get("taskId");
+    const taskId = url.searchParams.get("taskId") ?? B;
     return Response.json({ cancelled: taskId === B && scenario === "nudges" ? [{ id: B }] : [] });
   }
   if (path === "/api/steering-messages") {
-    const taskId = url.searchParams.get("taskId");
+    const taskId = url.searchParams.get("taskId") ?? B;
     return Response.json({
       messages:
         taskId === B && scenario === "nudges"
-          ? [{ id: "steer-1", status: "pending", body: "Steer B", mode: "queue" }]
+          ? [{ id: "steer-1", taskId: B, status: "pending", body: "Steer B", mode: "queue" }]
           : [],
     });
   }

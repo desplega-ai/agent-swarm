@@ -366,6 +366,7 @@ value:getRecentBudgetRefusalNotifications
 value:getRecentCompletedCount
 value:getRecentFailedCount
 value:getRecentFailedTasks
+value:getRecentlyCancelledTaskIdsForAgent
 value:getRecentlyCancelledTasksForAgent
 value:getRecentlyFinishedWorkerTasks
 value:getRemainingCapacity
