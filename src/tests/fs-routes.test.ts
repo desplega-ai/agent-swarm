@@ -15,6 +15,7 @@ import {
   type Server,
   type ServerResponse,
 } from "node:http";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
   closeDb,
@@ -40,7 +41,7 @@ import { signPageSession } from "../utils/page-session";
 import { listenOnFreePort } from "./test-net";
 
 const TEST_DB_PATH = "./test-fs-routes.sqlite";
-const TEST_FS_DIR = "./test-fs-routes-data";
+const TEST_FS_DIR = join(tmpdir(), `agent-swarm-test-fs-routes-data-${process.pid}`);
 const API_KEY = "example-test-fs-key";
 
 async function removeDbFiles(path: string): Promise<void> {

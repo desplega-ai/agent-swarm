@@ -88,9 +88,12 @@ exit 1
         env: {
           ...process.env,
           PATH: `${fakeBinDir}:${process.env.PATH ?? ""}`,
+          CI: "",
           GITHUB_ACTIONS: "",
           GITHUB_STEP_SUMMARY: "",
           RUNNER_TEMP: fixtureDir,
+          SWARM_TEST_NO_LOCK: "1",
+          AGENT_SWARM_TEST_TEMPLATE_CACHE: "0",
         },
       });
 
@@ -124,6 +127,7 @@ exit 7
         env: {
           ...process.env,
           PATH: `${fakeBinDir}:${process.env.PATH ?? ""}`,
+          CI: "true",
           GITHUB_STEP_SUMMARY: stepSummary,
           RUNNER_TEMP: fixtureDir,
         },
@@ -136,7 +140,7 @@ exit 7
   );
 
   test(
-    "forwards a single test file and options through the package script",
+    "forwards a single test file and options through the package script without injecting suite flags",
     async () => {
       fixtureDir = await mkdtemp(join(tmpdir(), "bun-test-wrapper-"));
       const fakeBinDir = join(fixtureDir, "bin");
@@ -168,6 +172,8 @@ exit 0
           env: {
             ...process.env,
             PATH: `${fakeBinDir}:${process.env.PATH ?? ""}`,
+            CI: "",
+            GITHUB_ACTIONS: "",
             BUN_ARGS_FILE: argsFile,
             RUNNER_TEMP: fixtureDir,
           },
@@ -183,34 +189,41 @@ exit 0
   );
 
   test(
-    "runs one Bun process when no shard is passed",
+    "leaves CI invocations untouched with no injected flags or env overrides",
     async () => {
       fixtureDir = await mkdtemp(join(tmpdir(), "bun-test-wrapper-"));
       const fakeBinDir = join(fixtureDir, "bin");
       const fakeBun = join(fakeBinDir, "bun");
       const argsFile = join(fixtureDir, "args.txt");
+      const envFile = join(fixtureDir, "env.txt");
 
       await mkdir(fakeBinDir);
       await writeFile(
         fakeBun,
         `#!/usr/bin/env bash
-printf '%s\\n' "$*" >>"$BUN_ARGS_FILE"
+printf '%s\\n' "$@" >"$BUN_ARGS_FILE"
+printf 'TMPDIR=%s\\nWARM=%s\\n' "\${TMPDIR:-}" "\${SWARM_SCRIPT_WARM_DEPTH:-}" >"$BUN_ENV_FILE"
 exit 0
 `,
       );
       await chmod(fakeBun, 0o755);
 
+      const { SWARM_SCRIPT_WARM_DEPTH: _ignored, ...baseEnv } = process.env;
       const result = await runChild(["bash", "scripts/run-bun-tests.sh"], {
         cwd: process.cwd(),
         env: {
-          ...process.env,
+          ...baseEnv,
           PATH: `${fakeBinDir}:${process.env.PATH ?? ""}`,
+          CI: "true",
+          TMPDIR: fixtureDir,
           BUN_ARGS_FILE: argsFile,
+          BUN_ENV_FILE: envFile,
         },
       });
 
       expect(result.exitCode).toBe(0);
       expect(await readFile(argsFile, "utf-8")).toBe("test\n");
+      expect(await readFile(envFile, "utf-8")).toBe(`TMPDIR=${fixtureDir}\nWARM=\n`);
     },
     CHILD_PROCESS_TEST_BUDGET_MS,
   );
@@ -238,6 +251,7 @@ exit 0
         env: {
           ...process.env,
           PATH: `${fakeBinDir}:${process.env.PATH ?? ""}`,
+          CI: "true",
           BUN_ARGS_FILE: argsFile,
         },
       });
@@ -272,12 +286,108 @@ exit 7
         env: {
           ...process.env,
           PATH: `${fakeBinDir}:${process.env.PATH ?? ""}`,
+          CI: "true",
           BUN_ARGS_FILE: argsFile,
         },
       });
 
       expect(result.exitCode).toBe(7);
       expect(await readFile(argsFile, "utf-8")).toBe("test\n--shard=3/4\n");
+    },
+    CHILD_PROCESS_TEST_BUDGET_MS,
+  );
+
+  test(
+    "defaults unscoped local runs to --changed, CPU-aware --parallel, short .noindex TMPDIR, and zero warm spares",
+    async () => {
+      fixtureDir = await mkdtemp(join(tmpdir(), "bun-test-wrapper-"));
+      const fakeBinDir = join(fixtureDir, "bin");
+      const fakeBun = join(fakeBinDir, "bun");
+      const argsFile = join(fixtureDir, "args.txt");
+      const envFile = join(fixtureDir, "env.txt");
+
+      await mkdir(fakeBinDir);
+      await writeFile(
+        fakeBun,
+        `#!/usr/bin/env bash
+printf '%s\\n' "$@" >"$BUN_ARGS_FILE"
+printf 'TMPDIR=%s\\nWARM=%s\\n' "\${TMPDIR:-}" "\${SWARM_SCRIPT_WARM_DEPTH:-}" >"$BUN_ENV_FILE"
+exit 0
+`,
+      );
+      await chmod(fakeBun, 0o755);
+
+      const { SWARM_SCRIPT_WARM_DEPTH: _w, SWARM_TEST_FULL: _f, ...baseEnv } = process.env;
+      const result = await runChild(["bash", "scripts/run-bun-tests.sh"], {
+        cwd: process.cwd(),
+        env: {
+          ...baseEnv,
+          PATH: `${fakeBinDir}:${process.env.PATH ?? ""}`,
+          CI: "",
+          GITHUB_ACTIONS: "",
+          SWARM_TEST_NO_LOCK: "1",
+          AGENT_SWARM_TEST_TEMPLATE_CACHE: "0",
+          BUN_ARGS_FILE: argsFile,
+          BUN_ENV_FILE: envFile,
+        },
+      });
+
+      expect(result.exitCode).toBe(0);
+      const args = (await readFile(argsFile, "utf-8")).trim().split("\n");
+      expect(args[0]).toBe("test");
+      expect(args.some((a) => /^--changed=[0-9a-f]{40}$/.test(a))).toBe(true);
+      expect(args.some((a) => /^--parallel=[1-4]$/.test(a))).toBe(true);
+
+      const envLines = Object.fromEntries(
+        (await readFile(envFile, "utf-8"))
+          .trim()
+          .split("\n")
+          .map((line) => line.split("=", 2)),
+      );
+      expect(envLines.TMPDIR).toMatch(/^\/tmp\/as-t.*\.noindex$/);
+      expect((envLines.TMPDIR ?? "").length).toBeLessThanOrEqual(27);
+      expect(envLines.WARM).toBe("0");
+    },
+    CHILD_PROCESS_TEST_BUDGET_MS,
+  );
+
+  test(
+    "local --all strips --all and runs the full suite with CPU-aware --parallel",
+    async () => {
+      fixtureDir = await mkdtemp(join(tmpdir(), "bun-test-wrapper-"));
+      const fakeBinDir = join(fixtureDir, "bin");
+      const fakeBun = join(fakeBinDir, "bun");
+      const argsFile = join(fixtureDir, "args.txt");
+
+      await mkdir(fakeBinDir);
+      await writeFile(
+        fakeBun,
+        `#!/usr/bin/env bash
+printf '%s\\n' "$@" >"$BUN_ARGS_FILE"
+exit 0
+`,
+      );
+      await chmod(fakeBun, 0o755);
+
+      const result = await runChild(
+        ["bash", "scripts/run-bun-tests.sh", "--all", "--timeout", "10000"],
+        {
+          cwd: process.cwd(),
+          env: {
+            ...process.env,
+            PATH: `${fakeBinDir}:${process.env.PATH ?? ""}`,
+            CI: "",
+            GITHUB_ACTIONS: "",
+            SWARM_TEST_NO_LOCK: "1",
+            SWARM_TEST_PARALLEL: "2",
+            AGENT_SWARM_TEST_TEMPLATE_CACHE: "0",
+            BUN_ARGS_FILE: argsFile,
+          },
+        },
+      );
+
+      expect(result.exitCode).toBe(0);
+      expect(await readFile(argsFile, "utf-8")).toBe("test\n--parallel=2\n--timeout\n10000\n");
     },
     CHILD_PROCESS_TEST_BUDGET_MS,
   );
