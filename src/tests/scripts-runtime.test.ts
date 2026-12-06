@@ -964,20 +964,51 @@ describe("runScript", () => {
   });
 
   test("ctx.api GraphQL client throws on errors-only responses", async () => {
-    globalThis.fetch = (async () =>
-      Response.json({ errors: [{ message: "Cannot query field nope" }] })) as typeof fetch;
-
-    const client = createApiRegistryClient([
+    const cases: Array<{
+      payload: unknown;
+      expectedError?: RegExp;
+      expectedData?: unknown;
+    }> = [
       {
-        slug: "countries",
-        kind: "graphql",
-        baseUrl: "https://countries.vendor.test/graphql",
-        credential: null,
+        payload: { errors: [{ message: "Cannot query field nope" }] },
+        expectedError: /Cannot query field nope/,
       },
-    ]);
+      {
+        payload: { data: null, errors: [{ message: "Authentication required" }] },
+        expectedError: /ctx\.api\.countries\.graphql failed: Authentication required/,
+      },
+      {
+        payload: { data: null },
+        expectedData: null,
+      },
+      {
+        payload: { data: null, errors: [] },
+        expectedData: null,
+      },
+      {
+        payload: { data: { viewer: { id: "u1" } }, errors: [{ message: "Field warning" }] },
+        expectedData: { viewer: { id: "u1" } },
+      },
+    ];
 
-    await expect(client.countries.graphql("query { nope }")).rejects.toThrow(
-      /Cannot query field nope/,
-    );
+    for (const c of cases) {
+      const client = createApiRegistryClient(
+        [
+          {
+            slug: "countries",
+            kind: "graphql",
+            baseUrl: "https://countries.vendor.test/graphql",
+            credential: null,
+          },
+        ],
+        { fetch: (async () => Response.json(c.payload)) as typeof fetch },
+      );
+
+      if (c.expectedError) {
+        await expect(client.countries.graphql("query { nope }")).rejects.toThrow(c.expectedError);
+      } else {
+        await expect(client.countries.graphql("query { nope }")).resolves.toEqual(c.expectedData);
+      }
+    }
   });
 });
