@@ -42,12 +42,6 @@ test("current labels retain stable IDs and add a manual Pro 500 choice", () => {
   ] as const) {
     expect(plans.get(id)).toMatchObject({ label, monthlyUsd: price });
   }
-  for (const raw of ["pro", "prolite", "promax", "future-tier"])
-    expect(codexPlanFromClaim(raw)).toBeNull();
-});
-
-test("Antigravity subscription plans include Ultra 5x, updated Ultra 20x, and Gemini Enterprise seats", () => {
-  const plans = new Map(SUBSCRIPTION_PLANS.map((plan) => [plan.id, plan]));
   for (const [id, label, price] of [
     ["google_ai_pro", "Google AI Pro", 20],
     ["google_ai_ultra_5x", "Google AI Ultra 5x", 100],
@@ -62,4 +56,6 @@ test("Antigravity subscription plans include Ultra 5x, updated Ultra 20x, and Ge
       monthlyUsd: price,
     });
   }
+  for (const raw of ["pro", "prolite", "promax", "future-tier"])
+    expect(codexPlanFromClaim(raw)).toBeNull();
 });
