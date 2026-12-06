@@ -215,7 +215,7 @@ describe("bounded codemode", () => {
     const ctx = Object.defineProperties(
       {
         tools: [{ name: "noop", description: "does nothing", parameters: { type: "object" } }],
-        sessionManager: { getBranch: () => [] },
+        sessionManager: { getBranch: () => [], getSessionId: () => "test-session" },
       },
       {
         executeTool: {

@@ -136,9 +136,18 @@ describe("model details card", () => {
 
   test("credential labels name subscriptions and API keys, unknown types stay raw", () => {
     expect(credentialLabel("CODEX_OAUTH")).toBe("ChatGPT subscription");
+    expect(credentialLabel("ANTIGRAVITY_OAUTH")).toBe("Google Antigravity subscription");
+    expect(credentialLabel("GEMINI_API_KEY")).toBe("Google Gemini API key");
     expect(credentialLabel("OPENROUTER_API_KEY")).toBe("OpenRouter API key");
     expect(credentialLabel("NAN_API_KEY")).toBe("NAN_API_KEY");
     expect(acceptedCredentials("codex", "CODEX_OAUTH")).toEqual(["CODEX_OAUTH"]);
+    expect(acceptedCredentials("antigravity", "ANTIGRAVITY_OAUTH", "gemini-4-neon")).toEqual([
+      "ANTIGRAVITY_OAUTH",
+      "GEMINI_API_KEY",
+    ]);
+    expect(acceptedCredentials("antigravity", "ANTIGRAVITY_OAUTH", "claude-opus-5-5")).toEqual([
+      "ANTIGRAVITY_OAUTH",
+    ]);
     expect(acceptedCredentials("pi", "OPENROUTER_API_KEY")).toEqual(["OPENROUTER_API_KEY"]);
     expect(acceptedCredentials(undefined, undefined)).toEqual([]);
   });

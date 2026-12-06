@@ -181,14 +181,15 @@ const RESOLVED_CHAIN = [
 async function mount(props: Props, opts: { canRespond?: boolean } = {}) {
   const calls: Record<string, unknown>[] = [];
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const grants =
+  const denied = {
+    operatorTab: false,
+    pending: false,
+    fresh: true,
+    grants: { grantsAll: false, verbs: [], roles: ["viewer"] },
+  };
+  let grants =
     opts.canRespond === false
-      ? {
-          operatorTab: false,
-          pending: false,
-          fresh: true,
-          grants: { grantsAll: false, verbs: [], roles: ["viewer"] },
-        }
+      ? denied
       : { operatorTab: true, pending: false, grants: undefined, fresh: true };
   const host = document.createElement("div");
   document.body.append(host);
@@ -225,6 +226,12 @@ async function mount(props: Props, opts: { canRespond?: boolean } = {}) {
     },
     rerender: async (next: Props) => {
       await act(async () => root.render(tree(next)));
+      await settle();
+    },
+    /** whoami answered: the role (viewer) cannot answer. */
+    demote: async () => {
+      grants = denied;
+      await act(async () => root.render(tree(props)));
       await settle();
     },
   };
@@ -368,6 +375,30 @@ describe("Approval", () => {
     const readOnly = byTestId(host, "json-render-approval-readonly");
     expect(readOnly?.textContent).toContain("You are not an approver of this request");
     expect(document.body.dataset.flowError).toBeUndefined();
+  });
+
+  test("a listed approver whose role cannot answer is told so", async () => {
+    serverRequest = makeRequest({ approvers: { policy: "any", roles: ["viewer"] } });
+    const { host } = await mount({ requestId: "req-1" }, { canRespond: false });
+    expect(byTestId(host, "json-render-approval-readonly")?.textContent).toContain(
+      "You are listed as an approver, but your role cannot answer approval requests.",
+    );
+  });
+
+  test("once the grants confirm the denial, the role explains it, not a stored 403", async () => {
+    serverRequest = makeRequest();
+    respondImpl = async () => {
+      throw new HttpError("You are not an approver of this request", 403);
+    };
+    const view = await mount({ requestId: "req-1" });
+    await click(byTestId(view.host, "submit"));
+    expect(byTestId(view.host, "json-render-approval-readonly")?.textContent).toContain(
+      "You are not an approver of this request",
+    );
+    await view.demote();
+    const text = byTestId(view.host, "json-render-approval-readonly")?.textContent;
+    expect(text).toContain("Your role cannot answer approval requests.");
+    expect(text).not.toContain("You are not an approver of this request");
   });
 
   test("a 409 on submit refetches and shows the resolved state instead of an error", async () => {

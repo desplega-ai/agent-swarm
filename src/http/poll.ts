@@ -398,6 +398,7 @@ export async function handlePoll(
     };
     type PollTxnResult = { error: string; status: number } | PollTriggerResult;
     let runtimeDraining = false;
+    let agentHarnessProvider: string | null = null;
     let result: PollTxnResult;
     try {
       // Runs twice at most. The probe pass (`probe: true`) runs in a read-only
@@ -415,6 +416,7 @@ export async function handlePoll(
         if (!agent) {
           return { error: "Agent not found", status: 404 };
         }
+        agentHarnessProvider = agent.harnessProvider ?? null;
 
         // The worker's parsed MODEL_TIER_* env overrides ride on every poll so
         // claim-time resolution can honor them (no write when unchanged).
@@ -980,6 +982,9 @@ export async function handlePoll(
       refusalSideEffects?: unknown;
       [key: string]: unknown;
     };
+    if (agentHarnessProvider) {
+      res.setHeader("X-Agent-Harness-Provider", agentHarnessProvider);
+    }
     pollTriggers.respond(res, 200, publicResult as z.infer<typeof pollResponseSchema>);
     return true;
   }

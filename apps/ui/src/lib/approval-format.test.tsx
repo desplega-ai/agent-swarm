@@ -136,7 +136,7 @@ describe("time, approvers and ordering", () => {
   });
 
   test("describes the approver policy", () => {
-    expect(describeApprovers({ policy: "any" })).toBe("Anyone on the team can answer");
+    expect(describeApprovers({ policy: "any" })).toBe("Any approver can answer");
     expect(describeApprovers({ users: ["t@desplega.ai"], policy: "any" })).toBe(
       "Needs an answer from t@desplega.ai",
     );
@@ -159,15 +159,15 @@ describe("time, approvers and ordering", () => {
       tail: "",
     });
     expect(approverParts({ users: ["u1"], roles: ["ops"], policy: "any" })).toEqual({
-      lead: "Any one of",
+      lead: "Needs an answer from one of:",
       people: [
         { kind: "user", ref: "u1" },
         { kind: "role", role: "ops" },
       ],
-      tail: "can answer",
+      tail: "",
     });
     expect(approverParts(null)).toEqual({
-      lead: "Anyone on the team can answer",
+      lead: "Any approver can answer",
       people: [],
       tail: "",
     });

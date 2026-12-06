@@ -1,7 +1,7 @@
 ---
 date: 2026-12-02
 author: Claude (for Taras)
-status: in-progress
+status: completed
 autonomy: autopilot
 topic: RBAC E2E round: fix the found bugs, add API and dashboard E2E coverage for roles and gates
 research: thoughts/taras/research/2026-12-02-rbac-e2e-round/findings.md
@@ -348,15 +348,17 @@ The dashboard follows a demotion at once, hides what a role cannot use, and says
 ### Success Criteria:
 
 #### Automated Verification:
-- [ ] Dashboard checks: `cd apps/ui && bun run lint && bunx tsc -b`
-- [ ] Dashboard unit tests: `bun run test:root -- --parallel=4 apps/ui/src` (updated mocks in `onboarding-redirect.test.tsx`, `first-task-invite-prompt.test.tsx`, `access-rejection.test.ts`, `use-access-check.test.tsx`, `settings-layout.test.tsx`, `routes.test.tsx`)
-- [ ] Debug scenario: `bun run e2e --only rbac-area-levels` (the Configuration role's sections exclude `debug`)
-- [ ] Full root suite (a UI change that imports from `src/`): `bun run test:root -- --parallel=4`
-- [ ] Checks pass: `bun run check:local`
+- [x] Dashboard checks: `cd apps/ui && bun run lint && bunx tsc -b`
+- [x] Dashboard unit tests: `bun run test:root -- --parallel=4 apps/ui/src` (updated mocks in `onboarding-redirect.test.tsx`, `first-task-invite-prompt.test.tsx`, `access-rejection.test.ts`, `use-access-check.test.tsx`, `settings-layout.test.tsx`, `routes.test.tsx`)
+- [x] Debug scenario: `bun run e2e --only rbac-area-levels` (the Configuration role's sections exclude `debug`)
+- [x] Full root suite (a UI change that imports from `src/`): `bun run test:root -- --parallel=4`
+  - Result (2026-12-03): 23567 pass, 4 known Mac failures (credential-check, 3 docker-entrypoint).
+- [x] Checks pass: `bun run check:local`
 
 #### Automated QA:
-- [ ] With `agent-browser` (`AGENT_BROWSER_SESSION=rbac-round-qa`) on the throwaway stack: demote an open requester tab through the API, click a gated control, and confirm that the sidebar follows within 5 s without a reload. Capture before and after screenshots for the PR.
-- [ ] As a role with zero pages, the agent confirms that "New improvement" is gone and the sessions message reads "Your role cannot start sessions."
+- [x] With `agent-browser` (`AGENT_BROWSER_SESSION=rbac-round-qa`) on the throwaway stack: demote an open requester tab through the API, click a gated control, and confirm that the sidebar follows within 5 s without a reload. Capture before and after screenshots for the PR.
+- [x] As a role with zero pages, the agent confirms that "New improvement" is gone and the sessions message reads "Your role cannot start sessions."
+  - Result (2026-12-03): before and after screenshots in the PR 2 body. Each Phase 5 fix also has a Playwright test in `packages/ui-e2e/specs/role-sections.spec.ts` that fails with its fix reverted (Taras's rule). Review additions: whoami request and key bound to one connection, Connect page keys use the digest, no refusal loop on whoami, per-connection cooldown, listener above Setup, task page follow-up reads gated on task access, session picker hidden without task.create.own.
 
 #### Manual Verification:
 - [ ] None.
@@ -396,13 +398,14 @@ Playwright covers role changes in an open tab, admin pages, older APIs, connecti
 ### Success Criteria:
 
 #### Automated Verification:
-- [ ] Specs pass three times: `bun run e2e:ui -- --repeat-each=3 specs/role-sections.spec.ts specs/people-roles.spec.ts specs/connections.spec.ts`
-- [ ] Full UI suite: `bun run e2e:ui`
-- [ ] Spec types: `bun run e2e:ui:tsc`
-- [ ] Full gate before opening PR 2: `bun run check:local && bun run lint && bun run lint:slop && bun run tsc:check:tsc && bun run test:root -- --parallel=4 && bun run e2e && bun run e2e:ui && bash scripts/check-db-boundary.sh && bash scripts/check-e2e-boundary.sh && bun run check:dep-graph`
+- [x] Specs pass three times: `bun run e2e:ui -- --repeat-each=3 specs/role-sections.spec.ts specs/people-roles.spec.ts specs/connections.spec.ts`
+- [x] Full UI suite: `bun run e2e:ui`
+- [x] Spec types: `bun run e2e:ui:tsc`
+- [x] Full gate before opening PR 2: `bun run check:local && bun run lint && bun run lint:slop && bun run tsc:check:tsc && bun run test:root -- --parallel=4 && bun run e2e && bun run e2e:ui && bash scripts/check-db-boundary.sh && bash scripts/check-e2e-boundary.sh && bun run check:dep-graph`
+  - Result (2026-12-03): 111 passed (3 runs). Full UI suite: green except models-settings profile edit (also fails on main) and a sessions-sidebar flake that passes alone. Full gate: green except known Mac failures and local Postgres-only coverage gaps; core-task-controls and divergence-list-order flaked once and passed on rerun. T17 found probe S-8 (worker commands for every role), fixed in health-badge.tsx with a test that fails without it.
 
 #### Automated QA:
-- [ ] The agent reverts the F5 fix in a WIP commit, runs the T9 spec, confirms that it fails, then removes the WIP commit.
+- [x] The agent reverts the F5 fix in a WIP commit, runs the T9 spec, confirms that it fails, then removes the WIP commit.
 
 #### Manual Verification:
 - [ ] Taras opens a requester tab on a phone, demotes that person from his desktop, and confirms that the phone tab follows after one tap.

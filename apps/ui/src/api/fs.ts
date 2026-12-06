@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { toast } from "sonner";
+import { api } from "@/api/client";
 import { getConfig } from "@/lib/config";
 import { TERMINAL_STATUSES } from "@/lib/task-activity";
 import type { AgentTaskStatus, TaskAttachment } from "./types";
@@ -46,13 +47,6 @@ function baseUrl(): string {
   return config.apiUrl;
 }
 
-function authHeaders(extra?: HeadersInit): HeadersInit {
-  const config = getConfig();
-  const headers = new Headers(extra);
-  if (config.apiKey) headers.set("Authorization", `Bearer ${config.apiKey}`);
-  return headers;
-}
-
 async function parseError(res: Response, fallback: string): Promise<Error> {
   const body = await res.json().catch(() => null);
   const message =
@@ -63,15 +57,13 @@ async function parseError(res: Response, fallback: string): Promise<Error> {
 }
 
 export async function fetchFsCapabilities(): Promise<FsCapabilitiesResponse> {
-  const res = await fetch(`${baseUrl()}/api/fs/capabilities`, { headers: authHeaders() });
+  const res = await api.fetchApi("/api/fs/capabilities");
   if (!res.ok) throw await parseError(res, "Failed to fetch file-storage capabilities");
   return res.json();
 }
 
 export async function fetchTaskAttachments(taskId: string): Promise<TaskAttachmentsResponse> {
-  const res = await fetch(`${baseUrl()}/api/fs/tasks/${encodeURIComponent(taskId)}/files`, {
-    headers: authHeaders(),
-  });
+  const res = await api.fetchApi(`/api/fs/tasks/${encodeURIComponent(taskId)}/files`);
   if (!res.ok) throw await parseError(res, "Failed to fetch task attachments");
   return res.json();
 }
@@ -89,11 +81,11 @@ export async function uploadTaskAttachment({
   if (isPrimary) params.set("isPrimary", "true");
   let res: Response;
   try {
-    res = await fetch(
-      `${baseUrl()}/api/fs/tasks/${encodeURIComponent(taskId)}/files?${params.toString()}`,
+    res = await api.fetchApi(
+      `/api/fs/tasks/${encodeURIComponent(taskId)}/files?${params.toString()}`,
       {
         method: "POST",
-        headers: authHeaders({ "Content-Type": file.type || "application/octet-stream" }),
+        headers: { "Content-Type": file.type || "application/octet-stream" },
         body: file,
         signal: AbortSignal.timeout(UPLOAD_CLIENT_TIMEOUT_MS),
       },
@@ -109,22 +101,16 @@ export async function uploadTaskAttachment({
 }
 
 export async function deleteTaskAttachment(taskId: string, attachmentId: string): Promise<void> {
-  const res = await fetch(
-    `${baseUrl()}/api/fs/tasks/${encodeURIComponent(taskId)}/files/${encodeURIComponent(attachmentId)}`,
-    {
-      method: "DELETE",
-      headers: authHeaders(),
-    },
+  const res = await api.fetchApi(
+    `/api/fs/tasks/${encodeURIComponent(taskId)}/files/${encodeURIComponent(attachmentId)}`,
+    { method: "DELETE" },
   );
   if (!res.ok) throw await parseError(res, "Failed to delete attachment");
 }
 
 export async function fetchTaskAttachmentBlob(taskId: string, attachmentId: string): Promise<Blob> {
-  const res = await fetch(
-    `${baseUrl()}/api/fs/tasks/${encodeURIComponent(taskId)}/files/${encodeURIComponent(attachmentId)}/raw`,
-    {
-      headers: authHeaders(),
-    },
+  const res = await api.fetchApi(
+    `/api/fs/tasks/${encodeURIComponent(taskId)}/files/${encodeURIComponent(attachmentId)}/raw`,
   );
   if (!res.ok) throw await parseError(res, "Failed to download attachment");
   return res.blob();

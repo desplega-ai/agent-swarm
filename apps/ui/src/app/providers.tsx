@@ -4,6 +4,7 @@ import { PersistQueryClientProvider } from "@tanstack/react-query-persist-client
 import { MotionConfig } from "motion/react";
 import { type ReactNode, useEffect } from "react";
 import { invalidateFavoriteQueries } from "@/api/hooks/use-favorites";
+import { useWhoamiRefetchOnRefusal } from "@/components/layout/use-access-check";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { CurrentUserProvider } from "@/contexts/current-user-context";
 import { ConfigContext, useConfigProvider } from "@/hooks/use-config";
@@ -31,6 +32,12 @@ const localStoragePersister =
         deserialize: restorePersistedCache,
       });
 
+/** Follows a role change on any route, Setup included (`useWhoamiRefetchOnRefusal`). */
+function WhoamiRefetchOnRefusal() {
+  useWhoamiRefetchOnRefusal();
+  return null;
+}
+
 function ConfigProvider({ children }: { children: ReactNode }) {
   const value = useConfigProvider();
   return <ConfigContext.Provider value={value}>{children}</ConfigContext.Provider>;
@@ -49,6 +56,7 @@ export function Providers({ children }: { children: ReactNode }) {
     <MotionConfig reducedMotion="user">
       <ThemeProvider>
         <ConfigProvider>
+          <WhoamiRefetchOnRefusal />
           <CurrentUserProvider>
             <TooltipProvider>{children}</TooltipProvider>
           </CurrentUserProvider>
