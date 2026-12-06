@@ -2,7 +2,8 @@
  * Statement and response-byte budgets for the hottest API routes.
  *
  * Each route runs once to warm up, then once measured. The measured call counts
- * every bun:sqlite driver call the request makes (reads, writes, BEGIN/COMMIT)
+ * every SQLite statement the request executes (reads, writes, BEGIN/COMMIT, each
+ * run of a reused prepared statement, each statement of a multi-statement exec)
  * and the uncompressed response body bytes. A change that adds a statement or
  * grows a payload past the ceiling fails here, on SQLite, in PR CI. The nightly
  * Postgres commit budget (scripts/e2e/bench-budget.json) still owns commits.
@@ -11,7 +12,8 @@
  * After an intended change, re-measure with ROUTE_BUDGETS_PRINT=1 bun test
  * src/tests/route-budgets.test.ts and paste the printed values into MEASURED.
  */
-import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
+import { Database } from "bun:sqlite";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import {
   closeDb,
@@ -71,15 +73,17 @@ let server: Server;
 let baseUrl: string;
 let runningTaskId = "";
 const oldKey = process.env.AGENT_SWARM_API_KEY;
-/** Negative control: extra statements the dispatcher runs inside the next request. */
-let injectStatements = 0;
+/** Negative control: driver work the dispatcher runs inside the next request. */
+let inject: (() => unknown) | undefined;
 
 /** The production handler order of src/http/index.ts, cut to the routes under budget. */
 async function dispatch(req: IncomingMessage, res: ServerResponse) {
   const segments = getPathSegments(req.url || "");
   const query = parseQueryParams(req.url || "");
   const agentId = req.headers["x-agent-id"] as string | undefined;
-  for (; injectStatements > 0; injectStatements--) await getDbClient().get("SELECT 1");
+  const extra = inject;
+  inject = undefined;
+  await extra?.();
   if (await handleCore(req, res, agentId, KEY)) return;
   const handlers = [
     () => handleAgentRegister(req, res, segments, agentId),
@@ -145,12 +149,81 @@ const ROUTES: Route[] = [
   },
 ];
 
-/** Every bun:sqlite driver call, so statements inside transactions and raw getDb() reads count too. */
+/**
+ * The statements in one SQL string, split on `;` outside quotes and comments.
+ * shortcut: a CREATE TRIGGER body over-counts (fails closed); use SQLite's own tail if a hot route ever runs one.
+ */
+function splitStatements(sql: string): string[] {
+  const out: string[] = [];
+  let start = 0;
+  for (let i = 0; i < sql.length; i++) {
+    const c = sql[i] as string;
+    const close = { "'": "'", '"': '"', "`": "`", "[": "]" }[c];
+    if (close) i = sql.indexOf(close, i + 1);
+    else if (sql.startsWith("--", i)) i = sql.indexOf("\n", i);
+    else if (sql.startsWith("/*", i)) i = sql.indexOf("*/", i + 2) + 1 || -1;
+    else if (c === ";") {
+      out.push(sql.slice(start, i));
+      start = i + 1;
+    }
+    if (i < 0) break; // unterminated: the rest is one statement
+  }
+  out.push(sql.slice(start));
+  return out.filter((stmt) => stmt.replace(/--[^\n]*|\/\*[\s\S]*?\*\//g, "").trim());
+}
+
+type Patched = Record<string, (...args: unknown[]) => unknown>;
+
+/**
+ * Records every statement SQLite executes until `restore()`, on any connection. Statement
+ * methods live on the shared native prototype, so a statement prepared before the window
+ * (a warm-up, a module cache) still counts on each run; `iterate` counts once, not per row.
+ * Database#run and #exec (one native function) take raw SQL, split into its statements.
+ */
+function recordStatements(): { statements: string[]; restore: () => void } {
+  const statements: string[] = [];
+  const probe = new Database(":memory:");
+  const sample = probe.prepare("SELECT 1");
+  const targets: Array<[Patched, string[], (self: unknown, args: unknown[]) => string[]]> = [
+    [
+      Object.getPrototypeOf((sample as unknown as { native: object }).native) as Patched,
+      ["run", "get", "all", "iterate", "values", "raw"],
+      (self) => [String(self)],
+    ],
+    [
+      Database.prototype as unknown as Patched,
+      ["run", "exec"],
+      (_, args) => splitStatements(String(args[0])),
+    ],
+  ];
+  sample.finalize();
+  probe.close();
+  const restores: Array<() => void> = [];
+  for (const [target, methods, sqlOf] of targets) {
+    for (const method of methods) {
+      const original = target[method] as (...args: unknown[]) => unknown;
+      target[method] = function (this: unknown, ...args: unknown[]) {
+        statements.push(...sqlOf(this, args));
+        return original.apply(this, args);
+      };
+      restores.push(() => {
+        target[method] = original;
+      });
+    }
+  }
+  return {
+    statements,
+    restore: () => {
+      for (const restore of restores) restore();
+    },
+  };
+}
+
+/** One request: the statements it executed and its response body bytes. */
 async function measure(
   route: Route,
 ): Promise<{ status: number; statements: string[]; bytes: number }> {
-  const db = getDb();
-  const spies = (["query", "prepare", "run", "exec"] as const).map((method) => spyOn(db, method));
+  const recorder = recordStatements();
   try {
     const res = await fetch(`${baseUrl}${route.path()}`, {
       method: route.method,
@@ -163,13 +236,11 @@ async function measure(
       body: route.body ? JSON.stringify(route.body()) : undefined,
     });
     const bytes = (await res.arrayBuffer()).byteLength;
-    const statements = spies
-      .flatMap((spy) => spy.mock.calls.map((call) => String(call[0])))
-      // The client's busy_timeout toggles around BEGIN IMMEDIATE are connection settings, not work.
-      .filter((sql) => !/^\s*PRAGMA busy_timeout/i.test(sql));
+    // The client's busy_timeout toggles around BEGIN IMMEDIATE are connection settings, not work.
+    const statements = recorder.statements.filter((sql) => !/^\s*PRAGMA busy_timeout/i.test(sql));
     return { status: res.status, statements, bytes };
   } finally {
-    for (const spy of spies) spy.mockRestore();
+    recorder.restore();
   }
 }
 
@@ -255,14 +326,65 @@ describe("hot route budgets", () => {
     expect(violations).toEqual([]);
   });
 
-  test("negative control: statements injected into a request break its budget", async () => {
-    const route = ROUTES[0] as Route;
-    const baseline = (await measure(route)).statements.length;
-    const extra = (BUDGETS[route.name]?.statements ?? 0) - baseline + 1;
-    injectStatements = extra;
-    const injected = await measure(route);
-    // The counter sees each injected statement, and one past the headroom fails the gate.
-    expect(injected.statements.length).toBe(baseline + extra);
-    expect(overBudget(route.name, injected.statements.length, injected.bytes)).toHaveLength(1);
-  });
+  /** Each control runs `count` statements inside the request through a different driver path. */
+  let held: ReturnType<ReturnType<typeof getDb>["prepare"]> | undefined;
+  const controls: Array<{
+    name: string;
+    count: number;
+    warmUp?: () => unknown;
+    run: () => unknown;
+  }> = [
+    {
+      name: "DbClient.get",
+      count: 20,
+      run: async () => {
+        for (let i = 0; i < 20; i++) await getDbClient().get("SELECT 1");
+      },
+    },
+    {
+      name: "a statement prepared in the request, run 20 times",
+      count: 20,
+      run: () => {
+        const q = getDb().prepare("SELECT 1");
+        for (let i = 0; i < 20; i++) q.get();
+        q.finalize();
+      },
+    },
+    {
+      name: "a statement held from the warm-up request, run 20 times",
+      count: 20,
+      warmUp: () => {
+        held = getDb().prepare("SELECT 1");
+      },
+      run: () => {
+        for (let i = 0; i < 5; i++) held?.get();
+        for (let i = 0; i < 5; i++) held?.all();
+        for (let i = 0; i < 5; i++) held?.values();
+        for (let i = 0; i < 5; i++) for (const _ of held?.iterate() ?? []);
+      },
+    },
+    {
+      name: "one exec of 20 statements",
+      count: 20,
+      run: () => getDb().exec("SELECT 1;".repeat(20)),
+    },
+    {
+      name: "one exec with semicolons inside quotes and comments",
+      count: 3,
+      run: () =>
+        getDb().exec('SELECT \';\'; /* ; */ SELECT "a;b" FROM (SELECT 1 AS "a;b"); -- ;\nSELECT 3'),
+    },
+  ];
+
+  for (const control of controls) {
+    test(`negative control: ${control.name} counts every statement`, async () => {
+      const route = ROUTES[0] as Route;
+      inject = control.warmUp;
+      const baseline = (await measure(route)).statements.length;
+      inject = control.run;
+      const injected = await measure(route);
+      expect(injected.statements.length).toBe(baseline + control.count);
+      expect(overBudget(route.name, injected.statements.length, injected.bytes)).toHaveLength(1);
+    });
+  }
 });
