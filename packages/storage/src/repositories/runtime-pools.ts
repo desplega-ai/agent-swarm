@@ -130,7 +130,12 @@ export type RuntimeCacheReleaseRow = {
   key: string;
 };
 
-export type ControllerRuntimeRow = { id: string; status: string; external_handle: string | null };
+export type ControllerRuntimeRow = {
+  id: string;
+  status: string;
+  external_handle: string | null;
+  terminate_error: string | null;
+};
 
 export type RemoteControllerRow = {
   id: string;
@@ -148,6 +153,8 @@ export type RuntimeInstanceRow = {
   external_handle: string | null;
   provision_attempts: number;
   provision_error: string | null;
+  /** Set while a failed terminate is not confirmed by the provider. */
+  terminate_error?: string | null;
   provision_requested_at: string | null;
   draining: number;
   idle_since: string | null;
@@ -433,10 +440,12 @@ export interface RuntimePoolsRepository {
     workspaceSlot: number | null;
     now: string;
   }): Promise<RuntimeInstanceRow | null>;
-  /** Workspace slots held by the agent's non-offline runtimes. Ascending. */
+  /** Workspace slots held by the agent's non-offline runtimes and by offline ones whose stop is unconfirmed. Ascending. */
   listWorkspaceSlotsInUse(agentId: string): Promise<number[]>;
   /** Overwrites provision_error, whatever the row's state. */
   overwriteProvisionError(runtimeId: string, error: string): Promise<void>;
+  /** Sets terminate_error (null clears it), whatever the row's state. */
+  setRuntimeTerminateError(runtimeId: string, error: string | null): Promise<void>;
   /**
    * Refreshes last_seen_at / updated_at of an `active` row of the agent seen
    * at or after `since` whose workspace (if any) is confirmed. True when one matched.
@@ -1143,7 +1152,8 @@ export abstract class BaseRuntimePoolsRepository implements RuntimePoolsReposito
   async listWorkspaceSlotsInUse(agentId: string): Promise<number[]> {
     const rows = await this.db.query<{ slot: number }>(sql`
       SELECT workspace_slot AS slot FROM runtime_instances
-       WHERE agent_id = ${agentId} AND workspace_slot IS NOT NULL AND status != 'offline'
+       WHERE agent_id = ${agentId} AND workspace_slot IS NOT NULL
+         AND (status != 'offline' OR terminate_error IS NOT NULL)
        ORDER BY workspace_slot`);
     return rows.map((row) => row.slot);
   }
@@ -1151,6 +1161,12 @@ export abstract class BaseRuntimePoolsRepository implements RuntimePoolsReposito
   async overwriteProvisionError(runtimeId: string, error: string): Promise<void> {
     await this.db.run(
       sql`UPDATE runtime_instances SET provision_error = ${error} WHERE id = ${runtimeId}`,
+    );
+  }
+
+  async setRuntimeTerminateError(runtimeId: string, error: string | null): Promise<void> {
+    await this.db.run(
+      sql`UPDATE runtime_instances SET terminate_error = ${error}, updated_at = ${nowIso} WHERE id = ${runtimeId}`,
     );
   }
 

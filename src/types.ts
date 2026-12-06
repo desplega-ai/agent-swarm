@@ -2748,6 +2748,29 @@ export const ActiveSessionSchema = z
 
 export type ActiveSession = z.infer<typeof ActiveSessionSchema>;
 
+/**
+ * Outcome of a worker's final profile sync for one task (issue #3656). The
+ * API stamps `profileDigest` from the profile it holds when the receipt lands;
+ * a later write to the profile makes it differ from the current digest.
+ */
+export const ProfileSyncReceiptSchema = z
+  .object({
+    id: z.string(),
+    agentId: z.string(),
+    taskId: z.string().nullable(),
+    /** Runtime that ran the sync (X-Runtime-Instance-ID); null when none was sent. */
+    runtimeInstanceId: z.string().nullable(),
+    status: z.enum(["synced", "failed"]),
+    error: z.string().nullable(),
+    /** Field -> sha256 of the content the sync sent; empty when nothing had changed. */
+    fieldDigests: z.record(z.string(), z.string()),
+    profileDigest: z.string(),
+    createdAt: z.iso.datetime(),
+  })
+  .openapi("ProfileSyncReceipt");
+
+export type ProfileSyncReceipt = z.infer<typeof ProfileSyncReceiptSchema>;
+
 // ============================================================================
 // Runtime Instance Types (multi-runtime worker tracking)
 // ============================================================================
@@ -2926,6 +2949,12 @@ export const RuntimeInstanceSchema = z
     externalHandle: z.record(z.string(), z.unknown()).nullable().optional(),
     provisionAttempts: z.number().int().optional(),
     provisionError: z.string().nullable().optional(),
+    /**
+     * Set when a terminate call failed and the provider did not confirm the
+     * runtime is gone. The row is fenced (offline, tokens revoked) but its
+     * process may still run; cleared once a stop is confirmed.
+     */
+    terminateError: z.string().nullable().optional(),
     provisionRequestedAt: z.string().nullable().optional(),
     draining: z.boolean().optional(),
     idleSince: z.string().nullable().optional(),

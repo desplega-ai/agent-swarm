@@ -78,7 +78,8 @@ export class PostgresRuntimePoolsRepository extends BaseRuntimePoolsRepository {
 
   listControllerRuntimes(controllerId: string): Promise<ControllerRuntimeRow[]> {
     return this.db.query<ControllerRuntimeRow>(sql`
-      SELECT id, status, external_handle FROM runtime_instances WHERE controller_id = ${controllerId}
+      SELECT id, status, external_handle, terminate_error FROM runtime_instances
+       WHERE controller_id = ${controllerId}
       ORDER BY "_rowid"`);
   }
 
