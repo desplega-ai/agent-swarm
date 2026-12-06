@@ -193,7 +193,7 @@ describe("PiMonoSession — codemode models usage counts toward cost", () => {
     const classifier = { provider: "test", id: "clf-1", name: "Test classifier" };
     return {
       tools: [],
-      sessionManager: { getBranch: () => [] },
+      sessionManager: { getBranch: () => [], getSessionId: () => "test-session" },
       modelRegistry: {
         getModelsOfType: () => [classifier],
         getAvailableOfType: async () => [classifier],
