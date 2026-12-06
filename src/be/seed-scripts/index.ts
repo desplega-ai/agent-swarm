@@ -54,6 +54,7 @@ import linearIssueSrc from "./catalog/linear-issue.ts" with { type: "text" };
 import memoryDedupCheckSrc from "./catalog/memory-dedup-check.ts" with { type: "text" };
 import memoryEvalSrc from "./catalog/memory-eval.ts" with { type: "text" };
 import opsCatalogAuditSrc from "./catalog/ops-catalog-audit.inline.ts" with { type: "text" };
+import procmemMineSrc from "./catalog/procmem-mine.ts" with { type: "text" };
 import reportProgressSrc from "./catalog/report-progress.ts" with { type: "text" };
 import scheduleHealthSrc from "./catalog/schedule-health.ts" with { type: "text" };
 import slackThreadFlattenSrc from "./catalog/slack-thread-flatten.ts" with { type: "text" };
@@ -417,6 +418,14 @@ export const SEED_SCRIPTS: SeedScript[] = [
       "Dreaming verify: checks synthesis claims against real writes, flags unclaimed writes and silent refusals, checks survival of earlier changes, writes the run ledger.",
     intent: "Verify that what dreaming said it changed is what actually changed.",
     source: asText(dreamingVerifySrc),
+  },
+  {
+    name: "procmem-mine",
+    description:
+      "Dreaming procedure miner: clusters the tool-call sequences of completed agent tasks over the last days and ranks repeats by tool calls, with scripted share and sample task ids. Read-only, Postgres only.",
+    intent:
+      "Find measured, repeated procedures that a script or a skill-wired script could replace, as evidence for the scriptify lane.",
+    source: asText(procmemMineSrc),
   },
   {
     name: "workflow-suggest-scan",

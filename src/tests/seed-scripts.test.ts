@@ -68,8 +68,8 @@ afterAll(async () => {
 });
 
 describe("seed-scripts catalog", () => {
-  test("manifest holds 43 unique, well-described scripts", () => {
-    expect(SEED_SCRIPTS.length).toBe(43);
+  test("manifest holds 44 unique, well-described scripts", () => {
+    expect(SEED_SCRIPTS.length).toBe(44);
     const names = SEED_SCRIPTS.map((s) => s.name);
     expect(new Set(names).size).toBe(names.length);
     for (const s of SEED_SCRIPTS) {
