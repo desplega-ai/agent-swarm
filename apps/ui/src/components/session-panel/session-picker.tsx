@@ -26,6 +26,8 @@ export interface SessionPickerProps {
   query: string;
   onQueryChange: (query: string) => void;
   onSelect: (value: string) => void;
+  /** Offer "New session". Default `true`; a Viewer picks earlier sessions only. */
+  canCreate?: boolean;
   disabled?: boolean;
 }
 
@@ -37,6 +39,7 @@ export function SessionPicker({
   query,
   onQueryChange,
   onSelect,
+  canCreate = true,
   disabled,
 }: SessionPickerProps) {
   const [open, setOpen] = useState(false);
@@ -73,12 +76,14 @@ export function SessionPicker({
           />
         </div>
         <ul className="max-h-[50vh] overflow-auto p-1" aria-label="Sessions">
-          <li>
-            <PickerRow active={selected === NEW_SESSION} onClick={() => pick(NEW_SESSION)}>
-              <Plus className="size-3.5 shrink-0" />
-              <span className="truncate">New session</span>
-            </PickerRow>
-          </li>
+          {canCreate ? (
+            <li>
+              <PickerRow active={selected === NEW_SESSION} onClick={() => pick(NEW_SESSION)}>
+                <Plus className="size-3.5 shrink-0" />
+                <span className="truncate">New session</span>
+              </PickerRow>
+            </li>
+          ) : null}
           {sessions.map((s) => (
             <li key={s.root.id} data-session-id={s.root.id}>
               <PickerRow active={selected === s.root.id} onClick={() => pick(s.root.id)}>

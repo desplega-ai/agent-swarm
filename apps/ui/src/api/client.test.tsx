@@ -12,7 +12,9 @@ mock.module("@/lib/config", () => ({
 }));
 
 const { api, ApprovalRespondError } = await import("./client");
-const { subscribeKeyRejection } = await import("./access-rejection");
+const { accessId, subscribeAdmissionRefusal, subscribeKeyRejection } = await import(
+  "./access-rejection"
+);
 type ApprovalRespondError = InstanceType<typeof ApprovalRespondError>;
 
 const originalFetch = globalThis.fetch;
@@ -43,7 +45,7 @@ describe("a 401 from the API", () => {
   test("reports the saved key as rejected", async () => {
     config = { apiUrl: "https://api.example.test", apiKey: KEY };
     globalThis.fetch = unauthorized as unknown as typeof fetch;
-    expect(await rejections(() => api.whoami())).toEqual(["https://api.example.test|1234"]);
+    expect(await rejections(() => api.whoami())).toEqual([accessId(config)]);
   });
 
   test("other statuses report nothing", async () => {
@@ -77,6 +79,91 @@ describe("a 401 from the API", () => {
         "accepted",
       );
     }
+  });
+});
+
+describe("a 403 from the API", () => {
+  const KEY = "aswt_token-1234";
+
+  /** Run `call`, return the access ids reported as admission refusals meanwhile. */
+  async function refusals(body: unknown): Promise<string[]> {
+    config = { apiUrl: "https://api.example.test", apiKey: KEY };
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify(body), { status: 403 })) as unknown as typeof fetch;
+    const seen: string[] = [];
+    const stop = subscribeAdmissionRefusal((id) => seen.push(id));
+    try {
+      await api.createTask({ task: "x" }).catch(() => undefined);
+      // The body is read from a copy, after the caller got the response.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    } finally {
+      stop();
+    }
+    return seen;
+  }
+
+  test("an admission refusal is reported, so the shell refetches whoami", async () => {
+    const admission = { error: "Forbidden: admission: missing permission 'task.create.own'" };
+    expect(await refusals(admission)).toEqual([accessId(config)]);
+  });
+
+  test("another 403 is not", async () => {
+    expect(await refusals({ error: "Ask the owner to share it." })).toEqual([]);
+  });
+
+  test("a refusal of whoami itself is not: a refetch would loop", async () => {
+    config = { apiUrl: "https://api.example.test", apiKey: KEY };
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ error: "Forbidden: admission: missing permission 'x'" }), {
+        status: 403,
+      })) as unknown as typeof fetch;
+    const seen: string[] = [];
+    const stop = subscribeAdmissionRefusal((id) => seen.push(id));
+    try {
+      await api.whoami().catch(() => undefined);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    } finally {
+      stop();
+    }
+    expect(seen).toEqual([]);
+  });
+
+  test("names the connection that sent the request, even after a switch", async () => {
+    const sender = { apiUrl: "https://api.example.test", apiKey: KEY };
+    config = sender;
+    globalThis.fetch = (async () => {
+      // The tab switches connections while the request runs.
+      config = { apiUrl: "https://api.example.test", apiKey: "aswt_other-9999" };
+      return new Response(
+        JSON.stringify({ error: "Forbidden: admission: missing permission 'task.create.own'" }),
+        { status: 403 },
+      );
+    }) as unknown as typeof fetch;
+    const seen: string[] = [];
+    const stop = subscribeAdmissionRefusal((id) => seen.push(id));
+    try {
+      await api.createTask({ task: "x" }).catch(() => undefined);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    } finally {
+      stop();
+    }
+    expect(seen).toEqual([accessId(sender)]);
+  });
+});
+
+describe("whoami", () => {
+  test("asks with the connection it is given, not the stored one", async () => {
+    config = { apiUrl: "https://api.example.test", apiKey: "aswt_stored-1111" };
+    let request: { url: string; auth: string | null } | undefined;
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      request = { url, auth: new Headers(init?.headers).get("authorization") };
+      return Response.json({ kind: "user", user: null });
+    }) as unknown as typeof fetch;
+    await api.whoami({ apiUrl: "https://other.example.test", apiKey: "aswt_pending-2222" });
+    expect(request).toEqual({
+      url: "https://other.example.test/api/whoami",
+      auth: "Bearer aswt_pending-2222",
+    });
   });
 });
 

@@ -1,12 +1,12 @@
 import type { LiveModelsCatalog } from "@/lib/agent-runtime-models";
-import { getActiveConnection, getConfig } from "@/lib/config";
+import { type Config, getActiveConnection, getConfig } from "@/lib/config";
 import type { CompositionManifest } from "@/lib/request-composition";
 import { reportedUseCase, reportedUserFunction } from "../../../../src/utils/company-profile";
 import type { TaskUiSpec } from "../../../../src/utils/task-ui-spec";
 import { allUsersScopeEnabled, SESSION_SCOPE_HEADER } from "../lib/all-users-scope";
 import { DASHBOARD_USER_HEADER, dashboardUserIdFor } from "../lib/dashboard-user";
 import { withAddressSpace } from "../lib/local-network";
-import { type AccessConnection, noteUnauthorized } from "./access-rejection";
+import { type AccessConnection, noteForbidden, noteUnauthorized } from "./access-rejection";
 import type {
   AcpRuntimeConfig,
   Agent,
@@ -237,17 +237,41 @@ import type {
  * `/setup` connect step explains it. A request to a local API gets the Local
  * Network Access hint (`lib/local-network.ts`). A 401 from the swarm API goes
  * to `noteUnauthorized`: the app shell then checks if the saved key still works.
+ * A 403 goes to `noteForbidden` with a copy of its body: on an admission
+ * refusal the app shell refetches whoami, so the tab follows a role change.
  */
-const fetch = async (input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> => {
+const fetch = (input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> =>
+  fetchAs(getConfig(), input, init);
+
+/**
+ * `fetch` for a request that `connection` issues. The 401 and 403 reports name
+ * this connection, the one the request was built for, even when the tab
+ * switched connections while it ran.
+ */
+async function fetchAs(
+  connection: Config,
+  input: RequestInfo | URL,
+  init: RequestInit = {},
+): Promise<Response> {
   if (!getActiveConnection()) throw new Error("Not connected to an API yet");
   const url = input instanceof Request ? input.url : String(input);
   const res = await globalThis.fetch(input, withAddressSpace(url, init));
-  if (res.status === 401) {
+  if (res.status === 401 || res.status === 403) {
     const headers = init.headers ?? (input instanceof Request ? input.headers : undefined);
-    noteUnauthorized(url, headers, getConfig(), globalThis.location?.origin ?? "http://localhost");
+    const origin = globalThis.location?.origin ?? "http://localhost";
+    if (res.status === 401) {
+      noteUnauthorized(url, headers, connection, origin);
+    } else {
+      // A copy: the caller still reads the body.
+      void res
+        .clone()
+        .json()
+        .then((body: unknown) => noteForbidden(url, headers, connection, origin, body))
+        .catch(() => undefined);
+    }
   }
   return res;
-};
+}
 
 /**
  * Thrown by `api.triggerWorkflow` when the server returns the frozen
@@ -538,8 +562,7 @@ export interface ModelsCatalogResponse {
 export const ALL_WORKFLOW_RUNS_PER_WORKFLOW = 50;
 
 class ApiClient {
-  private getHeaders(): HeadersInit {
-    const config = getConfig();
+  private getHeaders(config: Config = getConfig()): HeadersInit {
     const headers: HeadersInit = {
       "Content-Type": "application/json",
     };
@@ -560,17 +583,27 @@ class ApiClient {
     return headers;
   }
 
-  private getBaseUrl(): string {
-    const config = getConfig();
+  private getBaseUrl(config: Config = getConfig()): string {
     if (import.meta.env.DEV && config.apiUrl === "http://localhost:3013") {
       return "";
     }
     return config.apiUrl;
   }
 
-  /** A fetch with the dashboard's base URL and headers, for hosts that inject one (ObjectEmbed). */
-  fetchApi = (path: string, init: RequestInit = {}): Promise<Response> =>
-    fetch(`${this.getBaseUrl()}${path}`, { ...init, headers: this.getHeaders() });
+  /**
+   * A fetch with the dashboard's base URL and headers, for hosts that inject
+   * one (ObjectEmbed) and for signed calls outside this class. Its 401 and 403
+   * reach the access checks. A header in `init` wins (an upload's Content-Type).
+   */
+  fetchApi = (path: string, init: RequestInit = {}): Promise<Response> => {
+    const headers = new Headers(this.getHeaders());
+    for (const [name, value] of new Headers(init.headers)) headers.set(name, value);
+    return fetch(`${this.getBaseUrl()}${path}`, { ...init, headers });
+  };
+
+  /** This file's `fetch` for a caller that builds its own URL and headers (json-render actions). */
+  fetchUrl = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> =>
+    fetch(input, init);
 
   /**
    * GET a list endpoint with query params. Cmd+K search uses it: `signal`
@@ -590,7 +623,11 @@ class ApiClient {
       headers: this.getHeaders(),
       signal,
     });
-    if (!res.ok) throw new Error(`Failed to fetch ${path}: ${res.status}`);
+    if (!res.ok) {
+      throw Object.assign(new Error(`Failed to fetch ${path}: ${res.status}`), {
+        status: res.status,
+      });
+    }
     return res.json();
   }
 
@@ -905,10 +942,15 @@ class ApiClient {
     return res.json();
   }
 
+  /** The error carries the HTTP `status` (403: the caller cannot read this session). */
   async fetchTask(id: string): Promise<TaskWithLogs> {
     const url = `${this.getBaseUrl()}/api/tasks/${id}`;
     const res = await fetch(url, { headers: this.getHeaders() });
-    if (!res.ok) throw new Error(`Failed to fetch task: ${res.status}`);
+    if (!res.ok) {
+      throw Object.assign(new Error(`Failed to fetch task: ${res.status}`), {
+        status: res.status,
+      });
+    }
     return res.json();
   }
 
@@ -3639,8 +3681,15 @@ class ApiClient {
    * react-query retries and refetches on focus/reconnect instead of the
    * caller mistaking a transient blip for an unsupported server.
    */
-  async whoami(): Promise<WhoamiResponse | null> {
-    const res = await fetch(`${this.getBaseUrl()}/api/whoami`, { headers: this.getHeaders() });
+  /**
+   * `connection` pins the request to the connection its query key names, so
+   * an answer is never cached under another connection's key. Default: the
+   * active connection.
+   */
+  async whoami(connection: Config = getConfig()): Promise<WhoamiResponse | null> {
+    const res = await fetchAs(connection, `${this.getBaseUrl(connection)}/api/whoami`, {
+      headers: this.getHeaders(connection),
+    });
     if (res.status === 404) return null;
     if (!res.ok) throw new Error(`Failed to resolve whoami: ${res.status}`);
     return (await res.json()) as WhoamiResponse;
