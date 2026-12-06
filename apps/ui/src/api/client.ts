@@ -558,6 +558,47 @@ export interface ModelsCatalogResponse {
   providers: LiveModelsCatalog;
 }
 
+/**
+ * The page-meta contract: the list-row fields only. The full read also carries the body,
+ * `passwordHash` and design fields, and page-meta is persisted to localStorage.
+ */
+function toPageMeta(page: Omit<PageListItem, "body">): Omit<PageListItem, "body"> {
+  const {
+    id,
+    key,
+    agentId,
+    slug,
+    title,
+    description,
+    contentType,
+    authMode,
+    needsCredentials,
+    viewCount,
+    createdAt,
+    updatedAt,
+    app_url,
+    api_url,
+    favorite,
+  } = page;
+  return {
+    id,
+    key,
+    agentId,
+    slug,
+    title,
+    description,
+    contentType,
+    authMode,
+    needsCredentials,
+    viewCount,
+    createdAt,
+    updatedAt,
+    app_url,
+    api_url,
+    favorite,
+  };
+}
+
 /** Runs fetched per workflow for the all-workflows Runs tab. */
 export const ALL_WORKFLOW_RUNS_PER_WORKFLOW = 50;
 /** Per-workflow run reads in flight at once for the Runs tab. */
@@ -2018,15 +2059,25 @@ class ApiClient {
     // A few reads in flight at once, not one per workflow: a swarm has 100+ workflows.
     const results: Awaited<ReturnType<ApiClient["fetchWorkflowRuns"]>>[] = [];
     let next = 0;
+    let failed = false;
     const worker = async () => {
-      while (next < workflows.length) {
+      // After a failure no worker starts another read: the query is already lost.
+      while (!failed && next < workflows.length) {
         const i = next++;
-        results[i] = await this.fetchWorkflowRuns(workflows[i].id, { limit: perWorkflowLimit });
+        try {
+          results[i] = await this.fetchWorkflowRuns(workflows[i].id, { limit: perWorkflowLimit });
+        } catch (err) {
+          failed = true;
+          throw err;
+        }
       }
     };
-    await Promise.all(
+    // Reject only once the reads in flight settle, so a retry never overlaps them.
+    const settled = await Promise.allSettled(
       Array.from({ length: Math.min(ALL_WORKFLOW_RUNS_CONCURRENCY, workflows.length) }, worker),
     );
+    const rejected = settled.find((result) => result.status === "rejected");
+    if (rejected) throw rejected.reason;
     const runs = results.flatMap((result) => result.runs);
     const capped = results.some((result) => result.page.hasMore);
     runs.sort((a, b) => new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime());
@@ -4658,12 +4709,9 @@ class ApiClient {
   async getPageMeta(id: string): Promise<Omit<PageListItem, "body">> {
     const url = `${this.getBaseUrl()}/api/pages/${encodeURIComponent(id)}/meta`;
     const res = await fetch(url, { headers: this.getHeaders() });
-    if (res.status === 404) {
-      const { body: _body, ...meta } = await this.getPage(id);
-      return meta;
-    }
+    if (res.status === 404) return toPageMeta(await this.getPage(id));
     if (!res.ok) throw new Error(`getPageMeta ${id}: ${res.status}`);
-    return res.json();
+    return toPageMeta(await res.json());
   }
 
   /** The Open Graph preview of an external link, fetched and cached by the API. */

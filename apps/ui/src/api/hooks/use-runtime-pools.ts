@@ -11,11 +11,13 @@ import { LIVE_POLL_MS } from "./live-poll";
 /** Runtimes poll cadence while a pool detail page is open (no realtime channel in v1). */
 const RUNTIMES_REFETCH_MS = 5_000;
 
-export function useRuntimePools(enabled = true) {
+/** Pass `refetchInterval` on a view that shows pool health; pickers read the names once. */
+export function useRuntimePools(enabled = true, options?: { refetchInterval?: number }) {
   return useQuery({
     queryKey: ["runtime-pools"],
     queryFn: () => api.fetchRuntimePools(),
     enabled,
+    refetchInterval: options?.refetchInterval ?? false,
   });
 }
 
@@ -26,6 +28,8 @@ export function useRuntimePool(id: string | undefined) {
     enabled: !!id,
     // The editor waits for a fetch after mount, even when a restored pool is still fresh.
     refetchOnMount: "always",
+    // The detail page shows the pool's health (consecutive failures, last error).
+    refetchInterval: LIVE_POLL_MS,
     // A missing pool stays missing: show "not found" at once instead of retrying.
     retry: (failures, error) =>
       !(error instanceof RuntimePoolApiError && error.status === 404) && failures < 3,

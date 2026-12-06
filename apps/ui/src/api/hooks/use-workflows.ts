@@ -12,11 +12,13 @@ export function useWorkflows() {
   });
 }
 
-export function useWorkflow(id: string) {
+/** Pass `refetchInterval` on the workflow page, which reloads on a new revision; name readers don't. */
+export function useWorkflow(id: string, options?: { refetchInterval?: number }) {
   return useQuery({
     queryKey: ["workflow", id],
     queryFn: () => api.fetchWorkflow(id),
     enabled: !!id,
+    refetchInterval: options?.refetchInterval ?? false,
   });
 }
 
