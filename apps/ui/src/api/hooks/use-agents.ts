@@ -10,21 +10,38 @@ import type {
   ProviderName,
   ReasoningEffortLevel,
 } from "../types";
+import { LIVE_POLL_MS } from "./live-poll";
 
 export function useAgents(includeTasks = false) {
   return useQuery({
     queryKey: ["agents", includeTasks],
     queryFn: () => api.fetchAgents(includeTasks),
     select: (data) => data.agents as AgentWithTasks[],
+    refetchInterval: LIVE_POLL_MS,
   });
 }
 
-export function useAgent(id: string) {
+/** The full agent row (identity markdown included), polled: the agent page. */
+export function useAgent(id: string, options?: { enabled?: boolean; poll?: boolean }) {
   return useQuery({
     queryKey: ["agent", id],
     queryFn: () => api.fetchAgent(id, false),
-    enabled: !!id,
+    enabled: !!id && (options?.enabled ?? true),
+    refetchInterval: options?.poll === false ? false : LIVE_POLL_MS,
   });
+}
+
+/**
+ * An agent's list row (name, avatar, role, lead flag) for avatars, links and
+ * cards: one shared `/api/agents` read, not one `/api/agents/:id` per agent
+ * on screen. An agent the list leaves out (an extension identity) is read
+ * once by id, unpolled.
+ */
+export function useAgentSummary(id: string): AgentWithTasks | undefined {
+  const list = useAgents();
+  const listed = id ? list.data?.find((agent) => agent.id === id) : undefined;
+  const single = useAgent(id, { enabled: !list.isPending && !listed, poll: false });
+  return listed ?? single.data;
 }
 
 export function useAgentRuntimeInstances(id: string, enabled = true) {

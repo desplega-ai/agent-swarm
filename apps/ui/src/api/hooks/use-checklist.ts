@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCurrentUser } from "@/contexts/current-user-context";
 import { api } from "../client";
 import type { ChecklistAddRequest, ChecklistItem, ChecklistUpdateRequest } from "../types";
+import { LIVE_POLL_MS } from "./live-poll";
 
 /** The checklist belongs to the picked user, so a user switch reads a fresh list. */
 function checklistQueryKey(userId: string | null) {
@@ -9,7 +10,7 @@ function checklistQueryKey(userId: string | null) {
 }
 
 /**
- * The post-onboarding checklist. Polls on the app default, so an item whose
+ * The post-onboarding checklist. Polls at `LIVE_POLL_MS`, so an item whose
  * signal turns true (a channel saved elsewhere) checks itself.
  */
 export function useChecklist(options?: { enabled?: boolean }) {
@@ -18,6 +19,7 @@ export function useChecklist(options?: { enabled?: boolean }) {
     queryKey: checklistQueryKey(userId),
     queryFn: () => api.getChecklist(),
     enabled: options?.enabled ?? true,
+    refetchInterval: LIVE_POLL_MS,
     // An API without the route answers 404: hide the card, do not retry.
     retry: false,
   });

@@ -45,7 +45,7 @@ export interface UseAgentActivityResult {
   isError: boolean;
 }
 
-/** Per-agent 24h counts move slowly; poll at 30s instead of the global 10s. */
+/** Per-agent 24h counts move slowly; poll at 30s, not `LIVE_POLL_MS`. */
 const ACTIVITY_REFETCH_MS = 30_000;
 
 export function useAgentActivity(opts: UseAgentActivityOptions = {}): UseAgentActivityResult {

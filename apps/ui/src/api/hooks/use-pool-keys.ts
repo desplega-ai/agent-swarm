@@ -2,6 +2,7 @@ import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tansta
 import { useCanRequest } from "../../lib/use-can";
 import { api } from "../client";
 import type { PoolKeysAddResponse, PoolKeysResponse } from "../types";
+import { LIVE_POLL_MS } from "./live-poll";
 import { invalidateStatusQuery } from "./status-query";
 import { ONBOARDING_QUERY_KEY } from "./use-onboarding";
 
@@ -46,8 +47,8 @@ export function refreshCredentialQueries(
 }
 
 /**
- * The keys of one credential pool var (suffixes and statuses). Polls with the
- * app default. The read needs `config.read.secrets`: without it there is no
+ * The keys of one credential pool var (suffixes and statuses). Polls at
+ * `LIVE_POLL_MS`. The read needs `config.read.secrets`: without it there is no
  * request, and no cached answer either.
  */
 export function usePoolKeys(envVar: string, enabled = true) {
@@ -56,6 +57,7 @@ export function usePoolKeys(envVar: string, enabled = true) {
     queryKey: poolKeysQueryKey(envVar),
     queryFn: () => api.fetchPoolKeys(envVar),
     enabled: enabled && allowed,
+    refetchInterval: LIVE_POLL_MS,
     // A persisted snapshot can be stale: confirm the list with the server.
     refetchOnMount: "always",
   });

@@ -11,7 +11,7 @@ mock.module("@/lib/config", () => ({
   getActiveConnection: () => activeConnection,
 }));
 
-const { api, ApprovalRespondError } = await import("./client");
+const { ALL_WORKFLOW_RUNS_CONCURRENCY, api, ApprovalRespondError } = await import("./client");
 const { accessId, subscribeAdmissionRefusal, subscribeKeyRejection } = await import(
   "./access-rejection"
 );
@@ -552,5 +552,69 @@ describe("fetchWorkflowRun", () => {
     const run = await api.fetchWorkflowRunSlim("run-1");
     expect(seen.url).toBe("https://api.example.test/api/workflow-runs/run-1?fields=slim");
     expect(run).toEqual({ ...body.run, steps: body.steps, parent: undefined });
+  });
+});
+
+describe("fetchAllWorkflowRuns", () => {
+  test("reads a few workflows at a time and keeps the newest-first order", async () => {
+    const ids = Array.from({ length: 20 }, (_, i) => `wf-${i}`);
+    let inFlight = 0;
+    let peak = 0;
+    const runUrls: string[] = [];
+    globalThis.fetch = (async (url: string) => {
+      if (url.endsWith("/api/workflows")) {
+        return new Response(JSON.stringify(ids.map((id) => ({ id }))));
+      }
+      runUrls.push(url);
+      inFlight += 1;
+      peak = Math.max(peak, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 2));
+      inFlight -= 1;
+      const id = url.split("/api/workflows/")[1]?.split("/")[0] ?? "";
+      const n = Number(id.slice(3));
+      return new Response(
+        JSON.stringify({
+          runs: [{ id: `run-${n}`, workflowId: id, startedAt: new Date(n * 1000).toISOString() }],
+          page: { hasMore: n === 7 },
+        }),
+      );
+    }) as unknown as typeof fetch;
+
+    const { runs, capped } = await api.fetchAllWorkflowRuns();
+    expect(runUrls).toHaveLength(ids.length);
+    expect(peak).toBe(ALL_WORKFLOW_RUNS_CONCURRENCY);
+    expect(runs.map((run) => run.id)).toEqual(ids.map((_, i) => `run-${19 - i}`));
+    expect(capped).toBe(true);
+  });
+});
+
+describe("getPageMeta", () => {
+  test("reads the meta route, without the body", async () => {
+    const urls: string[] = [];
+    globalThis.fetch = (async (url: string) => {
+      urls.push(url);
+      return new Response(JSON.stringify({ id: "p1", title: "Plan" }));
+    }) as unknown as typeof fetch;
+    expect(await api.getPageMeta("p1")).toEqual({ id: "p1", title: "Plan" } as never);
+    expect(urls).toEqual(["https://api.example.test/api/pages/p1/meta"]);
+  });
+
+  test("an API without the route (404) falls back to the full page, body dropped", async () => {
+    const urls: string[] = [];
+    globalThis.fetch = (async (url: string) => {
+      urls.push(url);
+      if (url.endsWith("/meta")) return new Response("", { status: 404 });
+      return new Response(JSON.stringify({ id: "p1", title: "Plan", body: "<html>" }));
+    }) as unknown as typeof fetch;
+    expect(await api.getPageMeta("p1")).toEqual({ id: "p1", title: "Plan" } as never);
+    expect(urls).toEqual([
+      "https://api.example.test/api/pages/p1/meta",
+      "https://api.example.test/api/pages/p1",
+    ]);
+  });
+
+  test("a page missing on both routes still fails", async () => {
+    globalThis.fetch = (async () => new Response("", { status: 404 })) as unknown as typeof fetch;
+    await expect(api.getPageMeta("gone")).rejects.toThrow("getPage gone: 404");
   });
 });

@@ -11,7 +11,7 @@ mock.module("@/lib/chat-width", () => require("../../lib/chat-width"));
 mock.module("@/lib/dispatch-parent", () => require("../../lib/dispatch-parent"));
 mock.module("@/lib/auto-review", () => require("../../lib/auto-review"));
 mock.module("@/api/hooks/use-agents", () => ({
-  useAgent: (id: string) => ({ data: id ? { id, name: "Lead" } : undefined }),
+  useAgentSummary: (id: string) => (id ? { id, name: "Lead" } : undefined),
 }));
 mock.module("@/components/shared/agent-avatar", () => ({ AgentAvatar: () => null }));
 mock.module("@/components/shared/relative-time", () => ({ RelativeTime: () => null }));

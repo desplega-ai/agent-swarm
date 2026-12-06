@@ -15,7 +15,7 @@ mock.module("@/lib/command-palette/routes-context", () =>
   require("../../lib/command-palette/routes-context"),
 );
 mock.module("@/api/hooks/use-pages", () => ({
-  usePage: (id: string) =>
+  usePageMeta: (id: string) =>
     id === "gone"
       ? { data: undefined, isError: true }
       : { data: { title: "Weekly digest", updatedAt: "2026-11-04T10:00:00Z" }, isError: false },

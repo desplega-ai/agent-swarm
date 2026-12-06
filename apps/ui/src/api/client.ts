@@ -560,6 +560,8 @@ export interface ModelsCatalogResponse {
 
 /** Runs fetched per workflow for the all-workflows Runs tab. */
 export const ALL_WORKFLOW_RUNS_PER_WORKFLOW = 50;
+/** Per-workflow run reads in flight at once for the Runs tab. */
+export const ALL_WORKFLOW_RUNS_CONCURRENCY = 6;
 
 class ApiClient {
   private getHeaders(config: Config = getConfig()): HeadersInit {
@@ -2013,13 +2015,20 @@ class ApiClient {
     perWorkflowLimit = ALL_WORKFLOW_RUNS_PER_WORKFLOW,
   ): Promise<{ runs: WorkflowRunSummary[]; capped: boolean }> {
     const { workflows } = await this.fetchWorkflows();
-    const runs: WorkflowRunSummary[] = [];
-    let capped = false;
-    for (const w of workflows) {
-      const result = await this.fetchWorkflowRuns(w.id, { limit: perWorkflowLimit });
-      runs.push(...result.runs);
-      capped ||= result.page.hasMore;
-    }
+    // A few reads in flight at once, not one per workflow: a swarm has 100+ workflows.
+    const results: Awaited<ReturnType<ApiClient["fetchWorkflowRuns"]>>[] = [];
+    let next = 0;
+    const worker = async () => {
+      while (next < workflows.length) {
+        const i = next++;
+        results[i] = await this.fetchWorkflowRuns(workflows[i].id, { limit: perWorkflowLimit });
+      }
+    };
+    await Promise.all(
+      Array.from({ length: Math.min(ALL_WORKFLOW_RUNS_CONCURRENCY, workflows.length) }, worker),
+    );
+    const runs = results.flatMap((result) => result.runs);
+    const capped = results.some((result) => result.page.hasMore);
     runs.sort((a, b) => new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime());
     return { runs, capped };
   }
@@ -4639,6 +4648,21 @@ class ApiClient {
     const url = `${this.getBaseUrl()}/api/pages/${encodeURIComponent(id)}`;
     const res = await fetch(url, { headers: this.getHeaders() });
     if (!res.ok) throw new Error(`getPage ${id}: ${res.status}`);
+    return res.json();
+  }
+
+  /**
+   * A page's list row without its body (`/api/pages/:id/meta`), for views that show its title.
+   * An API older than that route answers 404 for every id, so a 404 falls back to the full read.
+   */
+  async getPageMeta(id: string): Promise<Omit<PageListItem, "body">> {
+    const url = `${this.getBaseUrl()}/api/pages/${encodeURIComponent(id)}/meta`;
+    const res = await fetch(url, { headers: this.getHeaders() });
+    if (res.status === 404) {
+      const { body: _body, ...meta } = await this.getPage(id);
+      return meta;
+    }
+    if (!res.ok) throw new Error(`getPageMeta ${id}: ${res.status}`);
     return res.json();
   }
 

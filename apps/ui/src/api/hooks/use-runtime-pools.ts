@@ -6,6 +6,7 @@ import type {
   RuntimePoolInput,
 } from "@/api/types";
 import { api, RuntimePoolApiError } from "../client";
+import { LIVE_POLL_MS } from "./live-poll";
 
 /** Runtimes poll cadence while a pool detail page is open (no realtime channel in v1). */
 const RUNTIMES_REFETCH_MS = 5_000;
@@ -45,6 +46,7 @@ export function useRuntimeControllers(enabled = true) {
     queryKey: ["runtime-controllers"],
     queryFn: () => api.fetchRuntimeControllers(),
     enabled,
+    refetchInterval: LIVE_POLL_MS,
   });
 }
 
@@ -53,6 +55,7 @@ export function useRuntimeController(id: string | undefined) {
     queryKey: ["runtime-controller", id],
     queryFn: () => api.fetchRuntimeController(id as string),
     enabled: !!id,
+    refetchInterval: LIVE_POLL_MS,
   });
 }
 

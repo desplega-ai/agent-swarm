@@ -11,6 +11,7 @@ import {
   getLeadAgent,
   getPage,
   getPageBySlug,
+  getPageSummary,
   getPageVersion,
   getPageVersions,
   listAllPages,
@@ -195,6 +196,21 @@ const getPageRoute = route({
   params: z.object({ id: z.string() }),
   responses: {
     200: { description: "Page row", schema: PageWithShareUrlsSchema },
+    404: { description: "Page not found" },
+  },
+});
+
+const getPageMetaRoute = route({
+  method: "get",
+  path: "/api/pages/{id}/meta",
+  pattern: ["api", "pages", null, "meta"],
+  summary: "Get a page's metadata by ID",
+  description:
+    "The `/api/pages` list row of one page: title, slug, key, timestamps and share URLs, WITHOUT the `body`, `passwordHash` and design fields. For views that show a page's name, not the page.",
+  tags: ["Pages"],
+  params: z.object({ id: z.string() }),
+  responses: {
+    200: { description: "Page list row", schema: PageListItemSchema },
     404: { description: "Page not found" },
   },
 });
@@ -818,6 +834,30 @@ export async function handlePages(
     }
     const versions = await getPageVersions(parsed.params.id);
     listPageVersionsRoute.respond(res, 200, { versions });
+    return true;
+  }
+
+  if (getPageMetaRoute.match(req.method, pathSegments)) {
+    const parsed = await getPageMetaRoute.parse(req, res, pathSegments, queryParams);
+    if (!parsed) return true;
+    const page = await getPageSummary(parsed.params.id);
+    if (!page) {
+      res.writeHead(404);
+      res.end();
+      return true;
+    }
+    // Same object-level rule as GET /api/pages/:id.
+    if (myAgentId && page.agentId !== myAgentId) {
+      jsonError(res, "Page belongs to another agent", 403);
+      return true;
+    }
+    const favoriteScope = (await resolveHttpFavoriteOwner(req, myAgentId))?.scope;
+    const [decorated] = await withFavoriteFlags([page], { favoriteScope, itemType: "page" });
+    getPageMetaRoute.respond(
+      res,
+      200,
+      withShareUrls({ ...page, favorite: decorated?.favorite ?? false }),
+    );
     return true;
   }
 

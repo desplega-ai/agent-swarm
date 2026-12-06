@@ -11,7 +11,7 @@ import type { AgentTask } from "../../api/types";
 // their own deep `@/` import graphs and their own tests.
 mock.module("@/lib/utils", () => require("../../lib/utils"));
 mock.module("@/api/hooks/use-agents", () => ({
-  useAgent: (id: string) => ({ data: id ? { id, name: "Lead" } : undefined }),
+  useAgentSummary: (id: string) => (id ? { id, name: "Lead" } : undefined),
 }));
 mock.module("@/components/shared/agent-avatar", () => ({
   AgentAvatar: () => null,

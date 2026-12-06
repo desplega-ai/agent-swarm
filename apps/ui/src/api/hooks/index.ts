@@ -16,6 +16,7 @@ export {
   useAgent,
   useAgentRuntime,
   useAgentRuntimeInstances,
+  useAgentSummary,
   useAgents,
   useSetAgentHarnessProvider,
   useUpdateAgentMaxTasks,

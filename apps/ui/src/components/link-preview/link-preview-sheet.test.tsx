@@ -60,7 +60,10 @@ const task = {
 } as AgentTask;
 mock.module("@/api/hooks/use-tasks", () => ({ useTask: () => ({ data: task, error: null }) }));
 mock.module("@/api/hooks/use-agent-fs", () => ({ useAgentFsStat: () => ({}) }));
-mock.module("@/api/hooks/use-pages", () => ({ usePage: () => ({ data: undefined }) }));
+mock.module("@/api/hooks/use-pages", () => ({
+  usePage: () => ({ data: undefined }),
+  usePageMeta: () => ({ data: undefined }),
+}));
 mock.module("@/api/hooks/use-feature-gate", () => ({
   useFeatureGate: () => ({ supported: true }),
 }));
