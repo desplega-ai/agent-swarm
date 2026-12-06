@@ -356,8 +356,15 @@ interface WarmHarness {
 
 // Depth > 1 because callers (app sync passes, scheduled scripts) fire bursts of
 // runs of one spec: with a single spare, every run after the first waits on a
-// cold spawn. Each idle spare costs one loaded bun process.
+// cold spawn. Each idle spare costs one loaded bun process. Local test runs can
+// set SWARM_SCRIPT_WARM_DEPTH=0 to avoid spawning idle spares per test worker.
 const WARM_DEPTH = 3;
+function warmDepth(): number {
+  const raw = process.env.SWARM_SCRIPT_WARM_DEPTH;
+  if (raw === undefined || raw === "") return WARM_DEPTH;
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : WARM_DEPTH;
+}
 const WARM_IDLE_MS = 90_000;
 const MAX_WARM_SPECS = 4;
 const warmHarnesses = new Map<string, WarmHarness[]>();
@@ -421,14 +428,18 @@ export function warmPoolPids(): number[] {
   return [...warmHarnesses.values()].flat().map((e) => e.proc.pid);
 }
 
-/** Tops the pool for `key` up to WARM_DEPTH, counting spares still starting. */
+/** Tops the pool for `key` up to warmDepth(), counting spares still starting. */
 function startWarmHarnesses(key: string, spec: HarnessSpec): void {
-  const missing = WARM_DEPTH - (warmHarnesses.get(key)?.length ?? 0) - (warmingSpecs.get(key) ?? 0);
+  const depth = warmDepth();
+  if (depth === 0) return;
+  const missing = depth - (warmHarnesses.get(key)?.length ?? 0) - (warmingSpecs.get(key) ?? 0);
   for (let i = 0; i < missing; i++) void startWarmHarness(key, spec);
 }
 
 async function startWarmHarness(key: string, spec: HarnessSpec): Promise<void> {
   if (process.platform === "win32") return;
+  const depth = warmDepth();
+  if (depth === 0) return;
   warmingSpecs.set(key, (warmingSpecs.get(key) ?? 0) + 1);
   const tmpdir = `${spec.baseTmpDir}/swarm-script-${crypto.randomUUID()}`;
   let started = false;
@@ -437,7 +448,7 @@ async function startWarmHarness(key: string, spec: HarnessSpec): Promise<void> {
     // above): no chown here.
     await mkdir(tmpdir, { recursive: true, mode: 0o755 });
     await linkOrWriteBareImportShims(spec.baseTmpDir, tmpdir);
-    if ((warmHarnesses.get(key)?.length ?? 0) >= WARM_DEPTH) return;
+    if ((warmHarnesses.get(key)?.length ?? 0) >= depth) return;
     const proc = spawnHarness(spec, tmpdir);
     // A spare must not keep the API (or a CLI / test process) alive.
     proc.unref();

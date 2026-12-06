@@ -7,7 +7,7 @@
  * Extraction is best-effort and non-blocking — failures return null.
  */
 
-import { chown } from "node:fs/promises";
+import { chown, mkdir, rm } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { readRunDirFile } from "../../scripts-runtime/executors/native";
 import { getDeploymentScriptExecutorName } from "../../scripts-runtime/executors/registry";
@@ -32,11 +32,14 @@ export async function extractArgsJsonSchema(source: string): Promise<string | nu
   // the quickjs runner still validates args against `argsSchema` at run time.
   // shortcut: no argsJsonSchema under SCRIPT_EXECUTOR=quickjs; extract inside quickjs to restore it.
   if (getDeploymentScriptExecutorName() === "quickjs") return null;
+  // Scripts without an argsSchema identifier cannot export one (import allowlist
+  // forbids wildcard re-exports), so skip the sandboxed extractor spawn.
+  if (!/\bargsSchema\b/.test(source)) return null;
 
   const tmpdir = `${process.env.TMPDIR ?? "/tmp"}/schema-extract-${crypto.randomUUID()}`;
 
   try {
-    await Bun.$`mkdir -p ${tmpdir}`.quiet();
+    await mkdir(tmpdir, { recursive: true });
 
     const sourceFile = `${tmpdir}/source.ts`;
     const resultFile = `${tmpdir}/result.json`;
@@ -93,6 +96,6 @@ export async function extractArgsJsonSchema(source: string): Promise<string | nu
   } catch {
     return null;
   } finally {
-    await Bun.$`rm -rf ${tmpdir}`.quiet().nothrow();
+    await rm(tmpdir, { recursive: true, force: true }).catch(() => {});
   }
 }
