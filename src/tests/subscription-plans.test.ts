@@ -46,7 +46,6 @@ test("current labels retain stable IDs and add a manual Pro 500 choice", () => {
     ["google_ai_pro", "Google AI Pro", 20],
     ["google_ai_ultra_5x", "Google AI Ultra 5x", 100],
     ["google_ai_ultra", "Google AI Ultra 20x", 200],
-    ["gemini_enterprise_business", "Gemini Enterprise Business", 25],
     ["gemini_enterprise_standard", "Gemini Enterprise Standard", 35],
     ["gemini_enterprise_plus", "Gemini Enterprise Plus", 60],
   ] as const) {

@@ -91,12 +91,6 @@ export const SUBSCRIPTION_PLANS: readonly SubscriptionPlan[] = [
     monthlyUsd: 200,
   },
   {
-    id: "gemini_enterprise_business",
-    label: "Gemini Enterprise Business",
-    keyType: "ANTIGRAVITY_OAUTH",
-    monthlyUsd: 25,
-  },
-  {
     id: "gemini_enterprise_standard",
     label: "Gemini Enterprise Standard",
     keyType: "ANTIGRAVITY_OAUTH",
