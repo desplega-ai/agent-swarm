@@ -88,10 +88,11 @@ export const scriptProcmemMine: Scenario = {
     const query: Step = ["mcp__agent-swarm__db-query", { sql: "SELECT 1" }];
     const post: Step = ["mcp__agent-swarm__script-run", { name: `e2e-pm-post-${ctx.nonce}` }];
     // Each task runs two iterations of one session, and lineNumber restarts at 0 in the
-    // second. Tasks 0 and 1 log fetch and query on two lines; task 2 logs both as blocks of
-    // one line. The steps must still read fetch, query, post.
+    // second. Task 0 logs fetch and query on two lines; tasks 1 and 2 log both as blocks of
+    // one line, so the block order holds the majority. The steps must still read fetch,
+    // query, post.
     const iterations = (i: number): string[][] => [
-      i < 2 ? [toolUseLine([fetch], 0), toolUseLine([query], 1)] : [toolUseLine([fetch, query], 0)],
+      i < 1 ? [toolUseLine([fetch], 0), toolUseLine([query], 1)] : [toolUseLine([fetch, query], 0)],
       [toolUseLine([post], 0)],
     ];
     const repeated: string[] = [];

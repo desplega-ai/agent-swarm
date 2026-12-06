@@ -1,7 +1,13 @@
 import { editDbFixture, loadDbFixture, sql } from "../db";
 import { asRecord, asRecords, expect, expectStatus } from "../http";
 import type { Scenario, ScenarioContext } from "../run";
-import { createWorkflow, registerWorker, triggerWorkflow, waitForStep } from "./workflow-helpers";
+import {
+  createWorkflow,
+  registerWorker,
+  triggerWorkflow,
+  type WorkflowNodeDef,
+  waitForStep,
+} from "./workflow-helpers";
 
 // The procmem-mine prototype was promoted to global scope by hand before the seed catalog
 // shipped it, so its row has no seed_state. It returns `top` with no `ok` key, and the
@@ -79,7 +85,7 @@ export const upgradeProcmemMine: Scenario = {
         "procmem-upgrade",
         {
           nodes: [
-            { ...(procmem as never), next: "synthesize" },
+            { ...(procmem as WorkflowNodeDef), next: "synthesize" },
             {
               id: "synthesize",
               type: "agent-task",
