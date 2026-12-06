@@ -31,6 +31,15 @@ describe("detectMention", () => {
     expect(detectMention(`@${GITHUB_BOT_NAME}ting`)).toBe(false);
   });
 
+  test("ignores a different account with a hyphenated suffix", () => {
+    expect(detectMention(`@${GITHUB_BOT_NAME}-two please review`)).toBe(false);
+  });
+
+  test("recognizes mentions before punctuation on consecutive calls", () => {
+    expect(detectMention(`@${GITHUB_BOT_NAME}, please review`)).toBe(true);
+    expect(detectMention(`@${GITHUB_BOT_NAME}: please review`)).toBe(true);
+  });
+
   test("returns false for null or undefined", () => {
     expect(detectMention(null)).toBe(false);
     expect(detectMention(undefined)).toBe(false);
@@ -59,6 +68,12 @@ describe("extractMentionContext", () => {
 
   test("handles mention alone", () => {
     expect(extractMentionContext(`@${GITHUB_BOT_NAME}`)).toBe("");
+  });
+
+  test("removes repeated mentions and preserves other accounts", () => {
+    const otherAccount = `@${GITHUB_BOT_NAME}-two`;
+    const comment = `@${GITHUB_BOT_NAME} ask ${otherAccount} @${GITHUB_BOT_NAME}`;
+    expect(extractMentionContext(comment)).toBe(`ask ${otherAccount}`);
   });
 
   test("is case-insensitive", () => {

@@ -23,10 +23,8 @@ function computeBotNames(): string[] {
 }
 
 function computeMentionPattern(names: string[]): RegExp {
-  return new RegExp(
-    `@(${names.map((a) => a.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})\\b`,
-    "i",
-  );
+  const alternatives = names.map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+  return new RegExp(`@(?:${alternatives})(?![\\w-])`, "gi");
 }
 
 export let BOT_NAMES: string[] = computeBotNames();
@@ -45,11 +43,11 @@ export function _resetBotNamesForTesting(): void {
  */
 export function detectMention(text: string | null | undefined): boolean {
   if (!text) return false;
-  return MENTION_PATTERN.test(text);
+  return text.search(MENTION_PATTERN) !== -1;
 }
 
 /**
- * Extract context by removing the @<bot-name-or-alias> mention from text
+ * Extract context by removing all @<bot-name-or-alias> mentions from text
  * Returns the remaining text trimmed
  */
 export function extractMentionContext(text: string | null | undefined): string {
