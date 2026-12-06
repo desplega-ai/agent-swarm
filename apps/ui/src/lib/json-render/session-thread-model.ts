@@ -14,7 +14,7 @@ import { fileUploadPath, type UploadFn, uploadNonce } from "./form-file-model";
 import { truncateText } from "./json-preview";
 
 /** Longest person message shown per turn; the task page keeps the full prompt. */
-export const SESSION_THREAD_MAX_REQUEST_CHARS = 4_000;
+const SESSION_THREAD_MAX_REQUEST_CHARS = 4_000;
 
 /**
  * `task.task` for an app-dispatched task is the FULL resolved agent prompt
@@ -97,7 +97,7 @@ export interface ThreadAttachmentConfig {
 }
 
 /** Files per message when `attachments.maxFiles` is not set. */
-export const SESSION_THREAD_DEFAULT_MAX_FILES = 10;
+const SESSION_THREAD_DEFAULT_MAX_FILES = 10;
 
 function positiveInteger(value: unknown): number | undefined {
   return typeof value === "number" && Number.isInteger(value) && value > 0 ? value : undefined;

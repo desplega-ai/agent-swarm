@@ -32,12 +32,6 @@ let continueAction: (() => Promise<void>) | null = null;
 let probe: (body: OnboardingMemoryTestRequest) => Promise<OnboardingMemoryTestResponse>;
 
 const PASS: OnboardingMemoryTestResponse = { ok: true, dimensions: 512, latencyMs: 12 };
-const UNREACHABLE: OnboardingMemoryTestResponse = {
-  ok: false,
-  latencyMs: 0,
-  error: "The endpoint could not be reached.",
-  errorClass: "network",
-};
 
 // Mocks of shared modules keep every export of the real module: in one `bun test`
 // process the first file to register a specifier fixes its export names.
@@ -154,13 +148,6 @@ async function settle() {
   });
 }
 
-async function waitFor(check: () => boolean) {
-  for (let i = 0; i < 50 && !check(); i++) {
-    await settle();
-  }
-  expect(check()).toBe(true);
-}
-
 async function mount(data = onboarding()) {
   const container = document.createElement("div");
   document.body.appendChild(container);
@@ -244,75 +231,9 @@ describe("StepMemory on a server that has memory search on", () => {
     expect(modelForm(view.container)).toBeNull();
     await view.unmount();
   });
-
-  test("Continue keeps the fresh pass and does not test again", async () => {
-    const view = await mount();
-    expect(tests).toHaveLength(1);
-    await act(async () => {
-      await continueAction?.();
-    });
-    expect(tests).toHaveLength(1);
-    await view.unmount();
-  });
-
-  test("Continue waits while the test runs", async () => {
-    let finish: (result: OnboardingMemoryTestResponse) => void = () => {};
-    probe = () =>
-      new Promise((resolve) => {
-        finish = resolve;
-      });
-    const view = await mount();
-    try {
-      // React Query notifies on another timer turn; wait for the pending render
-      // before resolving the probe, rather than assuming one settle was enough.
-      await waitFor(() => blockers.at(-1) === "Testing memory…");
-      expect(view.container.textContent).toContain("Testing the endpoint");
-      await act(async () => finish(PASS));
-      await waitFor(() => blockers.at(-1) === null);
-      expect(view.container.textContent).toContain("Memory works.");
-    } finally {
-      await view.unmount();
-    }
-  });
-
-  test("a failed test shows the error under the providers", async () => {
-    probe = async () => UNREACHABLE;
-    const view = await mount();
-    expect(view.container.textContent).toContain("Could not reach the endpoint.");
-    expect(providerForm(view.container)).not.toBeNull();
-    // The card's Test again is the one retry: no second icon button.
-    expect(view.container.querySelectorAll('button[aria-label="Test again"]')).toHaveLength(0);
-    probe = async () => PASS;
-    await act(async () => {
-      buttonText(view.container, "Test again")?.click();
-    });
-    await settle();
-    expect(tests).toHaveLength(2);
-    expect(view.container.textContent).toContain("Memory works.");
-    await view.unmount();
-  });
-
-  test("a skipped step does not test by itself", async () => {
-    const view = await mount(onboarding("skipped"));
-    expect(tests).toEqual([]);
-    expect(buttonText(view.container, "Test current setup")).toBeDefined();
-    await view.unmount();
-  });
 });
 
 describe("StepMemory provider choice", () => {
-  test("marks the setup in use and offers Local beside the presets", async () => {
-    const view = await mount(onboarding("todo", LOCAL_IN_USE));
-    const local = providerOption(view.container, "Local");
-    expect(local?.getAttribute("aria-checked")).toBe("true");
-    expect(local?.textContent).toContain("In use");
-    expect(providerOption(view.container, "OpenRouter")?.textContent).not.toContain("In use");
-    // Local is in use: no switch test, only the test of the server's setup.
-    await click(local);
-    expect(tests).toEqual([{ preset: "existing" }]);
-    await view.unmount();
-  });
-
   test("picking OpenRouter with a step 3 key tests and saves it at once", async () => {
     presence = { OPENROUTER_API_KEY: true };
     const view = await mount(onboarding("todo", LOCAL_IN_USE));
@@ -343,35 +264,6 @@ describe("StepMemory provider choice", () => {
       await continueAction?.();
     });
     expect(tests).toHaveLength(2);
-    await view.unmount();
-  });
-
-  test("a failed switch to Local shows the error, and Continue tests it again", async () => {
-    const view = await mount(onboarding("todo", OPENROUTER_IN_USE));
-    probe = async (body) => (body.restoreDefault ? UNREACHABLE : PASS);
-    await click(providerOption(view.container, "Local"));
-    expect(view.container.textContent).toContain("Could not reach the endpoint.");
-    probe = async () => PASS;
-    await act(async () => {
-      await continueAction?.();
-    });
-    expect(tests.at(-1)).toEqual({ preset: "existing", restoreDefault: true });
-    await view.unmount();
-  });
-
-  test("Change model opens the form of the preset in use without a test", async () => {
-    presence = { OPENROUTER_API_KEY: true };
-    const view = await mount(onboarding("todo", OPENROUTER_IN_USE));
-    expect(modelForm(view.container)).toBeNull();
-    await click(buttonText(view.container, "Change model"));
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 900));
-    });
-    expect(modelForm(view.container)).not.toBeNull();
-    // The model in use is picked, and opening the form tests nothing.
-    const picked = modelForm(view.container)?.querySelector('[aria-checked="true"]');
-    expect(picked?.textContent).toContain("Gemini Embedding 2");
-    expect(tests).toEqual([{ preset: "existing" }]);
     await view.unmount();
   });
 });

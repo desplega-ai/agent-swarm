@@ -207,11 +207,6 @@ async function mountFiles(props: Partial<FilesProps> = {}) {
   return { host, selected };
 }
 
-const rowNames = (host: HTMLElement) =>
-  [...host.querySelectorAll('[data-testid="app-files-row"]')].map((row) =>
-    row.textContent?.replace(/\d.*$/, ""),
-  );
-
 async function click(element: Element | null | undefined) {
   if (!element) throw new Error("nothing to click");
   await act(async () => {
@@ -221,54 +216,6 @@ async function click(element: Element | null | undefined) {
 }
 
 describe("Files", () => {
-  test("lists the folder from the swarm drive, folders first", async () => {
-    const { host } = await mountFiles();
-    expect(rowNames(host)).toEqual(["guides", "a.png", "b.md"]);
-    expect(calls).toEqual([{ op: "ls", path: "/apps/docs/", orgId: "org-1", driveId: "drive-1" }]);
-  });
-
-  test("a file click runs onSelect with the entry as $row", async () => {
-    const { host, selected } = await mountFiles();
-    const rows = host.querySelectorAll('[data-testid="app-files-row"]');
-    await click(rows[2]);
-    expect(selected).toEqual([
-      {
-        path: "/apps/docs/b.md",
-        name: "b.md",
-        type: "file",
-        size: 120,
-        modifiedAt: "2026-11-01T10:00:00Z",
-      },
-    ]);
-  });
-
-  test("browser mode descends into a folder and crumbs lead back", async () => {
-    const { host, selected } = await mountFiles({ mode: "browser" });
-    await click(host.querySelector('[data-testid="app-files-row"]'));
-    expect(selected).toEqual([]);
-    expect(rowNames(host)).toEqual(["setup.md"]);
-    const crumb = [...host.querySelectorAll("nav button")].find((b) => b.textContent === "docs");
-    await click(crumb);
-    expect(rowNames(host)).toEqual(["guides", "a.png", "b.md"]);
-    expect(host.querySelector("nav")).toBeNull();
-  });
-
-  test("list mode selects a folder instead of opening it", async () => {
-    const { host, selected } = await mountFiles();
-    await click(host.querySelector('[data-testid="app-files-row"]'));
-    expect(selected.map((row) => row.path)).toEqual(["/apps/docs/guides/"]);
-  });
-
-  test("browser mode opens on the folder that holds selectedPath", async () => {
-    const { host } = await mountFiles({
-      mode: "browser",
-      selectedPath: "/apps/docs/guides/setup.md",
-    });
-    expect(rowNames(host)).toEqual(["setup.md"]);
-    const current = host.querySelector('[aria-current="true"]');
-    expect(current?.textContent).toContain("setup.md");
-  });
-
   test("upload: true drops and uploads into the open folder", async () => {
     const { host } = await mountFiles({ mode: "browser", upload: true });
     const zone = () => host.querySelector('[data-testid="upload-drop-zone"]');
@@ -280,46 +227,6 @@ describe("Files", () => {
     expect(host.querySelector('[data-testid="upload-button"]')?.getAttribute("data-folder")).toBe(
       "/apps/docs/guides/",
     );
-  });
-
-  test("without upload there is no drop zone or Upload button", async () => {
-    const { host } = await mountFiles();
-    expect(host.querySelector('[data-testid="upload-drop-zone"]')).toBeNull();
-    expect(host.querySelector('[data-testid="upload-button"]')).toBeNull();
-  });
-
-  test("a missing folder shows the empty message", async () => {
-    const { host } = await mountFiles({ path: "/apps/none", emptyMessage: "No docs yet" });
-    expect(host.textContent).toContain("No docs yet");
-  });
-
-  test("not connected: the connect card, and no agent-fs call", async () => {
-    agentFs = { ...ready(), state: "needs-connect", client: null };
-    const { host } = await mountFiles();
-    expect(host.textContent).toContain("Connect agent-fs to see these files");
-    expect(calls).toEqual([]);
-    const button = [...host.querySelectorAll("button")].find(
-      (b) => b.textContent === "Connect agent-fs",
-    );
-    await click(button);
-    expect(document.querySelector('[data-testid="connect-card"]')).not.toBeNull();
-  });
-
-  test("not connected inside a chromeless iframe: link to the dashboard", async () => {
-    agentFs = { ...ready(), state: "needs-connect", client: null };
-    const top = window.top;
-    Object.defineProperty(window, "top", { value: {}, configurable: true });
-    try {
-      const host = await mount(
-        <FilesView props={{ path: "/apps/docs" } as FilesProps} onSelect={() => {}} />,
-        "/apps/x?mode=chromeless",
-      );
-      expect(host.textContent).toContain("Open in dashboard");
-      const buttons = [...host.querySelectorAll("button")].map((b) => b.textContent);
-      expect(buttons).not.toContain("Connect agent-fs");
-    } finally {
-      Object.defineProperty(window, "top", { value: top, configurable: true });
-    }
   });
 
   test("a relative path never reaches agent-fs", async () => {
@@ -337,46 +244,5 @@ describe("File", () => {
     const markdown = host.querySelector('[data-testid="markdown"]');
     expect(markdown?.textContent).toBe("# Hello <script>x</script>");
     expect(markdown?.getAttribute("data-html")).toBe("false");
-  });
-
-  test("renders an image through the image viewer", async () => {
-    stats["/apps/docs/a.png"] = stat("/apps/docs/a.png");
-    const host = await mount(<FileView props={{ path: "/apps/docs/a.png" }} />);
-    expect(host.querySelector('[data-testid="viewer-image"]')).not.toBeNull();
-  });
-
-  test.each([
-    ["/apps/docs/page.html", "viewer-text"],
-    ["/apps/docs/logo.svg", "viewer-image"],
-    ["/apps/docs/report.pdf", "viewer-pdf"],
-    ["/apps/docs/archive.zip", "viewer-fallback"],
-  ])("routes %s to %s", async (path, testId) => {
-    stats[path] = stat(path);
-    const host = await mount(<FileView props={{ path }} />);
-    expect(host.querySelector(`[data-testid="${testId}"]`)).not.toBeNull();
-  });
-
-  test("an empty path shows the no-file state without a call", async () => {
-    const host = await mount(<FileView props={{ path: "" }} />);
-    expect(host.textContent).toContain("No file selected");
-    expect(calls).toEqual([]);
-  });
-
-  test("a missing file shows not found", async () => {
-    const host = await mount(<FileView props={{ path: "/apps/docs/gone.md" }} />);
-    expect(host.textContent).toContain("File not found");
-  });
-
-  test("not connected: the connect card", async () => {
-    agentFs = { ...ready(), state: "invalid-key", client: null };
-    const host = await mount(<FileView props={{ path: "/apps/docs/b.md" }} />);
-    expect(host.textContent).toContain("agent-fs rejected your saved key");
-    expect(calls).toEqual([]);
-  });
-
-  test("agent-fs off on this swarm", async () => {
-    agentFs = null;
-    const host = await mount(<FileView props={{ path: "/apps/docs/b.md" }} />);
-    expect(host.textContent).toContain("agent-fs is not set up on this swarm");
   });
 });

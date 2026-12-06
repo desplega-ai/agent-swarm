@@ -17,7 +17,7 @@ function swarmLabel(connection: Connection | null, apiUrl: string): string {
 }
 
 /** What the screen says, by the kind of key the browser holds. */
-export function accessEndedCopy(
+function accessEndedCopy(
   apiKey: string,
   swarm: string,
   locked: boolean,

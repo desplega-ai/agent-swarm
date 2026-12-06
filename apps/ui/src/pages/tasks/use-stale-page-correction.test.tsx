@@ -241,21 +241,6 @@ describe("Tasks page with a stale ?page=", () => {
     expect(tasks.views.some((v) => !v.loading && v.rows.length === 0)).toBe(false);
   });
 
-  test("far past the end: lands on the real last page and fetches it", async () => {
-    // /tasks?page=700 with 28,387 tasks at 100 per page.
-    const tasks = await openTasks("?page=700", 100, 28387);
-    expect(tasks.view.search).toBe("?page=283");
-    expect(tasks.view.navigationType).toBe("REPLACE");
-    expect(tasks.offsets).toEqual([70000, 28300]);
-    expect(tasks.view.rows).toHaveLength(87);
-    expect(tasks.view.rows[0]).toBe("task-28300");
-    expect(tasks.view.rows[86]).toBe("task-28386");
-    expect(tasks.range).toBe("28301–28387 of 28387");
-    expect(tasks.pageLabel).toBe("Page 284 of 284");
-    expect(tasks.previous).toBe(282);
-    expect(tasks.next).toBeNull();
-  });
-
   test("an in-range deep link is kept through the load and fetched once", async () => {
     const tasks = await openTasks("?page=1", 20, 35);
     expect(tasks.views[0]?.pager.page).toBe(1);

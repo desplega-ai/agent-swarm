@@ -2,7 +2,7 @@ import { compareSemver } from "../../lib/semver";
 import { useFeatureGate } from "./use-feature-gate";
 
 /** The first API release with `POST /api/invites` and `/api/invites/exchange`. */
-export const INVITES_MIN_VERSION = "2.6.1";
+const INVITES_MIN_VERSION = "2.6.1";
 
 /**
  * The version check `useInvitesSupport` makes through `useFeatureGate`

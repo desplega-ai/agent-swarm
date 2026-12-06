@@ -22,7 +22,7 @@ export interface AccordionProps {
 }
 
 /** The open keys to render: stored keys that still exist, else `defaultOpen`. */
-export function openAccordionKeys(
+function openAccordionKeys(
   stored: unknown,
   items: AccordionItem[],
   type: "single" | "multiple",

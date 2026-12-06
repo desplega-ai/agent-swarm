@@ -37,7 +37,7 @@ export function lineRangeLabel(lineStart?: number | null, lineEnd?: number | nul
 }
 
 /** One thread list from several `comment-list` answers: no duplicates, newest first. */
-export function mergeCommentLists(lists: CommentListEntry[][]): CommentListEntry[] {
+function mergeCommentLists(lists: CommentListEntry[][]): CommentListEntry[] {
   const byId = new Map<string, CommentListEntry>();
   for (const list of lists) for (const comment of list) byId.set(comment.id, comment);
   return [...byId.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));

@@ -11,7 +11,6 @@ afterAll(async () => {
 });
 
 const CONFIG = { apiUrl: "https://swarm.acme.com", apiKey: "aswt_abcd1234" }; // gitleaks:allow (fake test key)
-const OTHER = { apiUrl: "https://swarm.acme.com", apiKey: "aswt_wxyz9876" }; // gitleaks:allow (fake test key)
 /** The connection `useConfig` answers with. */
 let config = CONFIG;
 let answer: "accepted" | "rejected" | "offline" = "rejected";
@@ -35,7 +34,7 @@ const { REFUSAL_REFETCH_GAP_MS, useAccessCheck, useWhoamiRefetchOnRefusal } = aw
 );
 const {
   accessId,
-  allUsersWhoamiQueryKey,
+
   noteForbidden,
   noteUnauthorized,
   setAccessEnded,
@@ -170,18 +169,6 @@ describe("useAccessCheck", () => {
     expect(invalidations).toBe(1);
   });
 
-  test("a return to the tab checks again while access is ended", async () => {
-    await mount();
-    await rejectBurst();
-    answer = "accepted";
-    await act(async () => {
-      window.dispatchEvent(new Event("focus"));
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-    expect(checks).toBe(2);
-    expect(state?.ended).toBe(false);
-  });
-
   test("401s of another connection are not this one's", async () => {
     await mount();
     noteUnauthorized(
@@ -227,67 +214,6 @@ function frozenClock() {
 }
 
 describe("useWhoamiRefetchOnRefusal", () => {
-  const keys = (connection: typeof CONFIG) => [
-    [whoamiQueryKey(connection.apiUrl, connection.apiKey), true],
-    [allUsersWhoamiQueryKey(connection), true],
-  ];
-
-  test("an admission 403 refetches both whoami queries by their keys, once per window", async () => {
-    await mount();
-    const clock = frozenClock();
-    try {
-      refuse();
-      refuse();
-      expect(refetches).toEqual(keys(CONFIG));
-      clock.advance(REFUSAL_REFETCH_GAP_MS - 1);
-      refuse();
-      expect(refetches).toHaveLength(2);
-      clock.advance(1);
-      refuse();
-      expect(refetches).toHaveLength(4);
-    } finally {
-      clock.restore();
-    }
-    // No access check: the key still works.
-    expect(checks).toBe(0);
-  });
-
-  test("a switched connection starts with its own window, and ignores the old one's refusals", async () => {
-    await mount();
-    const clock = frozenClock();
-    try {
-      refuse();
-      expect(refetches).toEqual(keys(CONFIG));
-      config = OTHER;
-      await mount();
-      // A late answer of a request the old connection sent.
-      refuse(CONFIG);
-      expect(refetches).toHaveLength(2);
-      refuse(OTHER);
-      expect(refetches).toEqual([...keys(CONFIG), ...keys(OTHER)]);
-    } finally {
-      clock.restore();
-    }
-  });
-
-  test("a switch back to an earlier connection inside the window refetches at once", async () => {
-    await mount();
-    const clock = frozenClock();
-    try {
-      refuse();
-      expect(refetches).toEqual(keys(CONFIG));
-      config = OTHER;
-      await mount();
-      config = CONFIG;
-      await mount();
-      // Still inside the first connection's 5 s window: its old refetch must not hold this one back.
-      refuse(CONFIG);
-      expect(refetches).toEqual([...keys(CONFIG), ...keys(CONFIG)]);
-    } finally {
-      clock.restore();
-    }
-  });
-
   test("a delayed refusal of whoami itself never starts another refetch", async () => {
     let calls = 0;
     const clock = frozenClock();

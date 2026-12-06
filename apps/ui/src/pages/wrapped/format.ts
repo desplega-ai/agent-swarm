@@ -106,7 +106,7 @@ export function initial(name: string): string {
 }
 
 /** `Jun`, or `Jun to Oct`. Months are 1 to 12. */
-export function fmtMonthSpan(fromMonth: number, toMonth: number): string {
+function fmtMonthSpan(fromMonth: number, toMonth: number): string {
   const short = (m: number) => monthName(m - 1).slice(0, 3);
   return fromMonth === toMonth ? short(fromMonth) : `${short(fromMonth)} to ${short(toMonth)}`;
 }

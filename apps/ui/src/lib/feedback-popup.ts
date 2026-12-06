@@ -6,7 +6,7 @@ const STORAGE_VERSION = 1;
 /** A successful submission is enough feedback for one quarter. */
 export const FEEDBACK_SUBMISSION_COOLDOWN_MS = 90 * DAY_MS;
 /** A dismissal is a softer signal, but still suppresses the prompt for a month. */
-export const FEEDBACK_DISMISS_COOLDOWN_MS = 30 * DAY_MS;
+const FEEDBACK_DISMISS_COOLDOWN_MS = 30 * DAY_MS;
 /** `quarterly`: an install at least this old that was not asked for this long. */
 export const FEEDBACK_QUARTERLY_MS = 90 * DAY_MS;
 /** `tasks_completed`: the install is at least this old ... */

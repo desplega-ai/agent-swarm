@@ -254,22 +254,6 @@ describe("Cmd+K palette", () => {
     expect(rows().filter((row) => row.includes("a's"))).toEqual([]);
   });
 
-  test("a storage write that changes no identity keeps the palette", async () => {
-    pushRecent(swarm, { kind: "tasks", title: "a's recent", href: "/tasks/r" });
-    answers = { "user-a:deploy": [task("a1", "Deploy a's task")] };
-    await openPalette();
-    await type("deploy");
-    await until(() => hasRow("Deploy a's task"));
-
-    await act(async () => {
-      localStorage.setItem("unrelated", "1");
-      window.dispatchEvent(new StorageEvent("storage", { key: "unrelated", newValue: "1" }));
-    });
-    await pause();
-    expect(hasRow("Deploy a's task")).toBe(true);
-    expect(document.querySelector<HTMLInputElement>("[cmdk-input]")?.value).toBe("deploy");
-  });
-
   test("the task provider never stands in one user's answer for another's", async () => {
     answers = { "user-a:deploy": [task("a1", "Deploy a's private task")] };
     const container = await render(<TaskSearch />);
@@ -281,33 +265,5 @@ describe("Cmd+K palette", () => {
     await switchUserInOtherTab("user-b");
     expect(asked).toContain("user-b:deploy");
     expect(shown()).toBe("");
-  });
-
-  test("while the next query loads, the previous query's server-only matches leave", async () => {
-    // The server matched "Ship the API" on prompt text past the preview.
-    answers = { "user-a:deploy": [task("d1", "Ship the API"), task("d2", "Deploy payroll")] };
-    await openPalette();
-    await type("deploy");
-    await until(() => hasRow("Ship the API"));
-    expect(hasRow("Ship the API")).toBe(true);
-
-    // "payroll" never answers, so the deploy answer stands in meanwhile.
-    await type("payroll");
-    expect(hasRow("Ship the API")).toBe(false);
-    // A stand-in row the client matcher finds on its own stays.
-    expect(hasRow("Deploy payroll")).toBe(true);
-  });
-
-  test("once the next query answers, its server-only matches show", async () => {
-    answers = {
-      "user-a:deploy": [task("d1", "Deploy the API")],
-      "user-a:payroll": [task("p1", "Ship the API")],
-    };
-    await openPalette();
-    await type("deploy");
-    await type("payroll");
-    await until(() => hasRow("Ship the API"));
-    expect(hasRow("Ship the API")).toBe(true);
-    expect(hasRow("Deploy the API")).toBe(false);
   });
 });

@@ -23,7 +23,7 @@ export interface LiveKeyContext {
 export const LIVE_QUERY_KINDS: readonly string[] = ["stat", "ls", "comments", "recent"];
 
 /** The dashboard's default poll (`app/providers.tsx`). */
-export const COMB_POLL_MS = 10_000;
+const COMB_POLL_MS = 10_000;
 
 /**
  * `refetchInterval` for a drive query of `kind` (the key part after the

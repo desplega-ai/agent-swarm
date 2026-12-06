@@ -45,7 +45,7 @@ export const DISCARD_REASON = "Discarded from the dashboard";
 export const DISCARD_DIALOG_TITLE = "Discard this request?";
 
 /** The confirmation text; names the workflow run the discard also cancels. */
-export function discardDialogLines(request: Pick<ApprovalRequest, "workflowRunId">): string[] {
+function discardDialogLines(request: Pick<ApprovalRequest, "workflowRunId">): string[] {
   const lines = ["The request becomes cancelled. The agent gets no answer."];
   if (request.workflowRunId) {
     lines.push(

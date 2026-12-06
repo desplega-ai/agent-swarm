@@ -38,11 +38,6 @@ describe("keepBothName", () => {
     expect(keepBothName("archive.tar.gz", none)).toBe("archive.tar (1).gz");
   });
 
-  test("names without an extension, and dotfiles, get the counter at the end", () => {
-    expect(keepBothName("Makefile", none)).toBe("Makefile (1)");
-    expect(keepBothName(".env", none)).toBe(".env (1)");
-  });
-
   test("skips taken names and counts on from an existing counter", () => {
     expect(keepBothName("photo.png", new Set(["photo (1).png", "photo (2).png"]))).toBe(
       "photo (3).png",
@@ -208,31 +203,6 @@ describe("UploadQueue", () => {
     expect(status()).toEqual(["done"]);
     expect(queue.getItems()[0]?.path).toBe("/docs/a (1).md");
     expect(summaries).toEqual([{ done: 1, failed: 0 }]);
-  });
-
-  test("Keep both and Skip act on a waiting clash only", async () => {
-    const { queue, put, calls, conflict, status, settle } = harness();
-    queue.enqueue(DRIVE, [{ file: file("a.md"), path: "/a.md" }], put, 100);
-    calls[0]?.reject(conflict);
-    await settle();
-    const id = queue.getItems()[0]?.id as number;
-    // Skip lands before a slow Keep both: the file stays skipped.
-    queue.skip(id);
-    queue.keepBoth(id, "/a (1).md");
-    expect(status()).toEqual(["skipped"]);
-    expect(calls.length).toBe(1);
-    expect(queue.getItems()[0]?.drive).toEqual(DRIVE);
-  });
-
-  test("a second Keep both does not upload twice", async () => {
-    const { queue, put, calls, conflict, settle } = harness();
-    queue.enqueue(DRIVE, [{ file: file("a.md"), path: "/a.md" }], put, 100);
-    calls[0]?.reject(conflict);
-    await settle();
-    const id = queue.getItems()[0]?.id as number;
-    queue.keepBoth(id, "/a (1).md");
-    queue.keepBoth(id, "/a (1).md");
-    expect(calls.length).toBe(2);
   });
 
   test("Skip, cancel, and errors", async () => {

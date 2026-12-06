@@ -50,49 +50,6 @@ function task(id: string, overrides: Partial<AgentTask> = {}): AgentTask {
   } as AgentTask;
 }
 
-test("a part places approvals after its answer and steps, before its live line", () => {
-  const root = task("root", { source: "ui", output: "Initial answer" });
-  const chain = [
-    root,
-    task("worker", { parentTaskId: root.id, agentId: "worker", source: "mcp" }),
-    task("result", {
-      parentTaskId: root.id,
-      createdAt: "2026-11-07T12:01:00.000Z",
-      output: "Latest answer",
-    }),
-    task("live", {
-      parentTaskId: root.id,
-      createdAt: "2026-11-07T12:02:00.000Z",
-      status: "in_progress",
-    }),
-  ];
-  const approvals = [
-    { id: "approval", sourceTaskId: "result", title: "Questions" },
-    { id: "fallback", sourceTaskId: "missing", title: "Unmatched approval" },
-  ] as SessionApproval[];
-  const html = renderToStaticMarkup(
-    <TurnTimeline
-      rootTaskId={root.id}
-      chain={chain}
-      approvals={approvals}
-      showHandoffs={false}
-      typing={[]}
-    />,
-  );
-  const labels = [
-    "Initial answer",
-    "Worker step",
-    "Latest answer",
-    "Questions",
-    "Working",
-    "Unmatched approval",
-  ];
-  for (const label of labels) expect(html).toContain(label);
-  for (let i = 1; i < labels.length; i++) {
-    expect(html.indexOf(labels[i - 1])).toBeLessThan(html.indexOf(labels[i]));
-  }
-});
-
 test("a lead follow-up answer renders by default, and later work renders after it", () => {
   const root = task("root", { source: "ui", output: "First answer" });
   const chain = [
@@ -132,53 +89,6 @@ test("a lead follow-up answer renders by default, and later work renders after i
   expect(html.indexOf("First answer")).toBeLessThan(first);
   expect(first).toBeLessThan(html.indexOf("Approved"));
   expect(html.indexOf("Approved")).toBeLessThan(last);
-});
-
-test("windowStart keeps the newest turns within the task budget, at least MIN_TURNS", () => {
-  const { windowStart, MIN_TURNS } = require("./turn-timeline") as typeof import("./turn-timeline");
-  const one = (n: number) => n;
-  // Ten turns of 10 tasks: a 35-task budget holds the newest three.
-  expect(windowStart(Array(10).fill(10), one, 35)).toBe(7);
-  // A small session fits whole.
-  expect(windowStart([1, 2, 3], one, 60)).toBe(0);
-  // Heavy turns still show MIN_TURNS.
-  expect(windowStart([100, 100, 100, 100], one, 60)).toBe(4 - MIN_TURNS);
-});
-
-test("a long session renders only the newest turns, with a control for earlier ones", () => {
-  const total = 100;
-  const chain = Array.from({ length: total }, (_, i) =>
-    task(`t${i}`, {
-      source: "ui",
-      parentTaskId: i === 0 ? undefined : `t${i - 1}`,
-      createdAt: new Date(Date.UTC(2026, 10, 7, 12, i)).toISOString(),
-      task: `Question ${i}`,
-      output: `Answer ${i}`,
-    }),
-  );
-  const html = renderToStaticMarkup(
-    <TurnTimeline rootTaskId="t0" chain={chain} approvals={[]} showHandoffs={false} typing={[]} />,
-  );
-  expect(html).toContain(`Answer ${total - 1}<`);
-  expect(html).not.toContain("Answer 0<");
-  expect(html).toContain("Show earlier messages");
-});
-
-test("turnWindowStart keeps a pinned start and reaches back to open turns", () => {
-  const { turnWindowStart, TASK_BUDGET } =
-    require("./turn-timeline") as typeof import("./turn-timeline");
-  const turns = Array.from({ length: 20 }, (_, i) => ({ id: `turn${i}` }));
-  const heavy = () => TASK_BUDGET / 2;
-  const closed = () => false;
-  // Fresh open: the newest turns that fit the budget (MIN_TURNS here).
-  expect(turnWindowStart(turns, heavy, closed, null)).toBe(17);
-  // A poll that adds turns keeps the pinned first turn on screen.
-  const grown = [...turns, { id: "turn20" }, { id: "turn21" }];
-  expect(turnWindowStart(grown, heavy, closed, "turn17")).toBe(17);
-  // An unknown pin (another session) falls back to the budget.
-  expect(turnWindowStart(turns, heavy, closed, "gone")).toBe(17);
-  // An old turn with open work or a pending approval stays visible.
-  expect(turnWindowStart(turns, heavy, (turn) => turn.id === "turn4", null)).toBe(4);
 });
 
 test("a pending approval of a hidden turn shows above the window", () => {

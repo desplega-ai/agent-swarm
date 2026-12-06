@@ -3,8 +3,8 @@
 // Relative imports only: `bun:test` runs this from the repo root.
 
 /** Past this, a paste becomes a `.txt` attachment (about 2k tokens at 4 chars each). */
-export const LONG_PASTE_CHARS = 8000;
-export const LONG_PASTE_LINES = 80;
+const LONG_PASTE_CHARS = 8000;
+const LONG_PASTE_LINES = 80;
 
 export function isLongPaste(text: string): boolean {
   return text.length > LONG_PASTE_CHARS || text.split("\n").length > LONG_PASTE_LINES;

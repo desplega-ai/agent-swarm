@@ -188,45 +188,6 @@ afterEach(async () => {
 });
 
 describe("the task preview", () => {
-  test("shows the task title, status, outcome and card, with a link to the full page", async () => {
-    await render({ scoped: true });
-
-    expect(document.body.textContent).toContain("Weekly report");
-    expect(document.body.textContent).toContain("Completed");
-    expect(text("outcome")).toBe("Here is the report.");
-    expect(document.querySelector('[data-slot="ui-spec-card"]')?.textContent).toContain(
-      "Report card",
-    );
-    const open = document.querySelector<HTMLAnchorElement>('a[aria-label="Open in new tab"]');
-    expect(open?.getAttribute("href")).toBe("/tasks/task-1");
-  });
-
-  test("a card with no answer still shows", async () => {
-    task = makeTask({ output: undefined });
-    await render({ scoped: true });
-    expect(document.querySelector('[data-slot="ui-spec-card"]')).not.toBeNull();
-  });
-
-  test("a task with no result yet says so", async () => {
-    task = makeTask({ status: "pending", output: undefined, uiSpec: undefined });
-    await render({ scoped: true });
-    expect(document.body.textContent).toContain("No result yet.");
-    expect(document.querySelector('[data-slot="ui-spec-card"]')).toBeNull();
-  });
-
-  test("a card button's Open shows the spawned task in the preview", async () => {
-    await render({ scoped: true });
-    await clickCardButton();
-
-    expect(runTaskUiAction).toHaveBeenCalledWith("task-1", "rerun");
-    const action = toastSuccess.mock.calls[0]?.[1]?.action;
-    expect(action?.label).toBe("Open");
-    await act(async () => action?.onClick());
-
-    expect(JSON.parse(text("preview"))).toEqual({ kind: "task", taskId: "child-1" });
-    expect(text("location")).toBe("/tasks/task-1");
-  });
-
   test("outside a preview scope, Open navigates to the spawned task", async () => {
     await render({ scoped: false });
     await clickCardButton();

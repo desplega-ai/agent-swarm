@@ -9,7 +9,7 @@ import { jsonPreview, truncateText } from "./json-preview";
 export const CARD_GRID_PAGE_SIZE = 200;
 
 /** Longest card title; past it the title ends in `…`. */
-export const CARD_TITLE_MAX_CHARS = 500;
+const CARD_TITLE_MAX_CHARS = 500;
 
 /** Only absolute http(s) URLs pass — never `javascript:`, `data:` or relative paths. */
 export function safeHttpUrl(value: unknown): string | null {

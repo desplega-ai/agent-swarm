@@ -43,7 +43,7 @@ export function withFavorite(
 }
 
 /** The dashboard pins on `drive` (Comb kept stars there before agent-fs had them). */
-export function dashboardPinsToMove(ids: readonly string[], drive: Drive): DrivePath[] {
+function dashboardPinsToMove(ids: readonly string[], drive: Drive): DrivePath[] {
   return ids
     .map(parsePinId)
     .filter(
