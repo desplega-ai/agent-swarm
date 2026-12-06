@@ -1130,4 +1130,74 @@ describe("runScript", () => {
       /Cannot query field nope/,
     );
   });
+
+  test("ctx.api GraphQL client throws when data is null and errors are present", async () => {
+    globalThis.fetch = (async () =>
+      Response.json({
+        data: null,
+        errors: [{ message: "Authentication required" }],
+      })) as typeof fetch;
+
+    const client = createApiRegistryClient([
+      {
+        slug: "demo",
+        kind: "graphql",
+        baseUrl: "https://api.example.com/graphql",
+        credential: null,
+      },
+    ]);
+
+    await expect(client.demo.graphql("query { viewer { id } }")).rejects.toThrow(
+      "ctx.api.demo.graphql failed: Authentication required",
+    );
+  });
+
+  test("ctx.api GraphQL client returns null for nullable queries without errors", async () => {
+    const noErrorsClient = createApiRegistryClient(
+      [
+        {
+          slug: "demo",
+          kind: "graphql",
+          baseUrl: "https://api.example.com/graphql",
+          credential: null,
+        },
+      ],
+      { fetch: (async () => Response.json({ data: null })) as typeof fetch },
+    );
+    await expect(noErrorsClient.demo.graphql("query { maybe }")).resolves.toBeNull();
+
+    const emptyErrorsClient = createApiRegistryClient(
+      [
+        {
+          slug: "demo",
+          kind: "graphql",
+          baseUrl: "https://api.example.com/graphql",
+          credential: null,
+        },
+      ],
+      { fetch: (async () => Response.json({ data: null, errors: [] })) as typeof fetch },
+    );
+    await expect(emptyErrorsClient.demo.graphql("query { maybe }")).resolves.toBeNull();
+  });
+
+  test("ctx.api GraphQL client returns partial data when data is non-null", async () => {
+    globalThis.fetch = (async () =>
+      Response.json({
+        data: { viewer: { id: "u1" } },
+        errors: [{ message: "Field warning" }],
+      })) as typeof fetch;
+
+    const client = createApiRegistryClient([
+      {
+        slug: "demo",
+        kind: "graphql",
+        baseUrl: "https://api.example.com/graphql",
+        credential: null,
+      },
+    ]);
+
+    await expect(client.demo.graphql("query { viewer { id } }")).resolves.toEqual({
+      viewer: { id: "u1" },
+    });
+  });
 });
