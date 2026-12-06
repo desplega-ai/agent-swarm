@@ -48202,6 +48202,157 @@
         }
       }
     },
+    "/api/pages/{id}/meta": {
+      "get": {
+        "summary": "Get a page's metadata by ID",
+        "description": "The `/api/pages` list row of one page: title, slug, key, timestamps and share URLs, WITHOUT the `body`, `passwordHash` and design fields. For views that show a page's name, not the page.",
+        "tags": [
+          "Pages"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Page list row",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "key": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 255,
+                      "description": "Non-unique asset directory namespace (for example shared/ or personal/<user-id>/drafts/). Runtime write boundaries normalize and validate the canonical form."
+                    },
+                    "agentId": {
+                      "type": "string"
+                    },
+                    "slug": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "description": {
+                      "type": "string"
+                    },
+                    "contentType": {
+                      "type": "string",
+                      "enum": [
+                        "text/html",
+                        "application/json",
+                        "image/svg+xml"
+                      ]
+                    },
+                    "authMode": {
+                      "type": "string",
+                      "enum": [
+                        "public",
+                        "authed",
+                        "password"
+                      ]
+                    },
+                    "passwordHash": {
+                      "type": "string"
+                    },
+                    "body": {
+                      "type": "string"
+                    },
+                    "needsCredentials": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "theme": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "themeTokens": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/components/schemas/PageThemeTokens"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "designVersion": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "viewCount": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "default": 0
+                    },
+                    "createdAt": {
+                      "type": "string"
+                    },
+                    "updatedAt": {
+                      "type": "string"
+                    },
+                    "favorite": {
+                      "type": "boolean"
+                    },
+                    "api_url": {
+                      "type": "string"
+                    },
+                    "app_url": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "key",
+                    "agentId",
+                    "slug",
+                    "title",
+                    "contentType",
+                    "authMode",
+                    "createdAt",
+                    "updatedAt",
+                    "favorite",
+                    "api_url",
+                    "app_url"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Page not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/pages/resolve": {
       "get": {
         "summary": "Resolve a page by slug",

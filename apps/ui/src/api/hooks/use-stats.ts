@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../client";
+import { LIVE_POLL_MS } from "./live-poll";
 
 export function useStats() {
   return useQuery({
@@ -30,7 +31,9 @@ export function useApiVersion() {
   return useQuery({
     queryKey: ["health"],
     queryFn: () => api.checkHealth(),
-    refetchInterval: 10000,
+    // No timer per feature gate (the sidebar alone mounts six): `useHealth` in
+    // the header polls this key, and a stale read refetches on mount and focus.
+    refetchInterval: false,
     retry: 2,
     retryDelay: 1000,
     staleTime: 30_000,
@@ -62,5 +65,6 @@ export function useLogs(limit = 50, agentId?: string) {
     queryKey: ["logs", limit, agentId],
     queryFn: () => api.fetchLogs(limit, agentId),
     select: (data) => data.logs,
+    refetchInterval: LIVE_POLL_MS,
   });
 }

@@ -21,7 +21,7 @@
 
 import { CornerLeftUp, MessageSquarePlus } from "lucide-react";
 import { useMemo } from "react";
-import { useAgent } from "@/api/hooks/use-agents";
+import { useAgentSummary } from "@/api/hooks/use-agents";
 import type { AgentTask } from "@/api/types";
 import { AgentAvatar } from "@/components/shared/agent-avatar";
 import { EmptyState } from "@/components/shared/empty-state";
@@ -46,7 +46,7 @@ import { UserPromptBubble } from "./user-prompt-bubble";
  *      true chronological position.
  */
 function ParentClosingChip({ parent }: { parent: AgentTask }) {
-  const { data: agent } = useAgent(parent.agentId ?? "");
+  const agent = useAgentSummary(parent.agentId ?? "");
   const name = agent?.name ?? (parent.agentId ? `${parent.agentId.slice(0, 8)}…` : "Agent");
   return (
     <div data-slot="parent-closing-chip" className="ml-9 mt-1 flex flex-col gap-1.5 min-w-0">

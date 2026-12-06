@@ -11,7 +11,7 @@ import { AlertCircle, ChevronLeft, ExternalLink, Globe, ListTodo, X } from "luci
 import { lazy, type ReactNode, type RefObject, Suspense, useRef } from "react";
 import { api } from "@/api/client";
 import { useAgentFsStat } from "@/api/hooks/use-agent-fs";
-import { usePage } from "@/api/hooks/use-pages";
+import { usePageMeta } from "@/api/hooks/use-pages";
 import { useTask } from "@/api/hooks/use-tasks";
 import { FileKindIcon } from "@/components/comb/file-icon";
 import { FileViewer } from "@/components/comb/viewers/file-viewer";
@@ -289,7 +289,7 @@ function PagePreview({
     retry: false,
   });
   const pageId = bySlug ? resolved.data?.id : target.id;
-  const { data: page } = usePage(pageId);
+  const { data: page } = usePageMeta(pageId);
   const meta = page
     ? [
         page.contentType === "application/json" ? "JSON" : "HTML",

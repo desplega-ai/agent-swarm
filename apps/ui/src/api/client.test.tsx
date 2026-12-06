@@ -11,7 +11,9 @@ mock.module("@/lib/config", () => ({
   getActiveConnection: () => activeConnection,
 }));
 
-const { api } = await import("./client");
+const { dehydrate, QueryClient } = await import("@tanstack/react-query");
+const { shouldPersistQuery } = await import("../app/query-persistence");
+const { ALL_WORKFLOW_RUNS_CONCURRENCY, api } = await import("./client");
 const { accessId, subscribeAdmissionRefusal, subscribeKeyRejection } = await import(
   "./access-rejection"
 );
@@ -343,5 +345,129 @@ describe("submitFeedback", () => {
       );
     }
     expect(calls).toBe(0);
+  });
+});
+
+describe("fetchAllWorkflowRuns", () => {
+  test("reads a few workflows at a time and keeps the newest-first order", async () => {
+    const ids = Array.from({ length: 20 }, (_, i) => `wf-${i}`);
+    let inFlight = 0;
+    let peak = 0;
+    const runUrls: string[] = [];
+    globalThis.fetch = (async (url: string) => {
+      if (url.endsWith("/api/workflows")) {
+        return new Response(JSON.stringify(ids.map((id) => ({ id }))));
+      }
+      runUrls.push(url);
+      inFlight += 1;
+      peak = Math.max(peak, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 2));
+      inFlight -= 1;
+      const id = url.split("/api/workflows/")[1]?.split("/")[0] ?? "";
+      const n = Number(id.slice(3));
+      return new Response(
+        JSON.stringify({
+          runs: [{ id: `run-${n}`, workflowId: id, startedAt: new Date(n * 1000).toISOString() }],
+          page: { hasMore: n === 7 },
+        }),
+      );
+    }) as unknown as typeof fetch;
+
+    const { runs, capped } = await api.fetchAllWorkflowRuns();
+    expect(runUrls).toHaveLength(ids.length);
+    expect(peak).toBe(ALL_WORKFLOW_RUNS_CONCURRENCY);
+    expect(runs.map((run) => run.id)).toEqual(ids.map((_, i) => `run-${19 - i}`));
+    expect(capped).toBe(true);
+  });
+
+  test("a failed read starts no new reads and rejects after the reads in flight settle", async () => {
+    const ids = Array.from({ length: 36 }, (_, i) => `wf-${i}`);
+    const runUrls: string[] = [];
+    let settledReads = 0;
+    globalThis.fetch = (async (url: string) => {
+      if (url.endsWith("/api/workflows")) {
+        return new Response(JSON.stringify(ids.map((id) => ({ id }))));
+      }
+      runUrls.push(url);
+      if (url.includes("/wf-0/")) return new Response("", { status: 500 });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      settledReads += 1;
+      return new Response(JSON.stringify({ runs: [], page: { hasMore: false } }));
+    }) as unknown as typeof fetch;
+
+    const error = await api.fetchAllWorkflowRuns().catch((err: Error) => err);
+    expect((error as Error).message).toBe("Failed to fetch workflow runs: 500");
+    // The five reads already in flight finished first; no worker picked up a seventh.
+    expect(settledReads).toBe(ALL_WORKFLOW_RUNS_CONCURRENCY - 1);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(runUrls).toHaveLength(ALL_WORKFLOW_RUNS_CONCURRENCY);
+  });
+});
+
+describe("getPageMeta", () => {
+  test("reads the meta route, without the body", async () => {
+    const urls: string[] = [];
+    globalThis.fetch = (async (url: string) => {
+      urls.push(url);
+      return new Response(JSON.stringify({ id: "p1", title: "Plan" }));
+    }) as unknown as typeof fetch;
+    expect(await api.getPageMeta("p1")).toEqual({ id: "p1", title: "Plan" } as never);
+    expect(urls).toEqual(["https://api.example.test/api/pages/p1/meta"]);
+  });
+
+  test("an API without the route (404) falls back to the full page, body dropped", async () => {
+    const urls: string[] = [];
+    globalThis.fetch = (async (url: string) => {
+      urls.push(url);
+      if (url.endsWith("/meta")) return new Response("", { status: 404 });
+      return new Response(JSON.stringify({ id: "p1", title: "Plan", body: "<html>" }));
+    }) as unknown as typeof fetch;
+    expect(await api.getPageMeta("p1")).toEqual({ id: "p1", title: "Plan" } as never);
+    expect(urls).toEqual([
+      "https://api.example.test/api/pages/p1/meta",
+      "https://api.example.test/api/pages/p1",
+    ]);
+  });
+
+  test("an older API's full page persists as the same slim meta: no body, password hash or design", async () => {
+    const meta = {
+      id: "p1",
+      key: "plan",
+      agentId: "a1",
+      slug: "plan",
+      title: "Plan",
+      contentType: "html",
+      authMode: "password",
+      viewCount: 3,
+      createdAt: "2026-12-01T00:00:00Z",
+      updatedAt: "2026-12-02T00:00:00Z",
+      app_url: "https://app.example.test/p/plan",
+      api_url: "https://api.example.test/api/pages/p1",
+    };
+    const full = {
+      ...meta,
+      body: "<html>",
+      passwordHash: "$argon2id$hash",
+      theme: "dark",
+      themeTokens: { accent: "#f00" },
+      designVersion: 2,
+    };
+    globalThis.fetch = (async (url: string) =>
+      url.endsWith("/meta")
+        ? new Response("", { status: 404 })
+        : new Response(JSON.stringify(full))) as unknown as typeof fetch;
+    const client = new QueryClient();
+    await client.fetchQuery({
+      queryKey: ["page-meta", "p1"],
+      queryFn: () => api.getPageMeta("p1"),
+    });
+    const persisted = dehydrate(client, { shouldDehydrateQuery: shouldPersistQuery }).queries;
+    expect(persisted.map((query) => query.state.data)).toEqual([meta]);
+    client.clear();
+  });
+
+  test("a page missing on both routes still fails", async () => {
+    globalThis.fetch = (async () => new Response("", { status: 404 })) as unknown as typeof fetch;
+    await expect(api.getPageMeta("gone")).rejects.toThrow("getPage gone: 404");
   });
 });

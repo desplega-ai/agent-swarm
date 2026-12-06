@@ -9,7 +9,7 @@
  * glyph underneath while it loads or when it cannot show.
  */
 
-import { useAgent } from "@/api/hooks/use-agents";
+import { useAgentSummary } from "@/api/hooks/use-agents";
 import { MediaIconGlyph } from "@/components/shared/media-icon-glyph";
 import { resolveAgentColor, solidBg } from "@/lib/agent-color";
 import { resolveAgentIcon } from "@/lib/agent-icon";
@@ -31,7 +31,7 @@ export interface AgentAvatarProps {
 }
 
 export function AgentAvatar({ agentId, agentName, size = "md", className }: AgentAvatarProps) {
-  const { data: agent } = useAgent(agentId ?? "");
+  const agent = useAgentSummary(agentId ?? "");
   const name = agentName ?? agent?.name ?? null;
   const color = resolveAgentColor(agent?.avatar, {
     agentId: agentId ?? null,

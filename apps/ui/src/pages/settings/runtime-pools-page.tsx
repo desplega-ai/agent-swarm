@@ -2,6 +2,7 @@ import type { ColDef, ICellRendererParams } from "ag-grid-community";
 import { Boxes, Plus } from "lucide-react";
 import { useMemo } from "react";
 import { useNavigate } from "react-router-dom";
+import { LIVE_POLL_MS } from "@/api/hooks/live-poll";
 import { useAgents } from "@/api/hooks/use-agents";
 import { useRuntimeControllers, useRuntimePools } from "@/api/hooks/use-runtime-pools";
 import type { RuntimePool } from "@/api/types";
@@ -57,7 +58,7 @@ function agentsText(count: number): string {
 function RuntimePoolsList() {
   const navigate = useNavigate();
   const isMobile = useIsMobile();
-  const pools = useRuntimePools();
+  const pools = useRuntimePools(true, { refetchInterval: LIVE_POLL_MS });
   const controllers = useRuntimeControllers();
   const agents = useAgents();
 
