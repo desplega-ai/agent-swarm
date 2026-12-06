@@ -3,11 +3,21 @@
  * the same behaviour. Statement counts use the PR #3726 spy pattern.
  */
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
+import { listLiveInFlightTaskIds } from "../be/api-drain";
 import {
   closeDb,
   createAgent,
@@ -105,6 +115,21 @@ describe("POST /ping", () => {
     expect((await getAgentById(agentId))?.lastUpdatedAt).toBe(touched);
     // The fresh ping drops the UPDATE and keeps the read.
     expect(second.count).toBe(first.count - 1);
+  });
+
+  test("a 30 s pinger stays live for the drain across a skipped ping", async () => {
+    // Touch at T, push-worker ping at T+9 s (skipped as fresh), drain reads at T+31 s,
+    // before the next ping at T+39 s: the worker pinged 22 s ago and must read live.
+    const task = await createTaskExtended("Drain liveness", { agentId, source: "system" });
+    await getDbClient().run("UPDATE agent_tasks SET status = 'in_progress' WHERE id = ?", [
+      task.id,
+    ]);
+    const touchedAt = Date.now() - 9_000;
+    await setLastUpdatedAt(new Date(touchedAt).toISOString());
+    expect((await ping()).status).toBe(204);
+    expect((await getAgentById(agentId))?.lastUpdatedAt).toBe(new Date(touchedAt).toISOString());
+    expect(await listLiveInFlightTaskIds(touchedAt + 31_000)).toContain(task.id);
+    await getDbClient().run("UPDATE agent_tasks SET status = 'completed' WHERE id = ?", [task.id]);
   });
 
   test("a status change still writes even when fresh", async () => {
@@ -224,7 +249,90 @@ describe("CORS preflight", () => {
   });
 });
 
+describe("GET /cancelled-tasks?fields=id", () => {
+  test("returns IDs only; the unfiltered response keeps full rows", async () => {
+    const task = await createTaskExtended("Cancelled with big progress", {
+      agentId,
+      source: "system",
+    });
+    await getDbClient().run(
+      "UPDATE agent_tasks SET status = 'cancelled', progress = ?, \"finishedAt\" = ? WHERE id = ?",
+      ["p".repeat(64_000), new Date().toISOString(), task.id],
+    );
+    const get = (query: string) =>
+      fetch(`${baseUrl}/cancelled-tasks${query}`, {
+        headers: { Authorization: `Bearer ${key}`, "X-Agent-ID": agentId },
+      });
+    const ids = await get("?fields=id");
+    expect(ids.status).toBe(200);
+    expect(await ids.json()).toEqual({ cancelled: [{ id: task.id }] });
+    const full = (await (await get("")).json()) as {
+      cancelled: Array<{ id: string; task: string; progress: string }>;
+    };
+    expect(full.cancelled[0]).toMatchObject({ id: task.id, task: "Cancelled with big progress" });
+    expect(full.cancelled[0]?.progress).toHaveLength(64_000);
+  });
+});
+
 describe("hook throttle", () => {
+  const privateDirOf = (parent: string) =>
+    join(parent, `agent-swarm-hook-throttle-${process.getuid?.() ?? "user"}`);
+
+  test("exactly one of many concurrent claimants wins, on first use and after expiry", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "hook-throttle-"));
+    try {
+      const now = Date.now();
+      const race = (at: number) =>
+        Promise.all(
+          Array.from({ length: 12 }, () => claimHookThrottle("activity-a", 5_000, at, dir)),
+        );
+      expect((await race(now)).filter(Boolean)).toHaveLength(1);
+      expect((await race(now + 1_000)).filter(Boolean)).toHaveLength(0);
+      expect((await race(now + 6_000)).filter(Boolean)).toHaveLength(1);
+      expect((await race(now + 30_000)).filter(Boolean)).toHaveLength(1);
+      // Only the current and previous slot markers stay.
+      expect(readdirSync(privateDirOf(dir)).length).toBeLessThanOrEqual(2);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("markers live in a 0700 directory, never follow links or truncate files", async () => {
+    if (process.platform === "win32") return;
+    const dir = mkdtempSync(join(tmpdir(), "hook-throttle-"));
+    try {
+      const now = 1_000_000_000_000;
+      expect(await claimHookThrottle("seed", 5_000, now, dir)).toBe(true);
+      const priv = privateDirOf(dir);
+      const slot = Math.floor(now / 5_000);
+      const victim = join(dir, "victim");
+      writeFileSync(victim, "keep");
+      symlinkSync(victim, join(priv, `linked.${slot}`));
+      expect(await claimHookThrottle("linked", 5_000, now, dir)).toBe(false);
+      writeFileSync(join(priv, `existing.${slot}`), "keep");
+      expect(await claimHookThrottle("existing", 5_000, now, dir)).toBe(false);
+      expect(readFileSync(victim, "utf8")).toBe("keep");
+      expect(readFileSync(join(priv, `existing.${slot}`), "utf8")).toBe("keep");
+
+      // A directory others can enter is refused: no marker, the call goes through.
+      chmodSync(priv, 0o755);
+      expect(await claimHookThrottle("open", 5_000, now, dir)).toBe(true);
+      expect(await claimHookThrottle("open", 5_000, now, dir)).toBe(true);
+      expect(readdirSync(priv).some((name) => name.startsWith("open."))).toBe(false);
+
+      // A link in place of the directory is refused too.
+      const linkParent = join(dir, "link-parent");
+      const real = join(dir, "real");
+      mkdirSync(linkParent);
+      mkdirSync(real, { mode: 0o700 });
+      symlinkSync(real, privateDirOf(linkParent));
+      expect(await claimHookThrottle("linked-dir", 5_000, now, linkParent)).toBe(true);
+      expect(readdirSync(real)).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("allows one call per window per key", async () => {
     const dir = mkdtempSync(join(tmpdir(), "hook-throttle-"));
     try {
@@ -263,6 +371,6 @@ describe("runner agent-wide reads", () => {
       fetchImpl,
     );
     expect(steering.map((m) => m.taskId)).toEqual(["t2"]);
-    expect(urls).toEqual(["/cancelled-tasks", "/api/steering-messages"]);
+    expect(urls).toEqual(["/cancelled-tasks?fields=id", "/api/steering-messages"]);
   });
 });

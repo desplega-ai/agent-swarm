@@ -16,6 +16,7 @@ import {
   getAgentById,
   getInboxSummary,
   getInjectableGlobalConfigs,
+  getRecentlyCancelledTaskIdsForAgent,
   getRecentlyCancelledTasksForAgent,
   getTaskById,
   shouldBlockPolling,
@@ -766,6 +767,14 @@ export async function handleCore(
       // Task not found or not cancelled
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ cancelled: [] }));
+      return true;
+    }
+
+    // `fields=id`: the runner polls every loop and reads only IDs, so skip the task bodies.
+    if (queryParams.get("fields") === "id") {
+      const ids = await getRecentlyCancelledTaskIdsForAgent(myAgentId, readableByFor(sessionActor));
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ cancelled: ids.map((id) => ({ id })) }));
       return true;
     }
 

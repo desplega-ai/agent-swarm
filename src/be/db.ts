@@ -527,6 +527,7 @@ export {
   getOrphanedInProgressTasksForAgent,
   getPausedTasksForAgent,
   getPendingTaskForAgent,
+  getRecentlyCancelledTaskIdsForAgent,
   getRecentlyCancelledTasksForAgent,
   markWorkflowStepTaskSuperseded,
   overwriteTerminalTaskResultText,

@@ -6542,7 +6542,8 @@ export async function fetchAgentCancelledTaskIds(
   agentId: string,
   fetchImpl: typeof fetch = fetch,
 ): Promise<Set<string>> {
-  const resp = await fetchImpl(`${apiUrl}/cancelled-tasks`, {
+  // `fields=id` trims each row to its ID; a server that predates it sends full rows.
+  const resp = await fetchImpl(`${apiUrl}/cancelled-tasks?fields=id`, {
     headers: {
       Authorization: `Bearer ${apiKey}`,
       "X-Agent-ID": agentId,

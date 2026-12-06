@@ -1119,6 +1119,12 @@ export interface TasksRepository {
     since: string,
     readableBy?: { userId: string | null },
   ): Promise<TaskRow[]>;
+  /** Ids of `listRecentlyCancelledTasks`, same filter and order, without the row bodies. */
+  listRecentlyCancelledTaskIds(
+    agentId: string,
+    since: string,
+    readableBy?: { userId: string | null },
+  ): Promise<string[]>;
   /** Ids of the direct children, in no particular order. */
   listChildTaskIds(parentId: string): Promise<string[]>;
   deleteTask(id: string): Promise<number>;
@@ -2617,20 +2623,40 @@ export abstract class BaseTasksRepository implements TasksRepository {
         RETURNING *`);
   }
 
+  private recentlyCancelledWhere(
+    agentId: string,
+    since: string,
+    readableBy?: { userId: string | null },
+  ): SqlQuery {
+    const readable = readableBy
+      ? sql` AND ${readableSessionSql(readableBy.userId, sql`agent_tasks.id`)}`
+      : EMPTY;
+    return sql`
+        WHERE "agentId" = ${agentId}
+        AND status = 'cancelled'
+        AND "finishedAt" > ${since}${readable}
+        ORDER BY "finishedAt" DESC`;
+  }
+
   listRecentlyCancelledTasks(
     agentId: string,
     since: string,
     readableBy?: { userId: string | null },
   ): Promise<TaskRow[]> {
-    const readable = readableBy
-      ? sql` AND ${readableSessionSql(readableBy.userId, sql`agent_tasks.id`)}`
-      : EMPTY;
-    return this.db.query<TaskRow>(sql`
-      SELECT * FROM agent_tasks
-        WHERE "agentId" = ${agentId}
-        AND status = 'cancelled'
-        AND "finishedAt" > ${since}${readable}
-        ORDER BY "finishedAt" DESC`);
+    return this.db.query<TaskRow>(
+      sql`SELECT * FROM agent_tasks${this.recentlyCancelledWhere(agentId, since, readableBy)}`,
+    );
+  }
+
+  async listRecentlyCancelledTaskIds(
+    agentId: string,
+    since: string,
+    readableBy?: { userId: string | null },
+  ): Promise<string[]> {
+    const rows = await this.db.query<{ id: string }>(
+      sql`SELECT id FROM agent_tasks${this.recentlyCancelledWhere(agentId, since, readableBy)}`,
+    );
+    return rows.map((row) => row.id);
   }
 
   async listChildTaskIds(parentId: string): Promise<string[]> {
