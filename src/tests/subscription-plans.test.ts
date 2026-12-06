@@ -42,6 +42,19 @@ test("current labels retain stable IDs and add a manual Pro 500 choice", () => {
   ] as const) {
     expect(plans.get(id)).toMatchObject({ label, monthlyUsd: price });
   }
+  for (const [id, label, price] of [
+    ["google_ai_pro", "Google AI Pro", 20],
+    ["google_ai_ultra_5x", "Google AI Ultra 5x", 100],
+    ["google_ai_ultra", "Google AI Ultra 20x", 200],
+    ["gemini_enterprise_standard", "Gemini Enterprise Standard", 35],
+    ["gemini_enterprise_plus", "Gemini Enterprise Plus", 60],
+  ] as const) {
+    expect(plans.get(id)).toMatchObject({
+      label,
+      keyType: "ANTIGRAVITY_OAUTH",
+      monthlyUsd: price,
+    });
+  }
   for (const raw of ["pro", "prolite", "promax", "future-tier"])
     expect(codexPlanFromClaim(raw)).toBeNull();
 });
