@@ -1,0 +1,245 @@
+#!/usr/bin/env bash
+#
+# taste-gate.sh: render a page at 375, 768, 1280 and 1920 px wide with agent-browser
+# and fail while it has a layout or readability fault a reader would hit.
+#
+# Usage:  bash taste-gate.sh <url> [out-dir]
+#         WIDTHS="375 1280" bash taste-gate.sh <url>     # fewer widths while iterating
+#         IGNORE='ag-cell' bash taste-gate.sh <url>      # drop findings whose line matches this
+#                                                        # extended regex; name it in the handoff
+#         PRIME=<dashboard url> bash taste-gate.sh <url>  # open this first so an authed page gets its
+#                                                        # session cookie (ui-dev ready-line url)
+#
+# Checks (FAIL blocks handoff, WARN is listed only):
+#   overflow     the page scrolls sideways (FAIL), with the elements that stick out
+#   tap-size     at phone width, a link/button/field under 24px with another target
+#                within 8px (FAIL); under 44px tall (WARN)
+#   font-size    visible text under 11px (FAIL; the design system's smallest label is 11px)
+#   contrast     text under 4.5:1 against its solid background, 3:1 for large text (FAIL)
+#   broken-image an <img> that failed to load (FAIL)
+#   console      uncaught page errors and console.error lines (FAIL)
+#   http-status  the page itself answered 4xx/5xx (FAIL)
+#   loading      the page still shows a loading state after SETTLE_MS (default 15000) (FAIL)
+#   wide-table   at phone width, a table wider than its box, so its columns scroll (WARN)
+#
+# Output: one line per finding on stdout, <out-dir>/findings.json and one screenshot per
+# width in <out-dir>. Exit 0 = clean, 1 = FAIL findings, 2 = the gate could not run.
+#
+# The checks are a small port of the browser checks in taste-skill's consistency.mjs:
+# Copyright (c) 2026 Leonxlnx, MIT License (github.com/Leonxlnx/taste-skill).
+set -uo pipefail
+
+URL="${1:-}"
+OUT="${2:-./taste-gate}"
+WIDTHS="${WIDTHS:-375 768 1280 1920}"
+SESSION="taste-gate-$$"
+[[ -n "$URL" ]] || { echo "usage: taste-gate.sh <url> [out-dir]" >&2; exit 2; }
+command -v agent-browser >/dev/null || { echo "taste-gate: agent-browser is not installed (slim image?)" >&2; exit 2; }
+command -v jq >/dev/null || { echo "taste-gate: jq is not installed" >&2; exit 2; }
+mkdir -p "$OUT" && [[ -w "$OUT" ]] || { echo "taste-gate: cannot write to $OUT" >&2; exit 2; }
+ab() { agent-browser --session "$SESSION" "$@"; }
+trap 'ab close >/dev/null 2>&1' EXIT
+
+declare -A HEIGHT=([375]=812 [768]=1024 [1280]=800 [1920]=1080)
+
+read -r -d '' CHECKS <<'JS'
+(() => {
+  const W = innerWidth, H = innerHeight, out = [];
+  const cs = (e) => getComputedStyle(e);
+  const sel = (e) => {
+    const parts = [];
+    for (let n = e; n && n.nodeType === 1 && parts.length < 3; n = n.parentElement) {
+      if (n.id) { parts.unshift('#' + n.id); break; }
+      parts.unshift(n.tagName.toLowerCase() + [...n.classList].slice(0, 2).map((c) => '.' + c).join(''));
+    }
+    return parts.join(' > ');
+  };
+  const add = (check, sev, e, detail) => out.push({ check, sev, sel: e ? sel(e) : '', detail });
+  const shown = (e) => {
+    if (e.closest('[hidden], [aria-hidden="true"], [inert], dialog:not([open])')) return false;
+    const s = cs(e), r = e.getBoundingClientRect();
+    if (s.display === 'none' || s.visibility === 'hidden') return false;
+    for (let p = e; p; p = p.parentElement) if (+cs(p).opacity === 0) return false; // a closed tooltip hides through its parent
+    if (r.width <= 1 || r.height <= 1) return false; // sr-only text and empty boxes
+    if (r.right + scrollX <= 0 || r.bottom + scrollY <= 0) return false; // parked off-canvas (a closed drawer)
+    if (/^rect\(0/.test(s.clip) || s.clipPath === 'inset(50%)') return false;
+    // scrolled out of a scroll box (a capped table wrap): not on screen where its rect says
+    for (let p = e.parentElement; p && p !== document.body; p = p.parentElement) {
+      const ps = cs(p);
+      if (ps.overflowX === 'visible' && ps.overflowY === 'visible') continue;
+      const q = p.getBoundingClientRect();
+      if (r.bottom <= q.top || r.top >= q.bottom || r.right <= q.left || r.left >= q.right) return false;
+    }
+    // covered by an overlay (a full-screen app over the dashboard): only testable on the first screen
+    const x0 = Math.max(r.left, 0), x1 = Math.min(r.right, W), y0 = Math.max(r.top, 0), y1 = Math.min(r.bottom, H);
+    if (x1 > x0 && y1 > y0) {
+      const hit = document.elementFromPoint((x0 + x1) / 2, (y0 + y1) / 2);
+      if (hit && hit !== e && !e.contains(hit) && !hit.contains(e)) return false;
+    }
+    return true;
+  };
+  const ownText = (e) => [...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim());
+  // Any CSS color (oklch, color-mix, named) to sRGB through a 1px canvas.
+  const cv = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+  const rgba = (c) => { cv.clearRect(0, 0, 1, 1); cv.fillStyle = '#000'; cv.fillStyle = c; cv.fillRect(0, 0, 1, 1); const d = cv.getImageData(0, 0, 1, 1).data; return [d[0], d[1], d[2], d[3] / 255]; };
+  const lum = ([r, g, b]) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
+  const blend = (top, under) => top.slice(0, 3).map((v, i) => v * top[3] + under[i] * (1 - top[3]));
+  // What shows through a transparent page: the canvas, dark under `color-scheme: dark`.
+  const probe = document.documentElement.appendChild(document.createElement('div'));
+  probe.style.background = 'Canvas';
+  const canvasRgb = rgba(cs(probe).backgroundColor).slice(0, 3);
+  probe.remove();
+  const painted = (s) => s.backgroundImage !== 'none' || rgba(s.backgroundColor)[3] > 0;
+  // The solid colour behind an element, or null when a picture, gradient or painted
+  // ::before/::after is behind it (its box is unknown, so the colour is too).
+  const ground = (e) => {
+    const layers = [];
+    for (let n = e; n; n = n.parentElement) {
+      const s = cs(n);
+      if (s.backgroundImage !== 'none') return null;
+      for (const ps of ['::before', '::after']) { const p = getComputedStyle(n, ps); if (p.content !== 'none' && painted(p)) return null; }
+      const c = rgba(s.backgroundColor);
+      if (c[3] > 0) { layers.push(c); if (c[3] >= 1) break; }
+    }
+    let base = canvasRgb;
+    for (const c of layers.reverse()) base = blend(c, base);
+    return base;
+  };
+
+  // an error page renders clean too
+  const status = performance.getEntriesByType('navigation')[0]?.responseStatus || 0;
+  if (status >= 400) add('http-status', 'FAIL', null, `the page answered HTTP ${status}`);
+
+  // overflow
+  const over = document.documentElement.scrollWidth - W;
+  if (over > 1) {
+    const culprits = [];
+    for (const e of document.body.querySelectorAll('*')) {
+      const r = e.getBoundingClientRect();
+      if (r.right <= W + 1 || !shown(e)) continue;
+      let clipped = false;
+      for (let p = e.parentElement; p && p !== document.body; p = p.parentElement) if (cs(p).overflowX !== 'visible') { clipped = true; break; }
+      if (!clipped && !culprits.some((c) => c.contains(e))) culprits.push(e);
+      if (culprits.length >= 5) break;
+    }
+    add('overflow', 'FAIL', null, `page scrolls sideways by ${over}px; sticks out: ${culprits.map((c) => sel(c) + ' (right ' + Math.round(c.getBoundingClientRect().right) + 'px)').join(', ') || 'unknown'}`);
+  }
+
+  const els = [...document.body.querySelectorAll('*')].filter(shown);
+
+  // tap-size, phone widths only
+  if (W <= 600) {
+    const TAP = 'a[href], button, input:not([type="hidden"]), select, textarea, summary, [role="button"], [role="tab"], [role="link"], [role="checkbox"], [role="switch"]';
+    const taps = els.filter((e) => e.matches(TAP) && !e.disabled && cs(e).pointerEvents !== 'none').map((e) => ({ e, r: e.getBoundingClientRect() }));
+    const seen = new Set();
+    for (const { e, r } of taps) {
+      if (e.tagName === 'A' && cs(e).display === 'inline') {
+        const rest = (e.parentElement?.textContent || '').replace(e.textContent || '', '').trim();
+        if (rest.length > 15) continue; // a link inside a sentence
+      }
+      if (r.height >= 44 && r.width >= 24) continue;
+      let near = Infinity, next = null;
+      if (r.height < 24 || r.width < 24) for (const o of taps) {
+        if (o.e === e || o.e.contains(e) || e.contains(o.e)) continue;
+        const d = Math.hypot(Math.max(0, o.r.left - r.right, r.left - o.r.right), Math.max(0, o.r.top - r.bottom, r.top - o.r.bottom));
+        if (d < near) { near = d; next = o.e; }
+      }
+      const sev = near < 8 ? 'FAIL' : 'WARN', key = sev + sel(e);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      add('tap-size', sev, e, `${Math.round(r.width)}x${Math.round(r.height)}px target` + (sev === 'FAIL' ? `, ${Math.round(near)}px from ${sel(next)}` : ', under 44px tall'));
+    }
+  }
+
+  // wide-table, phone widths only: a table that scrolls inside its box hides columns off-screen
+  if (W <= 600) for (const t of els) {
+    if (t.tagName !== 'TABLE' || !t.parentElement) continue;
+    const tw = Math.round(t.getBoundingClientRect().width), bw = t.parentElement.clientWidth;
+    if (tw > bw + 1) add('wide-table', 'WARN', t, `${tw}px table in a ${bw}px box scrolls sideways; keep the label and main number, move or hide the rest`);
+  }
+
+  // font-size and contrast, on elements that hold text themselves
+  // One finding per selector and check (a table of 50 faint cells is one fault), with a count of the rest.
+  const told = new Map();
+  const once = (k, report) => { if (told.has(k)) { told.get(k).more = (told.get(k).more || 0) + 1; return; } report(); told.set(k, out[out.length - 1]); };
+  for (const e of els) {
+    if (!ownText(e) || e.closest('svg, canvas, video, [disabled]')) continue;
+    const s = cs(e), fs = parseFloat(s.fontSize), key = sel(e);
+    if (fs < 11) once('f' + key, () => add('font-size', 'FAIL', e, `${fs}px text: "${e.textContent.trim().slice(0, 40)}"`));
+    const bg = ground(e);
+    if (!bg) continue;
+    const fg = rgba(s.color);
+    const a = lum(blend(fg, bg)), b = lum(bg), ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+    const large = fs >= 24 || (fs >= 18.66 && +s.fontWeight >= 700), min = large ? 3 : 4.5;
+    if (ratio < min) once('c' + key, () => add('contrast', 'FAIL', e, `${ratio.toFixed(2)}:1, needs ${min}:1: "${e.textContent.trim().slice(0, 40)}"`));
+  }
+
+  // broken images
+  for (const img of document.images) if (img.getAttribute('src') && img.complete && img.naturalWidth === 0) add('broken-image', 'FAIL', img, img.currentSrc || img.getAttribute('src'));
+
+  return out.map((f) => (f.more ? { ...f, detail: `${f.detail} (+${f.more} more like it)` } : f));
+})()
+JS
+
+# A signature of the page plus "busy" while a loading state shows: an aria-busy region, an
+# indeterminate progressbar, a dashboard skeleton (data-slot="skeleton"), a status that starts with "Loading", or a visible element that reads
+# "Loading" or "Loading <something>…". A determinate progressbar (aria-valuenow) is a value, not a
+# loading state: it only joins the signature, so the page settles once it stops moving.
+read -r -d '' SETTLE <<'JS'
+(() => {
+  const vis = (e) => e.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+  const busy = [...document.querySelectorAll('[aria-busy="true"], [role="progressbar"]:not([aria-valuenow]), progress:indeterminate, [data-slot="skeleton"]')].some(vis)
+    || [...document.querySelectorAll('[role="status"]')].some((e) => /^\s*loading\b/i.test(e.getAttribute('aria-label') || e.textContent) && vis(e))
+    || [...document.body.querySelectorAll('*')].some((e) => !e.children.length && /^\s*loading(\b.{0,40}(\.{3}|…))?\s*$/is.test(e.textContent) && vis(e));
+  const values = [...document.querySelectorAll('[aria-valuenow], progress[value]')].map((e) => e.getAttribute('aria-valuenow') ?? e.value).join();
+  return (busy ? 'busy ' : '') + document.body.innerText.length + ':' + document.getElementsByTagName('*').length + ':' + values;
+})()
+JS
+SETTLE_MS="${SETTLE_MS:-15000}"
+
+# Wait until the page shows no loading state and its DOM holds still for ~0.6 s.
+# Prints the last signature; it starts with "busy" when the page never finished loading.
+settle() {
+  local prev="" sig="" same=0 end=$((SECONDS + SETTLE_MS / 1000))
+  while ((SECONDS < end)); do
+    sig=$(printf '%s' "$SETTLE" | ab --json eval --stdin | jq -r '.data.result // .result // ""' 2>/dev/null)
+    if [[ -n "$sig" && "$sig" != busy* && "$sig" == "$prev" ]]; then ((++same >= 2)) && break; else same=0; fi
+    prev="$sig"
+    ab wait 300 >/dev/null
+  done
+  printf '%s' "$sig"
+}
+
+if [[ -n "${PRIME:-}" ]]; then
+  ab open "$PRIME" >/dev/null || { echo "taste-gate: could not open PRIME $PRIME" >&2; exit 2; }
+  ab wait 3000 >/dev/null # shortcut: fixed wait for the page-session cookie, poll for it if 3 s proves short
+fi
+
+ALL="[]"
+for W in $WIDTHS; do
+  H="${HEIGHT[$W]:-900}"
+  ab set viewport "$W" "$H" >/dev/null || { echo "taste-gate: set viewport failed" >&2; exit 2; }
+  ab errors --clear >/dev/null 2>&1; ab console --clear >/dev/null 2>&1
+  ab open "$URL" >/dev/null || { echo "taste-gate: could not open $URL" >&2; exit 2; }
+  ab wait --load load >/dev/null 2>&1
+  SIG=$(settle) # late layout: fonts, client-rendered sections, data that loads after the first paint
+  RES=$(printf '%s' "$CHECKS" | ab --json eval --stdin) || { echo "taste-gate: eval failed at ${W}px" >&2; exit 2; }
+  FOUND=$(jq -c --argjson w "$W" '(.data.result // .result // []) | map(. + {width: $w})' <<<"$RES") || { echo "taste-gate: unreadable eval output at ${W}px" >&2; exit 2; }
+  ERRS=$(ab --json errors 2>/dev/null | jq -c --argjson w "$W" '[(.data.errors // [])[] | {check: "console", sev: "FAIL", sel: "", detail: ((.text // .message // tostring) | split("\n")[0] | .[0:200]), width: $w}]' 2>/dev/null || echo '[]')
+  LOGS=$(ab --json console 2>/dev/null | jq -c --argjson w "$W" '[(.data.messages // [])[] | select(.type == "error") | {check: "console", sev: "FAIL", sel: "", detail: ((.text // tostring) | .[0:200]), width: $w}]' 2>/dev/null || echo '[]')
+  [[ "$SIG" == busy* ]] && FOUND=$(jq -c --argjson w "$W" --arg s "$((SETTLE_MS / 1000))" '. + [{check: "loading", sev: "FAIL", sel: "", detail: "still shows a loading state after \($s)s; the checks above ran on the placeholder", width: $w}]' <<<"$FOUND")
+  ALL=$(jq -c -n --argjson a "$ALL" --argjson b "$FOUND" --argjson c "$ERRS" --argjson d "$LOGS" '$a + $b + $c + $d') || { echo "taste-gate: could not merge findings at ${W}px" >&2; exit 2; }
+  rm -f "$OUT/w$W.png"
+  ab screenshot --full "$OUT/w$W.png" >/dev/null 2>&1 || ab screenshot "$OUT/w$W.png" >/dev/null 2>&1
+  [[ -s "$OUT/w$W.png" ]] || { echo "taste-gate: could not write $OUT/w$W.png" >&2; exit 2; }
+done
+
+if [[ -n "${IGNORE:-}" ]]; then
+  ALL=$(jq -c --arg re "$IGNORE" '[.[] | select("\(.check) \(.sel) \(.detail)" | test($re) | not)]' <<<"$ALL") || { echo "taste-gate: IGNORE is not a valid regex: $IGNORE" >&2; exit 2; }
+fi
+jq . <<<"$ALL" >"$OUT/findings.json" || { echo "taste-gate: could not write $OUT/findings.json" >&2; exit 2; }
+# One line per fault, with every width it shows at.
+jq -r 'group_by([.sev, .check, .sel, .detail])[] | "\(.[0].sev) \(.[0].check) at \(map(.width | tostring + "px") | join(",")): \(.[0].sel) \(.[0].detail)"' <<<"$ALL"
+FAILS=$(jq '[.[] | select(.sev == "FAIL")] | length' <<<"$ALL")
+echo "taste-gate: $FAILS FAIL, $(jq length <<<"$ALL") findings at widths $WIDTHS; details in $OUT/findings.json"
+[[ "$FAILS" -eq 0 ]]
