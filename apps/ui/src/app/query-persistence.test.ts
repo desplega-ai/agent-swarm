@@ -29,11 +29,12 @@ describe("shouldPersistQuery", () => {
     client.setQueryData(["users", { recentEvents: null }], { users: [] });
     client.setQueryData(["tasks"], []);
     client.setQueryData(["status"], { ok: true });
+    client.setQueryData(["config", "env-presence", "SWARM_ORG_NAME"], { SWARM_ORG_NAME: false });
 
     const keys = dehydrate(client, { shouldDehydrateQuery: shouldPersistQuery }).queries.map(
       (query) => query.queryKey[0],
     );
-    expect(keys.sort()).toEqual(["page-meta", "status", "tasks", "users"]);
+    expect(keys.sort()).toEqual(["config", "page-meta", "status", "tasks", "users"]);
     client.clear();
   });
 

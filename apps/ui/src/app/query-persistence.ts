@@ -3,7 +3,8 @@ import type { PersistedClient } from "@tanstack/react-query-persist-client";
 
 /**
  * The query roots the localStorage persister writes: the shell and the main
- * lists, so a reload paints at once. Everything else stays in memory: Page
+ * lists, so a reload paints at once, plus `config` (env-presence) so the
+ * organization-name gate decides without waiting for a fetch. Everything else stays in memory: Page
  * bodies run to MBs, and agent-fs, Cmd+K, favorites, person detail and model
  * groups must never restore a stale or private copy.
  */
@@ -16,6 +17,7 @@ const PERSISTED = new Set<unknown>([
   "onboarding",
   "users",
   "agents",
+  "config",
   "configs",
   "tasks",
   "task",
