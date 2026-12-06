@@ -15,6 +15,7 @@ mock.module("@/api/hooks/use-onboarding", () => ({
   useOnboarding: () => ({ data: null }),
   useOnboardingOwnsFirstRun: () => false,
 }));
+mock.module("@/lib/deployment-config", () => ({ isDemoMode: false }));
 mock.module("@/lib/runtime-pools", () => ({ useRuntimePoolsGate: () => ({ open: false }) }));
 mock.module("@/components/shared/animated-reveal", () =>
   require("../../components/shared/animated-reveal"),
