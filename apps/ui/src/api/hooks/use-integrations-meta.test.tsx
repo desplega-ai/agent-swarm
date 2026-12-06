@@ -8,27 +8,24 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const { createRoot } = await import("react-dom/client");
 mock.module("@/api/client", () => ({ api: {} }));
 mock.module("@/api/hooks/status-query", () => ({ invalidateStatusQuery: async () => {} }));
-// Keep every export: in one `bun test` process the first mock of a specifier fixes its exports.
-mock.module("@/lib/config", () => ({
-  ...require("../../lib/config"),
-  getConfig: () => ({ apiUrl: "https://swarm.example", apiKey: "" }),
-}));
 mock.module("@/lib/env-presence-batch", () => require("../../lib/env-presence-batch"));
 mock.module("sonner", () => ({ toast: { error: () => {} } }));
 const { useEnvPresence, useSlackAppIcon } = await import("./use-integrations-meta");
 const { api } = (await import("@/api/client")) as unknown as {
-  api: { fetchSlackAppIcon?: () => Promise<{ imageUrl: string | null }> };
+  api: {
+    fetchApi?: (path: string) => Promise<Response>;
+    fetchSlackAppIcon?: () => Promise<{ imageUrl: string | null }>;
+  };
 };
 
 afterAll(() => GlobalRegistrator.unregister());
 
 test("a fresh tab asks the server even when the restored presence is still fresh", async () => {
   const requests: string[] = [];
-  const realFetch = globalThis.fetch;
-  globalThis.fetch = (async (url: string) => {
-    requests.push(url);
+  api.fetchApi = async (path: string) => {
+    requests.push(path);
     return new Response(JSON.stringify({ presence: { SWARM_ORG_NAME: false } }));
-  }) as typeof fetch;
+  };
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   // As another tab left it in the persisted cache one second ago, inside the 5 s staleTime.
   client.setQueryData(
@@ -56,12 +53,12 @@ test("a fresh tab asks the server even when the restored presence is still fresh
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
-    expect(requests).toEqual(["https://swarm.example/api/config/env-presence?keys=SWARM_ORG_NAME"]);
+    expect(requests).toEqual(["/api/config/env-presence?keys=SWARM_ORG_NAME"]);
     expect(updatedAt).toBeGreaterThanOrEqual(mountedAt);
   } finally {
     await act(async () => root.unmount());
     client.clear();
-    globalThis.fetch = realFetch;
+    delete api.fetchApi;
   }
 });
 

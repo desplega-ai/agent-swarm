@@ -36,6 +36,7 @@ import type { AgentTask, AgentTaskStatus, TaskWithLogs } from "@/api/types";
 import { useOptionalContextPanel } from "@/components/context-panel/context-panel-state";
 import { useTaskPath } from "@/components/layout/use-task-path";
 import { LinkPreviewDock } from "@/components/link-preview/link-preview-dock";
+import { SessionNoAccess } from "@/components/sessions/session-conversation";
 import { AgentAvatar } from "@/components/shared/agent-avatar";
 import { AnimatedReveal } from "@/components/shared/animated-reveal";
 import { CopyValueButton } from "@/components/shared/copy-value-button";
@@ -395,7 +396,7 @@ function focusVisibleComposer(wideBox: HTMLElement | null, narrowBar: HTMLElemen
 export default function TaskDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { data: task, isLoading } = useTask(id!);
+  const { data: task, isLoading, error: taskError } = useTask(id!);
   // A finished task's log, context and steering rows are frozen history: read
   // them once, with no poll and no refetch on window focus or reconnect
   // (`staleTime: Infinity`). Until the task itself loads, hold the poll too,
@@ -407,16 +408,25 @@ export default function TaskDetailPage() {
     : task
       ? { refetchInterval: false as const, staleTime: Number.POSITIVE_INFINITY }
       : { refetchInterval: false as const };
-  const { data: sessionLogs, isLoading: sessionLogsLoading } = useTaskSessionLogs(id!, liveReads);
+  // Every other read about the task waits for the task: a task the caller
+  // cannot read (403) or that does not exist sends no further requests.
+  const readId = task ? id! : "";
+  const { data: sessionLogs, isLoading: sessionLogsLoading } = useTaskSessionLogs(
+    readId,
+    liveReads,
+  );
   const { data: agents } = useAgents();
   const { data: users } = useUsers();
-  const { data: costs, isLoading: costsLoading } = useSessionCosts({ taskId: id });
-  const { data: contextData, isLoading: contextLoading } = useTaskContext(id!, liveReads);
+  const { data: costs, isLoading: costsLoading } = useSessionCosts({
+    taskId: id,
+    enabled: !!task,
+  });
+  const { data: contextData, isLoading: contextLoading } = useTaskContext(readId, liveReads);
   // Steering (≥1.122.1), soft-degrade against older API servers, which 404
   // both `/steer` and `/steering-messages`.
   const steerGate = useFeatureGate("1.122.1");
   const { data: steeringEnabled = true } = useSteeringEnabled();
-  const { data: steeringMessages } = useTaskSteeringMessages(id!, {
+  const { data: steeringMessages } = useTaskSteeringMessages(readId, {
     enabled: steerGate.supported && steeringEnabled,
     ...liveReads,
   });
@@ -424,13 +434,13 @@ export default function TaskDetailPage() {
   // every descendant for any task id. Children can join late (a follow-up, a
   // retry), so it keeps its slow poll after the task finishes.
   const sessionsGate = useFeatureGate("1.76.0");
-  const { data: session } = useSession(sessionsGate.supported ? id : undefined);
+  const { data: session } = useSession(sessionsGate.supported && task ? id : undefined);
   // The session this task belongs to: `/sessions/<root id>`, a root task's
   // own. The lineage path is the breadcrumb's fetch (same query key), and
   // its 200 means the caller can read the session. Only an API that serves
   // the sessions v2 view gets the link.
   const sessionsV2Gate = useFeatureGate(SESSIONS_V2_MIN_VERSION);
-  const { data: taskPath } = useTaskPath(id);
+  const { data: taskPath } = useTaskPath(task ? id : undefined);
   const sessionRoot = sessionsV2Gate.supported ? (taskPath?.sessionRoot ?? null) : null;
   // A root task reads its own title live: a rename here shows at once.
   const sessionLink = sessionRoot
@@ -663,6 +673,10 @@ export default function TaskDetailPage() {
         <Skeleton className="h-48 w-full" />
       </div>
     );
+  }
+
+  if ((taskError as { status?: number } | null)?.status === 403) {
+    return <SessionNoAccess />;
   }
 
   if (!task || !actions) {

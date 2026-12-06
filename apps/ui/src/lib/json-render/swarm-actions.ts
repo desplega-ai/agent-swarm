@@ -9,6 +9,7 @@
  */
 
 import type { z } from "zod";
+import { api } from "@/api/client";
 import { getConfig } from "@/lib/config";
 import { makeSwarmSDK, type SwarmSdkMethod } from "@/lib/swarm-sdk";
 import type { swarmCallActionSchema, swarmSdkActionSchema } from "./catalog";
@@ -36,7 +37,7 @@ function isApiPath(endpoint: unknown): endpoint is string {
 }
 
 export interface SwarmActionCallbacks {
-  /** Test-injection: override `fetch` so dispatch is mockable. */
+  /** Test-injection: override `fetch` so dispatch is mockable. Default: the API client's fetch, which reports a 401 or 403. */
   fetchImpl?: typeof fetch;
   onResponse: (result: unknown) => void;
   /** Clears (null) or sets the surface's error banner. */
@@ -62,7 +63,7 @@ export function createSwarmActionHandlers({
       const sdk = makeSwarmSDK({
         apiUrl: getAbsoluteApiUrl(),
         getHeaders: getBearerHeaders,
-        fetch: fetchImpl,
+        fetch: fetchImpl ?? api.fetchUrl,
       });
       let result: unknown;
       try {
@@ -83,7 +84,7 @@ export function createSwarmActionHandlers({
       let res: Response;
       let text: string;
       try {
-        const f = fetchImpl ?? fetch.bind(globalThis);
+        const f = fetchImpl ?? api.fetchUrl;
         res = await f(`${getAbsoluteApiUrl()}${params.endpoint}`, {
           method: params.method,
           headers: getBearerHeaders(),

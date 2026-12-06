@@ -77,7 +77,8 @@ function BackButton() {
 function VisibilityNote() {
   return (
     <AlertCallout tone="neutral" icon={Info} role="note">
-      Hiding a page does not block the API. The server enforces permissions.
+      Hiding a page does not block the API. The server enforces permissions. Some reads stay open to
+      every signed-in person: the people directory, tasks with no owner, and agent data.
     </AlertCallout>
   );
 }
@@ -241,7 +242,11 @@ function RoleEditor({ role, areas }: { role: RbacRole | null; areas: RbacArea[] 
         ? "Use lowercase letters, digits and dashes. Start with a letter."
         : "Enter a name.";
   const shownNameError = showErrors ? nameError : undefined;
-  const emptyAreas = areas.filter((area) => hasNoPage(form.access, area));
+  // Only a new role or an access edit must keep a page per area. A stored
+  // role can have none left (its only page, Debug, became admin-only), and a
+  // description-only save must still work.
+  const emptyAreas =
+    !role || accessChanged ? areas.filter((area) => hasNoPage(form.access, area)) : [];
   const refusal = (create.error ?? update.error)?.message;
   const saveError =
     showErrors && emptyAreas.length > 0
@@ -368,7 +373,12 @@ function RoleEditor({ role, areas }: { role: RbacRole | null; areas: RbacArea[] 
               <Input
                 id="role-name"
                 value={form.name}
-                onChange={(event) => edit({ name: event.target.value })}
+                onChange={(event) => {
+                  // A new name makes the last server error stale.
+                  create.reset();
+                  update.reset();
+                  edit({ name: event.target.value });
+                }}
                 placeholder="support-team"
                 maxLength={40}
                 disabled={role !== null}

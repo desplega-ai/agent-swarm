@@ -47,7 +47,11 @@ const memory = new Map<string, boolean>();
 // Every request and render reads the key, so the hash of the last key is kept.
 let lastCredential: { apiKey: string; id: string } | null = null;
 
-function credentialId(apiKey: string): string {
+/**
+ * A one-way id of an API key (the first 32 hex characters of its SHA-256),
+ * safe to persist. Keys that share their last characters still differ here.
+ */
+export function credentialId(apiKey: string): string {
   if (lastCredential?.apiKey !== apiKey) {
     lastCredential = { apiKey, id: sha256Hex(apiKey).slice(0, 32) };
   }

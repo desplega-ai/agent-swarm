@@ -38,7 +38,8 @@ mock.module("@/lib/company-profile", () => require("../../lib/company-profile"))
 mock.module("@/api/hooks/use-invites-support", () => ({ useInvitesSupport: () => supported }));
 mock.module("@/lib/use-can", () => ({
   ...require("../../lib/use-can"),
-  useIsAdmin: () => isAdmin,
+  // Only a fresh answer that grants role management opens the prompt.
+  useCanPrompt: (verb: string) => isAdmin && verb === "user.role.manage",
 }));
 mock.module("@/contexts/current-user-context", () => ({
   useCurrentUser: () => ({ userId }),
