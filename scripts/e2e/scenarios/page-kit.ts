@@ -179,10 +179,9 @@ export const pageKit: Scenario = {
         // Centred text only, so the y-axis tick "-10" (text-anchor="end") is not picked up.
         const svg = signedHtml.split('aria-label="vertical"')[1]?.split("</svg>")[0] ?? "";
         const textBox = (text: string) => {
-          const centred = /<text[^>]* x="([-\d.]+)" y="([-\d.]+)" text-anchor="middle">([^<]*)<\/text>/g;
-          const m = [...svg.matchAll(centred)].find(
-            (t) => t[3] === text,
-          );
+          const centred =
+            /<text[^>]* x="([-\d.]+)" y="([-\d.]+)" text-anchor="middle">([^<]*)<\/text>/g;
+          const m = [...svg.matchAll(centred)].find((t) => t[3] === text);
           expect(m !== undefined, `vertical: a text "${text}"`);
           const [x, y, w] = [+m![1]!, +m![2]!, text.length * 11 * 0.62];
           return { x1: x - w / 2, x2: x + w / 2, y1: y - 11 * 0.8, y2: y + 11 * 0.25 };
@@ -223,6 +222,74 @@ export const pageKit: Scenario = {
         expect(
           near(negB.x + negB.w + 1, posA.x),
           `horizontal stacked: -5 ends at 0: ${JSON.stringify({ negB, posA })}`,
+        );
+      }
+
+      // ── A vertical chart beside a one-category horizontal chart keeps its bars ────────
+      const pairedChart = (title: string, horizontal: boolean) => ({
+        type: "Chart",
+        props: {
+          title,
+          chart: horizontal
+            ? {
+                type: "bar",
+                categories: ["only"],
+                series: [{ name: "S", values: [5] }],
+                horizontal,
+              }
+            : { type: "bar", categories: ["a", "b"], series: [{ name: "S", values: [10, 20] }] },
+        },
+      });
+      // A deck "split" slide pairs its two children through the same path.
+      const pairs = (["split", "aside", "deck"] as const).flatMap((layout) =>
+        [true, false].map((verticalFirst) => ({
+          layout,
+          verticalFirst,
+          title: `${layout} ${verticalFirst ? "v-h" : "h-v"}`,
+        })),
+      );
+      const pairedChildren = (title: string, verticalFirst: boolean) => {
+        const [v, h] = [pairedChart(title, false), pairedChart(`${title} horizontal`, true)];
+        return verticalFirst ? [v, h] : [h, v];
+      };
+      const paired = await createKitPage(session, `kit-paired-${ctx.nonce}`, {
+        template: "report",
+        slots: {
+          header: { type: "Header", props: { title: "Paired charts" } },
+          sections: pairs
+            .filter((p) => p.layout !== "deck")
+            .map(({ layout, verticalFirst, title }) => ({
+              type: "Section",
+              props: { layout },
+              children: pairedChildren(title, verticalFirst),
+            })),
+        },
+      });
+      const pairedDeck = await createKitPage(session, `kit-paired-deck-${ctx.nonce}`, {
+        template: "deck",
+        slots: {
+          slides: pairs
+            .filter((p) => p.layout === "deck")
+            .map(({ verticalFirst, title }) => ({
+              type: "Slide",
+              props: { layout: "split", title },
+              children: pairedChildren(title, verticalFirst),
+            })),
+        },
+      });
+      const pairedHtml = (await served(ctx, paired.id)) + (await served(ctx, pairedDeck.id));
+      for (const { title } of pairs) {
+        const svg = pairedHtml.split(`aria-label="${title}"`)[1]?.split("</svg>")[0] ?? "";
+        const heights = Object.fromEntries(
+          [...svg.matchAll(/height="([-\d.]+)"[^>]*><title>([^<]*)<\/title>/g)].map((m) => [
+            m[2],
+            +m[1]!,
+          ]),
+        );
+        const [ten, twenty] = [heights["a, S: 10"] ?? 0, heights["b, S: 20"] ?? 0];
+        expect(
+          ten >= 40 && near(twenty, ten * 2),
+          `${title}: the vertical bars 10 and 20 stay visible: ${JSON.stringify(heights)}`,
         );
       }
 

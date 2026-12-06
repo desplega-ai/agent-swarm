@@ -17,7 +17,7 @@ export type ChartContext = {
   panel?: boolean;
   /** Inside a slide: a smaller viewBox, so labels scale up with the slide. */
   deck?: boolean;
-  /** Fixed height, used to match a horizontal chart beside it. */
+  /** Height of a horizontal chart beside it; a vertical chart keeps a minimum plot height. */
   chartHeight?: number;
 };
 
@@ -150,6 +150,11 @@ function stackEnds(series: Series[], i: number): [number, number] {
   return [pos, neg];
 }
 
+const PLOT_TOP = 14;
+const plotBottom = (chart: KitChartSpec) => (chart.xLabel ? 44 : 26);
+/** A paired vertical chart keeps this much plot height beside a short horizontal one. */
+const MIN_PAIRED_PLOT_H = 120;
+
 function verticalChart(chart: KitChartSpec, width: number, height: number): string {
   const colors = seriesColors(chart.series);
   const n = chart.categories.length;
@@ -175,8 +180,8 @@ function verticalChart(chart: KitChartSpec, width: number, height: number): stri
   const topTick = formatValue(hi, chart.unit).replace(formatValue(hi), tick(hi));
   const left = Math.max(34, Math.round(topTick.length * 6.2) + 12);
   const right = isBar ? 8 : 58;
-  const top = 14;
-  const bottom = chart.xLabel ? 44 : 26;
+  const top = PLOT_TOP;
+  const bottom = plotBottom(chart);
   const innerW = width - left - right;
   const innerH = height - top - bottom;
   const y = (v: number) =>
@@ -304,10 +309,11 @@ export function renderChart(
     body = horizontalBars(chart, width);
   } else {
     height =
-      ctx.chartHeight ??
-      (ctx.deck
-        ? Math.round(Math.min(330, width * 0.6))
-        : Math.round(Math.min(280, Math.max(200, width * 0.42))));
+      ctx.chartHeight !== undefined
+        ? Math.max(ctx.chartHeight, PLOT_TOP + MIN_PAIRED_PLOT_H + plotBottom(chart))
+        : ctx.deck
+          ? Math.round(Math.min(330, width * 0.6))
+          : Math.round(Math.min(280, Math.max(200, width * 0.42)));
     body = verticalChart(chart, width, height);
   }
   const colors = seriesColors(chart.series);
