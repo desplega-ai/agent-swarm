@@ -90,9 +90,13 @@ export const scriptProcmemMine: Scenario = {
     // Each task runs two iterations of one session, and lineNumber restarts at 0 in the
     // second. Task 0 logs fetch and query on two lines; tasks 1 and 2 log both as blocks of
     // one line, so the block order holds the majority. The steps must still read fetch,
-    // query, post.
+    // query, post. A non-tool line opens each first iteration, so post (line 0) sorts
+    // strictly ahead of fetch (line 1) under a lineNumber order instead of tying with it.
+    const init = JSON.stringify({ type: "system", subtype: "init" });
     const iterations = (i: number): string[][] => [
-      i < 1 ? [toolUseLine([fetch], 0), toolUseLine([query], 1)] : [toolUseLine([fetch, query], 0)],
+      i < 1
+        ? [init, toolUseLine([fetch], 0), toolUseLine([query], 1)]
+        : [init, toolUseLine([fetch, query], 0)],
       [toolUseLine([post], 0)],
     ];
     const repeated: string[] = [];
