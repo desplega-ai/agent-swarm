@@ -71,13 +71,17 @@ function horizontalBars(chart: KitChartSpec, width: number): string {
   const colors = seriesColors(chart.series);
   const left = categoryGutter(chart, width);
   const height = horizontalHeight(chart);
-  const parts = [`<line class="axis" x1="${left}" x2="${left}" y1="4" y2="${height - 2}" />`];
+  const innerW = width - left - (chart.stacked ? 72 : 64);
+  // Bars grow from value 0: positive to the right, negative to the left of the axis.
+  const ends = chart.stacked
+    ? chart.categories.flatMap((_, i) => stackEnds(chart.series, i))
+    : chart.series.flatMap((s) => s.values);
+  const min = Math.min(0, ...ends);
+  const span = Math.max(0, ...ends) - min || 1;
+  const x = (v: number) => left + ((v - min) / span) * innerW;
+  const x0 = x(0);
+  const parts = [`<line class="axis" x1="${f1(x0)}" x2="${f1(x0)}" y1="4" y2="${height - 2}" />`];
   if (chart.stacked) {
-    const innerW = width - left - 72;
-    const totals = chart.categories.map((_, i) =>
-      chart.series.reduce((sum, s) => sum + Math.max(0, s.values[i] ?? 0), 0),
-    );
-    const max = Math.max(...totals) || 1;
     const rowH = 40;
     const barH = 22;
     chart.categories.forEach((category, i) => {
@@ -85,21 +89,27 @@ function horizontalBars(chart: KitChartSpec, width: number): string {
       parts.push(
         `<text class="cat" x="${left - 10}" y="${y + barH / 2}" text-anchor="end" dominant-baseline="central">${escapeHtml(category)}</text>`,
       );
-      let x = left;
+      let pos = 0;
+      let neg = 0;
+      let total = 0;
       chart.series.forEach((s, j) => {
-        const v = Math.max(0, s.values[i] ?? 0);
-        const w = (v / max) * innerW;
+        const v = s.values[i] ?? 0;
+        const from = v < 0 ? neg + v : pos;
+        if (v < 0) neg += v;
+        else pos += v;
+        total += v;
+        const x1 = x(from);
+        const w = x(from + Math.abs(v)) - x1;
         parts.push(
-          `<rect x="${f1(x)}" y="${y}" width="${f1(Math.max(0, w - 1))}" height="${barH}" fill="${colors[j]}"><title>${escapeHtml(category)}, ${escapeHtml(s.name)}: ${escapeHtml(formatValue(v, chart.unit))}</title></rect>`,
+          `<rect x="${f1(x1)}" y="${y}" width="${f1(Math.max(0, w - 1))}" height="${barH}" fill="${colors[j]}"><title>${escapeHtml(category)}, ${escapeHtml(s.name)}: ${escapeHtml(formatValue(v, chart.unit))}</title></rect>`,
         );
         if (w > 44)
           parts.push(
-            `<text class="inbar" x="${f1(x + w / 2)}" y="${y + barH / 2}" text-anchor="middle" dominant-baseline="central">${formatValue(v)}</text>`,
+            `<text class="inbar" x="${f1(x1 + w / 2)}" y="${y + barH / 2}" text-anchor="middle" dominant-baseline="central">${formatValue(v)}</text>`,
           );
-        x += w;
       });
       parts.push(
-        `<text class="val" x="${f1(x + 7)}" y="${y + barH / 2}" dominant-baseline="central">${escapeHtml(formatValue(totals[i] ?? 0, chart.unit))}</text>`,
+        `<text class="val" x="${f1(x(pos) + 7)}" y="${y + barH / 2}" dominant-baseline="central">${escapeHtml(formatValue(total, chart.unit))}</text>`,
       );
     });
     return parts.join("");
@@ -107,8 +117,6 @@ function horizontalBars(chart: KitChartSpec, width: number): string {
   const k = chart.series.length;
   const barH = k === 1 ? 18 : 11;
   const rowH = k === 1 ? 34 : k * barH + (k - 1) * 3 + 18;
-  const max = Math.max(...chart.series.flatMap((s) => s.values), 0) || 1;
-  const innerW = width - left - 64;
   chart.categories.forEach((category, i) => {
     const groupH = k * barH + (k - 1) * 3;
     const y0 = 4 + i * rowH + (rowH - groupH) / 2;
@@ -117,15 +125,29 @@ function horizontalBars(chart: KitChartSpec, width: number): string {
     );
     chart.series.forEach((s, j) => {
       const v = s.values[i] ?? 0;
-      const w = Math.max(1, (Math.max(0, v) / max) * innerW);
+      const x1 = x(Math.min(0, v));
+      const w = Math.max(1, x(Math.max(0, v)) - x1);
       const y = y0 + j * (barH + 3);
+      // A negative bar keeps its value label right of the axis, clear of the category labels.
       parts.push(
-        `<rect x="${left}" y="${y}" width="${f1(w)}" height="${barH}" rx="2" fill="${colors[j]}"><title>${escapeHtml(category)}, ${escapeHtml(s.name)}: ${escapeHtml(formatValue(v, chart.unit))}</title></rect>`,
-        `<text class="${s.role === "baseline" ? "" : "val"}" x="${f1(left + w + 7)}" y="${y + barH / 2}" dominant-baseline="central">${escapeHtml(formatValue(v, chart.unit))}</text>`,
+        `<rect x="${f1(x1)}" y="${y}" width="${f1(w)}" height="${barH}" rx="2" fill="${colors[j]}"><title>${escapeHtml(category)}, ${escapeHtml(s.name)}: ${escapeHtml(formatValue(v, chart.unit))}</title></rect>`,
+        `<text class="${s.role === "baseline" ? "" : "val"}" x="${f1((v < 0 ? x0 : x1 + w) + 7)}" y="${y + barH / 2}" dominant-baseline="central">${escapeHtml(formatValue(v, chart.unit))}</text>`,
       );
     });
   });
   return parts.join("");
+}
+
+/** The positive and the negative end of one category's stack. */
+function stackEnds(series: Series[], i: number): [number, number] {
+  let pos = 0;
+  let neg = 0;
+  for (const s of series) {
+    const v = s.values[i] ?? 0;
+    if (v < 0) neg += v;
+    else pos += v;
+  }
+  return [pos, neg];
 }
 
 function verticalChart(chart: KitChartSpec, width: number, height: number): string {
@@ -137,8 +159,15 @@ function verticalChart(chart: KitChartSpec, width: number, height: number): stri
   const totals = chart.categories.map((_, i) =>
     chart.series.reduce((sum, s) => sum + (s.values[i] ?? 0), 0),
   );
-  const values = stacked ? totals : chart.series.flatMap((s) => s.values);
-  const dataMax = Math.max(...values, chart.reference?.value ?? Number.NEGATIVE_INFINITY);
+  const values = stacked
+    ? chart.categories.flatMap((_, i) => stackEnds(chart.series, i))
+    : chart.series.flatMap((s) => s.values);
+  // Bars grow from value 0, so a bar axis always includes it.
+  const dataMax = Math.max(
+    ...values,
+    isBar ? 0 : Number.NEGATIVE_INFINITY,
+    chart.reference?.value ?? Number.NEGATIVE_INFINITY,
+  );
   const dataMin = chart.yMin ?? Math.min(0, ...values);
   const { lo, hi, ticks, decimals } = niceTicks(dataMin, dataMax);
   const tick = (v: number) =>
@@ -152,12 +181,13 @@ function verticalChart(chart: KitChartSpec, width: number, height: number): stri
   const innerH = height - top - bottom;
   const y = (v: number) =>
     top + innerH - ((Math.min(hi, Math.max(lo, v)) - lo) / (hi - lo)) * innerH;
+  const zero = isBar ? Math.min(hi, Math.max(lo, 0)) : lo;
   const parts: string[] = [];
 
   ticks.forEach((t, i) => {
     const last = i === ticks.length - 1;
     parts.push(
-      `<line class="${t === lo ? "axis" : "grid"}" x1="${left}" x2="${left + innerW}" y1="${f1(y(t))}" y2="${f1(y(t))}" />`,
+      `<line class="${t === zero ? "axis" : "grid"}" x1="${left}" x2="${left + innerW}" y1="${f1(y(t))}" y2="${f1(y(t))}" />`,
       `<text x="${left - 8}" y="${f1(y(t))}" text-anchor="end" dominant-baseline="central">${escapeHtml(last ? topTick : tick(t))}</text>`,
     );
   });
@@ -173,24 +203,28 @@ function verticalChart(chart: KitChartSpec, width: number, height: number): stri
         parts.push(
           `<text x="${f1(cx)}" y="${top + innerH + 17}" text-anchor="middle">${escapeHtml(category)}</text>`,
         );
-      let acc = lo;
+      let pos = 0;
+      let neg = 0;
       chart.series.forEach((s, j) => {
         const v = s.values[i] ?? 0;
         const x = stacked ? cx - groupW / 2 : cx - groupW / 2 + j * (barW + 2);
-        const yTop = stacked ? y(acc + v) : y(v);
-        const yBase = stacked ? y(acc) : y(lo);
-        acc += v;
+        // Positive segments stack up from 0, negative ones down from 0.
+        const from = stacked ? (v < 0 ? neg : pos) : 0;
+        const yTop = y(Math.max(from, from + v));
+        const yBase = y(Math.min(from, from + v));
+        if (v < 0) neg += v;
+        else pos += v;
         parts.push(
           `<rect x="${f1(x)}" y="${f1(yTop)}" width="${f1(barW)}" height="${f1(Math.max(0, yBase - yTop))}" rx="${stacked ? 0 : 2}" fill="${colors[j]}"><title>${escapeHtml(category)}, ${escapeHtml(s.name)}: ${escapeHtml(formatValue(v, chart.unit))}</title></rect>`,
         );
         if (!stacked && n * k <= 14 && barW >= 22)
           parts.push(
-            `<text class="${s.role === "baseline" ? "" : "val"}" x="${f1(x + barW / 2)}" y="${f1(yTop - 6)}" text-anchor="middle">${formatValue(v)}</text>`,
+            `<text class="${s.role === "baseline" ? "" : "val"}" x="${f1(x + barW / 2)}" y="${f1(v < 0 ? yBase + 14 : yTop - 6)}" text-anchor="middle">${formatValue(v)}</text>`,
           );
       });
       if (stacked)
         parts.push(
-          `<text class="val" x="${f1(cx)}" y="${f1(y(lo + (totals[i] ?? 0)) - 6)}" text-anchor="middle">${escapeHtml(formatValue(totals[i] ?? 0, chart.unit))}</text>`,
+          `<text class="val" x="${f1(cx)}" y="${f1(y(pos) - 6)}" text-anchor="middle">${escapeHtml(formatValue(totals[i] ?? 0, chart.unit))}</text>`,
         );
     });
   } else {

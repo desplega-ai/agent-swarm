@@ -116,6 +116,99 @@ export const pageKit: Scenario = {
         "keyboard navigation and one slide per printed page",
       );
 
+      // ── Signed bar values grow from 0, in both orientations, stacked or not ──────────
+      const signedChart = (title: string, horizontal: boolean, stacked: boolean) => ({
+        type: "Chart",
+        props: {
+          title,
+          chart: {
+            type: "bar",
+            categories: ["a", "b", "c"],
+            series: stacked
+              ? [
+                  { name: "S", values: [-10, 0, 10] },
+                  { name: "T", values: [5, -5, 5] },
+                ]
+              : [{ name: "S", values: [-10, 0, 10] }],
+            horizontal,
+            stacked,
+          },
+        },
+      });
+      const signed = await createKitPage(session, `kit-signed-${ctx.nonce}`, {
+        template: "report",
+        slots: {
+          header: { type: "Header", props: { title: "Signed bars" } },
+          sections: [
+            {
+              type: "Section",
+              children: [
+                signedChart("vertical", false, false),
+                signedChart("horizontal", true, false),
+                signedChart("vertical stacked", false, true),
+                signedChart("horizontal stacked", true, true),
+              ],
+            },
+          ],
+        },
+      });
+      const signedHtml = await served(ctx, signed.id);
+      const chartRects = (title: string) => {
+        const svg = signedHtml.split(`aria-label="${title}"`)[1]?.split("</svg>")[0] ?? "";
+        const rects = new Map<string, { x: number; y: number; w: number; h: number }>();
+        for (const m of svg.matchAll(
+          /<rect x="([-\d.]+)" y="([-\d.]+)" width="([-\d.]+)" height="([-\d.]+)"[^>]*><title>([^<]*)<\/title>/g,
+        ))
+          rects.set(m[5] as string, { x: +m[1]!, y: +m[2]!, w: +m[3]!, h: +m[4]! });
+        return (label: string) => {
+          const r = rects.get(label);
+          expect(r !== undefined, `${title}: a bar titled "${label}"`);
+          return r as { x: number; y: number; w: number; h: number };
+        };
+      };
+      const near = (a: number, b: number) => Math.abs(a - b) <= 1.1;
+      {
+        const bar = chartRects("vertical");
+        const [neg, pos] = [bar("a, S: -10"), bar("c, S: 10")];
+        expect(
+          neg.h > 0 && near(neg.h, pos.h) && near(neg.y, pos.y + pos.h),
+          `vertical: -10 hangs below the 0 line that 10 stands on: ${JSON.stringify({ neg, pos })}`,
+        );
+        expect(bar("b, S: 0").h === 0, "vertical: a 0 value draws no bar");
+      }
+      {
+        const bar = chartRects("horizontal");
+        const [neg, pos] = [bar("a, S: -10"), bar("c, S: 10")];
+        expect(
+          neg.w > 1 && near(neg.w, pos.w) && near(neg.x + neg.w, pos.x),
+          `horizontal: -10 grows left of the 0 axis that 10 starts from: ${JSON.stringify({ neg, pos })}`,
+        );
+      }
+      {
+        const bar = chartRects("vertical stacked");
+        const [negA, posA, negB] = [bar("a, S: -10"), bar("a, T: 5"), bar("b, T: -5")];
+        expect(
+          negA.h > 0 && near(negA.h, posA.h * 2) && near(negA.y, posA.y + posA.h),
+          `vertical stacked: -10 and 5 split at 0: ${JSON.stringify({ negA, posA })}`,
+        );
+        expect(
+          near(negB.y, negA.y) && near(negB.h, posA.h),
+          `vertical stacked: -5 hangs from 0: ${JSON.stringify({ negB, negA })}`,
+        );
+      }
+      {
+        const bar = chartRects("horizontal stacked");
+        const [negA, posA, negB] = [bar("a, S: -10"), bar("a, T: 5"), bar("b, T: -5")];
+        expect(
+          negA.w > 0 && near(negA.w, (posA.w + 1) * 2 - 1) && near(negA.x + negA.w + 1, posA.x),
+          `horizontal stacked: -10 and 5 split at 0: ${JSON.stringify({ negA, posA })}`,
+        );
+        expect(
+          near(negB.x + negB.w + 1, posA.x),
+          `horizontal stacked: -5 ends at 0: ${JSON.stringify({ negB, posA })}`,
+        );
+      }
+
       // ── The page theme still restyles a kit page ──────────────────────────────────────
       const themed = await createKitPage(
         session,
