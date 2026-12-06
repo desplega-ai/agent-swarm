@@ -430,6 +430,7 @@ export function harnessModelMismatch(
     if (name === section) continue;
     if (other?.models && Object.hasOwn(other.models, bare)) return fail();
   }
+  if (isAntigravityGoogleModel(bare)) return fail();
   return null;
 }
 
@@ -463,6 +464,7 @@ function grokModelMismatch(
     if (name === "xai") continue;
     if (other?.models && Object.hasOwn(other.models, bare)) return fail();
   }
+  if (isAntigravityGoogleModel(bare)) return fail();
   return null;
 }
 
@@ -504,6 +506,11 @@ function fxModelMismatch(
         `A bare id runs on OpenAI (OPENAI_API_KEY), and "${id}" is in the ${name} catalog, not openai. ${FX_ROUTES_HINT}`,
       );
     }
+  }
+  if (isAntigravityGoogleModel(id)) {
+    return fail(
+      `A bare id runs on OpenAI (OPENAI_API_KEY), and "${id}" is a Google Antigravity model, not openai. ${FX_ROUTES_HINT}`,
+    );
   }
   return null;
 }
@@ -554,6 +561,11 @@ function antigravityModelMismatch(
     }
   }
   return null;
+}
+
+function isAntigravityGoogleModel(id: string): boolean {
+  const base = antigravityBaseModelId(id).toLowerCase();
+  return ANTIGRAVITY_MODELS.some((m) => m.vendor === "google" && m.id === base);
 }
 
 function isClaudeShortname(
