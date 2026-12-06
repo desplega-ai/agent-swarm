@@ -195,7 +195,7 @@ function isForeignRow(row: ActiveSession | null, agentId: string): boolean {
  * while offered or in review, else the assignee). A pool trigger's synthetic id
  * names no task and passes.
  */
-async function holdsTask(agentId: string, taskId: string): Promise<boolean> {
+export async function holdsTask(agentId: string, taskId: string): Promise<boolean> {
   const task = await getTaskById(taskId);
   if (!task) return true;
   const offerOpen = task.status === "offered" || task.status === "reviewing";
