@@ -11,6 +11,7 @@ import {
   resetAzureDevOpsBotIdCache,
   teardownAzureDevOpsOutbound,
 } from "../azure-devops";
+import { AGENT_TOUCH_MIN_INTERVAL_MS } from "../be/api-drain";
 import {
   getAgentById,
   getInboxSummary,
@@ -71,6 +72,7 @@ import {
   getPathSegments,
   jsonError,
   parseQueryParams,
+  writeJsonBody,
 } from "./utils";
 
 /**
@@ -417,6 +419,11 @@ const RUNTIME_HEADER_DOC =
   "Workers may send `X-Runtime-Instance-ID`, the per-boot identifier of the calling process. " +
   "It is ignored unless MULTI_RUNTIME_ENABLED is set.";
 
+function isFreshPing(lastUpdatedAt: string, now: number = Date.now()): boolean {
+  const age = now - Date.parse(lastUpdatedAt);
+  return age >= 0 && age < AGENT_TOUCH_MIN_INTERVAL_MS;
+}
+
 const pingRoute = route({
   method: "post",
   path: "/ping",
@@ -515,9 +522,7 @@ export async function handleCore(
 
   if (req.url === "/openapi.json") {
     const version = (await Bun.file("package.json").json()).version;
-    const spec = generateOpenApiSpec({ version });
-    res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(spec);
+    writeJsonBody(res, 200, generateOpenApiSpec({ version }));
     return true;
   }
 
@@ -816,8 +821,11 @@ export async function handleCore(
           status = "waiting_for_credentials";
         }
 
-        // An unchanged status only bumps `lastUpdatedAt`: no re-read, no agent_log row.
-        await updateAgentStatus(agent.id, status, { previous: agent });
+        // An unchanged status only bumps `lastUpdatedAt`: no re-read, no agent_log row,
+        // and no write at all while the last bump is still fresh.
+        if (status !== agent.status || !isFreshPing(agent.lastUpdatedAt)) {
+          await updateAgentStatus(agent.id, status, { previous: agent });
+        }
 
         return true;
       });

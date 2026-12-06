@@ -30,6 +30,13 @@ const DRAIN_CHECK_INTERVAL_MS = 500;
  */
 const LIVE_WORKER_WINDOW_MS = 30_000;
 
+/**
+ * A liveness touch (`/ping`, poll-count reset) skips its `lastUpdatedAt` write
+ * when the row was touched this recently. Kept well under the live-worker window
+ * above: a worker pinging every 2 s then reads at most ~12 s stale.
+ */
+export const AGENT_TOUCH_MIN_INTERVAL_MS = 10_000;
+
 let drainStartedAt: number | null = null;
 
 export function isApiDraining(): boolean {

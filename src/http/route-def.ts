@@ -9,6 +9,7 @@ import {
   parseBody,
   RequestBodyParseError,
   RequestBodyTooLargeError,
+  writeJsonBody,
 } from "./utils";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -422,8 +423,7 @@ export function route<
           }
         }
       }
-      res.writeHead(code, { "Content-Type": "application/json" });
-      res.end(JSON.stringify(data));
+      writeJsonBody(res, code, JSON.stringify(data));
     },
 
     match(method, pathSegments) {

@@ -14,6 +14,7 @@ import type {
 } from "../../types";
 import { AgentAvatarSchema, AgentSlackIconSchema } from "../../types";
 import { isEnvFlagEnabled } from "../../utils/env-flag";
+import { AGENT_TOUCH_MIN_INTERVAL_MS } from "../api-drain";
 import { memoizedRead } from "../request-memo";
 import { getStorage } from "../storage";
 
@@ -459,7 +460,8 @@ export async function incrementEmptyPollCount(agentId: string): Promise<number> 
  * Called when a task is assigned or agent re-registers.
  */
 export async function resetEmptyPollCount(agentId: string): Promise<void> {
-  await agentsRepo().resetEmptyPollCount(agentId);
+  const touchedSince = new Date(Date.now() - AGENT_TOUCH_MIN_INTERVAL_MS).toISOString();
+  await agentsRepo().resetEmptyPollCount(agentId, touchedSince);
 }
 
 /**
