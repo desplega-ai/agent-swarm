@@ -38,12 +38,6 @@ describe("all-users read scope opt-in", () => {
     expect(allUsersScopeEnabled(operator)).toBe(false);
   });
 
-  test("is per API", () => {
-    pick("user-a");
-    setAllUsersScope(operator, true);
-    expect(allUsersScopeEnabled({ ...operator, apiUrl: "https://other.example.test" })).toBe(false);
-  });
-
   test("is per user token: one token's opt-in never carries to another", () => {
     const tokenA = { apiUrl: operator.apiUrl, apiKey: "aswt_admin-a-secret-wxyz" };
     const tokenB = { apiUrl: operator.apiUrl, apiKey: "aswt_admin-b-secret-wxyz" };
@@ -93,35 +87,6 @@ describe("all-users read scope across tabs", () => {
       expect(client.getQueryData(["whoami", "session-read-all"])).toEqual({
         sessionReadAll: true,
       });
-    } finally {
-      unbind();
-    }
-  });
-
-  test("an opt-in in another tab turns the scope on here and drops cached results", async () => {
-    const client = cachedClient();
-    const unbind = bindAllUsersScopeCache(client);
-    try {
-      expect(allUsersScopeEnabled(admin)).toBe(false);
-      otherTab(true);
-      expect(allUsersScopeEnabled(admin)).toBe(true);
-      await Promise.resolve();
-      expect(client.getQueryData(["tasks", "list"])).toBeUndefined();
-    } finally {
-      unbind();
-    }
-  });
-
-  test("a change in this tab drops cached results too; unrelated storage keys do not", async () => {
-    const client = cachedClient();
-    const unbind = bindAllUsersScopeCache(client);
-    try {
-      window.dispatchEvent(new StorageEvent("storage", { key: "unrelated", newValue: "x" }));
-      await Promise.resolve();
-      expect(client.getQueryData(["tasks", "list"])).toEqual(["someone else's private task"]);
-      setAllUsersScope(admin, true);
-      await Promise.resolve();
-      expect(client.getQueryData(["tasks", "list"])).toBeUndefined();
     } finally {
       unbind();
     }

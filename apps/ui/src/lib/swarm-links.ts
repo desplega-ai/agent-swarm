@@ -262,7 +262,7 @@ function external(
  * a trailing slash, lowercased host, no query and no fragment. Null for a
  * value that is not an http(s) URL.
  */
-export function normalizeLinkUrl(raw: string): string | null {
+function normalizeLinkUrl(raw: string): string | null {
   let url: URL;
   try {
     url = new URL(raw.trim());
@@ -275,7 +275,7 @@ export function normalizeLinkUrl(raw: string): string | null {
 }
 
 /** Every http(s) URL a text names (bare, in markdown or in Slack `<url|label>`), normalized. */
-export function linkedUrls(text: string | null | undefined): Set<string> {
+function linkedUrls(text: string | null | undefined): Set<string> {
   const found = new Set<string>();
   for (const match of (text ?? "").matchAll(/https?:\/\/[^\s<>()[\]"'`|]+/gi)) {
     const normalized = normalizeLinkUrl(match[0].replace(/[.,;:!?*_~]+$/, ""));

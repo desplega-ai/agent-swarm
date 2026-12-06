@@ -114,7 +114,7 @@ function isWhoamiRequest(url: string, origin: string): boolean {
 }
 
 /** Whether a 403 body is a route admission refusal (the role lacks the permission). */
-export function isAdmissionRefusal(body: unknown): boolean {
+function isAdmissionRefusal(body: unknown): boolean {
   const error = (body as { error?: unknown } | null)?.error;
   return typeof error === "string" && error.startsWith("Forbidden: admission");
 }

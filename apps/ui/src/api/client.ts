@@ -376,7 +376,7 @@ export class InviteApiError extends Error {
  * `status` tells a 403 (this credential may not answer) from a 409 (already
  * resolved, or this responder already answered).
  */
-export class ApprovalRespondError extends Error {
+class ApprovalRespondError extends Error {
   readonly status: number;
   constructor(message: string, status: number) {
     super(message);

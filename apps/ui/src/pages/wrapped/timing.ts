@@ -1,12 +1,12 @@
 /** The setup beat (the joke) of a slide. */
 export const INTRO_MS = 2600;
 /** The longest a slide shows its data. A short story keeps this pace. */
-export const SLIDE_MS_MAX = 7200;
+const SLIDE_MS_MAX = 7200;
 /** The shortest: a long story speeds up to here and no further. */
-export const SLIDE_MS_MIN = 5500;
+const SLIDE_MS_MIN = 5500;
 
 /** The song is 3:26 (`audio/track.mp3`). */
-export const SONG_MS = 206_000;
+const SONG_MS = 206_000;
 /** The song still has this much to play when the last slide (the receipt) arrives. */
 const TAIL_MS = 10_000;
 /** About how long a viewer takes to pick a person. */

@@ -71,7 +71,7 @@ function keyPart(value: string): string {
   return encodeURIComponent(value);
 }
 
-export function isPanelHiddenOn(pathname: string): boolean {
+function isPanelHiddenOn(pathname: string): boolean {
   return HIDDEN_ROUTES.some((pattern) => matchPath(pattern, pathname) !== null);
 }
 

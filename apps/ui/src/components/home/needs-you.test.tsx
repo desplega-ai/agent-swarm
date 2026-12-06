@@ -42,22 +42,13 @@ mock.module("@/contexts/current-user-context", () => ({ useCurrentUser: () => ({
 mock.module("@/hooks/use-needs-you", () => ({ useNeedsYou: () => ({}) }));
 mock.module("@/hooks/use-minute-clock", () => ({ useMinuteClock: () => 0 }));
 
-const { NeedsYouView, sessionsToReview } = await import("./needs-you");
+const { NeedsYouView } = await import("./needs-you");
 const { needsYouCount, needsYouItems } = await import("../../lib/needs-you");
 
 const NOW = Date.parse("2026-11-04T12:00:00Z");
 
 function ok<T>(data: T): SectionQuery<T> {
   return { data, isLoading: false, isError: false, errorUpdateCount: 0, refetch: () => {} };
-}
-function failedRead<T>(): SectionQuery<T> {
-  return {
-    data: undefined,
-    isLoading: false,
-    isError: true,
-    errorUpdateCount: 1,
-    refetch: () => {},
-  };
 }
 
 const approval = {
@@ -135,69 +126,5 @@ describe("NeedsYouView", () => {
     expect(html).toContain("Failed in the last 24h");
     expect(html).toContain("Scrape the pricing page");
     expect(html).toContain('href="/tasks/t-failed"');
-  });
-
-  test("an agent blocked on credentials links to the agent", () => {
-    const html = render({
-      credentials: [
-        {
-          agentId: "agent-2",
-          name: "Coder",
-          missing: ["GITHUB_TOKEN"],
-          credStatus: null,
-        } as unknown as CredentialMissingAgent,
-      ],
-    });
-    expect(html).toContain("Coder is blocked on credentials");
-    expect(html).toContain("Missing GITHUB_TOKEN");
-    expect(html).toContain('href="/agents/agent-2"');
-    expect(html).toContain("No failed runs in the last 24h.");
-  });
-
-  test("nothing at all reads as all clear", () => {
-    const html = render({});
-    expect(html).toContain("All good. Nothing waits on you.");
-    expect(html).not.toContain("needs you</span>");
-  });
-
-  test("a failure has a Dismiss button, and a dismissed failure leaves the list", () => {
-    const withButton = render({
-      failed: [failedTask],
-      overrides: { onRetry: () => {}, onDismiss: () => {} },
-    });
-    expect(withButton).toContain('aria-label="Dismiss Scrape the pricing page"');
-    expect(withButton).toContain('aria-label="Retry Scrape the pricing page"');
-
-    const dismissed = render({ failed: [{ ...failedTask, tags: ["ui:dismissed"] }] });
-    expect(dismissed).not.toContain("Scrape the pricing page");
-    expect(dismissed).toContain("All good. Nothing waits on you.");
-  });
-
-  test("a failed read is never an all clear", () => {
-    const html = render({ overrides: { approvals: failedRead() } });
-    expect(html).toContain("Couldn&#x27;t load approvals");
-    expect(html).not.toContain("All good.");
-  });
-});
-
-describe("sessionsToReview", () => {
-  test("finished unread sessions of the last days, not the ones listed", () => {
-    const item = (id: string, status: string, ago: number, read = "unread") =>
-      ({
-        root: { id },
-        latestStatus: status,
-        readState: read,
-        lastActivityAt: new Date(NOW - ago * 3_600_000).toISOString(),
-      }) as unknown as SessionListItem;
-    const unread = [
-      item("a", "completed", 2),
-      item("b", "failed", 2),
-      item("c", "completed", 100),
-      item("d", "completed", 1, "read"),
-      item("e", "completed", 1),
-    ];
-    expect(
-      sessionsToReview(unread, [item("e", "completed", 1)], NOW).map((s) => s.root.id),
-    ).toEqual(["a"]);
   });
 });

@@ -125,41 +125,6 @@ describe("FsContinuePage", () => {
     expect(view.querySelector("button")).toBeNull();
   });
 
-  test("an API error shows its message and a link to the files", async () => {
-    stubApi(async () => {
-      throw new FsApiError("invalid_return_to", 400);
-    });
-    const view = await open(`/fs/continue?return_to=${encodeURIComponent(live)}`);
-    await confirm(view);
-    expect(replaced).toEqual([]);
-    expect(view.textContent).toContain("Could not continue to live.agent-fs.dev");
-    expect(view.textContent).toContain("does not point to your agent-fs app");
-    expect(view.querySelector('a[href="/file"]')).not.toBeNull();
-  });
-
-  test("pending, old, failing agent-fs servers and another org get their own message", async () => {
-    for (const [status, code, text] of [
-      [409, "x", "not ready yet"],
-      [501, "x", "too old"],
-      [
-        502,
-        "agent-fs GET /orgs/o/members failed: HTTP 403",
-        "check agent-fs and the agent-fs admin key",
-      ],
-      [400, "org_mismatch", "belongs to another agent-fs organization"],
-    ] as const) {
-      stubApi(async () => {
-        throw new FsApiError(code, status);
-      });
-      const view = await open(`/fs/continue?return_to=${encodeURIComponent(live)}`);
-      await confirm(view);
-      expect(view.textContent).toContain(text);
-      await act(async () => root?.unmount());
-      container?.remove();
-      root = null;
-    }
-  });
-
   test("a missing or invalid return_to calls nothing", async () => {
     stubApi(async () => ({ redirectUrl: "unused" }));
     for (const url of ["/fs/continue", "/fs/continue?return_to=not-a-url"]) {

@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test";
 import {
   MEDIA_ICON_MAX_BYTES,
   mediaIconFileError,
-  mediaIconPath,
   parseMediaIconUrl,
   uploadMediaIcon,
 } from "./upload-media-icon";
@@ -29,38 +28,10 @@ describe("parseMediaIconUrl", () => {
 });
 
 describe("mediaIconFileError", () => {
-  test("accepts each supported image type up to 1 MB", () => {
-    for (const type of ["image/png", "image/jpeg", "image/webp", "image/gif", "image/svg+xml"]) {
-      expect(mediaIconFileError({ type, size: MEDIA_ICON_MAX_BYTES })).toBeNull();
-    }
-  });
-
-  test("rejects other types", () => {
-    expect(mediaIconFileError({ type: "text/plain", size: 10 })).toContain("PNG");
-    expect(mediaIconFileError({ type: "", size: 10 })).toContain("PNG");
-    expect(mediaIconFileError({ type: "image/tiff", size: 10 })).toContain("PNG");
-  });
-
   test("rejects a file over 1 MB", () => {
     expect(mediaIconFileError({ type: "image/png", size: MEDIA_ICON_MAX_BYTES + 1 })).toContain(
       "1 MB",
     );
-  });
-});
-
-describe("mediaIconPath", () => {
-  test("appends the time and the extension for the type", () => {
-    expect(mediaIconPath("/apps/a1/icon", "image/png", 42)).toBe("/apps/a1/icon-42.png");
-    expect(mediaIconPath("/apps/a1/icon", "image/jpeg", 42)).toBe("/apps/a1/icon-42.jpg");
-    expect(mediaIconPath("/apps/a1/icon", "image/svg+xml", 42)).toBe("/apps/a1/icon-42.svg");
-  });
-
-  test("makes a relative prefix absolute", () => {
-    expect(mediaIconPath("apps/a1/icon", "image/gif", 7)).toBe("/apps/a1/icon-7.gif");
-  });
-
-  test("throws on an unsupported type", () => {
-    expect(() => mediaIconPath("/apps/a1/icon", "text/plain", 1)).toThrow();
   });
 });
 

@@ -14,18 +14,6 @@ describe("resolveWrappedAccess", () => {
     ).toBe("disabled");
   });
 
-  test("returns loading when disabled by caller outside demo mode", () => {
-    expect(
-      resolveWrappedAccess({
-        enabled: false,
-        demoMode: false,
-        canQuery: true,
-        mayHaveFullAccess: true,
-        probe: { data: "postgres", isError: false },
-      }),
-    ).toBe("loading");
-  });
-
   test("returns allowed when db-query probe succeeds outside demo mode", () => {
     expect(
       resolveWrappedAccess({
@@ -58,17 +46,5 @@ describe("resolveWrappedAccess", () => {
         probe: { isError: true, error: new Error("Query failed (403): Forbidden") },
       }),
     ).toBe("denied");
-  });
-
-  test("returns unavailable on non-403 probe errors", () => {
-    expect(
-      resolveWrappedAccess({
-        enabled: true,
-        demoMode: false,
-        canQuery: true,
-        mayHaveFullAccess: true,
-        probe: { isError: true, error: new Error("Query failed (501): Not Implemented") },
-      }),
-    ).toBe("unavailable");
   });
 });

@@ -14,7 +14,7 @@ export function allTasksTerminal(tasks: { status: AgentTaskStatus }[]): boolean 
 }
 
 /** Session poll cadence while any task in the chain is active; matches `ChainOfThought`. */
-export const SESSION_ACTIVE_POLL_MS = 4000;
+const SESSION_ACTIVE_POLL_MS = 4000;
 /** Session poll cadence once the chain settles; matches the QueryClient default in `app/providers.tsx`. */
 export const SESSION_SETTLED_POLL_MS = 10_000;
 

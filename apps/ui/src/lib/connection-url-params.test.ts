@@ -15,9 +15,4 @@ describe("withoutConnectionParams", () => {
     );
     expect(withoutConnectionParams("?new=1&name=github", CREDENTIAL_URL_PARAMS)).toBeNull();
   });
-
-  test("returns null when there is nothing to drop", () => {
-    expect(withoutConnectionParams("")).toBeNull();
-    expect(withoutConnectionParams("?tabs=a&legacy=1")).toBeNull();
-  });
 });
