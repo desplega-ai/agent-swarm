@@ -11,7 +11,6 @@ import {
   getLeadAgent,
   getPage,
   getPageBySlug,
-  getPageSummary,
   getPageVersion,
   getPageVersions,
   listAllPages,
@@ -840,12 +839,21 @@ export async function handlePages(
   if (getPageMetaRoute.match(req.method, pathSegments)) {
     const parsed = await getPageMetaRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
-    const page = await getPageSummary(parsed.params.id);
-    if (!page) {
+    const full = await getPage(parsed.params.id);
+    if (!full) {
       res.writeHead(404);
       res.end();
       return true;
     }
+    // The list row: no body, password hash or design fields.
+    const {
+      body: _body,
+      passwordHash: _passwordHash,
+      theme: _theme,
+      themeTokens: _themeTokens,
+      designVersion: _designVersion,
+      ...page
+    } = full;
     // Same object-level rule as GET /api/pages/:id.
     if (myAgentId && page.agentId !== myAgentId) {
       jsonError(res, "Page belongs to another agent", 403);

@@ -6742,13 +6742,6 @@ export async function getPage(id: string): Promise<Page | null> {
   return row ? rowToPage(row) : null;
 }
 
-/** `getPage` without the body and design fields: the `/api/pages` list row of one page. */
-export async function getPageSummary(id: string): Promise<PageSummary | null> {
-  // shortcut: the repo reads the whole row (body included) and the mapper drops it; add a slim select if this read gets hot.
-  const row = await getStorage().repos.pages.findPage(id);
-  return row ? rowToPageSummary(row) : null;
-}
-
 export async function getPageBySlug(agentId: string, slug: string): Promise<Page | null> {
   const row = await getStorage().repos.pages.findPageBySlug(agentId, slug);
   return row ? rowToPage(row) : null;
