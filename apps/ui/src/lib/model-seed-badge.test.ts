@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { ModelProfileSeedDefaults } from "../api/types";
 import {
+  canResetGroupSeed,
   canResetProfileSeed,
   groupSeedBadge,
   isTierSeed,
@@ -46,6 +47,20 @@ describe("groupSeedBadge", () => {
     expect(groupSeedBadge(seed("default"))?.label).toBe("Default");
     expect(groupSeedBadge(seed("edited"))?.label).toBe("Differs from default");
     expect(groupSeedBadge({ seed: null })).toBeNull();
+  });
+
+  test("only a seed group that differs from default resets", () => {
+    const seed = (state: "default" | "edited") => ({
+      seed: {
+        source: "tier" as const,
+        tier: "smart" as const,
+        state,
+        defaults: { description: "x", members: ["claude-smart"] },
+      },
+    });
+    expect(canResetGroupSeed(seed("edited"))).toBe(true);
+    expect(canResetGroupSeed(seed("default"))).toBe(false);
+    expect(canResetGroupSeed({ seed: null })).toBe(false);
   });
 });
 

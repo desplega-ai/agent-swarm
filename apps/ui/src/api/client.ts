@@ -651,6 +651,49 @@ class ApiClient {
     return modelsResponse<{ groups: SwarmModelGroup[] }>(res, "Failed to fetch model groups");
   }
 
+  async createModelGroup(input: {
+    name: string;
+    description: string | null;
+    members: string[];
+  }): Promise<SwarmModelGroup> {
+    const res = await fetch(`${this.getBaseUrl()}/api/model-groups`, {
+      method: "POST",
+      headers: this.getHeaders(),
+      body: JSON.stringify(input),
+    });
+    return modelsResponse<SwarmModelGroup>(res, "Failed to create model group");
+  }
+
+  /** The description only: the name is fixed and members go through `setModelGroupMembers`. */
+  async updateModelGroupDescription(
+    name: string,
+    description: string | null,
+  ): Promise<SwarmModelGroup> {
+    const res = await fetch(`${this.getBaseUrl()}/api/model-groups/${encodeURIComponent(name)}`, {
+      method: "PATCH",
+      headers: this.getHeaders(),
+      body: JSON.stringify({ description }),
+    });
+    return modelsResponse<SwarmModelGroup>(res, "Failed to update model group");
+  }
+
+  /** Replaces the whole ordered member list, so it also reorders. */
+  async setModelGroupMembers(name: string, members: string[]): Promise<SwarmModelGroup> {
+    const res = await fetch(
+      `${this.getBaseUrl()}/api/model-groups/${encodeURIComponent(name)}/members`,
+      { method: "PUT", headers: this.getHeaders(), body: JSON.stringify({ members }) },
+    );
+    return modelsResponse<SwarmModelGroup>(res, "Failed to set model group members");
+  }
+
+  async deleteModelGroup(name: string): Promise<void> {
+    const res = await fetch(`${this.getBaseUrl()}/api/model-groups/${encodeURIComponent(name)}`, {
+      method: "DELETE",
+      headers: this.getHeaders(),
+    });
+    await modelsResponse<{ deleted: true }>(res, "Failed to delete model group");
+  }
+
   /** Whether the agent, on its saved harness, can run the profile. Read-only. */
   async fetchModelProfileCheck(agentId: string, profile: string): Promise<ModelProfileCheckResult> {
     const query = new URLSearchParams({ profile });
