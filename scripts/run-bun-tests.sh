@@ -123,15 +123,22 @@ if [[ "$is_ci" -eq 0 ]]; then
     esac
   done
 
-  # Reserve the unlocked, unthrottled fast path for a single existing test file.
-  # Directories (e.g. `src/tests/`) and substring filters (e.g. `auth`) can match
-  # many files and must run through the shared lock and worker cap.
+  # Reserve the unlocked, unthrottled fast path for a single explicit test file
+  # path (leading `/`, `./`, or `../`). Bare filenames (e.g. `one.test.ts`),
+  # unanchored relative paths (e.g. `suite/one.test.ts`), directories, and
+  # substring filters are treated by `bun test` as filters that can match
+  # multiple files, so they must run through the shared lock and worker cap.
   is_single_test_file=0
+  single_test_re='(^|[._])(test|spec)\.[cm]?[jt]sx?$'
   if [[ "$positional_count" -eq 1 && -f "$first_positional" ]]; then
-    first_base="${first_positional##*/}"
-    if [[ "$first_base" =~ (^|[._])(test|spec)\.[cm]?[jt]sx?$ ]]; then
-      is_single_test_file=1
-    fi
+    case "$first_positional" in
+      /*|./*|../*)
+        first_base="${first_positional##*/}"
+        if [[ "$first_base" =~ $single_test_re ]]; then
+          is_single_test_file=1
+        fi
+        ;;
+    esac
   fi
 
   is_suite=0
