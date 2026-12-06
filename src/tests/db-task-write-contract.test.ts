@@ -271,6 +271,7 @@ value:getAgentHarnessProviders
 value:getAgentMailInboxMapping
 value:getAgentMailInboxMappingsByAgent
 value:getAgentMcpServers
+value:getAgentNamesByIds
 value:getAgentSkills
 value:getAgentStatusCounts
 value:getAgentWithTasks
