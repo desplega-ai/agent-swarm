@@ -523,7 +523,7 @@ export async function handleCore(
 
   if (req.url === "/openapi.json") {
     const version = (await Bun.file("package.json").json()).version;
-    writeJsonBody(res, 200, generateOpenApiSpec({ version }));
+    writeJsonBody(res, 200, generateOpenApiSpec({ version }), true);
     return true;
   }
 

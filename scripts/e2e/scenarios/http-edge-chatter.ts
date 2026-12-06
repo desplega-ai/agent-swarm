@@ -53,6 +53,10 @@ export const httpEdgeChatter: Scenario = {
     }
     const wildcard = await openapi("*");
     expect(wildcard.headers.get("content-encoding") === "gzip", `Accept-Encoding "*" allows gzip`);
+    expect(
+      gunzipSync(Buffer.from(await wildcard.arrayBuffer())).equals(plain),
+      "a repeat gzip request gets the same spec bytes (cached compression)",
+    );
 
     // ── preflight cache ──────────────────────────────────────────────────────
     const preflight = await fetch(`${ctx.baseUrl}/ping`, {

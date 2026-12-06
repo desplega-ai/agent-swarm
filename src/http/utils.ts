@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { gzipSync } from "node:zlib";
+import { gzip } from "node:zlib";
 import { getActiveTaskCount } from "../be/db";
 import type { SwarmSpan } from "../otel";
 import { isEnvFlagEnabled } from "../utils/env-flag";
@@ -552,12 +552,21 @@ export function acceptsGzip(acceptEncoding: string | string[] | undefined): bool
   return star === true;
 }
 
+/** Last gzip of a `cacheGzip` body: the static OpenAPI spec is served unauthenticated. */
+let gzipCache: { body: string; gzipped: Buffer } | undefined;
+
 /**
  * Write a serialized JSON body, gzipped when it is large enough and the request
  * allows it. The request comes from `res.req`; a response without one (unit
- * fakes) is sent uncompressed.
+ * fakes) is sent uncompressed. `cacheGzip` reuses the last compressed bytes for
+ * an identical body; pass it only for a body that rarely changes.
  */
-export function writeJsonBody(res: ServerResponse, status: number, body: string): void {
+export function writeJsonBody(
+  res: ServerResponse,
+  status: number,
+  body: string,
+  cacheGzip = false,
+): void {
   if (!res.req || Buffer.byteLength(body) < GZIP_MIN_BYTES) {
     res.writeHead(status, { "Content-Type": "application/json" });
     res.end(body);
@@ -566,10 +575,25 @@ export function writeJsonBody(res: ServerResponse, status: number, body: string)
   // The body now depends on Accept-Encoding; keep any Vary the CORS layer set.
   const vary = res.getHeader("Vary");
   res.setHeader("Vary", vary ? `${vary}, Accept-Encoding` : "Accept-Encoding");
-  // shortcut: sync gzip runs on the event loop (about 10 ms per MB), move to a stream if a hot route grows past a few MB.
   if (acceptsGzip(res.req?.headers["accept-encoding"])) {
-    res.writeHead(status, { "Content-Type": "application/json", "Content-Encoding": "gzip" });
-    res.end(gzipSync(body));
+    const send = (gzipped: Buffer) => {
+      res.writeHead(status, { "Content-Type": "application/json", "Content-Encoding": "gzip" });
+      res.end(gzipped);
+    };
+    if (cacheGzip && gzipCache?.body === body) {
+      send(gzipCache.gzipped);
+      return;
+    }
+    // Async gzip runs on the zlib thread pool, so a large body never blocks the event loop.
+    gzip(body, (error, gzipped) => {
+      if (error) {
+        res.writeHead(status, { "Content-Type": "application/json" });
+        res.end(body);
+        return;
+      }
+      if (cacheGzip) gzipCache = { body, gzipped };
+      send(gzipped);
+    });
     return;
   }
   res.writeHead(status, { "Content-Type": "application/json" });
