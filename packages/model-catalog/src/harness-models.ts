@@ -564,7 +564,8 @@ function antigravityModelMismatch(
 }
 
 function isAntigravityGoogleModel(id: string): boolean {
-  return ANTIGRAVITY_MODELS.some((m) => m.vendor === "google" && m.id === id);
+  const base = antigravityBaseModelId(id).toLowerCase();
+  return ANTIGRAVITY_MODELS.some((m) => m.vendor === "google" && m.id === base);
 }
 
 function isClaudeShortname(

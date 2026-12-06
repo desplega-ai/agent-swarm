@@ -8490,6 +8490,8 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
       if (serverHarnessProvider && serverHarnessProvider !== state.harnessProvider) {
         await reconcileSwarmConfig(false);
       }
+      const harnessStillMismatched =
+        Boolean(serverHarnessProvider) && serverHarnessProvider !== state.harnessProvider;
 
       if (trigger) {
         // Phase 4 — server refused to admit a claim because the agent or
@@ -8515,6 +8517,19 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
             `[${role}] budget_refused — backing off ${backoffMs}ms: ${scrubSecrets(refusalPayload)}`,
           );
           await Bun.sleep(backoffMs);
+          continue;
+        }
+
+        // If config reconciliation failed (for example /api/config/resolved returned 503)
+        // and the local harness still disagrees with the poll's X-Agent-Harness-Provider,
+        // do not register an active session or spawn the stale adapter. Orphan recovery
+        // requeues the unstarted claim once the worker reconciles onto the new provider.
+        if (harnessStillMismatched) {
+          console.warn(
+            `[${role}] Not starting trigger ${trigger.taskId?.slice(0, 8) ?? trigger.type}: poll harness "${serverHarnessProvider}" does not match local harness "${state.harnessProvider}" after config reconcile; orphan recovery requeues it`,
+          );
+          pushDelivery.wakeWork();
+          await pushDelivery.waitForSchedule(schedule, true, PollIntervalMs);
           continue;
         }
 
@@ -9027,6 +9042,9 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
             `[${role}] Preparing task ${(trigger.taskId ?? "untracked").slice(0, 8)} in background (${state.preparingTasks?.size}/${prepConcurrency} prep slots)`,
           );
         }
+      } else if (harnessStillMismatched) {
+        pushDelivery.wakeWork();
+        await pushDelivery.waitForSchedule(schedule, true, PollIntervalMs);
       } else if (schedule.singlePoll) {
         await pushDelivery.waitForSchedule(schedule, failed, PollIntervalMs);
       }

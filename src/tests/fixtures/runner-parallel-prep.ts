@@ -13,6 +13,12 @@
  *   writes its model into one shared fx settings.json.
  * - nudges: push mode; a cancel and a steer for B arrive while B prepares
  *   (A runs alongside). Records which live sessions were aborted and steered.
+ * - claim-flip: boots on codex; poll 1 returns A with X-Agent-Harness-Provider:
+ *   antigravity and /api/config/resolved serves antigravity. Asserts A spawns on
+ *   antigravity.
+ * - claim-flip-503: boots on codex; poll 1 returns A with X-Agent-Harness-Provider:
+ *   antigravity while /api/config/resolved returns 503. Asserts codex never starts
+ *   A and A runs on antigravity once /api/config/resolved recovers on poll 2.
  */
 import { mock } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -34,7 +40,12 @@ const result: Record<string, unknown> = {
   spawns: [],
   finished: [],
   // The tasks' tier resolves to these models on each harness.
-  smolModels: { pi: DEFAULT_MODEL_TIER_MAP.pi.smol, claude: DEFAULT_MODEL_TIER_MAP.claude.smol },
+  smolModels: {
+    pi: DEFAULT_MODEL_TIER_MAP.pi.smol,
+    claude: DEFAULT_MODEL_TIER_MAP.claude.smol,
+    codex: DEFAULT_MODEL_TIER_MAP.codex.smol,
+    antigravity: DEFAULT_MODEL_TIER_MAP.antigravity.smol,
+  },
 };
 const started = result.started as string[];
 function finish(reason: string): never {
@@ -170,6 +181,9 @@ function afterSessionStart() {
     }
     finish("done");
   }
+  if ((scenario === "claim-flip" || scenario === "claim-flip-503") && started.length === 1) {
+    finish("done");
+  }
 }
 
 function checkNudgesDone() {
@@ -264,7 +278,23 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   if (path === "/me") return Response.json({ name: "Fixture agent", soulMd: "Fixture soul" });
   if (path === "/api/poll") {
     polls++;
-    const taskId = triggers[polls - 1];
+    if (scenario === "claim-flip-503" && polls === 2) {
+      result.beforeRecovery = {
+        started: [...started],
+        sessions: Object.fromEntries(sessions),
+        finished: [...(result.finished as string[])],
+      };
+    }
+    const taskId =
+      scenario === "claim-flip-503"
+        ? polls <= 2
+          ? A
+          : undefined
+        : scenario === "claim-flip"
+          ? polls === 1
+            ? A
+            : undefined
+          : triggers[polls - 1];
     if (scenario === "registration" && polls === 3) {
       prepGates.get(A)!.resolve();
       if (started.includes(A)) queueMicrotask(afterSessionStart);
@@ -273,18 +303,27 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
       // The operator swaps the harness while A and B prepare.
       setTimeout(() => emit({ kind: "config" } as WorkerNudge), 0);
     }
+    const pollHeaders =
+      scenario === "claim-flip" || scenario === "claim-flip-503"
+        ? { "X-Agent-Harness-Provider": "antigravity" }
+        : undefined;
     if (!taskId) {
-      if (process.env.SWARM_DELIVERY_MODE === "push") return Response.json({ trigger: null });
+      if (process.env.SWARM_DELIVERY_MODE === "push") {
+        return Response.json({ trigger: null }, { headers: pollHeaders });
+      }
       return new Promise(() => {});
     }
-    return Response.json({
-      trigger: {
-        type: "task_assigned",
-        taskId,
-        // A tier resolves to a different model on each harness.
-        task: { id: taskId, task: `Fixture task ${taskId.slice(0, 1)}`, modelTier: "smol" },
+    return Response.json(
+      {
+        trigger: {
+          type: "task_assigned",
+          taskId,
+          // A tier resolves to a different model on each harness.
+          task: { id: taskId, task: `Fixture task ${taskId.slice(0, 1)}`, modelTier: "smol" },
+        },
       },
-    });
+      { headers: pollHeaders },
+    );
   }
   if (path === "/api/active-sessions" && method === "POST") {
     const body = JSON.parse(String(init?.body)) as { taskId: string; runnerSessionId: string };
@@ -335,9 +374,17 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
     return Response.json({ results: [] });
   }
   if (path === "/api/config/resolved") {
+    if (scenario === "claim-flip-503" && polls === 1) {
+      return new Response("unavailable", { status: 503 });
+    }
     return Response.json({
       configs:
-        scenario === "pinned" && polls >= 2 ? [{ key: "HARNESS_PROVIDER", value: "claude" }] : [],
+        scenario === "pinned" && polls >= 2
+          ? [{ key: "HARNESS_PROVIDER", value: "claude" }]
+          : (scenario === "claim-flip" && polls >= 1) ||
+              (scenario === "claim-flip-503" && polls >= 2)
+            ? [{ key: "HARNESS_PROVIDER", value: "antigravity" }]
+            : [],
     });
   }
   if (path === "/cancelled-tasks") {
