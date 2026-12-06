@@ -750,8 +750,8 @@ describe("script connections", () => {
       markMigrationApplied(database, "406_custom_roles_drop_code_running_verbs.sql");
       // 411 alters script_runs, which this fixture does not create.
       markMigrationApplied(database, "411_script_runs_workflow_run.sql");
-      // 414 alters pages, which this fixture does not create (see 269).
-      markMigrationApplied(database, "414_page_kit.sql");
+      // 419 alters pages, which this fixture does not create (see 269).
+      markMigrationApplied(database, "419_page_kit.sql");
 
       const id = crypto.randomUUID();
       const now = new Date().toISOString();
