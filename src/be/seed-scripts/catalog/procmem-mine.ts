@@ -20,6 +20,9 @@ export const argsSchema = z.object({
   includeAutomated: z.boolean().default(false).describe("Include schedule/workflow-born tasks in the ranking"),
 });
 
+// Step order is ingestion order: session_logs._rowid, then the block's position inside its
+// line. lineNumber restarts at 0 on every iteration (and on every POST), so it cannot order
+// a task that ran more than one iteration.
 const TOK_SQL = `
 WITH t AS (
   SELECT id, "agentId", provider, source, "taskType", "scheduleId", "workflowRunId", coalesce(title, left(task, 90)) ttl,
@@ -29,34 +32,34 @@ WITH t AS (
     AND "finishedAt" >= $1::timestamptz AND "finishedAt" < $2::timestamptz
 ),
 cl AS (
-  SELECT s."taskId" tid, s."lineNumber" ln, e->>'name' nm, e->'input' inp
+  SELECT s."taskId" tid, s."_rowid" ln, e.ord, e.v->>'name' nm, e.v->'input' inp
   FROM t JOIN session_logs s ON s."taskId" = t.id
-  CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN s.content LIKE '{"type":"assistant"%' AND s.content LIKE '%"tool_use"%' AND pg_input_is_valid(s.content, 'jsonb') THEN (s.content::jsonb)->'message'->'content' ELSE '[]'::jsonb END) e
-  WHERE e->>'type' = 'tool_use'
+  CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN s.content LIKE '{"type":"assistant"%' AND s.content LIKE '%"tool_use"%' AND pg_input_is_valid(s.content, 'jsonb') THEN (s.content::jsonb)->'message'->'content' ELSE '[]'::jsonb END) WITH ORDINALITY e(v, ord)
+  WHERE e.v->>'type' = 'tool_use'
 ),
 cx AS (
-  SELECT s."taskId" tid, s."lineNumber" ln, (s.content::jsonb)->'item' it
+  SELECT s."taskId" tid, s."_rowid" ln, 1::bigint ord, (s.content::jsonb)->'item' it
   FROM t JOIN session_logs s ON s."taskId" = t.id
   WHERE s.content LIKE '{"type":"item.completed"%'
     AND (s.content LIKE '%"command_execution"%' OR s.content LIKE '%"mcp_tool_call"%' OR s.content LIKE '%"web_search"%')
     AND pg_input_is_valid(s.content, 'jsonb')
 ),
 steps AS (
-  SELECT tid, ln, regexp_replace(nm, '^mcp__.*__', '') tool, inp->>'name' sname, inp->>'skill' skill, inp->>'command' cmd FROM cl
+  SELECT tid, ln, ord, regexp_replace(nm, '^mcp__.*__', '') tool, inp->>'name' sname, inp->>'skill' skill, inp->>'command' cmd FROM cl
   UNION ALL
-  SELECT tid, ln, CASE it->>'type' WHEN 'command_execution' THEN 'Bash' WHEN 'web_search' THEN 'WebSearch' ELSE it->>'tool' END,
+  SELECT tid, ln, ord, CASE it->>'type' WHEN 'command_execution' THEN 'Bash' WHEN 'web_search' THEN 'WebSearch' ELSE it->>'tool' END,
          it->'arguments'->>'name', it->'arguments'->>'skill', it->>'command'
   FROM cx WHERE it->>'type' IN ('command_execution', 'mcp_tool_call', 'web_search') AND coalesce(it->>'status', '') <> 'failed'
 ),
 tok AS (
-  SELECT tid, ln, CASE
+  SELECT tid, ln, ord, CASE
     WHEN tool = 'script-run' THEN 'script-run:' || coalesce(sname, 'inline')
     WHEN tool = 'Skill' THEN 'skill:' || coalesce(skill, '?')
     WHEN tool = 'Bash' THEN 'bash:' || coalesce(substring(regexp_replace(regexp_replace(coalesce(cmd, ''), '^/bin/(ba)?sh -lc [''"]?', ''), '^(cd [^&\\x3b]+(&&|\\x3b) *)', '') from '^([A-Za-z0-9_./-]+(?: [a-z][a-z-]+)?)'), '?')
     ELSE tool END tk
   FROM steps
 ),
-agg AS (SELECT tid, count(*) n, string_agg(tk, '|' ORDER BY ln) seq FROM tok GROUP BY tid)
+agg AS (SELECT tid, count(*) n, string_agg(tk, '|' ORDER BY ln, ord) seq FROM tok GROUP BY tid)
 SELECT t.id, t."agentId" agent, t.provider, t.source, t."taskType" ttype, (t."scheduleId" IS NOT NULL OR t."workflowRunId" IS NOT NULL) auto,
        t.ttl, round(t.secs) secs, coalesce(agg.n, 0) n, agg.seq
 FROM t LEFT JOIN agg ON agg.tid = t.id`;

@@ -76,6 +76,8 @@ export type SeedScript = {
   description: string;
   intent: string;
   source: string;
+  /** Exact source hashes of hand-promoted earlier copies this entry may replace. */
+  adoptHashes?: readonly string[];
 };
 
 // Text imports resolve to a string at runtime; TypeScript types them as the
@@ -426,6 +428,9 @@ export const SEED_SCRIPTS: SeedScript[] = [
     intent:
       "Find measured, repeated procedures that a script or a skill-wired script could replace, as evidence for the scriptify lane.",
     source: asText(procmemMineSrc),
+    // The prototype promoted by hand before this seed existed: it throws on a failed read
+    // and returns `top` without `ok`, so the dreaming synthesis read it as "no measurement".
+    adoptHashes: ["804886dd92fd88b60ef9f9e82e1fc3ebabb366dbd239146d69f78511787e6437"],
   },
   {
     name: "workflow-suggest-scan",
@@ -456,6 +461,7 @@ export const scriptsSeeder: Seeder<ScriptSeedItem> = {
     return SEED_SCRIPTS.map((script) => ({
       key: script.name,
       contentHash: computeContentHash(script.source),
+      adoptHashes: script.adoptHashes,
       script,
     }));
   },

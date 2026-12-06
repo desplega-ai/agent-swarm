@@ -10,10 +10,20 @@ import {
 } from "./core-helpers";
 import { expectRunOk, runScript } from "./script-helpers";
 
-function toolUseLine(name: string, input: Record<string, unknown>, index: number): string {
+type Step = readonly [string, Record<string, unknown>];
+
+/** One assistant line holding a tool_use block per step, in order. */
+function toolUseLine(steps: readonly Step[], index: number): string {
   return JSON.stringify({
     type: "assistant",
-    message: { content: [{ type: "tool_use", id: `tu-${index}`, name, input }] },
+    message: {
+      content: steps.map(([name, input], n) => ({
+        type: "tool_use",
+        id: `tu-${index}-${n}`,
+        name,
+        input,
+      })),
+    },
   });
 }
 
@@ -74,11 +84,16 @@ export const scriptProcmemMine: Scenario = {
 
     // ── the miner itself ─────────────────────────────────────────────────────────────
     const agentId = await registerWorker(ctx, "procmem");
-    const steps = [
-      ["mcp__agent-swarm__script-run", { name: `e2e-pm-fetch-${ctx.nonce}` }],
-      ["mcp__agent-swarm__db-query", { sql: "SELECT 1" }],
-      ["mcp__agent-swarm__script-run", { name: `e2e-pm-post-${ctx.nonce}` }],
-    ] as const;
+    const fetch: Step = ["mcp__agent-swarm__script-run", { name: `e2e-pm-fetch-${ctx.nonce}` }];
+    const query: Step = ["mcp__agent-swarm__db-query", { sql: "SELECT 1" }];
+    const post: Step = ["mcp__agent-swarm__script-run", { name: `e2e-pm-post-${ctx.nonce}` }];
+    // Each task runs two iterations of one session, and lineNumber restarts at 0 in the
+    // second. Tasks 0 and 1 log fetch and query on two lines; task 2 logs both as blocks of
+    // one line. The steps must still read fetch, query, post.
+    const iterations = (i: number): string[][] => [
+      i < 2 ? [toolUseLine([fetch], 0), toolUseLine([query], 1)] : [toolUseLine([fetch, query], 0)],
+      [toolUseLine([post], 0)],
+    ];
     const repeated: string[] = [];
     const tasks: string[] = [];
     try {
@@ -87,16 +102,18 @@ export const scriptProcmemMine: Scenario = {
         tasks.push(taskId);
         // The fourth task has no session logs: it counts but joins no cluster.
         if (i < 3) {
-          const stored = await ctx.api("POST", "/api/session-logs", {
-            body: {
-              sessionId: `procmem-${i}-${ctx.nonce}`,
-              iteration: 1,
-              taskId,
-              cli: "claude",
-              lines: steps.map(([name, input], n) => toolUseLine(name, input, n)),
-            },
-          });
-          expectStatus(stored, [201], `store session logs ${i}`);
+          for (const [n, lines] of iterations(i).entries()) {
+            const stored = await ctx.api("POST", "/api/session-logs", {
+              body: {
+                sessionId: `procmem-${i}-${ctx.nonce}`,
+                iteration: n + 1,
+                taskId,
+                cli: "claude",
+                lines,
+              },
+            });
+            expectStatus(stored, [201], `store session logs ${i} iteration ${n + 1}`);
+          }
           repeated.push(taskId);
         }
         await completeAs(ctx, agentId, taskId);
@@ -140,6 +157,12 @@ export const scriptProcmemMine: Scenario = {
       expect(
         cluster.samples?.every((s) => repeated.includes(s.id)),
         "samples are logged tasks only, never the task without logs",
+      );
+      const core = ((cluster.core ?? []) as string[]).map((step) => step.replace(/ \d+%$/, ""));
+      const order = [`script-run:${fetch[1].name}`, "db-query", `script-run:${post[1].name}`];
+      expect(
+        JSON.stringify(core) === JSON.stringify(order),
+        `core steps keep the logged order across iterations, got ${JSON.stringify(core)}`,
       );
       expect(
         cluster.scriptedShare === 0.67 && cluster.verdict === "already script-backed",
