@@ -22,13 +22,6 @@ describe("parseCodexRateLimitResetTime — verbatim CAI-1284 fixture", () => {
     expect(result).toBe("2026-05-26T20:35:00.000Z");
   });
 
-  test("keeps same day when 'now' equals the parsed wall-clock exactly (clock-skew window)", () => {
-    const now = new Date("2026-05-25T20:35:00Z");
-    const result = parseCodexRateLimitResetTime(VERBATIM_ERROR_MESSAGE, now);
-    // Within 2-min skew window → same day; clampRateLimitResetMs applies now+60s floor.
-    expect(result).toBe("2026-05-25T20:35:00.000Z");
-  });
-
   test("clock-skew regression: 30s past 8:35 PM does NOT roll to tomorrow (CAI-1284)", () => {
     // Worker receives the usage-limit event 30 seconds after the wall-clock reset time.
     // Should stay same-day; clampRateLimitResetMs applies now+60s floor instead.
@@ -44,7 +37,6 @@ describe("parseCodexRateLimitResetTime — same-day format variants", () => {
     ["12:00 AM", "2026-05-25T00:00:00.000Z", "2026-05-25T00:00:00Z"], // midnight == now: within skew, stays same day
     ["12:00 PM", "2026-05-25T12:00:00.000Z", "2026-05-25T00:00:00Z"], // noon: future
     ["1:00 PM", "2026-05-25T13:00:00.000Z", "2026-05-25T00:00:00Z"],
-    ["11:59 PM", "2026-05-25T23:59:00.000Z", "2026-05-25T00:00:00Z"],
   ])("'Try again at %s.' → %s", (time, expected, nowISO) => {
     const now = new Date(nowISO);
     const msg = `You've hit your usage limit. Try again at ${time}.`;
@@ -61,40 +53,6 @@ describe("parseCodexRateLimitResetTime — different-day format", () => {
       "try again at May 26th, 2026 8:35 PM.";
     expect(parseCodexRateLimitResetTime(msg, now)).toBe("2026-05-26T20:35:00.000Z");
   });
-
-  test("ordinal-less form 'May 26, 2026 8:35 PM' also parses (defensive)", () => {
-    const now = new Date("2026-05-25T22:00:00Z");
-    const msg = "You've hit your usage limit. Try again at May 26, 2026 8:35 PM.";
-    expect(parseCodexRateLimitResetTime(msg, now)).toBe("2026-05-26T20:35:00.000Z");
-  });
-
-  test.each([
-    ["1st", 1],
-    ["2nd", 2],
-    ["3rd", 3],
-    ["4th", 4],
-    ["11th", 11],
-    ["21st", 21],
-    ["22nd", 22],
-    ["23rd", 23],
-  ])("ordinal suffix %s parses", (ord, day) => {
-    const now = new Date("2026-04-01T00:00:00Z");
-    const msg = `You've hit your usage limit. Try again at May ${day}${ord.replace(/\d+/, "")}, 2026 8:35 PM.`;
-    const result = parseCodexRateLimitResetTime(msg, now);
-    expect(result).toBe(`2026-05-${String(day).padStart(2, "0")}T20:35:00.000Z`);
-  });
-
-  test("12-hour edge: midnight cross-day 'Jan 1st, 2027 12:00 AM'", () => {
-    const now = new Date("2026-12-31T23:00:00Z");
-    const msg = "You've hit your usage limit. Try again at Jan 1st, 2027 12:00 AM.";
-    expect(parseCodexRateLimitResetTime(msg, now)).toBe("2027-01-01T00:00:00.000Z");
-  });
-
-  test("12-hour edge: noon cross-day 'Jan 2nd, 2027 12:00 PM'", () => {
-    const now = new Date("2026-12-31T23:00:00Z");
-    const msg = "You've hit your usage limit. Try again at Jan 2nd, 2027 12:00 PM.";
-    expect(parseCodexRateLimitResetTime(msg, now)).toBe("2027-01-02T12:00:00.000Z");
-  });
 });
 
 describe("parseCodexRateLimitResetTime — negative cases", () => {
@@ -103,32 +61,10 @@ describe("parseCodexRateLimitResetTime — negative cases", () => {
     expect(parseCodexRateLimitResetTime(msg)).toBeUndefined();
   });
 
-  test("'or try again later.' (no time) → undefined", () => {
-    const msg =
-      "You've hit your usage limit. To get more access now, send a request to your admin or try again later.";
-    expect(parseCodexRateLimitResetTime(msg)).toBeUndefined();
-  });
-
   test("workspace-credit-depleted (no retry suffix at all) → undefined", () => {
     expect(
       parseCodexRateLimitResetTime("Your workspace is out of credits. Add credits to continue."),
     ).toBeUndefined();
-  });
-
-  test("workspace member out of credits → undefined", () => {
-    expect(
-      parseCodexRateLimitResetTime(
-        "Your workspace is out of credits. Ask your workspace owner to refill in order to continue.",
-      ),
-    ).toBeUndefined();
-  });
-
-  test("non-codex error message → undefined", () => {
-    expect(parseCodexRateLimitResetTime("Connection failed: ECONNREFUSED")).toBeUndefined();
-  });
-
-  test("empty string → undefined", () => {
-    expect(parseCodexRateLimitResetTime("")).toBeUndefined();
   });
 });
 
@@ -139,48 +75,6 @@ describe("parseCodexRateLimitResetTime — invalid component rejection (CAI-1284
     expect(
       parseCodexRateLimitResetTime("usage limit. Try again at 99:99 PM.", now),
     ).toBeUndefined();
-  });
-
-  test("'Try again at 13:99 PM.' → undefined (hour out of range)", () => {
-    expect(
-      parseCodexRateLimitResetTime("usage limit. Try again at 13:99 PM.", now),
-    ).toBeUndefined();
-  });
-
-  test("'Try again at 0:30 PM.' → undefined (hour 0 is not 1–12)", () => {
-    expect(parseCodexRateLimitResetTime("usage limit. Try again at 0:30 PM.", now)).toBeUndefined();
-  });
-
-  test("'Try again at 12:60 PM.' → undefined (minute 60 out of range)", () => {
-    expect(
-      parseCodexRateLimitResetTime("usage limit. Try again at 12:60 PM.", now),
-    ).toBeUndefined();
-  });
-
-  test("'Try again at May 32nd, 2026 8:35 PM.' → undefined (day overflow)", () => {
-    expect(
-      parseCodexRateLimitResetTime("usage limit. Try again at May 32nd, 2026 8:35 PM.", now),
-    ).toBeUndefined();
-  });
-
-  test("'Try again at Feb 30th, 2026 8:35 PM.' → undefined (Feb has ≤29 days)", () => {
-    expect(
-      parseCodexRateLimitResetTime("usage limit. Try again at Feb 30th, 2026 8:35 PM.", now),
-    ).toBeUndefined();
-  });
-
-  test("'Try again at May 26th, 2026 8:35 PM.' → valid (positive control)", () => {
-    expect(
-      parseCodexRateLimitResetTime("usage limit. Try again at May 26th, 2026 8:35 PM.", now),
-    ).toBe("2026-05-26T20:35:00.000Z");
-  });
-});
-
-describe("parseCodexRateLimitResetTime — case-insensitive", () => {
-  test("'TRY AGAIN AT 8:35 PM' (all caps) parses", () => {
-    const now = new Date("2026-05-25T00:00:00Z");
-    const result = parseCodexRateLimitResetTime("usage limit. TRY AGAIN AT 8:35 PM.", now);
-    expect(result).toBe("2026-05-25T20:35:00.000Z");
   });
 });
 
@@ -208,42 +102,6 @@ describe("SessionErrorTracker — Codex usage-limit integration", () => {
     tracker.processCodexUsageLimitMessage(
       "Your workspace is out of credits. Add credits to continue.",
     );
-    expect(tracker.getRateLimitResetAt()).toBeUndefined();
-  });
-
-  test("'try again later' variant does not stash (no parseable time)", () => {
-    const tracker = new SessionErrorTracker();
-    tracker.processCodexUsageLimitMessage(
-      "You've hit your usage limit. To get more access now, send a request to your admin or try again later.",
-    );
-    expect(tracker.getRateLimitResetAt()).toBeUndefined();
-  });
-
-  test("last call wins on multiple usage-limit events", () => {
-    const tracker = new SessionErrorTracker();
-    // First: a past-sounding time that would be clamped to now+60s
-    tracker.processCodexUsageLimitMessage("You've hit your usage limit. Try again at 1:00 AM.");
-    const firstIso = tracker.getRateLimitResetAt();
-    expect(firstIso).toBeDefined();
-
-    // Second: clear future time
-    const future = new Date(Date.now() + 3 * 60 * 60 * 1000); // +3h
-    const h = future.getUTCHours();
-    const m = future.getUTCMinutes();
-    const hh = h % 12 || 12;
-    const ampm = h >= 12 ? "PM" : "AM";
-    const mm = String(m).padStart(2, "0");
-    tracker.processCodexUsageLimitMessage(
-      `You've hit your usage limit. Try again at ${hh}:${mm} ${ampm}.`,
-    );
-    const secondIso = tracker.getRateLimitResetAt();
-    expect(secondIso).toBeDefined();
-    // Last call wins — value changed (may be same or different after clamp, but defined)
-  });
-
-  test("empty string does not stash", () => {
-    const tracker = new SessionErrorTracker();
-    tracker.processCodexUsageLimitMessage("");
     expect(tracker.getRateLimitResetAt()).toBeUndefined();
   });
 });

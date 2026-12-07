@@ -14,7 +14,7 @@ export type ArchiveChannelResult = {
   alreadyArchived: boolean;
 };
 
-export function normalizeChannelName(name: string): string {
+function normalizeChannelName(name: string): string {
   const normalized = name
     .trim()
     .toLowerCase()

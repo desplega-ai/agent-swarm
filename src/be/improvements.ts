@@ -141,7 +141,7 @@ export type ImprovementPayload = { install_id: string; text: string; email: stri
  * The only body that leaves the install. It copies exactly three named fields,
  * so no row, config or agent value can ride along.
  */
-export function buildImprovementPayload(input: {
+function buildImprovementPayload(input: {
   installId: string;
   text: string;
   email: string;

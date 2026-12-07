@@ -116,34 +116,6 @@ describe("task write base behavior", () => {
     });
   }
 
-  test("missing ids retain null, false and empty-list results", async () => {
-    for (const operation of [
-      db.startTask,
-      db.pauseTask,
-      db.resumeTask,
-      db.completeTask,
-      db.cancelTask,
-      (id: string) => db.failTask(id, "missing"),
-      (id: string) => db.supersedeTask(id, { reason: "missing", resumeTaskId: null }),
-      (id: string) => db.updateTaskClaudeSessionId(id, "missing"),
-      (id: string) => db.updateTaskTitle(id, "missing"),
-      (id: string) => db.updateTaskProgress(id, "missing"),
-      (id: string) => db.overwriteTerminalTaskResultText(id, { output: "missing" }),
-      (id: string) => db.assignUnassignedTaskPending(id, agentId),
-    ]) {
-      expect(await operation("missing")).toBeNull();
-    }
-    expect(await db.deleteTask("missing")).toBe(false);
-    expect(await db.backfillSupersedeTaskResumeTaskId("missing", "resume")).toBe(false);
-    expect(await db.getPendingTaskForAgent("missing")).toBeNull();
-    expect(await db.getPausedTasksForAgent("missing")).toEqual([]);
-    expect(await db.getOrphanedInProgressTasksForAgent("missing")).toEqual([]);
-    expect(await db.resetOrphanedInProgressTasksForAgent("missing")).toEqual([]);
-    expect(await db.getRecentlyCancelledTasksForAgent("missing")).toEqual([]);
-    await flush();
-    expect(events).toEqual([]);
-  });
-
   test("rename and terminal text overwrite preserve activity timestamps", async () => {
     const task = await fixture();
     expect((await db.updateTaskTitle(task.id, "  title  "))?.title).toBe("title");

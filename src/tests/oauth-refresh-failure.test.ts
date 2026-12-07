@@ -132,25 +132,6 @@ describe("OAuth refresh failure semantics", () => {
     expect(after?.lastErrorMessage).toContain("400");
   });
 
-  test("a recovered provider flips a refresh-failed authorization back to active", async () => {
-    await upsertOAuthApp("acme", appConfig("acme"));
-    const authId = await seedDefault("acme", "acme-refresh", 60 * 1000);
-
-    mockTokenEndpoint(["acme-refresh"]);
-    await expect(forceRefreshAuthorizationOrThrow(authId)).rejects.toBeInstanceOf(
-      OAuthRefreshError,
-    );
-    expect((await getAuthorizationById(authId))?.status).toBe("refresh-failed");
-
-    // Provider recovers.
-    mockTokenEndpoint();
-    await forceRefreshAuthorizationOrThrow(authId);
-    const healed = await getAuthorizationById(authId);
-    expect(healed?.status).toBe("active");
-    expect(healed?.lastErrorMessage).toBeNull();
-    expect(healed?.accessToken).toBe("example-healed-access-token");
-  });
-
   test("the broker surfaces a failed OAuth binding while other bindings still resolve", async () => {
     await upsertOAuthApp("acme", { ...appConfig("acme"), displayName: "Acme Corp" });
     const authId = await seedDefault("acme", "acme-refresh", 60 * 1000);

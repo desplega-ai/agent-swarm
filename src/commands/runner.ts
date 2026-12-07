@@ -4805,7 +4805,7 @@ async function fetchRelevantMemories(
  * Pi with PI_TOOL_DEFERRAL keeps the core set plus preloaded tools. The server
  * cannot see either fact, so the worker reports it.
  */
-export function requestToolLoading(
+function requestToolLoading(
   provider: string,
   traits: { hasMcp?: boolean; hasToolSearch?: boolean },
 ): RequestCompositionToolLoading {

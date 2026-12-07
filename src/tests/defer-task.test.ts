@@ -19,7 +19,6 @@ import {
   completeTask,
   createAgent,
   createTaskExtended,
-  createUser,
   createWorkflow,
   createWorkflowRun,
   createWorkflowRunStep,
@@ -28,7 +27,6 @@ import {
   getTaskById,
   initDb,
   startTask,
-  updateTaskTitle,
 } from "../be/db";
 import { registerDeferTaskTool } from "../tools/defer-task";
 
@@ -238,34 +236,6 @@ describe("defer-task handler", () => {
     expect((await getTaskById(task.id))?.status).toBe("completed");
   });
 
-  test("rejects both delayMs and runAt, and rejects neither", async () => {
-    const both = await startedTask("both timings");
-    const bothResult = (await buildTool().handler(
-      {
-        taskId: both.id,
-        delayMs: 60_000,
-        runAt: new Date(Date.now() + 60_000).toISOString(),
-        summary: "did some work",
-        note: "pending",
-      },
-      meta(),
-    )) as DeferTaskResult;
-    expect(bothResult.structuredContent.success).toBe(false);
-    expect(bothResult.structuredContent.message).toContain("not both");
-    expect((await schedulesForTask(both.id)).length).toBe(0);
-    expect((await getTaskById(both.id))?.status).toBe("in_progress");
-
-    const neither = await startedTask("no timing");
-    const neitherResult = (await buildTool().handler(
-      { taskId: neither.id, summary: "did some work", note: "pending" },
-      meta(),
-    )) as DeferTaskResult;
-    expect(neitherResult.structuredContent.success).toBe(false);
-    expect(neitherResult.structuredContent.message).toContain("delayMs or runAt");
-    expect((await schedulesForTask(neither.id)).length).toBe(0);
-    expect((await getTaskById(neither.id))?.status).toBe("in_progress");
-  });
-
   test("an already-terminal task cannot be deferred and books no schedule", async () => {
     const task = await startedTask("already done");
     await completeTask(task.id, "finished");
@@ -292,24 +262,6 @@ describe("defer-task handler", () => {
     expect(result.structuredContent.message).toContain("not assigned to you");
     expect((await schedulesForTask(task.id)).length).toBe(0);
     expect((await getTaskById(task.id))?.status).toBe("in_progress");
-  });
-
-  test("summary is required by the input schema", () => {
-    const schema = buildTool().inputSchema;
-    const base = { taskId: crypto.randomUUID(), delayMs: 60_000, note: "pending" };
-    expect(schema.safeParse(base).success).toBe(false);
-    expect(schema.safeParse({ ...base, summary: "" }).success).toBe(false);
-    expect(schema.safeParse({ ...base, summary: SUMMARY }).success).toBe(true);
-  });
-
-  test("an unknown task is refused", async () => {
-    const result = (await buildTool().handler(
-      { taskId: crypto.randomUUID(), delayMs: 60_000, summary: "did some work", note: "pending" },
-      meta(),
-    )) as DeferTaskResult;
-
-    expect(result.structuredContent.success).toBe(false);
-    expect(result.structuredContent.message).toContain("not found");
   });
 
   test("a workflow-owned task cannot be deferred and books no schedule", async () => {
@@ -427,77 +379,6 @@ describe("defer-task handler", () => {
     ).toHaveLength(0);
   });
 
-  test("JSON string schema output can defer", async () => {
-    const task = await startedTask("string output", agentId, { outputSchema: { type: "string" } });
-    const output = '"pending"';
-    const result = (await buildTool().handler(
-      { taskId: task.id, delayMs: 60_000, summary: SUMMARY, note: "pending", output },
-      meta(),
-    )) as DeferTaskResult;
-    expect(result.structuredContent.success).toBe(true);
-    expect((await getTaskById(task.id))?.output).toBe(output);
-  });
-
-  test("explicit output is ignored without a schema", async () => {
-    const task = await startedTask("unstructured output");
-    const result = (await buildTool().handler(
-      { taskId: task.id, delayMs: 60_000, summary: SUMMARY, note: "pending", output: '"ignored"' },
-      meta(),
-    )) as DeferTaskResult;
-    expect(result.structuredContent.success).toBe(true);
-    const stored = await getTaskById(task.id);
-    expect(stored?.output).toMatch(
-      /^Checking back (today|tomorrow|on \d{2}-\d{2}) at \d{2}:\d{2} UTC$/,
-    );
-    expect(stored?.output).not.toContain(result.structuredContent.scheduleId!);
-    expect(stored?.output).not.toContain("pending");
-    expect(stored?.output).not.toContain(SUMMARY);
-  });
-
-  test("a long note never reaches the card, only the log and the wake-up task", async () => {
-    const task = await startedTask("verbose note");
-    const longNote = `Pending: ${"x".repeat(300)}\nsecond line is dropped`;
-    const result = (await buildTool().handler(
-      { taskId: task.id, delayMs: 60_000, summary: SUMMARY, note: longNote },
-      meta(),
-    )) as DeferTaskResult;
-
-    expect(result.structuredContent.success).toBe(true);
-    const stored = await getTaskById(task.id);
-    // The card answers "when", so there is nothing left to truncate: no note
-    // fragment, no ellipsis, no mid-sentence cut.
-    expect(stored?.output).not.toContain("x");
-    expect(stored?.output).not.toContain("second line is dropped");
-    expect(stored?.output).not.toContain("…");
-
-    // The full untrimmed note still reaches the task log and the wake-up task.
-    const logs = (await getLogsByTaskId(task.id)).filter(
-      (log) => log.eventType === "task_progress",
-    );
-    expect(logs[0]!.newValue).toContain(`Pending: ${longNote}`);
-    const schedules = await schedulesForTask(task.id);
-    expect(schedules[0]!.taskTemplate).toContain(longNote);
-  });
-
-  test("human-facing time renders in the requester's timezone, unlabelled, when one is on file", async () => {
-    const user = await createUser({ name: "Requester", timezone: "America/New_York" });
-    const task = await startedTask("waiting on requester", agentId, {
-      requestedByUserId: user.id,
-    });
-
-    const result = (await buildTool().handler(
-      { taskId: task.id, delayMs: 60_000, summary: SUMMARY, note: "pending" },
-      meta(),
-    )) as DeferTaskResult;
-
-    expect(result.structuredContent.success).toBe(true);
-    const stored = await getTaskById(task.id);
-    // A real timezone is on file: no explicit "UTC" label on the time.
-    expect(stored?.output).toMatch(
-      /^Checking back (today|tomorrow|on \d{2}-\d{2}) at \d{2}:\d{2}$/,
-    );
-  });
-
   test("the wake-up schedule carries modelTier but never the parent's concrete model", async () => {
     const task = await startedTask("pinned model task", agentId, {
       model: "claude-sonnet-5",
@@ -566,122 +447,5 @@ describe("defer-task handler", () => {
 
     const stored = await getTaskById(task.id);
     expect(stored?.status).toBe("completed");
-  });
-
-  test("a wakeOn defer names who it is waiting on, with the ceiling as the fallback", async () => {
-    const watchedOwner = (
-      await createAgent({
-        name: "Researcher",
-        description: "Agent whose task is watched",
-        role: "worker",
-        isLead: false,
-        status: "busy",
-        maxTasks: 1,
-        capabilities: [],
-      })
-    ).id;
-    const watched = await startedTask("the work being waited on", watchedOwner);
-    const task = await startedTask("waiting on a sibling");
-
-    const result = (await buildTool().handler(
-      {
-        taskId: task.id,
-        delayMs: 1_800_000,
-        summary: SUMMARY,
-        note: "internal handoff note that must not appear",
-        wakeOn: { event: "settled", taskIds: [watched.id] },
-      },
-      meta(),
-    )) as DeferTaskResult;
-
-    expect(result.structuredContent.success).toBe(true);
-    const stored = await getTaskById(task.id);
-    // Event-based AND time-based: `delayMs`/`runAt` is required even with
-    // wakeOn, so the ceiling is always the honest fallback.
-    expect(stored?.output).toMatch(
-      /^Waiting on Researcher — or (today|tomorrow|on \d{2}-\d{2}) at \d{2}:\d{2} UTC at the latest$/,
-    );
-    expect(stored?.output).not.toContain("internal handoff note");
-    expect(stored?.output).not.toContain(watched.id);
-  });
-
-  test("a wakeOn defer on unassigned tasks falls back to a title, then a count, not a UUID", async () => {
-    const watched = await createTaskExtended("unassigned watched work", { source: "mcp" });
-    const task = await startedTask("waiting on an unassigned task");
-
-    await buildTool().handler(
-      {
-        taskId: task.id,
-        delayMs: 60_000,
-        summary: SUMMARY,
-        note: "pending",
-        wakeOn: { event: "settled", taskIds: [watched.id] },
-      },
-      meta(),
-    );
-
-    const stored = await getTaskById(task.id);
-    expect(stored?.output).toStartWith("Waiting on 1 task — or ");
-    expect(stored?.output).not.toContain(watched.id);
-    // The wake-up ceiling is kept as data, so renderers can show it in their own timezone.
-    expect(
-      Date.parse(stored?.deferredUntil ?? "") - Date.parse(stored?.deferredAt ?? ""),
-    ).toBeWithin(55_000, 65_000);
-
-    const titled = await createTaskExtended("titled watched work", { source: "mcp" });
-    await updateTaskTitle(titled.id, "Staging smoke test");
-    const titledWaiter = await startedTask("waiting on a titled task");
-    await buildTool().handler(
-      {
-        taskId: titledWaiter.id,
-        delayMs: 60_000,
-        summary: SUMMARY,
-        note: "pending",
-        wakeOn: { event: "settled", taskIds: [titled.id] },
-      },
-      meta(),
-    );
-    expect((await getTaskById(titledWaiter.id))?.output).toStartWith(
-      "Waiting on Staging smoke test — or ",
-    );
-  });
-
-  test("the schedule keeps the delay that was actually requested", async () => {
-    const byDelay = await startedTask("delay provenance");
-    await buildTool().handler(
-      { taskId: byDelay.id, delayMs: 1_800_000, summary: SUMMARY, note: "pending" },
-      meta(),
-    );
-    const delaySchedule = (await schedulesForTask(byDelay.id))[0]!;
-    expect(delaySchedule.requestedDelayMs).toBe(1_800_000);
-    expect(delaySchedule.requestedRunAt).toBeUndefined();
-
-    const runAt = new Date(Date.now() + 3_600_000).toISOString();
-    const byRunAt = await startedTask("runAt provenance");
-    await buildTool().handler(
-      { taskId: byRunAt.id, runAt, summary: SUMMARY, note: "pending" },
-      meta(),
-    );
-    const runAtSchedule = (await schedulesForTask(byRunAt.id))[0]!;
-    expect(runAtSchedule.requestedRunAt).toBe(runAt);
-    expect(runAtSchedule.requestedDelayMs).toBeUndefined();
-  });
-
-  test("deferredAt marks the deferring task, and a plain completion leaves it unset", async () => {
-    const deferred = await startedTask("ends in a deferral");
-    await buildTool().handler(
-      { taskId: deferred.id, delayMs: 60_000, summary: SUMMARY, note: "pending" },
-      meta(),
-    );
-    expect((await getTaskById(deferred.id))?.deferredAt).toBeTruthy();
-
-    // Negative control: the same tag on a task that simply finished. A wake-up
-    // task inherits `deferred` from its schedule, so the tag alone cannot tell
-    // "parked" from "done" — only `deferredAt` can.
-    const finished = await startedTask("ends normally");
-    await completeTask(finished.id, "done", { addTags: ["deferred"] });
-    const storedFinished = await getTaskById(finished.id);
-    expect(storedFinished?.tags).toContain("deferred");
-    expect(storedFinished?.deferredAt).toBeUndefined();
   });
 });

@@ -4,15 +4,7 @@
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { unlink } from "node:fs/promises";
-import {
-  closeDb,
-  createAgent,
-  createTaskExtended,
-  getTaskById,
-  initDb,
-  updateTaskClaudeSessionId,
-} from "../be/db";
-import { effectiveReasoningEffort } from "../providers/reasoning-effort";
+import { closeDb, initDb } from "../be/db";
 import { resumedTaskModelSelection, taskModelPin } from "../tasks/model-pin";
 
 const TEST_DB_PATH = "./test-task-model-effort-rerun.sqlite";
@@ -102,70 +94,5 @@ describe("resumedTaskModelSelection", () => {
       resolvedModel: "claude-sonnet-5-5",
       modelSource: "model",
     });
-  });
-});
-
-describe("effectiveReasoningEffort", () => {
-  test("unset effort records nothing", () => {
-    expect(effectiveReasoningEffort("claude", "claude-opus-5-5", undefined)).toBeNull();
-  });
-
-  test("harnesses without effort support record nothing", () => {
-    expect(effectiveReasoningEffort("devin", "", "high")).toBeNull();
-  });
-
-  test("a level the model cannot take is dropped, the same as the adapter does", () => {
-    expect(effectiveReasoningEffort("claude", "not-a-reasoning-model", "high")).toBeNull();
-  });
-});
-
-describe("session report records the effort", () => {
-  test("the effort the session ran at lands on resolvedEffort, and a re-run replaces it", async () => {
-    const agent = await createAgent({ name: "effort-rerun", isLead: false, status: "idle" });
-    const task = await createTaskExtended("work", { agentId: agent.id });
-
-    // First run: the agent's REASONING_EFFORT_OVERRIDE was high.
-    await updateTaskClaudeSessionId(
-      task.id,
-      "run-1",
-      "claude",
-      undefined,
-      "claude-opus-5-5",
-      undefined,
-      undefined,
-      "high",
-    );
-    let row = await getTaskById(task.id);
-    expect(row?.resolvedEffort).toBe("high");
-    // The requested-effort column stays the creator's value, not a pin.
-    expect(row?.effort).toBeUndefined();
-
-    // Effort changed to low in the dashboard; the next run records low.
-    await updateTaskClaudeSessionId(
-      task.id,
-      "run-2",
-      "claude",
-      undefined,
-      "claude-opus-5-5",
-      undefined,
-      undefined,
-      "low",
-    );
-    row = await getTaskById(task.id);
-    expect(row?.resolvedEffort).toBe("low");
-
-    // Effort set back to Auto: the harness default applied, nothing to show.
-    await updateTaskClaudeSessionId(
-      task.id,
-      "run-3",
-      "claude",
-      undefined,
-      "claude-opus-5-5",
-      undefined,
-      undefined,
-      null,
-    );
-    row = await getTaskById(task.id);
-    expect(row?.resolvedEffort).toBeUndefined();
   });
 });

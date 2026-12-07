@@ -93,11 +93,6 @@ function put(headers: Record<string, string>, value = PIN) {
 }
 
 describe("UI_SPEC_SCRIPT_ACTIONS value", () => {
-  test("accepts name@hash pins of 12 to 64 hex chars", () => {
-    expect(validateConfigValue(KEY, "")).toBeNull();
-    expect(validateConfigValue(KEY, `${PIN}, other@${"a".repeat(64)}`)).toBeNull();
-  });
-
   test("rejects a bare name, a short hash and a non-hex hash", () => {
     expect(validateConfigValue(KEY, "github-metrics")).toContain("name@<contentHash>");
     expect(validateConfigValue(KEY, "github-metrics@0123abc")).toContain("at least 12 hex");

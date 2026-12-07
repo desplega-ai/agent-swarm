@@ -5,7 +5,7 @@ function imageTag(yaml: string): string {
   return values.agentFs?.image?.tag ?? "";
 }
 
-export function renderAgentFsReleaseNotes(currentYaml: string, previousYaml?: string): string {
+function renderAgentFsReleaseNotes(currentYaml: string, previousYaml?: string): string {
   const version = imageTag(currentYaml);
   if (!version) throw new Error("Current chart is missing agentFs.image.tag");
 

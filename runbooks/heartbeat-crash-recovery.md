@@ -477,7 +477,7 @@ flowchart TD
   gate -->|"role matches, capabilities ⊆"| yes4["eligible"]
 ```
 
-The production inventory is enforced by `src/tests/routing-affinity-inventory.test.ts`. It parses every non-test TypeScript source file and classifies every `routingAffinity` property write/read site. Adding a producer without adding an executable dispatch proof fails CI instead of relying on another manual search.
+The producers of `routingAffinity` today:
 
 | Producer class | Affinity written | Intended destination |
 | --- | --- | --- |

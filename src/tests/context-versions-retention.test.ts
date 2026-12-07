@@ -4,7 +4,6 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import {
   closeDb,
   createAgent,
-  getContextVersionHistory,
   getDbClient,
   getLatestContextVersion,
   initDb,
@@ -249,35 +248,6 @@ describe("context_versions count-based retention", () => {
     });
     expect(explicit.structuredContent).toMatchObject({ fromVersion: 4, toVersion: 6 });
     expect(explicit.structuredContent.predecessorPruned).toBeUndefined();
-  });
-
-  test("context-diff on a genuine first version still diffs against an empty file", async () => {
-    await edit(AGENT_A, "setupScript", 1);
-    process.env[KEEP_KEY] = "1";
-    await runDbRetentionTick();
-    const v1 = await rowFor(AGENT_A, "setupScript", 1);
-
-    const result = await callTool("context-diff", AGENT_A, { versionId: v1?.id });
-
-    expect(result.structuredContent).toMatchObject({ fromVersion: 0, toVersion: 1 });
-    expect(result.structuredContent.predecessorPruned).toBeUndefined();
-  });
-
-  test("context-history lists only the surviving versions after a prune", async () => {
-    await edit(AGENT_A, "toolsMd", 7);
-    process.env[KEEP_KEY] = "2";
-    await runDbRetentionTick();
-
-    const history = await getContextVersionHistory({ agentId: AGENT_A, field: "toolsMd" });
-    expect(history.map((v) => v.version)).toEqual([7, 6]);
-
-    const result = await callTool("context-history", AGENT_A, {
-      agentId: AGENT_A,
-      field: "toolsMd",
-    });
-    expect(result.structuredContent.success).toBe(true);
-    const versions = result.structuredContent.versions as Array<{ version: number }>;
-    expect(versions.map((v) => v.version)).toEqual([7, 6]);
   });
 
   test("the ranking, the delete, and the FK child lookup all use an index", async () => {

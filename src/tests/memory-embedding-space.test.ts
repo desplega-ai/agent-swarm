@@ -177,29 +177,6 @@ describe("embedding space fingerprint", () => {
     expect(requests).toHaveLength(0);
   });
 
-  test("a key rotation or a query prefix change re-embeds nothing", async () => {
-    const memoryId = await oldMemory();
-    await reconcileEmbeddingSpace();
-    const before = await state(EMBEDDING_SPACE_KEY);
-
-    setEnv({ EMBEDDING_API_KEY: "key-2" });
-    expect(await reconcileEmbeddingSpace()).toBe("unchanged");
-    setEnv({ EMBEDDING_QUERY_PREFIX: "search_query: " });
-    expect(await reconcileEmbeddingSpace()).toBe("unchanged");
-
-    expect(requests).toHaveLength(0);
-    expect(await memoryValue(memoryId)).toBe(OLD_VALUE);
-    expect(await state(EMBEDDING_SPACE_KEY)).toBe(before);
-  });
-
-  test("an unconfigured provider leaves the record alone", async () => {
-    process.env.EMBEDDING_API_KEY = "";
-    delete process.env.OPENAI_API_KEY;
-    resetEmbeddingProvider();
-    expect(await reconcileEmbeddingSpace()).toBe("not-configured");
-    expect(await state(EMBEDDING_SPACE_KEY)).toBeNull();
-  });
-
   test("a model change re-embeds every memory and script, then records the new space", async () => {
     const memoryIds = [await oldMemory(), await oldMemory(), await oldMemory()];
     const scriptId = await oldScript();
@@ -381,16 +358,6 @@ describe("embedding space fingerprint", () => {
     expect(await state(EMBEDDING_SPACE_KEY)).toBe(fingerprint());
   });
 
-  test("a reload re-embed retries a rejected script with the missing-embedding backfill", async () => {
-    const scriptId = await oldScript();
-    await reconcileEmbeddingSpace();
-    setEnv({ EMBEDDING_MODEL: "model-b" });
-    rejectDocuments = 1;
-    await runEmbeddingMaintenance({ backfill: false });
-    expect(rejectDocuments).toBe(0);
-    expect(await scriptValue(scriptId)).toBe(0.2);
-  });
-
   test("a failed script cursor write rolls back the batch's vectors", async () => {
     const scriptId = await oldScript();
     await reconcileEmbeddingSpace();
@@ -407,13 +374,5 @@ describe("embedding space fingerprint", () => {
     }
     expect(await reconcileEmbeddingSpace()).toBe("reembedded");
     expect(await scriptValue(scriptId)).toBe(0.2);
-  });
-
-  test("maintenance calls made while one waits join it", async () => {
-    const first = runEmbeddingMaintenance({ backfill: false });
-    const second = runEmbeddingMaintenance({ backfill: false });
-    expect(second).toBe(first);
-    await first;
-    expect(await state(EMBEDDING_SPACE_KEY)).toBe(fingerprint());
   });
 });

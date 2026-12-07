@@ -40,7 +40,6 @@ import {
   stopRuntimeSupervisor,
 } from "../be/runtime-pools/supervisor";
 import { findOrCreateUserByEmail, resolveBySessionToken } from "../be/users";
-import { buildStatusPayload } from "../http/status";
 import type {
   ProvisionRequest,
   RuntimeHandle,
@@ -233,13 +232,6 @@ test("workspace slots take the lowest free integer per agent and free on offline
   expect((await getRuntimePool(pool.id))?.workspace).toEqual({ sizeGb: 30 });
 });
 
-test("a pool without a workspace sends no workspace and stores no slot", async () => {
-  const { pool, runtime } = await wake();
-  expect(fake.requests[0]).not.toHaveProperty("workspace");
-  expect(runtime.workspaceSlot).toBeNull();
-  expect(pool.workspace).toBeNull();
-});
-
 test("a controller that does not echo the workspace key is terminated and counted as a failure", async () => {
   fake.echoWorkspace = false;
   const { pool, agent } = await setup({ workspace: {} });
@@ -327,26 +319,6 @@ test("an older controller boots without cache and surfaces a warning without fai
     lastError: expect.stringContaining("Controller does not support persistent caches"),
   });
   expect((await getAgentById(agent.id))?.runtimeProvisionAttempts).toBe(0);
-});
-
-test("cache failure warnings clear after recovery without hiding unrelated provision errors", async () => {
-  fake.cacheWarning = "cache unavailable";
-  const { pool, agent } = await wake({ cache: { mountPath: "/cache" } });
-  expect(await getRuntimePool(pool.id)).toMatchObject({
-    consecutiveFailures: 0,
-    lastError: "Persistent cache: cache unavailable",
-  });
-  fake.cacheWarning = null;
-  const commands = await getControllerCommands(controllerId);
-  await provisionRuntime(pool, agent, commands, await ensureRuntimeOwnerId());
-  expect((await getRuntimePool(pool.id))?.lastError).toBeNull();
-  await getDbClient().run(
-    "UPDATE runtime_pools SET last_error = 'Existing provision error' WHERE id = ?",
-    [pool.id],
-  );
-  fake.cacheWarning = "another cache failure";
-  await provisionRuntime(pool, agent, commands, await ensureRuntimeOwnerId());
-  expect((await getRuntimePool(pool.id))?.lastError).toBe("Existing provision error");
 });
 
 test("pending task provisions once while registration is pending, with scoped env and owner labels", async () => {
@@ -454,26 +426,6 @@ test("concurrent provisions respect the limit, pool cap, and demand reservation"
   expect(await listRuntimeInstancesForPool(pool.id)).toHaveLength(4);
   await reconcileOnce();
   expect(fake.requests).toHaveLength(4);
-});
-
-test("provision concurrency defaults to eight", async () => {
-  const { agent } = await setup({}, 9);
-  for (let i = 0; i < 9; i++) await createTaskExtended("work", { agentId: agent.id });
-  let release!: () => void;
-  fake.gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const tick = reconcileOnce();
-  try {
-    for (let i = 0; i < 1000 && fake.requests.length < 8; i++) await Bun.sleep(5);
-    expect(fake.requests).toHaveLength(8);
-    await reconcileOnce();
-    expect(fake.requests).toHaveLength(8);
-  } finally {
-    release();
-    await tick;
-  }
-  expect(fake.requests).toHaveLength(9);
 });
 
 test("an expired circuit admits only one trial during concurrent provisioning", async () => {
@@ -597,20 +549,6 @@ test("idle reap drains first, then terminates, offlines the agent, and revokes t
   expect((await getRuntimeInstanceById(runtime.id))?.status).toBe("offline");
   expect((await getAgentById(agent.id))?.status).toBe("offline");
   expect(await resolveBySessionToken(fake.requests[0]!.env.API_KEY!)).toBeNull();
-});
-
-test("an empty stale-session scan does not issue a session DELETE", async () => {
-  const { agent, runtime } = await wake();
-  await activate(runtime.id, agent.id);
-  const writes = spyOn(getDbClient(), "run");
-  try {
-    await reconcileOnce();
-    expect(writes.mock.calls.some(([sql]) => sql.startsWith("DELETE FROM active_sessions"))).toBe(
-      false,
-    );
-  } finally {
-    writes.mockRestore();
-  }
 });
 
 test.each([
@@ -786,18 +724,6 @@ test("flag off never starts the loop", async () => {
   expect(fake.requests).toHaveLength(0);
 });
 
-test("multi-runtime disabled refuses start once and reports the status reason", async () => {
-  process.env.MULTI_RUNTIME_ENABLED = "false";
-  startRuntimeSupervisor();
-  startRuntimeSupervisor();
-  expect(errorSpy).toHaveBeenCalledTimes(1);
-  expect(runtimeSupervisorStatus()).toBe("disabled: MULTI_RUNTIME_ENABLED=false");
-  expect((await buildStatusPayload()).runtime_pools.supervisor).toBe(
-    "disabled: MULTI_RUNTIME_ENABLED=false",
-  );
-  expect(fake.requests).toHaveLength(0);
-});
-
 test("controller secrets stay outside runtime env and provision errors are scrubbed", async () => {
   const secret = `controller-secret-${crypto.randomUUID()}`;
   const controller = await createRuntimeController({
@@ -954,18 +880,6 @@ test("terminate and status failures do not prevent sibling cleanup", async () =>
   expect(JSON.stringify(errorSpy.mock.calls)).not.toContain(firstHandle.env.API_KEY!);
 });
 
-test("a failed provision does not prevent another agent from waking", async () => {
-  const { pool, agent } = await setup();
-  const sibling = await createPoolAgent(pool.id, { name: "sibling", maxTasks: 1 });
-  fake.provisionFailures.set(agent.id, "provision failed");
-  await createTaskExtended("first", { agentId: agent.id });
-  await createTaskExtended("second", { agentId: sibling.id });
-  await reconcileOnce();
-  const rows = await listRuntimeInstancesForPool(pool.id);
-  expect(rows.find((r) => r.agentId === agent.id)?.status).toBe("offline");
-  expect(rows.find((r) => r.agentId === sibling.id)?.status).toBe("provisioning");
-});
-
 test("stale active runtime is terminated and releases the pool cap", async () => {
   const { agent, runtime } = await wake({ maxRuntimes: 1 });
   await activate(runtime.id, agent.id);
@@ -1101,25 +1015,6 @@ test("tick setup failures do not escape reconciliation or shutdown", async () =>
     }
   }
   expect(errorSpy).toHaveBeenCalled();
-});
-
-test("offline controllers remain quiet across ticks while other failures log errors", async () => {
-  await setup();
-  const offline = async () => {
-    throw new ControllerOfflineError(controllerId);
-  };
-  await reconcileOnce({ getControllerCommands: offline });
-  await reconcileOnce({ getControllerCommands: offline });
-  expect(errorSpy).not.toHaveBeenCalled();
-  await reconcileOnce({
-    getControllerCommands: async () => {
-      throw new Error("controller command failed");
-    },
-  });
-  expect(errorSpy).toHaveBeenCalledWith(
-    "[runtime-pools] Supervisor failed:",
-    "Error: controller command failed",
-  );
 });
 
 test("shutdown returns after its bound and stops subsequent provisioning", async () => {

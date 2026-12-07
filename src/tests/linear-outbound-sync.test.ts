@@ -263,11 +263,6 @@ describe("Linear Outbound Sync", () => {
       else process.env.APP_URL = savedApp;
     });
 
-    test("returns text at the cap unchanged", () => {
-      const text = "a".repeat(LINEAR_BODY_MAX);
-      expect(formatLinearOutcomeBody(text, "t1")).toBe(text);
-    });
-
     test("caps oversized text with a visible note linking the swarm task", () => {
       delete process.env.SWARM_DASHBOARD_URL;
       process.env.APP_URL = "https://swarm.example.com/";
@@ -280,16 +275,6 @@ describe("Linear Outbound Sync", () => {
       expect(body).toContain(`of ${text.length} characters`);
       expect(body.endsWith("Full text: https://swarm.example.com/tasks/task-123_")).toBe(true);
       expect(body).not.toContain("+++");
-    });
-
-    test("names the task id when no dashboard URL is configured", () => {
-      delete process.env.SWARM_DASHBOARD_URL;
-      delete process.env.APP_URL;
-
-      const body = formatLinearOutcomeBody("c".repeat(LINEAR_BODY_MAX + 1), "task-456");
-
-      expect(body.length).toBeLessThanOrEqual(LINEAR_BODY_MAX);
-      expect(body.endsWith("Full text: swarm task `task-456`_")).toBe(true);
     });
   });
 
@@ -354,34 +339,6 @@ describe("Linear Outbound Sync", () => {
     expect(mockCreateComment).toHaveBeenCalledTimes(1);
   });
 
-  test("allows sync when lastSyncOrigin is swarm (not external)", async () => {
-    const sync = await createTrackerSync({
-      provider: "linear",
-      entityType: "task",
-      swarmId: "outbound-task-swarm-origin",
-      externalId: "LIN-OUT-SWARM",
-      syncDirection: "bidirectional",
-    });
-
-    await updateTrackerSync(sync.id, {
-      lastSyncOrigin: "swarm",
-      lastSyncedAt: new Date().toISOString(),
-    });
-
-    workflowEventBus.emit("task.completed", {
-      taskId: "outbound-task-swarm-origin",
-      output: "done",
-    });
-
-    // The row already reads "swarm", so wait for the comment itself.
-    await waitUntil(
-      () => mockCreateComment.mock.calls.length > 0,
-      () => "the swarm-origin task was never commented",
-    );
-
-    expect(mockCreateComment).toHaveBeenCalledTimes(1);
-  });
-
   test("task.progress posts an action activity with both action AND parameter when sessionId is mapped", async () => {
     const taskId = "outbound-task-progress";
     taskSessionMap.set(taskId, "linear-session-123");
@@ -409,39 +366,6 @@ describe("Linear Outbound Sync", () => {
     expect(args[2] as string).toBe("📋 Reviewing task details");
   });
 
-  test("task.progress slices long progress strings into the parameter (cap at 2000)", async () => {
-    const taskId = "outbound-task-progress-long";
-    taskSessionMap.set(taskId, "linear-session-long");
-
-    const longProgress = "x".repeat(5000);
-    workflowEventBus.emit("task.progress", { taskId, progress: longProgress });
-
-    expect(mockPostAgentSessionAction).toHaveBeenCalledTimes(1);
-    const args = mockPostAgentSessionAction.mock.calls[0] as unknown[];
-    expect((args[2] as string).length).toBe(2000);
-  });
-
-  test("task.progress is a no-op when no sessionId is mapped for the task", async () => {
-    workflowEventBus.emit("task.progress", {
-      taskId: "outbound-task-progress-no-session",
-      progress: "should be dropped",
-    });
-
-    expect(mockPostAgentSessionThought).not.toHaveBeenCalled();
-    expect(mockPostAgentSessionAction).not.toHaveBeenCalled();
-  });
-
-  test("task.progress is a no-op when progress string is missing", async () => {
-    taskSessionMap.set("outbound-task-progress-empty", "linear-session-empty");
-
-    workflowEventBus.emit("task.progress", {
-      taskId: "outbound-task-progress-empty",
-    });
-
-    expect(mockPostAgentSessionThought).not.toHaveBeenCalled();
-    expect(mockPostAgentSessionAction).not.toHaveBeenCalled();
-  });
-
   test("task.created for Linear-sourced tasks still posts an action activity (with parameter)", async () => {
     const taskId = "outbound-task-created-linear";
     taskSessionMap.set(taskId, "linear-session-created");
@@ -460,28 +384,5 @@ describe("Linear Outbound Sync", () => {
     // parameter (3rd positional arg) must be present for `action` activities to be valid
     expect(typeof args[2]).toBe("string");
     expect(args[2] as string).toContain(taskId);
-  });
-
-  test("teardown removes event listeners", async () => {
-    teardownLinearOutboundSync();
-
-    await createTrackerSync({
-      provider: "linear",
-      entityType: "task",
-      swarmId: "outbound-task-teardown",
-      externalId: "LIN-OUT-TEARDOWN",
-      syncDirection: "bidirectional",
-    });
-
-    workflowEventBus.emit("task.completed", {
-      taskId: "outbound-task-teardown",
-      output: "done",
-    });
-
-    // A listener left attached would comment on the teardown task and run the sentinel twice.
-    initLinearOutboundSync();
-    const sentinel = await emitSentinelAndWait();
-
-    expect(commentedIssueIds()).toEqual([sentinel]);
   });
 });

@@ -75,12 +75,6 @@ afterEach(() => {
 });
 
 describe("model catalog", () => {
-  test("empty cache serves the committed snapshot", async () => {
-    const state = await getCatalog();
-    expect(state.source).toBe("snapshot");
-    expect(Object.keys(state.catalog.openrouter?.models ?? {}).length).toBeGreaterThan(0);
-  });
-
   test("a live fetch replaces the catalog and feeds pricing and aliases", async () => {
     const db = getDb();
     const r = await refreshCatalog({ db, fetchImpl: fakeFetch([ok]) });

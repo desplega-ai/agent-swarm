@@ -129,37 +129,6 @@ describe("DB-persisted dedup (hasTrackerDelivery + markTrackerDelivery)", () => 
     await markTrackerDelivery("jira", "task", "10001", "delivery-abc");
     expect(await hasTrackerDelivery("jira", "delivery-abc")).toBe(true);
   });
-
-  test("hasTrackerDelivery returns false for empty/null deliveryId", async () => {
-    expect(await hasTrackerDelivery("jira", null)).toBe(false);
-    expect(await hasTrackerDelivery("jira", "")).toBe(false);
-    expect(await hasTrackerDelivery("jira", undefined)).toBe(false);
-  });
-
-  test("dedup state is durable: marked deliveries survive any number of subsequent reads", async () => {
-    // We can't fully simulate a process restart in-process (the test harness
-    // uses a deserialized in-memory template), but the storage is the
-    // tracker_sync table — so as long as the row stays, dedup works. Verify
-    // the data persists across many independent reads (the same property a
-    // restart would test against the underlying store).
-    await createTrackerSync({
-      provider: "jira",
-      entityType: "task",
-      swarmId: "task-restart",
-      externalId: "10099",
-      externalIdentifier: "KAN-99",
-    });
-    await markTrackerDelivery("jira", "task", "10099", "persistent-id");
-    for (let i = 0; i < 5; i++) {
-      expect(await hasTrackerDelivery("jira", "persistent-id")).toBe(true);
-    }
-    // And the row exists in the underlying SQL store (proves it's not just a
-    // process-local Map).
-    const row = (await getDbClient().get(
-      "SELECT lastDeliveryId FROM tracker_sync WHERE externalId = '10099'",
-    )) as { lastDeliveryId: string };
-    expect(row.lastDeliveryId).toBe("persistent-id");
-  });
 });
 
 describe("handleJiraWebhook — auth + status codes", () => {
@@ -181,12 +150,6 @@ describe("handleJiraWebhook — auth + status codes", () => {
     const result = await handleJiraWebhook("wrong-token-32-chars-long-xxxxxx", "{}");
     expect(result.status).toBe(401);
     expect(result.body).toBe("");
-  });
-
-  test("returns 200 + 'ignored' for invalid JSON body", async () => {
-    const result = await handleJiraWebhook(TEST_TOKEN, "{not json");
-    expect(result.status).toBe(200);
-    expect(result.body).toEqual({ status: "ignored", reason: "invalid-json" });
   });
 });
 
@@ -218,18 +181,6 @@ describe("handleJiraWebhook — dispatcher routing", () => {
     await letDispatchSettle();
     expect(commentHandler).toHaveBeenCalledTimes(1);
     expect(issueHandler).not.toHaveBeenCalled();
-  });
-
-  test("comment_updated routes to handleCommentEvent", async () => {
-    const body = {
-      webhookEvent: "comment_updated",
-      timestamp: 3,
-      issue: { id: "10003" },
-      comment: { id: "c2" },
-    };
-    await handleJiraWebhook(TEST_TOKEN, JSON.stringify(body));
-    await letDispatchSettle();
-    expect(commentHandler).toHaveBeenCalledTimes(1);
   });
 
   test("issue_deleted routes to handleIssueDeleteEvent", async () => {

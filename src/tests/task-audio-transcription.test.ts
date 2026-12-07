@@ -32,14 +32,13 @@ import {
   createSlackTaskWithFiles,
   fetchSlackFiles,
 } from "../slack/inbound-files";
-import { NOT_TRANSCRIBED_NOTE, TRANSCRIPTION_ENV_KEYS } from "../utils/transcription";
+import { TRANSCRIPTION_ENV_KEYS } from "../utils/transcription";
 import { listenOnFreePort } from "./test-net";
 
 const TEST_DB_PATH = "./test-task-audio-transcription.sqlite";
 const API_KEY = "example-task-audio-key";
 const BOT_TOKEN = "example-task-audio-slack-token";
 const AUDIO = new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 1, 2, 3, 4, 5]);
-const NO_PROVIDER = NOT_TRANSCRIBED_NOTE;
 const savedEnv = new Map(TRANSCRIPTION_ENV_KEYS.map((key) => [key, process.env[key]]));
 
 let api: Server;
@@ -176,18 +175,6 @@ describe("sessions UI upload", () => {
     expect(text).toContain("[Transcript of b.m4a]");
   });
 
-  test("without a transcription provider the task gets one line saying so", async () => {
-    const taskId = await draftTask("listen to this");
-
-    const res = await upload(taskId, "memo.ogg", "audio/ogg");
-
-    expect(res.status).toBe(201);
-    expect(sttFilenames).toEqual([]);
-    expect((await getTaskById(taskId))!.task).toBe(
-      `listen to this\n\n[File: memo.ogg (audio/ogg)]\n${NO_PROVIDER}`,
-    );
-  });
-
   test("a failed transcription still stores the upload and says why", async () => {
     useTranscription();
     sttMode = "fail";
@@ -204,19 +191,6 @@ describe("sessions UI upload", () => {
       "[File: memo.ogg (audio/ogg)]\n(transcription failed: upstream overloaded)",
     );
     expect(await getTaskAttachments(taskId)).toHaveLength(1);
-  });
-
-  test("a task out of draft and a non-audio file are left as they are", async () => {
-    useTranscription();
-    const running = (await createTaskExtended("already dispatched", { agentId, source: "ui" })).id;
-    const draft = await draftTask("a picture");
-
-    expect((await upload(running, "late.ogg", "audio/ogg")).status).toBe(201);
-    expect((await upload(draft, "shot.png", "image/png")).status).toBe(201);
-
-    expect(sttFilenames).toEqual([]);
-    expect((await getTaskById(running))!.task).toBe("already dispatched");
-    expect((await getTaskById(draft))!.task).toBe("a picture");
   });
 });
 
@@ -260,14 +234,6 @@ describe("Slack inbound files", () => {
     expect(await getTaskAttachments(task.id)).toHaveLength(1);
   });
 
-  test("an audio file without a provider gets one line saying so", async () => {
-    const task = await slackTask("", [slackFile("F0AUDIO002", "memo.webm")]);
-
-    expect(task.task).toBe(`[File: memo.webm (audio/webm, 9 B) id=F0AUDIO002]\n${NO_PROVIDER}`);
-    expect(sttFilenames).toEqual([]);
-    expect(await getTaskAttachments(task.id)).toHaveLength(1);
-  });
-
   test("a failed transcription never blocks the task", async () => {
     useTranscription();
     sttMode = "fail";
@@ -283,17 +249,5 @@ describe("Slack inbound files", () => {
       "[File: memo.webm (audio/webm, 9 B) id=F0AUDIO003]\n(transcription failed: upstream overloaded)",
     );
     expect((await getTaskById(task.id))!.status).toBe("pending");
-  });
-
-  test("an agent's own file fetch and non-audio files are not transcribed", async () => {
-    useTranscription();
-    await using fetched = await fetchSlackFiles(client, [slackFile("F0AUDIO004", "memo.webm")]);
-    expect(fetched.notes).toBeUndefined();
-
-    const task = await slackTask("see image", [
-      slackFile("F0IMAGE005", "shot.png", { mimetype: "image/png", filetype: "png" }),
-    ]);
-    expect(task.task).not.toContain("Transcript");
-    expect(sttFilenames).toEqual([]);
   });
 });

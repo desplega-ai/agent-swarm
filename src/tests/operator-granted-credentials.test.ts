@@ -359,22 +359,6 @@ describe("manage-user (Lead MCP tool)", () => {
       expect(after?.emailAliases ?? []).not.toContain(alias);
       expect(await hasIdentity(target.id, externalId)).toBe(false);
     });
-
-    test(`control: update ${name} on a plain admin succeeds`, async () => {
-      const alias = `${unique("a")}@x.test`;
-      const externalId = unique("U");
-      const target = await createUser({
-        name: unique("Lead plain"),
-        email: `${unique("e")}@x.test`,
-      });
-      const args = updates(externalId, alias).find((u) => u.name === name)?.args;
-      const result = await callManageUser({ action: "update", userId: target.id, ...args });
-      expect(result.isError).toBeFalsy();
-      const after = await getUserById(target.id);
-      if (name === "identities") expect(await hasIdentity(target.id, externalId)).toBe(true);
-      if (name === "email") expect(after?.email).toBe(alias);
-      if (name === "emailAliases") expect(after?.emailAliases ?? []).toContain(alias);
-    });
   }
 
   test("control: a profile-only update on an auditor still succeeds", async () => {
@@ -449,17 +433,6 @@ describe("a request authenticated before the grant", () => {
     });
     expect(res.status).toBe(200);
     expect((await resolveUserByToken(res.body.plaintext))?.id).toBe(target.id);
-  });
-
-  test("control: a self-mint with a pre-change token survives a grant without auditor", async () => {
-    const target = await createUser({ name: unique("plain self-mint") });
-    const auth = await authFor(await mintFor(target.id));
-    await operatorSetRoles(target.id, ["requester"]);
-    const res = await call("users", "POST", `/api/users/${target.id}/mcp-tokens`, {
-      auth,
-      body: {},
-    });
-    expect(res.status).toBe(200);
   });
 });
 

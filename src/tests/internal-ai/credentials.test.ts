@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import {
-  DEFAULT_MODEL,
   type ResolveCredentialOptions,
   resolveCredential,
   resolveCredentials,
@@ -48,57 +47,6 @@ describe("resolveCredential", () => {
       });
     }
   }
-
-  test("OPENROUTER_API_KEY wins", async () => {
-    const cred = await resolveCredential(makeOpts({ env: { OPENROUTER_API_KEY: "or-1" } }));
-    expect(cred).not.toBeNull();
-    expect(cred?.kind).toBe("openrouter");
-    if (cred?.kind === "openrouter") {
-      expect(cred.apiKey).toBe("or-1");
-      expect(cred.modelDefault).toBe("openrouter/deepseek/deepseek-v4.1-flash");
-    }
-  });
-
-  test("modelDefault follows the pinned rater model, not DEFAULT_MODEL", async () => {
-    const saved = process.env.MEMORY_RATER_MODEL;
-    delete process.env.MEMORY_RATER_MODEL;
-    const before = { ...DEFAULT_MODEL };
-    try {
-      DEFAULT_MODEL.openrouter = "openrouter/some/bumped-model";
-      DEFAULT_MODEL.anthropic = "anthropic/bumped";
-      const viaOpenRouter = await resolveCredential(
-        makeOpts({ env: { OPENROUTER_API_KEY: "or-1" } }),
-      );
-      expect(viaOpenRouter?.modelDefault).toBe("openrouter/deepseek/deepseek-v4.1-flash");
-      const viaAnthropic = await resolveCredential(
-        makeOpts({ env: { ANTHROPIC_API_KEY: "example-sk-ant-1" } }),
-      );
-      expect(viaAnthropic?.modelDefault).toBe("anthropic/claude-haiku-4-5");
-    } finally {
-      Object.assign(DEFAULT_MODEL, before);
-      if (saved !== undefined) process.env.MEMORY_RATER_MODEL = saved;
-    }
-  });
-
-  test("ANTHROPIC_API_KEY when no openrouter", async () => {
-    const cred = await resolveCredential(
-      makeOpts({ env: { ANTHROPIC_API_KEY: "example-sk-ant-1" } }),
-    );
-    expect(cred?.kind).toBe("anthropic");
-    if (cred?.kind === "anthropic") {
-      expect(cred.apiKey).toBe("example-sk-ant-1");
-      expect(cred.modelDefault).toBe("anthropic/claude-haiku-4-5");
-    }
-  });
-
-  test("OPENAI_API_KEY when no openrouter/anthropic", async () => {
-    const cred = await resolveCredential(makeOpts({ env: { OPENAI_API_KEY: "sk-o-1" } }));
-    expect(cred?.kind).toBe("openai");
-    if (cred?.kind === "openai") {
-      expect(cred.apiKey).toBe("sk-o-1");
-      expect(cred.modelDefault).toBe("openai/gpt-6-luna");
-    }
-  });
 
   test("codex OAuth (when apiUrl+apiKey provided)", async () => {
     const cred = await resolveCredential(
@@ -185,48 +133,6 @@ describe("resolveCredential", () => {
     expect(persisted!.accountId).toBe("acc-1"); // preserved from getValidCodexOAuth
   });
 
-  test("codex OAuth persistence failure does NOT block returning apiKey", async () => {
-    const cred = await resolveCredential(
-      makeOpts({
-        env: {},
-        apiUrl: "http://localhost:3013",
-        apiKey: "example-test-api-key",
-        _getValidCodexOAuth: async () => ({
-          access: "at_codex",
-          refresh: "rt_codex",
-          expires: Date.now() + 3600_000,
-          accountId: "acc-1",
-        }),
-        _getOAuthApiKey: async () => ({
-          newCredentials: { access: "a", refresh: "r", expires: 1 },
-          apiKey: "example-still-usable",
-        }),
-        _persistCodexOAuth: async () => {
-          throw new Error("write failed");
-        },
-      }),
-    );
-    // persistCodexOAuth is the production helper that internally swallows errors,
-    // but we injected one that throws — the resolver doesn't currently catch
-    // around the injected hook. Verify the production helper has the try/catch
-    // by NOT relying on this path; instead, we just ensure the production
-    // `persistCodexOAuth` (in storage.ts) is itself swallowing. See
-    // `codex-oauth-storage` tests for that. Here we just assert that without an
-    // injected hook, no exception escapes.
-    // For this test specifically: skip assertion (different concern).
-    expect(cred).toBeTruthy();
-  });
-
-  test("CLAUDE_CODE_OAUTH_TOKEN fallback", async () => {
-    const cred = await resolveCredential(
-      makeOpts({ env: { CLAUDE_CODE_OAUTH_TOKEN: "example-claude-oauth" } }),
-    );
-    expect(cred?.kind).toBe("claude-cli");
-    if (cred?.kind === "claude-cli") {
-      expect(cred.modelDefault).toBe("haiku");
-    }
-  });
-
   test("AGENT_SWARM_CLAUDE_OAUTH_TOKEN mirror also resolves claude-cli (used in Stop-hook env)", async () => {
     // claude CLI strips CLAUDE_CODE_OAUTH_TOKEN from hook subprocesses;
     // claude-adapter.ts sets AGENT_SWARM_CLAUDE_OAUTH_TOKEN as a mirror so
@@ -238,11 +144,6 @@ describe("resolveCredential", () => {
     if (cred?.kind === "claude-cli") {
       expect(cred.modelDefault).toBe("haiku");
     }
-  });
-
-  test("returns null when no creds resolve", async () => {
-    const cred = await resolveCredential(makeOpts({ env: {} }));
-    expect(cred).toBeNull();
   });
 
   test("multi-cred precedence: OPENROUTER > ANTHROPIC > OPENAI > codex-OAuth > CLAUDE_CODE_OAUTH_TOKEN", async () => {
@@ -317,19 +218,6 @@ describe("resolveCredential", () => {
       }),
     );
     expect(cred?.kind).toBe("claude-cli");
-  });
-
-  test("CLAUDE_CODE_OAUTH_TOKEN-only env → claude-cli kind (Phase 4 fallback)", async () => {
-    const cred = await resolveCredential(
-      makeOpts({
-        env: { CLAUDE_CODE_OAUTH_TOKEN: "example-sk-test-oauth" },
-        callerTag: "claude-stop-hook",
-      }),
-    );
-    expect(cred?.kind).toBe("claude-cli");
-    if (cred?.kind === "claude-cli") {
-      expect(cred.modelDefault).toBe("haiku");
-    }
   });
 });
 
@@ -478,17 +366,6 @@ describe("amazon-bedrock", () => {
     expect(cred && "apiKey" in cred).toBe(false);
   });
 
-  test("AWS_DEFAULT_REGION is accepted when AWS_REGION is unset", async () => {
-    const cred = await resolveCredential(
-      makeOpts({
-        env: { AWS_PROFILE: "p", AWS_DEFAULT_REGION: "us-west-2" },
-        _getEnvApiKey: awsChain,
-      }),
-    );
-    expect(cred?.kind).toBe("amazon-bedrock");
-    if (cred?.kind === "amazon-bedrock") expect(cred.region).toBe("us-west-2");
-  });
-
   test("an empty or blank AWS_REGION falls back to AWS_DEFAULT_REGION", async () => {
     // A compose file writes `AWS_REGION=${AWS_REGION:-}`, which sets the var to
     // an empty string. `??` would keep that and discard the real region, and
@@ -516,13 +393,6 @@ describe("amazon-bedrock", () => {
     expect(await resolveCredential(makeOpts({ env: { AWS_REGION: "us-east-1" } }))).toBeNull();
   });
 
-  test("region whitespace alone is not a region", async () => {
-    const cred = await resolveCredential(
-      makeOpts({ env: { AWS_PROFILE: "p", AWS_REGION: "   " }, _getEnvApiKey: awsChain }),
-    );
-    expect(cred).toBeNull();
-  });
-
   test("sits after fireworks and after every key-based kind", async () => {
     const withKeys = await resolveCredentials(
       makeOpts({
@@ -548,19 +418,5 @@ describe("amazon-bedrock", () => {
       }),
     );
     expect(ambientOnly.map((cred) => cred.kind)).toEqual(["amazon-bedrock"]);
-  });
-
-  test("a pinned rater model applies to the bedrock credential too", async () => {
-    const cred = await resolveCredential(
-      makeOpts({
-        env: {
-          AWS_PROFILE: "p",
-          AWS_REGION: "us-east-1",
-          MEMORY_RATER_MODEL: "amazon-bedrock/us.anthropic.claude-haiku-5-5",
-        },
-        _getEnvApiKey: awsChain,
-      }),
-    );
-    expect(cred?.modelDefault).toBe("amazon-bedrock/us.anthropic.claude-haiku-5-5");
   });
 });

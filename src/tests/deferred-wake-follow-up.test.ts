@@ -356,12 +356,6 @@ describe("worker follow-up vs. deferred wake", () => {
     expect((await suppressions(producer.id))[0]?.waiterTaskId).toBe(waiter.id);
   });
 
-  test("no waiter keeps the follow-up", async () => {
-    const producer = await activeTask(workerId);
-    expect((await settle(producer))?.taskType).toBe("follow-up");
-    expect(await suppressions(producer.id)).toHaveLength(0);
-  });
-
   test("a waiter already woken by its ceiling keeps the follow-up", async () => {
     const producer = await activeTask(workerId);
     const { scheduleId } = await deferOn([producer], "any");

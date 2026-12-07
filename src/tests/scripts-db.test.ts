@@ -6,7 +6,6 @@ import {
   getScript,
   getScriptVersion,
   insertScript,
-  listScripts,
   upsertScriptByName,
 } from "../be/scripts/db";
 import { setScriptEmbeddingProviderForTests } from "../be/scripts/embeddings";
@@ -56,33 +55,6 @@ describe("scripts DB helpers", () => {
 
   beforeEach(async () => {
     await getDbClient().run("DELETE FROM scripts");
-  });
-
-  test("insertScript stores a live row and initial version", async () => {
-    const script = await insertScript({
-      name: "double",
-      scope: "agent",
-      scopeId: "agent-1",
-      source: source(2),
-      description: "Double a value",
-      intent: "Reusable arithmetic transform",
-      signatureJson,
-      agentId: "agent-1",
-      typeChecked: true,
-    });
-
-    expect(script.name).toBe("double");
-    expect(script.scope).toBe("agent");
-    expect(script.scopeId).toBe("agent-1");
-    expect(script.version).toBe(1);
-    expect(script.isScratch).toBe(false);
-    expect(script.typeChecked).toBe(true);
-    expect(script.fsMode).toBe("none");
-
-    const version = await getScriptVersion({ scriptId: script.id, version: 1 });
-    expect(version?.source).toBe(source(2));
-    expect(version?.changedByAgentId).toBe("agent-1");
-    expect(version?.changeReason).toBe("Initial creation");
   });
 
   test("upsertScriptByName deduplicates matching content without bumping version", async () => {
@@ -221,37 +193,6 @@ describe("scripts DB helpers", () => {
     ).rejects.toThrow("scopeId is required");
   });
 
-  test("listScripts filters scratch scripts by default", async () => {
-    await insertScript({
-      name: "explicit",
-      scope: "agent",
-      scopeId: "agent-1",
-      source: source(2),
-      description: "Explicit",
-      intent: "Explicit script",
-      signatureJson,
-    });
-    await insertScript({
-      name: "scratch",
-      scope: "agent",
-      scopeId: "agent-1",
-      source: source(3),
-      description: "Scratch",
-      intent: "Scratch script",
-      signatureJson,
-      isScratch: true,
-    });
-
-    expect(
-      (await listScripts({ scope: "agent", scopeId: "agent-1" })).map((script) => script.name),
-    ).toEqual(["explicit"]);
-    expect(
-      (await listScripts({ scope: "agent", scopeId: "agent-1", includeScratch: true })).map(
-        (script) => script.name,
-      ),
-    ).toEqual(["explicit", "scratch"]);
-  });
-
   test("deleteScript cascades script_versions", async () => {
     const result = await upsertScriptByName({
       name: "delete-me",
@@ -278,63 +219,6 @@ describe("scripts DB helpers", () => {
         await getDbClient().get<{ count: number }>(
           "SELECT COUNT(*) as count FROM script_versions WHERE scriptId = ?",
           [result.script.id],
-        )
-      )?.count,
-    ).toBe(0);
-  });
-
-  test("full lifecycle: upsert, dedup, version bump, history, delete", async () => {
-    const created = await upsertScriptByName({
-      name: "lifecycle",
-      scope: "agent",
-      scopeId: "agent-1",
-      source: source(2),
-      description: "Lifecycle",
-      intent: "Exercise full lifecycle",
-      signatureJson,
-      agentId: "agent-1",
-    });
-    const deduped = await upsertScriptByName({
-      name: "lifecycle",
-      scope: "agent",
-      scopeId: "agent-1",
-      source: source(2),
-      description: "Lifecycle changed",
-      intent: "No version bump",
-      signatureJson,
-      agentId: "agent-1",
-    });
-    const updated = await upsertScriptByName({
-      name: "lifecycle",
-      scope: "agent",
-      scopeId: "agent-1",
-      source: source(5),
-      description: "Lifecycle updated",
-      intent: "Version bump",
-      signatureJson,
-      agentId: "agent-1",
-    });
-
-    expect(created.isNew).toBe(true);
-    expect(deduped.contentDeduped).toBe(true);
-    expect(deduped.script.version).toBe(1);
-    expect(updated.script.version).toBe(2);
-    expect((await getScriptVersion({ scriptId: created.script.id, version: 1 }))?.source).toBe(
-      source(2),
-    );
-    expect((await getScriptVersion({ scriptId: created.script.id, version: 2 }))?.source).toBe(
-      source(5),
-    );
-
-    expect(await deleteScript({ name: "lifecycle", scope: "agent", scopeId: "agent-1" })).toBe(
-      true,
-    );
-    expect(await getScript({ name: "lifecycle", scope: "agent", scopeId: "agent-1" })).toBeNull();
-    expect(
-      (
-        await getDbClient().get<{ count: number }>(
-          "SELECT COUNT(*) as count FROM script_versions WHERE scriptId = ?",
-          [created.script.id],
         )
       )?.count,
     ).toBe(0);

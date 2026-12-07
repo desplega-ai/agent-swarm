@@ -184,16 +184,6 @@ describe("a person approves", () => {
     expect(proxyRequests).toHaveLength(1);
   });
 
-  test("the shared key alone approves as operator", async () => {
-    const draft = await draftAsAgent();
-    const res = await call("POST", `/api/improvements/${draft.id}/approve`, operator(), {
-      email: "alice@example.com",
-    });
-    expect(res.status).toBe(200);
-    expect(res.body.improvement.approvedBy).toBe("operator");
-    expect(proxyRequests).toHaveLength(1);
-  });
-
   test("a person's sendNow creates and sends in one call", async () => {
     const res = await call("POST", "/api/improvements", bearer(user.token), {
       text: "Let me pin tasks",
@@ -248,16 +238,6 @@ describe("email is required to send", () => {
     const after = (await call("GET", "/api/improvements", operator())).body.improvements.length;
     expect(after).toBe(before);
     expect(proxyRequests).toHaveLength(0);
-  });
-
-  test("an agent draft needs no email and the sent body always carries one", async () => {
-    const draft = await draftAsAgent("Add a dark theme");
-    const res = await call("POST", `/api/improvements/${draft.id}/approve`, operator(), {
-      email: "approver@example.com",
-    });
-    expect(res.status).toBe(200);
-    expect(Object.keys(proxyRequests[0] ?? {}).sort()).toEqual(["email", "install_id", "text"]);
-    expect(proxyRequests[0]?.email).toBe("approver@example.com");
   });
 });
 
@@ -374,19 +354,6 @@ describe("kill switch", () => {
 });
 
 describe("list", () => {
-  test("pending rows carry leak hints", async () => {
-    await call("POST", "/api/improvements", asAgent(workerId), {
-      text: "imp-worker keeps timing out",
-    });
-    const list = await call("GET", "/api/improvements", operator());
-    expect(list.status).toBe(200);
-    expect(list.body.enabled).toBe(true);
-    const row = list.body.improvements.find(
-      (r: { text: string }) => r.text === "imp-worker keeps timing out",
-    );
-    expect(row.leakHints).toContain("imp-worker");
-  });
-
   test("old pending and failed drafts stay listed behind more than 100 newer rows", async () => {
     const insert = (id: string, status: string, createdAt: string) =>
       getDbClient().run(

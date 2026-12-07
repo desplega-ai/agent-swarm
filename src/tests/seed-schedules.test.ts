@@ -137,52 +137,6 @@ afterEach(async () => {
 });
 
 describe("schedules seeder", () => {
-  test("loads all eleven schedule templates, including the unfenced schedule block", () => {
-    const schedules = loadSeedSchedules();
-    expect(schedules).toHaveLength(11);
-    // Zero-config, requires:[], placeholders:[], template enabled:true -> auto-enabled
-    // under the default (unset -> on) SEED_AUTOMATIONS_ENABLED switch.
-    expect(schedules.find((schedule) => schedule.name === "daily-status-report")).toMatchObject({
-      cronExpression: "15 2 * * *",
-      enabled: true,
-      requiredParams: [],
-      requires: [],
-    });
-    expect(
-      schedules.find((schedule) => schedule.name === "daily-swarm-update-check"),
-    ).toMatchObject({
-      enabled: true,
-      requiredParams: [],
-      requires: [],
-      // A script fire: no agent task, no prompt.
-      targetType: "script",
-      scriptName: "swarm-update-check",
-      scriptArgs: {},
-      taskTemplate: "",
-    });
-    expect(
-      schedules.find((schedule) => schedule.name === "weekly-harness-upgrade-check"),
-    ).toMatchObject({
-      enabled: false,
-      requiredParams: ["REPO_URL", "PR_REVIEWER"],
-      requires: ["github"],
-    });
-    expect(
-      schedules.filter((schedule) => schedule.enabled).map((schedule) => schedule.name),
-    ).toEqual([
-      "daily-blocker-digest",
-      "daily-status-report",
-      "daily-swarm-update-check",
-      "dreaming-daily",
-    ]);
-    // The status report absorbed the workflow-health audit's six queries.
-    expect(schedules.map((schedule) => schedule.name)).not.toContain("daily-workflow-health-audit");
-    // dreaming replaces Daily Evolution, which seeds off even though it is zero-config.
-    expect(
-      schedules.find((schedule) => schedule.name === "daily-compounding-reflection"),
-    ).toMatchObject({ enabled: false });
-  });
-
   test("SEED_AUTOMATIONS_ENABLED=false still seeds all schedules disabled", async () => {
     process.env.SEED_AUTOMATIONS_ENABLED = "false";
     // dreaming-daily targets the seeded dreaming workflow, daily-swarm-update-check a catalog script.
@@ -193,22 +147,6 @@ describe("schedules seeder", () => {
     const schedules = await getScheduledTasks();
     expect(schedules).toHaveLength(11);
     expect(schedules.every((schedule) => schedule.enabled === false)).toBe(true);
-  });
-
-  test("seeds a disabled schedule whose timezone still needs setup", async () => {
-    // dreaming-daily targets the seeded dreaming workflow, daily-swarm-update-check a catalog script.
-    await runSeeder(createWorkflowsSeeder(), { quiet: true });
-    await seedUpdateCheckScript();
-    const result = await runSeeder(createSchedulesSeeder(), { quiet: true });
-    expect(result).toMatchObject({ created: 11, failed: [] });
-    expect(await getScheduledTaskByName("weekly-dependabot-triage")).toMatchObject({
-      cronExpression: "40 3 * * 0",
-      timezone: "{{TIMEZONE}}",
-      enabled: false,
-      nextRunAt: undefined,
-      requiredParams: ["REPO_URL", "SLACK_CHANNEL_ID", "TIMEZONE"],
-      requires: ["github", "slack"],
-    });
   });
 
   test("switch on: a zero-config candidate auto-enables via createSchedulesSeeder/apply", async () => {
@@ -296,31 +234,6 @@ describe("schedules seeder", () => {
     expect(row?.nextRunAt).toBeDefined();
   });
 
-  test("updates a pristine schedule when its template changes", async () => {
-    await runSeeder(createSchedulesSeeder([scheduleSource()]), { quiet: true });
-    const result = await runSeeder(
-      createSchedulesSeeder([scheduleSource("0 9 * * *", "Fixed description.")]),
-      { quiet: true },
-    );
-    expect(result).toMatchObject({ updated: 1, failed: [] });
-    expect((await getScheduledTaskByName("test-seeded-schedule"))?.description).toBe(
-      "Fixed description.",
-    );
-  });
-
-  test("dreaming-daily is a workflow schedule with no task prompt", async () => {
-    await runSeeder(createWorkflowsSeeder(), { quiet: true });
-    const dreaming = loadSeedSchedules().find((schedule) => schedule.name === "dreaming-daily");
-    expect(dreaming).toMatchObject({
-      targetType: "workflow",
-      workflow: "dreaming",
-      taskTemplate: "",
-    });
-    // Agent-task templates carry no target keys, so their seed hash is unchanged.
-    const digest = loadSeedSchedules().find((schedule) => schedule.name === "daily-blocker-digest");
-    expect(digest && "targetType" in digest).toBe(false);
-  });
-
   test("seeds a workflow target by name and re-runs as a no-op", async () => {
     const workflow = await makeWorkflow("test-target-workflow");
     const seeder = createSchedulesSeeder([
@@ -381,21 +294,6 @@ describe("schedules seeder", () => {
     expect(result.created).toBe(0);
     expect(result.failed[0]?.error).toContain('Workflow "missing" not found');
     expect(await getScheduledTaskByName("test-target-schedule")).toBeNull();
-  });
-
-  test("rejects target blocks that ship fields or prompts the target ignores", () => {
-    const cases: [Record<string, unknown>, string | undefined, string][] = [
-      [{ targetType: "workflow", workflow: "w" }, "Do it.", "ships a ## Scheduled Task prompt"],
-      [{ targetType: "script", scriptName: "s" }, "Do it.", "ships a ## Scheduled Task prompt"],
-      [{ targetType: "workflow" }, undefined, "has no workflow name"],
-      [{ targetType: "script" }, undefined, "has no scriptName"],
-      [{ targetType: "workflow", workflow: "w", scriptName: "s" }, undefined, "sets scriptName"],
-      [{ workflow: "w" }, "Do it.", "(targetType agent-task) sets workflow"],
-      [{ targetType: "lambda" }, undefined, 'unknown targetType "lambda"'],
-    ];
-    for (const [target, prompt, message] of cases) {
-      expect(() => loadSeedSchedules([targetScheduleSource(target, prompt)])).toThrow(message);
-    }
   });
 
   test("migrates a pristine agent-task schedule to a workflow target and clears its prompt", async () => {

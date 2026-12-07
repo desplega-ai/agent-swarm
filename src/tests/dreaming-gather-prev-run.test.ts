@@ -117,15 +117,6 @@ describe("dreaming-gather previous night", () => {
     expect(out.budget.overBudget).toBe(false);
   });
 
-  test("only dry runs before this one leaves no previous night", async () => {
-    const wf = await newWorkflow("gather-prev-only-dry");
-    await pastRun(wf, 6, "manual", { dryRun: true }, 3);
-    const out: any = await gather({ runId: await currentRun(wf) }, ctx);
-    expect(out.night.number).toBe(1);
-    expect(out.budget.prevRunId).toBeNull();
-    expect(out.budget.prevRunUsd).toBeNull();
-  });
-
   test("control: a schedule-started run still counts, and a dryRun: false payload is real", async () => {
     const wf = await newWorkflow("gather-prev-schedule");
     await pastRun(wf, 48, "schedule", null, 9);

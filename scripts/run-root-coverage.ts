@@ -5,7 +5,7 @@ import { scrubSecrets } from "../src/utils/secret-scrubber";
 
 type Source = { lines: Map<number, number>; functionsFound: number; functionsHit: number };
 
-export function mergeLcov(reports: readonly string[]): string {
+function mergeLcov(reports: readonly string[]): string {
   const sources = new Map<string, Source>();
   for (const contents of reports) {
     let source: Source | undefined;

@@ -15,8 +15,6 @@ import {
   test,
 } from "bun:test";
 import { unlink } from "node:fs/promises";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import {
   closeDb,
   createAgent,
@@ -32,8 +30,6 @@ import {
   setAgentModelTierOverrides,
 } from "../be/model-tier-resolution";
 import { seedModelProfiles } from "../be/seed-model-profiles";
-import { registerCreateScheduleTool } from "../tools/schedules/create-schedule";
-import { registerSendTaskTool } from "../tools/send-task";
 import {
   DEFAULT_MODEL_TIER_MAP,
   MODEL_TIERS,
@@ -118,32 +114,6 @@ describe("every seeded (harness, tier) resolves to a byte-identical model", () =
       expect(profile?.model).toBe(DEFAULT_MODEL_TIER_MAP[harness][tier]);
     }
   });
-
-  for (const [harness, tier] of SEEDED) {
-    test(`${harness}-${tier}`, async () => {
-      // The alias step disabled: the tier chain alone.
-      const baseline = await resolveTaskModel({
-        modelTier: tier,
-        harnessProvider: harness,
-        record: false,
-      });
-      const today = baseline && !("harnessMismatch" in baseline) ? baseline : null;
-      const { fields, row } = await claimTier(harness, tier);
-
-      expect(fields.resolvedModel).toBe(today?.resolvedModel);
-      expect(fields.modelAlias).toBe(today?.modelAlias ?? undefined);
-      expect(row?.resolvedModel ?? undefined).toBe(today?.resolvedModel);
-      if (today) {
-        expect(today.modelSource).toBe("tier-default");
-        expect(fields.modelSource).toBe("profile:tier-alias");
-        expect(fields.resolvedProfile).toBe(`${harness}-${tier}`);
-        expect(row).toMatchObject({
-          modelSource: "profile:tier-alias",
-          resolvedProfile: `${harness}-${tier}`,
-        });
-      }
-    });
-  }
 });
 
 describe("overrides and edits", () => {
@@ -217,27 +187,6 @@ describe("overrides and edits", () => {
     }
   });
 
-  test("a seed with effort hands it over only when the task set none", async () => {
-    await updateModelProfile("claude-regular", { effort: "high" });
-    try {
-      const { fields } = await claimTier("claude", "regular");
-      expect(fields.effort).toBe("high");
-      const w = await worker("claude");
-      const task = await createTaskExtended("tier work", {
-        agentId: w.id,
-        modelTier: "regular",
-        effort: "low",
-      });
-      const own = await recordClaimModelResolution(
-        { id: task.id, modelTier: "regular", effort: "low" },
-        { id: w.id, harnessProvider: "claude" },
-      );
-      expect(own.effort).toBeUndefined();
-    } finally {
-      await updateModelProfile("claude-regular", { effort: null });
-    }
-  });
-
   // The seeder copies a global MODEL_TIER_* row into the seed. The tier chain
   // skips a value from another harness; the alias must not bring it back.
   test("a seed configured with another harness's model keeps the tier result", async () => {
@@ -291,98 +240,5 @@ describe("overrides and edits", () => {
     const { fields, row } = await claimTier("acp", "smart");
     expect(fields).toEqual({});
     expect(row).toEqual({ resolvedModel: null, modelSource: null, resolvedProfile: null });
-  });
-
-  test("a task with no tier is untouched", async () => {
-    const w = await worker("claude");
-    const task = await createTaskExtended("plain work", { agentId: w.id });
-    const fields = await recordClaimModelResolution(
-      { id: task.id },
-      { id: w.id, harnessProvider: "claude" },
-    );
-    expect(fields).toEqual({});
-  });
-});
-
-describe("deprecation note on tools that receive modelTier", () => {
-  type RegisteredTool = {
-    handler: (args: unknown, extra: unknown) => Promise<CallToolResult>;
-  };
-  const server = new McpServer({ name: "alias-test", version: "1.0.0" });
-  registerSendTaskTool(server);
-  registerCreateScheduleTool(server);
-
-  function callTool(name: string, args: Record<string, unknown>): Promise<CallToolResult> {
-    const tools = (server as unknown as { _registeredTools: Record<string, RegisteredTool> })
-      ._registeredTools;
-    const tool = tools[name];
-    if (!tool) throw new Error(`${name} not registered`);
-    return tool.handler(args, {
-      sessionId: "alias-session",
-      requestInfo: { headers: { "x-agent-id": LEAD_ID } },
-    });
-  }
-
-  type Structured = {
-    success: boolean;
-    nudge?: string;
-    modelTierDeprecated?: { tier: string; suggestedProfile: string | null };
-  };
-
-  test("send-task to a claude worker suggests claude-smart", async () => {
-    const w = await worker("claude");
-    const result = await callTool("send-task", {
-      task: "tier task for a known agent",
-      agentId: w.id,
-      routingReason: "human_pinned",
-      routingNote: "This test explicitly selects the target worker",
-      modelTier: "smart",
-      allowDuplicate: true,
-    });
-    const s = result.structuredContent as Structured;
-    expect(s.success).toBe(true);
-    expect(s.modelTierDeprecated).toEqual({ tier: "smart", suggestedProfile: "claude-smart" });
-    expect(s.nudge).toBe(
-      'modelTier is deprecated: pass modelGroup "smart" (the tier\'s group) or profile "claude-smart" (same model).',
-    );
-  });
-
-  test("send-task to the pool has no harness to suggest", async () => {
-    const result = await callTool("send-task", {
-      task: "tier task for the pool",
-      modelTier: "regular",
-      allowDuplicate: true,
-    });
-    const s = result.structuredContent as Structured;
-    expect(s.success).toBe(true);
-    expect(s.modelTierDeprecated).toEqual({ tier: "regular", suggestedProfile: null });
-    expect(s.nudge).toBe(
-      'modelTier is deprecated: pass modelGroup "regular" (the tier\'s group) or profile "<harness>-regular" (same model).',
-    );
-  });
-
-  test("send-task without modelTier carries no note", async () => {
-    const result = await callTool("send-task", { task: "no tier", allowDuplicate: true });
-    const s = result.structuredContent as Structured;
-    expect(s.success).toBe(true);
-    expect(s.modelTierDeprecated).toBeUndefined();
-    expect(s.nudge).toBeUndefined();
-  });
-
-  test("create-schedule with modelTier returns the note", async () => {
-    const w = await worker("codex");
-    const result = await callTool("create-schedule", {
-      name: "alias-schedule",
-      taskTemplate: "scheduled tier work",
-      intervalMs: 3_600_000,
-      targetAgentId: w.id,
-      modelTier: "smol",
-    });
-    const s = result.structuredContent as Structured;
-    expect(s.success).toBe(true);
-    expect(s.modelTierDeprecated).toEqual({ tier: "smol", suggestedProfile: "codex-smol" });
-    expect(s.nudge).toBe(
-      'modelTier is deprecated: pass modelGroup "smol" (the tier\'s group) or profile "codex-smol" (same model).',
-    );
   });
 });

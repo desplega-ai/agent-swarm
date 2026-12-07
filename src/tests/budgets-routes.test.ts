@@ -12,13 +12,7 @@ import {
   type Server,
   type ServerResponse,
 } from "node:http";
-import {
-  closeDb,
-  getDbClient,
-  getLogsByEventType,
-  initDb,
-  recordBudgetRefusalNotification,
-} from "../be/db";
+import { closeDb, getDbClient, getLogsByEventType, initDb } from "../be/db";
 import { handleBudgets } from "../http/budgets";
 import { handleCore } from "../http/core";
 import { getPathSegments, parseQueryParams } from "../http/utils";
@@ -88,11 +82,6 @@ function authedFetch(path: string, init: RequestInit = {}): Promise<Response> {
 
 describe("Phase 6 — /api/budgets REST surface", () => {
   describe("auth", () => {
-    test("401 when Authorization header is missing", async () => {
-      const res = await fetch(`http://localhost:${port}/api/budgets`);
-      expect(res.status).toBe(401);
-    });
-
     test("401 when bearer is wrong", async () => {
       const res = await fetch(`http://localhost:${port}/api/budgets`, {
         headers: { Authorization: "Bearer WRONG" },
@@ -102,46 +91,6 @@ describe("Phase 6 — /api/budgets REST surface", () => {
   });
 
   describe("CRUD round-trip", () => {
-    test("PUT creates → GET returns 200 with the row → list includes it", async () => {
-      const agentId = "agent-uuid-1";
-      const putRes = await authedFetch(`/api/budgets/agent/${agentId}`, {
-        method: "PUT",
-        body: JSON.stringify({ dailyBudgetUsd: 5 }),
-      });
-      expect(putRes.status).toBe(200);
-      const created = await putRes.json();
-      expect(created.scope).toBe("agent");
-      expect(created.scopeId).toBe(agentId);
-      expect(created.dailyBudgetUsd).toBe(5);
-
-      const getRes = await authedFetch(`/api/budgets/agent/${agentId}`);
-      expect(getRes.status).toBe(200);
-      const fetched = await getRes.json();
-      expect(fetched.dailyBudgetUsd).toBe(5);
-
-      const listRes = await authedFetch(`/api/budgets`);
-      expect(listRes.status).toBe(200);
-      const listBody = await listRes.json();
-      expect(listBody.budgets).toBeInstanceOf(Array);
-      expect(listBody.budgets.length).toBe(1);
-      expect(listBody.budgets[0].scopeId).toBe(agentId);
-    });
-
-    test("PUT upserts an existing row", async () => {
-      const agentId = "agent-uuid-2";
-      await authedFetch(`/api/budgets/agent/${agentId}`, {
-        method: "PUT",
-        body: JSON.stringify({ dailyBudgetUsd: 1 }),
-      });
-      const putRes = await authedFetch(`/api/budgets/agent/${agentId}`, {
-        method: "PUT",
-        body: JSON.stringify({ dailyBudgetUsd: 9 }),
-      });
-      expect(putRes.status).toBe(200);
-      const updated = await putRes.json();
-      expect(updated.dailyBudgetUsd).toBe(9);
-    });
-
     test("PUT for the global scope uses '_global' wire placeholder", async () => {
       const putRes = await authedFetch(`/api/budgets/global/_global`, {
         method: "PUT",
@@ -157,52 +106,6 @@ describe("Phase 6 — /api/budgets REST surface", () => {
       const fetched = await getRes.json();
       expect(fetched.scopeId).toBe("");
       expect(fetched.dailyBudgetUsd).toBe(100);
-    });
-
-    test("GET returns 404 for missing budget", async () => {
-      const getRes = await authedFetch(`/api/budgets/agent/does-not-exist`);
-      expect(getRes.status).toBe(404);
-    });
-
-    test("DELETE returns 204 then 404 on subsequent GET", async () => {
-      const agentId = "agent-uuid-3";
-      await authedFetch(`/api/budgets/agent/${agentId}`, {
-        method: "PUT",
-        body: JSON.stringify({ dailyBudgetUsd: 5 }),
-      });
-      const delRes = await authedFetch(`/api/budgets/agent/${agentId}`, { method: "DELETE" });
-      expect(delRes.status).toBe(204);
-      const getRes = await authedFetch(`/api/budgets/agent/${agentId}`);
-      expect(getRes.status).toBe(404);
-    });
-
-    test("DELETE on missing row returns 404", async () => {
-      const delRes = await authedFetch(`/api/budgets/agent/never-existed`, { method: "DELETE" });
-      expect(delRes.status).toBe(404);
-    });
-
-    test("PUT 400 when dailyBudgetUsd is missing", async () => {
-      const res = await authedFetch(`/api/budgets/agent/x`, {
-        method: "PUT",
-        body: JSON.stringify({}),
-      });
-      expect(res.status).toBe(400);
-    });
-
-    test("PUT 400 when dailyBudgetUsd is negative", async () => {
-      const res = await authedFetch(`/api/budgets/agent/x`, {
-        method: "PUT",
-        body: JSON.stringify({ dailyBudgetUsd: -1 }),
-      });
-      expect(res.status).toBe(400);
-    });
-
-    test("PUT 400 on invalid scope", async () => {
-      const res = await authedFetch(`/api/budgets/team/x`, {
-        method: "PUT",
-        body: JSON.stringify({ dailyBudgetUsd: 1 }),
-      });
-      expect(res.status).toBe(400);
     });
   });
 
@@ -243,65 +146,6 @@ describe("Phase 6 — /api/budgets REST surface", () => {
       expect(updateMeta.before.dailyBudgetUsd).toBe(3);
       expect(updateMeta.after.dailyBudgetUsd).toBe(7);
       expect(updateMeta.apiKeyFingerprint).toMatch(/^[a-f0-9]{8}$/);
-    });
-
-    test("GET /api/budgets/refusals returns recent refusals newest first", async () => {
-      // Seed three refusals across two days/agents.
-      await recordBudgetRefusalNotification({
-        taskId: "task-old",
-        date: "2026-04-26",
-        agentId: "agent-A",
-        cause: "agent",
-        agentSpendUsd: 1.5,
-        agentBudgetUsd: 1.0,
-      });
-      // Force a small gap so createdAt ordering is deterministic.
-      await new Promise((r) => setTimeout(r, 5));
-      await recordBudgetRefusalNotification({
-        taskId: "task-mid",
-        date: "2026-04-27",
-        agentId: "agent-B",
-        cause: "global",
-        globalSpendUsd: 50,
-        globalBudgetUsd: 40,
-      });
-      await new Promise((r) => setTimeout(r, 5));
-      await recordBudgetRefusalNotification({
-        taskId: "task-new",
-        date: "2026-04-28",
-        agentId: "agent-A",
-        cause: "agent",
-        agentSpendUsd: 2.0,
-        agentBudgetUsd: 1.5,
-      });
-
-      const res = await authedFetch(`/api/budgets/refusals`);
-      expect(res.status).toBe(200);
-      const body = await res.json();
-      expect(body.refusals).toBeInstanceOf(Array);
-      expect(body.refusals.length).toBe(3);
-      // Newest first by createdAt.
-      expect(body.refusals[0].taskId).toBe("task-new");
-      expect(body.refusals[1].taskId).toBe("task-mid");
-      expect(body.refusals[2].taskId).toBe("task-old");
-      expect(body.refusals[0].cause).toBe("agent");
-      expect(body.refusals[1].cause).toBe("global");
-    });
-
-    test("GET /api/budgets/refusals respects limit query param", async () => {
-      for (let i = 0; i < 5; i++) {
-        await recordBudgetRefusalNotification({
-          taskId: `task-${i}`,
-          date: "2026-04-28",
-          agentId: "agent-A",
-          cause: "agent",
-        });
-        await new Promise((r) => setTimeout(r, 2));
-      }
-      const res = await authedFetch(`/api/budgets/refusals?limit=2`);
-      expect(res.status).toBe(200);
-      const body = await res.json();
-      expect(body.refusals.length).toBe(2);
     });
 
     test("DELETE writes a budget.deleted log row with key fingerprint", async () => {

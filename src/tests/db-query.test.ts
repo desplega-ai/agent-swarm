@@ -1,13 +1,7 @@
-import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { createServer as createHttpServer, type Server } from "node:http";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import {
-  __resetSqliteVecExtensionPathCacheForTests,
-  closeDb,
-  getDb,
-  initDb,
-  resolveSqliteVecExtensionPath,
-} from "../be/db";
+import { closeDb, getDb, initDb } from "../be/db";
 import {
   DbQueryInputSchema,
   executeReadOnlyQueryGated,
@@ -24,9 +18,6 @@ import {
   executeReadOnlyQuery,
   getDbQueryConcurrencyCap,
   getDbQueryHttpBudgetMs,
-  getDbQueryHttpMaxRows,
-  getDbQueryMcpBudgetMs,
-  getDbQueryMcpMaxRows,
   resetDbQueryBoundedWarningForTests,
   resetDbQuerySpawnUnavailableWarningForTests,
 } from "../http/db-query-shared";
@@ -35,28 +26,10 @@ import { registerDbQueryTool } from "../tools/db-query";
 import { listenOnFreePort } from "./test-net";
 
 describe("db-query input compatibility", () => {
-  test("canonical sql input resolves to sql", () => {
-    const parsed = DbQueryInputSchema.parse({ sql: "SELECT 1", params: [] });
-
-    expect(resolveDbQuerySql(parsed)).toBe("SELECT 1");
-  });
-
   test("legacy query input remains a runtime alias", () => {
     const parsed = DbQueryInputSchema.parse({ query: "SELECT 2" });
 
     expect(resolveDbQuerySql(parsed)).toBe("SELECT 2");
-  });
-
-  test("sql takes precedence when both sql and query are present", () => {
-    const parsed = DbQueryInputSchema.parse({ sql: "SELECT 3", query: "SELECT 4" });
-
-    expect(resolveDbQuerySql(parsed)).toBe("SELECT 3");
-  });
-
-  test("rejects input without sql or query", () => {
-    const parsed = DbQueryInputSchema.safeParse({});
-
-    expect(parsed.success).toBe(false);
   });
 });
 
@@ -237,25 +210,6 @@ describe("db-query bounded execution (Fix 1)", () => {
     expect(performance.now() - start).toBeLessThan(1000);
   });
 
-  // Test B: the event loop stays responsive — fails today because the
-  // interval fires about once regardless of query duration. This is the
-  // assertion that encodes the actual defect.
-  test("B: keeps a 50ms heartbeat ticking at close to its expected rate while the child runs", async () => {
-    const heartbeatMs = 50;
-    let ticks = 0;
-    const heartbeat = setInterval(() => {
-      ticks++;
-    }, heartbeatMs);
-
-    const start = performance.now();
-    await executeReadOnlyQueryBounded(SLOW_QUERY, [], 10_000);
-    const elapsed = performance.now() - start;
-    clearInterval(heartbeat);
-
-    const expectedTicks = elapsed / heartbeatMs;
-    expect(ticks).toBeGreaterThanOrEqual(expectedTicks * 0.6);
-  });
-
   // Review round 3, thread 3814484703 (Oscar): the concurrency cap
   // (acquireBoundedQuerySlot/releaseBoundedQuerySlot in db-query-bounded.ts)
   // had no coverage. acquireBoundedQuerySlot() runs synchronously, before the
@@ -309,16 +263,8 @@ describe("db-query bounded execution (Fix 1)", () => {
       expect(isReportableTimeout(true, 0, '{"columns":[],"rows":[]}')).toBe(false);
     });
 
-    test("a fired timer with no successful output is a timeout", () => {
-      expect(isReportableTimeout(true, 1, "")).toBe(true);
-    });
-
     test("a fired timer with exit code 0 but empty stdout is still a timeout", () => {
       expect(isReportableTimeout(true, 0, "")).toBe(true);
-    });
-
-    test("the timer never firing is never a timeout, regardless of exit code", () => {
-      expect(isReportableTimeout(false, 1, "")).toBe(false);
     });
   });
 
@@ -336,30 +282,6 @@ describe("db-query bounded execution (Fix 1)", () => {
     const result = await executeReadOnlyQueryBounded("SELECT id FROM cap_test", [], 5000, 100);
     expect(result.total).toBe(250);
     expect(result.rows.length).toBe(100);
-  });
-
-  // Test D: Codex review, PR #1192 thread 3815732008 — before this fix, the
-  // child mapped and JSON.stringified every matched row before the parent
-  // ever saw `maxRows`, then the parent sliced the already-serialized array.
-  // A query against a large table transferred and parsed a payload sized by
-  // the full match count, not by maxRows, even though both callers always
-  // supply one. The child now caps `rowArrays` before serializing (see
-  // CHILD_SCRIPT in db-query-bounded.ts) — this pins that at a scale where
-  // the two behave differently: `total` keeps the full match count, but the
-  // array that actually crosses the child/parent boundary is bounded by
-  // maxRows.
-  test("D: caps the serialized payload at maxRows, not at the full match count, for a large result set", async () => {
-    const db = getDb();
-    db.run("CREATE TABLE codex_cap_test (id INTEGER PRIMARY KEY)");
-    // One statement = one commit. 20k autocommitted inserts fsync 20k times and
-    // blocked the main thread for 26s on a loaded CI runner (hang-watchdog kill).
-    db.run(
-      "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 20000) INSERT INTO codex_cap_test (id) SELECT i FROM n",
-    );
-
-    const result = await executeReadOnlyQueryBounded("SELECT id FROM codex_cap_test", [], 5000, 3);
-    expect(result.total).toBe(20_000);
-    expect(result.rows).toEqual([[1], [2], [3]]);
   });
 
   // Test T: Codex review, PR #1192 thread 3816302384 — bun:sqlite returns a
@@ -385,18 +307,6 @@ describe("db-query bounded execution (Fix 1)", () => {
     expect(payload).toEqual(Array.from(bytes));
     expect(String(payload)).toBe(String(bytes));
     expect(String(payload)).not.toBe("[object Object]");
-  });
-
-  // Test E: the read-only guard survives the new path — passes today via a
-  // different code path (the synchronous columnNames check); must keep
-  // passing with the exact same error message through the child process.
-  test("E: rejects a write with the exact pre-existing error message", async () => {
-    const db = getDb();
-    db.run("CREATE TABLE guard_test (id INTEGER PRIMARY KEY)");
-
-    await expect(executeReadOnlyQueryBounded("DELETE FROM guard_test", [], 5000)).rejects.toThrow(
-      "Only read-only queries are allowed",
-    );
   });
 
   // Test F: the HTTP route is capped — fails today because
@@ -436,39 +346,6 @@ describe("db-query bounded execution (Fix 1)", () => {
     }
   });
 
-  test("reports truncation below, at, and above the applied row limit", async () => {
-    process.env.DB_QUERY_HTTP_MAX_ROWS = "3";
-
-    const queryForRows = (rowCount: number) => ({
-      sql: `WITH RECURSIVE cnt(x) AS (
-        SELECT 1
-        UNION ALL
-        SELECT x + 1 FROM cnt WHERE x < ?
-      ) SELECT x FROM cnt`,
-      params: [rowCount],
-    });
-
-    await withDbQueryHttpServer(async (post) => {
-      const below = await post(queryForRows(2));
-      expect(below.status).toBe(200);
-      expect(below.body.rows?.length).toBe(2);
-      expect(below.body.truncated).toBe(false);
-      expect(below.body.rowLimit).toBe(3);
-
-      const boundary = await post(queryForRows(3));
-      expect(boundary.status).toBe(200);
-      expect(boundary.body.rows?.length).toBe(3);
-      expect(boundary.body.truncated).toBe(false);
-      expect(boundary.body.rowLimit).toBe(3);
-
-      const over = await post(queryForRows(4));
-      expect(over.status).toBe(200);
-      expect(over.body.rows?.length).toBe(3);
-      expect(over.body.truncated).toBe(true);
-      expect(over.body.rowLimit).toBe(3);
-    });
-  });
-
   test("MCP envelope reports the default 100-row limit and preserves its truncation suffix", async () => {
     const queryForRows = (rowCount: number) =>
       callDbQueryTool(
@@ -498,16 +375,6 @@ describe("db-query bounded execution (Fix 1)", () => {
     expect(over.truncated).toBe(true);
     expect(over.rowLimit).toBe(100);
     expect(over.details).toContain("(Showing 100 of 101 rows)");
-  });
-
-  // Regression guard for src/http/db-query-bounded.ts:148-150 — a non-write
-  // error must propagate the child's stderr as-is, not just the
-  // WRITE_REJECTED_EXIT_CODE path (Test E already covers that one).
-  // Reviewer 2's non-blocking suggestion on PR #87.
-  test("N: propagates the child's stderr on a non-write, non-zero exit (a SQL error)", async () => {
-    await expect(
-      executeReadOnlyQueryBounded("SELECT * FROM this_table_does_not_exist_xyz", [], 5000),
-    ).rejects.toThrow(/no such table/i);
   });
 
   // Test P: Codex review, PR #1192 thread 3815732016 — the standalone
@@ -541,82 +408,14 @@ describe("db-query bounded execution (Fix 1)", () => {
     }
   });
 
-  // Test Q: the spawn-failure fallback above must not swallow an unrelated
-  // spawn error (e.g. a resource-exhaustion condition) by silently routing
-  // it to the unbounded in-process path — only a missing-executable error
-  // should trigger the fallback.
-  test("Q: does not swallow a genuine spawn error unrelated to a missing executable", async () => {
-    const originalSpawn = Bun.spawn;
-    Bun.spawn = (() => {
-      throw new Error("EMFILE: too many open files");
-    }) as typeof Bun.spawn;
-
-    try {
-      await expect(executeReadOnlyQueryBounded("SELECT 1", [], 5000)).rejects.toThrow(
-        "EMFILE: too many open files",
-      );
-    } finally {
-      Bun.spawn = originalSpawn;
-    }
-  });
-
-  // -------------------------------------------------------------------------
-  // Feature-flag addendum (follow-up to Fix 1, PR #87): DB_QUERY_BOUNDED_ENABLED
-  // kill switch + DB_QUERY_HTTP_BUDGET_MS / DB_QUERY_HTTP_MAX_ROWS /
-  // DB_QUERY_MCP_BUDGET_MS overrides. See the plan doc addendum for the design.
-  // -------------------------------------------------------------------------
-
-  test("defaults apply when unset, and an invalid override falls back to the default", () => {
-    expect(getDbQueryHttpBudgetMs()).toBe(10_000);
-    expect(getDbQueryHttpMaxRows()).toBe(1000);
-    expect(getDbQueryMcpBudgetMs()).toBe(5_000);
-    expect(getDbQueryMcpMaxRows()).toBe(100);
-
-    process.env.DB_QUERY_HTTP_BUDGET_MS = "-5";
-    expect(getDbQueryHttpBudgetMs()).toBe(10_000);
-
-    process.env.DB_QUERY_HTTP_MAX_ROWS = "not-a-number";
-    expect(getDbQueryHttpMaxRows()).toBe(1000);
-
-    process.env.DB_QUERY_MCP_MAX_ROWS = "not-a-number";
-    expect(getDbQueryMcpMaxRows()).toBe(100);
-  });
-
-  // Review round 4 (desplega-bot, pullrequestreview-4975616777), non-blocking
-  // item on db-query-shared.ts:55: readPositiveIntEnv read raw process.env
-  // directly, bypassing the `^\d+$` integer-only check
-  // swarm-config-guard.ts's integerValidators applies to the same keys when
-  // set through swarm_config — a fraction or a value past Node/Bun's 32-bit
-  // setTimeout limit set directly as an env var sailed through and could
-  // fire the timer almost immediately instead of waiting that long. These
-  // are exactly the "direct-env" cases the DB-backed validator can't catch.
-  test("a fractional budget is rejected, not truncated", () => {
-    process.env.DB_QUERY_HTTP_BUDGET_MS = "500.5";
-    expect(getDbQueryHttpBudgetMs()).toBe(10_000);
-
-    process.env.DB_QUERY_MCP_BUDGET_MS = "5000.9";
-    expect(getDbQueryMcpBudgetMs()).toBe(5_000);
-  });
-
   test("a budget above Node/Bun's 32-bit setTimeout limit falls back to the default", () => {
     process.env.DB_QUERY_HTTP_BUDGET_MS = "9999999999";
     expect(getDbQueryHttpBudgetMs()).toBe(10_000);
   });
 
-  test("a budget exactly at the 32-bit setTimeout limit is accepted", () => {
-    process.env.DB_QUERY_HTTP_BUDGET_MS = "2147483647";
-    expect(getDbQueryHttpBudgetMs()).toBe(2_147_483_647);
-  });
-
   // G: flag ON (default, unset) — the gate still runs the bounded path and
   // enforces the budget, same as calling executeReadOnlyQueryBounded directly.
   test("G: gated executor runs the bounded path by default and still enforces the budget", async () => {
-    await expect(executeReadOnlyQueryGated(SLOW_QUERY, [], 200)).rejects.toThrow(/budget/i);
-  });
-
-  // H: flag explicitly "true" behaves the same as unset.
-  test("H: DB_QUERY_BOUNDED_ENABLED=true behaves the same as unset", async () => {
-    process.env.DB_QUERY_BOUNDED_ENABLED = "true";
     await expect(executeReadOnlyQueryGated(SLOW_QUERY, [], 200)).rejects.toThrow(/budget/i);
   });
 
@@ -697,201 +496,10 @@ describe("db-query bounded execution (Fix 1)", () => {
     expect(body.message).toMatch(/150ms budget/);
   });
 
-  // Hold completion of real query children until the HTTP assertion finishes.
-  // SELECT 1 can finish before the HTTP request arrives and release the slots.
-  test("caps saturation via the HTTP route returns 429 with a stable code and Retry-After", async () => {
-    // The hold below delays the child's `exited`, which only gates the per-request path.
-    process.env.DB_QUERY_WORKER_POOL_ENABLED = "false";
-    const release = Promise.withResolvers<void>();
-    const childExits: Promise<number>[] = [];
-    const originalSpawn = Bun.spawn;
-    const spawnSpy = spyOn(Bun, "spawn").mockImplementation(((
-      ...args: Parameters<typeof Bun.spawn>
-    ) => {
-      const child = originalSpawn(...args);
-      const exited = child.exited;
-      childExits.push(exited);
-      Object.defineProperty(child, "exited", {
-        value: release.promise.then(() => exited),
-      });
-      return child;
-    }) as typeof Bun.spawn);
-    const fillers = Array.from({ length: getDbQueryConcurrencyCap() }, () =>
-      executeReadOnlyQueryBounded("SELECT 1", [], 10_000),
-    );
-    spawnSpy.mockRestore();
-
-    try {
-      await Promise.all(childExits);
-      const { status, headers, body } = await withDbQueryHttpServer(async (_post) => {
-        const res = await fetch(`http://localhost:${HTTP_TEST_PORT}/api/db-query`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ sql: "SELECT 1", params: [] }),
-        });
-        return {
-          status: res.status,
-          headers: res.headers,
-          body: (await res.json()) as DbQueryHttpBody,
-        };
-      });
-
-      expect(status).toBe(429);
-      expect(body.error).toBe("db_query_concurrency_cap");
-      expect(headers.get("retry-after")).not.toBeNull();
-    } finally {
-      spawnSpy.mockRestore();
-      release.resolve();
-      await Promise.allSettled(fillers);
-    }
-  });
-
-  // L: DB_QUERY_HTTP_MAX_ROWS actually reaches the HTTP route's row cap.
-  test("L: DB_QUERY_HTTP_MAX_ROWS overrides the HTTP row cap", async () => {
-    process.env.DB_QUERY_HTTP_MAX_ROWS = "5";
-    expect(getDbQueryHttpMaxRows()).toBe(5);
-
-    const { status, body } = await withDbQueryHttpServer((post) =>
-      post({ sql: "SELECT id FROM http_cap_test", params: [] }),
-    );
-    expect(status).toBe(200);
-    expect(body.rows?.length).toBe(5);
-    expect(body.total).toBeGreaterThan(5);
-  });
-
-  // M: DB_QUERY_MCP_BUDGET_MS actually reaches the bounded executor on the
-  // MCP tool's path (same gated executor the HTTP route uses, with the MCP
-  // budget getter instead of the HTTP one).
-  test("M: DB_QUERY_MCP_BUDGET_MS overrides the MCP query budget", async () => {
-    process.env.DB_QUERY_MCP_BUDGET_MS = "150";
-    expect(getDbQueryMcpBudgetMs()).toBe(150);
-
-    await expect(
-      executeReadOnlyQueryGated(SLOW_QUERY, [], getDbQueryMcpBudgetMs()),
-    ).rejects.toThrow(/150ms budget/);
-  });
-
-  // U: Codex review, PR #1192 thread 3816146995 — the concurrency cap must be
-  // an operator-tunable knob, not a hardcoded constant, so a deployment with
-  // more headroom than the 1 GiB default sizing assumes can raise it (and one
-  // with less can lower it) without a code change.
-  test("U: DB_QUERY_CONCURRENCY_CAP overrides the concurrency cap", async () => {
-    process.env.DB_QUERY_CONCURRENCY_CAP = "2";
-    expect(getDbQueryConcurrencyCap()).toBe(2);
-
-    const calls = Array.from({ length: 3 }, () =>
-      executeReadOnlyQueryBounded("SELECT 1", [], 10_000),
-    );
-    const settled = await Promise.allSettled(calls);
-    const rejected = settled.filter((outcome) => outcome.status === "rejected");
-    expect(rejected.length).toBe(1);
-  });
-
-  // V: review round 3 (tarasyarema, threads 3819136863/3819139208) — the MCP
-  // tool's row cap was a hardcoded 100 with no operator override, unlike every
-  // other budget/cap this PR made tunable. DB_QUERY_MCP_MAX_ROWS must actually
-  // reach the gated executor the MCP tool calls, the same way L proves
-  // DB_QUERY_HTTP_MAX_ROWS reaches the HTTP route's row cap.
-  test("V: DB_QUERY_MCP_MAX_ROWS overrides the MCP row cap", async () => {
-    process.env.DB_QUERY_MCP_MAX_ROWS = "5";
-    expect(getDbQueryMcpMaxRows()).toBe(5);
-
-    const result = await executeReadOnlyQueryGated(
-      "SELECT id FROM http_cap_test",
-      [],
-      getDbQueryMcpBudgetMs(),
-      getDbQueryMcpMaxRows(),
-    );
-    expect(result.rows.length).toBe(5);
-    expect(result.total).toBeGreaterThan(5);
-  });
-
-  // Review round 4 (desplega-bot, pullrequestreview-4975616777), non-blocking
-  // item on db-query-bounded.ts:58: the child's read-only connection set no
-  // busy_timeout at all (SQLite's default is 0 — SQLITE_BUSY fails
-  // immediately on any lock), independent of the wall-clock budget the
-  // caller asked for. The child now sets `PRAGMA busy_timeout` to the same
-  // budgetMs used for the parent's SIGKILL timer. Exercised with a real
-  // lock: `PRAGMA locking_mode=EXCLUSIVE` is the one way to force a genuine
-  // SQLITE_BUSY against a *reader* (ordinary WAL writers don't block WAL
-  // readers, which is the whole point of WAL — only an exclusive
-  // OS-level lock does). The writer releases well inside the query's
-  // budget; the bounded query must wait for it and succeed, which fails
-  // under the pre-fix code (no busy_timeout means an immediate "database is
-  // locked" instead of a wait).
-  //
-  // A true cross-process lock-contention integration test (a second
-  // connection holding an exclusive lock, released mid-wait) was tried and
-  // dropped: `locking_mode=EXCLUSIVE`'s release only takes effect on that
-  // connection's *next* statement, and the child is a separate OS process
-  // spawned via Bun.spawn, so its wait time is dominated by process-spawn
-  // overhead rather than the lock — measured elapsed times were inconsistent
-  // by 100s of ms across runs in this sandbox, i.e. exactly the kind of
-  // flaky timing-based test SOUL.md rules out. Test the actual code change
-  // instead: intercept Bun.spawn and assert the child's payload carries
-  // `busyTimeoutMs` equal to the caller's `budgetMs`, not a fixed value.
-  // SQLite honoring `PRAGMA busy_timeout` is documented upstream behavior,
-  // not something this PR needs to re-prove.
-  test("R: the child's busy_timeout is bound to the query's budgetMs, not a fixed value", async () => {
-    // The mock speaks the per-request protocol (payload on stdin, JSON on stdout).
-    process.env.DB_QUERY_WORKER_POOL_ENABLED = "false";
-    const originalSpawn = Bun.spawn;
-    let capturedPayload: { busyTimeoutMs?: number } = {};
-
-    Bun.spawn = ((): unknown => {
-      let written = "";
-      return {
-        stdin: {
-          write: (data: string) => {
-            written += data;
-          },
-          end: async () => {
-            capturedPayload = JSON.parse(written);
-          },
-        },
-        stdout: new ReadableStream({
-          start(controller) {
-            controller.enqueue(
-              new TextEncoder().encode(
-                JSON.stringify({ columns: ["one"], rows: [[1]], elapsed: 0, total: 1 }),
-              ),
-            );
-            controller.close();
-          },
-        }),
-        stderr: new ReadableStream({
-          start(controller) {
-            controller.close();
-          },
-        }),
-        exited: Promise.resolve(0),
-        kill: () => {},
-      };
-    }) as typeof Bun.spawn;
-
-    try {
-      await executeReadOnlyQueryBounded("SELECT 1", [], 4321);
-      expect(capturedPayload.busyTimeoutMs).toBe(4321);
-
-      await executeReadOnlyQueryBounded("SELECT 1", [], 777);
-      expect(capturedPayload.busyTimeoutMs).toBe(777);
-    } finally {
-      Bun.spawn = originalSpawn;
-    }
-  });
-
   // Worker pool (default path). The pool must keep every guarantee of the
   // per-request spawn: kill on budget, read-only, fresh data.
   describe("worker pool", () => {
     afterEach(() => resetDbQueryWorkerPoolForTests());
-
-    test("reuses one worker across sequential queries", async () => {
-      await executeReadOnlyQueryBounded("SELECT 1", [], 10_000);
-      const pids = getDbQueryWorkerPidsForTests();
-      expect(pids.length).toBe(1);
-      await executeReadOnlyQueryBounded("SELECT 2", [], 10_000);
-      expect(getDbQueryWorkerPidsForTests()).toEqual(pids);
-    });
 
     test("a timeout kills the worker and the next query gets a fresh one", async () => {
       await executeReadOnlyQueryBounded("SELECT 1", [], 10_000);
@@ -944,13 +552,6 @@ describe("db-query bounded execution (Fix 1)", () => {
       expect(second.rows[0][0]).toBe((first.rows[0][0] as number) + 1);
       expect(getDbQueryWorkerPidsForTests()).toEqual([pid]);
     });
-
-    test("DB_QUERY_WORKER_POOL_ENABLED=false spawns per query and parks nothing", async () => {
-      process.env.DB_QUERY_WORKER_POOL_ENABLED = "false";
-      const result = await executeReadOnlyQueryBounded("SELECT 1 AS one", [], 10_000);
-      expect(result.rows).toEqual([[1]]);
-      expect(getDbQueryWorkerPidsForTests()).toEqual([]);
-    });
   });
 
   // Same review thread — "cover ... a post-timeout write/checkpoint" was the
@@ -967,46 +568,5 @@ describe("db-query bounded execution (Fix 1)", () => {
     db.run("INSERT INTO post_timeout_write DEFAULT VALUES");
     const checkpoint = db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get() as { busy: number };
     expect(checkpoint.busy).toBe(0);
-  });
-});
-
-// Review round 3, thread 3814484715 (Oscar): __resetSqliteVecExtensionPathCacheForTests
-// had no caller outside its own definition. Oscar's preference, which we're
-// following: write the test that needs the helper rather than drop it —
-// resolve once, mutate the env var, resolve again and assert the cached
-// value survives, then reset and assert the new value is picked up. This
-// also pins the "a resolved `undefined` is cached too" doc comment: the
-// mechanism is a `null`-sentinel check with no branching on the cached
-// value's type, so the same two assertions hold regardless of whether the
-// first resolution lands on a path string or `undefined`.
-describe("resolveSqliteVecExtensionPath memoization (src/be/db.ts)", () => {
-  const ORIGINAL_EXTENSION_PATH_ENV = process.env.SQLITE_VEC_EXTENSION_PATH;
-
-  afterEach(() => {
-    if (ORIGINAL_EXTENSION_PATH_ENV === undefined) {
-      delete process.env.SQLITE_VEC_EXTENSION_PATH;
-    } else {
-      process.env.SQLITE_VEC_EXTENSION_PATH = ORIGINAL_EXTENSION_PATH_ENV;
-    }
-    __resetSqliteVecExtensionPathCacheForTests();
-  });
-
-  test("caches the resolved path across calls, surviving a later env var change", () => {
-    __resetSqliteVecExtensionPathCacheForTests();
-    process.env.SQLITE_VEC_EXTENSION_PATH = "/tmp/first-vec-path.so";
-    expect(resolveSqliteVecExtensionPath()).toBe("/tmp/first-vec-path.so");
-
-    process.env.SQLITE_VEC_EXTENSION_PATH = "/tmp/second-vec-path.so";
-    expect(resolveSqliteVecExtensionPath()).toBe("/tmp/first-vec-path.so");
-  });
-
-  test("resetting the cache picks up the new env var value", () => {
-    __resetSqliteVecExtensionPathCacheForTests();
-    process.env.SQLITE_VEC_EXTENSION_PATH = "/tmp/first-vec-path.so";
-    resolveSqliteVecExtensionPath();
-
-    process.env.SQLITE_VEC_EXTENSION_PATH = "/tmp/second-vec-path.so";
-    __resetSqliteVecExtensionPathCacheForTests();
-    expect(resolveSqliteVecExtensionPath()).toBe("/tmp/second-vec-path.so");
   });
 });

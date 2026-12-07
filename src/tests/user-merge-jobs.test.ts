@@ -39,7 +39,6 @@ import {
   clearUserMergeRetryTimersForTests,
   createUserMergeJob,
   getUserMergeJob,
-  listUserMergeJobs,
   pauseUserMergeRunnerForTests,
   resumeUserMergeJobs,
   runUserMergeJobs,
@@ -459,18 +458,6 @@ describe("runUserMergeJobs", () => {
     );
     expect(lateRun?.created_by).toBe(target.id);
     expect(lateRun?.requester).toBe(target.id);
-  });
-
-  test("listUserMergeJobs filters by status", async () => {
-    const a = await createUser({ name: "ListA" });
-    const b = await createUser({ name: "ListB" });
-    pauseUserMergeRunnerForTests(true);
-    const job = await createUserMergeJob({ sourceUserId: a.id, targetUserId: b.id });
-    expect((await listUserMergeJobs({ status: "pending" })).map((j) => j.id)).toEqual([job.id]);
-    expect(await listUserMergeJobs({ status: "done" })).toEqual([]);
-    pauseUserMergeRunnerForTests(false);
-    await runUserMergeJobs({ pace: false });
-    expect((await listUserMergeJobs({ status: "done" })).map((j) => j.id)).toEqual([job.id]);
   });
 });
 

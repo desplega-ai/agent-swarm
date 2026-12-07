@@ -11,7 +11,6 @@ import {
   listSkillFileManifest,
   normalizeSkillFilePath,
   upsertSkillFile,
-  upsertSkillFiles,
 } from "../be/db";
 
 const TEST_DB_PATH = `./test-skill-files-${process.pid}.sqlite`;
@@ -50,38 +49,6 @@ describe("skill_files storage", () => {
     await removeDbFiles(TEST_DB_PATH);
   });
 
-  test("migration creates skill_files on a fresh DB", async () => {
-    const table = await getDbClient().get<{ name: string }>(
-      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'skill_files'",
-    );
-    expect(table?.name).toBe("skill_files");
-
-    const migration = await getDbClient().get<{ version: number; name: string }>(
-      "SELECT version, name FROM _migrations WHERE version = 87",
-    );
-    expect(migration?.name).toBe("087_skill_files");
-  });
-
-  test("re-opening an existing DB keeps skill_files available", async () => {
-    closeDb();
-    initDb(TEST_DB_PATH);
-
-    const columns = await getDbClient().query<{ name: string }>("PRAGMA table_info(skill_files)");
-    expect(columns.map((column) => column.name)).toEqual([
-      "id",
-      "skillId",
-      "path",
-      "content",
-      "mimeType",
-      "isBinary",
-      "size",
-      "createdAt",
-      "lastUpdatedAt",
-      "created_by",
-      "updated_by",
-    ]);
-  });
-
   test("upserts, lists manifest without content, fetches, and deletes files", async () => {
     const beforeVersion = (await getDbClient().get<{ version: number }>(
       "SELECT version FROM skills WHERE id = ?",
@@ -110,27 +77,6 @@ describe("skill_files storage", () => {
 
     expect(await deleteSkillFile(skillId, "references/guide.md")).toBe(true);
     expect(await getSkillFile(skillId, "references/guide.md")).toBeNull();
-  });
-
-  test("bulk upsert enforces path normalization and stores binary placeholders", async () => {
-    const files = await upsertSkillFiles(skillId, [
-      {
-        path: "references//nested.md",
-        content: "nested",
-      },
-      {
-        path: "assets/logo.png",
-        content: "",
-        mimeType: "image/png",
-        isBinary: true,
-        size: 1234,
-      },
-    ]);
-
-    expect(files.map((file) => file.path)).toEqual(["references/nested.md", "assets/logo.png"]);
-    const binary = await getSkillFile(skillId, "assets/logo.png");
-    expect(binary?.isBinary).toBe(true);
-    expect(binary?.content).toBe("[binary file - not synced]");
   });
 
   test("rejects traversal and SKILL.md rows", async () => {

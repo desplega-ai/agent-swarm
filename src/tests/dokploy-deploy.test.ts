@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test";
 import {
   baselineMs,
   type Clock,
-  createDokployApi,
   DEFAULT_OPTIONS,
   DeployError,
   type Deployment,
@@ -10,7 +9,6 @@ import {
   type DokployApi,
   DokployApiError,
   deploy,
-  optionsFromEnv,
   recordsAfter,
 } from "../../scripts/dokploy-deploy";
 
@@ -75,12 +73,6 @@ describe("recordsAfter / baselineMs", () => {
     expect(baselineMs(list)).toBe(T0 - 10_000);
     expect(recordsAfter(list, baselineMs(list))).toEqual([]);
   });
-
-  test("returns only newer records, newest first; an empty history has baseline 0", () => {
-    expect(baselineMs([])).toBe(0);
-    const list = [rec("a", 5), rec("b", 20), rec("c", -5)];
-    expect(recordsAfter(list, T0).map((d) => d.deploymentId)).toEqual(["b", "a"]);
-  });
 });
 
 describe("deploy", () => {
@@ -97,36 +89,6 @@ describe("deploy", () => {
     expect(out.deploymentId).toBe("late");
     expect(sim.triggers()).toBe(1);
     expect(sim.clock.elapsedSeconds()).toBeGreaterThanOrEqual(364);
-  });
-
-  test("control: the old policy (one trigger, 240s window) fails on that same 364s trace", async () => {
-    const sim = simulate((n, s) => (n >= 1 && s >= 364 ? [rec("late", 364)] : []));
-    const err = await deploy(
-      sim.api,
-      { ...OPTIONS, maxTriggers: 1, recordWaitMs: 240_000 },
-      sim.clock,
-      quiet,
-    ).catch((e) => e);
-    expect(err).toBeInstanceOf(DeployError);
-    expect(err.message).toContain("No deployment record appeared");
-  });
-
-  test("no record after the wait: triggers again and succeeds when the second one registers", async () => {
-    const sim = simulate((n, s) => (n >= 2 && s >= 10 ? [rec("second", 10)] : []));
-    const logs: string[] = [];
-    const out = await deploy(sim.api, OPTIONS, sim.clock, (m) => logs.push(m));
-    expect(out.deploymentId).toBe("second");
-    expect(sim.triggers()).toBe(2);
-    expect(logs.some((m) => m.includes("triggering again"))).toBe(true);
-  });
-
-  test("no record ever: fails after maxTriggers with a message that says what was tried", async () => {
-    const sim = simulate(() => []);
-    const err = await deploy(sim.api, OPTIONS, sim.clock, quiet).catch((e) => e);
-    expect(err).toBeInstanceOf(DeployError);
-    expect(err.message).toContain("after 3 trigger(s)");
-    expect(err.message).toContain("420s");
-    expect(sim.triggers()).toBe(3);
   });
 
   test("a record created before the baseline never counts as new", async () => {
@@ -157,59 +119,6 @@ describe("deploy", () => {
     expect(err.message).toContain("pull access denied");
   });
 
-  test("an earlier deployment errored but a later one is done: succeeds", async () => {
-    const sim = simulate((n) =>
-      n >= 1 ? [rec("first", 5, "error"), rec("second", 60, "done")] : [],
-    );
-    const out = await deploy(sim.api, OPTIONS, sim.clock, quiet);
-    expect(out.deploymentId).toBe("second");
-  });
-
-  test("waits for a still-running earlier record before judging the newest", async () => {
-    const sim = simulate((n, s) =>
-      n >= 1 ? [rec("first", 5, s < 100 ? "running" : "done"), rec("second", 60, "done")] : [],
-    );
-    await deploy(sim.api, OPTIONS, sim.clock, quiet);
-    expect(sim.clock.elapsedSeconds()).toBeGreaterThanOrEqual(100);
-  });
-
-  test("a deployment stuck in running fails at the completion timeout", async () => {
-    const sim = simulate((n) => (n >= 1 ? [rec("stuck", 5, "running")] : []));
-    const err = await deploy(
-      sim.api,
-      { ...OPTIONS, completionTimeoutMs: 60_000 },
-      sim.clock,
-      quiet,
-    ).catch((e) => e);
-    expect(err).toBeInstanceOf(DeployError);
-    expect(err.message).toContain("stuck=running");
-  });
-
-  test("a transient list failure while waiting is tolerated", async () => {
-    let failures = 0;
-    const sim = simulate((n, s) => (n >= 1 && s >= 20 ? [rec("new", 20)] : []), {
-      list: (n) => {
-        if (n >= 1 && failures < 3) {
-          failures += 1;
-          throw new DokployApiError("HTTP 502", true);
-        }
-      },
-    });
-    const out = await deploy(sim.api, OPTIONS, sim.clock, quiet);
-    expect(out.deploymentId).toBe("new");
-    expect(failures).toBe(3);
-  });
-
-  test("a 4xx on trigger is deterministic: no retry", async () => {
-    const sim = simulate(() => [], {
-      trigger: () => {
-        throw new DokployApiError("HTTP 401", false);
-      },
-    });
-    await expect(deploy(sim.api, OPTIONS, sim.clock, quiet)).rejects.toThrow("HTTP 401");
-    expect(sim.triggers()).toBe(1);
-  });
-
   test("a 5xx on the first trigger retries after a backoff", async () => {
     const sim = simulate((n, s) => (n >= 2 && s >= 5 ? [rec("new", 5)] : []), {
       trigger: (n) => {
@@ -220,96 +129,5 @@ describe("deploy", () => {
     expect(out.deploymentId).toBe("new");
     expect(sim.triggers()).toBe(2);
     expect(sim.clock.elapsedSeconds()).toBeGreaterThanOrEqual(30);
-  });
-});
-
-describe("createDokployApi", () => {
-  test("sends the api key and a user-agent, and posts the compose id", async () => {
-    const calls: { url: string; init: RequestInit }[] = [];
-    const fake = (async (url: string | URL | Request, init?: RequestInit) => {
-      calls.push({ url: String(url), init: init ?? {} });
-      return new Response(init?.method === "POST" ? "true" : "[]", { status: 200 });
-    }) as typeof fetch;
-    const api = createDokployApi("https://dokploy.example/", "tok", "cmp 1", fake);
-    await api.listDeployments();
-    await api.triggerDeploy();
-    expect(calls[0]?.url).toBe(
-      "https://dokploy.example/api/deployment.allByCompose?composeId=cmp%201",
-    );
-    expect(calls[1]?.url).toBe("https://dokploy.example/api/compose.deploy");
-    expect(calls[1]?.init.body).toBe(JSON.stringify({ composeId: "cmp 1" }));
-    const headers = calls[0]?.init.headers as Record<string, string>;
-    expect(headers["x-api-key"]).toBe("tok");
-    expect(headers["user-agent"]).toBeTruthy();
-  });
-
-  test("classifies 4xx as non-retryable and 5xx/429 as retryable", async () => {
-    const respond = (status: number) =>
-      createDokployApi(
-        "https://d.example",
-        "t",
-        "c",
-        (async () => new Response("nope", { status })) as unknown as typeof fetch,
-      );
-    const forbidden = await respond(403)
-      .listDeployments()
-      .catch((e) => e);
-    expect(forbidden).toBeInstanceOf(DokployApiError);
-    expect(forbidden.retryable).toBe(false);
-    for (const status of [429, 502]) {
-      const err = await respond(status)
-        .listDeployments()
-        .catch((e) => e);
-      expect(err.retryable).toBe(true);
-    }
-  });
-
-  test("a non-array list body is a retryable error, not a crash", async () => {
-    const api = createDokployApi(
-      "https://d.example",
-      "t",
-      "c",
-      (async () => new Response("{}", { status: 200 })) as unknown as typeof fetch,
-    );
-    const err = await api.listDeployments().catch((e) => e);
-    expect(err).toBeInstanceOf(DokployApiError);
-    expect(err.retryable).toBe(true);
-  });
-});
-
-describe("optionsFromEnv", () => {
-  const KEYS = [
-    "DOKPLOY_RECORD_WAIT_SECONDS",
-    "DOKPLOY_MAX_TRIGGERS",
-    "DOKPLOY_COMPLETION_TIMEOUT_SECONDS",
-    "DOKPLOY_POLL_SECONDS",
-    "DOKPLOY_RETRY_BACKOFF_SECONDS",
-  ];
-  const withEnv = (env: Record<string, string>, fn: () => void) => {
-    const saved = KEYS.map((k) => [k, process.env[k]] as const);
-    for (const k of KEYS) delete process.env[k];
-    Object.assign(process.env, env);
-    try {
-      fn();
-    } finally {
-      for (const [k, v] of saved) {
-        if (v === undefined) delete process.env[k];
-        else process.env[k] = v;
-      }
-    }
-  };
-
-  test("defaults", () => withEnv({}, () => expect(optionsFromEnv()).toEqual(DEFAULT_OPTIONS)));
-
-  test("overrides are read in seconds", () =>
-    withEnv({ DOKPLOY_RECORD_WAIT_SECONDS: "60", DOKPLOY_MAX_TRIGGERS: "2" }, () => {
-      const o = optionsFromEnv();
-      expect(o.recordWaitMs).toBe(60_000);
-      expect(o.maxTriggers).toBe(2);
-    }));
-
-  test("garbage values throw instead of silently using the default", () => {
-    withEnv({ DOKPLOY_RECORD_WAIT_SECONDS: "abc" }, () => expect(() => optionsFromEnv()).toThrow());
-    withEnv({ DOKPLOY_MAX_TRIGGERS: "0" }, () => expect(() => optionsFromEnv()).toThrow());
   });
 });

@@ -6,6 +6,32 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.17.3] - 2026-12-07
+
+### Added
+- Chat SDK: Telegram approval cards with inline buttons, answered through the same approval path as Slack (#3208).
+- Dashboard: model groups editor in Settings > Models (create, reorder, edit, reset, delete); group writes are admin-only (#3961).
+- Dreaming: a `procmem` node feeds the week's measured tool-call clusters into the scriptify lane (#3992).
+- Usage: Google AI Ultra 5x and Gemini Enterprise plans for Antigravity (#3975).
+- Skills: taste baseline for pages and apps, plus a browser gate before handoff (#3968).
+- Telemetry: hourly `org.activity` rollup of script runs, HITL requests and workflow steps (#3661).
+
+### Changed
+- API: coalesced worker reads, skipped no-op writes, gzipped JSON, cached preflights and static assets (#3991).
+- Database: the session list reads slim task columns and the Slack thread tree batches agent names (#3993).
+- Dashboard: no app-wide 10 s poll; only live views poll, and idle tabs stop re-fetching large Page bodies (#3995).
+- Scripts runtime: `SWARM_SCRIPT_WARM_DEPTH` sets the `native` executor's warm harness pool depth (default 3, `0` disables) (#3988).
+- Worker image: pi and amp bumped (#3973); amp and qwen bumped (#3979).
+- Tests: faster, isolated local unit runs, route statement and byte budgets, and 2,624 low-value dashboard unit tests removed (#3988, #3994, #3996).
+
+### Fixed
+- Dashboard: follows role changes in an open tab, Debug is admin-only, and role specs cover the flows (#3911).
+- Dashboard: Swarm Wrapped is disabled in demo mode (#3989).
+- Antigravity: OAuth subject shown in usage, model mismatch guarded, harness reconciled before spawn (#3969).
+- GitLab: active tasks are scoped to the issue or merge request (#3983).
+- Telemetry: every trigger-cancelled approval is counted and the ticker starts at runtime (#3661).
+- Tests: bare filename filters locked and the pre-push selector made Bash 3.2-safe (#3990).
+
 ## [2.17.2] - 2026-12-06
 
 ### Added

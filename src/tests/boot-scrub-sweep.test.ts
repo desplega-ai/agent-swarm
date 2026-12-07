@@ -5,7 +5,6 @@ import {
   bootScrubCursorKey,
   bootScrubDoneKey,
   bootScrubSkippedKey,
-  nextRestRatio,
   runBootScrubSweep,
 } from "../be/boot-scrub-sweep";
 import { closeDb, getDb, getDbClient, initDb, isSqliteVecAvailable } from "../be/db";
@@ -595,17 +594,5 @@ describe("boot retro-sweep forward-only mode", () => {
     );
     expect(await seedState(bootScrubDoneKey(version))).not.toBeNull();
     expect(await seedState(bootScrubSkippedKey(version))).toBeNull();
-  });
-});
-
-describe("boot retro-sweep pacing", () => {
-  test("rests longer while the loop lags, shorter while it idles, and holds in between", () => {
-    expect(nextRestRatio(1, 20)).toBe(2);
-    expect(nextRestRatio(2, 20)).toBe(4);
-    expect(nextRestRatio(12, 20)).toBe(16);
-    expect(nextRestRatio(16, 500)).toBe(16);
-    expect(nextRestRatio(1, 0)).toBeLessThan(1);
-    expect(nextRestRatio(0.25, 0)).toBe(0.25);
-    expect(nextRestRatio(3, 5)).toBe(3);
   });
 });

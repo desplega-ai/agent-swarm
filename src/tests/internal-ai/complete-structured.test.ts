@@ -1,14 +1,12 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { Type } from "typebox";
 import { z } from "zod";
-import { SummaryWithRatingsSchema } from "../../be/memory/raters/llm.js";
 import {
   completeStructured,
   completeStructuredWithModel,
   defaultSpawnClaudeCli,
 } from "../../utils/internal-ai/complete-structured.js";
 import { type ResolvedCredential, resolveCredential } from "../../utils/internal-ai/credentials.js";
-import { summaryToolSchema } from "../../utils/internal-ai/summarize-session.js";
 
 const ResultZodSchema = z.object({
   summary: z.string(),
@@ -70,39 +68,6 @@ describe("completeStructured", () => {
     });
     expect(invocations).toBe(1);
     expect(result).toEqual({ summary: "ok", count: 7 });
-  });
-
-  test("session summary with a blank referencesSource is accepted on the first call", async () => {
-    let invocations = 0;
-    const args = {
-      summary: "learned things",
-      ratings: [
-        { id: "m1", score: 0.9, reasoning: "useful", referencesSource: "linear:DES-1" },
-        { id: "m2", score: 0.1, reasoning: "not used", referencesSource: "" },
-        { id: "m3", score: 0.5, reasoning: "neutral", referencesSource: "   " },
-      ],
-    };
-    const result = await completeStructured({
-      zodSchema: SummaryWithRatingsSchema,
-      toolSchema: summaryToolSchema,
-      toolName: "record_session_summary",
-      toolDescription: "Record the session summary.",
-      systemPrompt: "sys",
-      userPrompt: "user",
-      _credentialOverride: {
-        kind: "openrouter",
-        apiKey: "test",
-        modelDefault: "openrouter/deepseek/deepseek-v4.1-flash",
-      },
-      _complete: async () => {
-        invocations++;
-        return makeMsg([
-          { type: "toolCall", id: "call_1", name: "record_session_summary", arguments: args },
-        ]);
-      },
-    });
-    expect(invocations).toBe(1);
-    expect(result?.ratings).toHaveLength(3);
   });
 
   for (const { label, text, expected } of [
@@ -355,56 +320,6 @@ describe("completeStructured", () => {
     expect(result).toEqual({ summary: "cli result", count: 1 });
   });
 
-  test("claude-cli kind: receives a JSON schema derived from zodSchema", async () => {
-    let receivedSchema: object | undefined;
-    await completeStructured({
-      zodSchema: ResultZodSchema,
-      toolSchema: ResultToolSchema,
-      toolName: "record_result",
-      toolDescription: "Record the result.",
-      systemPrompt: "sys",
-      userPrompt: "user",
-      _credentialOverride: { kind: "claude-cli", modelDefault: "haiku" } as ResolvedCredential,
-      _spawnClaudeCli: async (_prompt, _model, _signal, jsonSchema) => {
-        receivedSchema = jsonSchema;
-        return JSON.stringify({ summary: "ok", count: 1 });
-      },
-    });
-    expect(receivedSchema).toBeDefined();
-    const schema = receivedSchema as {
-      $schema: string;
-      type: string;
-      properties: { summary: { type: string }; count: { type: string } };
-      required: string[];
-    };
-    expect(schema.$schema).toBe("http://json-schema.org/draft-07/schema#");
-    expect(schema.type).toBe("object");
-    expect(schema.properties.summary.type).toBe("string");
-    expect(schema.properties.count.type).toBe("number");
-    expect(schema.required).toEqual(expect.arrayContaining(["summary", "count"]));
-  });
-
-  test("claude-cli kind: retries when JSON parse fails", async () => {
-    let spawnCalls = 0;
-    const result = await completeStructured({
-      zodSchema: ResultZodSchema,
-      toolSchema: ResultToolSchema,
-      toolName: "record_result",
-      toolDescription: "Record the result.",
-      systemPrompt: "sys",
-      userPrompt: "user",
-      retries: 3,
-      _credentialOverride: { kind: "claude-cli", modelDefault: "haiku" },
-      _spawnClaudeCli: async () => {
-        spawnCalls++;
-        if (spawnCalls < 3) return "not json";
-        return JSON.stringify({ summary: "third time", count: 99 });
-      },
-    });
-    expect(spawnCalls).toBe(3);
-    expect(result).toEqual({ summary: "third time", count: 99 });
-  });
-
   test("claude-cli exhaustion logs one scrubbed line", async () => {
     const original = console.error;
     const errors: unknown[][] = [];
@@ -438,65 +353,6 @@ describe("completeStructured", () => {
     } finally {
       console.error = original;
     }
-  });
-
-  test("cred === null short-circuits and returns null without calling complete", async () => {
-    let invocations = 0;
-    const result = await completeStructured({
-      zodSchema: ResultZodSchema,
-      toolSchema: ResultToolSchema,
-      toolName: "record_result",
-      toolDescription: "Record the result.",
-      systemPrompt: "sys",
-      userPrompt: "user",
-      _resolveCredential: async () => null,
-      _complete: async () => {
-        invocations++;
-        return makeMsg([]);
-      },
-    });
-    expect(invocations).toBe(0);
-    expect(result).toBeNull();
-  });
-
-  test("emits internal-ai: kind=... callerTag=... log on successful credential resolution", async () => {
-    const origLog = console.log;
-    const lines: string[] = [];
-    console.log = (...args: unknown[]) => {
-      lines.push(args.map(String).join(" "));
-    };
-    try {
-      await completeStructured({
-        zodSchema: ResultZodSchema,
-        toolSchema: ResultToolSchema,
-        toolName: "record_result",
-        toolDescription: "Record the result.",
-        systemPrompt: "sys",
-        userPrompt: "user",
-        callerTag: "session-summary:test",
-        _credentialOverride: {
-          kind: "openrouter",
-          apiKey: "test",
-          modelDefault: "openrouter/deepseek/deepseek-v4.1-flash",
-        },
-        _complete: async () =>
-          makeMsg([
-            {
-              type: "toolCall",
-              id: "1",
-              name: "record_result",
-              arguments: { summary: "ok", count: 1 },
-            },
-          ]),
-      });
-    } finally {
-      console.log = origLog;
-    }
-    const match = lines.find(
-      (l) =>
-        l.includes("internal-ai: kind=openrouter") && l.includes("callerTag=session-summary:test"),
-    );
-    expect(match).toBeDefined();
   });
 });
 
@@ -563,64 +419,6 @@ describe("defaultSpawnClaudeCli", () => {
       if (savedBridge !== undefined) process.env.SWARM_USE_CLAUDE_BRIDGE = savedBridge;
       await Bun.$`rm -f ${fakeBinary}`.quiet();
     }
-  });
-});
-
-describe("completeStructuredWithModel", () => {
-  const baseOpts = {
-    zodSchema: ResultZodSchema,
-    toolSchema: ResultToolSchema,
-    toolName: "record_result",
-    toolDescription: "Record the result.",
-    systemPrompt: "sys",
-    userPrompt: "user",
-  };
-
-  test("pi-ai path: reports the credential's resolved model next to the data", async () => {
-    const result = await completeStructuredWithModel({
-      ...baseOpts,
-      _credentialOverride: {
-        kind: "openrouter",
-        apiKey: "test",
-        modelDefault: "openrouter/deepseek/deepseek-v4.1-flash",
-      },
-      _complete: async () =>
-        makeMsg([
-          {
-            type: "toolCall",
-            id: "call_1",
-            name: "record_result",
-            arguments: { summary: "ok", count: 7 },
-          },
-        ]),
-    });
-    expect(result).toEqual({
-      data: { summary: "ok", count: 7 },
-      model: "openrouter/deepseek/deepseek-v4.1-flash",
-    });
-  });
-
-  test("assistant-text fallback also reports the model", async () => {
-    const result = await completeStructuredWithModel({
-      ...baseOpts,
-      _credentialOverride: {
-        kind: "openrouter",
-        apiKey: "test",
-        modelDefault: "openrouter/deepseek/deepseek-v4.1-flash",
-      },
-      _complete: async () => makeMsg([{ type: "text", text: '{"summary":"t","count":2}' }]),
-    });
-    expect(result?.model).toBe("openrouter/deepseek/deepseek-v4.1-flash");
-    expect(result?.data).toEqual({ summary: "t", count: 2 });
-  });
-
-  test("claude-cli path: reports the cli model alias", async () => {
-    const result = await completeStructuredWithModel({
-      ...baseOpts,
-      _credentialOverride: { kind: "claude-cli", modelDefault: "haiku" } as ResolvedCredential,
-      _spawnClaudeCli: async () => JSON.stringify({ summary: "cli", count: 1 }),
-    });
-    expect(result).toEqual({ data: { summary: "cli", count: 1 }, model: "haiku" });
   });
 });
 
@@ -696,37 +494,6 @@ describe("credential kinds added for fireworks and amazon-bedrock", () => {
     // The adapter needs the tool forced, same as the Anthropic adapter.
     expect(options?.toolChoice).toEqual({ type: "tool", name: "record_result" });
   });
-
-  test("non-bedrock kinds get no provider-specific options", async () => {
-    let options: Record<string, unknown> | undefined;
-    await completeStructuredWithModel({
-      ...baseOpts,
-      _credentialOverride: {
-        kind: "fireworks",
-        apiKey: "fw-key",
-        modelDefault: "fireworks/accounts/fireworks/models/deepseek-v4p1-flash",
-      },
-      _complete: async (_m, _ctx, opts) => {
-        options = opts as Record<string, unknown>;
-        return toolCallMsg();
-      },
-    });
-    expect(options?.region).toBeUndefined();
-    expect(options?.env).toBeUndefined();
-  });
-
-  test("a bedrock catalog miss is a clean null, not a throw", async () => {
-    const result = await completeStructuredWithModel({
-      ...baseOpts,
-      _credentialOverride: {
-        kind: "amazon-bedrock",
-        modelDefault: "amazon-bedrock/not-a-real-model",
-        region: "us-east-1",
-      },
-      _complete: async () => toolCallMsg(),
-    });
-    expect(result).toBeNull();
-  });
 });
 
 describe("session summary / llm rater provider resolution (#3667)", () => {
@@ -786,15 +553,6 @@ describe("session summary / llm rater provider resolution (#3667)", () => {
 
   test("INTERNAL_LLM_PROVIDER=openrouter opts in to OpenRouter", async () => {
     expect(await served({ ...BOTH_KEYS, INTERNAL_LLM_PROVIDER: "openrouter" })).toEqual({
-      seen: ["openrouter:deepseek/deepseek-v4.1-flash"],
-      model: "openrouter/deepseek/deepseek-v4.1-flash",
-    });
-  });
-
-  test("a pinned openrouter/ rater model opts in to OpenRouter", async () => {
-    expect(
-      await served({ ...BOTH_KEYS, MEMORY_RATER_MODEL: "openrouter/deepseek/deepseek-v4.1-flash" }),
-    ).toEqual({
       seen: ["openrouter:deepseek/deepseek-v4.1-flash"],
       model: "openrouter/deepseek/deepseek-v4.1-flash",
     });

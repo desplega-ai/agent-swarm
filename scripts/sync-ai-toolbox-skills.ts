@@ -64,13 +64,13 @@ const SKILL_TAGS: Record<string, [string, string, string]> = {
   spike: ["experiments", "prototyping", "worktrees"],
 };
 
-export type VendoredSkillConfig = AgentAssetConfig & {
+type VendoredSkillConfig = AgentAssetConfig & {
   systemDefault: true;
   userInvocable?: false;
 };
 
 /** `path` is set only for a bundled file; absent means the skill body. */
-export type PathRewrite = { skill: string; path?: string; line: number; from: string; to: string };
+type PathRewrite = { skill: string; path?: string; line: number; from: string; to: string };
 type ExecutableBitDowngrade = { skill: string; path: string };
 
 export type Manifest = {
@@ -384,7 +384,7 @@ export function assertSingleLineDescription(skill: string, description: string):
   }
 }
 
-export function parseSkillMd(
+function parseSkillMd(
   skill: string,
   source: string,
 ): {
@@ -602,11 +602,7 @@ function applyExactRewrites(
   return rewritten;
 }
 
-export function rewriteSkillReferences(
-  skill: string,
-  body: string,
-  rewrites: PathRewrite[],
-): string {
+function rewriteSkillReferences(skill: string, body: string, rewrites: PathRewrite[]): string {
   let rewritten = applyExactRewrites(skill, undefined, body, rewrites);
   rewritten = rewritePrefixReferences(
     skill,
@@ -645,7 +641,7 @@ function assertNoRepoAbsoluteReferences(skill: string, body: string): void {
  * as the body: a new upstream plugin-root path fails the sync instead of
  * shipping a reference that cannot resolve in a swarm workspace.
  */
-export function rewriteBundledFileReferences(
+function rewriteBundledFileReferences(
   skill: string,
   path: string,
   content: string,
@@ -656,7 +652,7 @@ export function rewriteBundledFileReferences(
   return rewritten;
 }
 
-export function rewriteBundledFileComments(skill: string, path: string, content: string): string {
+function rewriteBundledFileComments(skill: string, path: string, content: string): string {
   if (skill !== "delegate-work" || path !== "scripts/codex-exec.sh") return content;
 
   // Clarify the actual default without changing the helper's executable lines.
@@ -680,13 +676,13 @@ function decodeText(skill: string, path: string, bytes: Uint8Array): string {
   }
 }
 
-export function assertBundledFileCount(skill: string, count: number): void {
+function assertBundledFileCount(skill: string, count: number): void {
   if (count > MAX_FILE_COUNT) {
     fail(`${skill}: ${count} bundled files exceeds limit ${MAX_FILE_COUNT}.`);
   }
 }
 
-export function validateBundledFileBytes(
+function validateBundledFileBytes(
   skill: string,
   path: string,
   mode: string,
@@ -710,7 +706,7 @@ export function validateBundledFileBytes(
   };
 }
 
-export function assertSkillRoundTrip(config: VendoredSkillConfig, body: string): void {
+function assertSkillRoundTrip(config: VendoredSkillConfig, body: string): void {
   const rendered = buildSkillContent(config, body);
   const roundTrip = parseSkillContent(rendered);
   if (
@@ -735,11 +731,7 @@ async function readManifest(): Promise<{ manifest: Manifest; source: string } | 
   }
 }
 
-export function validateManifest(
-  manifest: Manifest,
-  source: string,
-  requireCanonicalJson = true,
-): void {
+function validateManifest(manifest: Manifest, source: string, requireCanonicalJson = true): void {
   if (
     manifest.version !== 1 ||
     typeof manifest.source !== "string" ||

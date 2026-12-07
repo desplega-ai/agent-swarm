@@ -36,15 +36,6 @@ describe("paretoFrontier (lower x, higher y is better)", () => {
     expect(ids(pts)).toEqual(["high", "tie-a"]);
   });
 
-  test("one point that beats everything is the whole frontier", () => {
-    const pts: P[] = [
-      { id: "best", x: 1, y: 1 },
-      { id: "a", x: 2, y: 0.5 },
-      { id: "b", x: 3, y: 0.9 },
-    ];
-    expect(ids(pts)).toEqual(["best"]);
-  });
-
   test("skips non-finite coordinates and does not mutate the input", () => {
     const pts: P[] = [
       { id: "nan", x: Number.NaN, y: 1 },

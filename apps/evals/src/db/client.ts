@@ -7,7 +7,7 @@ import { type Client, createClient } from "@libsql/client";
  * data: new code must never open it, which is why there is no implicit
  * `file:evals.db` default below.
  */
-export const REPLICA_PATH = join(import.meta.dir, "../../evals-replica.db");
+const REPLICA_PATH = join(import.meta.dir, "../../evals-replica.db");
 
 let client: Client | null = null;
 let isReplica = false;

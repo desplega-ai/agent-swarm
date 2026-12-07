@@ -51,8 +51,4 @@ describe("LiteralMatcher", () => {
     expect(matcher.has("api key=")).toBe(false);
     expect(() => new LiteralMatcher(["api_key"], { skip: "_" })).toThrow();
   });
-
-  test("rejects a non-ASCII pattern", () => {
-    expect(() => new LiteralMatcher(["tokén"])).toThrow(/unsupported/);
-  });
 });

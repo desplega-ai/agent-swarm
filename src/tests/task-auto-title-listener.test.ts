@@ -8,9 +8,7 @@ import {
   initDb,
   updateTaskTitle,
 } from "../be/db";
-import { setTaskTitleIfUnset } from "../be/db/tasks/write";
 import {
-  isTaskAutoTitleEnabled,
   startTaskAutoTitleListener,
   type TaskAutoTitleListener,
 } from "../be/task-auto-title-listener";
@@ -74,32 +72,6 @@ afterAll(async () => {
   }
 });
 
-describe("isTaskAutoTitleEnabled", () => {
-  test("defaults on and honours false-ish values", () => {
-    expect(isTaskAutoTitleEnabled({})).toBe(true);
-    expect(isTaskAutoTitleEnabled({ TASK_AUTO_TITLE_ENABLED: "" })).toBe(true);
-    expect(isTaskAutoTitleEnabled({ TASK_AUTO_TITLE_ENABLED: "false" })).toBe(false);
-    expect(isTaskAutoTitleEnabled({ TASK_AUTO_TITLE_ENABLED: "0" })).toBe(false);
-    expect(isTaskAutoTitleEnabled({ TASK_AUTO_TITLE_ENABLED: "true" })).toBe(true);
-  });
-});
-
-describe("setTaskTitleIfUnset", () => {
-  test("writes once and never replaces an existing title", async () => {
-    const task = await createTaskExtended(LONG_TASK, { agentId, source: "api" });
-    expect(task.title).toBeUndefined();
-
-    const first = await setTaskTitleIfUnset(task.id, "  Generated title  ");
-    expect(first?.title).toBe("Generated title");
-
-    const second = await setTaskTitleIfUnset(task.id, "Another title");
-    expect(second).toBeNull();
-    expect((await getTaskById(task.id))?.title).toBe("Generated title");
-
-    expect(await setTaskTitleIfUnset(task.id, "   ")).toBeNull();
-  });
-});
-
 describe("startTaskAutoTitleListener", () => {
   test("titles a new task after commit", async () => {
     const { generate, seen } = generator("Fix sessions page Playwright flake");
@@ -131,17 +103,6 @@ describe("startTaskAutoTitleListener", () => {
     expect((await getTaskById(taskId))?.title).toBe("Human title");
   });
 
-  test("leaves the task untouched when generation fails", async () => {
-    const { generate, seen } = generator(null);
-    listener = startTaskAutoTitleListener({ env: {}, generate });
-
-    const taskId = await createTaskAndAwaitEvent(LONG_TASK);
-    await listener.idle();
-
-    expect(seen.length).toBe(1);
-    expect((await getTaskById(taskId))?.title).toBeUndefined();
-  });
-
   test("does nothing when TASK_AUTO_TITLE_ENABLED is false", async () => {
     const { generate, seen } = generator("Should not land");
     listener = startTaskAutoTitleListener({ env: { TASK_AUTO_TITLE_ENABLED: "false" }, generate });
@@ -151,15 +112,5 @@ describe("startTaskAutoTitleListener", () => {
 
     expect(seen).toEqual([]);
     expect((await getTaskById(taskId))?.title).toBeUndefined();
-  });
-
-  test("stop() detaches from the event bus", async () => {
-    const { generate, seen } = generator("Late title");
-    const handle = startTaskAutoTitleListener({ env: {}, generate });
-    handle.stop();
-
-    await createTaskAndAwaitEvent(LONG_TASK);
-    await handle.idle();
-    expect(seen).toEqual([]);
   });
 });

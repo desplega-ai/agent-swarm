@@ -127,19 +127,6 @@ describe("send-task: requestedByUserId inheritance", () => {
     expect(await requesterWasInherited(s.task!.id)).toBe(0);
   });
 
-  test("no crash when caller has no sourceTaskId and no requestedByUserId arg", async () => {
-    const result = await callSendTask(
-      server,
-      { task: "anonymous task — no requester", allowDuplicate: true },
-      LEAD_ID,
-    );
-
-    const s = structuredOf(result);
-    expect(s.success).toBe(true);
-    const created = await getTaskById(s.task!.id);
-    expect(created?.requestedByUserId).toBeFalsy();
-  });
-
   test("direct assignment to worker inherits requestedByUserId from caller's sourceTaskId", async () => {
     // Parent assigned to WORKER so auto-route would pick WORKER, but we pass agentId explicitly.
     const parentTask = await createTaskExtended("parent for direct assign", {

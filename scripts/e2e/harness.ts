@@ -77,7 +77,7 @@ type HarnessChild = Bun.Subprocess<"ignore", "pipe", "pipe">;
 
 export type ClaudeTransport = "cli" | "sdk";
 
-export function claudeTransportFromEnv(
+function claudeTransportFromEnv(
   env: Record<string, string | undefined> = process.env,
 ): ClaudeTransport {
   const raw = env.E2E_CLAUDE_TRANSPORT?.trim();

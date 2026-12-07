@@ -32,7 +32,7 @@ import {
  * ("LLM intent_weight"). Encoded here once so neither callers nor tests can
  * silently drift the constant.
  */
-export const LLM_RATER_WEIGHT = 0.8;
+const LLM_RATER_WEIGHT = 0.8;
 
 const RatingSchema = z.object({
   id: z.string().min(1),

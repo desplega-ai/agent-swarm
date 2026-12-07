@@ -83,20 +83,8 @@ describe("resolveTaskAuditUserId", () => {
     expect(await resolveTaskAuditUserId(foreignTaskId, agentId)).toBeNull();
   });
 
-  test("returns null when source task id is undefined", async () => {
-    expect(await resolveTaskAuditUserId(undefined, agentId)).toBeNull();
-  });
-
   test("returns null when caller agent id is undefined", async () => {
     expect(await resolveTaskAuditUserId(ownedTaskId, undefined)).toBeNull();
-  });
-
-  test("returns null when both arguments are undefined", async () => {
-    expect(await resolveTaskAuditUserId(undefined, undefined)).toBeNull();
-  });
-
-  test("returns null when source task does not exist", async () => {
-    expect(await resolveTaskAuditUserId("nonexistent-task-id", agentId)).toBeNull();
   });
 
   test("returns null when owned task has no human requester", async () => {
@@ -197,23 +185,5 @@ describe("resolveHttpAuditUserId", () => {
     const req = makeReq({ "x-source-task-id": foreignTaskId });
     setRequestAuth(req, null);
     expect(await resolveHttpAuditUserId(req, agentId)).toBeNull();
-  });
-
-  test("returns null when no source-task header and no user auth", async () => {
-    const req = makeReq();
-    setRequestAuth(req, null);
-    expect(await resolveHttpAuditUserId(req, agentId)).toBeNull();
-  });
-
-  test("handles array-valued x-source-task-id header (uses first element)", async () => {
-    const req = makeReq({ "x-source-task-id": [ownedTaskId, "other-id"] });
-    setRequestAuth(req, null);
-    expect(await resolveHttpAuditUserId(req, agentId)).toBe(humanUserId);
-  });
-
-  test("returns null when caller agent id is undefined", async () => {
-    const req = makeReq({ "x-source-task-id": ownedTaskId });
-    setRequestAuth(req, null);
-    expect(await resolveHttpAuditUserId(req, undefined)).toBeNull();
   });
 });

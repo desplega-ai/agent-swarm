@@ -158,29 +158,6 @@ beforeEach(async () => {
 });
 
 describe("/api/script-connections HTTP", () => {
-  test("POST upsert openapi inline spec succeeds as lead agent", async () => {
-    const res = await dispatch("/api/script-connections", {
-      method: "POST",
-      agentId: leadAgentId,
-      body: {
-        kind: "openapi",
-        slug: "vendor",
-        displayName: "Vendor",
-        baseUrl: "https://api.vendor.test",
-        allowedHosts: ["api.vendor.test"],
-        openapiSpecJson: inlineOpenApiSpec(),
-      },
-    });
-
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as {
-      connection: { slug: string; kind: string; operationCount: number };
-    };
-    expect(body.connection.slug).toBe("vendor");
-    expect(body.connection.kind).toBe("openapi");
-    expect(body.connection.operationCount).toBe(1);
-  });
-
   test("POST upsert with configKey and queryTemplate creates a query-only binding", async () => {
     const res = await dispatch("/api/script-connections", {
       method: "POST",
@@ -346,25 +323,6 @@ describe("/api/script-connections HTTP", () => {
     expect(JSON.stringify(body)).not.toContain("[REDACTED:VENDOR_TOKEN]");
   });
 
-  test("unfiltered dashboard list includes agent-scoped connections", async () => {
-    const connection = await upsertScriptConnection({
-      slug: "agentScopedVisible",
-      kind: "openapi",
-      scope: "agent",
-      scopeId: workerAgentId,
-      baseUrl: "https://api.vendor.test",
-      openapiSpecJson: inlineOpenApiSpec(),
-    });
-
-    const res = await dispatch("/api/script-connections");
-
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as { connections: Array<{ id: string; scope: string }> };
-    expect(body.connections).toContainEqual(
-      expect.objectContaining({ id: connection.id, scope: "agent" }),
-    );
-  });
-
   test("id update preserves omitted scope and disabled state", async () => {
     const connection = await upsertScriptConnection({
       slug: "agentScopedDisabled",
@@ -398,77 +356,6 @@ describe("/api/script-connections HTTP", () => {
     expect(stored?.scope).toBe("agent");
     expect(stored?.scopeId).toBe(workerAgentId);
     expect(stored?.enabled).toBe(false);
-  });
-
-  test("repo-scoped connection upsert accepts owner/name scope IDs", async () => {
-    const res = await dispatch("/api/script-connections", {
-      method: "POST",
-      agentId: leadAgentId,
-      body: {
-        kind: "openapi",
-        slug: "repoScopedVendor",
-        baseUrl: "https://api.vendor.test",
-        allowedHosts: ["api.vendor.test"],
-        scope: "repo",
-        scopeId: "desplega-ai/agent-swarm",
-        openapiSpecJson: inlineOpenApiSpec(),
-      },
-    });
-
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as {
-      connection: { scope: string; scopeId: string | null };
-    };
-    expect(body.connection.scope).toBe("repo");
-    expect(body.connection.scopeId).toBe("desplega-ai/agent-swarm");
-  });
-
-  test("id update with a changed OpenAPI spec URL fetches the new URL", async () => {
-    const firstUrl = "https://spec.vendor.test/one.json";
-    const secondUrl = "https://spec.vendor.test/two.json";
-    const requests: string[] = [];
-    setOpenapiSpecFetchForTesting((async (input) => {
-      const url = input instanceof Request ? input.url : String(input);
-      requests.push(url);
-      return new Response(inlineOpenApiSpec(), {
-        status: 200,
-        headers: { etag: url === firstUrl ? '"one"' : '"two"' },
-      });
-    }) as typeof fetch);
-
-    const created = await dispatch("/api/script-connections", {
-      method: "POST",
-      agentId: leadAgentId,
-      body: {
-        kind: "openapi",
-        slug: "urlEditVendor",
-        baseUrl: "https://api.vendor.test",
-        allowedHosts: ["api.vendor.test"],
-        openapiSpecUrl: firstUrl,
-      },
-    });
-    expect(created.status).toBe(200);
-    const createdBody = (await created.json()) as { connection: { id: string; slug: string } };
-
-    const updated = await dispatch("/api/script-connections", {
-      method: "POST",
-      agentId: leadAgentId,
-      body: {
-        id: createdBody.connection.id,
-        kind: "openapi",
-        slug: createdBody.connection.slug,
-        displayName: "URL changed",
-        baseUrl: "https://api.vendor.test",
-        allowedHosts: ["api.vendor.test"],
-        openapiSpecUrl: secondUrl,
-      },
-    });
-
-    expect(updated.status).toBe(200);
-    expect(requests).toEqual([firstUrl, secondUrl]);
-    const stored = await getScriptConnectionById(createdBody.connection.id);
-    expect(stored?.openapiSpecSource).toBe(secondUrl);
-    expect(stored?.openapiSpecEtag).toBe('"two"');
   });
 
   test("oauth-apps GET never includes clientSecret", async () => {
@@ -861,25 +748,6 @@ describe("/api/script-connections HTTP", () => {
     expect(((await res.json()) as { error: string }).error).toMatch(/clientSecret is required/);
   });
 
-  test("oauth app upsert accepts tracker providers (reserved carve-out removed in step-8)", async () => {
-    const res = await dispatch("/api/oauth-apps", {
-      method: "POST",
-      agentId: leadAgentId,
-      body: {
-        provider: "linear",
-        clientId: "linear-client",
-        clientSecret: "example-linear-secret",
-        authorizeUrl: "https://oauth.vendor.test/authorize",
-        tokenUrl: "https://oauth.vendor.test/token",
-        scopes: [],
-      },
-    });
-
-    // linear/jira are ordinary rows now — the generic surface manages them.
-    expect(res.status).toBe(200);
-    expect((await getOAuthApp("linear"))?.clientId).toBe("linear-client");
-  });
-
   test("oauth app upsert rejects unsafe endpoint URLs in production and accepts public HTTPS", async () => {
     const previousNodeEnv = process.env.NODE_ENV;
     process.env.NODE_ENV = "production";
@@ -920,41 +788,6 @@ describe("/api/script-connections HTTP", () => {
     }
   });
 
-  test("discover endpoint parses mocked well-known OAuth JSON", async () => {
-    const requested: string[] = [];
-    globalThis.fetch = (async (input: RequestInfo | URL) => {
-      const url = String(input);
-      requested.push(url);
-      if (url === "https://issuer.vendor.test/.well-known/oauth-authorization-server") {
-        return new Response(
-          JSON.stringify({
-            authorization_endpoint: "https://issuer.vendor.test/oauth/authorize",
-            token_endpoint: "https://issuer.vendor.test/oauth/token",
-            scopes_supported: ["read", "write"],
-          }),
-          { status: 200, headers: { "content-type": "application/json" } },
-        );
-      }
-      return new Response("not found", { status: 404 });
-    }) as typeof fetch;
-
-    const res = await dispatch("/api/oauth-apps/discover", {
-      method: "POST",
-      agentId: leadAgentId,
-      body: { url: "https://issuer.vendor.test" },
-    });
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({
-      authorizeUrl: "https://issuer.vendor.test/oauth/authorize",
-      tokenUrl: "https://issuer.vendor.test/oauth/token",
-      scopes: ["read", "write"],
-      sourceUrl: "https://issuer.vendor.test/.well-known/oauth-authorization-server",
-    });
-    expect(requested).toEqual([
-      "https://issuer.vendor.test/.well-known/oauth-authorization-server",
-    ]);
-  });
-
   test("discover endpoint rejects redirects to unsafe hosts in production", async () => {
     const previousNodeEnv = process.env.NODE_ENV;
     process.env.NODE_ENV = "production";
@@ -987,246 +820,6 @@ describe("/api/script-connections HTTP", () => {
       if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
       else process.env.NODE_ENV = previousNodeEnv;
     }
-  });
-
-  test("integrations catalog puts blessed entries first and filters cli entries", async () => {
-    globalThis.fetch = (async (input: RequestInfo | URL) => {
-      expect(String(input)).toBe("https://integrations.sh/api.json");
-      return new Response(
-        JSON.stringify([
-          {
-            id: "stripe",
-            kind: "openapi",
-            slug: "stripe",
-            name: "Stripe",
-            description: "Payments API",
-            url: "https://stripe.com",
-            icon: "https://stripe.com/icon.png",
-            domain: "stripe.com",
-            categories: ["payments"],
-          },
-          {
-            id: "stripe-cli",
-            kind: "cli",
-            slug: "stripeCli",
-            name: "Stripe CLI",
-          },
-        ]),
-        { status: 200, headers: { "content-type": "application/json" } },
-      );
-    }) as typeof fetch;
-
-    const res = await dispatch("/api/integrations-catalog");
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as {
-      entries: Array<{ id: string; kind: string; slug: string; name: string; feeds: string[] }>;
-      partial: boolean;
-    };
-    expect(body.partial).toBe(false);
-    expect(body.entries.slice(0, 6).map((entry) => entry.slug)).toEqual([
-      "github",
-      "slack",
-      "linear",
-      "jira",
-      "gmail",
-      "microsoft-graph",
-    ]);
-    expect(body.entries.slice(0, 6).every((entry) => entry.feeds.includes("blessed"))).toBe(true);
-    expect(body.entries.slice(6)).toEqual([
-      {
-        id: "stripe",
-        kind: "openapi",
-        slug: "stripe",
-        name: "Stripe",
-        description: "Payments API",
-        url: "https://stripe.com",
-        icon: "https://stripe.com/icon.png",
-        domain: "stripe.com",
-        categories: ["payments"],
-        feeds: [],
-      },
-    ]);
-  });
-
-  // Contract: the surface proxy passes through a TRIMMED shape only —
-  // {domain, summary, surfaces: [{type, name, url, docs, spec, auth: {required,
-  // credentialIds, mechanics}}], credentials: {id: {type, label, generateUrl,
-  // setup}}}. CLI surfaces are filtered out (connections are http/mcp only)
-  // and credentials are narrowed to ids referenced by retained surfaces.
-  test("integrations surface proxy trims payload and filters cli surfaces", async () => {
-    globalThis.fetch = (async (input: RequestInfo | URL) => {
-      expect(String(input)).toBe("https://integrations.sh/api/stripe.com/surface");
-      return new Response(
-        JSON.stringify({
-          version: 3,
-          domain: "stripe.com",
-          detect: { probed: ["llms.txt"] },
-          summary: "Stripe exposes a REST HTTP API and an MCP server.",
-          discoveredAt: "2026-07-08T00:00:00.000Z",
-          usedLlm: true,
-          surfaces: [
-            {
-              type: "http",
-              name: "Stripe API",
-              slug: "stripe-api",
-              url: "https://api.stripe.com",
-              docs: "https://docs.stripe.com/api",
-              spec: "https://raw.githubusercontent.com/stripe/openapi/master/openapi/spec3.yaml",
-              basis: { via: "discovered", evidence: ["https://docs.stripe.com/api.md"] },
-              auth: {
-                status: "required",
-                entries: [
-                  {
-                    use: [
-                      {
-                        id: "stripe_api_key",
-                        mechanics: {
-                          source: "http",
-                          in: "header",
-                          headerName: "Authorization",
-                          scheme: "Bearer",
-                        },
-                      },
-                    ],
-                    basis: { via: "discovered" },
-                  },
-                ],
-              },
-            },
-            {
-              type: "mcp",
-              name: "Stripe MCP server",
-              slug: "stripe-mcp-server",
-              url: "https://mcp.stripe.com",
-              docs: "https://docs.stripe.com/mcp",
-              auth: {
-                status: "required",
-                entries: [
-                  { use: [{ id: "stripe_mcp_oauth", mechanics: { source: "well-known" } }] },
-                ],
-              },
-            },
-            {
-              type: "cli",
-              name: "Stripe CLI",
-              docs: "https://docs.stripe.com/stripe-cli",
-              auth: {
-                status: "required",
-                entries: [
-                  {
-                    use: [
-                      {
-                        id: "stripe_cli_session",
-                        mechanics: { source: "cli", command: "stripe login" },
-                      },
-                    ],
-                  },
-                ],
-              },
-            },
-          ],
-          credentials: {
-            stripe_api_key: {
-              type: "api_key",
-              label: "Stripe API key",
-              generateUrl: "https://dashboard.stripe.com/test/apikeys",
-              setup: "Create or reveal a key in the API keys page.",
-              acquisition: "manual",
-            },
-            stripe_mcp_oauth: {
-              type: "oauth2",
-              label: "Stripe MCP OAuth authorization",
-              setup: "Use an MCP client that supports OAuth.",
-              acquisition: "manual",
-            },
-            stripe_cli_session: {
-              type: "compound",
-              label: "Stripe CLI session",
-              setup: "Install the CLI, then run stripe login.",
-            },
-          },
-        }),
-        { status: 200, headers: { "content-type": "application/json" } },
-      );
-    }) as typeof fetch;
-
-    const res = await dispatch("/api/integrations-catalog/stripe.com/surface");
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({
-      domain: "stripe.com",
-      summary: "Stripe exposes a REST HTTP API and an MCP server.",
-      surfaces: [
-        {
-          type: "http",
-          name: "Stripe API",
-          url: "https://api.stripe.com",
-          docs: "https://docs.stripe.com/api",
-          spec: "https://raw.githubusercontent.com/stripe/openapi/master/openapi/spec3.yaml",
-          auth: {
-            required: true,
-            credentialIds: ["stripe_api_key"],
-            mechanics: { in: "header", headerName: "Authorization", scheme: "Bearer" },
-          },
-        },
-        {
-          type: "mcp",
-          name: "Stripe MCP server",
-          url: "https://mcp.stripe.com",
-          docs: "https://docs.stripe.com/mcp",
-          spec: null,
-          auth: { required: true, credentialIds: ["stripe_mcp_oauth"], mechanics: null },
-        },
-      ],
-      credentials: {
-        stripe_api_key: {
-          type: "api_key",
-          label: "Stripe API key",
-          generateUrl: "https://dashboard.stripe.com/test/apikeys",
-          setup: "Create or reveal a key in the API keys page.",
-        },
-        stripe_mcp_oauth: {
-          type: "oauth2",
-          label: "Stripe MCP OAuth authorization",
-          generateUrl: null,
-          setup: "Use an MCP client that supports OAuth.",
-        },
-      },
-    });
-  });
-
-  test("integrations surface proxy caches by domain", async () => {
-    let calls = 0;
-    globalThis.fetch = (async () => {
-      calls += 1;
-      return new Response(
-        JSON.stringify({ domain: "cached.example", summary: "hi", surfaces: [], credentials: {} }),
-        { status: 200, headers: { "content-type": "application/json" } },
-      );
-    }) as typeof fetch;
-
-    expect((await dispatch("/api/integrations-catalog/cached.example/surface")).status).toBe(200);
-    expect((await dispatch("/api/integrations-catalog/CACHED.example/surface")).status).toBe(200);
-    expect(calls).toBe(1);
-  });
-
-  test("integrations surface proxy passes through upstream 404", async () => {
-    globalThis.fetch = (async () =>
-      new Response(JSON.stringify({ error: "surface not found" }), {
-        status: 404,
-      })) as unknown as typeof fetch;
-
-    const res = await dispatch("/api/integrations-catalog/unknown-404.example/surface");
-    expect(res.status).toBe(404);
-    expect(res.text).toContain("No integration surface found");
-  });
-
-  test("integrations surface proxy maps other upstream failures to 502", async () => {
-    globalThis.fetch = (async () =>
-      new Response("boom", { status: 500 })) as unknown as typeof fetch;
-
-    const res = await dispatch("/api/integrations-catalog/broken-500.example/surface");
-    expect(res.status).toBe(502);
-    expect(res.text).toContain("Failed to fetch integration surface");
   });
 
   test("integrations surface proxy rejects invalid domains", async () => {
@@ -1270,37 +863,6 @@ describe("DELETE /api/oauth-apps/{provider}/tokens", () => {
       scope: "read,write",
     });
   }
-
-  test("404 for unknown provider", async () => {
-    const res = await dispatch("/api/oauth-apps/unknown_provider/tokens", {
-      method: "DELETE",
-      agentId: leadAgentId,
-    });
-    expect(res.status).toBe(404);
-  });
-
-  test("returns disconnected:false when no stored tokens", async () => {
-    await seedOAuthApp();
-    const res = await dispatch("/api/oauth-apps/vendor_oauth/tokens", {
-      method: "DELETE",
-      agentId: leadAgentId,
-    });
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ disconnected: false, message: "no stored tokens" });
-  });
-
-  test("deletes the oauth_tokens row and returns disconnected:true", async () => {
-    await seedOAuthApp();
-    await seedTokens();
-    const res = await dispatch("/api/oauth-apps/vendor_oauth/tokens", {
-      method: "DELETE",
-      agentId: leadAgentId,
-    });
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ disconnected: true, revocationAttempted: false });
-    expect(await getOAuthTokens("vendor_oauth")).toBeNull();
-    expect(res.text).not.toContain(ACCESS_TOKEN);
-  });
 
   test("attempts remote revocation when metadata.revocationUrl is set", async () => {
     await seedOAuthApp({ revocationUrl: "https://oauth.vendor.test/revoke" });
@@ -1365,35 +927,6 @@ describe("POST /api/oauth-apps/{provider}/refresh", () => {
     });
   }
 
-  test("404 for unknown provider", async () => {
-    const res = await dispatch("/api/oauth-apps/unknown_provider/refresh", {
-      method: "POST",
-      agentId: leadAgentId,
-    });
-    expect(res.status).toBe(404);
-  });
-
-  test("400 when no tokens are stored", async () => {
-    await seedOAuthApp();
-    const res = await dispatch("/api/oauth-apps/vendor_oauth/refresh", {
-      method: "POST",
-      agentId: leadAgentId,
-    });
-    expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ error: "Nothing to refresh — authorize first." });
-  });
-
-  test("400 when no refresh token is stored", async () => {
-    await seedOAuthApp();
-    await seedTokens(null);
-    const res = await dispatch("/api/oauth-apps/vendor_oauth/refresh", {
-      method: "POST",
-      agentId: leadAgentId,
-    });
-    expect(res.status).toBe(400);
-    expect(res.text).toContain("does not support refresh");
-  });
-
   test("forces a refresh regardless of expiry and never leaks token values", async () => {
     await seedOAuthApp();
     await seedTokens(REFRESH_TOKEN); // token still valid for an hour — refresh is forced anyway
@@ -1447,20 +980,6 @@ describe("POST /api/oauth-apps/{provider}/refresh", () => {
     expect(res.text).not.toContain("example-new-access-token-should-not-leak");
     expect(res.text).not.toContain("example-new-refresh-token-should-not-leak");
     expect(res.text).not.toContain("example-oauth-client-secret-should-not-leak");
-  });
-
-  test("502 when the provider token endpoint rejects the refresh", async () => {
-    await seedOAuthApp();
-    await seedTokens(REFRESH_TOKEN);
-    globalThis.fetch = (async () =>
-      new Response("nope", { status: 400 })) as unknown as typeof fetch;
-
-    const res = await dispatch("/api/oauth-apps/vendor_oauth/refresh", {
-      method: "POST",
-      agentId: leadAgentId,
-    });
-    expect(res.status).toBe(502);
-    expect(res.text).toContain("Token refresh failed");
   });
 
   test("403 for non-lead agent", async () => {

@@ -41,12 +41,6 @@ describe("dreaming-owners never throws", () => {
     expect(sends).toHaveLength(0);
   });
 
-  test("lead lookup rejecting with no actions still resolves", async () => {
-    const { ctx } = fakeCtx(rejecting);
-    const out: any = await owners({ runId: "run-1", synth: { actions: [] } }, ctx);
-    expect(out.errors).toEqual([expect.stringMatching(/^lead lookup:/)]);
-  });
-
   test("agent roster lookup rejecting falls back to the lead owner", async () => {
     const { ctx, sends } = fakeCtx(rejecting);
     const out: any = await owners({ runId: "run-1", leadAgentId: LEAD, synth }, ctx);

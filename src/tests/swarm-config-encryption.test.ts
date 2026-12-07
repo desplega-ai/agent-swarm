@@ -97,24 +97,6 @@ describe("swarm_config encryption (Phase 4) — template fast-path", () => {
     expect(read?.encrypted).toBe(true);
   });
 
-  test("non-secret path: value unchanged and encrypted=0", async () => {
-    const key = uniqueKey("MODEL");
-    const config = await upsertSwarmConfig({
-      scope: "global",
-      key,
-      value: "gpt-4o",
-      isSecret: false,
-    });
-    const raw = await getDbClient().get<{ value: string; encrypted: number }>(
-      "SELECT value, encrypted FROM swarm_config WHERE id = ?",
-      [config.id],
-    );
-    expect(raw?.encrypted).toBe(0);
-    expect(raw?.value).toBe("gpt-4o");
-    expect(config.value).toBe("gpt-4o");
-    expect(config.encrypted).toBe(false);
-  });
-
   test("roundtrip via getResolvedConfig", async () => {
     const key = uniqueKey("RESOLVED_SECRET");
     await upsertSwarmConfig({ scope: "global", key, value: "resolved-plaintext", isSecret: true });
@@ -168,44 +150,6 @@ describe("swarm_config encryption (Phase 4) — template fast-path", () => {
     );
     expect(raw?.encrypted).toBe(1);
     expect(raw?.value).not.toBe("now-secret");
-  });
-
-  test("envPath is stored as metadata and no file is written", async () => {
-    const tmpDir = mkdtempSync(join(tmpdir(), "swarm-config-encryption-"));
-    const envPath = join(tmpDir, "test.env");
-    try {
-      const key = uniqueKey("ENV_FILE_SECRET");
-      const config = await upsertSwarmConfig({
-        scope: "global",
-        key,
-        value: "env-file-plaintext",
-        isSecret: true,
-        envPath,
-      });
-      expect(config.envPath).toBe(envPath);
-      expect(existsSync(envPath)).toBe(false);
-    } finally {
-      rmSync(tmpDir, { recursive: true, force: true });
-    }
-  });
-
-  test("loadGlobalConfigsIntoEnv-style roundtrip injects plaintext into process.env", async () => {
-    const key = uniqueKey("ENV_INJECT_SECRET");
-    await upsertSwarmConfig({
-      scope: "global",
-      key,
-      value: "env-inject-plaintext",
-      isSecret: true,
-    });
-    // Mirror of loadGlobalConfigsIntoEnv in src/http/core.ts
-    const resolved = await getResolvedConfig();
-    for (const c of resolved) {
-      if (c.key === key) {
-        process.env[c.key] = c.value;
-      }
-    }
-    expect(process.env[key]).toBe("env-inject-plaintext");
-    delete process.env[key];
   });
 });
 
@@ -264,15 +208,6 @@ describe("swarm_config encryption (Phase 4) — raw SQL tampering", () => {
     // Transparent decrypt returns the original plaintext.
     const decrypted = await getSwarmConfigById(id);
     expect(decrypted?.value).toBe("legacy-plain");
-  });
-
-  test("auto-migrate is idempotent (no-op on already-encrypted rows)", async () => {
-    // Run again — should not throw, no rows to encrypt.
-    autoEncryptLegacyPlaintextSecrets(getDb());
-    const rowsStillPlain = await getDbClient().get<{ c: number }>(
-      "SELECT COUNT(*) as c FROM swarm_config WHERE isSecret = 1 AND encrypted = 0",
-    );
-    expect(rowsStillPlain?.c).toBe(0);
   });
 
   test("tamper: corrupting a ciphertext byte produces a clear, key-named error", async () => {

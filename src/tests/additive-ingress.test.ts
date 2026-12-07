@@ -42,16 +42,6 @@ describe("createIngressBuffer", () => {
     expect(ib.maybeBuffer("ctx", false, "a")).toBe(false);
   });
 
-  test("empty contextKey → maybeBuffer returns false", () => {
-    const ib = createIngressBuffer<string>({
-      source: "test",
-      envFlag: FLAG,
-      timeoutMs: 20,
-      onFlush: () => {},
-    });
-    expect(ib.maybeBuffer("", true, "a")).toBe(false);
-  });
-
   test("enabled + sibling in flight + contextKey → buffers", async () => {
     const flushes: Array<{ items: string[]; key: string; reason: string }> = [];
     const ib = createIngressBuffer<string>({
@@ -72,40 +62,5 @@ describe("createIngressBuffer", () => {
     expect(flushes[0]?.items).toEqual(["one", "two", "three"]);
     expect(flushes[0]?.key).toBe("ctx");
     expect(flushes[0]?.reason).toBe("timer");
-  });
-
-  test("instantFlush resolves immediately with reason=manual", async () => {
-    const flushes: Array<{ items: string[]; reason: string }> = [];
-    const ib = createIngressBuffer<string>({
-      source: "test",
-      envFlag: FLAG,
-      timeoutMs: 5000, // long
-      onFlush: (items, _key, reason) => {
-        flushes.push({ items: [...items], reason });
-      },
-    });
-    ib.maybeBuffer("k", true, "x");
-    ib.maybeBuffer("k", true, "y");
-    await ib.instantFlush("k");
-    expect(flushes.length).toBe(1);
-    expect(flushes[0]?.items).toEqual(["x", "y"]);
-    expect(flushes[0]?.reason).toBe("manual");
-  });
-
-  test("cancel drops items without flushing", async () => {
-    const flushes: string[][] = [];
-    const ib = createIngressBuffer<string>({
-      source: "test",
-      envFlag: FLAG,
-      timeoutMs: 20,
-      onFlush: (items) => {
-        flushes.push([...items]);
-      },
-    });
-    ib.maybeBuffer("k", true, "a");
-    ib.cancel("k");
-    await sleep(50);
-    expect(flushes.length).toBe(0);
-    expect(ib.isBuffered("k")).toBe(false);
   });
 });

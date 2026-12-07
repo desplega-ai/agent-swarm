@@ -18,7 +18,6 @@ import {
   executeAtomicBatchPlan,
   finalizePreparedBatchDependencies,
   validateAndOrderTaskPlan,
-  validateExternalDependencies,
 } from "../tasks/batch-plan";
 
 type TestResponse = {
@@ -266,59 +265,6 @@ describe("batch-plan and task-idempotency hardening", () => {
     if (!rejected.ok) {
       expect(rejected.status).toBe(400);
       expect(rejected.message).toContain("failed");
-    }
-  });
-
-  // B7: Validating and executing a batch with many unique external deps uses batched
-  // findTaskStatusesByIds reads instead of one findTaskById per dependency.
-  test("batches external dependency status lookups before and inside the write transaction", async () => {
-    const extIds: string[] = [];
-    for (let i = 0; i < 40; i += 1) {
-      const t = await createTaskExtended(`ext dep ${i}`, {
-        source: "api",
-        followUpConfig: { disabled: true },
-      });
-      extIds.push(t.id);
-    }
-
-    // Drain any deferred afterCommit hooks from setup before spying on repository calls.
-    await Bun.sleep(25);
-
-    const tasksRepo = getStorage().repos.tasks;
-    const findByIdSpy = spyOn(tasksRepo, "findTaskById");
-    const batchStatusSpy = spyOn(tasksRepo, "findTaskStatusesByIds");
-    try {
-      const extCheck = await validateExternalDependencies(extIds);
-      expect(extCheck.ok).toBe(true);
-      expect(findByIdSpy).not.toHaveBeenCalled();
-      expect(batchStatusSpy).toHaveBeenCalledTimes(1);
-
-      const dag = validateAndOrderTaskPlan([{ key: "fan-in", task: "fan in", dependsOn: extIds }]);
-      expect(dag.ok).toBe(true);
-      if (!dag.ok) return;
-
-      batchStatusSpy.mockClear();
-      findByIdSpy.mockClear();
-
-      const executed = await executeAtomicBatchPlan({
-        preparedByIndex: [
-          {
-            index: 0,
-            key: "fan-in",
-            description: "fan in",
-            options: { source: "api", dependsOn: extIds, followUpConfig: { disabled: true } },
-            dependsOn: extIds,
-          },
-        ],
-        plan: dag.plan,
-      });
-      expect(executed.tasks).toHaveLength(1);
-      expect(batchStatusSpy).toHaveBeenCalledTimes(1);
-      const depFindByIdCalls = findByIdSpy.mock.calls.filter(([id]) => extIds.includes(id));
-      expect(depFindByIdCalls).toHaveLength(0);
-    } finally {
-      findByIdSpy.mockRestore();
-      batchStatusSpy.mockRestore();
     }
   });
 

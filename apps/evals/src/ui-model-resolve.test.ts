@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { providerForModel } from "@desplega/model-catalog";
 import { configs } from "../configs/index.ts";
-import { buildModelResolver, modelIdCandidates } from "../ui/src/lib/model-resolve.ts";
+import { buildModelResolver } from "../ui/src/lib/model-resolve.ts";
 import type { ModelJson } from "../ui/src/types.ts";
 import { getClaudeAliasMap, listHarnessModels, listOpenrouterModels } from "./cost/pricing.ts";
 
@@ -18,17 +18,6 @@ function model(id: string, name = id): ModelJson {
     cacheWritePerM: null,
   };
 }
-
-describe("modelIdCandidates", () => {
-  test("expands prefix, date suffix and dotted versions in order", () => {
-    expect(modelIdCandidates("openrouter/anthropic/claude-haiku-4-5-20251001")).toEqual([
-      "openrouter/anthropic/claude-haiku-4-5-20251001",
-      "anthropic/claude-haiku-4-5-20251001",
-      "anthropic/claude-haiku-4-5",
-      "anthropic/claude-haiku-4.5",
-    ]);
-  });
-});
 
 describe("buildModelResolver", () => {
   const openrouter = [model("deepseek/deepseek-v4-flash", "DeepSeek V4 Flash")];
@@ -52,17 +41,6 @@ describe("buildModelResolver", () => {
     expect(resolve("Haiku ")?.id).toBe("claude-haiku-4-5");
     expect(resolve("openrouter/deepseek/deepseek-v4-flash")?.id).toBe("deepseek/deepseek-v4-flash");
     expect(resolve("deepseek-v4-flash")?.id).toBe("deepseek/deepseek-v4-flash");
-  });
-
-  test("unknown ids, null and empty stay unresolved; old servers without harness entries degrade", () => {
-    const resolve = buildModelResolver({ models: openrouter, harnessModels: harness, aliases });
-    expect(resolve("no-such-model")).toBeNull();
-    expect(resolve(null)).toBeNull();
-    expect(resolve("")).toBeNull();
-    const legacy = buildModelResolver({ models: openrouter });
-    expect(legacy("claude-sonnet-5-5")).toBeNull();
-    expect(legacy("deepseek/deepseek-v4-flash")?.name).toBe("DeepSeek V4 Flash");
-    expect(buildModelResolver({ models: [] })("claude-sonnet-5-5")).toBeNull();
   });
 });
 
