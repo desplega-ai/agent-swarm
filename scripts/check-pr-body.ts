@@ -103,7 +103,7 @@ const checkboxes = (content: string, checked: boolean) =>
     .map((m) => normalize(m[2] ?? ""));
 const LEAD_LINE = /^\s*\*\*([^*:\n]+):\*\*(.*)$/gm;
 
-export const isFixTitle = (title: string) => /^fix(\([^)]*\))?!?:/i.test(title.trim());
+const isFixTitle = (title: string) => /^fix(\([^)]*\))?!?:/i.test(title.trim());
 /** Split markdown into the preamble and level-1/level-2 sections. Headings inside code fences or HTML comments do not count. */
 function parseSections(markdown: string): { preamble: string; sections: Section[] } {
   const sections: Section[] = [];
@@ -125,7 +125,7 @@ function parseSections(markdown: string): { preamble: string; sections: Section[
 
 const WHEN_FLAGS = ["optional", "fix", "evidence", "bot", "outline"] as const;
 
-export function templateSections(template: string): TemplateSection[] {
+function templateSections(template: string): TemplateSection[] {
   return parseSections(template).sections.map((s) => {
     const flags = s.flags.map((f) => f.toLowerCase());
     const when = WHEN_FLAGS.find((f) => flags.includes(f)) ?? "always";
@@ -191,7 +191,7 @@ function chosenLead(rule: ReturnType<typeof leadRules>[number], body: string): s
 }
 
 /** Valid lead choices, keyed by lowercase label, including the checkbox transition form. */
-export function leadChoices(template: string, body: string): Record<string, string> {
+function leadChoices(template: string, body: string): Record<string, string> {
   const choices: Record<string, string> = {};
   for (const rule of leadRules(template)) {
     const choice = chosenLead(rule, body);
@@ -212,13 +212,13 @@ function bodyLeadLines(body: string): Map<string, string> {
 }
 
 /** The risk level from the body's `**Risk:**` line, or undefined when missing or invalid. */
-export function riskLevel(body: string): Risk | undefined {
+function riskLevel(body: string): Risk | undefined {
   const value = bodyLeadLines(body).get("risk")?.toLowerCase() ?? "";
   return RISK_LEVELS.find((r) => new RegExp(`^${r}\\b`).test(value));
 }
 
 /** Words a reviewer reads as prose: code fences, tables, `<details>`, comments, headings and URLs excluded. */
-export function proseWordCount(body: string): number {
+function proseWordCount(body: string): number {
   const prose = stripComments(stripFencedCode(body, ""))
     .replace(/<details>[\s\S]*?<\/details>/gi, "")
     .split("\n")
@@ -229,7 +229,7 @@ export function proseWordCount(body: string): number {
 }
 
 /** Non-blocking advice. An empty list means no warning. */
-export function prBodyWarnings(body: string, template?: string): string[] {
+function prBodyWarnings(body: string, template?: string): string[] {
   const words = proseWordCount(body);
   const warnings =
     words > PROSE_WORD_WARN && words <= PROSE_WORD_FAIL
@@ -364,7 +364,7 @@ export function checkPrBody(template: string, body: string, context: string | Pr
  * opened under the old template are not broken by an unrelated push. Empty after the date,
  * and when the template has no such line.
  */
-export function pendingPrBodyProblems(
+function pendingPrBodyProblems(
   template: string,
   body: string,
   context: string | PrContext = {},
@@ -498,7 +498,7 @@ function collectProblems(template: string, body: string, ctx: PrContext) {
  * The checked choice of each `pick one` section, keyed by heading slug (`## Urgency` -> `urgency`).
  * Sections without exactly one valid checked choice are left out.
  */
-export function pickedChoices(template: string, body: string): Record<string, string> {
+function pickedChoices(template: string, body: string): Record<string, string> {
   const { sections: bodySections } = parseSections(body);
   const picked: Record<string, string> = {};
   for (const section of templateSections(template)) {

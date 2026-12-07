@@ -49,7 +49,7 @@ function attrs(raw: string): Record<string, string> {
 }
 
 /** Parse bun's JUnit output (nested testsuite per file, then per describe). */
-export function parseJunit(xml: string): ParsedTest[] {
+function parseJunit(xml: string): ParsedTest[] {
   const tests: ParsedTest[] = [];
   // Open testsuite elements; the outermost one per file is the file itself.
   const suites: { name: string; file: string }[] = [];
@@ -104,7 +104,7 @@ export type TestsPayload = {
   tests: TestRow[];
 };
 
-export function buildPayload(
+function buildPayload(
   parsed: ParsedTest[],
   blobs: Map<string, string>,
   minMs: number,

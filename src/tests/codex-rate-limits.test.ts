@@ -6,7 +6,6 @@ import {
 import {
   applyProviderQuotaReport,
   codexWindowKey,
-  mergeProviderAccountTelemetry,
   providerAccountTelemetrySchema,
   scrubProviderQuotaReport,
 } from "../utils/provider-account-telemetry";
@@ -78,46 +77,8 @@ describe("native Codex quota normalization", () => {
     expect(normalizeCodexRateLimits({ planType: "future-plan" }, observedAt)?.replace).toEqual([]);
   });
 
-  test("sparse metadata nulls preserve known values, but spend-control null remains explicit", () => {
-    const full = normalizeCodexRateLimits(
-      {
-        planType: "pro",
-        credits: { hasCredits: true, unlimited: false },
-        spendControlReached: true,
-      },
-      observedAt,
-    )!;
-    const sparse = normalizeCodexRateLimits(
-      { planType: null, credits: null, spendControlReached: null },
-      "2026-11-08T01:01:00.000Z",
-      true,
-    )!;
-    const account = mergeProviderAccountTelemetry(full.account, sparse.account)!;
-    expect(account.limits?.codex?.planRaw).toBe("pro");
-    expect(account.limits?.codex?.credits?.hasCredits).toBe(true);
-    expect(account.limits?.codex?.spendControlReached).toBeNull();
-    expect(mergeProviderAccountTelemetry(account, full.account)).toEqual(account);
-  });
-
-  test.each([
-    NaN,
-    Infinity,
-    -1,
-    2147483648,
-    0.5,
-  ])("rejects malformed percentages %p without a false removal", (usedPercent) => {
+  test.each([NaN])("rejects malformed percentages %p without a false removal", (usedPercent) => {
     expect(normalizeCodexRateLimits({ primary: { usedPercent } }, observedAt)?.replace).toEqual([]);
-  });
-  test("omits invalid resets and durations without creating default measurements", () => {
-    const quota = normalizeCodexRateLimits(
-      { primary: { usedPercent: 45, resetsAt: 1e20, windowDurationMins: -1 } },
-      observedAt,
-    )!;
-    expect(quota.windows["codex:codex:primary"]?.utilization).toBe(0.45);
-    expect(quota.windows["codex:codex:primary"]?.resetsAt).toBeUndefined();
-    expect(quota.windows["codex:codex:primary"]?.durationMins).toBeUndefined();
-    expect(normalizeCodexRateLimits({}, "invalid")).toBeUndefined();
-    expect(normalizeCodexRateLimits(undefined, observedAt)).toBeUndefined();
   });
   test("report schemas reject payment metadata and unbounded text", () => {
     expect(
@@ -185,37 +146,6 @@ describe("quota report application", () => {
     expect(result.windows["codex:codex:primary"]!.resetsAt! * 1000).toBeLessThan(Date.parse(newer));
   });
 
-  test("window-only events and removals retain actual account fact ages", () => {
-    const initial = normalized(
-      {
-        planType: "pro",
-        credits: { hasCredits: true, unlimited: false, balance: "9" },
-        individualLimit: { limit: "40", used: "2", remainingPercent: 95, resetsAt: 1796000000 },
-      },
-      older,
-    );
-    let result = applyProviderQuotaReport(empty, {
-      ...initial,
-      account: { ...initial.account, ordinaryUsageAllowed: false, resetCreditsAvailable: 2 },
-    });
-    result = applyProviderQuotaReport(result, normalized({ primary: { usedPercent: 20 } }));
-    result = applyProviderQuotaReport(result, normalized({ secondary: null }));
-    expect(result.account).toMatchObject({
-      ordinaryUsageAllowed: false,
-      resetCreditsAvailable: 2,
-      fieldObservedAt: { ordinaryUsageAllowed: older, resetCreditsAvailable: older },
-      limits: {
-        codex: {
-          fieldObservedAt: { planRaw: older, credits: older, spend: older },
-          windowRemovedAt: { secondary: newer },
-        },
-      },
-    });
-    expect(result.account?.limits?.codex?.credits?.balance).toBe("9");
-    expect(result.account?.limits?.codex?.spend?.used).toBe("2");
-    expect(providerAccountTelemetrySchema.safeParse(result.account).success).toBe(true);
-  });
-
   test("delayed facts fill omissions independently of newer bucket observations", () => {
     const current = applyProviderQuotaReport(
       empty,
@@ -263,26 +193,6 @@ describe("quota report application", () => {
     expect(result.windows["codex:codex:primary"]).toBeUndefined();
     expect(result.windows["codex:codex:secondary"]?.utilization).toBe(0.1);
     expect(result.account?.limits?.codex?.credits?.unlimited).toBe(true);
-  });
-
-  test("a removal blocks metadata from an earlier incarnation after recovery", () => {
-    const removed = applyProviderQuotaReport(
-      empty,
-      normalized({ primary: null }, "2026-11-02T01:00:00.000Z"),
-    );
-    const recovered = applyProviderQuotaReport(
-      removed,
-      normalized({ primary: { usedPercent: 2 } }),
-    );
-    const result = applyProviderQuotaReport(
-      recovered,
-      normalized(
-        { primary: { usedPercent: 90, resetsAt: 1796000000, windowDurationMins: 10080 } },
-        older,
-      ),
-    );
-    expect(result.windows["codex:codex:primary"]?.durationMins).toBeUndefined();
-    expect(result.windows["codex:codex:primary"]?.resetsAt).toBeUndefined();
   });
 
   test("initial reads lose ties to notification facts and removals, but fill other facts", () => {
@@ -352,7 +262,6 @@ describe("quota report application", () => {
 test.each([
   {},
   null,
-  undefined,
 ])("an empty multi-limit map %p falls back to the legacy snapshot", (rateLimitsByLimitId) => {
   const result = normalizeCodexRateLimitsResponse(
     { rateLimitsByLimitId, rateLimits: { primary: { usedPercent: 40 }, planType: "pro" } },

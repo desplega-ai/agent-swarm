@@ -210,7 +210,7 @@ export async function deploy(
   }
 }
 
-export function createDokployApi(
+function createDokployApi(
   baseUrl: string,
   token: string,
   composeId: string,
@@ -270,7 +270,7 @@ function envSeconds(name: string, fallbackMs: number): number {
   return n * 1000;
 }
 
-export function optionsFromEnv(): DeployOptions {
+function optionsFromEnv(): DeployOptions {
   const maxRaw = process.env.DOKPLOY_MAX_TRIGGERS;
   const maxTriggers = maxRaw ? Number(maxRaw) : DEFAULT_OPTIONS.maxTriggers;
   if (!Number.isInteger(maxTriggers) || maxTriggers < 1) {
