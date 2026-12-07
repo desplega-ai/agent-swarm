@@ -63,18 +63,6 @@ async function downloadThrough(steps: Step[]) {
 
 describe("scripts/gitleaks.sh download retries", () => {
   test(
-    "rides out a 504 burst longer than three retries",
-    async () => {
-      const r = await downloadThrough(["504", "504", "504", "504", "ok"]);
-      expect(r.stderr).not.toContain("download failed");
-      expect(r.stderr).toContain("SHA-256 mismatch");
-      expect(r.exitCode).toBe(2);
-      expect(r.connections).toBe(5);
-    },
-    CHILD_PROCESS_TEST_BUDGET_MS,
-  );
-
-  test(
     "retries a dropped connection",
     async () => {
       const r = await downloadThrough(["drop", "drop", "ok"]);

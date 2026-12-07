@@ -12,7 +12,7 @@ export type QuarantineEntry = {
   expires: string;
 };
 
-export const QUARANTINE_PATH = `${import.meta.dir}/quarantine.json`;
+const QUARANTINE_PATH = `${import.meta.dir}/quarantine.json`;
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -25,7 +25,7 @@ function field(entry: Record<string, unknown>, name: keyof QuarantineEntry, inde
 }
 
 /** Parse quarantine.json. A malformed file throws before anything boots. */
-export function parseQuarantine(raw: unknown): QuarantineEntry[] {
+function parseQuarantine(raw: unknown): QuarantineEntry[] {
   if (!Array.isArray(raw)) throw new Error("quarantine.json must be a JSON array");
   return raw.map((item, index) => {
     const entry = asRecord(item);

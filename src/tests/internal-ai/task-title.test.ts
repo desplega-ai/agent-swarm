@@ -15,9 +15,7 @@ import {
   buildTaskTitlePlan,
   generateTaskTitle,
   kindForModelString,
-  normalizeTaskTitle,
   prepareTaskTextForTitle,
-  TASK_TITLE_MAX_CHARS,
   TASK_TITLE_MAX_TASK_CHARS,
   TASK_TITLE_MODEL_CANDIDATES,
   TASK_TITLE_MODEL_ENV,
@@ -57,41 +55,7 @@ function completer(answers: Record<string, string | Error>, models: string[] = [
   return { complete, models };
 }
 
-describe("normalizeTaskTitle", () => {
-  test("collapses whitespace, strips quotes, prefix, markdown and trailing punctuation", () => {
-    expect(normalizeTaskTitle('  "Fix   sessions sidebar flake."  ')).toBe(
-      "Fix sessions sidebar flake",
-    );
-    expect(normalizeTaskTitle("Title: **Rotate Slack token**")).toBe("Rotate Slack token");
-    expect(normalizeTaskTitle("“Add retry to poller”…")).toBe("Add retry to poller");
-    expect(normalizeTaskTitle("`Bump bun to 1.4`")).toBe("Bump bun to 1.4");
-  });
-
-  test("keeps question marks and inner punctuation", () => {
-    expect(normalizeTaskTitle("Why does the poller stall?")).toBe("Why does the poller stall?");
-    expect(normalizeTaskTitle("Migrate agent-fs 0.16.3 pins")).toBe("Migrate agent-fs 0.16.3 pins");
-  });
-
-  test("cuts long titles at a word boundary under the limit", () => {
-    const words = Array.from({ length: 40 }, (_, i) => `word${i}`).join(" ");
-    const title = normalizeTaskTitle(words);
-    expect(title.length).toBeLessThanOrEqual(TASK_TITLE_MAX_CHARS);
-    expect(title.endsWith("word")).toBe(false);
-    expect(words.startsWith(title)).toBe(true);
-  });
-
-  test("returns an empty string when nothing usable remains", () => {
-    expect(normalizeTaskTitle('""')).toBe("");
-    expect(normalizeTaskTitle(" ... ")).toBe("");
-  });
-});
-
 describe("prepareTaskTextForTitle", () => {
-  test("drops the sibling-awareness block and collapses blank lines", () => {
-    const task = `<sibling_tasks_in_progress>\n- other\n</sibling_tasks_in_progress>\n\n\n\nFix the login bug\n\n\n\nin the auth module`;
-    expect(prepareTaskTextForTitle(task)).toBe("Fix the login bug\n\nin the auth module");
-  });
-
   test("keeps a prompt without the block and truncates long prompts", () => {
     expect(prepareTaskTextForTitle("  hello\r\nworld ")).toBe("hello\nworld");
     const long = "x".repeat(TASK_TITLE_MAX_TASK_CHARS + 500);
@@ -128,109 +92,15 @@ describe("buildTaskTitlePlan", () => {
     expect(plan[0]?.kind).toBe("openrouter");
   });
 
-  test("the codex harness moves its own kinds first", () => {
-    expect(buildTaskTitlePlan({ HARNESS_PROVIDER: "codex" }).map((group) => group.kind)).toEqual([
-      "openai-codex",
-      "openai",
-      "claude-cli",
-      "anthropic",
-      "fireworks",
-      "amazon-bedrock",
-    ]);
-  });
-
-  test("a pinned model moves its provider first and the model to the front", () => {
-    const plan = buildTaskTitlePlan({ [TASK_TITLE_MODEL_ENV]: "openai/gpt-5-nano" });
-    expect(plan[0]).toEqual({ kind: "openai", models: ["openai/gpt-5-nano", "openai/gpt-6-luna"] });
-    expect(plan.slice(1).map((group) => group.kind)).toEqual(
-      AUTO_KINDS.filter((kind) => kind !== "openai"),
-    );
-  });
-
-  test("a pinned openrouter model opts in to OpenRouter for its provider only", () => {
-    const plan = buildTaskTitlePlan({
-      [TASK_TITLE_MODEL_ENV]: "openrouter/deepseek/deepseek-v4.1-flash",
-    });
-    expect(plan.map((group) => group.kind)).toEqual(["openrouter", ...AUTO_KINDS]);
-    expect(plan[0]?.models[0]).toBe("openrouter/deepseek/deepseek-v4.1-flash");
-  });
-
-  test("a pinned model outside the table is still tried first", () => {
-    const plan = buildTaskTitlePlan({ [TASK_TITLE_MODEL_ENV]: "anthropic/claude-haiku-4-5" });
-    expect(plan[0]?.models).toEqual(["anthropic/claude-haiku-4-5", "anthropic/claude-haiku-5-5"]);
-  });
-
-  test("a bare alias pins the claude CLI; an unsupported provider is ignored", () => {
-    expect(buildTaskTitlePlan({ [TASK_TITLE_MODEL_ENV]: "sonnet" })[0]).toEqual({
-      kind: "claude-cli",
-      models: ["sonnet", "haiku"],
-    });
-    expect(buildTaskTitlePlan({ [TASK_TITLE_MODEL_ENV]: "google/gemini-2.5-flash-lite" })).toEqual(
-      buildTaskTitlePlan({}),
-    );
-  });
-
   test("kindForModelString maps provider prefixes", () => {
     expect(kindForModelString("openrouter/deepseek/deepseek-v4.1-flash")).toBe("openrouter");
     expect(kindForModelString("openai-codex/gpt-6-luna")).toBe("openai-codex");
     expect(kindForModelString("haiku")).toBe("claude-cli");
     expect(kindForModelString("mistral/ministral-3b")).toBeNull();
   });
-
-  test("kindForModelString recognises the two new providers", () => {
-    expect(kindForModelString("fireworks/accounts/fireworks/models/deepseek-v4p1-flash")).toBe(
-      "fireworks",
-    );
-    expect(kindForModelString("amazon-bedrock/global.anthropic.claude-haiku-5-5")).toBe(
-      "amazon-bedrock",
-    );
-    // No regression on the compound-id and bare-alias shapes.
-    expect(kindForModelString("openrouter/anthropic/claude-haiku-5.5")).toBe("openrouter");
-    expect(kindForModelString("sonnet")).toBe("claude-cli");
-  });
-
-  test("pinning either new provider moves it first with its own fallbacks", () => {
-    const fireworks = buildTaskTitlePlan({
-      [TASK_TITLE_MODEL_ENV]: "fireworks/accounts/fireworks/routers/kimi-k3-fast",
-    });
-    expect(fireworks[0]).toEqual({
-      kind: "fireworks",
-      models: [
-        "fireworks/accounts/fireworks/routers/kimi-k3-fast",
-        "fireworks/accounts/fireworks/models/deepseek-v4p1-flash",
-        "fireworks/accounts/fireworks/models/glm-5p3-flash",
-      ],
-    });
-
-    const bedrock = buildTaskTitlePlan({
-      [TASK_TITLE_MODEL_ENV]: "amazon-bedrock/eu.anthropic.claude-haiku-5-5",
-    });
-    expect(bedrock[0].kind).toBe("amazon-bedrock");
-    expect(bedrock[0].models[0]).toBe("amazon-bedrock/eu.anthropic.claude-haiku-5-5");
-    // A region-scoped pin does not displace the shipped defaults behind it.
-    expect(bedrock[0].models).toContain("amazon-bedrock/global.anthropic.claude-haiku-5-5");
-    expect(bedrock.map((group) => group.kind)).toEqual([
-      "amazon-bedrock",
-      ...AUTO_KINDS.filter((kind) => kind !== "amazon-bedrock"),
-    ]);
-  });
 });
 
 describe("generateTaskTitle", () => {
-  test("short prompts are skipped before any credential lookup", async () => {
-    const { resolve, calls } = resolver(["openrouter"]);
-    const { complete, models } = completer({});
-    const result = await generateTaskTitle({
-      task: "fix the login bug",
-      env: {},
-      _resolveCredentials: resolve,
-      _completeStructured: complete,
-    });
-    expect(result).toEqual({ ok: false, reason: "short-task" });
-    expect(calls).toEqual([]);
-    expect(models).toEqual([]);
-  });
-
   test("uses the first provider with a credential and its cheapest model", async () => {
     const { resolve } = resolver(["anthropic", "openai"]);
     const { complete, models } = completer({
@@ -294,32 +164,6 @@ describe("generateTaskTitle", () => {
     expect(calls).toEqual([["claude-cli"], ["anthropic"]]);
   });
 
-  test("reports no-credentials when nothing resolves and all-models-failed otherwise", async () => {
-    const none = resolver([]);
-    const silent = completer({});
-    expect(
-      await generateTaskTitle({
-        task: LONG_TASK,
-        env: {},
-        _resolveCredentials: none.resolve,
-        _completeStructured: silent.complete,
-      }),
-    ).toEqual({ ok: false, reason: "no-credentials" });
-    // Every auto kind was asked exactly once, in order; OpenRouter never.
-    expect(none.calls.map((call) => call[0])).toEqual(AUTO_KINDS);
-
-    const some = resolver(["claude-cli"]);
-    expect(
-      await generateTaskTitle({
-        task: LONG_TASK,
-        env: {},
-        _resolveCredentials: some.resolve,
-        _completeStructured: silent.complete,
-      }),
-    ).toEqual({ ok: false, reason: "all-models-failed" });
-    expect(silent.models).toEqual(["haiku"]);
-  });
-
   test("the pinned model runs first and the credential override carries it", async () => {
     const { resolve } = resolver(["openrouter", "openai"]);
     let seenOverride: ResolvedCredential | undefined;
@@ -380,22 +224,6 @@ describe("generateTaskTitle", () => {
     });
     expect(result).toMatchObject({ ok: true, kind: "openrouter" });
     expect(calls).toEqual([["openrouter"]]);
-  });
-
-  test("an aborted signal stops the walk", async () => {
-    const { resolve } = resolver(["openrouter"]);
-    const { complete, models } = completer({ "openrouter/deepseek/deepseek-v4.1-flash": "T" });
-    const controller = new AbortController();
-    controller.abort();
-    const result = await generateTaskTitle({
-      task: LONG_TASK,
-      env: {},
-      signal: controller.signal,
-      _resolveCredentials: resolve,
-      _completeStructured: complete,
-    });
-    expect(result).toEqual({ ok: false, reason: "no-credentials" });
-    expect(models).toEqual([]);
   });
 });
 

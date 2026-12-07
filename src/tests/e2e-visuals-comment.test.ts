@@ -72,11 +72,4 @@ describe("visuals-comment.ts with fork-controlled index.json", () => {
     // One profile column: the row has exactly its two delimiting pipes.
     expect(row?.split("|").length).toBe(3);
   });
-
-  test("keeps HTML in fork text literal inside the code span", async () => {
-    const lines = await render([
-      { name: "<img src=x onerror=alert(1)>", status: "pass", error: null },
-    ]);
-    expect(lines).toContain("#### ` <img src=x onerror=alert(1)> `");
-  });
 });

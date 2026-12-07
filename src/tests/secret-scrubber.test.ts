@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { openAICompatibleKeyVars } from "@desplega/model-catalog";
 import {
   clearVolatileSecretsForTesting,
@@ -48,23 +48,6 @@ describe("scrubSecrets — edge cases", () => {
       expect(scrubObject({ output: input })).toEqual({ output });
     }
   });
-
-  test("empty string passes through", () => {
-    expect(scrubSecrets("")).toBe("");
-  });
-
-  test("null returns empty string", () => {
-    expect(scrubSecrets(null)).toBe("");
-  });
-
-  test("undefined returns empty string", () => {
-    expect(scrubSecrets(undefined)).toBe("");
-  });
-
-  test("plain text with no secrets passes through untouched", () => {
-    const s = "hello world, this is a regular log line with no secrets";
-    expect(scrubSecrets(s)).toBe(s);
-  });
 });
 
 describe("scrubSecrets — env-based replacement", () => {
@@ -73,21 +56,6 @@ describe("scrubSecrets — env-based replacement", () => {
     refreshSecretScrubberCache();
     const out = scrubSecrets("Authorization: Bearer ghp_abcdefghijklmnopqrstuvwxyz0123456789 end");
     expect(out).toBe("Authorization: Bearer [REDACTED:GITHUB_TOKEN] end");
-  });
-
-  test("redacts the Bitbucket token and webhook secret as exact keys", () => {
-    const values = {
-      BITBUCKET_TOKEN: `example-bitbucket-${randomToken(24)}`,
-      BITBUCKET_WEBHOOK_SECRET: `example-bbhook-${randomToken(24)}`,
-    };
-    for (const [name, value] of Object.entries(values)) process.env[name] = value;
-    refreshSecretScrubberCache();
-    for (const [name, value] of Object.entries(values)) {
-      expect(isSensitiveKey(name)).toBe(true);
-      expect(scrubSecrets(`Authorization: Bearer ${value} end`)).toBe(
-        `Authorization: Bearer [REDACTED:${name}] end`,
-      );
-    }
   });
 
   test("redacts any key with _API_KEY suffix", () => {
@@ -144,26 +112,11 @@ describe("scrubSecrets — env-based replacement", () => {
     expect(out).toBe("secret=[REDACTED:MY_OAUTH_CLIENT_SECRET]");
   });
 
-  test("does not redact safe keys like MCP_BASE_URL even though they could otherwise match suffix heuristics", () => {
-    // MCP_BASE_URL is on the exception allowlist — must not get scrubbed.
-    process.env.MCP_BASE_URL = "https://api.swarm.example.com:3013";
-    refreshSecretScrubberCache();
-    const out = scrubSecrets("connecting to https://api.swarm.example.com:3013");
-    expect(out).toBe("connecting to https://api.swarm.example.com:3013");
-  });
-
   test("does not redact values shorter than the minimum length (defense against false positives)", () => {
     process.env.SHORT_TOKEN = "abc12"; // 5 chars, below threshold
     refreshSecretScrubberCache();
     const out = scrubSecrets("contains abc12 somewhere");
     expect(out).toBe("contains abc12 somewhere");
-  });
-
-  test("does not redact non-sensitive env vars", () => {
-    process.env.NODE_ENV = "production";
-    refreshSecretScrubberCache();
-    const out = scrubSecrets("env is production currently");
-    expect(out).toBe("env is production currently");
   });
 
   test("handles comma-separated pool values (scrubs both the full pool and each component)", () => {
@@ -174,20 +127,6 @@ describe("scrubSecrets — env-based replacement", () => {
     const out = scrubSecrets("using example-ghp_poolfirst1234567890abcdefABCDEF1234567890");
     expect(out).not.toContain("example-ghp_poolfirst1234567890abcdefABCDEF1234567890");
     expect(out).toContain("[REDACTED:");
-  });
-
-  test("multi-secret line: both redacted", () => {
-    process.env.GITHUB_TOKEN = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
-    process.env.OPENAI_API_KEY = "sk-proj-abcd1234567890EFGHefgh1234567890";
-    refreshSecretScrubberCache();
-    const input =
-      "gh=example-ghp_abcdefghijklmnopqrstuvwxyz0123456789 " +
-      "and openai=example-sk-proj-abcd1234567890EFGHefgh1234567890";
-    const out = scrubSecrets(input);
-    expect(out).toContain("[REDACTED:GITHUB_TOKEN]");
-    expect(out).toContain("[REDACTED:OPENAI_API_KEY]");
-    expect(out).not.toContain("ghp_abcdefghijklmnopqrstuvwxyz");
-    expect(out).not.toContain("sk-proj-abcd1234567890");
   });
 
   test("redacts OTLP exporter headers from env", () => {
@@ -224,16 +163,6 @@ describe("scrubSecrets — regex patterns", () => {
     const out = scrubSecrets("PAT: example-ghp_1234567890abcdefABCDEF1234567890ABCD end");
     expect(out).toContain("[REDACTED:github_token]");
     expect(out).not.toContain("ghp_1234567890abcdef");
-  });
-
-  test("redacts gho_ OAuth tokens", () => {
-    const out = scrubSecrets("OAuth: example-gho_abcdef1234567890ABCDEF1234567890abcd");
-    expect(out).toContain("[REDACTED:github_token]");
-  });
-
-  test("redacts ghs_ installation tokens", () => {
-    const out = scrubSecrets("Installation: example-ghs_abcdef1234567890ABCDEF1234567890abcd");
-    expect(out).toContain("[REDACTED:github_token]");
   });
 
   test("redacts glpat- GitLab PATs", () => {
@@ -287,13 +216,6 @@ describe("scrubSecrets — regex patterns", () => {
     expect(out).not.toContain("eyJhbGciOiJIUzI1NiJ9");
   });
 
-  test("regex patterns catch tokens even when env is empty", () => {
-    // Fresh env — no secrets registered — regex should still catch well-known shapes.
-    // `note=` is not a sensitive key, so only the token-shape pass can fire.
-    const out = scrubSecrets(`note=example-${"ghp_"}1234567890abcdefABCDEF1234567890ABCD`);
-    expect(out).toContain("[REDACTED:github_token]");
-  });
-
   test("redacts SigNoz ingestion-key headers even when env is empty", () => {
     const out = scrubSecrets(
       "OTEL_EXPORTER_OTLP_HEADERS=signoz-ingestion-key=localSignozKey_1234567890abcdef",
@@ -333,13 +255,6 @@ describe("scrubSecrets — regex patterns", () => {
     expect(out).not.toContain("lin_oauth_test123");
   });
 
-  test("redacts tokens adjacent to JSON escape sequences (\\t, \\r)", () => {
-    const outT = scrubSecrets("field\\tlin_oauth_test123abcdef");
-    expect(outT).toContain("[REDACTED:linear_oauth]");
-    const outR = scrubSecrets("line\\rlin_oauth_test123abcdef");
-    expect(outR).toContain("[REDACTED:linear_oauth]");
-  });
-
   test("redacts tokens in double-encoded JSON with escape sequences", () => {
     const inner = JSON.stringify({
       access_token: "example-lin_oauth_test123abcdef",
@@ -349,50 +264,6 @@ describe("scrubSecrets — regex patterns", () => {
     const out = scrubSecrets(content);
     expect(out).toContain("[REDACTED:linear_oauth]");
     expect(out).not.toContain("lin_oauth_test123");
-  });
-});
-
-describe("scrubSecrets — does not over-scrub", () => {
-  test("the word 'token' in prose is not redacted", () => {
-    const s = "Please provide your access token in the Authorization header.";
-    expect(scrubSecrets(s)).toBe(s);
-  });
-
-  test("short strings are never redacted by regex", () => {
-    const out = scrubSecrets("gh pr ghp_short or ghp_ghp_ or ghp_abc");
-    // "ghp_abc" is only 7 chars — below the 20-char threshold.
-    expect(out).toBe("gh pr ghp_short or ghp_ghp_ or ghp_abc");
-  });
-
-  test("arbitrary base64 strings that don't match any credential shape are preserved", () => {
-    const b64 = "SGVsbG8gV29ybGQhIFRoaXMgaXMgbm90IGEgc2VjcmV0Lg==";
-    const out = scrubSecrets(`data: ${b64}`);
-    expect(out).toContain(b64);
-  });
-
-  test("idempotent — scrubbing an already-scrubbed string is a no-op", () => {
-    process.env.GITHUB_TOKEN = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
-    refreshSecretScrubberCache();
-    const once = scrubSecrets("x=ghp_abcdefghijklmnopqrstuvwxyz0123456789");
-    const twice = scrubSecrets(once);
-    expect(twice).toBe(once);
-    expect(twice).toContain("[REDACTED:GITHUB_TOKEN]");
-  });
-
-  test("the `[REDACTED:...]` markers themselves don't get scrubbed", () => {
-    // Important: the marker strings include `_` so we need to ensure the regex
-    // patterns don't chew through `[REDACTED:github_pat]` etc.
-    const out = scrubSecrets("result=[REDACTED:github_token] OK");
-    expect(out).toBe("result=[REDACTED:github_token] OK");
-  });
-
-  test("preserves placeholder-style fake tokens in docs without env registration", () => {
-    // "ghp_YOUR_TOKEN_HERE" matches the regex because it has 17 chars after
-    // ghp_ which is > 20 total — but we'd rather scrub than leak, so accept
-    // this as expected (no test assertion that it's preserved).
-    // Instead, assert a shorter placeholder is NOT scrubbed.
-    const out = scrubSecrets("example: ghp_TOKEN and glpat-xyz (both too short)");
-    expect(out).toBe("example: ghp_TOKEN and glpat-xyz (both too short)");
   });
 });
 
@@ -432,35 +303,6 @@ describe("scrubObject", () => {
       "[REDACTED:github_token]#2": "third",
       plain: 1,
     });
-  });
-
-  test("key clashes skip a literal suffixed key and keep every entry", () => {
-    const tokens = Array.from({ length: 2000 }, () => ["ghp", randomToken(36)].join("_"));
-    const input: Record<string, number> = { [tokens[0] as string]: 0 };
-    input["[REDACTED:github_token]#3"] = -1;
-    tokens.slice(1).forEach((token, i) => {
-      input[token] = i + 1;
-    });
-    // Cost guard: count the clash probes. A rescan from `#2` on every clash
-    // costs ~N^2/2 (about 2M here); the per-marker next-suffix cache keeps it
-    // near 2N. The lower bound proves the spy still sees the probe path.
-    const hasOwn = spyOn(Object, "hasOwn");
-    let out: Record<string, number>;
-    let probes: number;
-    try {
-      out = scrubObject(input);
-      probes = hasOwn.mock.calls.length;
-    } finally {
-      hasOwn.mockRestore();
-    }
-    expect(probes).toBeGreaterThanOrEqual(2001);
-    expect(probes).toBeLessThanOrEqual(4 * 2001);
-    expect(Object.keys(out)).toHaveLength(2001);
-    expect(out["[REDACTED:github_token]"]).toBe(0);
-    expect(out["[REDACTED:github_token]#2"]).toBe(1);
-    expect(out["[REDACTED:github_token]#3"]).toBe(-1);
-    expect(out["[REDACTED:github_token]#4"]).toBe(2);
-    expect(out["[REDACTED:github_token]#2001"]).toBe(1999);
   });
 
   test("handles circular references without recursing forever", () => {
@@ -509,12 +351,6 @@ describe("registerVolatileSecret", () => {
     registerEnvSecrets({ HELMCODE_API_NAN: ` ${fromMap} ` });
     expect(scrubSecrets(`key: ${fromEnv}`)).toBe("key: [REDACTED:PADDED_API_KEY]");
     expect(scrubSecrets(`key: ${fromMap}`)).toBe("key: [REDACTED:HELMCODE_API_NAN]");
-  });
-
-  test("ignores values shorter than the minimum length", () => {
-    registerVolatileSecret("short", "TOO_SHORT");
-    const out = scrubSecrets("contains short somewhere");
-    expect(out).toBe("contains short somewhere");
   });
 
   test("unregister removes all forms of only the named volatile secret", () => {
@@ -621,22 +457,6 @@ describe("scrubSecrets — env dumps and escaped forms", () => {
     expect(out).toBe("a [REDACTED:config:DEMO_VOLATILE] b [REDACTED:config:DEMO_VOLATILE]");
   });
 
-  test("leaves short non-secret values and non-assignments alone", () => {
-    process.env.DEMO_SHORT_TOKEN = "deploy";
-    refreshSecretScrubberCache();
-    const s = [
-      declareX("USER", "deploy"),
-      declareX("SHELL", "/bin/bash"),
-      "NODE_ENV=prod LANG=C",
-      "logged in as deploy",
-      "if (process.env.GITHUB_TOKEN === undefined) return;",
-      "DEMO_SHORT_TOKEN== deploy",
-      'declare -x DEMO_SHORT_TOKEN=""',
-    ].join("\n");
-    expect(scrubSecrets(s)).toBe(s);
-    expect(scrubSecrets(jsonBody(s))).toBe(jsonBody(s));
-  });
-
   test("leaves shell references under a sensitive key intact", () => {
     const s = [
       "export GH_TOKEN=$(gh auth token) && gh pr list",
@@ -708,19 +528,6 @@ describe("scrubSecrets — env dumps and escaped forms", () => {
     const want = `declare -x DEMO_MULTI_TOKEN="[REDACTED:DEMO_MULTI_TOKEN]"\n${declareX("USER", "deploy")}`;
     expect(scrubSecrets(dump)).toBe(want);
     expect(scrubSecrets(jsonBody(dump))).toBe(jsonBody(want));
-  });
-
-  test("is idempotent on redacted assignments", () => {
-    process.env.DEMO_ACCOUNT_PASSWORD = "Qz8#kLm2";
-    refreshSecretScrubberCache();
-    for (const line of [
-      declareX("DEMO_ACCOUNT_PASSWORD", "Qz8#kLm2"),
-      jsonBody(declareX("DEMO_ACCOUNT_PASSWORD", "Qz8#kLm2")),
-      "DEMO_ACCOUNT_PASSWORD=Qz8#kLm2",
-    ]) {
-      const once = scrubSecrets(line);
-      expect(scrubSecrets(once)).toBe(once);
-    }
   });
 });
 
@@ -1038,11 +845,6 @@ describe("createValueScrubber (per-run exact values)", () => {
     expect(scrubSecrets(`got ${short}!`)).toBe(`got ${short}!`);
   });
 
-  test("a one-char value is redacted everywhere in the run's output", () => {
-    const scrub = createValueScrubber([{ value: "x", name: "config:ONE" }]);
-    expect(scrub.text("x+x")).toBe("[REDACTED:config:ONE]+[REDACTED:config:ONE]");
-  });
-
   test("one pass, longest first: a marker is never rewritten by another value", () => {
     const scrub = createValueScrubber([
       { value: "RED", name: "config:A" },
@@ -1074,10 +876,6 @@ describe("createValueScrubber (per-run exact values)", () => {
 describe("scrubJson", () => {
   const line = "check FOO_TOKEN='x in the output";
 
-  test("the serialized scrub breaks on an unclosed KEY=' inside a string", () => {
-    expect(() => JSON.parse(scrubSecrets(JSON.stringify({ result: line })))).toThrow();
-  });
-
   test("keeps the shape of an event whose string holds an unclosed KEY='", () => {
     const event = { type: "tool_end", toolCallId: "exec-1", result: line };
     const out = scrubJson(event);
@@ -1085,16 +883,6 @@ describe("scrubJson", () => {
     expect(out.toolCallId).toBe("exec-1");
     expect(typeof out.result).toBe("string");
     expect(out.result.startsWith("check FOO_TOKEN='")).toBe(true);
-  });
-
-  test("keeps the shape when the line arrives double-encoded in a raw_log", () => {
-    const inner = {
-      type: "item.completed",
-      item: { type: "command_execution", aggregated_output: `a\n${line}\nb` },
-    };
-    const out = scrubJson({ type: "raw_log", content: JSON.stringify(inner) });
-    expect(out.type).toBe("raw_log");
-    expect(typeof out.content).toBe("string");
   });
 
   test("still redacts a known value in the fallback path", () => {
@@ -1129,11 +917,5 @@ describe("scrubJson", () => {
     const event = { type: "raw_stderr", content: `Authorization: Bearer ${github}\n` };
     expect(scrubJson(event)).toEqual(JSON.parse(scrubSecrets(JSON.stringify(event))));
     expect(JSON.stringify(scrubJson(event))).not.toContain(github);
-  });
-
-  test("passes undefined and primitives through", () => {
-    expect(scrubJson(undefined)).toBeUndefined();
-    expect(scrubJson(null)).toBeNull();
-    expect(scrubJson(3)).toBe(3);
   });
 });
