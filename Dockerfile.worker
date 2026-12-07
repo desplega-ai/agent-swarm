@@ -784,7 +784,7 @@ RUN case "$TARGETARCH" in \
 # Gemini CLI (Apache-2.0) for HARNESS_PROVIDER=acp with ACP_TARGET=gemini; the
 # adapter launches `gemini --acp`. Its own prefix keeps the ~100 MB install out
 # of the shared global-deps layer. Lifecycle scripts are not needed for ACP.
-ARG GEMINI_CLI_VERSION=0.72.0
+ARG GEMINI_CLI_VERSION=0.72.1
 RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
       --prefix /opt/gemini-cli --ignore-scripts --no-audit --no-fund \
       "@google/gemini-cli@${GEMINI_CLI_VERSION}" \
@@ -869,7 +869,7 @@ RUN case "$TARGETARCH" in \
 # than the CLI, with that licence included. npm keeps LICENSE.md in the
 # package dir; the copy under /usr/share/doc makes it easy to find. The adapter
 # sets COPILOT_AUTO_UPDATE=false, so the pinned binary is the one that runs.
-ARG COPILOT_CLI_VERSION=1.0.121
+ARG COPILOT_CLI_VERSION=1.0.122
 RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
       --prefix /opt/copilot-cli --ignore-scripts --no-audit --no-fund "@github/copilot@${COPILOT_CLI_VERSION}" \
     && ln -sf /opt/copilot-cli/node_modules/.bin/copilot /usr/local/bin/copilot \
@@ -895,9 +895,9 @@ RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
 # "disabled". Bump AMP_VERSION, both SHA-512 pins and AMP_PACKAGE in
 # src/providers/amp-adapter.ts together. The vendor licence is proprietary
 # (https://ampcode.com/terms): confirm it before publishing this image.
-ARG AMP_VERSION=0.0.1796616041-g6c715d
-ARG AMP_SHA512_AMD64=87f3e61192476f6a564af54518fb8b05b4359a98bfd911357b473449a9fc47e64a4cc21102bb759ce62d7574c99d529d4b1f40c84062e512b2d84f7ffbfea606
-ARG AMP_SHA512_ARM64=68ef80d0837c0a90d41c83f77fcd232be4f7db184b0e5319f5eff242c5a457e51186a1141632f3de3df57386eaee1f475d21e497ea1d0ab4b9bddbe7c8a8d6f8
+ARG AMP_VERSION=0.0.1796644840-g67469f
+ARG AMP_SHA512_AMD64=5b5220d719d804016c331448af68e1d852e3bac59d2f680c7fca93937a9d5d725e0a5b354b5521a5a041be51062e1213a969f46be19c84c8564e5320fa34dc74
+ARG AMP_SHA512_ARM64=5db15ec2673f855dcbdcc77997c282ff05e8d369ed98459a7f039afb7be53a96b904343a5461e08761919a2eaf34c890f6ddd3830fe952de1a3eb207662f97b0
 RUN case "$TARGETARCH" in \
       amd64) amp_platform=linux-x64; amp_sha512="$AMP_SHA512_AMD64" ;; \
       arm64) amp_platform=linux-arm64; amp_sha512="$AMP_SHA512_ARM64" ;; \
