@@ -7,6 +7,7 @@ import { useMemo, useState } from "react";
 import { useAgents } from "@/api/hooks/use-agents";
 import { useModelsCatalog } from "@/api/hooks/use-models-catalog";
 import type { useCreateSchedule } from "@/api/hooks/use-schedules";
+import { ModelPickSelect } from "@/components/schedules/model-pick-select";
 import {
   EMPTY_SCHEDULE_TARGET,
   isScheduleTargetInvalid,
@@ -57,6 +58,9 @@ export interface ScheduleFormData extends ScheduleTargetFormValue {
   timezone: string;
   model: string;
   modelTier: string;
+  /** Exclusive with `model`, `modelTier` and each other. */
+  profile: string;
+  modelGroup: string;
   enabled: boolean;
 }
 
@@ -75,6 +79,8 @@ export const emptyScheduleForm: ScheduleFormData = {
   timezone: "UTC",
   model: "",
   modelTier: "",
+  profile: "",
+  modelGroup: "",
   enabled: true,
 };
 
@@ -202,10 +208,29 @@ export function ScheduleDialog({
               />
             </div>
             <div className="space-y-2">
+              <Label>Model group or profile</Label>
+              <ModelPickSelect
+                value={form}
+                onChange={(pick) =>
+                  setForm({
+                    ...form,
+                    ...pick,
+                    ...((pick.profile || pick.modelGroup) && { model: "", modelTier: "" }),
+                  })
+                }
+              />
+            </div>
+            <div className="space-y-2">
               <Label>Model Tier</Label>
               <Select
                 value={form.modelTier}
-                onValueChange={(v) => setForm({ ...form, modelTier: v === "_none" ? "" : v })}
+                onValueChange={(v) =>
+                  setForm({
+                    ...form,
+                    modelTier: v === "_none" ? "" : v,
+                    ...(v !== "_none" && { profile: "", modelGroup: "" }),
+                  })
+                }
               >
                 <SelectTrigger>
                   <SelectValue placeholder="Default" />
@@ -265,7 +290,9 @@ export function ScheduleDialog({
                 <Label>Model</Label>
                 <ModelCombobox
                   value={form.model}
-                  onChange={(model) => setForm({ ...form, model })}
+                  onChange={(model) =>
+                    setForm({ ...form, model, ...(model && { profile: "", modelGroup: "" }) })
+                  }
                   groups={modelGroups}
                   selected={findModelOption(form.model, modelGroups)}
                   placeholder="Default"
@@ -346,6 +373,8 @@ export function scheduleCreateInput(data: ScheduleFormData): CreateScheduleInput
     ...(data.timezone !== "UTC" && { timezone: data.timezone }),
     ...(data.model && { model: data.model }),
     ...(data.modelTier && { modelTier: data.modelTier }),
+    ...(data.profile && { profile: data.profile }),
+    ...(data.modelGroup && { modelGroup: data.modelGroup }),
     enabled: data.enabled,
   };
 }

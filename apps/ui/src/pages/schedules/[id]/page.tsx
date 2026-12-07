@@ -19,6 +19,7 @@ import {
   ScheduleSavingsHeaderAmount,
   ScheduleSavingsStats,
 } from "@/components/savings/schedule-savings";
+import { type ModelPick, ModelPickSelect } from "@/components/schedules/model-pick-select";
 import {
   EMPTY_SCHEDULE_TARGET,
   isScheduleTargetInvalid,
@@ -605,11 +606,18 @@ export default function ScheduleDetailPage() {
                 value={schedule.lastRunAt ? formatSmartTime(schedule.lastRunAt) : "Never"}
               />
               <ScheduleSavingsStats scheduleId={schedule.id} />
-              {(schedule.model || schedule.modelTier) && (
+              {(schedule.model ||
+                schedule.modelTier ||
+                schedule.profile ||
+                schedule.modelGroup) && (
                 <QuickStat
                   label="Model"
                   value={
-                    schedule.model ? (
+                    schedule.modelGroup ? (
+                      `group: ${schedule.modelGroup}`
+                    ) : schedule.profile ? (
+                      `profile: ${schedule.profile}`
+                    ) : schedule.model ? (
                       <span title={schedule.model}>
                         <ModelLabel model={schedule.model} />
                       </span>
@@ -736,6 +744,11 @@ function EditScheduleDialog({
     [modelsCatalog?.providers],
   );
   const [modelTier, setModelTier] = useState(schedule.modelTier ?? "");
+  const [pick, setPick] = useState<ModelPick>({
+    profile: schedule.profile ?? "",
+    modelGroup: schedule.modelGroup ?? "",
+  });
+  const clearPick = () => setPick({ profile: "", modelGroup: "" });
   const [params, setParams] = useState<Record<string, unknown>>(schedule.params ?? {});
 
   function handleSubmit(e: React.FormEvent) {
@@ -765,6 +778,8 @@ function EditScheduleDialog({
       timezone,
       model: model || null,
       modelTier: modelTier || null,
+      profile: pick.profile || null,
+      modelGroup: pick.modelGroup || null,
       params,
     });
   }
@@ -876,8 +891,27 @@ function EditScheduleDialog({
               </div>
             </div>
             <div className="space-y-2">
+              <Label>Model group or profile</Label>
+              <ModelPickSelect
+                value={pick}
+                onChange={(next) => {
+                  setPick(next);
+                  if (next.profile || next.modelGroup) {
+                    setModel("");
+                    setModelTier("");
+                  }
+                }}
+              />
+            </div>
+            <div className="space-y-2">
               <Label>Model Tier</Label>
-              <Select value={modelTier} onValueChange={(v) => setModelTier(v === "_none" ? "" : v)}>
+              <Select
+                value={modelTier}
+                onValueChange={(v) => {
+                  setModelTier(v === "_none" ? "" : v);
+                  if (v !== "_none") clearPick();
+                }}
+              >
                 <SelectTrigger>
                   <SelectValue placeholder="Default" />
                 </SelectTrigger>
@@ -900,7 +934,10 @@ function EditScheduleDialog({
                 <Label>Model</Label>
                 <ModelCombobox
                   value={model}
-                  onChange={setModel}
+                  onChange={(next) => {
+                    setModel(next);
+                    if (next) clearPick();
+                  }}
                   groups={modelGroups}
                   selected={findModelOption(model, modelGroups)}
                   placeholder="Default"

@@ -48,7 +48,9 @@ export const registerCreateWorkflowTool = (server: McpServer) => {
         "Inline script nodes also accept config.env, an interpolated string-to-string map of environment variables that can be used alongside args.\n" +
         "- STRUCTURED OUTPUT: For agent-task nodes, put outputSchema inside 'config' to validate the agent's raw JSON output. " +
         "Node-level outputSchema validates the executor's return ({taskId, taskOutput}), which is different.\n" +
-        "- Agent-task config: { template, outputSchema?, agentId?, tags?, priority?, dir?, vcsRepo?, model? }.\n" +
+        "- Agent-task config: { template, outputSchema?, agentId?, tags?, priority?, dir?, vcsRepo?, model?, profile?, modelGroup? }. " +
+        "Pick the model with one of model, profile (see list-model-profiles) or modelGroup (GET /api/model-groups); two of them is an error. " +
+        "A profile or group resolves when the task is claimed, as for send-task.\n" +
         "- FOREACH NODE: type 'foreach' runs its body once per item. Config: " +
         "{ over: <array or exact {{input}} token>, itemKey: <property name>, body: { type: <any executor except foreach>, config: {...} }, " +
         "concurrency?: <integer >= 1, items in flight; unbounded when absent>, failurePolicy?: 'fail-fast' | 'collect-outcomes' }. " +

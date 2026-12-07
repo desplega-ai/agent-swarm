@@ -981,6 +981,8 @@ function AgentTaskConfig({ config }: { config: Record<string, unknown> }) {
   const vcsRepo = typeof config.vcsRepo === "string" ? config.vcsRepo : null;
   const model = typeof config.model === "string" ? config.model : null;
   const modelTier = typeof config.modelTier === "string" ? config.modelTier : null;
+  const profile = typeof config.profile === "string" ? config.profile : null;
+  const modelGroup = typeof config.modelGroup === "string" ? config.modelGroup : null;
 
   return (
     <InspectorSection label="Configuration">
@@ -994,7 +996,13 @@ function AgentTaskConfig({ config }: { config: Record<string, unknown> }) {
           </div>
         )}
 
-        {(tags || priority != null || offerMode != null || model || modelTier) && (
+        {(tags ||
+          priority != null ||
+          offerMode != null ||
+          model ||
+          modelTier ||
+          profile ||
+          modelGroup) && (
           <div className="flex flex-wrap gap-1.5">
             {tags?.map((tag) => (
               <Badge key={tag} variant="outline" size="tag">
@@ -1019,6 +1027,16 @@ function AgentTaskConfig({ config }: { config: Record<string, unknown> }) {
             {modelTier && (
               <Badge variant="outline" size="tag">
                 tier: {modelTierLabel(modelTier)}
+              </Badge>
+            )}
+            {profile && (
+              <Badge variant="outline" size="tag">
+                profile: {profile}
+              </Badge>
+            )}
+            {modelGroup && (
+              <Badge variant="outline" size="tag">
+                group: {modelGroup}
               </Badge>
             )}
           </div>
