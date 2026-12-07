@@ -13,7 +13,7 @@ function parseDependsOn(raw: string | null | undefined): string[] {
 }
 
 /** Maximum number of direct prerequisites a single task may declare. */
-export const MAX_TASK_DEPENDS_ON = 100;
+const MAX_TASK_DEPENDS_ON = 100;
 
 /** Maximum transitive depth walked during create-time dependency validation. */
 export const MAX_DEPENDENCY_GRAPH_DEPTH = 50;

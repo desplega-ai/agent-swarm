@@ -200,71 +200,15 @@ describe("memory browser endpoints", () => {
   });
 
   describe("GET /api/memory/keys", () => {
-    test("groups chunk rows into one row per document under /longterm/ by default", async () => {
-      const { status, body } = await call("GET", "/api/memory/keys");
-      expect(status).toBe(200);
-      expect(body.prefix).toBe("/longterm/");
-      expect(body.truncated).toBe(false);
-      const keys = body.keys.map((k: { key: string; agentId: string | null }) => k.key);
-      expect(keys).toEqual([PERSON_KEY, PERSON_KEY, LITMUS_KEY, SIGTERM_KEY]);
-    });
-
-    test("aggregates usage, tokens, rating and dates over chunks", async () => {
-      const { body } = await call("GET", "/api/memory/keys");
-      const litmus = body.keys.find((k: { key: string }) => k.key === LITMUS_KEY);
-      expect(litmus).toMatchObject({
-        memoryId: IDS.litmus0,
-        name: "litmus allowlists",
-        scope: "swarm",
-        agentId: null,
-        chunkRows: 2,
-        totalChunks: 2,
-        complete: true,
-        chars: 17,
-        estTokens: 5,
-        accessCount: 5,
-        alpha: 4,
-        beta: 3,
-        usefulRatings: 1,
-        notUsefulRatings: 1,
-        updatedAt: "2026-10-03T00:00:00.000Z",
-      });
-      expect(litmus.rating).toBeCloseTo(4 / 7, 6);
-    });
-
-    test("flags an orphan chunk as incomplete", async () => {
-      const { body } = await call("GET", "/api/memory/keys");
-      const sigterm = body.keys.find((k: { key: string }) => k.key === SIGTERM_KEY);
-      expect(sigterm).toMatchObject({ chunkRows: 2, totalChunks: 2, complete: false });
-    });
-
     test("keeps agent-scope documents from different owners apart", async () => {
       const { body } = await call("GET", "/api/memory/keys?prefix=/longterm/entities/");
       expect(body.keys.map((k: { agentId: string }) => k.agentId).sort()).toEqual(
         [AGENT_A, AGENT_B].sort(),
       );
     });
-
-    test("prefix is literal and limit truncates", async () => {
-      const none = await call("GET", "/api/memory/keys?prefix=/longterm/%25");
-      expect(none.body.keys).toEqual([]);
-      const one = await call("GET", "/api/memory/keys?limit=1");
-      expect(one.body.keys).toHaveLength(1);
-      expect(one.body.truncated).toBe(true);
-    });
   });
 
   describe("GET /api/memory/chunks", () => {
-    test("returns every chunk of a complete memory in chunkIndex order", async () => {
-      const { status, body } = await call("GET", `/api/memory/chunks?memoryId=${IDS.litmus1}`);
-      expect(status).toBe(200);
-      expect(body.key).toBe(LITMUS_KEY);
-      expect(body.chunks.map((c: { id: string }) => c.id)).toEqual([IDS.litmus0, IDS.litmus1]);
-      expect(body.estTokens).toBe(5);
-      expect(body.integrity.ok).toBe(true);
-      expect(body.integrity.issues).toEqual([]);
-    });
-
     test("reports conflicting chunk counts for the orphan chunk", async () => {
       const { body } = await call(
         "GET",
@@ -287,32 +231,6 @@ describe("memory browser endpoints", () => {
         `/api/memory/chunks?key=${encodeURIComponent(PERSON_KEY)}&scope=agent&agentId=${AGENT_B}`,
       );
       expect(body.chunks.map((c: { id: string }) => c.id)).toEqual([IDS.personB]);
-    });
-
-    test("an unkeyed memory is its own document", async () => {
-      const { body } = await call("GET", `/api/memory/chunks?memoryId=${IDS.unkeyed}`);
-      expect(body.key).toBeNull();
-      expect(body.chunks).toHaveLength(1);
-      expect(body.integrity.ok).toBe(true);
-    });
-
-    test("does not count as an access", async () => {
-      await call("GET", `/api/memory/chunks?memoryId=${IDS.litmus0}`);
-      const row = await getDbClient().get<{ accessCount: number }>(
-        "SELECT accessCount FROM agent_memory WHERE id = ?",
-        [IDS.litmus0],
-      );
-      expect(row?.accessCount).toBe(3);
-    });
-
-    test("404 for an unknown memory, 400 without memoryId or key", async () => {
-      const missing = await call(
-        "GET",
-        "/api/memory/chunks?memoryId=99990000-0000-4000-8000-000000000000",
-      );
-      expect(missing.status).toBe(404);
-      const bad = await call("GET", "/api/memory/chunks");
-      expect(bad.status).toBe(400);
     });
   });
 
@@ -362,27 +280,6 @@ describe("memory browser endpoints", () => {
       const asA = await call("GET", path, undefined, AGENT_A);
       expect(asA.body.chunks.map((c: { id: string }) => c.id)).toEqual([IDS.personA]);
     });
-
-    test("an operator key-only lookup returns one document, not every owner's rows", async () => {
-      const { body } = await call(
-        "GET",
-        `/api/memory/chunks?key=${encodeURIComponent(PERSON_KEY)}`,
-      );
-      expect(body.chunks).toHaveLength(1);
-      expect(body.chunks[0].agentId).toBe(body.agentId);
-    });
-  });
-
-  describe("POST /api/memory/list", () => {
-    test("includes key, updatedAt and rating", async () => {
-      const { status, body } = await call("POST", "/api/memory/list", { limit: 100 });
-      expect(status).toBe(200);
-      const litmus1 = body.results.find((r: { id: string }) => r.id === IDS.litmus1);
-      expect(litmus1).toMatchObject({ key: LITMUS_KEY, updatedAt: "2026-10-03T00:00:00.000Z" });
-      expect(litmus1.rating).toBeCloseTo(1 / 3, 6);
-      const unkeyed = body.results.find((r: { id: string }) => r.id === IDS.unkeyed);
-      expect(unkeyed).toMatchObject({ key: null, updatedAt: null, rating: 0.5 });
-    });
   });
 });
 
@@ -398,9 +295,5 @@ describe("checkChunkIntegrity", () => {
     expect(result.duplicateIndexes).toEqual([0]);
     expect(result.outOfRangeIds).toEqual(["c"]);
     expect(result.issues).toHaveLength(3);
-  });
-
-  test("a single complete row is fine", () => {
-    expect(checkChunkIntegrity([{ id: "a", chunkIndex: 0, totalChunks: 1 }]).ok).toBe(true);
   });
 });

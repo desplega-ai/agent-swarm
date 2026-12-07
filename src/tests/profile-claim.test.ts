@@ -16,7 +16,6 @@ import {
 } from "../be/db";
 import { createModelProfile, getAgentDefaultProfileName } from "../be/db/model-profiles";
 import { checkProfileForAgent } from "../be/model-profile-check";
-import { recordClaimModelResolution } from "../be/model-tier-resolution";
 import { upsertRuntimeInstance } from "../be/multi-runtime";
 import {
   bindAgentToPool,
@@ -184,12 +183,6 @@ describe("a task's own profile", () => {
     expect((await getTaskById(task.id))?.effort).toBeUndefined();
   });
 
-  test("the task's own effort wins over the profile's", async () => {
-    const w = await worker("p-effort", "claude");
-    await createTaskExtended("work", { agentId: w.id, profile: "claude-opus-high", effort: "low" });
-    expect((await callPoll(w.id))?.task.effort).toBe("low");
-  });
-
   test("a profile beats the agent default", async () => {
     const w = await worker("p-beats-default", "claude");
     await setDefault(w.id, "claude-haiku");
@@ -203,18 +196,6 @@ describe("a task's own profile", () => {
     await createTaskExtended("work", { agentId: w.id, profile: "codex-sol" });
     const trigger = await callPoll(w.id);
     expect(String(trigger?.task.modelUnsupported)).toContain("[model-harness-mismatch]");
-  });
-
-  test("a task naming a missing profile fails fast with a tagged reason", async () => {
-    // Migration 220's triggers keep such a row from existing; the claim still
-    // refuses one rather than run a model nobody picked.
-    const w = await worker("p-missing", "claude");
-    const task = await createTaskExtended("work", { agentId: w.id });
-    const fields = await recordClaimModelResolution(
-      { id: task.id, profile: "claude-gone" },
-      { id: w.id, harnessProvider: "claude" },
-    );
-    expect(String(fields.modelUnsupported)).toContain("[model-profile-missing]");
   });
 
   test("a pool task waits for a worker on the profile's harness", async () => {

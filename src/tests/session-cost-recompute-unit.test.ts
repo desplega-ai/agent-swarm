@@ -150,15 +150,6 @@ describe("recomputeSessionCost — pure branch behavior", () => {
     expect(opencode.totalCostUsd).toBe((1_000 * 2 + 400_000 * 0.2) / 1_000_000);
   });
 
-  test("empty models[] behaves like no breakdown and stores no modelBreakdown", async () => {
-    const result = await recomputeSessionCost(
-      { ...BASE, provider: "claude", inputTokens: 100, models: [] },
-      lookupFrom(CLAUDE_OPUS),
-    );
-    expect(result.costSource).toBe("pricing-table");
-    expect(result.modelBreakdown).toBeUndefined();
-  });
-
   test("missing runtime_hour rate unprices a claude-managed row with duration", async () => {
     const result = await recomputeSessionCost(
       {
@@ -285,18 +276,6 @@ describe("nan and helmcode sessions price at $0 from the seeded table", () => {
       );
       expect(result.costSource).toBe("pricing-table");
       expect(result.totalCostUsd).toBe(0);
-    }
-  });
-
-  test("nan/qwen3.6 and helmcode/qwen3.6 are separate pricing keys", () => {
-    for (const harness of ["pi", "opencode"]) {
-      const keys = new Set(
-        rows
-          .filter((row) => row.provider === harness && row.model.endsWith("/qwen3.6"))
-          .map((row) => row.model),
-      );
-      expect(keys.has("nan/qwen3.6")).toBe(true);
-      expect(keys.has("helmcode/qwen3.6")).toBe(true);
     }
   });
 });

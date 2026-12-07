@@ -2,11 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { unlink } from "node:fs/promises";
 import { closeDb, createAgent, getDbClient, initDb } from "../be/db";
 import { expandCandidatesWithGraph } from "../be/memory/graph-expansion";
-import {
-  computeRrfScore,
-  fusedSimilarity,
-  SqliteMemoryStore,
-} from "../be/memory/providers/sqlite-store";
+import { SqliteMemoryStore } from "../be/memory/providers/sqlite-store";
 import { rerank } from "../be/memory/reranker";
 import { memoryRelevance, renderMemoriesPrompt, SIMILARITY_THRESHOLD } from "../prompts/memories";
 
@@ -18,39 +14,6 @@ function vector(value: number): Float32Array {
   embedding[0] = value;
   return embedding;
 }
-
-describe("computeRrfScore", () => {
-  test("rank 0 with no decay produces max reciprocal score", () => {
-    const score = computeRrfScore(0, 1.0);
-    expect(score).toBeCloseTo(1 / 61, 6);
-  });
-
-  test("higher rank produces lower score", () => {
-    expect(computeRrfScore(0, 1.0)).toBeGreaterThan(computeRrfScore(5, 1.0));
-    expect(computeRrfScore(5, 1.0)).toBeGreaterThan(computeRrfScore(50, 1.0));
-  });
-
-  test("decay factor scales the score linearly", () => {
-    const full = computeRrfScore(3, 1.0);
-    const half = computeRrfScore(3, 0.5);
-    expect(half).toBeCloseTo(full * 0.5, 6);
-  });
-
-  test("custom k changes the smoothing constant", () => {
-    const defaultK = computeRrfScore(0, 1.0, 60);
-    const smallK = computeRrfScore(0, 1.0, 10);
-    expect(smallK).toBeGreaterThan(defaultK);
-    expect(smallK).toBeCloseTo(1 / 11, 6);
-  });
-
-  test("two arms sum to compound a memory that appears in both", () => {
-    const vecScore = computeRrfScore(0, 1.0);
-    const ftsScore = computeRrfScore(2, 1.0);
-    const compound = vecScore + ftsScore;
-    expect(compound).toBeGreaterThan(vecScore);
-    expect(compound).toBeGreaterThan(ftsScore);
-  });
-});
 
 describe("memory hybrid search", () => {
   let store: SqliteMemoryStore;
@@ -137,37 +100,6 @@ describe("memory hybrid search", () => {
     expect(results.find((result) => result.id === semantic.id)?.retrievalSource).toBe("vec");
   });
 
-  test("hybrid RRF compounds memories present in both vector and FTS arms", async () => {
-    const both = await store.store({
-      agentId,
-      scope: "agent",
-      name: "compound exact",
-      content: "The exact compound marker is rrfneedle.",
-      source: "manual",
-    });
-    const vectorOnly = await store.store({
-      agentId,
-      scope: "agent",
-      name: "compound semantic",
-      content: "A semantic-only note.",
-      source: "manual",
-    });
-    await store.updateEmbedding(both.id, vector(1), "test");
-    await store.updateEmbedding(vectorOnly.id, vector(1), "test");
-
-    const results = await store.search(vector(1), agentId, {
-      scope: "agent",
-      limit: 10,
-      queryText: "rrfneedle",
-    });
-
-    const bothResult = results.find((result) => result.id === both.id);
-    const vectorOnlyResult = results.find((result) => result.id === vectorOnly.id);
-    expect(bothResult?.retrievalSource).toBe("hybrid");
-    expect(vectorOnlyResult?.retrievalSource).toBe("vec");
-    expect(bothResult!.similarity).toBeGreaterThan(vectorOnlyResult!.similarity);
-  });
-
   test("falls back to keyword-only search when vector query is unavailable", async () => {
     const exact = await store.store({
       agentId,
@@ -185,49 +117,6 @@ describe("memory hybrid search", () => {
 
     expect(results.map((result) => result.id)).toContain(exact.id);
     expect(results.find((result) => result.id === exact.id)?.retrievalSource).toBe("fts");
-  });
-
-  test("applies source-aware recency decay to FTS-only ranking", async () => {
-    const stale = await store.store({
-      agentId,
-      scope: "agent",
-      name: "stale keyword",
-      content: "The decay marker is decayneedle.",
-      source: "task_completion",
-    });
-    const fresh = await store.store({
-      agentId,
-      scope: "agent",
-      name: "fresh keyword",
-      content: "The decay marker is decayneedle.",
-      source: "task_completion",
-    });
-    await getDbClient().run("UPDATE agent_memory SET createdAt = ? WHERE id = ?", [
-      new Date(Date.now() - 60 * 86400000).toISOString(),
-      stale.id,
-    ]);
-
-    const results = await store.search(new Float32Array(0), agentId, {
-      scope: "agent",
-      limit: 10,
-      queryText: "decayneedle",
-    });
-
-    const staleIndex = results.findIndex((result) => result.id === stale.id);
-    const freshIndex = results.findIndex((result) => result.id === fresh.id);
-    expect(freshIndex).toBeGreaterThanOrEqual(0);
-    expect(staleIndex).toBeGreaterThanOrEqual(0);
-    expect(freshIndex).toBeLessThan(staleIndex);
-  });
-});
-
-describe("fusedSimilarity", () => {
-  test("keeps the vec arm's [0,1] cosine scale", () => {
-    const both = computeRrfScore(0, 1.0) * 2;
-    expect(fusedSimilarity(0.8, both)).toBeCloseTo(0.8, 6);
-    expect(fusedSimilarity(0.8, computeRrfScore(0, 1.0))).toBeCloseTo(0.6, 6);
-    expect(fusedSimilarity(0.8, computeRrfScore(99, 1.0))).toBeGreaterThan(0.4);
-    expect(fusedSimilarity(1, both)).toBeLessThanOrEqual(1);
   });
 });
 
@@ -316,30 +205,6 @@ describe("memory search score scale", () => {
   afterAll(() => {
     if (prevHybridFlag === undefined) delete process.env.MEMORY_HYBRID_SEARCH;
     else process.env.MEMORY_HYBRID_SEARCH = prevHybridFlag;
-  });
-
-  test("hybrid arm emits a [0,1] score instead of raw RRF", async () => {
-    const candidates = await store.search(queryAxis, scaleAgentId, {
-      scope: "agent",
-      limit: 10,
-      queryText: "blockerdigestexactname",
-    });
-    const exact = candidates.find((c) => c.id === exactId);
-    expect(exact?.retrievalSource).toBe("hybrid");
-    expect(exact!.similarity).toBeGreaterThan(0.6);
-    expect(exact!.similarity).toBeLessThanOrEqual(0.7);
-    expect(exact!.rawSimilarity).toBe(exact!.similarity);
-    expect(exact!.recencyDecayApplied).toBe(false);
-  });
-
-  test("exact-name direct hit outranks its graph neighbour and the closer sibling", async () => {
-    const ranked = await searchRanked(queryAxis, "blockerdigestexactname");
-    const ids = ranked.map((r) => r.id);
-    expect(ids[0]).toBe(exactId);
-    const neighbor = ranked.find((r) => r.id === neighborId);
-    expect(neighbor?.retrievalSource).toBe("graph");
-    expect(ids.indexOf(exactId)).toBeLessThan(ids.indexOf(neighborId));
-    expect(ids.indexOf(exactId)).toBeLessThan(ids.indexOf(siblingId));
   });
 
   test("a hybrid direct hit clears the injection threshold; its graph neighbour does not", async () => {

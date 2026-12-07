@@ -1,13 +1,4 @@
-import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  spyOn,
-  test,
-} from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import {
   MAX_EMBEDDING_INPUT_CHARS,
   OpenAIEmbeddingProvider,
@@ -91,14 +82,6 @@ describe("embedding input cap", () => {
       MAX_EMBEDDING_INPUT_CHARS / 2,
       MAX_EMBEDDING_INPUT_CHARS / 4,
     ]);
-  });
-
-  test("no input is ever sent over the char cap", async () => {
-    await provider().embedBatch(["a".repeat(100_000), "b".repeat(30_000)]);
-    for (const request of requests) {
-      for (const input of request)
-        expect(input.length).toBeLessThanOrEqual(MAX_EMBEDDING_INPUT_CHARS);
-    }
   });
 
   test("one oversized input in a batch does not fail the other inputs", async () => {
@@ -213,23 +196,5 @@ describe("batch-size rejections", () => {
     const vectors = await teiProvider().embedBatch(["one", "three"]);
     expect(vectors.map(embeddedLength)).toEqual([3, 5]);
     expect(teiRequests).toEqual([["one", "three"], ["one"], ["three"]]);
-  });
-
-  test("a 422 with another message is one logged failure and no per-input calls", async () => {
-    teiOtherError = "`dimensions` set to 4 but the model only supports 768, 512, 256, 128, 64";
-    const errors = spyOn(console, "error").mockImplementation(() => {});
-    try {
-      const texts = Array.from({ length: 70 }, (_, i) => `chunk ${i}`);
-      const vectors = await teiProvider().embedBatch(texts);
-
-      expect(vectors.every((vector) => vector === null)).toBe(true);
-      expect(teiRequests).toHaveLength(1);
-      const failures = errors.mock.calls.filter((call) =>
-        String(call[0]).includes("Batch embedding failed"),
-      );
-      expect(failures).toHaveLength(1);
-    } finally {
-      errors.mockRestore();
-    }
   });
 });

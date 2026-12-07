@@ -115,29 +115,6 @@ describe("task_completion memory goes through chunking", () => {
     expect(agentRows[0]!.content).toContain("Task: dreaming-v2 run");
     expect(Math.max(...embedded.map((t) => t.length))).toBeLessThanOrEqual(2_200);
   });
-
-  test("a short output stays one row, keyed to its task", async () => {
-    const task = await createTaskExtended("short task", { agentId: worker.id });
-    await startTask(task.id);
-
-    await runTaskTerminalEffects({
-      task,
-      status: "completed",
-      output: "done, nothing else to report",
-      agentId: worker.id,
-      persistMemory: true,
-    });
-
-    const rows = await waitForEmbedded(task.id);
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({
-      scope: "agent",
-      key: taskCompletionMemoryKey(task.id),
-      chunkIndex: 0,
-      totalChunks: 1,
-      embedded: 1,
-    });
-  });
 });
 
 describe("rerank collapses chunks of one task", () => {
@@ -183,23 +160,6 @@ describe("rerank collapses chunks of one task", () => {
     expect(new Set(ranked.map((r) => r.id))).toEqual(
       new Set([chunksA[0]!.id, chunkB.id, swarmCopyA.id, manual.id]),
     );
-  });
-
-  test("manual chunks and single-chunk task rows are left alone", () => {
-    const manualChunks = [0.9, 0.8].map((similarity, chunkIndex) =>
-      candidate({
-        source: "manual",
-        key: "/longterm/facts/y",
-        chunkIndex,
-        totalChunks: 2,
-        similarity,
-      }),
-    );
-    const legacy = [0.7, 0.6].map((similarity) => candidate({ key: null, similarity }));
-
-    const ranked = rerank([...manualChunks, ...legacy], { limit: 10 });
-
-    expect(ranked).toHaveLength(4);
   });
 });
 

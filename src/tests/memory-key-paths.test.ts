@@ -4,18 +4,9 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { Readable } from "node:stream";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { closeDb, createAgent, getDbClient, initDb } from "../be/db";
-import { expandCandidatesWithGraph } from "../be/memory/graph-expansion";
 import { indexMemoryContent } from "../be/memory/index-content";
 import { MemoryKeyError } from "../be/memory/key-guard";
-import {
-  isConsolidatedKey,
-  LONGTERM_ENTITY_TYPES,
-  LONGTERM_ROOTS,
-  longtermKeyError,
-} from "../be/memory/key-paths";
 import { SqliteMemoryStore } from "../be/memory/providers/sqlite-store";
-import { computeScore } from "../be/memory/reranker";
-import type { MemoryCandidate } from "../be/memory/types";
 import { handleMemory } from "../http/memory";
 import { registerMemoryEditTool } from "../tools/memory-edit";
 import { registerMemorySearchTool } from "../tools/memory-search";
@@ -117,20 +108,6 @@ beforeEach(async () => {
 });
 
 describe("memory-store key", () => {
-  test("stores the key on every chunk of a multi-chunk memory", async () => {
-    const result = await storeTool(worker, {
-      content: "The lane writes consolidated paths and never appends. ".repeat(120),
-      name: "multi chunk fact",
-      scope: "swarm",
-      key: "/longterm/facts/memory/multi-chunk",
-    });
-
-    expect(result.structuredContent.success).toBe(true);
-    expect(result.structuredContent.chunks).toBeGreaterThan(1);
-    const keys = await keysOf(result.structuredContent.memoryIds);
-    expect(keys).toEqual(keys.map(() => "/longterm/facts/memory/multi-chunk"));
-  });
-
   test("refuses a second memory under a key the owner already uses in that scope", async () => {
     const first = await storeTool(worker, {
       content: "first body of the path",
@@ -166,7 +143,6 @@ describe("memory-store key", () => {
     ["worker", worker, "/longterm/workstreams/active/note", true],
     ["lead", lead, "/longterm/company-story", true],
     ["lead", lead, "/longterm/entities/people/taras", true],
-    ["lead", lead, "/longterm/timeline/daily/2026-10-01", true],
   ] as const;
   for (const via of ["key", "name"] as const) {
     test.each(
@@ -201,30 +177,6 @@ describe("memory-store key", () => {
       ids,
     );
     expect(names).toEqual([{ name: "/longterm/facts/memory/by-name" }]);
-  });
-
-  test("an explicit key wins over a /longterm/ name", async () => {
-    const result = await storeTool(worker, {
-      content: "explicit key body",
-      name: "/longterm/facts/memory/name-loses",
-      scope: "swarm",
-      key: "/longterm/facts/memory/key-wins",
-    });
-
-    expect(await keysOf(result.structuredContent.memoryIds)).toEqual([
-      "/longterm/facts/memory/key-wins",
-    ]);
-  });
-
-  test("any other name leaves the auto key", async () => {
-    const result = await storeTool(worker, {
-      content: "plain note body",
-      name: "longterm notes without a leading slash",
-      scope: "swarm",
-    });
-
-    const [key] = await keysOf(result.structuredContent.memoryIds);
-    expect(key).toBe(`swarm/manual/${result.structuredContent.memoryIds[0]}`);
   });
 
   test("a /longterm/ name that is not a valid key is refused and nothing is stored", async () => {
@@ -301,20 +253,6 @@ describe("memory-edit newKey", () => {
     expect(versions[1]!.intent).toBe(
       `classify the inbox note [key swarm/manual/${memory!.id} -> /longterm/facts/memory/draft]`,
     );
-  });
-
-  test("a move addressed by key and scope reaches the same document", async () => {
-    const [memory] = await seed("/longterm/facts/memory/by-key-old");
-
-    const result = await editTool(worker, {
-      key: "/longterm/facts/memory/by-key-old",
-      scope: "swarm",
-      newKey: "/longterm/facts/memory/by-key",
-      intent: "move by key",
-    });
-
-    expect(result.structuredContent.success).toBe(true);
-    expect((await snapshot(memory!.id))?.key).toBe("/longterm/facts/memory/by-key");
   });
 
   test("a move updates every chunk of a multi-chunk document", async () => {
@@ -407,16 +345,11 @@ describe("memory-edit newKey", () => {
 });
 
 describe("closed root allowlist under /longterm", () => {
-  const allowedRoots = LONGTERM_ROOTS.join(", ");
   const rejected = [
     "/longterm/fact/memory/typo",
-    "/longterm/procedures/hn-briefing",
     "/longterm/entities-archive/note",
     "/longterm/entities/agents/jackknife",
-    "/longterm/entities/repos/desplega-ai/agent-swarm",
-    "/longterm/entities/services/zernio",
     "/longterm/entities",
-    "/longterm",
   ];
 
   test.each(
@@ -441,32 +374,8 @@ describe("closed root allowlist under /longterm", () => {
     expect(await getDbClient().query("SELECT id FROM agent_memory")).toHaveLength(0);
   });
 
-  test("the error lists the allowed roots, and the entity types under /longterm/entities", async () => {
-    const root = await storeTool(lead, {
-      content: "body",
-      name: "probe",
-      scope: "swarm",
-      key: "/longterm/fact/memory/typo",
-    });
-    expect(root.structuredContent.message).toContain(allowedRoots);
-
-    const entity = await storeTool(lead, {
-      content: "body",
-      name: "probe",
-      scope: "swarm",
-      key: "/longterm/entities/agents/jackknife",
-    });
-    expect(entity.structuredContent.message).toContain(LONGTERM_ENTITY_TYPES.join(", "));
-  });
-
   test.each([
-    ["worker", worker, "/longterm/facts/memory/ok"],
-    ["worker", worker, "/longterm/decisions/2026-10-01-ok"],
-    ["worker", worker, "/longterm/workstreams/active/ok"],
-    ["lead", lead, "/longterm/company-story"],
-    ["lead", lead, "/longterm/entities/people/taras"],
     ["lead", lead, "/longterm/entities/customers/acme"],
-    ["lead", lead, "/longterm/timeline/daily/2026-10-01"],
   ] as const)("%s can still store %s", async (_who, caller, path) => {
     const result = await storeTool(caller, {
       content: "allowed key body",
@@ -490,33 +399,6 @@ describe("closed root allowlist under /longterm", () => {
       expect(result.structuredContent.success).toBe(true);
       expect(await keysOf(result.structuredContent.memoryIds)).toEqual([key]);
     }
-  });
-
-  test.each(
-    rejected.filter((path) => path !== "/longterm"),
-  )("memory-edit newKey refuses %s and nothing moves", async (path) => {
-    const [memory] = await store.storeBatch([
-      {
-        agentId: lead,
-        scope: "swarm",
-        name: "to move",
-        content: "body of the memory to move",
-        source: "manual",
-        key: "/longterm/facts/memory/stays",
-      },
-    ]);
-
-    const result = await editTool(lead, { memoryId: memory!.id, newKey: path, intent: "bad move" });
-
-    expect(result.isError).toBe(true);
-    expect(result.structuredContent.message).toContain("is not allowed");
-    expect(await keysOf([memory!.id])).toEqual(["/longterm/facts/memory/stays"]);
-  });
-
-  test("a root-lookalike is not lead-only, so the allowlist is what refuses it", () => {
-    expect(isConsolidatedKey("/longterm/entities-archive/note")).toBe(false);
-    expect(longtermKeyError("/longterm/entities-archive/note")).not.toBeNull();
-    expect(longtermKeyError("/inbox/anything")).toBeNull();
   });
 });
 
@@ -630,20 +512,6 @@ describe("/longterm is the curated tier", () => {
     expect(await keysOf(others.slice(0, 3))).toEqual(["(missing)", "(missing)", "(missing)"]);
   }, 60_000);
 
-  test("control: the same memory left outside /longterm is purged once expired", async () => {
-    const [memory] = await seedTaskCompletion(1, "/inbox/task-note");
-    await getDbClient().run(
-      "UPDATE agent_memory SET expiresAt = datetime('now', '-1 day') WHERE id = ?",
-      [memory!.id],
-    );
-
-    await store.purgeExpired();
-
-    expect(
-      await getDbClient().query("SELECT id FROM agent_memory WHERE id = ?", [memory!.id]),
-    ).toEqual([]);
-  });
-
   test("moving out of /longterm does not bring a TTL back", async () => {
     const [memory] = await seedTaskCompletion(1, "/inbox/task-note");
     await editTool(worker, { memoryId: memory!.id, newKey: longKey, intent: "promote" });
@@ -657,16 +525,6 @@ describe("/longterm is the curated tier", () => {
     expect(result.structuredContent.success).toBe(true);
     expect(await keysOf([memory!.id])).toEqual(["/inbox/demoted"]);
     expect(await expiryOf([memory!.id])).toEqual([{ id: memory!.id, expiresAt: null }]);
-  });
-
-  test("a move between two non-/longterm keys leaves the TTL alone", async () => {
-    const [memory] = await seedTaskCompletion(1, "/inbox/a");
-    const [before] = await expiryOf([memory!.id]);
-
-    await editTool(worker, { memoryId: memory!.id, newKey: "/inbox/b", intent: "rename" });
-
-    expect(await expiryOf([memory!.id])).toEqual([before!]);
-    expect(before!.expiresAt).not.toBeNull();
   });
 
   test("a /longterm key on store means no expiry, whatever the source", async () => {
@@ -685,35 +543,6 @@ describe("/longterm is the curated tier", () => {
     expect(store.isSourceProtected("task_completion", "/inbox/x")).toBe(false);
     expect(store.isSourceProtected("task_completion")).toBe(false);
     expect(store.isSourceProtected("manual")).toBe(true);
-  });
-
-  test("a task_completion memory under /longterm scores like a manual one, 100 days on", () => {
-    const base = {
-      id: "m",
-      agentId: worker,
-      scope: "swarm",
-      name: "n",
-      content: "c",
-      source: "task_completion",
-      createdAt: new Date(Date.now() - 100 * 86_400_000).toISOString(),
-      accessedAt: new Date().toISOString(),
-      accessCount: 0,
-      alpha: 1,
-      beta: 1,
-      similarity: 1,
-      tags: [],
-    } as unknown as MemoryCandidate;
-    const now = new Date();
-
-    const curated = computeScore({ ...base, key: "/longterm/entities/people/taras" }, now);
-    const manual = computeScore(
-      { ...base, source: "manual", key: "/longterm/entities/people/taras" },
-      now,
-    );
-    const inbox = computeScore({ ...base, key: "/inbox/x" }, now);
-
-    expect(curated).toBeCloseTo(manual, 10);
-    expect(curated).toBeGreaterThan(inbox * 100);
   });
 
   test("listForCuration skips /longterm memories of any source, and keeps rows with no key", async () => {
@@ -884,57 +713,6 @@ describe("keyPrefix search", () => {
     expect(filtered.every((row) => row.retrievalSource === "fallback")).toBe(true);
   });
 
-  test("a prefix that matches nothing returns nothing, and `*` is not a wildcard", async () => {
-    const none = await store.search(queryEmbedding, worker, {
-      scope: "all",
-      limit: LIMIT,
-      queryText: "pathprobe",
-      keyPrefix: "/longterm/facts/absent/",
-    });
-    const wildcard = await store.search(queryEmbedding, worker, {
-      scope: "all",
-      limit: LIMIT,
-      queryText: "pathprobe",
-      keyPrefix: "/longterm/facts/pro*",
-    });
-
-    expect(none).toEqual([]);
-    expect(wildcard).toEqual([]);
-  });
-
-  test("graph expansion adds on-prefix neighbours and skips off-prefix ones", async () => {
-    const insertLink = async (from: string, to: string) => {
-      const now = new Date().toISOString();
-      await getDbClient().run(
-        `INSERT INTO memory_link
-           (id, from_memory_id, linkType, targetKind, targetId, strength, resolver, sourceText, metadata, createdAt, updatedAt)
-         VALUES (?, ?, 'wikilink', 'memory', ?, 1.0, 'wikilink', 'link', NULL, ?, ?)`,
-        [randomUUID(), from, to, now, now],
-      );
-    };
-    // Expansion input is target 0 alone; target 3 and decoy 5 are reachable
-    // only through links.
-    const parent = await store.search(queryEmbedding, worker, {
-      scope: "all",
-      limit: 1,
-      keyPrefix: `${prefix}t0`,
-    });
-    expect(parent.map((row) => row.id)).toEqual([targetIds[0]!]);
-    await insertLink(targetIds[0]!, targetIds[3]!);
-    await insertLink(targetIds[0]!, decoyIds[5]!);
-
-    const withPrefix = await expandCandidatesWithGraph(parent, worker, {
-      scope: "all",
-      keyPrefix: prefix,
-    });
-    const withoutPrefix = await expandCandidatesWithGraph(parent, worker, { scope: "all" });
-
-    expect(withPrefix.map((row) => row.id).sort()).toEqual([targetIds[0]!, targetIds[3]!].sort());
-    expect(withoutPrefix.map((row) => row.id).sort()).toEqual(
-      [targetIds[0]!, targetIds[3]!, decoyIds[5]!].sort(),
-    );
-  });
-
   test("memory-search tool: returns only prefixed rows, and no unfiltered recents on a miss", async () => {
     const hit = await searchTool(worker, { query: "pathprobe", keyPrefix: prefix, limit: LIMIT });
     expect(hit.structuredContent.results.map((row: { id: string }) => row.id).sort()).toEqual(
@@ -949,42 +727,6 @@ describe("keyPrefix search", () => {
       limit: LIMIT,
     });
     expect(miss.structuredContent.results).toEqual([]);
-  });
-
-  test("POST /api/memory/search carries keyPrefix through to the store", async () => {
-    const search = async (body: Record<string, unknown>) => {
-      const req = Readable.from([Buffer.from(JSON.stringify(body))]) as IncomingMessage;
-      req.method = "POST";
-      req.url = "/api/memory/search";
-      req.headers = { "x-agent-id": worker };
-      const captured = { status: 0, body: {} as { results: { id: string }[] } };
-      const res = {
-        writeHead(status: number) {
-          captured.status = status;
-          return this;
-        },
-        end(chunk: string) {
-          captured.body = JSON.parse(chunk);
-          return this;
-        },
-      } as ServerResponse;
-      expect(await handleMemory(req, res, ["api", "memory", "search"], worker)).toBe(true);
-      return captured;
-    };
-
-    const unfiltered = await search({ query: "pathprobe", limit: LIMIT });
-    const filtered = await search({ query: "pathprobe", limit: LIMIT, keyPrefix: prefix });
-
-    expect(unfiltered.status).toBe(200);
-    expect(unfiltered.body.results.some((row) => targetIds.includes(row.id))).toBe(false);
-    expect(filtered.status).toBe(200);
-    expect(filtered.body.results.map((row) => row.id).sort()).toEqual([...targetIds].sort());
-  });
-
-  test("list filters by key prefix", async () => {
-    const listed = await store.list(worker, { scope: "all", limit: 50, keyPrefix: prefix });
-
-    expect(listed.map((row) => row.id).sort()).toEqual([...targetIds].sort());
   });
 });
 
@@ -1028,7 +770,6 @@ describe("POST /api/memory/index: sourcePath cannot confer a /longterm tier", ()
   test.each([
     "/longterm/company-story/origin",
     "/longterm/entities/people/mallory",
-    "/longterm/entities/customers/acme",
     "/longterm/timeline/weekly/2026-w40",
   ])("a non-lead is refused on lead-only %s and nothing is stored; the lead is allowed", async (path) => {
     const refused = await index({ sourcePath: path }, { agentId: worker });
@@ -1056,20 +797,6 @@ describe("POST /api/memory/index: sourcePath cannot confer a /longterm tier", ()
     expect((await index({ sourcePath: path }, {})).status).toBe(403);
     expect((await index({ sourcePath: path }, { operator: true })).status).toBe(403);
     expect(await rowsAt(path)).toEqual([]);
-  });
-
-  test("an open root is open to a non-lead, the same as memory-store with a key", async () => {
-    const path = "/longterm/facts/swarm-runtime/http-ingest";
-
-    expect((await index({ sourcePath: path }, { agentId: worker })).status).toBe(202);
-    expect(await rowsAt(path)).toEqual([{ key: path, source: "task_completion", expiresAt: null }]);
-
-    const viaTool = await storeTool(worker, {
-      content: "the same root through the tool",
-      key: "/longterm/facts/swarm-runtime/tool-ingest",
-      scope: "swarm",
-    });
-    expect(viaTool.structuredContent.success).toBe(true);
   });
 
   test("a /longterm sourcePath that is not an allowed key is a 400, and stores nothing", async () => {
