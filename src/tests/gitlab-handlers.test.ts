@@ -815,6 +815,43 @@ describe("handleNote", () => {
     expect(result.created).toBe(false);
   });
 
+  test.each([
+    { id: 370, note: "@agent-swarm-bot-two please review", context: null },
+    { id: 371, note: "@agent-swarm-bot please review", context: "please review" },
+    { id: 372, note: "@agent-swarm-bot,", context: "," },
+    { id: 373, note: "@agent-swarm-bot:", context: ":" },
+    { id: 374, note: "hi @agent-swarm-bot", context: "hi" },
+    {
+      id: 375,
+      note: "@AGENT-SWARM-BOT ask @agent-swarm-bot-two to help @agent-swarm-bot",
+      context: "ask @agent-swarm-bot-two to help",
+    },
+    { id: 376, botName: "swarm.bot", note: "@swarmXbot please review", context: null },
+    { id: 377, botName: "swarm.bot", note: "@swarm.bot please review", context: "please review" },
+  ])("matches and strips only exact bot mentions in '$note'", async ({
+    id,
+    botName,
+    note,
+    context,
+  }) => {
+    const savedBotName = process.env.GITLAB_BOT_NAME;
+    process.env.GITLAB_BOT_NAME = botName ?? "agent-swarm-bot";
+    try {
+      const event = makeNoteEvent();
+      event.object_attributes = { ...event.object_attributes, id, note };
+      const result = await handleNote(event);
+
+      expect(result.created).toBe(context !== null);
+      if (context !== null) {
+        const task = await getTaskById(result.taskId!);
+        expect(task?.task).toContain(`\nComment:\n${context}\n`);
+      }
+    } finally {
+      if (savedBotName === undefined) delete process.env.GITLAB_BOT_NAME;
+      else process.env.GITLAB_BOT_NAME = savedBotName;
+    }
+  });
+
   test("ignores note on unsupported noteable types", async () => {
     const event = makeNoteEvent({
       object_attributes: {

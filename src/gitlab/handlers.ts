@@ -21,6 +21,7 @@ import { resolveTemplate } from "../prompts/resolver";
 import { gitlabContextKey } from "../tasks/context-key";
 import { createTaskWithSiblingAwareness } from "../tasks/sibling-awareness";
 import type { AgentTask } from "../types";
+import { escapeRegExp } from "../utils/escape-regexp";
 import { getGitLabBotName } from "./auth";
 import { addGitLabNoteReaction, addGitLabReaction } from "./reactions";
 import type { GitLabProject, GitLabUser } from "./types";
@@ -45,13 +46,17 @@ function isDuplicate(key: string): boolean {
 
 // ── Helpers ──
 
+function botMentionPattern(flags: "i" | "gi"): RegExp {
+  return new RegExp(`@${escapeRegExp(getGitLabBotName())}(?![\\w-])`, flags);
+}
+
 function detectMention(text: string | null | undefined): boolean {
   if (!text) return false;
-  return new RegExp(`@${getGitLabBotName()}\\b`, "i").test(text);
+  return botMentionPattern("i").test(text);
 }
 
 function extractMentionContext(text: string): string {
-  return text.replace(new RegExp(`@${getGitLabBotName()}\\b`, "gi"), "").trim();
+  return text.replace(botMentionPattern("gi"), "").trim();
 }
 
 // Legacy rows written before contextKey existed: scoped only on positive evidence.
