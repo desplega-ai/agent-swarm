@@ -58,6 +58,8 @@ const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
  * it. Counted in UTF-8 bytes: an emoji or an accented letter takes more than one.
  */
 const MESSAGE_MAX_BYTES = 6000;
+/** "What would you tell a colleague?" (score 9-10) is post-length, like an X post. */
+const COLLEAGUE_MESSAGE_MAX = 150;
 
 /** The one-tap profile questions, in order. A question the swarm already stores is skipped. */
 const PROFILE_QUESTIONS = [
@@ -77,7 +79,7 @@ const ACQUISITION_DETAIL_QUESTION: ApprovalQuestion = {
   type: "text",
   label: "Where?",
   placeholder: "A friend's Discord server",
-  description: `Up to ${ACQUISITION_DETAIL_MAX} characters.`,
+  maxLength: ACQUISITION_DETAIL_MAX,
 };
 
 /** What the follow-up Submit sends, beyond the score. */
@@ -534,6 +536,8 @@ function FeedbackFollowUp({
   const canSave = useCan("config.write.any");
   const acquisition = useSubmitAcquisitionSource("feedback");
   const [otherPicked, setOtherPicked] = useState(false);
+  const [messageLength, setMessageLength] = useState(0);
+  const colleague = score >= 9;
   // Pinned on mount: a later config poll does not add or drop a card mid-flow.
   const [asked] = useState(() =>
     PROFILE_QUESTIONS.filter((question) => {
@@ -568,7 +572,14 @@ function FeedbackFollowUp({
       type: "text",
       multiline: true,
       label: followUpQuestion(score),
-      description: `Keep it under about ${MESSAGE_MAX_BYTES.toLocaleString("en-US")} characters.`,
+      ...(colleague
+        ? {
+            maxLength: COLLEAGUE_MESSAGE_MAX,
+            description: `${messageLength}/${COLLEAGUE_MESSAGE_MAX}`,
+          }
+        : {
+            description: `Keep it under about ${MESSAGE_MAX_BYTES.toLocaleString("en-US")} characters.`,
+          }),
     },
   ];
 
@@ -577,6 +588,10 @@ function FeedbackFollowUp({
     if (new TextEncoder().encode(message).length > MESSAGE_MAX_BYTES) {
       // Short, so the submit bar shows it whole.
       throw new Error("Too long to send. Shorten it.");
+    }
+    // A score changed to 9-10 after typing keeps the longer text: maxLength only stops new input.
+    if (colleague && message.length > COLLEAGUE_MESSAGE_MAX) {
+      throw new Error(`Keep it to ${COLLEAGUE_MESSAGE_MAX} characters.`);
     }
     const picked = <V extends string>(
       id: ProfileQuestionId,
@@ -636,7 +651,10 @@ function FeedbackFollowUp({
     <QuestionFlow
       foldAnswered
       questions={questions}
-      onChange={(values) => setOtherPicked(values.acquisition_source === "other")}
+      onChange={(values) => {
+        setOtherPicked(values.acquisition_source === "other");
+        setMessageLength(typeof values.message === "string" ? values.message.length : 0);
+      }}
       onSubmit={submit}
       footer={
         <div className="space-y-2 rounded-lg border bg-surface p-3">

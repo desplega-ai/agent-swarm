@@ -330,3 +330,16 @@ test("Other adds the Where? text: stored with the answer and posted like the set
     acquisitionDetail: "A Reddit post",
   });
 });
+
+test("What would you tell a colleague? sends 150 characters and refuses 151", async () => {
+  const container = await mount();
+  await act(async () => button(container, "9")?.click());
+  flowValues = { message: "x".repeat(151) };
+  await act(async () => button(container, "Submit")?.click());
+  expect(container.querySelector('[role="alert"]')?.textContent).toBe("Keep it to 150 characters.");
+  expect(posted).toHaveLength(1);
+
+  flowValues = { message: "x".repeat(150) };
+  await act(async () => button(container, "Submit")?.click());
+  expect(posted.at(-1)?.message).toBe("x".repeat(150));
+});

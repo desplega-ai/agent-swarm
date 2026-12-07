@@ -48,8 +48,9 @@ const FIELDS: Array<{ prop: keyof CompanyProfilePatch; key: string; field?: OrgP
   { prop: "website", key: "SWARM_ORG_WEBSITE", field: "website" },
   { prop: "teamSize", key: SWARM_ORG_TEAM_SIZE, field: "team_size" },
   { prop: "useCase", key: SWARM_ORG_USE_CASE, field: "use_case" },
-  { prop: "acquisitionSource", key: SWARM_ORG_ACQUISITION_SOURCE, field: "acquisition_source" },
+  // The detail goes first: a stored source hides the Home card, so a failed detail write must leave it unset for a retry.
   { prop: "acquisitionDetail", key: SWARM_ORG_ACQUISITION_DETAIL },
+  { prop: "acquisitionSource", key: SWARM_ORG_ACQUISITION_SOURCE, field: "acquisition_source" },
 ];
 
 export function useCompanyProfile() {
