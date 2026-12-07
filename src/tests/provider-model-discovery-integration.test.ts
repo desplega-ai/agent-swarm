@@ -13,6 +13,13 @@ test("real pinned host preserves separate input/output/context facts before the 
   const server = Bun.serve({
     port: 0,
     fetch(req) {
+      // SDK 2.4.5 probes OpenRouter's credential-specific model inventory.
+      // This gateway exposes only LiteLLM metadata; do not count that SDK probe
+      // as discovery or accidentally answer an inference request with metadata.
+      if (new URL(req.url).pathname === "/gateway/v1/models/user") {
+        expect(req.headers.get("authorization")).toBe("Bearer synthetic-sdk-key");
+        return new Response(null, { status: 404 });
+      }
       calls++;
       expect(new URL(req.url).pathname).toBe("/gateway/model/info");
       expect(req.headers.get("authorization")).toBe("Bearer synthetic-sdk-key");
@@ -102,7 +109,7 @@ test("real pinned host preserves separate input/output/context facts before the 
           output: 128000,
           context: semantics === "conservative" ? 922000 : 1050000,
         });
-        // Pinned 2.4.3 compaction inputWindow uses min(input, context), not
+        // Pinned 2.4.5 compaction inputWindow uses min(input, context), not
         // context-output. Sum interpretation must not enlarge the input budget.
         expect(Math.min(actual?.limit.input ?? Infinity, actual?.limit.context ?? Infinity)).toBe(
           922000,
