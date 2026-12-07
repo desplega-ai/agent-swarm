@@ -34,8 +34,11 @@ describe("Azure Repos URL helpers", () => {
     expect(detectVcsProvider("git@github.com:acme/dev.azure.com.git")).toBe("github");
   });
 
-  test("canonicalizes clone URLs to one https form", () => {
+  test("canonicalizes clone URLs with or without a scheme to one https form", () => {
     const canonical = "https://dev.azure.com/org/project/_git/repo";
+    expect(canonicalAzureDevOpsRepoUrl("dev.azure.com/org/project/_git/repo")).toBe(canonical);
+    const foreign = "gitlab.com/acme/dev.azure.com/_git/widgets";
+    expect(canonicalAzureDevOpsRepoUrl(foreign)).toBe(foreign);
     expect(canonicalAzureDevOpsRepoUrl("https://org@dev.azure.com/org/project/_git/repo")).toBe(
       canonical,
     );
@@ -51,10 +54,17 @@ describe("Azure Repos URL helpers", () => {
     );
   });
 
-  test("splits a URL into org, project and repository", () => {
-    expect(parseAzureDevOpsRepoUrl("https://org@dev.azure.com/org/My%20Project/_git/repo")).toEqual(
-      { orgUrl: "https://dev.azure.com/org", project: "My Project", repository: "repo" },
-    );
+  test("splits HTTPS and scheme-less URLs into org, project and repository", () => {
+    for (const remote of [
+      "https://org@dev.azure.com/org/My%20Project/_git/repo",
+      "dev.azure.com/org/My%20Project/_git/repo",
+    ]) {
+      expect(parseAzureDevOpsRepoUrl(remote)).toEqual({
+        orgUrl: "https://dev.azure.com/org",
+        project: "My Project",
+        repository: "repo",
+      });
+    }
     expect(parseAzureDevOpsRepoUrl("https://dev.azure.com/tareehd/_git/swarm-test")).toEqual({
       orgUrl: "https://dev.azure.com/tareehd",
       project: "swarm-test",
@@ -67,28 +77,13 @@ describe("Azure Repos URL helpers", () => {
       project: "Fabrikam",
       repository: "Fabrikam",
     });
-    expect(parseAzureDevOpsRepoUrl("https://dev.azure.com/org/project")).toBeNull();
-  });
-
-  test("canonicalizes and parses scheme-less Azure Repos remotes", () => {
-    const remote = "dev.azure.com/acme/web/_git/widgets";
-    expect(canonicalAzureDevOpsRepoUrl(remote)).toBe(`https://${remote}`);
-    expect(parseAzureDevOpsRepoUrl(remote)).toEqual({
-      orgUrl: "https://dev.azure.com/acme",
-      project: "web",
-      repository: "widgets",
-    });
     expect(parseAzureDevOpsRepoUrl("  Fabrikam.visualstudio.com/_git/Fabrikam.git/  ")).toEqual({
       orgUrl: "https://fabrikam.visualstudio.com",
       project: "Fabrikam",
       repository: "Fabrikam",
     });
-  });
-
-  test("leaves scheme-less remotes on other hosts unparsed", () => {
-    const remote = "gitlab.com/acme/dev.azure.com/_git/widgets";
-    expect(canonicalAzureDevOpsRepoUrl(remote)).toBe(remote);
-    expect(parseAzureDevOpsRepoUrl(remote)).toBeNull();
+    expect(parseAzureDevOpsRepoUrl("https://dev.azure.com/org/project")).toBeNull();
+    expect(parseAzureDevOpsRepoUrl("gitlab.com/acme/dev.azure.com/_git/widgets")).toBeNull();
   });
 
   test("context key round-trips", () => {

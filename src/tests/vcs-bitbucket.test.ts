@@ -74,19 +74,20 @@ describe("Bitbucket Cloud URL helpers", () => {
     expect(bitbucketFullName("https://gitlab.com/group/project")).toBeNull();
   });
 
-  test("bitbucketFullName yields workspace/repo_slug", () => {
-    expect(bitbucketFullName("https://bitbucket.org/ws/repo.git")).toBe("ws/repo");
-    expect(bitbucketFullName("git@bitbucket.org:ws/repo.git")).toBe("ws/repo");
-  });
-
-  test("parses scheme-less Bitbucket remotes accepted by the detector", () => {
-    expect(detectVcsProvider("bitbucket.org/acme/widgets")).toBe("bitbucket");
-    expect(bitbucketFullName("bitbucket.org/acme/widgets")).toBe("acme/widgets");
-    expect(bitbucketFullName("  Bitbucket.org/acme/widgets.git/  ")).toBe("acme/widgets");
+  test("bitbucketFullName yields workspace/repo_slug for HTTPS, SSH and scheme-less remotes", () => {
+    for (const remote of [
+      "https://bitbucket.org/acme/widgets.git",
+      "git@bitbucket.org:acme/widgets.git",
+      "bitbucket.org/acme/widgets",
+      "  Bitbucket.org/acme/widgets.git/  ",
+    ]) {
+      expect(bitbucketFullName(remote)).toBe("acme/widgets");
+    }
   });
 
   test("detectVcsProvider checks Bitbucket before the GitHub owner/repo fallback", () => {
     expect(detectVcsProvider("https://bitbucket.org/ws/repo")).toBe("bitbucket");
+    expect(detectVcsProvider("bitbucket.org/acme/widgets")).toBe("bitbucket");
     expect(detectVcsProvider("ws/repo")).toBe("github");
   });
 
