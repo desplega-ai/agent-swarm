@@ -56,9 +56,10 @@ export function rbacContract(engine: ContractEngine): void {
 
     test("roles: lookups, value shape and name order", async () => {
       await addRole("r-z", "zeta", ["b.verb", "a.verb"]);
-      expect(await repo.findRoleByName("admin")).toEqual({
+      expect(await repo.findRoleByName("admin")).toMatchObject({
         id: ADMIN,
         name: "admin",
+        isBuiltin: 1,
         grantsAll: 1,
       });
       expect(await repo.findRoleByName("missing")).toBeNull();
@@ -70,6 +71,7 @@ export function rbacContract(engine: ContractEngine): void {
         description: null,
         isBuiltin: 0,
         grantsAll: 0,
+        sections: null,
         createdAt: ROLE_T0,
       });
       const perms = (await repo.listRolePermissions()).filter((p) => p.roleId === "r-z");
@@ -77,6 +79,115 @@ export function rbacContract(engine: ContractEngine): void {
         { roleId: "r-z", verb: "a.verb" },
         { roleId: "r-z", verb: "b.verb" },
       ]);
+    });
+
+    const customRole = {
+      id: "r-custom",
+      name: "custom",
+      description: "Original description",
+      sections: '["home"]',
+      verbs: ["x.read", "x.read", "x.write"],
+      actorUserId: null,
+    };
+
+    test("custom roles store and replace sections and verbs, then delete", async () => {
+      await addUser("u1");
+      await addUser("u2");
+      await repo.insertCustomRole({ ...customRole, actorUserId: "u1" });
+      await repo.attachUserRole("u1", customRole.id, null);
+      expect((await repo.listUserRoles("u1")).find((r) => r.id === customRole.id)).toMatchObject({
+        name: "custom",
+        description: "Original description",
+        sections: '["home"]',
+        isBuiltin: 0,
+        grantsAll: 0,
+      });
+      expect(await repo.listRoleVerbs(customRole.id)).toEqual(["x.read", "x.write"]);
+
+      const updated = {
+        ...customRole,
+        name: "renamed",
+        description: null,
+        sections: '["files"]',
+        verbs: ["x.read", "files.read"],
+        actorUserId: "u2",
+      };
+      expect(await repo.updateCustomRole(updated)).toBe(1);
+      expect((await repo.listRoles()).find((r) => r.id === customRole.id)).toMatchObject({
+        name: "renamed",
+        description: null,
+        sections: '["files"]',
+      });
+      expect(await repo.listRoleVerbs(customRole.id)).toEqual(["files.read", "x.read"]);
+      expect(
+        await storage.executor.get(sql`
+          SELECT created_by, updated_by FROM roles WHERE id = ${customRole.id}`),
+      ).toEqual({ created_by: "u1", updated_by: "u2" });
+      // A kept grant keeps its author. Only the added grant names the editor.
+      expect(
+        await storage.executor.query(sql`
+          SELECT verb, created_by FROM role_permissions
+          WHERE "roleId" = ${customRole.id} ORDER BY verb`),
+      ).toEqual([
+        { verb: "files.read", created_by: "u2" },
+        { verb: "x.read", created_by: "u1" },
+      ]);
+
+      // A failed verb insert rolls back the whole update.
+      await expect(
+        repo.updateCustomRole({
+          ...updated,
+          description: "lost",
+          verbs: [null as unknown as string],
+        }),
+      ).rejects.toThrow();
+      expect((await repo.listRoles()).find((r) => r.id === customRole.id)?.description).toBeNull();
+      expect(await repo.listRoleVerbs(customRole.id)).toEqual(["files.read", "x.read"]);
+
+      expect(await repo.updateCustomRole({ ...updated, verbs: [] })).toBe(1);
+      expect(await repo.listRoleVerbs(customRole.id)).toEqual([]);
+      await repo.detachUserRole("u1", customRole.id);
+      expect(await repo.deleteCustomRole(customRole.id)).toBe(1);
+      expect(await repo.findRoleByName("renamed")).toBeNull();
+      expect(await repo.deleteCustomRole(customRole.id)).toBe(0);
+      expect(await repo.updateCustomRole(updated)).toBe(0);
+    });
+
+    test("custom role writes never change or delete a built-in role", async () => {
+      const id = "rbac-role-requester";
+      const roles = await repo.listRoles();
+      const verbs = await repo.listRoleVerbs(id);
+      await expect(repo.insertCustomRole({ ...customRole, id })).rejects.toThrow();
+      await expect(repo.insertCustomRole({ ...customRole, name: "requester" })).rejects.toThrow();
+      expect(await repo.updateCustomRole({ ...customRole, id })).toBe(0);
+      expect(await repo.deleteCustomRole(id)).toBe(0);
+      expect(await repo.listRoles()).toEqual(roles);
+      expect(await repo.listRoleVerbs(id)).toEqual(verbs);
+    });
+
+    test("role holder count excludes deleted users, merge sources and agents", async () => {
+      await repo.insertCustomRole(customRole);
+      const roleId = customRole.id;
+      expect(await repo.countRoleHolders(roleId)).toBe(0);
+      for (const id of ["live", "deleted", "merged"]) {
+        await addUser(id);
+        await repo.attachUserRole(id, roleId, null);
+      }
+      expect(await repo.countRoleHolders(roleId)).toBe(3);
+      await users.deleteUser("deleted");
+      await users.markUserMergedInto("merged", "live", T0);
+      await addUser("agent-only");
+      await storage.executor.run(sql`
+        INSERT INTO principal_roles ("principalType", "principalId", "roleId")
+        VALUES ('agent', 'agent-only', ${roleId})`);
+      expect(await repo.countRoleHolders(roleId)).toBe(1);
+      await addUser("invited", "invited");
+      await repo.attachUserRole("invited", roleId, null);
+      expect(await repo.countRoleHolders(roleId)).toBe(2);
+      const counts = await repo.countAllRoleHolders();
+      expect(counts.get(roleId)).toBe(2);
+      expect(counts.get(ADMIN)).toBe(3);
+      expect(counts.get("rbac-role-requester")).toBe(0);
     });
 
     test("attach is idempotent, detach removes, user roles by name", async () => {
@@ -178,12 +289,23 @@ export function rbacContract(engine: ContractEngine): void {
     });
 
     test("built-in role seed: insert once, update only on drift, verbs in byte order", async () => {
-      const seed = { id: "ct-builtin", name: "ct-builtin", description: "d", grantsAll: false };
+      const seed = {
+        id: "ct-builtin",
+        name: "ct-builtin",
+        description: "d",
+        grantsAll: false,
+        sections: '["home"]',
+      };
       expect(await repo.insertBuiltinRole(seed)).toBe(1);
+      expect((await repo.listRoles()).find((r) => r.id === seed.id)?.sections).toBe('["home"]');
       expect(await repo.insertBuiltinRole(seed)).toBe(0);
       expect(await repo.insertBuiltinRole({ ...seed, id: "ct-other" })).toBe(0);
       expect(await repo.updateBuiltinRole(seed)).toBe(0);
       expect(await repo.updateBuiltinRole({ ...seed, description: "d2" })).toBe(1);
+      const seedWithoutSections = { ...seed, description: "d2", sections: null };
+      expect(await repo.updateBuiltinRole(seedWithoutSections)).toBe(1);
+      expect((await repo.listRoles()).find((r) => r.id === seed.id)?.sections).toBeNull();
+      expect(await repo.updateBuiltinRole(seedWithoutSections)).toBe(0);
       expect(await repo.findRoleIdentity({ id: "ct-builtin" })).toEqual({
         id: "ct-builtin",
         name: "ct-builtin",
@@ -208,8 +330,23 @@ export function rbacContract(engine: ContractEngine): void {
       await addUser("ct-u1");
       await addUser("ct-u2");
       const before = await repo.listUserRoles("ct-u1");
-      expect(await repo.attachRoleToRolelessUsers("ct-default")).toBe(before.length === 0 ? 2 : 0);
-      expect(await repo.attachRoleToRolelessUsers("ct-default")).toBe(0);
+      expect(await repo.attachRoleToRolelessUsers("ct-default")).toEqual(
+        before.length === 0 ? ["ct-u1", "ct-u2"] : [],
+      );
+      expect(await repo.attachRoleToRolelessUsers("ct-default")).toEqual([]);
+    });
+
+    test("restores a dropped default-role trigger", async () => {
+      await storage.executor.run(
+        engine.name === "postgres"
+          ? sql`DROP TRIGGER trg_users_default_role ON users`
+          : sql`DROP TRIGGER trg_users_default_role`,
+      );
+      await repo.ensureDefaultRoleTrigger();
+      await addUser("ct-restored-trigger");
+      expect((await repo.listUserRoles("ct-restored-trigger")).map(({ id }) => id)).toEqual([
+        ADMIN,
+      ]);
     });
   });
 }

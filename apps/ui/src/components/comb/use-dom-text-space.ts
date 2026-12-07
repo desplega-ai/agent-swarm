@@ -48,7 +48,7 @@ function attach(root: HTMLElement): SharedSpace {
  * The listener gets the current space at once, then every rebuild. Returns
  * the unsubscribe; the last one stops the observer.
  */
-export function subscribeTextSpace(root: HTMLElement, listener: Listener): () => void {
+function subscribeTextSpace(root: HTMLElement, listener: Listener): () => void {
   const entry = attach(root);
   entry.listeners.add(listener);
   listener(entry.space);

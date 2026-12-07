@@ -22,6 +22,7 @@ import {
 import {
   effectiveSource,
   isSourceThreadKey,
+  LEAD_SESSION_TASK_TYPE,
   NESTED_THREAD_MIN_ROOTS,
   SESSION_SOURCES,
   sessionThreadGroupKey,
@@ -129,6 +130,7 @@ function treeRules(): SessionTreeRules {
     agentTaskSources: AGENT_TASK_SOURCES,
     machineSources: MACHINE_SESSION_SOURCES,
     humanSystemTaskTypes: HUMAN_SYSTEM_TASK_TYPES,
+    leadSessionTaskType: LEAD_SESSION_TASK_TYPE,
   };
 }
 
@@ -347,12 +349,13 @@ export function legacySessionSummaryQuery(opts: SessionFilters = {}): SqlFragmen
 
 /** One page of the session list: root rows with their summary columns (see the repository). */
 export function listSessionPageRows<T>(
-  opts: SessionFilters & { triage?: string; limit?: number; offset?: number },
+  opts: SessionFilters & { triage?: string; limit?: number; offset?: number; slim?: boolean },
 ): Promise<T[]> {
   return sessionsRepo().listSessionPage<T>(treeRules(), summarySpec(opts), {
     snoozeFirst: opts.triage === "later",
     limit: opts.limit ?? 25,
     offset: opts.offset ?? 0,
+    slim: opts.slim,
   });
 }
 
@@ -558,7 +561,7 @@ export async function getSessionTree(
     if (row.needsYou) section.needsYou++;
   };
   for (const row of rows) {
-    const source = effectiveSource(row.key, row.source);
+    const source = effectiveSource(row.key, row.source, row.taskType);
     const rowThreadRoots = threadRoots.get(row.key) ?? 0;
     const key = sessionThreadGroupKey(row.key, rowThreadRoots);
     const groupedSchedule = row.scheduleId !== null && showsScheduleRuns(key);

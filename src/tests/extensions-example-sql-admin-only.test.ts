@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, mock, test } from "bun:test";
 import { closeDb, createAgent, createTaskExtended, createUser, initDb } from "../be/db";
+import { detachRole, setUserRoles } from "../be/rbac-roles";
 import * as contractRuntime from "../extensions/contract-runtime";
 import { executeReadOnlyQuery } from "../http/db-query";
 
@@ -39,10 +40,9 @@ beforeAll(async () => {
     status: "busy",
     capabilities: [],
   });
-  // Both users also get the RBAC admin role from trg_users_default_role; the gate
-  // must ignore it and read users.role.
-  const admin = await createUser({ name: "Admin", role: "Admin" });
-  const requester = await createUser({ name: "Requester", role: "engineer" });
+  const admin = await createUser({ name: "Admin", role: "engineer" });
+  const requester = await createUser({ name: "Requester", role: "admin" });
+  await setUserRoles(requester.id, ["requester"], null);
   requesterUserId = requester.id;
 
   const base = { agentId: agent.id, source: "mcp" as const };
@@ -141,7 +141,7 @@ describe("sql-admin-only extension", () => {
       reason: expect.stringContaining("db-query is restricted to admin task creators"),
     });
     expect(result.reason).toContain(requesterUserId);
-    expect(result.reason).toContain('"engineer"');
+    expect(result.reason).toContain("does not hold the RBAC admin role");
     expect(warns).toHaveLength(1);
   });
 
@@ -164,6 +164,7 @@ describe("sql-admin-only extension", () => {
       capabilities: [],
     });
     const user = await createUser({ name: "No role" });
+    await detachRole(user.id, "admin");
     const task = await createTaskExtended("no role task", {
       agentId: agent.id,
       source: "mcp",
@@ -172,7 +173,7 @@ describe("sql-admin-only extension", () => {
     const { ctx } = makeCtx();
     const result = await handler(call("db-query", task.id), ctx);
     expect(result.action).toBe("block");
-    expect(result.reason).toContain("role is not set");
+    expect(result.reason).toContain("does not hold the RBAC admin role");
   });
 
   // The runner sends a random correlation id as X-Source-Task-Id for sessions with

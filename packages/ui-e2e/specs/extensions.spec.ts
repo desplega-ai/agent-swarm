@@ -173,8 +173,9 @@ for (const mode of ["failed", "pending"] as const) {
     const isPerId = (url: URL) => url.pathname === prefix || url.pathname.startsWith(`${prefix}/`);
     let failing = false;
     let closed = false;
-    let bundleFailures = 0;
-    let held = 0;
+    // Per-id GETs the failing route has handled, i.e. refetches that are provably
+    // in flight. Their `request` event is reported before the route handler runs.
+    let started = 0;
     let release = () => {};
     const released = new Promise<void>((resolve) => {
       release = resolve;
@@ -188,11 +189,8 @@ for (const mode of ["failed", "pending"] as const) {
     // open first in pending mode.
     await page.route(isPerId, async (route) => {
       if (!failing || route.request().method() !== "GET") return route.continue();
-      if (mode === "pending") {
-        held += 1;
-        await released;
-      }
-      if (new URL(route.request().url()).pathname === prefix) bundleFailures += 1;
+      started += 1;
+      if (mode === "pending") await released;
       await route.fulfill({ status: 503, body: "unavailable" });
     });
     try {
@@ -206,10 +204,13 @@ for (const mode of ["failed", "pending"] as const) {
       await page.evaluate(() =>
         document.dispatchEvent(new Event("visibilitychange", { bubbles: true })),
       );
-      // Poll fast: the first retry is 1s out and must land after the close.
+      // Poll fast: the first retry is 1s out and must land after the close. Both
+      // modes wait for all three refetches (bundle, versions, runs), not just the
+      // first: they leave the browser a few ms apart, and Playwright reports a
+      // request's `request` event before the route handler sees it, so the handler
+      // counting all three is what proves the close happens after the last one.
       const fast = { intervals: [50] };
-      if (mode === "failed") await expect.poll(() => bundleFailures, fast).toBeGreaterThan(0);
-      else await expect.poll(() => held, fast).toBeGreaterThan(0);
+      await expect.poll(() => started, fast).toBeGreaterThanOrEqual(3);
 
       await page.keyboard.press("Escape");
       closed = true;

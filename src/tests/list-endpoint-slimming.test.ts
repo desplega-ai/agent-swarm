@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { unlink } from "node:fs/promises";
 import {
   closeDb,
@@ -20,9 +20,19 @@ import {
   updateAgentProfile,
 } from "../be/db";
 import { createModelProfile } from "../be/db/model-profiles";
+import { rowToAgentTaskSummary } from "../be/db/tasks/read";
 import type { Page, Workflow } from "../types";
 
 const TEST_DB_PATH = "./test-list-endpoint-slimming.sqlite";
+
+/** The full `agent_tasks` row, as the session page read it before it went slim. */
+async function rawTaskRow(id: string) {
+  const row = await getDbClient().get<Parameters<typeof rowToAgentTaskSummary>[0]>(
+    "SELECT * FROM agent_tasks WHERE id = ?",
+    [id],
+  );
+  return row!;
+}
 
 /**
  * Covers the list-endpoint payload slimming: every list query function returns
@@ -313,7 +323,7 @@ describe("list-endpoint slimming", () => {
       const rows = await getAllTasks({ agentId, limit: 50 }, opts);
       expect(rows.map((t) => t.task).sort()).toEqual(expected);
     }
-    // Session roots map the full text, so the JS skip must agree with the SQL one.
+    // Session roots read the same SQL cut, and the JS preview must agree with it.
     const sessions = await listRecentSessions({ limit: 200, slim: true });
     const roots = sessions.filter((s) => s.root.agentId === agentId).map((s) => s.root.task);
     expect(roots.sort()).toEqual(expected);
@@ -385,5 +395,45 @@ describe("list-endpoint slimming", () => {
     const fullSession = full.find((s) => s.root.task === longText);
     expect(fullSession).toBeDefined();
     expect(fullSession?.root.task).toBe(longText);
+
+    // The slim page reads only the list columns and maps the same root the r.* read did.
+    const root = await createTaskExtended(`root ${"R".repeat(5000)}`, {
+      agentId: "slim-agent-1",
+      tags: ["a", "b"],
+    });
+    await getDbClient().run(
+      `UPDATE agent_tasks SET progress = ?, output = ?, "failureReason" = ?, "providerMeta" = ? WHERE id = ?`,
+      ["working on it", "O".repeat(5000), "F".repeat(500), '{"x":1}', root.id],
+    );
+    const page = async (slim: boolean) => {
+      const client = getDbClient();
+      const spy = spyOn(client, "query");
+      try {
+        const sessions = slim
+          ? await listRecentSessions({ limit: 200, slim: true })
+          : await listRecentSessions({ limit: 200 });
+        const rows = (await Promise.all(spy.mock.results.map((r) => r.value))) as unknown[][];
+        return { session: sessions.find((s) => s.root.id === root.id)!, rows: rows.flat() };
+      } finally {
+        spy.mockRestore();
+      }
+    };
+    const slimPage = await page(true);
+    const fullPage = await page(false);
+    // The slim page row carries no blob the summary drops.
+    const pageRow = slimPage.rows.find((row) => (row as { id?: string }).id === root.id)!;
+    expect(pageRow).not.toHaveProperty("output");
+    expect(pageRow).not.toHaveProperty("failureReason");
+    expect(pageRow).not.toHaveProperty("providerMeta");
+    expect(fullPage.rows.find((row) => (row as { id?: string }).id === root.id)).toHaveProperty(
+      "output",
+    );
+    // Same root fields and values the r.* read produced.
+    expect(slimPage.session.root).toEqual(rowToAgentTaskSummary(await rawTaskRow(root.id)));
+    expect(slimPage.session.root.progress).toBe("working on it");
+    expect(slimPage.session.root.task).toBe(`root ${"R".repeat(295)}…`);
+    const { root: _slimRoot, ...slimRest } = slimPage.session;
+    const { root: _fullRoot, ...fullRest } = fullPage.session;
+    expect(slimRest).toEqual(fullRest);
   });
 });

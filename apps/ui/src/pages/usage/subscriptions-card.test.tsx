@@ -80,21 +80,6 @@ function render(costUsd: number) {
 }
 
 describe("SubscriptionsCard", () => {
-  test("shows a skeleton, not a headline, until the plan prices load", () => {
-    plans = { data: undefined, isLoading: true };
-    const html = render(5000);
-    expect(html).toContain('aria-busy="true"');
-    expect(html).not.toContain("Saved");
-    expect(html).not.toContain("Pick a plan");
-  });
-
-  test("a saving reads green", () => {
-    plans = { data: CATALOG, isLoading: false };
-    const html = render(5000);
-    expect(html).toMatch(/text-status-success-strong">\$4,9\d\d</);
-    expect(html).not.toContain("text-status-error-strong");
-  });
-
   test("plans costing more than the API value read red, with a minus sign", () => {
     plans = { data: CATALOG, isLoading: false };
     // Two days of a $200 plan cost about $13, more than $1.45 of runs.

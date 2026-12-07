@@ -104,7 +104,10 @@ export interface paths {
         /** Delete active session by task ID */
         delete: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Optional runner session ID guard so a finishing prior attempt cannot delete a newer reopened attempt's active session. */
+                    runnerSessionId?: string;
+                };
                 header?: never;
                 path: {
                     taskId: string;
@@ -710,6 +713,1669 @@ export interface paths {
                     };
                 };
                 /** @description A call with the same Idempotency-Key is still running */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/used-by": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Grant or revoke the 'used by' logo consent
+         * @description Records consent to show the organization's logo on agent-swarm.dev. A grant requires a valid contact email. It sends organization identity, contact details, and an optional quote to the proxy for manual review. This explicit admin action works when telemetry is off. A revoke clears the stored contact details and quote.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        granted: boolean;
+                        /** Format: email */
+                        contactEmail?: string;
+                        /** @enum {string} */
+                        contactFunction?: "engineer" | "eng_lead" | "founder" | "product" | "marketing" | "sales" | "research" | "ops" | "other";
+                        quote?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Consent recorded */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            granted: boolean;
+                            changedAt: string;
+                        };
+                    };
+                };
+                /** @description Invalid contact details, or missing organization name or website */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Only a config admin can change the consent */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description The telemetry proxy did not accept the consent */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ranking": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Public ranking state
+         * @description Whether this install can join the public agent-swarm.dev ranking (telemetry on, organization name and website set), whether it is opted in, and its stored listing. Only a config admin can read it.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Ranking state */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            eligible: boolean;
+                            missing: ("SWARM_ORG_NAME" | "SWARM_ORG_WEBSITE")[];
+                            telemetryOn: boolean;
+                            enabled: boolean;
+                            name: string | null;
+                            domain: string | null;
+                            listing: {
+                                /** @enum {number} */
+                                v: 1;
+                                name: string;
+                                domain: string;
+                                /** @enum {string} */
+                                category: "engineering" | "product" | "marketing" | "support" | "operations" | "other";
+                                subcategory: string | null;
+                                description: string | null;
+                                sourceCodeUrl: string | null;
+                                updatedAt: string;
+                            } | null;
+                            listingMatchesDomain: boolean;
+                            verifyUrl: string | null;
+                        };
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Only a config admin can read the ranking state */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ranking/opt-in": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Opt this install into the public ranking
+         * @description Builds the telemetry_ranking listing from the organization name and website plus the chosen category, stores it, turns PUBLIC_RANKING_ENABLED on and sends ranking.opted_in. That is the whole opt-in: the install shows on agent-swarm.dev/ranking at the next hourly refresh.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        category: "engineering" | "product" | "marketing" | "support" | "operations" | "other";
+                        subcategory?: string | null;
+                        description?: string | null;
+                        sourceCodeUrl?: string | null;
+                    };
+                };
+            };
+            responses: {
+                /** @description Opted in */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            domain: string;
+                            listing: {
+                                /** @enum {number} */
+                                v: 1;
+                                name: string;
+                                domain: string;
+                                /** @enum {string} */
+                                category: "engineering" | "product" | "marketing" | "support" | "operations" | "other";
+                                subcategory: string | null;
+                                description: string | null;
+                                sourceCodeUrl: string | null;
+                                updatedAt: string;
+                            };
+                            verifyUrl: string;
+                        };
+                    };
+                };
+                /** @description A listing field is invalid */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Only a config admin can opt in */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description telemetry_off: telemetry is off or the install has no ID. org_identity_missing: the organization name or website is not set (`missing` lists which). */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ranking/opt-out": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Leave the public ranking
+         * @description Turns PUBLIC_RANKING_ENABLED off and sends ranking.opted_out, so workers stop sending ranking.usage. The install leaves agent-swarm.dev/ranking at the next hourly refresh.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Opted out */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {boolean} */
+                            enabled: false;
+                        };
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Only a config admin can opt out */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/config/resolved": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get resolved config (merged global + agent + repo scopes) */
+        get: {
+            parameters: {
+                query?: {
+                    agentId?: string;
+                    repoId?: string;
+                    /** @description Return only the entry with this exact key. Omit to return every resolved entry. */
+                    key?: string;
+                    includeSecrets?: "true" | "false";
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Resolved config entries */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            configs: components["schemas"]["SwarmConfig"][];
+                            message?: string;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/config/env-presence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Check which of the given env var keys are currently set in process.env (presence only, no values) */
+        get: {
+            parameters: {
+                query: {
+                    keys: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Map of key -> boolean. Empty values are normally absent; an explicitly empty WORKFLOW_INPUT_ENV_ALLOWLIST or Slack icon setting counts as present. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            presence: {
+                                [key: string]: boolean;
+                            };
+                        };
+                    };
+                };
+                /** @description Validation error */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/config/reload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reload global swarm_config into process.env (override=true) and re-init integrations (Slack, GitHub, Linear, AgentMail) */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+            responses: {
+                /** @description Reload result */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {boolean} */
+                            success: true;
+                            configsLoaded: number;
+                            keysUpdated: string[];
+                            integrationsReinitialized: string[];
+                        };
+                    };
+                };
+                /** @description Reload failed */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/config/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get a single config entry by ID */
+        get: {
+            parameters: {
+                query?: {
+                    includeSecrets?: "true" | "false";
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Config entry */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SwarmConfig"] & {
+                            message?: string;
+                        };
+                    };
+                };
+                /** @description Config not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        /** Delete a config entry by ID (including legacy reserved rows for cleanup). Global-scope deletes auto-trigger an integrations reload. */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Config deleted */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {boolean} */
+                            success: true;
+                        };
+                    };
+                };
+                /** @description Config not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List config entries with optional filters */
+        get: {
+            parameters: {
+                query?: {
+                    scope?: string;
+                    scopeId?: string;
+                    /** @description Return only entries with this exact key. Omit to return every entry. */
+                    key?: string;
+                    includeSecrets?: "true" | "false";
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description List of config entries */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            configs: components["schemas"]["SwarmConfig"][];
+                            message?: string;
+                        };
+                    };
+                };
+            };
+        };
+        /** Create or update a config entry (reserved env-only keys are rejected). Global-scope writes auto-trigger an integrations reload (debounced ~250ms) so Slack/GitHub/Linear/Jira/AgentMail pick up new credentials without an explicit /api/config/reload call. */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        scope: "global" | "agent" | "repo";
+                        scopeId?: string | null;
+                        key: string;
+                        value?: unknown;
+                        isSecret?: boolean;
+                        envPath?: string | null;
+                        description?: string | null;
+                        /** @description Export this row into agent process env (default true on create, false for a few server-side secrets; omitted on update keeps the stored flag). Rejected as true for keys only the API server reads. */
+                        exportToEnv?: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description Config entry upserted */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SwarmConfig"];
+                    };
+                };
+                /** @description Validation error */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/approval-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List approval requests with optional filters
+         * @description Returns full approval requests by default. Pass `fields=slim` for the list-view shape: `questions`, `approvers`, `responses`, `resolutionReason` and `notificationChannels` are dropped and `questionCount` is added, plus `viewerCanRespond` on pending rows. Fetch one request in full via `GET /api/approval-requests/{id}`.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    status?: string;
+                    workflowRunId?: string;
+                    limit?: number | null;
+                    fields?: "full" | "slim";
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description List of approval requests */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            approvalRequests: {
+                                id: string;
+                                title: string;
+                                questions: {
+                                    id: string;
+                                    /** @enum {string} */
+                                    type: "approval" | "text" | "single-select" | "multi-select" | "boolean" | "config";
+                                    label: string;
+                                    required?: boolean;
+                                    description?: string;
+                                    placeholder?: string;
+                                    multiline?: boolean;
+                                    options?: {
+                                        value: string;
+                                        label: string;
+                                        description?: string;
+                                    }[];
+                                    minSelections?: number;
+                                    maxSelections?: number;
+                                    /** @description Select questions only: also offer "Other" with a free-text answer, stored as the typed string (one extra entry in a multi-select array) */
+                                    allowOther?: boolean;
+                                    defaultValue?: boolean;
+                                    /** @description Config question settings. Answers are written to swarm_config and replaced by a result that never holds a secret value. */
+                                    config?: {
+                                        /** @description The swarm config key to set, e.g. BITBUCKET_TOKEN */
+                                        key: string;
+                                        /**
+                                         * @description Config scope the value is written to
+                                         * @enum {string}
+                                         */
+                                        scope: "global" | "agent" | "repo";
+                                        /** @description Agent or repo id for agent/repo scope. From request-human-input, agent scope defaults to the calling agent; pass it explicitly when asking on behalf of another agent. */
+                                        scopeId?: string;
+                                        /** @description Store encrypted and never show the value (default true). An existing secret row always stays secret. */
+                                        isSecret?: boolean;
+                                        /**
+                                         * Format: uri
+                                         * @description Link shown next to the field, e.g. where to create the token
+                                         */
+                                        helpUrl?: string;
+                                        /** @description Allowed values for a non-secret key, rendered as a choice */
+                                        options?: {
+                                            value: string;
+                                            label: string;
+                                            description?: string;
+                                        }[];
+                                        /** @description Prefilled value for a non-secret key */
+                                        defaultValue?: string;
+                                    };
+                                }[];
+                                workflowRunId: string | null;
+                                workflowRunStepId: string | null;
+                                sourceTaskId: string | null;
+                                approvers: {
+                                    users?: string[];
+                                    /** @description RBAC role names. Users also need approval.respond. */
+                                    roles?: string[];
+                                    policy: "any" | "all" | {
+                                        min: number;
+                                    };
+                                };
+                                /** @enum {string} */
+                                status: "pending" | "approved" | "rejected" | "timeout" | "cancelled";
+                                responses: {
+                                    [key: string]: unknown;
+                                } | null;
+                                /** @description Every accepted answer, in order. A request with an `all` or `{ min: N }` policy stays pending until enough approve. */
+                                approvals: {
+                                    /** @description Who answered, from the credential: a user id, or `operator` for the shared key. */
+                                    responder: string;
+                                    approved: boolean;
+                                    responses: {
+                                        [key: string]: unknown;
+                                    };
+                                    /** @description The `respondedBy` the client sent. Unverified; display only. */
+                                    claimedRespondedBy?: string;
+                                    respondedAt: string;
+                                    /** @description Set when the answer came from a chat button: the channel and the platform user. */
+                                    via?: {
+                                        channel: string;
+                                        platformUserId: string;
+                                    };
+                                }[] | null;
+                                /** @description Quorum progress while the request is pending; null once it is resolved. */
+                                approvalProgress: {
+                                    /** @description Approvals that count toward the policy so far. */
+                                    approved: number;
+                                    /** @description Approvals the policy needs before the request resolves. */
+                                    required: number;
+                                } | null;
+                                /** @description Whether the caller is eligible to answer a pending request. */
+                                viewerCanRespond?: boolean;
+                                /** @description Who resolved the request, from the credential: a user id, `operator` for the shared key, or an agent id for a cancellation. */
+                                resolvedBy: string | null;
+                                resolvedAt: string | null;
+                                resolutionReason: string | null;
+                                timeoutSeconds: number | null;
+                                expiresAt: string | null;
+                                notificationChannels: {
+                                    /** @enum {string} */
+                                    channel: "slack" | "email" | "telegram";
+                                    target: string;
+                                    messageTs?: string;
+                                    /** @description Telegram: the Chat SDK thread the card was posted in. */
+                                    threadId?: string;
+                                    /** @description Telegram: the card's message id. */
+                                    messageId?: string;
+                                }[] | null;
+                                createdBy?: string;
+                                createdAt: string;
+                                updatedAt: string;
+                                /** @description Live state of each config question's key, by question id. Read at request time and never stored. `value` appears only for non-secret keys. */
+                                configState?: {
+                                    [key: string]: {
+                                        exists: boolean;
+                                        isSecret: boolean;
+                                        updatedAt: string | null;
+                                        /** @description Current value; present only for non-secret rows */
+                                        value?: string;
+                                    };
+                                };
+                            }[] | {
+                                id: string;
+                                title: string;
+                                workflowRunId: string | null;
+                                workflowRunStepId: string | null;
+                                sourceTaskId: string | null;
+                                /** @enum {string} */
+                                status: "pending" | "approved" | "rejected" | "timeout" | "cancelled";
+                                /** @description Quorum progress while the request is pending; null once it is resolved. */
+                                approvalProgress: {
+                                    /** @description Approvals that count toward the policy so far. */
+                                    approved: number;
+                                    /** @description Approvals the policy needs before the request resolves. */
+                                    required: number;
+                                } | null;
+                                /** @description Who resolved the request, from the credential: a user id, `operator` for the shared key, or an agent id for a cancellation. */
+                                resolvedBy: string | null;
+                                resolvedAt: string | null;
+                                timeoutSeconds: number | null;
+                                expiresAt: string | null;
+                                createdBy?: string;
+                                createdAt: string;
+                                updatedAt: string;
+                                questionCount: number;
+                                /** @description Pending rows only: whether the caller may answer, by the same rule as the respond route (a listed user or role, or no users and roles listed). */
+                                viewerCanRespond?: boolean;
+                            }[];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Create a new approval request */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        title: string;
+                        /** @description A request with a `config` question needs `approvers.policy: "any"`. The answer is written to swarm_config; the request stores only `{ key, scope, scopeId, isSecret, status, updatedAt }` (plus `value` for non-secret keys). */
+                        questions: {
+                            id: string;
+                            /** @enum {string} */
+                            type: "approval" | "text" | "single-select" | "multi-select" | "boolean" | "config";
+                            label?: string;
+                            /** @default true */
+                            required?: boolean;
+                            description?: string;
+                            placeholder?: string;
+                            multiline?: boolean;
+                            options?: {
+                                value: string;
+                                label: string;
+                                description?: string;
+                            }[];
+                            minSelections?: number;
+                            maxSelections?: number;
+                            /** @description Select questions only: also offer "Other" with a free-text answer, stored as the typed string (one extra entry in a multi-select array) */
+                            allowOther?: boolean;
+                            defaultValue?: boolean;
+                            /** @description Config question settings. Answers are written to swarm_config and replaced by a result that never holds a secret value. */
+                            config?: {
+                                /** @description The swarm config key to set, e.g. BITBUCKET_TOKEN */
+                                key: string;
+                                /**
+                                 * @description Config scope the value is written to
+                                 * @enum {string}
+                                 */
+                                scope: "global" | "agent" | "repo";
+                                /** @description Agent or repo id for agent/repo scope. From request-human-input, agent scope defaults to the calling agent; pass it explicitly when asking on behalf of another agent. */
+                                scopeId?: string;
+                                /** @description Store encrypted and never show the value (default true). An existing secret row always stays secret. */
+                                isSecret?: boolean;
+                                /**
+                                 * Format: uri
+                                 * @description Link shown next to the field, e.g. where to create the token
+                                 */
+                                helpUrl?: string;
+                                /** @description Allowed values for a non-secret key, rendered as a choice */
+                                options?: {
+                                    value: string;
+                                    label: string;
+                                    description?: string;
+                                }[];
+                                /** @description Prefilled value for a non-secret key */
+                                defaultValue?: string;
+                            };
+                        }[];
+                        approvers: {
+                            users?: string[];
+                            roles?: string[];
+                            policy: "any" | "all" | {
+                                min: number;
+                            };
+                        };
+                        /** Format: uuid */
+                        workflowRunId?: string;
+                        /** Format: uuid */
+                        workflowRunStepId?: string;
+                        /** Format: uuid */
+                        sourceTaskId?: string;
+                        /** @description Seconds until the request expires. After that the request becomes 'timeout' and you get a hitl-follow-up task. A request with no timeout is cancelled after APPROVAL_REQUEST_AUTO_CANCELLATION_DAYS days (default 7). */
+                        timeoutSeconds?: number;
+                        /** @description Where to announce the request. A Slack target (channel or user ID) gets a card with the title, the questions and a link to the dashboard page that answers it. Slack targets need a lead agent caller (403 otherwise). Email is not supported yet and is skipped. */
+                        notifications?: {
+                            /** @enum {string} */
+                            channel: "slack" | "email" | "telegram";
+                            target: string;
+                        }[];
+                    };
+                };
+            };
+            responses: {
+                /** @description Approval request created */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            approvalRequest: {
+                                id: string;
+                                title: string;
+                                questions: {
+                                    id: string;
+                                    /** @enum {string} */
+                                    type: "approval" | "text" | "single-select" | "multi-select" | "boolean" | "config";
+                                    label: string;
+                                    required?: boolean;
+                                    description?: string;
+                                    placeholder?: string;
+                                    multiline?: boolean;
+                                    options?: {
+                                        value: string;
+                                        label: string;
+                                        description?: string;
+                                    }[];
+                                    minSelections?: number;
+                                    maxSelections?: number;
+                                    /** @description Select questions only: also offer "Other" with a free-text answer, stored as the typed string (one extra entry in a multi-select array) */
+                                    allowOther?: boolean;
+                                    defaultValue?: boolean;
+                                    /** @description Config question settings. Answers are written to swarm_config and replaced by a result that never holds a secret value. */
+                                    config?: {
+                                        /** @description The swarm config key to set, e.g. BITBUCKET_TOKEN */
+                                        key: string;
+                                        /**
+                                         * @description Config scope the value is written to
+                                         * @enum {string}
+                                         */
+                                        scope: "global" | "agent" | "repo";
+                                        /** @description Agent or repo id for agent/repo scope. From request-human-input, agent scope defaults to the calling agent; pass it explicitly when asking on behalf of another agent. */
+                                        scopeId?: string;
+                                        /** @description Store encrypted and never show the value (default true). An existing secret row always stays secret. */
+                                        isSecret?: boolean;
+                                        /**
+                                         * Format: uri
+                                         * @description Link shown next to the field, e.g. where to create the token
+                                         */
+                                        helpUrl?: string;
+                                        /** @description Allowed values for a non-secret key, rendered as a choice */
+                                        options?: {
+                                            value: string;
+                                            label: string;
+                                            description?: string;
+                                        }[];
+                                        /** @description Prefilled value for a non-secret key */
+                                        defaultValue?: string;
+                                    };
+                                }[];
+                                workflowRunId: string | null;
+                                workflowRunStepId: string | null;
+                                sourceTaskId: string | null;
+                                approvers: {
+                                    users?: string[];
+                                    /** @description RBAC role names. Users also need approval.respond. */
+                                    roles?: string[];
+                                    policy: "any" | "all" | {
+                                        min: number;
+                                    };
+                                };
+                                /** @enum {string} */
+                                status: "pending" | "approved" | "rejected" | "timeout" | "cancelled";
+                                responses: {
+                                    [key: string]: unknown;
+                                } | null;
+                                /** @description Every accepted answer, in order. A request with an `all` or `{ min: N }` policy stays pending until enough approve. */
+                                approvals: {
+                                    /** @description Who answered, from the credential: a user id, or `operator` for the shared key. */
+                                    responder: string;
+                                    approved: boolean;
+                                    responses: {
+                                        [key: string]: unknown;
+                                    };
+                                    /** @description The `respondedBy` the client sent. Unverified; display only. */
+                                    claimedRespondedBy?: string;
+                                    respondedAt: string;
+                                    /** @description Set when the answer came from a chat button: the channel and the platform user. */
+                                    via?: {
+                                        channel: string;
+                                        platformUserId: string;
+                                    };
+                                }[] | null;
+                                /** @description Quorum progress while the request is pending; null once it is resolved. */
+                                approvalProgress: {
+                                    /** @description Approvals that count toward the policy so far. */
+                                    approved: number;
+                                    /** @description Approvals the policy needs before the request resolves. */
+                                    required: number;
+                                } | null;
+                                /** @description Whether the caller is eligible to answer a pending request. */
+                                viewerCanRespond?: boolean;
+                                /** @description Who resolved the request, from the credential: a user id, `operator` for the shared key, or an agent id for a cancellation. */
+                                resolvedBy: string | null;
+                                resolvedAt: string | null;
+                                resolutionReason: string | null;
+                                timeoutSeconds: number | null;
+                                expiresAt: string | null;
+                                notificationChannels: {
+                                    /** @enum {string} */
+                                    channel: "slack" | "email" | "telegram";
+                                    target: string;
+                                    messageTs?: string;
+                                    /** @description Telegram: the Chat SDK thread the card was posted in. */
+                                    threadId?: string;
+                                    /** @description Telegram: the card's message id. */
+                                    messageId?: string;
+                                }[] | null;
+                                createdBy?: string;
+                                createdAt: string;
+                                updatedAt: string;
+                                /** @description Live state of each config question's key, by question id. Read at request time and never stored. `value` appears only for non-secret keys. */
+                                configState?: {
+                                    [key: string]: {
+                                        exists: boolean;
+                                        isSecret: boolean;
+                                        updatedAt: string | null;
+                                        /** @description Current value; present only for non-secret rows */
+                                        value?: string;
+                                    };
+                                };
+                            };
+                            /** @description Listed roles that cannot respond. */
+                            warnings?: string[];
+                        };
+                    };
+                };
+                /** @description Validation error */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Slack notifications require a lead agent */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/approval-requests/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get approval request details
+         * @description Includes `configState` when the request has `config` questions: the live state of each target key, read now.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Approval request details */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            approvalRequest: {
+                                id: string;
+                                title: string;
+                                questions: {
+                                    id: string;
+                                    /** @enum {string} */
+                                    type: "approval" | "text" | "single-select" | "multi-select" | "boolean" | "config";
+                                    label: string;
+                                    required?: boolean;
+                                    description?: string;
+                                    placeholder?: string;
+                                    multiline?: boolean;
+                                    options?: {
+                                        value: string;
+                                        label: string;
+                                        description?: string;
+                                    }[];
+                                    minSelections?: number;
+                                    maxSelections?: number;
+                                    /** @description Select questions only: also offer "Other" with a free-text answer, stored as the typed string (one extra entry in a multi-select array) */
+                                    allowOther?: boolean;
+                                    defaultValue?: boolean;
+                                    /** @description Config question settings. Answers are written to swarm_config and replaced by a result that never holds a secret value. */
+                                    config?: {
+                                        /** @description The swarm config key to set, e.g. BITBUCKET_TOKEN */
+                                        key: string;
+                                        /**
+                                         * @description Config scope the value is written to
+                                         * @enum {string}
+                                         */
+                                        scope: "global" | "agent" | "repo";
+                                        /** @description Agent or repo id for agent/repo scope. From request-human-input, agent scope defaults to the calling agent; pass it explicitly when asking on behalf of another agent. */
+                                        scopeId?: string;
+                                        /** @description Store encrypted and never show the value (default true). An existing secret row always stays secret. */
+                                        isSecret?: boolean;
+                                        /**
+                                         * Format: uri
+                                         * @description Link shown next to the field, e.g. where to create the token
+                                         */
+                                        helpUrl?: string;
+                                        /** @description Allowed values for a non-secret key, rendered as a choice */
+                                        options?: {
+                                            value: string;
+                                            label: string;
+                                            description?: string;
+                                        }[];
+                                        /** @description Prefilled value for a non-secret key */
+                                        defaultValue?: string;
+                                    };
+                                }[];
+                                workflowRunId: string | null;
+                                workflowRunStepId: string | null;
+                                sourceTaskId: string | null;
+                                approvers: {
+                                    users?: string[];
+                                    /** @description RBAC role names. Users also need approval.respond. */
+                                    roles?: string[];
+                                    policy: "any" | "all" | {
+                                        min: number;
+                                    };
+                                };
+                                /** @enum {string} */
+                                status: "pending" | "approved" | "rejected" | "timeout" | "cancelled";
+                                responses: {
+                                    [key: string]: unknown;
+                                } | null;
+                                /** @description Every accepted answer, in order. A request with an `all` or `{ min: N }` policy stays pending until enough approve. */
+                                approvals: {
+                                    /** @description Who answered, from the credential: a user id, or `operator` for the shared key. */
+                                    responder: string;
+                                    approved: boolean;
+                                    responses: {
+                                        [key: string]: unknown;
+                                    };
+                                    /** @description The `respondedBy` the client sent. Unverified; display only. */
+                                    claimedRespondedBy?: string;
+                                    respondedAt: string;
+                                    /** @description Set when the answer came from a chat button: the channel and the platform user. */
+                                    via?: {
+                                        channel: string;
+                                        platformUserId: string;
+                                    };
+                                }[] | null;
+                                /** @description Quorum progress while the request is pending; null once it is resolved. */
+                                approvalProgress: {
+                                    /** @description Approvals that count toward the policy so far. */
+                                    approved: number;
+                                    /** @description Approvals the policy needs before the request resolves. */
+                                    required: number;
+                                } | null;
+                                /** @description Whether the caller is eligible to answer a pending request. */
+                                viewerCanRespond?: boolean;
+                                /** @description Who resolved the request, from the credential: a user id, `operator` for the shared key, or an agent id for a cancellation. */
+                                resolvedBy: string | null;
+                                resolvedAt: string | null;
+                                resolutionReason: string | null;
+                                timeoutSeconds: number | null;
+                                expiresAt: string | null;
+                                notificationChannels: {
+                                    /** @enum {string} */
+                                    channel: "slack" | "email" | "telegram";
+                                    target: string;
+                                    messageTs?: string;
+                                    /** @description Telegram: the Chat SDK thread the card was posted in. */
+                                    threadId?: string;
+                                    /** @description Telegram: the card's message id. */
+                                    messageId?: string;
+                                }[] | null;
+                                createdBy?: string;
+                                createdAt: string;
+                                updatedAt: string;
+                                /** @description Live state of each config question's key, by question id. Read at request time and never stored. `value` appears only for non-secret keys. */
+                                configState?: {
+                                    [key: string]: {
+                                        exists: boolean;
+                                        isSecret: boolean;
+                                        updatedAt: string | null;
+                                        /** @description Current value; present only for non-secret rows */
+                                        value?: string;
+                                    };
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/approval-requests/{id}/respond": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Submit a response to an approval request
+         * @description Only a person may answer: a user token, a page session signed for a user, or the shared key with no agent identity (recorded as `operator`). The responder is taken from the credential. When the request lists `approvers.users` or `approvers.roles`, a user must match a listed user or RBAC role and hold the approval.respond permission. A rejection resolves the request at once; approvals resolve it when the `any`, `all` or `{ min: N }` policy is met, and until then it stays pending with the answer recorded in `approvals`. A `config` question takes `{ action: "set", value }`, `{ action: "keep" }` (key must exist) or `{ action: "skip" }` (optional questions only); `set` also needs the config write permission. The value is written only when the request is approved, and the stored answer is the result, never a secret value.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        responses: {
+                            [key: string]: unknown;
+                        };
+                        /** @description Unverified display name. Stored as `claimedRespondedBy` on the answer; never used as the responder. */
+                        respondedBy?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Response recorded. `status` stays `pending` while the policy needs more approvals. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            approvalRequest: {
+                                id: string;
+                                title: string;
+                                questions: {
+                                    id: string;
+                                    /** @enum {string} */
+                                    type: "approval" | "text" | "single-select" | "multi-select" | "boolean" | "config";
+                                    label: string;
+                                    required?: boolean;
+                                    description?: string;
+                                    placeholder?: string;
+                                    multiline?: boolean;
+                                    options?: {
+                                        value: string;
+                                        label: string;
+                                        description?: string;
+                                    }[];
+                                    minSelections?: number;
+                                    maxSelections?: number;
+                                    /** @description Select questions only: also offer "Other" with a free-text answer, stored as the typed string (one extra entry in a multi-select array) */
+                                    allowOther?: boolean;
+                                    defaultValue?: boolean;
+                                    /** @description Config question settings. Answers are written to swarm_config and replaced by a result that never holds a secret value. */
+                                    config?: {
+                                        /** @description The swarm config key to set, e.g. BITBUCKET_TOKEN */
+                                        key: string;
+                                        /**
+                                         * @description Config scope the value is written to
+                                         * @enum {string}
+                                         */
+                                        scope: "global" | "agent" | "repo";
+                                        /** @description Agent or repo id for agent/repo scope. From request-human-input, agent scope defaults to the calling agent; pass it explicitly when asking on behalf of another agent. */
+                                        scopeId?: string;
+                                        /** @description Store encrypted and never show the value (default true). An existing secret row always stays secret. */
+                                        isSecret?: boolean;
+                                        /**
+                                         * Format: uri
+                                         * @description Link shown next to the field, e.g. where to create the token
+                                         */
+                                        helpUrl?: string;
+                                        /** @description Allowed values for a non-secret key, rendered as a choice */
+                                        options?: {
+                                            value: string;
+                                            label: string;
+                                            description?: string;
+                                        }[];
+                                        /** @description Prefilled value for a non-secret key */
+                                        defaultValue?: string;
+                                    };
+                                }[];
+                                workflowRunId: string | null;
+                                workflowRunStepId: string | null;
+                                sourceTaskId: string | null;
+                                approvers: {
+                                    users?: string[];
+                                    /** @description RBAC role names. Users also need approval.respond. */
+                                    roles?: string[];
+                                    policy: "any" | "all" | {
+                                        min: number;
+                                    };
+                                };
+                                /** @enum {string} */
+                                status: "pending" | "approved" | "rejected" | "timeout" | "cancelled";
+                                responses: {
+                                    [key: string]: unknown;
+                                } | null;
+                                /** @description Every accepted answer, in order. A request with an `all` or `{ min: N }` policy stays pending until enough approve. */
+                                approvals: {
+                                    /** @description Who answered, from the credential: a user id, or `operator` for the shared key. */
+                                    responder: string;
+                                    approved: boolean;
+                                    responses: {
+                                        [key: string]: unknown;
+                                    };
+                                    /** @description The `respondedBy` the client sent. Unverified; display only. */
+                                    claimedRespondedBy?: string;
+                                    respondedAt: string;
+                                    /** @description Set when the answer came from a chat button: the channel and the platform user. */
+                                    via?: {
+                                        channel: string;
+                                        platformUserId: string;
+                                    };
+                                }[] | null;
+                                /** @description Quorum progress while the request is pending; null once it is resolved. */
+                                approvalProgress: {
+                                    /** @description Approvals that count toward the policy so far. */
+                                    approved: number;
+                                    /** @description Approvals the policy needs before the request resolves. */
+                                    required: number;
+                                } | null;
+                                /** @description Whether the caller is eligible to answer a pending request. */
+                                viewerCanRespond?: boolean;
+                                /** @description Who resolved the request, from the credential: a user id, `operator` for the shared key, or an agent id for a cancellation. */
+                                resolvedBy: string | null;
+                                resolvedAt: string | null;
+                                resolutionReason: string | null;
+                                timeoutSeconds: number | null;
+                                expiresAt: string | null;
+                                notificationChannels: {
+                                    /** @enum {string} */
+                                    channel: "slack" | "email" | "telegram";
+                                    target: string;
+                                    messageTs?: string;
+                                    /** @description Telegram: the Chat SDK thread the card was posted in. */
+                                    threadId?: string;
+                                    /** @description Telegram: the card's message id. */
+                                    messageId?: string;
+                                }[] | null;
+                                createdBy?: string;
+                                createdAt: string;
+                                updatedAt: string;
+                                /** @description Live state of each config question's key, by question id. Read at request time and never stored. `value` appears only for non-secret keys. */
+                                configState?: {
+                                    [key: string]: {
+                                        exists: boolean;
+                                        isSecret: boolean;
+                                        updatedAt: string | null;
+                                        /** @description Current value; present only for non-secret rows */
+                                        value?: string;
+                                    };
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Validation error */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Caller is an agent, or is not one of the request's approvers */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Already resolved, or this responder already answered */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/approval-requests/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel a pending approval request */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        reason?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Request cancelled, or already cancelled. A request that gates a running or waiting workflow run cancels that run too. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            approvalRequest: {
+                                id: string;
+                                title: string;
+                                questions: {
+                                    id: string;
+                                    /** @enum {string} */
+                                    type: "approval" | "text" | "single-select" | "multi-select" | "boolean" | "config";
+                                    label: string;
+                                    required?: boolean;
+                                    description?: string;
+                                    placeholder?: string;
+                                    multiline?: boolean;
+                                    options?: {
+                                        value: string;
+                                        label: string;
+                                        description?: string;
+                                    }[];
+                                    minSelections?: number;
+                                    maxSelections?: number;
+                                    /** @description Select questions only: also offer "Other" with a free-text answer, stored as the typed string (one extra entry in a multi-select array) */
+                                    allowOther?: boolean;
+                                    defaultValue?: boolean;
+                                    /** @description Config question settings. Answers are written to swarm_config and replaced by a result that never holds a secret value. */
+                                    config?: {
+                                        /** @description The swarm config key to set, e.g. BITBUCKET_TOKEN */
+                                        key: string;
+                                        /**
+                                         * @description Config scope the value is written to
+                                         * @enum {string}
+                                         */
+                                        scope: "global" | "agent" | "repo";
+                                        /** @description Agent or repo id for agent/repo scope. From request-human-input, agent scope defaults to the calling agent; pass it explicitly when asking on behalf of another agent. */
+                                        scopeId?: string;
+                                        /** @description Store encrypted and never show the value (default true). An existing secret row always stays secret. */
+                                        isSecret?: boolean;
+                                        /**
+                                         * Format: uri
+                                         * @description Link shown next to the field, e.g. where to create the token
+                                         */
+                                        helpUrl?: string;
+                                        /** @description Allowed values for a non-secret key, rendered as a choice */
+                                        options?: {
+                                            value: string;
+                                            label: string;
+                                            description?: string;
+                                        }[];
+                                        /** @description Prefilled value for a non-secret key */
+                                        defaultValue?: string;
+                                    };
+                                }[];
+                                workflowRunId: string | null;
+                                workflowRunStepId: string | null;
+                                sourceTaskId: string | null;
+                                approvers: {
+                                    users?: string[];
+                                    /** @description RBAC role names. Users also need approval.respond. */
+                                    roles?: string[];
+                                    policy: "any" | "all" | {
+                                        min: number;
+                                    };
+                                };
+                                /** @enum {string} */
+                                status: "pending" | "approved" | "rejected" | "timeout" | "cancelled";
+                                responses: {
+                                    [key: string]: unknown;
+                                } | null;
+                                /** @description Every accepted answer, in order. A request with an `all` or `{ min: N }` policy stays pending until enough approve. */
+                                approvals: {
+                                    /** @description Who answered, from the credential: a user id, or `operator` for the shared key. */
+                                    responder: string;
+                                    approved: boolean;
+                                    responses: {
+                                        [key: string]: unknown;
+                                    };
+                                    /** @description The `respondedBy` the client sent. Unverified; display only. */
+                                    claimedRespondedBy?: string;
+                                    respondedAt: string;
+                                    /** @description Set when the answer came from a chat button: the channel and the platform user. */
+                                    via?: {
+                                        channel: string;
+                                        platformUserId: string;
+                                    };
+                                }[] | null;
+                                /** @description Quorum progress while the request is pending; null once it is resolved. */
+                                approvalProgress: {
+                                    /** @description Approvals that count toward the policy so far. */
+                                    approved: number;
+                                    /** @description Approvals the policy needs before the request resolves. */
+                                    required: number;
+                                } | null;
+                                /** @description Whether the caller is eligible to answer a pending request. */
+                                viewerCanRespond?: boolean;
+                                /** @description Who resolved the request, from the credential: a user id, `operator` for the shared key, or an agent id for a cancellation. */
+                                resolvedBy: string | null;
+                                resolvedAt: string | null;
+                                resolutionReason: string | null;
+                                timeoutSeconds: number | null;
+                                expiresAt: string | null;
+                                notificationChannels: {
+                                    /** @enum {string} */
+                                    channel: "slack" | "email" | "telegram";
+                                    target: string;
+                                    messageTs?: string;
+                                    /** @description Telegram: the Chat SDK thread the card was posted in. */
+                                    threadId?: string;
+                                    /** @description Telegram: the card's message id. */
+                                    messageId?: string;
+                                }[] | null;
+                                createdBy?: string;
+                                createdAt: string;
+                                updatedAt: string;
+                                /** @description Live state of each config question's key, by question id. Read at request time and never stored. `value` appears only for non-secret keys. */
+                                configState?: {
+                                    [key: string]: {
+                                        exists: boolean;
+                                        isSecret: boolean;
+                                        updatedAt: string | null;
+                                        /** @description Current value; present only for non-secret rows */
+                                        value?: string;
+                                    };
+                                };
+                            };
+                            alreadyCancelled: boolean;
+                            runCancelled: boolean;
+                        };
+                    };
+                };
+                /** @description Caller may not cancel this request */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Already resolved with approved, rejected, or timeout, or its expiresAt passed */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -3070,9 +4736,9 @@ export interface paths {
                         capabilities?: string[];
                         maxTasks?: number;
                         /** @enum {string} */
-                        provider?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx";
+                        provider?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity";
                         /** @enum {string} */
-                        harness_provider?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx";
+                        harness_provider?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity";
                         runtimeInstanceId?: string;
                         modelTierOverrides?: {
                             [key: string]: {
@@ -3168,7 +4834,7 @@ export interface paths {
                 content: {
                     "application/json": {
                         /** @enum {string} */
-                        harness_provider: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx";
+                        harness_provider: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity";
                     };
                 };
             };
@@ -3288,7 +4954,7 @@ export interface paths {
                 content: {
                     "application/json": {
                         /** @enum {string} */
-                        harness_provider: "claude" | "codex" | "pi" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx";
+                        harness_provider: "claude" | "codex" | "pi" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity";
                         model?: string | null;
                         /** @default false */
                         allow_custom_model?: boolean;
@@ -3705,6 +5371,15 @@ export interface paths {
                         };
                     };
                 };
+                /** @description A person without 'agent.setup-script.write' changed the setup script */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
                 /** @description Agent not found, or changedByAgentId names no agent */
                 404: {
                     headers: {
@@ -3851,9 +5526,9 @@ export interface paths {
                             status: "idle" | "busy" | "offline" | "waiting_for_credentials";
                             missing: string[];
                             /** @enum {string|null} */
-                            provider: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | null;
+                            provider: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | null;
                             /** @enum {string|null} */
-                            harnessProvider: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | null;
+                            harnessProvider: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | null;
                             credStatus: components["schemas"]["AgentCredStatus"] | null;
                             lastCheckedAt: string;
                         };
@@ -4022,9 +5697,9 @@ export interface paths {
                                 status: "idle" | "busy" | "offline" | "waiting_for_credentials";
                                 missing: string[];
                                 /** @enum {string|null} */
-                                provider: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | null;
+                                provider: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | null;
                                 /** @enum {string|null} */
-                                harnessProvider: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | null;
+                                harnessProvider: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | null;
                                 credStatus: components["schemas"]["AgentCredStatus"] | null;
                                 lastCheckedAt: string;
                             }[];
@@ -4035,1620 +5710,6 @@ export interface paths {
         };
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/used-by": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Grant or revoke the 'used by' logo consent
-         * @description Records consent to show the organization's logo on agent-swarm.dev. A grant requires a valid contact email. It sends organization identity, contact details, and an optional quote to the proxy for manual review. This explicit admin action works when telemetry is off. A revoke clears the stored contact details and quote.
-         */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: {
-                content: {
-                    "application/json": {
-                        granted: boolean;
-                        /** Format: email */
-                        contactEmail?: string;
-                        /** @enum {string} */
-                        contactFunction?: "engineer" | "eng_lead" | "founder" | "product" | "marketing" | "sales" | "research" | "ops" | "other";
-                        quote?: string;
-                    };
-                };
-            };
-            responses: {
-                /** @description Consent recorded */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            granted: boolean;
-                            changedAt: string;
-                        };
-                    };
-                };
-                /** @description Invalid contact details, or missing organization name or website */
-                400: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-                /** @description Unauthorized */
-                401: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-                /** @description Only a config admin can change the consent */
-                403: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-                /** @description The telemetry proxy did not accept the consent */
-                502: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/ranking": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Public ranking state
-         * @description Whether this install can join the public agent-swarm.dev ranking (telemetry on, organization name and website set), whether it is opted in, and its stored listing. Only a config admin can read it.
-         */
-        get: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Ranking state */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            eligible: boolean;
-                            missing: ("SWARM_ORG_NAME" | "SWARM_ORG_WEBSITE")[];
-                            telemetryOn: boolean;
-                            enabled: boolean;
-                            name: string | null;
-                            domain: string | null;
-                            listing: {
-                                /** @enum {number} */
-                                v: 1;
-                                name: string;
-                                domain: string;
-                                /** @enum {string} */
-                                category: "engineering" | "product" | "marketing" | "support" | "operations" | "other";
-                                subcategory: string | null;
-                                description: string | null;
-                                sourceCodeUrl: string | null;
-                                updatedAt: string;
-                            } | null;
-                            listingMatchesDomain: boolean;
-                            verifyUrl: string | null;
-                        };
-                    };
-                };
-                /** @description Unauthorized */
-                401: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-                /** @description Only a config admin can read the ranking state */
-                403: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-            };
-        };
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/ranking/opt-in": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Opt this install into the public ranking
-         * @description Builds the telemetry_ranking listing from the organization name and website plus the chosen category, stores it, turns PUBLIC_RANKING_ENABLED on and sends ranking.opted_in. That is the whole opt-in: the install shows on agent-swarm.dev/ranking at the next hourly refresh.
-         */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: {
-                content: {
-                    "application/json": {
-                        /** @enum {string} */
-                        category: "engineering" | "product" | "marketing" | "support" | "operations" | "other";
-                        subcategory?: string | null;
-                        description?: string | null;
-                        sourceCodeUrl?: string | null;
-                    };
-                };
-            };
-            responses: {
-                /** @description Opted in */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            domain: string;
-                            listing: {
-                                /** @enum {number} */
-                                v: 1;
-                                name: string;
-                                domain: string;
-                                /** @enum {string} */
-                                category: "engineering" | "product" | "marketing" | "support" | "operations" | "other";
-                                subcategory: string | null;
-                                description: string | null;
-                                sourceCodeUrl: string | null;
-                                updatedAt: string;
-                            };
-                            verifyUrl: string;
-                        };
-                    };
-                };
-                /** @description A listing field is invalid */
-                400: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-                /** @description Unauthorized */
-                401: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-                /** @description Only a config admin can opt in */
-                403: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-                /** @description telemetry_off: telemetry is off or the install has no ID. org_identity_missing: the organization name or website is not set (`missing` lists which). */
-                409: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/ranking/opt-out": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Leave the public ranking
-         * @description Turns PUBLIC_RANKING_ENABLED off and sends ranking.opted_out, so workers stop sending ranking.usage. The install leaves agent-swarm.dev/ranking at the next hourly refresh.
-         */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Opted out */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            /** @enum {boolean} */
-                            enabled: false;
-                        };
-                    };
-                };
-                /** @description Unauthorized */
-                401: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-                /** @description Only a config admin can opt out */
-                403: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/config/resolved": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get resolved config (merged global + agent + repo scopes) */
-        get: {
-            parameters: {
-                query?: {
-                    agentId?: string;
-                    repoId?: string;
-                    /** @description Return only the entry with this exact key. Omit to return every resolved entry. */
-                    key?: string;
-                    includeSecrets?: "true" | "false";
-                };
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Resolved config entries */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            configs: components["schemas"]["SwarmConfig"][];
-                            message?: string;
-                        };
-                    };
-                };
-            };
-        };
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/config/env-presence": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Check which of the given env var keys are currently set in process.env (presence only, no values) */
-        get: {
-            parameters: {
-                query: {
-                    keys: string;
-                };
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Map of key -> boolean. Empty values are normally absent; an explicitly empty WORKFLOW_INPUT_ENV_ALLOWLIST or Slack icon setting counts as present. */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            presence: {
-                                [key: string]: boolean;
-                            };
-                        };
-                    };
-                };
-                /** @description Validation error */
-                400: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-            };
-        };
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/config/reload": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Reload global swarm_config into process.env (override=true) and re-init integrations (Slack, GitHub, Linear, AgentMail) */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: {
-                content: {
-                    "application/json": Record<string, never>;
-                };
-            };
-            responses: {
-                /** @description Reload result */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            /** @enum {boolean} */
-                            success: true;
-                            configsLoaded: number;
-                            keysUpdated: string[];
-                            integrationsReinitialized: string[];
-                        };
-                    };
-                };
-                /** @description Reload failed */
-                500: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/config/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get a single config entry by ID */
-        get: {
-            parameters: {
-                query?: {
-                    includeSecrets?: "true" | "false";
-                };
-                header?: never;
-                path: {
-                    id: string;
-                };
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Config entry */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["SwarmConfig"] & {
-                            message?: string;
-                        };
-                    };
-                };
-                /** @description Config not found */
-                404: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-            };
-        };
-        put?: never;
-        post?: never;
-        /** Delete a config entry by ID (including legacy reserved rows for cleanup). Global-scope deletes auto-trigger an integrations reload. */
-        delete: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    id: string;
-                };
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Config deleted */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            /** @enum {boolean} */
-                            success: true;
-                        };
-                    };
-                };
-                /** @description Config not found */
-                404: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-            };
-        };
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/config": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List config entries with optional filters */
-        get: {
-            parameters: {
-                query?: {
-                    scope?: string;
-                    scopeId?: string;
-                    /** @description Return only entries with this exact key. Omit to return every entry. */
-                    key?: string;
-                    includeSecrets?: "true" | "false";
-                };
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description List of config entries */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            configs: components["schemas"]["SwarmConfig"][];
-                            message?: string;
-                        };
-                    };
-                };
-            };
-        };
-        /** Create or update a config entry (reserved env-only keys are rejected). Global-scope writes auto-trigger an integrations reload (debounced ~250ms) so Slack/GitHub/Linear/Jira/AgentMail pick up new credentials without an explicit /api/config/reload call. */
-        put: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: {
-                content: {
-                    "application/json": {
-                        /** @enum {string} */
-                        scope: "global" | "agent" | "repo";
-                        scopeId?: string | null;
-                        key: string;
-                        value?: unknown;
-                        isSecret?: boolean;
-                        envPath?: string | null;
-                        description?: string | null;
-                        /** @description Export this row into agent process env (default true on create, false for a few server-side secrets; omitted on update keeps the stored flag). Rejected as true for keys only the API server reads. */
-                        exportToEnv?: boolean;
-                    };
-                };
-            };
-            responses: {
-                /** @description Config entry upserted */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["SwarmConfig"];
-                    };
-                };
-                /** @description Validation error */
-                400: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-            };
-        };
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/approval-requests": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List approval requests with optional filters
-         * @description Returns full approval requests by default. Pass `fields=slim` for the list-view shape: `questions`, `approvers`, `responses`, `resolutionReason` and `notificationChannels` are dropped and `questionCount` is added, plus `viewerCanRespond` on pending rows. Fetch one request in full via `GET /api/approval-requests/{id}`.
-         */
-        get: {
-            parameters: {
-                query?: {
-                    status?: string;
-                    workflowRunId?: string;
-                    limit?: number | null;
-                    fields?: "full" | "slim";
-                };
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description List of approval requests */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            approvalRequests: {
-                                id: string;
-                                title: string;
-                                questions: {
-                                    id: string;
-                                    /** @enum {string} */
-                                    type: "approval" | "text" | "single-select" | "multi-select" | "boolean" | "config";
-                                    label: string;
-                                    required?: boolean;
-                                    description?: string;
-                                    placeholder?: string;
-                                    multiline?: boolean;
-                                    options?: {
-                                        value: string;
-                                        label: string;
-                                        description?: string;
-                                    }[];
-                                    minSelections?: number;
-                                    maxSelections?: number;
-                                    defaultValue?: boolean;
-                                    /** @description Config question settings. Answers are written to swarm_config and replaced by a result that never holds a secret value. */
-                                    config?: {
-                                        /** @description The swarm config key to set, e.g. BITBUCKET_TOKEN */
-                                        key: string;
-                                        /**
-                                         * @description Config scope the value is written to
-                                         * @enum {string}
-                                         */
-                                        scope: "global" | "agent" | "repo";
-                                        /** @description Agent or repo id for agent/repo scope. From request-human-input, agent scope defaults to the calling agent; pass it explicitly when asking on behalf of another agent. */
-                                        scopeId?: string;
-                                        /** @description Store encrypted and never show the value (default true). An existing secret row always stays secret. */
-                                        isSecret?: boolean;
-                                        /**
-                                         * Format: uri
-                                         * @description Link shown next to the field, e.g. where to create the token
-                                         */
-                                        helpUrl?: string;
-                                        /** @description Allowed values for a non-secret key, rendered as a choice */
-                                        options?: {
-                                            value: string;
-                                            label: string;
-                                            description?: string;
-                                        }[];
-                                        /** @description Prefilled value for a non-secret key */
-                                        defaultValue?: string;
-                                    };
-                                }[];
-                                workflowRunId: string | null;
-                                workflowRunStepId: string | null;
-                                sourceTaskId: string | null;
-                                approvers: {
-                                    users?: string[];
-                                    roles?: string[];
-                                    policy: "any" | "all" | {
-                                        min: number;
-                                    };
-                                };
-                                /** @enum {string} */
-                                status: "pending" | "approved" | "rejected" | "timeout" | "cancelled";
-                                responses: {
-                                    [key: string]: unknown;
-                                } | null;
-                                /** @description Every accepted answer, in order. A request with an `all` or `{ min: N }` policy stays pending until enough approve. */
-                                approvals: {
-                                    /** @description Who answered, from the credential: a user id, or `operator` for the shared key. */
-                                    responder: string;
-                                    approved: boolean;
-                                    responses: {
-                                        [key: string]: unknown;
-                                    };
-                                    /** @description The `respondedBy` the client sent. Unverified; display only. */
-                                    claimedRespondedBy?: string;
-                                    respondedAt: string;
-                                    /** @description Set when the answer came from a chat button: the channel and the platform user. */
-                                    via?: {
-                                        channel: string;
-                                        platformUserId: string;
-                                    };
-                                }[] | null;
-                                /** @description Quorum progress while the request is pending; null once it is resolved. */
-                                approvalProgress: {
-                                    /** @description Approvals that count toward the policy so far. */
-                                    approved: number;
-                                    /** @description Approvals the policy needs before the request resolves. */
-                                    required: number;
-                                } | null;
-                                /** @description Who resolved the request, from the credential: a user id, `operator` for the shared key, or an agent id for a cancellation. */
-                                resolvedBy: string | null;
-                                resolvedAt: string | null;
-                                resolutionReason: string | null;
-                                timeoutSeconds: number | null;
-                                expiresAt: string | null;
-                                notificationChannels: {
-                                    /** @enum {string} */
-                                    channel: "slack" | "email";
-                                    target: string;
-                                    messageTs?: string;
-                                }[] | null;
-                                createdBy?: string;
-                                createdAt: string;
-                                updatedAt: string;
-                                /** @description Live state of each config question's key, by question id. Read at request time and never stored. `value` appears only for non-secret keys. */
-                                configState?: {
-                                    [key: string]: {
-                                        exists: boolean;
-                                        isSecret: boolean;
-                                        updatedAt: string | null;
-                                        /** @description Current value; present only for non-secret rows */
-                                        value?: string;
-                                    };
-                                };
-                            }[] | {
-                                id: string;
-                                title: string;
-                                workflowRunId: string | null;
-                                workflowRunStepId: string | null;
-                                sourceTaskId: string | null;
-                                /** @enum {string} */
-                                status: "pending" | "approved" | "rejected" | "timeout" | "cancelled";
-                                /** @description Quorum progress while the request is pending; null once it is resolved. */
-                                approvalProgress: {
-                                    /** @description Approvals that count toward the policy so far. */
-                                    approved: number;
-                                    /** @description Approvals the policy needs before the request resolves. */
-                                    required: number;
-                                } | null;
-                                /** @description Who resolved the request, from the credential: a user id, `operator` for the shared key, or an agent id for a cancellation. */
-                                resolvedBy: string | null;
-                                resolvedAt: string | null;
-                                timeoutSeconds: number | null;
-                                expiresAt: string | null;
-                                createdBy?: string;
-                                createdAt: string;
-                                updatedAt: string;
-                                questionCount: number;
-                                /** @description Pending rows only: whether the caller may answer, by the same rule as the respond route (a listed user or role, or no users and roles listed). */
-                                viewerCanRespond?: boolean;
-                            }[];
-                        };
-                    };
-                };
-            };
-        };
-        put?: never;
-        /** Create a new approval request */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: {
-                content: {
-                    "application/json": {
-                        title: string;
-                        /** @description A request with a `config` question needs `approvers.policy: "any"`. The answer is written to swarm_config; the request stores only `{ key, scope, scopeId, isSecret, status, updatedAt }` (plus `value` for non-secret keys). */
-                        questions: {
-                            id: string;
-                            /** @enum {string} */
-                            type: "approval" | "text" | "single-select" | "multi-select" | "boolean" | "config";
-                            label?: string;
-                            /** @default true */
-                            required?: boolean;
-                            description?: string;
-                            placeholder?: string;
-                            multiline?: boolean;
-                            options?: {
-                                value: string;
-                                label: string;
-                                description?: string;
-                            }[];
-                            minSelections?: number;
-                            maxSelections?: number;
-                            defaultValue?: boolean;
-                            /** @description Config question settings. Answers are written to swarm_config and replaced by a result that never holds a secret value. */
-                            config?: {
-                                /** @description The swarm config key to set, e.g. BITBUCKET_TOKEN */
-                                key: string;
-                                /**
-                                 * @description Config scope the value is written to
-                                 * @enum {string}
-                                 */
-                                scope: "global" | "agent" | "repo";
-                                /** @description Agent or repo id for agent/repo scope. From request-human-input, agent scope defaults to the calling agent; pass it explicitly when asking on behalf of another agent. */
-                                scopeId?: string;
-                                /** @description Store encrypted and never show the value (default true). An existing secret row always stays secret. */
-                                isSecret?: boolean;
-                                /**
-                                 * Format: uri
-                                 * @description Link shown next to the field, e.g. where to create the token
-                                 */
-                                helpUrl?: string;
-                                /** @description Allowed values for a non-secret key, rendered as a choice */
-                                options?: {
-                                    value: string;
-                                    label: string;
-                                    description?: string;
-                                }[];
-                                /** @description Prefilled value for a non-secret key */
-                                defaultValue?: string;
-                            };
-                        }[];
-                        approvers: {
-                            users?: string[];
-                            roles?: string[];
-                            policy: "any" | "all" | {
-                                min: number;
-                            };
-                        };
-                        /** Format: uuid */
-                        workflowRunId?: string;
-                        /** Format: uuid */
-                        workflowRunStepId?: string;
-                        /** Format: uuid */
-                        sourceTaskId?: string;
-                        /** @description Seconds until the request expires. After that the request becomes 'timeout' and you get a hitl-follow-up task. A request with no timeout is cancelled after APPROVAL_REQUEST_AUTO_CANCELLATION_DAYS days (default 7). */
-                        timeoutSeconds?: number;
-                        /** @description Where to announce the request. A Slack target (channel or user ID) gets a card with the title, the questions and a link to the dashboard page that answers it. Slack targets need a lead agent caller (403 otherwise). Email is not supported yet and is skipped. */
-                        notifications?: {
-                            /** @enum {string} */
-                            channel: "slack" | "email";
-                            target: string;
-                        }[];
-                    };
-                };
-            };
-            responses: {
-                /** @description Approval request created */
-                201: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            approvalRequest: {
-                                id: string;
-                                title: string;
-                                questions: {
-                                    id: string;
-                                    /** @enum {string} */
-                                    type: "approval" | "text" | "single-select" | "multi-select" | "boolean" | "config";
-                                    label: string;
-                                    required?: boolean;
-                                    description?: string;
-                                    placeholder?: string;
-                                    multiline?: boolean;
-                                    options?: {
-                                        value: string;
-                                        label: string;
-                                        description?: string;
-                                    }[];
-                                    minSelections?: number;
-                                    maxSelections?: number;
-                                    defaultValue?: boolean;
-                                    /** @description Config question settings. Answers are written to swarm_config and replaced by a result that never holds a secret value. */
-                                    config?: {
-                                        /** @description The swarm config key to set, e.g. BITBUCKET_TOKEN */
-                                        key: string;
-                                        /**
-                                         * @description Config scope the value is written to
-                                         * @enum {string}
-                                         */
-                                        scope: "global" | "agent" | "repo";
-                                        /** @description Agent or repo id for agent/repo scope. From request-human-input, agent scope defaults to the calling agent; pass it explicitly when asking on behalf of another agent. */
-                                        scopeId?: string;
-                                        /** @description Store encrypted and never show the value (default true). An existing secret row always stays secret. */
-                                        isSecret?: boolean;
-                                        /**
-                                         * Format: uri
-                                         * @description Link shown next to the field, e.g. where to create the token
-                                         */
-                                        helpUrl?: string;
-                                        /** @description Allowed values for a non-secret key, rendered as a choice */
-                                        options?: {
-                                            value: string;
-                                            label: string;
-                                            description?: string;
-                                        }[];
-                                        /** @description Prefilled value for a non-secret key */
-                                        defaultValue?: string;
-                                    };
-                                }[];
-                                workflowRunId: string | null;
-                                workflowRunStepId: string | null;
-                                sourceTaskId: string | null;
-                                approvers: {
-                                    users?: string[];
-                                    roles?: string[];
-                                    policy: "any" | "all" | {
-                                        min: number;
-                                    };
-                                };
-                                /** @enum {string} */
-                                status: "pending" | "approved" | "rejected" | "timeout" | "cancelled";
-                                responses: {
-                                    [key: string]: unknown;
-                                } | null;
-                                /** @description Every accepted answer, in order. A request with an `all` or `{ min: N }` policy stays pending until enough approve. */
-                                approvals: {
-                                    /** @description Who answered, from the credential: a user id, or `operator` for the shared key. */
-                                    responder: string;
-                                    approved: boolean;
-                                    responses: {
-                                        [key: string]: unknown;
-                                    };
-                                    /** @description The `respondedBy` the client sent. Unverified; display only. */
-                                    claimedRespondedBy?: string;
-                                    respondedAt: string;
-                                    /** @description Set when the answer came from a chat button: the channel and the platform user. */
-                                    via?: {
-                                        channel: string;
-                                        platformUserId: string;
-                                    };
-                                }[] | null;
-                                /** @description Quorum progress while the request is pending; null once it is resolved. */
-                                approvalProgress: {
-                                    /** @description Approvals that count toward the policy so far. */
-                                    approved: number;
-                                    /** @description Approvals the policy needs before the request resolves. */
-                                    required: number;
-                                } | null;
-                                /** @description Who resolved the request, from the credential: a user id, `operator` for the shared key, or an agent id for a cancellation. */
-                                resolvedBy: string | null;
-                                resolvedAt: string | null;
-                                resolutionReason: string | null;
-                                timeoutSeconds: number | null;
-                                expiresAt: string | null;
-                                notificationChannels: {
-                                    /** @enum {string} */
-                                    channel: "slack" | "email";
-                                    target: string;
-                                    messageTs?: string;
-                                }[] | null;
-                                createdBy?: string;
-                                createdAt: string;
-                                updatedAt: string;
-                                /** @description Live state of each config question's key, by question id. Read at request time and never stored. `value` appears only for non-secret keys. */
-                                configState?: {
-                                    [key: string]: {
-                                        exists: boolean;
-                                        isSecret: boolean;
-                                        updatedAt: string | null;
-                                        /** @description Current value; present only for non-secret rows */
-                                        value?: string;
-                                    };
-                                };
-                            };
-                        };
-                    };
-                };
-                /** @description Validation error */
-                400: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-                /** @description Slack notifications require a lead agent */
-                403: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/approval-requests/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get approval request details
-         * @description Includes `configState` when the request has `config` questions: the live state of each target key, read now.
-         */
-        get: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    id: string;
-                };
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Approval request details */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            approvalRequest: {
-                                id: string;
-                                title: string;
-                                questions: {
-                                    id: string;
-                                    /** @enum {string} */
-                                    type: "approval" | "text" | "single-select" | "multi-select" | "boolean" | "config";
-                                    label: string;
-                                    required?: boolean;
-                                    description?: string;
-                                    placeholder?: string;
-                                    multiline?: boolean;
-                                    options?: {
-                                        value: string;
-                                        label: string;
-                                        description?: string;
-                                    }[];
-                                    minSelections?: number;
-                                    maxSelections?: number;
-                                    defaultValue?: boolean;
-                                    /** @description Config question settings. Answers are written to swarm_config and replaced by a result that never holds a secret value. */
-                                    config?: {
-                                        /** @description The swarm config key to set, e.g. BITBUCKET_TOKEN */
-                                        key: string;
-                                        /**
-                                         * @description Config scope the value is written to
-                                         * @enum {string}
-                                         */
-                                        scope: "global" | "agent" | "repo";
-                                        /** @description Agent or repo id for agent/repo scope. From request-human-input, agent scope defaults to the calling agent; pass it explicitly when asking on behalf of another agent. */
-                                        scopeId?: string;
-                                        /** @description Store encrypted and never show the value (default true). An existing secret row always stays secret. */
-                                        isSecret?: boolean;
-                                        /**
-                                         * Format: uri
-                                         * @description Link shown next to the field, e.g. where to create the token
-                                         */
-                                        helpUrl?: string;
-                                        /** @description Allowed values for a non-secret key, rendered as a choice */
-                                        options?: {
-                                            value: string;
-                                            label: string;
-                                            description?: string;
-                                        }[];
-                                        /** @description Prefilled value for a non-secret key */
-                                        defaultValue?: string;
-                                    };
-                                }[];
-                                workflowRunId: string | null;
-                                workflowRunStepId: string | null;
-                                sourceTaskId: string | null;
-                                approvers: {
-                                    users?: string[];
-                                    roles?: string[];
-                                    policy: "any" | "all" | {
-                                        min: number;
-                                    };
-                                };
-                                /** @enum {string} */
-                                status: "pending" | "approved" | "rejected" | "timeout" | "cancelled";
-                                responses: {
-                                    [key: string]: unknown;
-                                } | null;
-                                /** @description Every accepted answer, in order. A request with an `all` or `{ min: N }` policy stays pending until enough approve. */
-                                approvals: {
-                                    /** @description Who answered, from the credential: a user id, or `operator` for the shared key. */
-                                    responder: string;
-                                    approved: boolean;
-                                    responses: {
-                                        [key: string]: unknown;
-                                    };
-                                    /** @description The `respondedBy` the client sent. Unverified; display only. */
-                                    claimedRespondedBy?: string;
-                                    respondedAt: string;
-                                    /** @description Set when the answer came from a chat button: the channel and the platform user. */
-                                    via?: {
-                                        channel: string;
-                                        platformUserId: string;
-                                    };
-                                }[] | null;
-                                /** @description Quorum progress while the request is pending; null once it is resolved. */
-                                approvalProgress: {
-                                    /** @description Approvals that count toward the policy so far. */
-                                    approved: number;
-                                    /** @description Approvals the policy needs before the request resolves. */
-                                    required: number;
-                                } | null;
-                                /** @description Who resolved the request, from the credential: a user id, `operator` for the shared key, or an agent id for a cancellation. */
-                                resolvedBy: string | null;
-                                resolvedAt: string | null;
-                                resolutionReason: string | null;
-                                timeoutSeconds: number | null;
-                                expiresAt: string | null;
-                                notificationChannels: {
-                                    /** @enum {string} */
-                                    channel: "slack" | "email";
-                                    target: string;
-                                    messageTs?: string;
-                                }[] | null;
-                                createdBy?: string;
-                                createdAt: string;
-                                updatedAt: string;
-                                /** @description Live state of each config question's key, by question id. Read at request time and never stored. `value` appears only for non-secret keys. */
-                                configState?: {
-                                    [key: string]: {
-                                        exists: boolean;
-                                        isSecret: boolean;
-                                        updatedAt: string | null;
-                                        /** @description Current value; present only for non-secret rows */
-                                        value?: string;
-                                    };
-                                };
-                            };
-                        };
-                    };
-                };
-                /** @description Not found */
-                404: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-            };
-        };
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/approval-requests/{id}/respond": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Submit a response to an approval request
-         * @description Only a person may answer: a user token, a page session signed for a user, or the shared key with no agent identity (recorded as `operator`). The responder is taken from the credential. When the request lists `approvers.users` or `approvers.roles`, a user must match one of them. A rejection resolves the request at once; approvals resolve it when the `any`, `all` or `{ min: N }` policy is met, and until then it stays pending with the answer recorded in `approvals`. A `config` question takes `{ action: "set", value }`, `{ action: "keep" }` (key must exist) or `{ action: "skip" }` (optional questions only); `set` also needs the config write permission. The value is written only when the request is approved, and the stored answer is the result, never a secret value.
-         */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    id: string;
-                };
-                cookie?: never;
-            };
-            requestBody?: {
-                content: {
-                    "application/json": {
-                        responses: {
-                            [key: string]: unknown;
-                        };
-                        /** @description Unverified display name. Stored as `claimedRespondedBy` on the answer; never used as the responder. */
-                        respondedBy?: string;
-                    };
-                };
-            };
-            responses: {
-                /** @description Response recorded. `status` stays `pending` while the policy needs more approvals. */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            approvalRequest: {
-                                id: string;
-                                title: string;
-                                questions: {
-                                    id: string;
-                                    /** @enum {string} */
-                                    type: "approval" | "text" | "single-select" | "multi-select" | "boolean" | "config";
-                                    label: string;
-                                    required?: boolean;
-                                    description?: string;
-                                    placeholder?: string;
-                                    multiline?: boolean;
-                                    options?: {
-                                        value: string;
-                                        label: string;
-                                        description?: string;
-                                    }[];
-                                    minSelections?: number;
-                                    maxSelections?: number;
-                                    defaultValue?: boolean;
-                                    /** @description Config question settings. Answers are written to swarm_config and replaced by a result that never holds a secret value. */
-                                    config?: {
-                                        /** @description The swarm config key to set, e.g. BITBUCKET_TOKEN */
-                                        key: string;
-                                        /**
-                                         * @description Config scope the value is written to
-                                         * @enum {string}
-                                         */
-                                        scope: "global" | "agent" | "repo";
-                                        /** @description Agent or repo id for agent/repo scope. From request-human-input, agent scope defaults to the calling agent; pass it explicitly when asking on behalf of another agent. */
-                                        scopeId?: string;
-                                        /** @description Store encrypted and never show the value (default true). An existing secret row always stays secret. */
-                                        isSecret?: boolean;
-                                        /**
-                                         * Format: uri
-                                         * @description Link shown next to the field, e.g. where to create the token
-                                         */
-                                        helpUrl?: string;
-                                        /** @description Allowed values for a non-secret key, rendered as a choice */
-                                        options?: {
-                                            value: string;
-                                            label: string;
-                                            description?: string;
-                                        }[];
-                                        /** @description Prefilled value for a non-secret key */
-                                        defaultValue?: string;
-                                    };
-                                }[];
-                                workflowRunId: string | null;
-                                workflowRunStepId: string | null;
-                                sourceTaskId: string | null;
-                                approvers: {
-                                    users?: string[];
-                                    roles?: string[];
-                                    policy: "any" | "all" | {
-                                        min: number;
-                                    };
-                                };
-                                /** @enum {string} */
-                                status: "pending" | "approved" | "rejected" | "timeout" | "cancelled";
-                                responses: {
-                                    [key: string]: unknown;
-                                } | null;
-                                /** @description Every accepted answer, in order. A request with an `all` or `{ min: N }` policy stays pending until enough approve. */
-                                approvals: {
-                                    /** @description Who answered, from the credential: a user id, or `operator` for the shared key. */
-                                    responder: string;
-                                    approved: boolean;
-                                    responses: {
-                                        [key: string]: unknown;
-                                    };
-                                    /** @description The `respondedBy` the client sent. Unverified; display only. */
-                                    claimedRespondedBy?: string;
-                                    respondedAt: string;
-                                    /** @description Set when the answer came from a chat button: the channel and the platform user. */
-                                    via?: {
-                                        channel: string;
-                                        platformUserId: string;
-                                    };
-                                }[] | null;
-                                /** @description Quorum progress while the request is pending; null once it is resolved. */
-                                approvalProgress: {
-                                    /** @description Approvals that count toward the policy so far. */
-                                    approved: number;
-                                    /** @description Approvals the policy needs before the request resolves. */
-                                    required: number;
-                                } | null;
-                                /** @description Who resolved the request, from the credential: a user id, `operator` for the shared key, or an agent id for a cancellation. */
-                                resolvedBy: string | null;
-                                resolvedAt: string | null;
-                                resolutionReason: string | null;
-                                timeoutSeconds: number | null;
-                                expiresAt: string | null;
-                                notificationChannels: {
-                                    /** @enum {string} */
-                                    channel: "slack" | "email";
-                                    target: string;
-                                    messageTs?: string;
-                                }[] | null;
-                                createdBy?: string;
-                                createdAt: string;
-                                updatedAt: string;
-                                /** @description Live state of each config question's key, by question id. Read at request time and never stored. `value` appears only for non-secret keys. */
-                                configState?: {
-                                    [key: string]: {
-                                        exists: boolean;
-                                        isSecret: boolean;
-                                        updatedAt: string | null;
-                                        /** @description Current value; present only for non-secret rows */
-                                        value?: string;
-                                    };
-                                };
-                            };
-                        };
-                    };
-                };
-                /** @description Validation error */
-                400: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-                /** @description Caller is an agent, or is not one of the request's approvers */
-                403: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-                /** @description Not found */
-                404: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-                /** @description Already resolved, or this responder already answered */
-                409: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/approval-requests/{id}/cancel": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Cancel a pending approval request */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    id: string;
-                };
-                cookie?: never;
-            };
-            requestBody?: {
-                content: {
-                    "application/json": {
-                        reason?: string;
-                    };
-                };
-            };
-            responses: {
-                /** @description Request cancelled, or already cancelled. A request that gates a running or waiting workflow run cancels that run too. */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            approvalRequest: {
-                                id: string;
-                                title: string;
-                                questions: {
-                                    id: string;
-                                    /** @enum {string} */
-                                    type: "approval" | "text" | "single-select" | "multi-select" | "boolean" | "config";
-                                    label: string;
-                                    required?: boolean;
-                                    description?: string;
-                                    placeholder?: string;
-                                    multiline?: boolean;
-                                    options?: {
-                                        value: string;
-                                        label: string;
-                                        description?: string;
-                                    }[];
-                                    minSelections?: number;
-                                    maxSelections?: number;
-                                    defaultValue?: boolean;
-                                    /** @description Config question settings. Answers are written to swarm_config and replaced by a result that never holds a secret value. */
-                                    config?: {
-                                        /** @description The swarm config key to set, e.g. BITBUCKET_TOKEN */
-                                        key: string;
-                                        /**
-                                         * @description Config scope the value is written to
-                                         * @enum {string}
-                                         */
-                                        scope: "global" | "agent" | "repo";
-                                        /** @description Agent or repo id for agent/repo scope. From request-human-input, agent scope defaults to the calling agent; pass it explicitly when asking on behalf of another agent. */
-                                        scopeId?: string;
-                                        /** @description Store encrypted and never show the value (default true). An existing secret row always stays secret. */
-                                        isSecret?: boolean;
-                                        /**
-                                         * Format: uri
-                                         * @description Link shown next to the field, e.g. where to create the token
-                                         */
-                                        helpUrl?: string;
-                                        /** @description Allowed values for a non-secret key, rendered as a choice */
-                                        options?: {
-                                            value: string;
-                                            label: string;
-                                            description?: string;
-                                        }[];
-                                        /** @description Prefilled value for a non-secret key */
-                                        defaultValue?: string;
-                                    };
-                                }[];
-                                workflowRunId: string | null;
-                                workflowRunStepId: string | null;
-                                sourceTaskId: string | null;
-                                approvers: {
-                                    users?: string[];
-                                    roles?: string[];
-                                    policy: "any" | "all" | {
-                                        min: number;
-                                    };
-                                };
-                                /** @enum {string} */
-                                status: "pending" | "approved" | "rejected" | "timeout" | "cancelled";
-                                responses: {
-                                    [key: string]: unknown;
-                                } | null;
-                                /** @description Every accepted answer, in order. A request with an `all` or `{ min: N }` policy stays pending until enough approve. */
-                                approvals: {
-                                    /** @description Who answered, from the credential: a user id, or `operator` for the shared key. */
-                                    responder: string;
-                                    approved: boolean;
-                                    responses: {
-                                        [key: string]: unknown;
-                                    };
-                                    /** @description The `respondedBy` the client sent. Unverified; display only. */
-                                    claimedRespondedBy?: string;
-                                    respondedAt: string;
-                                    /** @description Set when the answer came from a chat button: the channel and the platform user. */
-                                    via?: {
-                                        channel: string;
-                                        platformUserId: string;
-                                    };
-                                }[] | null;
-                                /** @description Quorum progress while the request is pending; null once it is resolved. */
-                                approvalProgress: {
-                                    /** @description Approvals that count toward the policy so far. */
-                                    approved: number;
-                                    /** @description Approvals the policy needs before the request resolves. */
-                                    required: number;
-                                } | null;
-                                /** @description Who resolved the request, from the credential: a user id, `operator` for the shared key, or an agent id for a cancellation. */
-                                resolvedBy: string | null;
-                                resolvedAt: string | null;
-                                resolutionReason: string | null;
-                                timeoutSeconds: number | null;
-                                expiresAt: string | null;
-                                notificationChannels: {
-                                    /** @enum {string} */
-                                    channel: "slack" | "email";
-                                    target: string;
-                                    messageTs?: string;
-                                }[] | null;
-                                createdBy?: string;
-                                createdAt: string;
-                                updatedAt: string;
-                                /** @description Live state of each config question's key, by question id. Read at request time and never stored. `value` appears only for non-secret keys. */
-                                configState?: {
-                                    [key: string]: {
-                                        exists: boolean;
-                                        isSecret: boolean;
-                                        updatedAt: string | null;
-                                        /** @description Current value; present only for non-secret rows */
-                                        value?: string;
-                                    };
-                                };
-                            };
-                            alreadyCancelled: boolean;
-                            runCancelled: boolean;
-                        };
-                    };
-                };
-                /** @description Caller may not cancel this request */
-                403: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-                /** @description Not found */
-                404: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-                /** @description Already resolved with approved, rejected, or timeout, or its expiresAt passed */
-                409: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-            };
-        };
         delete?: never;
         options?: never;
         head?: never;
@@ -6770,6 +6831,432 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/antigravity-oauth/auth": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start an Antigravity Google OAuth sign-in flow */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+            responses: {
+                /** @description OAuth sign-in flow started */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            flowId: string;
+                            /** Format: uri */
+                            authorizationUrl: string;
+                            /** Format: date-time */
+                            expiresAt: string;
+                            /** @enum {string} */
+                            mode: "cli" | "direct";
+                        };
+                    };
+                };
+                /** @description Config administration required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Interactive Antigravity sign-in is unavailable on this API host */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Too many Antigravity sign-in flows are starting concurrently */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Failed to start Antigravity sign-in */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/antigravity-oauth/auth/{flowId}/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Complete an Antigravity Google OAuth flow with the pasted authorization code or URL */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    flowId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        code: string;
+                        slot?: number;
+                    };
+                };
+            };
+            responses: {
+                /** @description Antigravity OAuth completion status */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {string} */
+                            status: "complete" | "failed" | "expired";
+                            slot?: number;
+                            email?: string | null;
+                            error?: string;
+                        };
+                    };
+                };
+                /** @description Invalid code or state mismatch */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Config administration required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Unknown sign-in flow */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Antigravity sign-in flow was cancelled */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Google token exchange failed */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/antigravity-oauth/auth/{flowId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Cancel an in-progress Antigravity Google OAuth flow */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    flowId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Flow cancelled */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            cancelled: boolean;
+                        };
+                    };
+                };
+                /** @description Config administration required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/antigravity-oauth/accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List stored Antigravity Google accounts */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Stored account metadata */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            accounts: {
+                                slot: number;
+                                configKey: string;
+                                suffix: string | null;
+                                email: string | null;
+                                /** @enum {string|null} */
+                                authMethod: "consumer" | "enterprise" | null;
+                                tier: string | null;
+                                /** @enum {string} */
+                                status: "ok" | "needs_login" | "unchecked";
+                            }[];
+                        };
+                    };
+                };
+                /** @description Caller cannot read all secrets */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Store an Antigravity Google account, allocating the first free slot atomically */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        credentials: string | {
+                            [key: string]: unknown;
+                        };
+                        slot?: number;
+                    };
+                };
+            };
+            responses: {
+                /** @description Stored account slot and updated account list */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            slot: number;
+                            configKey: string;
+                            duplicateSlots: number[];
+                            accounts: {
+                                slot: number;
+                                configKey: string;
+                                suffix: string | null;
+                                email: string | null;
+                                /** @enum {string|null} */
+                                authMethod: "consumer" | "enterprise" | null;
+                                tier: string | null;
+                                /** @enum {string} */
+                                status: "ok" | "needs_login" | "unchecked";
+                            }[];
+                        };
+                    };
+                };
+                /** @description Invalid Antigravity OAuth credentials payload */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Config administration and permission to read all secrets required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description No Antigravity OAuth slots are available */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/antigravity-oauth/accounts/{slot}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a stored Antigravity Google account */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    slot: number | null;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Remaining accounts */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            accounts: {
+                                slot: number;
+                                configKey: string;
+                                suffix: string | null;
+                                email: string | null;
+                                /** @enum {string|null} */
+                                authMethod: "consumer" | "enterprise" | null;
+                                tier: string | null;
+                                /** @enum {string} */
+                                status: "ok" | "needs_login" | "unchecked";
+                            }[];
+                        };
+                    };
+                };
+                /** @description Config administration and permission to read all secrets required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Account slot does not exist */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/comb/review-batches": {
         parameters: {
             query?: never;
@@ -7003,6 +7490,15 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
+                /** @description An agent token reported a key of a pool it does not hold */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
             };
         };
         delete?: never;
@@ -7072,6 +7568,15 @@ export interface paths {
                 };
                 /** @description Unauthorized */
                 401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description An agent token reported a key of a pool it does not hold */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -7151,6 +7656,15 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
+                /** @description An agent token reported a key of a pool it does not hold */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
             };
         };
         delete?: never;
@@ -7216,6 +7730,15 @@ export interface paths {
                 };
                 /** @description Unauthorized */
                 401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description An agent token reported a key of a pool it does not hold */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -7389,6 +7912,15 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
+                /** @description An agent token reported a key of a pool it does not hold */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
                 /** @description Telemetry report exceeds 256 KiB */
                 413: {
                     headers: {
@@ -7468,6 +8000,15 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
+                /** @description An agent token reported a key of a pool it does not hold */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
             };
         };
         delete?: never;
@@ -7493,6 +8034,7 @@ export interface paths {
                     scopeId?: string;
                     model?: "fable" | "opus" | "sonnet" | "haiku";
                     keySuffixes?: string;
+                    taskId?: string;
                 };
                 header?: never;
                 path?: never;
@@ -7522,6 +8064,8 @@ export interface paths {
                             /** @enum {string} */
                             selectionStrategy: "pace" | "usage";
                             activeSessions: number[];
+                            extensionOrdered?: boolean;
+                            extensionDroppedIndices?: number[];
                         };
                     };
                 };
@@ -8188,6 +8732,15 @@ export interface paths {
                 };
                 /** @description Unauthorized */
                 401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description An agent token reported a key of a pool it does not hold */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -11116,6 +11669,15 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
+                /** @description Caller may not read this namespace */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
                 /** @description KV entry not found or expired */
                 404: {
                     headers: {
@@ -11372,6 +11934,15 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
+                /** @description Caller may not read this namespace */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
             };
         };
         put?: never;
@@ -11427,6 +11998,15 @@ export interface paths {
                 };
                 /** @description Validation error, unresolvable namespace, or invalid view path */
                 400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Caller may not read this namespace */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -11679,6 +12259,15 @@ export interface paths {
                 };
                 /** @description Validation error or unresolvable namespace */
                 400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Caller may not read this namespace */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -13299,7 +13888,7 @@ export interface paths {
         put?: never;
         /**
          * Create a model group
-         * @description A group is an ordered list of model profiles that may span harnesses. Every member must be an existing profile, listed once. The name may not be a model profile's (groups and profiles share one name space; 409). Lead, operator or dashboard user.
+         * @description A group is an ordered list of model profiles that may span harnesses. Every member must be an existing profile, listed once. The name may not be a model profile's (groups and profiles share one name space; 409). Lead, operator or admin user.
          */
         post: {
             parameters: {
@@ -13446,7 +14035,7 @@ export interface paths {
         post?: never;
         /**
          * Delete a model group
-         * @description Refused (409) for a shipped tier group (`smol`, `regular`, `smart`, `ultra`; edit it instead, it would come back at the next boot), and while a schedule names the group or a task holds it (unfinished, or superseded and still owed its resume). Lead, operator or dashboard user.
+         * @description Refused (409) for a shipped tier group (`smol`, `regular`, `smart`, `ultra`; edit it instead, it would come back at the next boot), and while a schedule names the group or a task holds it (unfinished, or superseded and still owed its resume). Lead, operator or admin user.
          */
         delete: {
             parameters: {
@@ -13504,7 +14093,7 @@ export interface paths {
         head?: never;
         /**
          * Update a model group
-         * @description Changes the description (`null` clears it). The name is fixed; reorder or replace members with `PUT /api/model-groups/{name}/members`. Lead, operator or dashboard user.
+         * @description Changes the description (`null` clears it). The name is fixed; reorder or replace members with `PUT /api/model-groups/{name}/members`. Lead, operator or admin user.
          */
         patch: {
             parameters: {
@@ -13593,7 +14182,7 @@ export interface paths {
         get?: never;
         /**
          * Replace a model group's members
-         * @description Replaces the whole ordered member list in one transaction; send the full list to reorder. Every member must be an existing profile, listed once. Lead, operator or dashboard user.
+         * @description Replaces the whole ordered member list in one transaction; send the full list to reorder. Every member must be an existing profile, listed once. Lead, operator or admin user.
          */
         put: {
             parameters: {
@@ -13692,7 +14281,7 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
-                    harness?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx";
+                    harness?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity";
                 };
                 header?: never;
                 path?: never;
@@ -13711,7 +14300,7 @@ export interface paths {
                                 id: string;
                                 name: string;
                                 /** @enum {string} */
-                                harness: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx";
+                                harness: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity";
                                 model: string;
                                 /** @enum {string|null} */
                                 effort: "off" | "low" | "medium" | "high" | "xhigh" | "max" | null;
@@ -13763,7 +14352,7 @@ export interface paths {
                     "application/json": {
                         name: string;
                         /** @enum {string} */
-                        harness: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx";
+                        harness: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity";
                         model: string;
                         /** @enum {string|null} */
                         effort?: "off" | "low" | "medium" | "high" | "xhigh" | "max" | null;
@@ -13788,7 +14377,7 @@ export interface paths {
                             id: string;
                             name: string;
                             /** @enum {string} */
-                            harness: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx";
+                            harness: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity";
                             model: string;
                             /** @enum {string|null} */
                             effort: "off" | "low" | "medium" | "high" | "xhigh" | "max" | null;
@@ -13884,7 +14473,7 @@ export interface paths {
                             id: string;
                             name: string;
                             /** @enum {string} */
-                            harness: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx";
+                            harness: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity";
                             model: string;
                             /** @enum {string|null} */
                             effort: "off" | "low" | "medium" | "high" | "xhigh" | "max" | null;
@@ -14026,7 +14615,7 @@ export interface paths {
                             id: string;
                             name: string;
                             /** @enum {string} */
-                            harness: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx";
+                            harness: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity";
                             model: string;
                             /** @enum {string|null} */
                             effort: "off" | "low" | "medium" | "high" | "xhigh" | "max" | null;
@@ -14189,7 +14778,7 @@ export interface paths {
                         "application/json": {
                             tiers: {
                                 /** @enum {string} */
-                                provider: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx";
+                                provider: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity";
                                 /** @enum {string} */
                                 tier: "smol" | "regular" | "smart" | "ultra";
                                 key: string;
@@ -15056,6 +15645,7 @@ export interface paths {
                             revocationUrl: string | null;
                             registrationEndpoint: string | null;
                             scopes: string[];
+                            availableScopes: string[];
                             /** @enum {boolean} */
                             requiresOAuth: true;
                             dcrSupported: boolean;
@@ -15640,10 +16230,10 @@ export interface paths {
                                 hint?: string;
                                 action_url?: string;
                                 /** @enum {string} */
-                                provider?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx";
+                                provider?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity";
                                 providers?: {
                                     /** @enum {string} */
-                                    provider: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx";
+                                    provider: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity";
                                     /** @enum {string} */
                                     state: "unverified" | "configured" | "verified";
                                     workers: number;
@@ -15765,7 +16355,7 @@ export interface paths {
                 content: {
                     "application/json": {
                         /** @enum {string} */
-                        provider: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx";
+                        provider: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity";
                     };
                 };
             };
@@ -15839,7 +16429,7 @@ export interface paths {
                                 /** Format: date-time */
                                 startedAt: string;
                                 /** @enum {string} */
-                                currentStep: "connect" | "name" | "ai" | "agents" | "memory" | "integrations" | "files" | "first_task";
+                                currentStep: "connect" | "name" | "source" | "ai" | "agents" | "memory" | "integrations" | "files" | "first_task";
                                 /** Format: date-time */
                                 minimizedAt: string | null;
                                 /** Format: date-time */
@@ -15866,6 +16456,16 @@ export interface paths {
                                         at: string | null;
                                         /** @enum {string|null} */
                                         method: "custom_name" | "default_name" | null;
+                                        /** @enum {string|null} */
+                                        errorClass: "auth" | "network" | "timeout" | "dimension" | "model" | "endpoint" | "not_enabled" | "expired" | "unknown" | null;
+                                    };
+                                    source: {
+                                        /** @enum {string} */
+                                        status: "todo" | "done" | "skipped" | "failed";
+                                        /** Format: date-time */
+                                        at: string | null;
+                                        /** @enum {string|null} */
+                                        method: "search" | "github" | "social" | "colleague" | "newsletter" | "event" | "ai_assistant" | "hacker_news" | "other" | null;
                                         /** @enum {string|null} */
                                         errorClass: "auth" | "network" | "timeout" | "dimension" | "model" | "endpoint" | "not_enabled" | "expired" | "unknown" | null;
                                     };
@@ -15934,7 +16534,7 @@ export interface paths {
                             signals: {
                                 providers: {
                                     /** @enum {string} */
-                                    provider: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx";
+                                    provider: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity";
                                     /** @enum {string} */
                                     state: "unverified" | "configured" | "verified";
                                     workers: number;
@@ -15992,7 +16592,7 @@ export interface paths {
                         /** @enum {string} */
                         action: "view";
                         /** @enum {string} */
-                        step: "connect" | "name" | "ai" | "agents" | "memory" | "integrations" | "files" | "first_task";
+                        step: "connect" | "name" | "source" | "ai" | "agents" | "memory" | "integrations" | "files" | "first_task";
                     } | {
                         /** @enum {string} */
                         action: "complete";
@@ -16007,6 +16607,13 @@ export interface paths {
                         step: "name";
                         /** @enum {string} */
                         method: "custom_name" | "default_name";
+                    } | {
+                        /** @enum {string} */
+                        action: "complete";
+                        /** @enum {string} */
+                        step: "source";
+                        /** @enum {string} */
+                        method: "search" | "github" | "social" | "colleague" | "newsletter" | "event" | "ai_assistant" | "hacker_news" | "other";
                     } | {
                         /** @enum {string} */
                         action: "complete";
@@ -16039,12 +16646,12 @@ export interface paths {
                         /** @enum {string} */
                         action: "skip";
                         /** @enum {string} */
-                        step: "name" | "ai" | "agents" | "memory" | "integrations" | "files" | "first_task";
+                        step: "name" | "source" | "ai" | "agents" | "memory" | "integrations" | "files" | "first_task";
                     } | {
                         /** @enum {string} */
                         action: "fail";
                         /** @enum {string} */
-                        step: "connect" | "name" | "ai" | "agents" | "memory" | "integrations" | "files" | "first_task";
+                        step: "connect" | "name" | "source" | "ai" | "agents" | "memory" | "integrations" | "files" | "first_task";
                         /** @enum {string} */
                         errorClass: "auth" | "network" | "timeout" | "dimension" | "model" | "endpoint" | "not_enabled" | "expired" | "unknown";
                     } | {
@@ -16079,7 +16686,7 @@ export interface paths {
                                 /** Format: date-time */
                                 startedAt: string;
                                 /** @enum {string} */
-                                currentStep: "connect" | "name" | "ai" | "agents" | "memory" | "integrations" | "files" | "first_task";
+                                currentStep: "connect" | "name" | "source" | "ai" | "agents" | "memory" | "integrations" | "files" | "first_task";
                                 /** Format: date-time */
                                 minimizedAt: string | null;
                                 /** Format: date-time */
@@ -16106,6 +16713,16 @@ export interface paths {
                                         at: string | null;
                                         /** @enum {string|null} */
                                         method: "custom_name" | "default_name" | null;
+                                        /** @enum {string|null} */
+                                        errorClass: "auth" | "network" | "timeout" | "dimension" | "model" | "endpoint" | "not_enabled" | "expired" | "unknown" | null;
+                                    };
+                                    source: {
+                                        /** @enum {string} */
+                                        status: "todo" | "done" | "skipped" | "failed";
+                                        /** Format: date-time */
+                                        at: string | null;
+                                        /** @enum {string|null} */
+                                        method: "search" | "github" | "social" | "colleague" | "newsletter" | "event" | "ai_assistant" | "hacker_news" | "other" | null;
                                         /** @enum {string|null} */
                                         errorClass: "auth" | "network" | "timeout" | "dimension" | "model" | "endpoint" | "not_enabled" | "expired" | "unknown" | null;
                                     };
@@ -16174,7 +16791,7 @@ export interface paths {
                             signals: {
                                 providers: {
                                     /** @enum {string} */
-                                    provider: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx";
+                                    provider: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity";
                                     /** @enum {string} */
                                     state: "unverified" | "configured" | "verified";
                                     workers: number;
@@ -16931,6 +17548,7 @@ export interface paths {
                     /** @description Search task text and title by word or phrase, with a prefix match on the last word, or a task id by prefix. Not a substring match: '2443' does not find '12443', and '%' and '_' are not wildcards. */
                     search?: string;
                     includeHeartbeat?: "true" | "false";
+                    readyOnly?: "true" | "false";
                     createdAfter?: string;
                     createdBefore?: string;
                     source?: string;
@@ -17000,7 +17618,7 @@ export interface paths {
                                 resolvedProfile?: string;
                                 modelGroup?: string;
                                 /** @enum {string} */
-                                provider?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx";
+                                provider?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity";
                                 requestedByUserId?: string;
                                 progress?: string;
                                 /** Format: date-time */
@@ -17075,6 +17693,11 @@ export interface paths {
                         tags?: string[];
                         priority?: number;
                         dependsOn?: string[];
+                        /**
+                         * @description Policy when a dependency in `dependsOn` fails or is cancelled: `cascade` (default) cascade-fails this task; `hold` leaves this task open so reopening and completing the failed dependency can unblock it.
+                         * @enum {string}
+                         */
+                        onDependencyFailed?: "cascade" | "hold";
                         offeredTo?: string;
                         dir?: string;
                         /** @description A registered repo (`swarm_repos`), as `owner/repo` or its URL. The worker clones or refreshes it and loads its `CLAUDE.md`. Stored as the registered repo's URL; an unregistered or ambiguous repo is a 400. */
@@ -17098,6 +17721,8 @@ export interface paths {
                         effort?: "off" | "low" | "medium" | "high" | "xhigh" | "max";
                         profile?: string;
                         modelGroup?: string;
+                        /** @description Retry a terminal parent's current profile on the same agent, preserving its model group and fallback history. Requires parentTaskId, profile and agentId matching that parent; exclusive with model, modelTier, modelGroup and offeredTo. Continuation state is read from the authorized parent, never supplied by the caller. */
+                        continueModelGroup?: boolean;
                         draft?: boolean;
                         /** @description Slack channel the task's progress and outcome post to. Set together with `slackThreadTs`. Needs `task.slack.thread.bind`. */
                         slackChannelId?: string;
@@ -17164,6 +17789,222 @@ export interface paths {
                                 id: string;
                                 name: string;
                             };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tasks/batch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create a batch DAG of tasks atomically
+         * @description Creates 1-50 tasks with optional symbolic plan keys and intra-plan or external UUID dependencies in a single storage transaction. Validates unknown keys, duplicate keys, cycles, external dependencies, models, profiles, routing, and permissions before writing any task.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /** @description Optional client-generated key, 1-255 visible ASCII characters (a UUID works). The first request the server accepts under a key creates all tasks in the plan atomically (a replay returns those tasks as they are now); a retry with the same key and an equivalent body gets that request's status and body back (with `Idempotent-Replayed: true`) and changes nothing. The key is scoped to the caller's identity and this operation; it is not a credential. The same key with a different body is a 409. A request rejected before it is accepted (validation, auth, not found, disabled) does not use up the key. Accepted keys do not expire. */
+                    "Idempotency-Key"?: string;
+                };
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        /** @description Ordered list of task specs forming a DAG (1-50 tasks). */
+                        tasks: {
+                            /** @description Optional symbolic local key within this plan (e.g. 'fix', 'review'). Unique within the plan and referenced by sibling tasks via dependsOn: [{ key }]. Distinct from assetKey (AgentTask.key). */
+                            key?: string;
+                            /** @description The task description. */
+                            task: string;
+                            /** @description Dependencies that must complete before this task starts (max 100): existing task UUID strings and/or { key } symbolic references to sibling tasks in this batch. */
+                            dependsOn?: (string | {
+                                /** @description Symbolic key of another task in this same plan. */
+                                key: string;
+                            })[];
+                            /**
+                             * @description Policy when a dependency in dependsOn fails or is cancelled: 'cascade' (default) cascade-fails this task; 'hold' leaves this task open so reopening and completing the failed dependency can unblock it.
+                             * @enum {string}
+                             */
+                            onDependencyFailed?: "cascade" | "hold";
+                            /** @description Explicit agent ID to assign or offer this task to. Omit to create an unassigned pool task. */
+                            agentId?: string;
+                            /**
+                             * @description Why this agent was selected. Required when agentId is supplied; omit for pool routing.
+                             * @enum {string}
+                             */
+                            routingReason?: "skill" | "continuity" | "overflow" | "human_pinned" | "reroute_fault";
+                            /** @description Why this worker fits the task. On MCP, required when agentId is supplied (10-200 chars trimmed). */
+                            routingNote?: string;
+                            /** @description If true, offer the task to agentId instead of direct assignment. Requires agentId. */
+                            offerMode?: boolean;
+                            /** @description Task type (e.g. 'bug', 'feature', 'review'). */
+                            taskType?: string;
+                            /** @description Tags for filtering. */
+                            tags?: string[];
+                            /** @description Capabilities required for pool routing. */
+                            requiredCapabilities?: string[];
+                            /** @description If true, only Lead agents may be assigned, offered, or claim this task. */
+                            leadOnly?: boolean;
+                            /** @description Priority 0-100 (default: 50). */
+                            priority?: number;
+                            /**
+                             * Format: uuid
+                             * @description Parent task ID for session and context inheritance. Overrides plan-level parentTaskId.
+                             */
+                            parentTaskId?: string;
+                            /** @description Working directory (absolute path). */
+                            dir?: string;
+                            /** @description VCS repo identifier (e.g. 'owner/repo' or repo URL). */
+                            vcsRepo?: string;
+                            /** @description Concrete model override for this task. */
+                            model?: string;
+                            /**
+                             * @description Deprecated portable model tier.
+                             * @enum {string}
+                             */
+                            modelTier?: "smol" | "regular" | "smart" | "ultra";
+                            /** @description Accept a model id not listed in the model catalog. */
+                            allowCustomModel?: boolean;
+                            /**
+                             * @description Reasoning effort override for this task.
+                             * @enum {string}
+                             */
+                            effort?: "off" | "low" | "medium" | "high" | "xhigh" | "max";
+                            /** @description Model profile name. */
+                            profile?: string;
+                            /** @description Model group name. */
+                            modelGroup?: string;
+                            /** @description Slack channel ID for progress updates. Set together with slackThreadTs. */
+                            slackChannelId?: string;
+                            /** @description Slack thread timestamp. Required with slackChannelId. */
+                            slackThreadTs?: string;
+                            /** @description Slack user ID of the original requester. */
+                            slackUserId?: string;
+                            /** @description Explicitly route this task's Slack updates to a different channel/thread than its parent. Requires slackChannelId and slackThreadTs. */
+                            overrideSlackContext?: boolean;
+                            /** @description Registered requester ID (32 lowercase hexadecimal characters). */
+                            requestedByUserId?: string;
+                            followUpConfig?: components["schemas"]["FollowUpConfig"] & unknown;
+                            /** @description Optional JSON Schema the assignee's final output must satisfy. */
+                            outputSchema?: {
+                                [key: string]: unknown;
+                            };
+                            /** @description Logical asset namespace key stored on AgentTask.key (inherits parent namespace when omitted). Separate from symbolic plan key. */
+                            assetKey?: string;
+                            /**
+                             * @description Task origin source (default: 'api').
+                             * @enum {string}
+                             */
+                            source?: "mcp" | "slack" | "api" | "ui" | "github" | "gitlab" | "azure-devops" | "bitbucket" | "agentmail" | "system" | "schedule" | "workflow" | "linear" | "jira" | "comb" | "chat" | "alert";
+                            /** @description External conversation or tracker context key. */
+                            contextKey?: string;
+                        }[];
+                        /** @description Optional plan-level idempotency key (1-255 visible ASCII chars). May also be passed via the Idempotency-Key HTTP header. */
+                        idempotencyKey?: string;
+                        /**
+                         * Format: uuid
+                         * @description Optional default parentTaskId for tasks in this plan that omit parentTaskId.
+                         */
+                        parentTaskId?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Idempotent replay of an accepted task plan */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            tasks: components["schemas"]["AgentTask"][];
+                            keyMap: {
+                                [key: string]: string;
+                            };
+                            replayed: boolean;
+                        };
+                    };
+                };
+                /** @description Task plan created atomically */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            tasks: components["schemas"]["AgentTask"][];
+                            keyMap: {
+                                [key: string]: string;
+                            };
+                            replayed: boolean;
+                        };
+                    };
+                };
+                /** @description Validation error, unknown field, duplicate/unknown plan key, dependency cycle, missing/failed/cancelled dependency, unknown agent/model/repo, or malformed/conflicting Idempotency-Key */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Parent/session/dependency access denied, unauthorized chat-thread or Slack-thread binding, routing requirements reject an assignment, or an Idempotency-Key replay of tasks whose session the caller can no longer read */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Idempotency-Key was already used for a different request */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description One or more tasks created under this Idempotency-Key were deleted */
+                410: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Task creation blocked by an extension */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: string;
+                            extension: {
+                                id: string;
+                                name: string;
+                            };
+                            taskIndex?: number;
                         };
                     };
                 };
@@ -17267,7 +18108,7 @@ export interface paths {
                     } | {
                         claudeSessionId: string;
                         /** @enum {string} */
-                        provider?: "claude" | "codex" | "pi" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx";
+                        provider?: "claude" | "codex" | "pi" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity";
                         model?: string;
                         /** @enum {string|null} */
                         effort?: "off" | "low" | "medium" | "high" | "xhigh" | "max" | null;
@@ -17363,6 +18204,86 @@ export interface paths {
                     };
                 };
                 /** @description Task not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tasks/{id}/reopen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reopen a failed task in place
+         * @description Transitions a `failed` task back to `pending` (if assigned to an existing agent, or when `agentId` is given) or `unassigned` (if unassigned, if the previous assignee no longer exists, or when `unassign: true`). Clears terminal fields (`finishedAt`, `failureReason`, `statusKind`, `output`, `notifiedAt`) while recording a `task_reopened` history entry. Refuses non-failed tasks and workflow-owned tasks (`workflowRunId` / `workflowRunStepId`).
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        reason?: string;
+                        unassign?: boolean;
+                        agentId?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Task reopened */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {boolean} */
+                            success: true;
+                            task: components["schemas"]["AgentTask"];
+                        };
+                    };
+                };
+                /** @description Validation error, task is not failed, task is workflow-owned, or target agent is an extension identity */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Caller does not own this task, agent caller is neither a lead nor the task creator, or target agent violates task routing affinity */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Task or target agent not found */
                 404: {
                     headers: {
                         [name: string]: unknown;
@@ -17997,7 +18918,7 @@ export interface paths {
                                 resolvedProfile?: string;
                                 modelGroup?: string;
                                 /** @enum {string} */
-                                provider?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx";
+                                provider?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity";
                                 requestedByUserId?: string;
                                 progress?: string;
                                 /** Format: date-time */
@@ -18070,6 +18991,7 @@ export interface paths {
                 content: {
                     "application/json": {
                         progress: string;
+                        claimEpoch?: number;
                     };
                 };
             };
@@ -18104,6 +19026,15 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
+                /** @description Stale task claim epoch */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
             };
         };
         delete?: never;
@@ -18123,7 +19054,7 @@ export interface paths {
         put?: never;
         /**
          * Mark task as completed, failed, or skipped (runner endpoint)
-         * @description `skipped` ends a task that is not the caller's to handle. It needs a one-line reason in `failureReason` (or `output`), keeps `output` empty, posts nothing, and creates no follow-up.
+         * @description `skipped` ends a task that is not the caller's to handle. It needs a one-line reason in `failureReason` (or `output`), keeps `output` empty, posts nothing, and creates no follow-up. `failed` on an offer the caller holds in review hands it back to the pool as `unassigned`.
          */
         post: {
             parameters: {
@@ -18143,7 +19074,8 @@ export interface paths {
                         failureReason?: string;
                         force?: boolean;
                         /** @enum {string} */
-                        provider?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx";
+                        provider?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity";
+                        claimEpoch?: number;
                     };
                 };
             };
@@ -18249,6 +19181,12 @@ export interface paths {
                                     id?: string;
                                     name: string;
                                     email?: string;
+                                    /** @description Free-form profile title. */
+                                    title?: string;
+                                    /**
+                                     * @deprecated
+                                     * @description Deprecated alias for title.
+                                     */
                                     role?: string;
                                     notes?: string;
                                     comms?: components["schemas"]["UserCommsPrefs"];
@@ -18270,6 +19208,12 @@ export interface paths {
                                         id?: string;
                                         name: string;
                                         email?: string;
+                                        /** @description Free-form profile title. */
+                                        title?: string;
+                                        /**
+                                         * @deprecated
+                                         * @description Deprecated alias for title.
+                                         */
                                         role?: string;
                                         notes?: string;
                                         comms?: components["schemas"]["UserCommsPrefs"];
@@ -19156,6 +20100,81 @@ export interface paths {
                 };
             };
         };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/pages/{id}/meta": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a page's metadata by ID
+         * @description The `/api/pages` list row of one page: title, slug, key, timestamps and share URLs, WITHOUT the `body`, `passwordHash` and design fields. For views that show a page's name, not the page.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Page list row */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            id: string;
+                            /** @description Non-unique asset directory namespace (for example shared/ or personal/<user-id>/drafts/). Runtime write boundaries normalize and validate the canonical form. */
+                            key: string;
+                            agentId: string;
+                            slug: string;
+                            title: string;
+                            description?: string;
+                            /** @enum {string} */
+                            contentType: "text/html" | "application/json" | "image/svg+xml";
+                            /** @enum {string} */
+                            authMode: "public" | "authed" | "password";
+                            passwordHash?: string;
+                            body?: string;
+                            needsCredentials?: string[];
+                            theme?: string | null;
+                            themeTokens?: components["schemas"]["PageThemeTokens"] | null;
+                            designVersion?: number;
+                            /** @default 0 */
+                            viewCount: number;
+                            createdAt: string;
+                            updatedAt: string;
+                            favorite: boolean;
+                            api_url: string;
+                            app_url: string;
+                        };
+                    };
+                };
+                /** @description Page not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -20248,6 +21267,12 @@ export interface paths {
                                     id?: string;
                                     name: string;
                                     email?: string;
+                                    /** @description Free-form profile title. */
+                                    title?: string;
+                                    /**
+                                     * @deprecated
+                                     * @description Deprecated alias for title.
+                                     */
                                     role?: string;
                                     notes?: string;
                                     comms?: components["schemas"]["UserCommsPrefs"];
@@ -20269,6 +21294,12 @@ export interface paths {
                                         id?: string;
                                         name: string;
                                         email?: string;
+                                        /** @description Free-form profile title. */
+                                        title?: string;
+                                        /**
+                                         * @deprecated
+                                         * @description Deprecated alias for title.
+                                         */
                                         role?: string;
                                         notes?: string;
                                         comms?: components["schemas"]["UserCommsPrefs"];
@@ -20295,6 +21326,12 @@ export interface paths {
                                     id?: string;
                                     name: string;
                                     email?: string;
+                                    /** @description Free-form profile title. */
+                                    title?: string;
+                                    /**
+                                     * @deprecated
+                                     * @description Deprecated alias for title.
+                                     */
                                     role?: string;
                                     notes?: string;
                                     comms?: components["schemas"]["UserCommsPrefs"];
@@ -20322,6 +21359,12 @@ export interface paths {
                                         id?: string;
                                         name: string;
                                         email?: string;
+                                        /** @description Free-form profile title. */
+                                        title?: string;
+                                        /**
+                                         * @deprecated
+                                         * @description Deprecated alias for title.
+                                         */
                                         role?: string;
                                         notes?: string;
                                         comms?: components["schemas"]["UserCommsPrefs"];
@@ -20490,7 +21533,7 @@ export interface paths {
                 query?: never;
                 header?: never;
                 path: {
-                    provider: "claude" | "claude-managed" | "codex" | "pi" | "opencode" | "devin" | "gemini" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "system-one";
+                    provider: "claude" | "claude-managed" | "codex" | "pi" | "opencode" | "devin" | "gemini" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | "system-one";
                     model: string;
                     tokenClass: "input" | "cached_input" | "output" | "cache_write" | "cache_write_1h" | "web_search" | "runtime_hour" | "acu";
                 };
@@ -20518,7 +21561,7 @@ export interface paths {
                 query?: never;
                 header?: never;
                 path: {
-                    provider: "claude" | "claude-managed" | "codex" | "pi" | "opencode" | "devin" | "gemini" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "system-one";
+                    provider: "claude" | "claude-managed" | "codex" | "pi" | "opencode" | "devin" | "gemini" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | "system-one";
                     model: string;
                     tokenClass: "input" | "cached_input" | "output" | "cache_write" | "cache_write_1h" | "web_search" | "runtime_hour" | "acu";
                 };
@@ -20581,7 +21624,7 @@ export interface paths {
                 query?: never;
                 header?: never;
                 path: {
-                    provider: "claude" | "claude-managed" | "codex" | "pi" | "opencode" | "devin" | "gemini" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "system-one";
+                    provider: "claude" | "claude-managed" | "codex" | "pi" | "opencode" | "devin" | "gemini" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | "system-one";
                     model: string;
                     tokenClass: "input" | "cached_input" | "output" | "cache_write" | "cache_write_1h" | "web_search" | "runtime_hour" | "acu";
                 };
@@ -20633,7 +21676,7 @@ export interface paths {
                 query?: never;
                 header?: never;
                 path: {
-                    provider: "claude" | "claude-managed" | "codex" | "pi" | "opencode" | "devin" | "gemini" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "system-one";
+                    provider: "claude" | "claude-managed" | "codex" | "pi" | "opencode" | "devin" | "gemini" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | "system-one";
                     model: string;
                     tokenClass: "input" | "cached_input" | "output" | "cache_write" | "cache_write_1h" | "web_search" | "runtime_hour" | "acu";
                     effectiveFrom: string;
@@ -20739,7 +21782,7 @@ export interface paths {
                         "application/json": components["schemas"]["SwarmRepo"];
                     };
                 };
-                /** @description Only the lead, the operator or a user can change allowMerge, mergePolicy, url, clonePath or hooks */
+                /** @description Only the lead, the operator or a user can change allowMerge or mergePolicy. A url, clonePath or hooks change needs the lead, the operator or an admin */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -20892,7 +21935,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Only the lead, the operator or a user can turn allowMerge on, set a mergePolicy or enable hooks */
+                /** @description Only the lead, the operator or a user can turn allowMerge on or set a mergePolicy. A person needs admin to create a repo, and an agent needs the lead to enable hooks */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -21084,7 +22127,7 @@ export interface paths {
         put?: never;
         /**
          * Issue a one-shot dashboard realtime ticket
-         * @description The ticket authorizes one dashboard socket for presence rooms: Comb drives (`comb.presence`), sessions (`session.presence`) and app pages plus app event channels (`app.use`). An operator-key tab's picked user (`X-Swarm-User-Id`) rides on the ticket so session presence can check that user's access.
+         * @description The ticket authorizes one dashboard socket for presence rooms: Comb drives (`comb.presence`), sessions (`session.presence`) and app pages plus app event channels (`app.read` or `app.use`). An operator-key tab's picked user (`X-Swarm-User-Id`) rides on the ticket so session presence can check that user's access.
          */
         post: {
             parameters: {
@@ -23330,7 +24373,7 @@ export interface paths {
                         credentialKeyType?: string | null;
                         credentialKeySuffix?: string | null;
                         /** @enum {string|null} */
-                        harness?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | null;
+                        harness?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | null;
                         totalCostUsd: number;
                         harnessCostBilled?: boolean;
                         estimated?: boolean;
@@ -23357,7 +24400,7 @@ export interface paths {
                         }[];
                         isError?: boolean;
                         /** @enum {string} */
-                        provider?: "claude" | "claude-managed" | "codex" | "pi" | "opencode" | "devin" | "gemini" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "system-one";
+                        provider?: "claude" | "claude-managed" | "codex" | "pi" | "opencode" | "devin" | "gemini" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | "system-one";
                         createdAt?: number;
                     };
                 };
@@ -24536,7 +25579,7 @@ export interface paths {
                                     /** @enum {string} */
                                     effort?: "off" | "low" | "medium" | "high" | "xhigh" | "max";
                                     /** @enum {string} */
-                                    provider?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx";
+                                    provider?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity";
                                     requestedByUserId?: string;
                                     progress?: string;
                                     /** Format: date-time */
@@ -29366,14 +30409,39 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List RBAC roles with their verbs */
+        /** List RBAC roles with their verbs and dashboard sections */
         get: operations["rbac_listRoles"];
         put?: never;
-        post?: never;
+        /**
+         * Create a custom RBAC role
+         * @description Creates a main role with grants derived from area levels. Missing areas default to none. Missing sections default to all pages from enabled areas. When sections are supplied, each enabled area must retain at least one page.
+         */
+        post: operations["rbac_createRole"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/rbac/roles/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete a custom RBAC role */
+        delete: operations["rbac_deleteRole"];
+        options?: never;
+        head?: never;
+        /**
+         * Edit a custom RBAC role
+         * @description An areas object replaces every level. When only sections is set, the server derives the current levels and expands their verbs again. When both are omitted, the stored verbs and sections stay unchanged. When only areas is set, the role uses all pages from the enabled areas. The role name is immutable.
+         */
+        patch: operations["rbac_updateRole"];
         trace?: never;
     };
     "/api/users/{id}/roles": {
@@ -29387,7 +30455,7 @@ export interface paths {
         get: operations["users_getRbacRoles"];
         /**
          * Set a user's RBAC roles
-         * @description Replaces the user's roles. The set holds exactly one of admin, requester, viewer plus any extra roles. Demoting a user below admin removes the ability to answer approval requests, even when the user is listed as an approver. Fails with 409 when it would leave no active admin. Adding a role that grants session.read.all (the built-in auditor role) requires the operator key: every new user is a grant-all admin, so a user token could grant it to itself. Adding such a role revokes the user's MCP tokens and spends its unused connector and invite codes.
+         * @description Replaces the user's roles. The set holds exactly one main role (admin, requester, viewer or a custom role) plus any built-in extra roles. A user can answer an approval request when the request lists them as an approver and they hold approval.respond through admin or a custom role with Approvals Manage. Fails with 409 when it would leave no active admin. Adding a role that grants session.read.all (the built-in auditor role) requires the operator key. Adding such a role revokes the user's MCP tokens and spends its unused connector and invite codes.
          */
         put: operations["users_setRbacRoles"];
         post?: never;
@@ -29428,6 +30496,7 @@ export interface paths {
                                 grantsAll: boolean;
                                 verbs: string[];
                                 roles: string[];
+                                sections: string[];
                             };
                             sessionReadAll?: boolean;
                         };
@@ -29459,7 +30528,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List all users with identities, token summaries and recent events */
+        /** List all users with identities, token summaries, recent events and RBAC role names */
         get: {
             parameters: {
                 query?: {
@@ -29501,6 +30570,7 @@ export interface paths {
                                     after?: unknown;
                                     createdAt: string;
                                 }[];
+                                roles: string[];
                             }) | null)[];
                         };
                     };
@@ -29531,6 +30601,12 @@ export interface paths {
                         name: string;
                         /** Format: email */
                         email?: string;
+                        /** @description Free-form profile title. */
+                        title?: string;
+                        /**
+                         * @deprecated
+                         * @description Deprecated alias for title.
+                         */
                         role?: string;
                         notes?: string;
                         emailAliases?: string[];
@@ -30034,6 +31110,12 @@ export interface paths {
                         name?: string;
                         /** Format: email */
                         email?: string | null;
+                        /** @description Free-form profile title. */
+                        title?: string;
+                        /**
+                         * @deprecated
+                         * @description Deprecated alias for title.
+                         */
                         role?: string;
                         notes?: string;
                         emailAliases?: string[];
@@ -30139,6 +31221,15 @@ export interface paths {
                 };
                 /** @description User not found */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description last_admin: the last active admin must stay active */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -30515,7 +31606,7 @@ export interface paths {
         put?: never;
         /**
          * Invite a teammate with a one-time API link
-         * @description Creates an invited user with the given role (requester by default) and returns a 7-day single-use API link. The API redirects to the current APP_URL dashboard with the code in the URL fragment. The browser exchanges the code at POST /api/invites/exchange for a personal MCP token. Re-inviting an invited user replaces the role and link. Active or suspended users return 409 user_exists. No email is sent.
+         * @description Creates an invited user with the given main role (requester by default) and returns a 7-day single-use API link. The API redirects to the current APP_URL dashboard with the code in the URL fragment. The browser exchanges the code at POST /api/invites/exchange for a personal MCP token. Re-inviting an invited user replaces the role and link. Active or suspended users return 409 user_exists. No email is sent.
          */
         post: {
             parameters: {
@@ -30530,11 +31621,7 @@ export interface paths {
                         /** Format: email */
                         email: string;
                         name?: string;
-                        /**
-                         * @default requester
-                         * @enum {string}
-                         */
-                        role?: "requester" | "viewer" | "admin";
+                        role?: string;
                     };
                 };
             };
@@ -30578,6 +31665,15 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Invalid request or the role is not a main role */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
                 /** @description Unauthorized */
                 401: {
                     headers: {
@@ -30587,7 +31683,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description Not allowed to manage roles */
+                /** @description Not allowed to manage roles, or assigning an operator-only role with a user token */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -33561,6 +34657,16 @@ export interface components {
             priority: number;
             /** @default [] */
             dependsOn: string[];
+            /**
+             * @description Policy when a dependency in `dependsOn` fails or is cancelled: `cascade` (default) cascade-fails this task; `hold` leaves this task open so reopening and completing the failed dependency can unblock it.
+             * @default cascade
+             * @enum {string}
+             */
+            onDependencyFailed: "cascade" | "hold";
+            /** @description Monotonic claim/reopen epoch incremented on each start, claim, and reopen. */
+            claimEpoch?: number;
+            /** @description Number of times this task has been reopened in place after failure. */
+            reopenCount?: number;
             offeredTo?: string;
             /** Format: date-time */
             offeredAt?: string;
@@ -33671,7 +34777,7 @@ export interface components {
             requestedByUserId?: string;
             swarmVersion?: string;
             /** @enum {string} */
-            provider?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx";
+            provider?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity";
             providerMeta?: {
                 [key: string]: unknown;
             };
@@ -33692,7 +34798,7 @@ export interface components {
             sourceAgentId?: string;
             role?: string;
             /** @enum {string} */
-            harnessProvider?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx";
+            harnessProvider?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity";
             /** @default [] */
             capabilities: string[];
             leadOnly?: boolean;
@@ -33734,9 +34840,9 @@ export interface components {
             /** Format: date-time */
             lastActivityAt?: string;
             /** @enum {string} */
-            provider?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx";
+            provider?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity";
             /** @enum {string|null} */
-            harnessProvider?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | null;
+            harnessProvider?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | null;
             credentialMissing?: string[] | null;
             credStatus?: components["schemas"]["AgentCredStatus"] | null;
             avatar?: {
@@ -33816,7 +34922,7 @@ export interface components {
              * @default null
              * @enum {string|null}
              */
-            harnessProvider: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | null;
+            harnessProvider: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | null;
             reportedAt: number;
             /** @enum {string} */
             reasoningEffort?: "off" | "low" | "medium" | "high" | "xhigh" | "max";
@@ -33888,21 +34994,6 @@ export interface components {
             /** @enum {string} */
             type: "app";
         };
-        ProfileCheckResult: {
-            agentId: string;
-            ok: boolean;
-            profiles: {
-                name: string;
-                ok: boolean;
-                checks: {
-                    /** @enum {string} */
-                    check: "harness" | "model" | "harness-credentials" | "credential-allowlist";
-                    /** @enum {string} */
-                    state: "pass" | "warn" | "fail" | "unverified";
-                    detail?: string;
-                }[];
-            }[];
-        };
         SwarmConfig: {
             /** Format: uuid */
             id: string;
@@ -33918,6 +35009,21 @@ export interface components {
             lastUpdatedAt: string;
             encrypted: boolean;
             exportToEnv: boolean;
+        };
+        ProfileCheckResult: {
+            agentId: string;
+            ok: boolean;
+            profiles: {
+                name: string;
+                ok: boolean;
+                checks: {
+                    /** @enum {string} */
+                    check: "harness" | "model" | "harness-credentials" | "credential-allowlist";
+                    /** @enum {string} */
+                    state: "pass" | "warn" | "fail" | "unverified";
+                    detail?: string;
+                }[];
+            }[];
         };
         AssetSummary: {
             /** @enum {string} */
@@ -34439,7 +35545,7 @@ export interface components {
             /** Format: uuid */
             id: string;
             /** @enum {string} */
-            eventType: "agent_joined" | "agent_status_change" | "agent_left" | "task_created" | "task_status_change" | "task_progress" | "task_steering" | "task_offered" | "task_accepted" | "task_rejected" | "task_claimed" | "task_claim_rejected_affinity" | "task_dispatch_rejected_affinity" | "task_authorization_rejected" | "task_recovery_authorization" | "task_model_group_resolved" | "task_dependency_repointed" | "task_released" | "task_deferred_wait_woke" | "task_follow_up_suppressed" | "task_follow_up_gate_shadow" | "task_citation_check_refused" | "task_ui_spec_check_refused" | "task_ui_script_action_failed" | "channel_message" | "service_registered" | "service_unregistered" | "service_status_change" | "budget.upserted" | "budget.deleted" | "pricing.inserted" | "pricing.deleted" | "pricing.refresh" | "pricing.refresh.failed" | "task_superseded" | "slack_delivery";
+            eventType: "agent_joined" | "agent_status_change" | "agent_left" | "task_created" | "task_status_change" | "task_progress" | "task_steering" | "task_offered" | "task_accepted" | "task_rejected" | "task_claimed" | "task_claim_rejected_affinity" | "task_dispatch_rejected_affinity" | "task_authorization_rejected" | "task_recovery_authorization" | "task_model_group_resolved" | "task_dependency_repointed" | "task_dependency_held" | "task_reopened" | "task_released" | "task_deferred_wait_woke" | "task_follow_up_suppressed" | "task_follow_up_gate_shadow" | "task_citation_check_refused" | "task_ui_spec_check_refused" | "task_ui_script_action_failed" | "channel_message" | "service_registered" | "service_unregistered" | "service_status_change" | "budget.upserted" | "budget.deleted" | "pricing.inserted" | "pricing.deleted" | "pricing.refresh" | "pricing.refresh.failed" | "task_superseded" | "slack_delivery";
             agentId?: string;
             taskId?: string;
             oldValue?: string;
@@ -34542,7 +35648,7 @@ export interface components {
         };
         PricingRow: {
             /** @enum {string} */
-            provider: "claude" | "claude-managed" | "codex" | "pi" | "opencode" | "devin" | "gemini" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "system-one";
+            provider: "claude" | "claude-managed" | "codex" | "pi" | "opencode" | "devin" | "gemini" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | "system-one";
             model: string;
             /** @enum {string} */
             tokenClass: "input" | "cached_input" | "output" | "cache_write" | "cache_write_1h" | "web_search" | "runtime_hour" | "acu";
@@ -34667,6 +35773,8 @@ export interface components {
             idempotencyKey?: string;
             requestedByUserId?: string;
             sourceTaskId?: string;
+            sourceStepId?: string;
+            workflowRunId?: string;
         };
         ScriptRunJournalEntry: {
             /** Format: uuid */
@@ -34710,7 +35818,7 @@ export interface components {
             credentialKeyType?: string | null;
             credentialKeySuffix?: string | null;
             /** @enum {string|null} */
-            harness?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | null;
+            harness?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity" | null;
             totalCostUsd: number;
             /** @default 0 */
             inputTokens: number;
@@ -34913,7 +36021,13 @@ export interface components {
             isBuiltin: boolean;
             grantsAll: boolean;
             primary: boolean;
+            createdAt: string;
             verbs: string[];
+            sections: string[];
+            areas?: {
+                [key: string]: "none" | "view" | "manage";
+            };
+            holders: number;
         };
         UserRbacRoles: {
             userId: string;
@@ -34923,6 +36037,12 @@ export interface components {
             id: string;
             name: string;
             email?: string;
+            /** @description Free-form profile title. */
+            title?: string;
+            /**
+             * @deprecated
+             * @description Deprecated alias for title.
+             */
             role?: string;
             notes?: string;
             /** @default [] */
@@ -37960,6 +39080,7 @@ export interface operations {
                 scriptName?: string;
                 objectScriptId?: string;
                 objectId?: string;
+                source?: "workflow" | "direct";
                 limit?: number;
                 offset?: number | null;
             };
@@ -37995,6 +39116,8 @@ export interface operations {
                             lastHeartbeatAt?: string;
                             idempotencyKey?: string;
                             requestedByUserId?: string;
+                            sourceStepId?: string;
+                            workflowRunId?: string;
                         }[];
                         total: number;
                     };
@@ -39486,7 +40609,284 @@ export interface operations {
                 content: {
                     "application/json": {
                         roles: components["schemas"]["RbacRole"][];
+                        areas: {
+                            id: string;
+                            label: string;
+                            pages: string[];
+                            levels: ("none" | "view" | "manage")[];
+                            viewLabel?: string;
+                        }[];
+                        /** @description The role of people created outside invites. `effective` is viewer when the configured role does not exist or cannot be a default. A person still gets admin while no other active admin exists. */
+                        defaultRole: {
+                            configured: string;
+                            effective: string;
+                            /** @enum {string} */
+                            source: "config" | "env" | "builtin";
+                        };
                     };
+                };
+            };
+        };
+    };
+    rbac_createRole: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    description?: string | null;
+                    areas?: {
+                        /** @enum {string} */
+                        "sessions-tasks"?: "none" | "view" | "manage";
+                        /** @enum {string} */
+                        files?: "none" | "view" | "manage";
+                        /** @enum {string} */
+                        pages?: "none" | "view" | "manage";
+                        /** @enum {string} */
+                        apps?: "none" | "view" | "manage";
+                        /** @enum {string} */
+                        automations?: "none" | "view" | "manage";
+                        /** @enum {string} */
+                        approvals?: "none" | "view" | "manage";
+                        /** @enum {string} */
+                        integrations?: "none" | "view" | "manage";
+                        /** @enum {string} */
+                        "agents-runtime"?: "none" | "view" | "manage";
+                        /** @enum {string} */
+                        skills?: "none" | "view" | "manage";
+                        /** @enum {string} */
+                        scripts?: "none" | "view" | "manage";
+                        /** @enum {string} */
+                        memory?: "none" | "view" | "manage";
+                        /** @enum {string} */
+                        configuration?: "none" | "view" | "manage";
+                        /** @enum {string} */
+                        "usage-budgets"?: "none" | "view" | "manage";
+                    };
+                    sections?: ("home" | "sessions" | "files" | "pages" | "apps" | "schedules" | "workflows" | "approvals" | "channels" | "tools" | "ai-providers" | "agents" | "tasks" | "skills" | "memory" | "scripts" | "usage" | "people" | "roles" | "configuration" | "extensions" | "runtime-pools" | "repos" | "debug" | "secrets" | "templates" | "playground" | "fetch-credentials")[];
+                    name: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The created role */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RbacRole"];
+                };
+            };
+            /** @description Invalid or reserved role name, area level or dashboard sections */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Role management requires the operator key or a grant-all user */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Role name already exists */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    rbac_deleteRole: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The role was deleted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        success: true;
+                    };
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Built-in role or insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Role not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The role has a holder or is configured as the default role */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    rbac_updateRole: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    description?: string | null;
+                    areas?: {
+                        /** @enum {string} */
+                        "sessions-tasks"?: "none" | "view" | "manage";
+                        /** @enum {string} */
+                        files?: "none" | "view" | "manage";
+                        /** @enum {string} */
+                        pages?: "none" | "view" | "manage";
+                        /** @enum {string} */
+                        apps?: "none" | "view" | "manage";
+                        /** @enum {string} */
+                        automations?: "none" | "view" | "manage";
+                        /** @enum {string} */
+                        approvals?: "none" | "view" | "manage";
+                        /** @enum {string} */
+                        integrations?: "none" | "view" | "manage";
+                        /** @enum {string} */
+                        "agents-runtime"?: "none" | "view" | "manage";
+                        /** @enum {string} */
+                        skills?: "none" | "view" | "manage";
+                        /** @enum {string} */
+                        scripts?: "none" | "view" | "manage";
+                        /** @enum {string} */
+                        memory?: "none" | "view" | "manage";
+                        /** @enum {string} */
+                        configuration?: "none" | "view" | "manage";
+                        /** @enum {string} */
+                        "usage-budgets"?: "none" | "view" | "manage";
+                    };
+                    sections?: ("home" | "sessions" | "files" | "pages" | "apps" | "schedules" | "workflows" | "approvals" | "channels" | "tools" | "ai-providers" | "agents" | "tasks" | "skills" | "memory" | "scripts" | "usage" | "people" | "roles" | "configuration" | "extensions" | "runtime-pools" | "repos" | "debug" | "secrets" | "templates" | "playground" | "fetch-credentials")[];
+                    /** @description The access and optional description the caller read. A mismatch fails with 409. */
+                    expected?: {
+                        areas: {
+                            [key: string]: "none" | "view" | "manage";
+                        };
+                        sections: string[];
+                        description?: string | null;
+                    };
+                };
+            };
+        };
+        responses: {
+            /** @description The updated role */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RbacRole"];
+                };
+            };
+            /** @description Invalid area level or dashboard sections */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Built-in role or insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Role not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `role_changed`: the stored access or description differs from `expected` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -39535,6 +40935,8 @@ export interface operations {
             content: {
                 "application/json": {
                     roles: string[];
+                    /** @description The role names the caller read. Other current roles fail with 409. */
+                    expected?: string[];
                 };
             };
         };
@@ -39575,7 +40977,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Would leave no active admin */
+            /** @description `last_admin`: would leave no active admin. `roles_changed`: the roles are not `expected` */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -40086,7 +41488,7 @@ export interface operations {
                     name: string;
                     isLead?: boolean;
                     /** @enum {string} */
-                    harnessProvider?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx";
+                    harnessProvider?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity";
                     maxTasks?: number;
                     templateId?: string;
                 };

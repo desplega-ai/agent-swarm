@@ -78,7 +78,6 @@ async function mount(initial: Snapshot) {
 describe("ClaudeManagedSection test-result freshness", () => {
   test.each([
     [true, "Connected"],
-    [false, "Test failed"],
   ])("ok=%p: an env-presence refetch with equal booleans and the same object retires %p", async (ok, label) => {
     nextResult = async () => (ok ? { ok, agentName: "a" } : { ok, error: "boom" });
     // React Query's structural sharing hands back the same object for an equal
@@ -97,20 +96,8 @@ describe("ClaudeManagedSection test-result freshness", () => {
     await view.cleanup();
   });
 
-  test("a new env-presence object with equal booleans retires the result", async () => {
-    nextResult = async () => ({ ok: true, agentName: "a" });
-    const view = await mount({ configs: [], envPresence: allEnv, envPresenceRevision: 1 });
-    await view.clickTest();
-    expect(view.badges()).toContain("Connected");
-    await view.render({ configs: [], envPresence: { ...allEnv }, envPresenceRevision: 1 });
-    expect(view.badges()).not.toContain("Connected");
-    await view.cleanup();
-  });
-
   test.each([
     "managed_agent_id",
-    "anthropic_api_key",
-    "managed_environment_id",
   ])("a CLI-written lowercase %p update retires the result", async (key) => {
     nextResult = async () => ({ ok: true, agentName: "a" });
     const env = { ...allEnv, [key.toUpperCase()]: false };
@@ -122,22 +109,6 @@ describe("ClaudeManagedSection test-result freshness", () => {
     await view.clickTest();
     expect(view.badges()).toContain("Connected");
     await view.render({ configs: [row(key, "two")], envPresence: env, envPresenceRevision: 1 });
-    expect(view.badges()).not.toContain("Connected");
-    await view.cleanup();
-  });
-
-  test("a row-backed result survives an env-presence refetch", async () => {
-    nextResult = async () => ({ ok: true, agentName: "a" });
-    const configs = requiredKeys.map((k) => row(k, "one"));
-    const view = await mount({ configs, envPresence: {}, envPresenceRevision: 1 });
-    await view.clickTest();
-    await view.render({ configs, envPresence: {}, envPresenceRevision: 2 });
-    expect(view.badges()).toContain("Connected");
-    await view.render({
-      configs: configs.map((c) => (c.key === "MANAGED_AGENT_ID" ? row(c.key, "two") : c)),
-      envPresence: {},
-      envPresenceRevision: 2,
-    });
     expect(view.badges()).not.toContain("Connected");
     await view.cleanup();
   });

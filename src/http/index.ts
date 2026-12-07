@@ -80,6 +80,7 @@ import { startScriptRunSupervisor, stopScriptRunSupervisor } from "../script-wor
 import { getServerSessionsProcessed } from "../server-runtime-counters";
 import { startSlackApp, stopSlackApp } from "../slack";
 import { setTelemetryDbEngine, telemetry } from "../telemetry";
+import { flushOrgActivity } from "../telemetry-activity";
 import { startTelemetryTicker } from "../telemetry-snapshot";
 import { API_DRAINING_HEADER } from "../utils/api-drain";
 import { getApiKey } from "../utils/api-key";
@@ -96,6 +97,8 @@ import { handleActiveSessions } from "./active-sessions";
 import { handleAgentLifecycle } from "./agent-lifecycle";
 import { handleAgentFsProxy } from "./agentfs-proxy";
 import { handleAgentRegister, handleAgentsRest } from "./agents";
+import { handleAntigravityOAuthAccounts } from "./antigravity-oauth-accounts";
+import { handleAntigravityOAuthAuth } from "./antigravity-oauth-auth";
 import { handleApiKeys } from "./api-keys";
 import { handleApprovalRequests } from "./approval-requests";
 import { handleApps } from "./apps";
@@ -422,6 +425,8 @@ const httpServer = createHttpServer(async (req, res) => {
         () => handleCodexOAuthDevice(req, res, pathSegments, queryParams),
         () => handleCodexOAuthAccounts(req, res, pathSegments, queryParams),
         () => handleCodexOAuthSlots(req, res, pathSegments, queryParams),
+        () => handleAntigravityOAuthAuth(req, res, pathSegments, queryParams),
+        () => handleAntigravityOAuthAccounts(req, res, pathSegments, queryParams),
         () => handleActiveSessions(req, res, pathSegments, queryParams, myAgentId),
         () => handlePricing(req, res, pathSegments, queryParams, myAgentId),
         () => handleSchedules(req, res, pathSegments, queryParams, myAgentId),
@@ -557,6 +562,7 @@ globalState.__stopExtensions = stopExtensionRuntime;
 async function shutdown() {
   globalState.__closeRealtime?.();
   console.log("Shutting down HTTP server...");
+  flushOrgActivity();
   telemetry.server("shutdown", {
     signal: shutdownSignal,
     uptimeMs: Date.now() - serverStartedAt,
@@ -652,9 +658,17 @@ async function shutdown() {
   }
 
   // Drain accepted requests before flushing rooms and closing their database.
-  await new Promise<void>((resolve, reject) => {
-    httpServer.close((error) => (error ? reject(error) : resolve()));
-  });
+  // Bun's `close()` drops only the connections idle at that moment: a keep-alive
+  // socket mid-request stays open and keeps serving a polling worker, so the
+  // close never resolves. Drop each such socket once its request ends.
+  const closeIdle = setInterval(() => httpServer.closeIdleConnections(), 100);
+  try {
+    await new Promise<void>((resolve, reject) => {
+      httpServer.close((error) => (error ? reject(error) : resolve()));
+    });
+  } finally {
+    clearInterval(closeIdle);
+  }
   await closeRooms();
   await closeDatabase();
   console.log("MCP HTTP server closed, and database connection closed");

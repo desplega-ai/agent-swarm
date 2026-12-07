@@ -64,6 +64,7 @@ export type DetailShortcut =
   | { type: "approve" }
   | { type: "reject" }
   | { type: "pick"; index: number }
+  | { type: "other" }
   | { type: "toggle" }
   | { type: "cursor"; delta: 1 | -1 }
   | { type: "expand" }
@@ -74,7 +75,7 @@ export type DetailShortcut =
   | { type: "leave-field" };
 
 /**
- * Detail page: j/k ↑/↓ move between questions, a/r decide, 1–9 pick,
+ * Detail page: j/k ↑/↓ move between questions, a/r decide, 1–9 pick, 0 picks Other,
  * Space toggles the highlighted option, ←/→ move that highlight, o opens a
  * collapsed card, Enter jumps into a text field, ⌘/Ctrl+Enter submits, ? opens the sheet, Esc goes back.
  * Inside a text field only ⌘/Ctrl+Enter (submit) and Esc (leave the field)
@@ -141,6 +142,7 @@ function matchDetailKey(event: ShortcutKeyEvent, context: ShortcutContext): Deta
       return { type: "back" };
   }
   if (/^[1-9]$/.test(event.key)) return { type: "pick", index: Number(event.key) - 1 };
+  if (event.key === "0") return { type: "other" };
   return null;
 }
 

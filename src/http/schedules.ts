@@ -32,7 +32,7 @@ import {
 } from "../be/schedules/validate";
 import { getScript } from "../be/scripts/db";
 import { can } from "../rbac";
-import { calculateNextRun, dispatchScheduleTarget } from "../scheduler/scheduler";
+import { calculateNextRun, dispatchManualSchedule } from "../scheduler/scheduler";
 import {
   AgentTaskSchema,
   AssetKeySchema,
@@ -478,11 +478,9 @@ export async function handleSchedules(
         throw error;
       }
       let nextRunAt: string | undefined;
-      if (body.enabled === false) {
-        nextRunAt = undefined;
-      } else if (isOneTime) {
+      if (isOneTime) {
         nextRunAt = body.delayMs ? new Date(Date.now() + body.delayMs).toISOString() : body.runAt;
-      } else {
+      } else if (body.enabled !== false) {
         const tempSchedule = {
           cronExpression: body.cronExpression || null,
           intervalMs: body.intervalMs || null,
@@ -569,29 +567,18 @@ export async function handleSchedules(
       return true;
     }
 
-    if (!schedule.enabled) {
-      jsonError(res, "Schedule is disabled", 400);
-      return true;
-    }
-
     try {
-      const { workflowRunIds, task } = await dispatchScheduleTarget(schedule, ["manual-run"]);
-
-      const now = new Date().toISOString();
-      if (schedule.scheduleType === "one_time") {
-        await updateScheduledTask(schedule.id, {
-          lastRunAt: now,
-          nextRunAt: null,
-          enabled: false,
-          lastUpdatedAt: now,
-        });
-      } else {
-        await updateScheduledTask(schedule.id, {
-          lastRunAt: now,
-          lastUpdatedAt: now,
-        });
+      const result = await dispatchManualSchedule(schedule);
+      if (!result) {
+        jsonError(
+          res,
+          schedule.enabled ? "Schedule is no longer pending" : "Schedule is disabled",
+          400,
+        );
+        return true;
       }
 
+      const { workflowRunIds, task } = result;
       const updatedSchedule = await getScheduledTaskById(parsed.params.id);
       runScheduleNow.respond(res, 200, { schedule: updatedSchedule, workflowRunIds, task });
     } catch (error) {
@@ -849,8 +836,11 @@ export async function handleSchedules(
       parsed.body.timezone !== undefined &&
       parsed.body.timezone !== existing.timezone;
     if (existing.scheduleType === "one_time") {
-      if (!newEnabled) {
-        body.nextRunAt = null;
+      const deadline =
+        parsed.body.nextRunAt === undefined ? existing.nextRunAt : parsed.body.nextRunAt;
+      if (newEnabled && !deadline) {
+        jsonError(res, "Set nextRunAt to enable a one-time schedule without a deadline.", 400);
+        return true;
       }
     } else {
       if (!newEnabled) {

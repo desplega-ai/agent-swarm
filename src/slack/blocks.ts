@@ -14,6 +14,8 @@ import { completedStatusIcon, iconPrefix } from "./reaction-shortcode";
 
 // Slack limits section text to 3000 chars; we use 2900 for safety.
 export const MAX_SECTION_LENGTH = 2900;
+// Slack caps the text of all `markdown` blocks in one message at 12,000 chars.
+export const MAX_MARKDOWN_BLOCK_LENGTH = 12_000;
 export const MAX_BLOCKS_PER_COMPLETION_MESSAGE = 45;
 
 // biome-ignore lint/suspicious/noExplicitAny: Slack block types are complex unions; we build plain objects
@@ -99,27 +101,28 @@ export function markdownToSlack(text: string): string {
 }
 
 /**
- * Split text into chunks that fit within Slack's section text limit.
+ * Split text into chunks that fit within Slack's section text limit, or
+ * `maxLength` for other block types (a `markdown` block takes 12,000).
  */
-export function splitSlackSectionText(text: string): string[] {
-  if (text.length <= MAX_SECTION_LENGTH) return [text];
+export function splitSlackSectionText(text: string, maxLength = MAX_SECTION_LENGTH): string[] {
+  if (text.length <= maxLength) return [text];
 
   const chunks: string[] = [];
   let remaining = text;
   while (remaining.length > 0) {
-    if (remaining.length <= MAX_SECTION_LENGTH) {
+    if (remaining.length <= maxLength) {
       chunks.push(remaining);
       break;
     }
     // Try to split at a newline
-    let splitIdx = remaining.lastIndexOf("\n", MAX_SECTION_LENGTH);
-    if (splitIdx < MAX_SECTION_LENGTH / 2) {
+    let splitIdx = remaining.lastIndexOf("\n", maxLength);
+    if (splitIdx < maxLength / 2) {
       // No good newline break, try splitting at space
-      splitIdx = remaining.lastIndexOf(" ", MAX_SECTION_LENGTH);
+      splitIdx = remaining.lastIndexOf(" ", maxLength);
     }
-    if (splitIdx < MAX_SECTION_LENGTH / 2) {
+    if (splitIdx < maxLength / 2) {
       // No good break point at all, hard split
-      splitIdx = MAX_SECTION_LENGTH;
+      splitIdx = maxLength;
       // Keep a surrogate pair (emoji, astral char) together: never end a
       // chunk on a lone high surrogate.
       const prev = remaining.charCodeAt(splitIdx - 1);
@@ -298,17 +301,23 @@ function resolveAttachmentDisplay(a: TaskAttachment): string {
  * Per-line format: `• <name> — _<intent>_ — <plain URL>` where the italic
  * descriptor falls back to `description` and is omitted when both are empty.
  */
-export function formatAttachmentsBlockForSlack(attachments: TaskAttachment[]): string {
+export function formatAttachmentsBlockForSlack(
+  attachments: TaskAttachment[],
+  syntax: "mrkdwn" | "markdown" = "mrkdwn",
+): string {
   if (attachments.length === 0) return "";
+  // A `markdown` block reads GitHub-flavored markdown: `**bold**` and `- ` lists.
+  const bold = syntax === "markdown" ? "**" : "*";
+  const bullet = syntax === "markdown" ? "-" : "•";
   const capped = attachments.slice(0, SLACK_ATTACHMENTS_MAX);
   const lines = capped.map((a) => {
     const descriptor = a.intent || a.description;
     const middle = descriptor ? ` — _${descriptor}_` : "";
     const display = resolveAttachmentDisplay(a);
     const tail = display ? ` — ${display}` : "";
-    return `• *${a.name}*${middle}${tail}`;
+    return `${bullet} ${bold}${a.name}${bold}${middle}${tail}`;
   });
-  return `\n\n*Attachments (${attachments.length}):*\n${lines.join("\n")}`;
+  return `\n\n${bold}Attachments (${attachments.length}):${bold}\n${lines.join("\n")}`;
 }
 
 /**

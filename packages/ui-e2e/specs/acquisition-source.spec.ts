@@ -1,0 +1,203 @@
+import type { Page, Request } from "@playwright/test";
+import { expect, test } from "../fixtures";
+
+interface ConfigRow {
+  id: string;
+  key: string;
+  value: string;
+}
+
+const FEEDBACK = "https://feedback.e2e.test/v1/feedback";
+const KEYS = ["SWARM_ORG_ACQUISITION_SOURCE", "SWARM_ORG_ACQUISITION_DETAIL", "feedback_endpoint"];
+
+/** Stub the feedback proxy (CORS included) and collect what the dashboard posts to it. */
+async function stubFeedback(page: Page): Promise<Array<Record<string, unknown>>> {
+  const posts: Array<Record<string, unknown>> = [];
+  const cors = {
+    "access-control-allow-origin": "*",
+    "access-control-allow-methods": "POST, OPTIONS",
+    "access-control-allow-headers": "content-type",
+  };
+  await page.route(`${FEEDBACK}**`, async (route) => {
+    const request: Request = route.request();
+    if (request.method() === "POST") posts.push(request.postDataJSON());
+    await route.fulfill({ status: request.method() === "OPTIONS" ? 204 : 200, headers: cors });
+  });
+  return posts;
+}
+
+/** Hold `method` requests to `path` on the API until the returned function runs. */
+async function holdRequests(page: Page, method: string, path: string): Promise<() => void> {
+  let release = () => {};
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(
+    (url) => url.pathname === path,
+    async (route) => {
+      if (route.request().method() === method) await released;
+      await route.fallback();
+    },
+  );
+  return release;
+}
+
+test.describe("how did you hear about us", () => {
+  test.describe.configure({ mode: "serial" });
+
+  test.beforeEach(async ({ api, seed }) => {
+    test.skip(!seed, "remote run without seed");
+    await api.put("/api/config", {
+      scope: "global",
+      key: "feedback_endpoint",
+      value: FEEDBACK,
+      isSecret: false,
+    });
+  });
+
+  test.afterEach(async ({ api, seed }) => {
+    if (!seed) return;
+    const { configs } = await api.get<{ configs: ConfigRow[] }>("/api/config?scope=global");
+    for (const row of configs.filter((entry) => KEYS.includes(entry.key))) {
+      await api.delete(`/api/config/${row.id}`);
+    }
+  });
+
+  test("the Home card asks once setup is done, stores a pick, and posts it to the feedback channel", async ({
+    page,
+    api,
+    clean,
+  }) => {
+    const posts = await stubFeedback(page);
+    // A pick made before the user ID resolves stored the answer and never posted it.
+    const releaseUsers = await holdRequests(page, "GET", "/api/users");
+    let usersReleased = false;
+    setTimeout(() => {
+      usersReleased = true;
+      releaseUsers();
+    }, 2_000);
+    await page.goto("/");
+    const card = page.getByRole("region", { name: "One quick question" });
+    await expect(card).toBeVisible();
+    expect(usersReleased).toBe(true);
+    await card.getByRole("radio", { name: "GitHub" }).click();
+    await expect(card).toBeHidden();
+
+    const { configs } = await api.get<{ configs: ConfigRow[] }>("/api/config?scope=global");
+    expect(configs.find((row) => row.key === "SWARM_ORG_ACQUISITION_SOURCE")?.value).toBe("github");
+    await expect.poll(() => posts.length).toBe(1);
+    expect(posts[0]).toMatchObject({
+      acquisition_source: "github",
+      message: "[acquisition] source=github surface=home_card",
+      newsletter_consent: false,
+    });
+    await clean.assertClean();
+  });
+
+  test("the setup step stores Other with its text and posts both", async ({ page, api, clean }) => {
+    const posts = await stubFeedback(page);
+    const releaseUsers = await holdRequests(page, "GET", "/api/users");
+    await page.goto("/setup?step=source");
+    await expect(page.getByRole("heading", { name: "How did you hear about us?" })).toBeVisible();
+    const other = page.getByRole("radio", { name: /^Other/ });
+    // No pick until the user ID resolves: the post needs it.
+    await expect(other).toBeDisabled();
+    releaseUsers();
+    await expect(other).toBeEnabled();
+    await other.check({ force: true });
+    const where = page.getByLabel("Where? (optional)");
+    await where.fill("A friend's Discord");
+    await where.blur();
+
+    await expect
+      .poll(async () => {
+        const { configs } = await api.get<{ configs: ConfigRow[] }>("/api/config?scope=global");
+        return configs.find((row) => row.key === "SWARM_ORG_ACQUISITION_DETAIL")?.value;
+      })
+      .toBe("A friend's Discord");
+    const onboarding = await api.get<{ state: { steps: { source: { status: string } } } }>(
+      "/api/onboarding",
+    );
+    expect(onboarding.state.steps.source.status).toBe("done");
+    await expect
+      .poll(() => posts.at(-1)?.message)
+      .toBe("[acquisition] source=other surface=setup\nA friend's Discord");
+    expect(posts.at(-1)).toMatchObject({ acquisition_source: "other" });
+    await clean.assertClean();
+  });
+
+  test("an edit to a stored Other waits for the user ID, then stores and posts", async ({
+    page,
+    api,
+    clean,
+  }) => {
+    const posts = await stubFeedback(page);
+    for (const [key, value] of [
+      ["SWARM_ORG_ACQUISITION_SOURCE", "other"],
+      ["SWARM_ORG_ACQUISITION_DETAIL", "A podcast"],
+    ]) {
+      await api.put("/api/config", { scope: "global", key, value, isSecret: false });
+    }
+    const releaseUsers = await holdRequests(page, "GET", "/api/users");
+    await page.goto("/setup?step=source");
+    const where = page.getByLabel("Where? (optional)");
+    await expect(where).toHaveValue("A podcast");
+    // An edit saved before the user ID resolves stored the text and never posted it.
+    await expect(where).toBeDisabled();
+    releaseUsers();
+    await expect(where).toBeEnabled();
+    await where.fill("A friend's Discord");
+    await where.blur();
+
+    await expect
+      .poll(() => posts.at(-1)?.message)
+      .toBe("[acquisition] source=other surface=setup\nA friend's Discord");
+    const { configs } = await api.get<{ configs: ConfigRow[] }>("/api/config?scope=global");
+    expect(configs.find((row) => row.key === "SWARM_ORG_ACQUISITION_DETAIL")?.value).toBe(
+      "A friend's Discord",
+    );
+    await clean.assertClean();
+  });
+
+  test("a save in flight holds Skip, so a skipped step never stores an answer", async ({
+    page,
+    api,
+    clean,
+  }) => {
+    await stubFeedback(page);
+    // Earlier tests complete the step; show it unanswered so Skip renders.
+    await page.route("**/api/onboarding", async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      const response = await route.fetch({ maxRetries: 2 });
+      const data = await response.json();
+      data.state.steps.source = { status: "todo", at: null, method: null, errorClass: null };
+      await route.fulfill({ response, json: data });
+    });
+    const releaseSave = await holdRequests(page, "PUT", "/api/config");
+    try {
+      await page.goto("/setup?step=source");
+      const skip = page.getByRole("button", { name: /^Skip/ });
+      await expect(skip).toBeVisible();
+      await expect(skip).not.toHaveAttribute("aria-disabled", "true");
+
+      await page.getByRole("radio", { name: "GitHub" }).check({ force: true });
+      await expect(skip).toHaveAttribute("aria-disabled", "true");
+      releaseSave();
+      await expect
+        .poll(async () => {
+          const { configs } = await api.get<{ configs: ConfigRow[] }>("/api/config?scope=global");
+          return configs.find((row) => row.key === "SWARM_ORG_ACQUISITION_SOURCE")?.value;
+        })
+        .toBe("github");
+      await clean.assertClean();
+    } finally {
+      // The setup page refetches `/api/onboarding` after the save, so the handler
+      // above can still be reading a response body when the test ends. Playwright
+      // then throws "Response has been disposed" from the handler and fails an
+      // otherwise green test. Drop the routes and let in-flight handlers finish
+      // without reporting errors.
+      releaseSave();
+      await page.unrouteAll({ behavior: "ignoreErrors" });
+    }
+  });
+});

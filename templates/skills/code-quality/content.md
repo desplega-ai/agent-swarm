@@ -23,6 +23,7 @@ The task's `vcsProvider` field or the remote URL tells you the provider.
 4. `main` and `master` are never force-pushed.
 5. One logical change per PR. Conventional commit titles when the repo uses them.
 6. Review-fix round: fix the failure class, not the reported instance. For each blocking finding, list every map, table, cache and route that reads or writes the same state, and every reader that prefers one copy over another. Add a test for each interleaving or entry point that fails on the old head, not only for the reported one. When the finding carries a reproduction, run it on your head before you push. When `pr-review-fix-loop` is installed, load it for the round.
+7. A diff that changes UI layout (a new nav or stepper item, a header or top-bar change): before the first push, grep the repo's UI e2e specs for every route the diff touches and run them at every viewport the suite configures, mobile included. A widened header can time out a spec that never mentions the change.
 
 ## Write the PR body
 
@@ -130,6 +131,6 @@ A user-OAuth GitHub connector (for example `codex_apps`) must not author swarm r
 
 ## Related skills
 
-- `tackle-gh-comments`: working through every review thread on a PR.
+- `babysit-pr`: working through every review thread on a PR (its review sweep).
 - `engineering-standards`: the code-shape bar a reviewer holds the diff to.
 - `code-reviewing`: the two-axis review (standards and spec) for a phase or a branch.

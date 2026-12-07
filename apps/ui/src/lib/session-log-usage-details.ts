@@ -25,7 +25,7 @@ function subscribe(listener: () => void) {
 }
 
 /** Whether usage details show: the stored preference, else off. */
-export function getUsageDetails(): boolean {
+function getUsageDetails(): boolean {
   try {
     const stored = localStorage.getItem(KEY);
     if (stored === "on") return true;

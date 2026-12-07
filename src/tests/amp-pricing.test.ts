@@ -169,7 +169,7 @@ describe("amp cost when the thread export failed", () => {
     expect(medium.costSource).toBe("estimated");
     expect(medium.totalCostUsd).toBeCloseTo(await priced("claude-opus-5-5", stream), 12);
     expect(medium.totalCostUsd).toBeGreaterThan(low.totalCostUsd);
-    // Measured live: high runs GPT-6 Astra, ultra runs Claude Fable 5.1.
+    // Measured live: high runs GPT-6 Astra, ultra runs Claude Fable 5.2.
     expect((await estimate("high")).totalCostUsd).toBeCloseTo(
       await priced("gpt-6-astra", {
         ...stream,
@@ -179,7 +179,7 @@ describe("amp cost when the thread export failed", () => {
       12,
     );
     const ultra = await estimate("ultra");
-    expect(ultra.totalCostUsd).toBeCloseTo(await priced("claude-fable-5-1", stream), 12);
+    expect(ultra.totalCostUsd).toBeCloseTo(await priced("claude-fable-5-2", stream), 12);
     expect(ultra.totalCostUsd).toBeGreaterThan(medium.totalCostUsd);
   });
 

@@ -8,7 +8,7 @@ import {
 import { modelTierLabel } from "./model-tiers";
 
 /** Labels for `agent_tasks.modelSource`, the layer that chose the model the task ran on. */
-export const MODEL_SOURCE_LABELS: Record<ModelSource, string> = {
+const MODEL_SOURCE_LABELS: Record<ModelSource, string> = {
   model: "Task model",
   "worker-env": "Worker env override",
   "tier-config": "Tier config",
@@ -17,6 +17,7 @@ export const MODEL_SOURCE_LABELS: Record<ModelSource, string> = {
   "fallback:cli-unsupported:model": "Fallback (CLI rejected the task's own model)",
   "profile:task": "Task profile",
   "profile:agent-default": "Agent default profile",
+  "profile:group": "Model group",
   "profile:tier-alias": "Tier (via profile)",
 };
 

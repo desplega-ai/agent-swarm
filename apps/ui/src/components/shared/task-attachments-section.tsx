@@ -841,7 +841,7 @@ function PlainUrlChip({ attachment, url }: { attachment: TaskAttachment; url: st
  * Slack file an agent fetched (`intent: "slack-file"`), and agent rows with
  * no intent.
  */
-export function isPersonUpload(attachment: TaskAttachment): boolean {
+function isPersonUpload(attachment: TaskAttachment): boolean {
   if (attachment.intent) return attachment.intent === "user-upload";
   return !attachment.agentId;
 }

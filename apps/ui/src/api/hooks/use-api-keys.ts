@@ -1,11 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../client";
 import type { ApiKeyStatusResponse, UsageSummaryResponse } from "../types";
+import { LIVE_POLL_MS } from "./live-poll";
 
 export function useApiKeyStatuses(keyType?: string, options: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: ["api-key-statuses", keyType],
     queryFn: () => api.fetchApiKeyStatuses(keyType),
+    refetchInterval: LIVE_POLL_MS,
     select: (data) => data.keys,
     enabled: options.enabled ?? true,
   });
@@ -28,6 +30,7 @@ export function useApiKeyCosts(keyType?: string) {
   return useQuery({
     queryKey: ["api-key-costs", keyType],
     queryFn: () => api.fetchApiKeyCosts(keyType),
+    refetchInterval: LIVE_POLL_MS,
     select: (data) => data.costs,
   });
 }

@@ -102,7 +102,7 @@ export type E2eResult = {
   durationMs: number;
   /** Absent on a merged result: it booted no API. */
   sut?: { port: number; dbPath: string; logPath: string };
-  /** `--shard i/n`: the band this run covered and the raw data the merge job unions. */
+  /** `--shard i/n`: the shard this run covered and the raw data the merge job unions. */
   shard?: Shard & { observations: Observations };
   /** A merged result: one entry per shard result it read. */
   shards?: ShardSummary[];
@@ -167,7 +167,7 @@ Options:
   --only name,name              Run only named contract scenarios
   --skip name,name              Skip named contract scenarios
   --group name                  Run only contract scenarios tagged with this group
-  --shard i/n                   Run one fixed band of scenarios by order (n = 3). Coverage
+  --shard i/n                   Run one of n = 6 shards, split by past run time. Coverage
                                 gates move to the merge step: bun scripts/e2e/merge.ts
   --coverage                    Run the API under bun test with lcov on: one
                                 ./e2e-coverage/<process>/lcov.info per API process. Report
@@ -284,7 +284,7 @@ export function parseOptions(
     else throw new Error(`Unknown option: ${arg}`);
   }
 
-  // A band alone covers a fraction of the surface; the merge step gates the union.
+  // A shard alone covers a fraction of the surface; the merge step gates the union.
   if (
     options.shard &&
     (options.strict || options.minRouteCoverage > 0 || options.minToolCoverage > 0)
@@ -306,9 +306,19 @@ export function parseOptions(
   }
   for (const provider of options.harness) {
     if (
-      !["claude", "codex", "pi", "opencode", "dsh", "cursor", "amp", "grok", "fx", "acp"].includes(
-        provider,
-      )
+      ![
+        "claude",
+        "codex",
+        "pi",
+        "opencode",
+        "dsh",
+        "cursor",
+        "amp",
+        "grok",
+        "fx",
+        "antigravity",
+        "acp",
+      ].includes(provider)
     ) {
       throw new Error(`Unknown harness provider: ${provider}`);
     }

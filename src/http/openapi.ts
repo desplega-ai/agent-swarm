@@ -70,6 +70,7 @@ export function generateOpenApiSpec(opts: OpenApiOptions): string {
     if (routeDef.headers) request.headers = routeDef.headers;
     if (routeDef.body) {
       request.body = {
+        ...(routeDef.bodyRequired ? { required: true } : {}),
         content: { "application/json": { schema: routeDef.body } },
       };
     }
@@ -84,6 +85,9 @@ export function generateOpenApiSpec(opts: OpenApiOptions): string {
       request,
       responses,
       security: routeDef.auth?.apiKey !== false ? [{ bearerAuth: [] }] : undefined,
+      ...(routeDef.rbac && {
+        "x-rbac": "permission" in routeDef.rbac ? routeDef.rbac : { ungated: true },
+      }),
     });
   }
 

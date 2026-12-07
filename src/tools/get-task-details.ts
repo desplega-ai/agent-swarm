@@ -14,7 +14,7 @@ import {
   toolErr,
   toolOk,
 } from "@/tools/utils";
-import { type AgentTask, AgentTaskStatusSchema } from "@/types";
+import { type AgentTask, AgentTaskStatusSchema, TaskDependencyFailurePolicySchema } from "@/types";
 import { getUserCommsPrefs } from "@/utils/requester-comms";
 
 /**
@@ -69,6 +69,7 @@ export const looseAgentTaskOutputSchema = z.looseObject({
   tags: z.array(z.string()).optional(),
   priority: z.number().optional(),
   dependsOn: z.array(z.string()).optional(),
+  onDependencyFailed: TaskDependencyFailurePolicySchema.optional(),
   offeredTo: z.string().optional(),
   offeredAt: z.string().optional(),
   acceptedAt: z.string().optional(),
@@ -176,7 +177,8 @@ export const getTaskDetailsOutputSchema = swarmToolOutputSchema({
     .looseObject({
       name: z.string().optional(),
       email: z.string().optional(),
-      role: z.string().optional(),
+      title: z.string().optional(),
+      role: z.string().optional().describe("Deprecated alias for title."),
       notes: z.string().optional(),
       comms: z
         .looseObject({
@@ -372,7 +374,13 @@ function fitToBudget(full: DetailsData, include: ReadonlySet<GetTaskDetailsInclu
       ] as const) {
         if (!record) continue;
         for (const [key, value] of Object.entries(record)) {
-          if (typeof value === "string" && key !== "name" && key !== "email" && key !== "role") {
+          if (
+            typeof value === "string" &&
+            key !== "name" &&
+            key !== "email" &&
+            key !== "role" &&
+            key !== "title"
+          ) {
             out.push({ field: `${prefix}.${key}`, value, set: (next) => (record[key] = next) });
           }
         }
@@ -444,6 +452,7 @@ export async function getTaskDetailsHandler(
     ? {
         name: requestedByUser.name,
         email: requestedByUser.email,
+        title: requestedByUser.title,
         role: requestedByUser.role,
         notes: requestedByUser.notes,
         comms: getUserCommsPrefs(requestedByUser),

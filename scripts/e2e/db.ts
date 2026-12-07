@@ -7,6 +7,7 @@
 // Postgres brief), which both engines accept.
 import { constants, Database, type SQLQueryBindings } from "bun:sqlite";
 import { resolve } from "node:path";
+import { runSqliteMigrations } from "../../packages/storage-sqlite/src/boot/migrations";
 import { SkipError } from "./report";
 
 export type Engine = "sqlite" | "postgres";
@@ -95,6 +96,35 @@ export function openReadOnlyDb(target: DbTarget | string): ReadOnlyDb {
   const resolved: DbTarget =
     typeof target === "string" ? { engine: "sqlite", path: target } : target;
   return resolved.engine === "postgres" ? openPostgres(resolved.url) : openSqlite(resolved.path);
+}
+
+/** Seed a private, offline fixture for a database maintenance command. */
+export async function seedOfflineDb(target: DbTarget, queries: SqlQuery[]): Promise<void> {
+  if (target.engine === "postgres") {
+    const db = new Bun.SQL({ url: target.url, max: 1 });
+    try {
+      await db.begin(async (tx) => {
+        for (const query of queries) {
+          const { text, params } = query.render("postgres");
+          await tx.unsafe(text, params);
+        }
+      });
+    } finally {
+      await db.close();
+    }
+    return;
+  }
+  const db = new Database(target.path);
+  try {
+    db.transaction(() => {
+      for (const query of queries) {
+        const { text, params } = query.render("sqlite");
+        db.run(text, params as SQLQueryBindings[]);
+      }
+    }).immediate();
+  } finally {
+    db.close();
+  }
 }
 
 function openSqlite(path: string): ReadOnlyDb {
@@ -396,14 +426,21 @@ export type FixtureEditor = {
 /**
  * Edit a private copy of a fixture before the SUT boots on it. `edit` gets a
  * read-write handle; the result is the edited fixture under `name` plus what `edit` returned.
+ * Use `migrate` when the setup needs columns newer than the archived fixture.
  */
 export function editDbFixture<T>(
   fixture: DbFixture,
   name: string,
   edit: (db: FixtureEditor) => T,
+  options?: { migrate?: boolean },
 ): { fixture: DbFixture; result: T } {
   const db = Database.deserialize(fixture.file);
   try {
+    if (options?.migrate) {
+      runSqliteMigrations(db, {
+        migrationsDir: resolve(import.meta.dir, "../../src/be/migrations"),
+      });
+    }
     const result = edit({
       get: <R>(text: string, params: SQLQueryBindings[] = []) =>
         db.query(text).get(...params) as R | null,

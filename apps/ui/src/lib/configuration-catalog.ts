@@ -61,6 +61,8 @@ export interface ConfigCatalogEntry {
   docsUrl?: string;
   /** Read once at boot — saving is not enough, the server must restart. */
   restartRequired?: boolean;
+  /** The server reads the stored value directly on use. */
+  appliesOnSave?: boolean;
   placeholder?: string;
   /** `"image"`: the value is an image URL, previewed live next to the field. */
   preview?: "image";
@@ -216,6 +218,16 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
         ],
         defaultValue: "auto",
         docsUrl: `${DOCS}ui/configuration#task-titles`,
+      },
+      {
+        key: "RUNNER_PREP_CONCURRENCY",
+        label: "Task prep concurrency",
+        description:
+          "Claimed tasks each worker prepares at once (memories, parent context, repo refresh, skills, prompt) before their sessions start. 1 keeps prep sequential. Tasks in prep count toward the worker's task limit. Workers read it live; an agent-scope value overrides this one.",
+        kind: "number",
+        defaultValue: "1",
+        placeholder: "1",
+        docsUrl: `${DOCS}ui/configuration#task-prep-concurrency`,
       },
     ],
   },
@@ -1804,6 +1816,16 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
         docsUrl: `${DOCS}ui/configuration#company-email-domains`,
       },
       {
+        key: "RBAC_DEFAULT_ROLE",
+        label: "Default role for new users",
+        description:
+          "Main role for users created outside invites. The saved value takes precedence over the deployment environment. The fallback is admin.",
+        kind: "string",
+        defaultValue: "admin",
+        appliesOnSave: true,
+        docsUrl: `${DOCS}ui/configuration#default-role-for-new-users`,
+      },
+      {
         key: "RBAC_ENABLED",
         label: "Enable RBAC",
         description:
@@ -1937,6 +1959,16 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
         defaultValue: "10000",
         placeholder: "10000",
         restartRequired: true,
+      },
+      {
+        key: "OPENAI_DECISIONS_BASE_URL",
+        label: "OpenAI Decisions base URL",
+        description:
+          "Versioned API base for OpenAI Decisions requests from workflows and extensions.",
+        kind: "string",
+        defaultValue: "https://api.openai.com/v1",
+        placeholder: "https://gateway.example.com/v1",
+        docsUrl: `${DOCS}concepts/workflows`,
       },
       {
         key: "SYSTEM_ONE_DEFAULT_PROVIDER",
@@ -2300,6 +2332,14 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
           "other",
         ],
         defaultValue: "",
+        docsUrl: `${DOCS}ui/configuration#company-profile`,
+      },
+      {
+        key: "SWARM_ORG_ACQUISITION_DETAIL",
+        label: "How you heard about us: details",
+        description:
+          'Where you heard about Agent Swarm, when the answer above is "other". At most 120 characters. Setup sends it with the answer to the Agent Swarm team\'s feedback channel, even with telemetry off. Telemetry never gets it.',
+        kind: "string",
         docsUrl: `${DOCS}ui/configuration#company-profile`,
       },
       {

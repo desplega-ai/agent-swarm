@@ -1,5 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
+import { isGroupKey, isResourceGroupPrefix } from "@/assets/key";
+import { LEAD_SESSION_TASK_TYPE, sourceOfKey } from "@/assets/source-key";
 import { AssetKeyAuthorizationError, authorizeAssetKeyWrite } from "@/be/asset-key-auth";
 import { resolveTaskAuditUserId } from "@/be/audit-user";
 import {
@@ -21,6 +23,7 @@ import { explicitModelErrorForAgent } from "@/be/model-validation";
 import { getStorage } from "@/be/storage";
 import { applyPreTaskCreate } from "@/extensions/apply-task-create";
 import { can } from "@/rbac";
+import { TaskDependencyValidationError } from "@/tasks/errors";
 import {
   evaluateFollowUpRedelegation,
   followUpThreadForSourceTask,
@@ -46,6 +49,7 @@ import {
   ReasoningEffortSchema,
   RoutingReasonSchema,
   splitLegacyModelAlias,
+  TaskDependencyFailurePolicySchema,
 } from "@/types";
 import { findJsonSchemaShapeErrors } from "@/workflows/json-schema-validator";
 import { isAgentReachable } from "../be/runtime-pools/reachability";
@@ -114,12 +118,28 @@ export const sendTaskInputSchema = z
         "Structured authorization constraint for merge or other privileged work. Only Lead agents may be assigned, offered, or claim it; never inferred from task text.",
       ),
     priority: z.number().int().min(0).max(100).optional().describe("Priority 0-100 (default: 50)."),
-    dependsOn: z.array(z.uuid()).optional().describe("Task IDs this task depends on."),
+    dependsOn: z
+      .array(z.uuid())
+      .max(1000)
+      .refine((arr) => new Set(arr).size <= 100, {
+        message: "Task cannot declare more than 100 unique dependencies.",
+      })
+      .optional()
+      .describe("Task IDs this task depends on (max 100 unique IDs)."),
+    onDependencyFailed: TaskDependencyFailurePolicySchema.optional().describe(
+      "Policy when a task in dependsOn fails or is cancelled: 'cascade' (default) cascade-fails this task; 'hold' leaves this task open so reopening and completing the failed dependency can unblock it.",
+    ),
     parentTaskId: z
       .uuid()
       .optional()
       .describe(
         "Parent task ID for session continuity. Child task will resume the parent's Claude session. Auto-routes to the same worker unless agentId is explicitly provided.",
+      ),
+    startSession: z
+      .boolean()
+      .optional()
+      .describe(
+        "For Leads: start a new dashboard session for the current task's requester. Supply a use-case group key. The root queues for the calling Lead. Omit agentId, offerMode, parentTaskId, taskType, and Slack routing fields.",
       ),
     dir: z
       .string()
@@ -302,8 +322,10 @@ export async function sendTaskHandler(
     leadOnly,
     priority,
     dependsOn,
+    onDependencyFailed,
     dir,
     parentTaskId,
+    startSession,
     vcsRepo,
     model,
     modelTier,
@@ -357,29 +379,59 @@ export async function sendTaskHandler(
 
   const creatorAgentId = ctx.kind === "owner" ? ctx.agentId : undefined;
   const sourceTaskId = ctx.kind === "owner" ? ctx.sourceTaskId : undefined;
+  if (startSession && !creatorAgentId) {
+    return toolErr("Only Lead agents can start a dashboard session.");
+  }
+  if (
+    startSession &&
+    (agentId ||
+      offerMode ||
+      parentTaskId ||
+      taskType ||
+      slackChannelId ||
+      slackThreadTs ||
+      slackUserId)
+  ) {
+    return toolErr(
+      "startSession requires omitting agentId, offerMode, parentTaskId, taskType, and Slack routing fields.",
+    );
+  }
+  if (!startSession && taskType === LEAD_SESSION_TASK_TYPE) {
+    return toolErr("Use startSession to start a dashboard session.");
+  }
+  const trustedUserId =
+    ctx.kind === "user" ? ctx.userId : await resolveTaskAuditUserId(sourceTaskId, creatorAgentId);
   const requestedByUserId =
-    ctx.kind === "user" ? ctx.userId : (inputRequestedByUserId ?? undefined);
+    ctx.kind === "user" || startSession ? (trustedUserId ?? undefined) : inputRequestedByUserId;
 
   // An agent may pass the requester of its own current task, which is what omitting the field
   // inherits. Naming anyone else is the lead's call: workers share one swarm key, so a
   // self-declared requester would let any worker attribute work, and its cost, to another user.
-  if (ctx.kind === "owner" && creatorAgentId && requestedByUserId) {
-    const ownRequester = await resolveTaskAuditUserId(sourceTaskId, creatorAgentId);
-    if (requestedByUserId !== ownRequester) {
-      const caller = await getAgentById(creatorAgentId);
-      const decision = can({
-        principal: { kind: "agent", agentId: creatorAgentId, isLead: caller?.isLead ?? false },
-        verb: "task.requester.assign",
-        resource: { kind: "none" },
-        source: "mcp",
-      });
-      if (!decision.allow) {
-        return toolErr(
-          "Only lead agents can set requestedByUserId to anyone but the requester of your current task. Omit it to inherit that requester.",
-          { data: { yourAgentId: creatorAgentId } },
-        );
-      }
+  if (
+    creatorAgentId &&
+    (startSession || (requestedByUserId && requestedByUserId !== trustedUserId))
+  ) {
+    const caller = await getAgentById(creatorAgentId);
+    const decision = can({
+      principal: { kind: "agent", agentId: creatorAgentId, isLead: caller?.isLead ?? false },
+      verb: "task.requester.assign",
+      resource: { kind: "none" },
+      source: "mcp",
+    });
+    if (!decision.allow) {
+      return toolErr(
+        startSession
+          ? "Only Lead agents can start a dashboard session."
+          : "Only lead agents can set requestedByUserId to anyone but the requester of your current task. Omit it to inherit that requester.",
+        { data: { yourAgentId: creatorAgentId } },
+      );
     }
+  }
+  if (
+    startSession &&
+    (!trustedUserId || (inputRequestedByUserId && inputRequestedByUserId !== trustedUserId))
+  ) {
+    return toolErr("startSession requires the registered requester of your current task.");
   }
 
   if (ctx.kind === "owner" && requestedByUserId && !(await getUserById(requestedByUserId))) {
@@ -405,8 +457,8 @@ export async function sendTaskHandler(
   const effectiveVcsRepo = vcsRepo;
   const normalizedModel = splitLegacyModelAlias({ model, modelTier });
 
-  // Auto-default parentTaskId to caller's current task for tree tracking
-  const effectiveParentTaskId = parentTaskId ?? sourceTaskId;
+  // A new dashboard session is a root even when it was started from a running task.
+  const effectiveParentTaskId = startSession ? undefined : (parentTaskId ?? sourceTaskId);
   const effectiveParentTask = effectiveParentTaskId
     ? await getTaskById(effectiveParentTaskId)
     : null;
@@ -477,8 +529,6 @@ export async function sendTaskHandler(
 
   let assetKey: string | undefined;
   try {
-    const trustedUserId =
-      ctx.kind === "user" ? ctx.userId : await resolveTaskAuditUserId(sourceTaskId, creatorAgentId);
     const requestedKey = key ?? effectiveParentTask?.key;
     assetKey = requestedKey ? await authorizeAssetKeyWrite(requestedKey, trustedUserId) : undefined;
   } catch (error) {
@@ -490,9 +540,15 @@ export async function sendTaskHandler(
           : String(error);
     return toolErr(message, { data: { yourAgentId: creatorAgentId } });
   }
+  if (
+    startSession &&
+    (!assetKey || !isGroupKey(assetKey) || sourceOfKey(assetKey) || isResourceGroupPrefix(assetKey))
+  ) {
+    return toolErr("startSession requires a writable use-case group key.");
+  }
 
   // Auto-route to parent's worker if parentTaskId is set and no explicit agentId
-  let effectiveAgentId = requestedAgentId;
+  let effectiveAgentId = startSession ? creatorAgentId : requestedAgentId;
   if (effectiveParentTaskId && !requestedAgentId) {
     if (effectiveParentTask?.agentId) {
       effectiveAgentId = effectiveParentTask.agentId;
@@ -516,8 +572,9 @@ export async function sendTaskHandler(
     vcsRepo: effectiveVcsRepo || effectiveParentTask?.vcsRepo,
   });
   if (profileError) return toolErr(profileError, { data: { yourAgentId: creatorAgentId } });
-  const effectiveRoutingReason =
-    requestedAgentId !== undefined
+  const effectiveRoutingReason = startSession
+    ? "skill"
+    : requestedAgentId !== undefined
       ? requestedRoutingReason
       : effectiveAgentId
         ? "continuity"
@@ -539,14 +596,15 @@ export async function sendTaskHandler(
     creatorAgentId,
     requestedByUserId,
     source: "mcp",
-    sourceTaskId,
+    sourceTaskId: startSession ? undefined : sourceTaskId,
     // Where this dispatch happened. parentTaskId can point at an earlier task
     // for context continuity; the dashboard groups delegations by this.
     dispatchedByTaskId: sourceTaskId,
-    taskType,
+    taskType: startSession ? LEAD_SESSION_TASK_TYPE : taskType,
     tags,
     priority,
     dependsOn,
+    onDependencyFailed,
     dir,
     parentTaskId: effectiveParentTaskId,
     vcsRepo: effectiveVcsRepo,
@@ -593,6 +651,16 @@ export async function sendTaskHandler(
     (taskOptions.agentId !== userLead!.id || taskOptions.offeredTo !== undefined)
   ) {
     return toolErr("A pre.task.create extension cannot change the user task's Lead assignment.");
+  }
+  if (
+    startSession &&
+    (taskOptions.agentId !== creatorAgentId ||
+      taskOptions.offeredTo !== undefined ||
+      taskOptions.creatorAgentId !== creatorAgentId ||
+      taskOptions.source !== "mcp" ||
+      taskOptions.taskType !== LEAD_SESSION_TASK_TYPE)
+  ) {
+    return toolErr("A pre.task.create extension cannot change the session's Lead or origin.");
   }
 
   // The three dedup guards are pure reads, so they run twice: once here as a
@@ -731,8 +799,13 @@ export async function sendTaskHandler(
       };
     }
 
-    // For direct assignment (not offer), check if agent has capacity
-    if (ctx.kind !== "user" && !options.offeredTo && !(await hasCapacity(targetAgentId))) {
+    // Dashboard sessions can queue for the Lead. Poll waits for capacity before dispatch.
+    if (
+      ctx.kind !== "user" &&
+      !startSession &&
+      !options.offeredTo &&
+      !(await hasCapacity(targetAgentId))
+    ) {
       const activeCount = await getActiveTaskCount(targetAgentId);
       return {
         success: false,
@@ -771,6 +844,9 @@ export async function sendTaskHandler(
     };
   });
   const result = await created.catch((error: unknown) => {
+    if (error instanceof TaskDependencyValidationError) {
+      return { success: false, message: error.message, task: undefined };
+    }
     // The profile or group was deleted between taskProfileError and the insert.
     if (modelGroupRefError(error)) {
       return { success: false, message: `Unknown model group "${modelGroup}".`, task: undefined };
@@ -809,7 +885,7 @@ export const registerSendTaskTool = (server: McpServer) => {
       title: "Send a task",
       annotations: { destructiveHint: false },
       description:
-        "Sends a task to a specific agent, creates an unassigned task for the pool, or offers a task for acceptance.",
+        "Sends a task to a specific agent, creates an unassigned task for the pool, or offers a task for acceptance. Leads can use startSession to open a new thread in a dashboard use case.",
       inputSchema: sendTaskInputSchema,
       outputSchema: sendTaskOutputSchema,
     },

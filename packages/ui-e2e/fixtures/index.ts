@@ -1,7 +1,13 @@
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { test as base, expect as baseExpect } from "@playwright/test";
+import {
+  type BrowserContext,
+  type BrowserContextOptions,
+  test as base,
+  expect as baseExpect,
+  type Page,
+} from "@playwright/test";
 import type { SeedManifest } from "../boot/manifest";
 import { readTarget } from "../boot/policy";
 import { coverageEnabled, startCoverage, stopCoverage } from "./coverage";
@@ -23,6 +29,7 @@ interface ApiFixture {
   get<T>(path: string): Promise<T>;
   post<T>(path: string, body: unknown): Promise<T>;
   put<T>(path: string, body: unknown): Promise<T>;
+  patch<T>(path: string, body: unknown): Promise<T>;
   delete<T>(path: string): Promise<T>;
 }
 
@@ -30,14 +37,35 @@ interface CleanFixture {
   assertClean(): Promise<void>;
 }
 
+/** A user's own token, for API calls and for a browser tab. */
+interface UserSession {
+  api: ApiFixture;
+  /** Opens a tab in its own context, on a connection that holds the token. */
+  open(): Promise<Page>;
+}
+
 interface TestFixtures {
   api: ApiFixture;
+  /** Mints a token for the user with the operator key. */
+  asUser: (userId: string) => Promise<UserSession>;
   clean: CleanFixture;
   seed: SeedManifest | null;
 }
 
 interface WorkerFixtures {
   swarm: SwarmHandle;
+}
+
+async function unrouteContext(context: BrowserContext): Promise<void> {
+  // Drop routes before coverage stops or context.close() disposes in-flight
+  // route.fetch() responses, which otherwise reject with "Response has been
+  // disposed" and fail an already-green test.
+  for (const openPage of context.pages()) {
+    if (!openPage.isClosed()) {
+      await openPage.unrouteAll({ behavior: "ignoreErrors" }).catch(() => undefined);
+    }
+  }
+  await context.unrouteAll({ behavior: "ignoreErrors" }).catch(() => undefined);
 }
 
 const packageRoot = resolve(import.meta.dirname, "..");
@@ -116,6 +144,41 @@ async function waitForExit(
   });
 }
 
+const CONNECTIONS_KEY = "agent-swarm-connections";
+
+function connectionsValue(apiUrl: string, apiKey: string): string {
+  return JSON.stringify({
+    connections: [{ id: "conn_e2e", name: "e2e", apiUrl, apiKey }],
+    activeId: "conn_e2e",
+  });
+}
+
+function apiClient(apiUrl: string, apiKey: string): ApiFixture {
+  const request = async <T>(
+    method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
+    path: string,
+    body?: unknown,
+  ) => {
+    const response = await fetch(`${apiUrl}${path}`, {
+      method,
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    if (!response.ok) throw new Error(`${method} ${path} failed: ${response.status}`);
+    return response.json() as Promise<T>;
+  };
+  return {
+    get: <T>(path: string) => request<T>("GET", path),
+    post: <T>(path: string, body: unknown) => request<T>("POST", path, body),
+    put: <T>(path: string, body: unknown) => request<T>("PUT", path, body),
+    patch: <T>(path: string, body: unknown) => request<T>("PATCH", path, body),
+    delete: <T>(path: string) => request<T>("DELETE", path),
+  };
+}
+
 export const test = base.extend<TestFixtures, WorkerFixtures>({
   swarm: [
     async ({ browserName }, use, workerInfo) => {
@@ -179,13 +242,13 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
   ],
   // Only the test's own page is measured. Pages a test opens in a new context or tab are not.
   page: async ({ page }, use) => {
-    if (!coverageEnabled) {
+    if (coverageEnabled) await startCoverage(page);
+    try {
       await use(page);
-      return;
+    } finally {
+      await unrouteContext(page.context());
+      if (coverageEnabled) await stopCoverage(page);
     }
-    await startCoverage(page);
-    await use(page);
-    await stopCoverage(page);
   },
   // biome-ignore lint/correctness/noEmptyPattern: Playwright parses the destructuring pattern to resolve fixture dependencies
   baseURL: async ({}, use) => {
@@ -195,18 +258,8 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
     const uiUrl = requireUiUrl();
     const localStorage = [
       {
-        name: "agent-swarm-connections",
-        value: JSON.stringify({
-          connections: [
-            {
-              id: "conn_e2e",
-              name: "e2e",
-              apiUrl: swarm.apiUrl,
-              apiKey: swarm.apiKey,
-            },
-          ],
-          activeId: "conn_e2e",
-        }),
+        name: CONNECTIONS_KEY,
+        value: connectionsValue(swarm.apiUrl, swarm.apiKey),
       },
       {
         // A fresh profile opens the sessions v2 first-run guide, a modal dialog that
@@ -239,6 +292,13 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
               name: `swarm:v1:${swarm.apiUrl}:github-star-nudge:${swarm.manifest.user.id}:done`,
               value: "1",
             },
+            // Swarm Wrapped opens by itself once per person and year in its season
+            // (December 1 to January 7) and its overlay covers the whole dashboard.
+            // "1" is what the first open stores. January shows the year before.
+            ...[new Date().getFullYear(), new Date().getFullYear() - 1].map((year) => ({
+              name: `swarm:v1:${swarm.apiUrl}:wrapped-auto-open:${year}:${swarm.manifest?.user.id}`,
+              value: "1",
+            })),
           ]
         : []),
     ];
@@ -301,28 +361,46 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
     { auto: true },
   ],
   api: async ({ swarm }, use) => {
-    const request = async <T>(
-      method: "GET" | "POST" | "PUT" | "DELETE",
-      path: string,
-      body?: unknown,
-    ) => {
-      const response = await fetch(`${swarm.apiUrl}${path}`, {
-        method,
-        headers: {
-          Authorization: `Bearer ${swarm.apiKey}`,
-          "Content-Type": "application/json",
+    await use(apiClient(swarm.apiUrl, swarm.apiKey));
+  },
+  asUser: async ({ api, browser, storageState, swarm }, use) => {
+    const contexts: BrowserContext[] = [];
+    const tokenPaths: string[] = [];
+    await use(async (userId) => {
+      const path = `/api/users/${userId}/mcp-tokens`;
+      const { plaintext, token } = await api.post<{ plaintext: string; token: { id: string } }>(
+        path,
+        { label: "ui-e2e" },
+      );
+      tokenPaths.push(`${path}/${token.id}`);
+      return {
+        api: apiClient(swarm.apiUrl, plaintext),
+        open: async () => {
+          const state = storageState as Exclude<BrowserContextOptions["storageState"], string>;
+          const context = await browser.newContext({
+            storageState: {
+              cookies: [],
+              origins: (state?.origins ?? []).map(({ origin, localStorage }) => ({
+                origin,
+                localStorage: localStorage.map((entry) =>
+                  entry.name === CONNECTIONS_KEY
+                    ? { name: entry.name, value: connectionsValue(swarm.apiUrl, plaintext) }
+                    : entry,
+                ),
+              })),
+            },
+          });
+          contexts.push(context);
+          return context.newPage();
         },
-        body: body === undefined ? undefined : JSON.stringify(body),
-      });
-      if (!response.ok) throw new Error(`${method} ${path} failed: ${response.status}`);
-      return response.json() as Promise<T>;
-    };
-    await use({
-      get: <T>(path: string) => request<T>("GET", path),
-      post: <T>(path: string, body: unknown) => request<T>("POST", path, body),
-      put: <T>(path: string, body: unknown) => request<T>("PUT", path, body),
-      delete: <T>(path: string) => request<T>("DELETE", path),
+      };
     });
+    for (const context of contexts) {
+      await unrouteContext(context);
+      await context.close();
+    }
+    // A test can have revoked the token itself.
+    for (const path of tokenPaths) await api.delete(path).catch(() => undefined);
   },
 });
 

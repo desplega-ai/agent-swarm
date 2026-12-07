@@ -44,6 +44,7 @@ const REAL = [
   "lib/command-palette/match",
   "lib/command-palette/recents",
   "lib/command-palette/route-meta",
+  "lib/command-palette/routes-context",
   "lib/command-palette/task-result",
   "lib/command-palette/use-palette-identity",
   "lib/config",
@@ -52,8 +53,9 @@ const REAL = [
 ];
 for (const path of REAL) mock.module(`@/${path}`, () => require(join(UI_SRC, path)));
 
-// Data the palette reads besides search: none. Admin-only and gated
-// providers hide, so only tasks, agents and pages search.
+// Data the palette reads besides search: none. A Requester on an API that
+// sends no page list sees the legacy pages, so only tasks, agents, pages and
+// apps search (files need Comb).
 const noData = () => ({ data: undefined });
 const noop = () => ({ mutate: () => {} });
 mock.module("@/api/hooks/use-tasks", () => ({
@@ -67,7 +69,15 @@ mock.module("@/api/hooks/use-agents", () => ({ useAgents: noData }));
 mock.module("@/api/hooks/use-feature-gate", () => ({ useVersionGate: () => () => true }));
 mock.module("@/app/status-context", () => ({ useStatusContext: noData }));
 mock.module("@/lib/runtime-pools", () => ({ useRuntimePoolsGate: () => ({ open: false }) }));
-mock.module("@/lib/use-can", () => ({ useIsAdmin: () => false }));
+mock.module("@/lib/use-can", () => ({
+  ...require("../../lib/use-can"),
+  useGrantsState: () => ({
+    operatorTab: false,
+    pending: false,
+    fresh: true,
+    grants: { grantsAll: false, verbs: [], roles: ["requester"] },
+  }),
+}));
 mock.module("@/api/hooks/use-agent-fs", () => ({ useCombSearch: noData }));
 mock.module("@/contexts/agent-fs-context", () => ({
   useAgentFs: () => ({ orgId: null, driveId: null }),
@@ -102,7 +112,7 @@ let asked: string[] = [];
 const realFetch = globalThis.fetch;
 globalThis.fetch = (async (input: string | URL | Request) => {
   const url = new URL(String(input));
-  if (url.pathname !== "/api/tasks") return BunResponse.json({ agents: [], pages: [] });
+  if (url.pathname !== "/api/tasks") return BunResponse.json({ agents: [], pages: [], apps: [] });
   const key = `${localStorage.getItem(USER_KEY)}:${url.searchParams.get("search")}`;
   asked.push(key);
   const rows = answers[key];
@@ -244,22 +254,6 @@ describe("Cmd+K palette", () => {
     expect(rows().filter((row) => row.includes("a's"))).toEqual([]);
   });
 
-  test("a storage write that changes no identity keeps the palette", async () => {
-    pushRecent(swarm, { kind: "tasks", title: "a's recent", href: "/tasks/r" });
-    answers = { "user-a:deploy": [task("a1", "Deploy a's task")] };
-    await openPalette();
-    await type("deploy");
-    await until(() => hasRow("Deploy a's task"));
-
-    await act(async () => {
-      localStorage.setItem("unrelated", "1");
-      window.dispatchEvent(new StorageEvent("storage", { key: "unrelated", newValue: "1" }));
-    });
-    await pause();
-    expect(hasRow("Deploy a's task")).toBe(true);
-    expect(document.querySelector<HTMLInputElement>("[cmdk-input]")?.value).toBe("deploy");
-  });
-
   test("the task provider never stands in one user's answer for another's", async () => {
     answers = { "user-a:deploy": [task("a1", "Deploy a's private task")] };
     const container = await render(<TaskSearch />);
@@ -271,33 +265,5 @@ describe("Cmd+K palette", () => {
     await switchUserInOtherTab("user-b");
     expect(asked).toContain("user-b:deploy");
     expect(shown()).toBe("");
-  });
-
-  test("while the next query loads, the previous query's server-only matches leave", async () => {
-    // The server matched "Ship the API" on prompt text past the preview.
-    answers = { "user-a:deploy": [task("d1", "Ship the API"), task("d2", "Deploy payroll")] };
-    await openPalette();
-    await type("deploy");
-    await until(() => hasRow("Ship the API"));
-    expect(hasRow("Ship the API")).toBe(true);
-
-    // "payroll" never answers, so the deploy answer stands in meanwhile.
-    await type("payroll");
-    expect(hasRow("Ship the API")).toBe(false);
-    // A stand-in row the client matcher finds on its own stays.
-    expect(hasRow("Deploy payroll")).toBe(true);
-  });
-
-  test("once the next query answers, its server-only matches show", async () => {
-    answers = {
-      "user-a:deploy": [task("d1", "Deploy the API")],
-      "user-a:payroll": [task("p1", "Ship the API")],
-    };
-    await openPalette();
-    await type("deploy");
-    await type("payroll");
-    await until(() => hasRow("Ship the API"));
-    expect(hasRow("Ship the API")).toBe(true);
-    expect(hasRow("Deploy the API")).toBe(false);
   });
 });

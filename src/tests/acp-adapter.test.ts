@@ -22,6 +22,7 @@ import {
   sanitizeAcpConfigOptions,
   toAcpMcpServers,
 } from "../providers/acp-adapter";
+import { ACP_TARGET_IDS } from "../providers/acp-target-catalog";
 import {
   AcpTargetResolutionError,
   COPILOT_INSTRUCTIONS_FILE,
@@ -145,6 +146,35 @@ describe("ACPAdapter", () => {
   test.each(["nope", " NOPE "])("rejects unknown ACP target %j", (target) => {
     const config = baseConfig({ env: { ACP_TARGET: target } });
     expect(() => resolveAcpTarget(config)).toThrow('Unsupported ACP target "nope"');
+  });
+
+  test.each(
+    ACP_TARGET_IDS.filter((target) => target !== "custom"),
+  )("forwards proxy environment variables to the %s target", (target) => {
+    const proxyEnv = {
+      HTTP_PROXY: "http://proxy.example:3128",
+      HTTPS_PROXY: "http://proxy.example:3129",
+      NO_PROXY: "localhost,127.0.0.1",
+    };
+    const config = baseConfig({ env: { ACP_TARGET: target, ...proxyEnv } });
+
+    expect(resolveAcpTarget(config).env(config)).toMatchObject(proxyEnv);
+  });
+
+  // A target's allowlisted env must keep bun on the configured install cache:
+  // without it, `bun install` inside the session falls back to ~/.bun and
+  // copies every package instead of hardlinking from the workspace cache.
+  test.each(ACP_TARGET_IDS)("forwards BUN_INSTALL_CACHE_DIR to the %s target", (target) => {
+    const cacheDir = "/workspace/personal/.bun-cache";
+    const config = baseConfig({
+      env: {
+        ACP_TARGET: target,
+        ACP_TARGET_COMMAND: "custom-acp --stdio",
+        BUN_INSTALL_CACHE_DIR: cacheDir,
+      },
+    });
+
+    expect(resolveAcpTarget(config).env(config).BUN_INSTALL_CACHE_DIR).toBe(cacheDir);
   });
 
   test.each<{ name: string; usage?: Usage | null }>([

@@ -18,12 +18,18 @@
 # Keep the explicit 10s timeout in parity with merge-gate.yml and ci.yml;
 # bunfig.toml intentionally sets no global test timeout.
 #
-# One run at a time per user on this machine: the script holds a lock on
-# /tmp/agent-swarm-pre-push-tests-<uid>.lock (flock, or lockf on macOS) for
-# its whole run, and every other worktree waits. Concurrent runs from parallel
-# agents oversubscribe the CPU, and 1 s tests then exceed the 10 s timeout. With
-# no lock tool, the script runs unlocked.
+# One run at a time per user on this machine: the script holds the same
+# validated 0700 per-user lock as scripts/run-bun-tests.sh ($XDG_RUNTIME_DIR or
+# ${XDG_CACHE_HOME:-$HOME/.cache} + /agent-swarm-tests/tests.lock, flock on
+# Linux, lockf on macOS) for its whole run, and every other worktree waits.
+# Concurrent runs from parallel agents oversubscribe the CPU, and 1 s tests
+# then exceed the 10 s timeout. With no lock tool or no private lock dir, the
+# script runs unlocked.
 set -euo pipefail
+
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=scripts/test-runner-paths.sh
+source "${script_dir}/test-runner-paths.sh"
 
 # git exports GIT_DIR (and friends) to a hook when the push runs from a linked
 # worktree. Every git child a test spawns would inherit it and act on the
@@ -32,26 +38,24 @@ set -euo pipefail
 # shellcheck disable=SC2046
 unset $(git rev-parse --local-env-vars)
 
-lock_file="/tmp/agent-swarm-pre-push-tests-$(id -u).lock"
-if [[ "${PRE_PUSH_TESTS_LOCKED:-}" != 1 ]]; then
-  try_lock=()
-  hold_lock=()
-  if command -v flock >/dev/null 2>&1; then
-    try_lock=(flock -n "$lock_file" true)
-    hold_lock=(flock "$lock_file")
-  elif command -v lockf >/dev/null 2>&1; then
-    try_lock=(lockf -k -t 0 "$lock_file" true)
-    hold_lock=(lockf -k "$lock_file")
-  fi
-  if [[ "${#hold_lock[@]}" -gt 0 ]]; then
-    if ! "${try_lock[@]}" 2>/dev/null; then
-      echo "[pre-push-tests] waiting for the test run of another worktree ($(cat "$lock_file.owner" 2>/dev/null || echo "owner unknown"))"
-    fi
-    PRE_PUSH_TESTS_LOCKED=1 exec "${hold_lock[@]}" bash "${BASH_SOURCE[0]}" "$@"
-  fi
+if [[ "${PRE_PUSH_TESTS_LOCKED:-}" != 1 && "${SWARM_TESTS_LOCKED:-}" != 1 && "${SWARM_TEST_NO_LOCK:-}" != 1 ]]; then
+  swarm_acquire_test_lock "pre-push-tests" "${BASH_SOURCE[0]}" "pre-push" ${@+"$@"}
 fi
-if [[ "${PRE_PUSH_TESTS_LOCKED:-}" == 1 ]]; then
-  echo "pid $$ in $PWD since $(date +%H:%M:%S)" >"$lock_file.owner" 2>/dev/null || true
+if [[ "${PRE_PUSH_TESTS_LOCKED:-}" == 1 && -n "${SWARM_TEST_ACTIVE_LOCK_DIR:-}" ]]; then
+  swarm_write_lock_owner "$SWARM_TEST_ACTIVE_LOCK_DIR" || true
+fi
+
+if [[ -n "${SWARM_TEST_PARALLEL:-}" && "${SWARM_TEST_PARALLEL}" =~ ^[1-9][0-9]*$ ]]; then
+  workers="${SWARM_TEST_PARALLEL}"
+else
+  if [[ "$(uname -s)" == "Darwin" ]]; then
+    cores=$(sysctl -n hw.ncpu 2>/dev/null || echo 2)
+  else
+    cores=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)
+  fi
+  workers=$((cores / 2))
+  (( workers < 1 )) && workers=1
+  (( workers > 4 )) && workers=4
 fi
 
 FULL_RUN_PATHS='^(src/tests/(preload|hang-watchdog|hang-watchdog-worker)\.ts$|bunfig\.toml$|tsconfig\.json$)'
@@ -65,13 +69,17 @@ fi
 
 run_full_suite() {
   # Mirror merge-gate's shard boundaries so local load matches CI.
-  bun run test:root -- --timeout 10000 --parallel=4 --shard=1/4
-  bun run test:root -- --timeout 10000 --parallel=4 --shard=2/4
-  bun run test:root -- --timeout 10000 --parallel=4 --shard=3/4
-  exec bun run test:root -- --timeout 10000 --parallel=4 --shard=4/4
+  bun run test:root -- --timeout 10000 --parallel="$workers" --shard=1/4
+  bun run test:root -- --timeout 10000 --parallel="$workers" --shard=2/4
+  bun run test:root -- --timeout 10000 --parallel="$workers" --shard=3/4
+  exec bun run test:root -- --timeout 10000 --parallel="$workers" --shard=4/4
 }
 
-probe_file=$(mktemp)
+if [[ -n "${SWARM_TEST_ACTIVE_LOCK_DIR:-}" ]] && swarm_is_private_owned_dir "$SWARM_TEST_ACTIVE_LOCK_DIR"; then
+  probe_file=$(umask 077 && mktemp "${SWARM_TEST_ACTIVE_LOCK_DIR}/sandbox-probe.XXXXXX")
+else
+  probe_file=$(umask 077 && mktemp)
+fi
 trap 'rm -f "$probe_file"' EXIT
 # An immediate exit can finish before Bun's delayed worker-thread startup hits
 # RLIMIT_NPROC, so keep the otherwise trivial file alive past that point.
@@ -117,6 +125,7 @@ if [[ "$probe_status" -eq 134 ]]; then
     src/tests/workflow-engine-v2.test.ts \
     src/tests/workflow-executors.test.ts \
     src/tests/workflow-foreach-bodies.test.ts \
+    src/tests/workflow-script-step-runs.test.ts \
     src/tests/workflow-swarm-script.test.ts
 elif [[ "$probe_status" -ne 0 ]]; then
   echo "[pre-push-tests] sandbox spawn probe failed unexpectedly with exit $probe_status" >&2
@@ -146,12 +155,19 @@ if grep -Eq "$FULL_RUN_PATHS" <<<"$changed"; then
 fi
 
 # Command substitution, not process substitution: a selector crash must fail the hook.
+# Portable read loop instead of `mapfile` so stock macOS Bash 3.2 runs this hook cleanly.
 selection=$(bun scripts/pre-push-affected-tests.ts <<<"$changed")
-mapfile -t tests <<<"$selection"
-[[ -n "$selection" ]] || tests=()
+tests=()
+if [[ -n "$selection" ]]; then
+  while IFS= read -r test_file; do
+    if [[ -n "$test_file" ]]; then
+      tests+=("$test_file")
+    fi
+  done <<<"$selection"
+fi
 if [[ "${#tests[@]}" -eq 0 ]]; then
   echo "[pre-push-tests] no affected test files since $base; CI runs the rest (PRE_PUSH_FULL=1 runs the full suite)"
   exit 0
 fi
 echo "[pre-push-tests] running ${#tests[@]} affected test file(s) since $base (PRE_PUSH_FULL=1 runs the full suite)"
-exec bun run test:root -- --timeout 10000 --parallel=4 "${tests[@]}"
+exec bun run test:root -- --timeout 10000 --parallel="$workers" "${tests[@]}"

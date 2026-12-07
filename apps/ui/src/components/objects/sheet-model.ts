@@ -37,8 +37,8 @@ export type SheetWindow = { r1: number; c1: number; r2: number; c2: number };
  * so one far cell (`A9999999`) would otherwise allocate millions of grid rows.
  * A cell past the cap stays reachable through a `range` that starts near it.
  */
-export const MAX_WINDOW_ROWS = 10_000;
-export const MAX_WINDOW_COLS = 260;
+const MAX_WINDOW_ROWS = 10_000;
+const MAX_WINDOW_COLS = 260;
 
 export const boundWindow = (w: SheetWindow): SheetWindow => ({
   ...w,

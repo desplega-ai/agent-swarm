@@ -18,6 +18,7 @@ import {
   Globe,
   Key,
   KeyRound,
+  Layers,
   LayoutDashboard,
   LayoutGrid,
   LineChart,
@@ -27,8 +28,10 @@ import {
   MessagesSquare,
   Network,
   Palette,
+  PartyPopper,
   PiggyBank,
   Plus,
+  ShieldCheck,
   SlidersHorizontal,
   Store,
   UserSearch,
@@ -38,17 +41,29 @@ import {
   Wrench,
 } from "lucide-react";
 import { type ReactNode, Suspense } from "react";
-import { Navigate, type RouteObject } from "react-router-dom";
+import { Navigate, type Params, type RouteObject } from "react-router-dom";
 import { RootLayout } from "@/components/layout/root-layout";
+import { SectionRoute } from "@/components/layout/section-route";
 import { LinkPreviewScope } from "@/components/link-preview/link-preview-state";
 import { lazyRoute } from "@/components/shared/app-update-prompt";
 import { HiveLoadingScreen } from "@/components/shared/hive-loading-screen";
-import { AdminRoute, SettingsLayout } from "@/pages/settings/settings-layout";
+import { SettingsLayout } from "@/pages/settings/settings-layout";
 import { UsageLayout } from "@/pages/usage/usage-layout";
 // Relative, not `@/`: `routes.test.ts` loads this file under `bun test`.
-import { nav, unlisted } from "../lib/command-palette/route-meta";
-import { connectPagePath, type IntegrationCategory } from "../lib/integrations-catalog";
+import {
+  nav,
+  type PageSections,
+  type RouteSection,
+  unlisted,
+} from "../lib/command-palette/route-meta";
+import {
+  connectPagePath,
+  INTEGRATIONS,
+  type IntegrationCategory,
+} from "../lib/integrations-catalog";
 import { loadModelsSnapshot } from "../lib/models-snapshot";
+import { RBAC_ROLES_MIN_VERSION } from "../lib/rbac-roles";
+import { ADMIN_ONLY_PAGE } from "../lib/use-can";
 import { RouteRedirect } from "./route-redirect";
 import { SessionsRoute as SessionsPage } from "./sessions-route";
 
@@ -82,8 +97,13 @@ const ConnectionsPage = lazyRoute(() => import("@/pages/settings/connections-pag
 const AppearancePage = lazyRoute(() => import("@/pages/settings/appearance-page"));
 const SecretsPage = lazyRoute(() => import("@/pages/settings/secrets-page"));
 const ConfigurationPage = lazyRoute(() => import("@/pages/settings/configuration-page"));
+const ModelsSettingsPage = lazyRoute(
+  withModelsSnapshot(() => import("@/pages/settings/models-page")),
+);
 const ExtensionsPage = lazyRoute(() => import("@/pages/settings/extensions-page"));
 const ExtensionCatalogPage = lazyRoute(() => import("@/pages/settings/extension-catalog-page"));
+const RolesPage = lazyRoute(() => import("@/pages/settings/roles-page"));
+const RoleDetailPage = lazyRoute(() => import("@/pages/settings/role-detail-page"));
 const RuntimePoolsPage = lazyRoute(() => import("@/pages/settings/runtime-pools-page"));
 const RuntimePoolDetailPage = lazyRoute(() => import("@/pages/settings/runtime-pool-detail-page"));
 const RuntimeControllersPage = lazyRoute(() => import("@/pages/settings/runtime-controllers-page"));
@@ -126,13 +146,32 @@ const AppsListingPage = lazyRoute(() => import("@/pages/apps/page"));
 const AppDetailPage = lazyRoute(() => import("@/pages/apps/[id]/page"));
 const CombPage = lazyRoute(() => import("@/pages/comb/page"));
 const NotFoundPage = lazyRoute(() => import("@/pages/not-found/page"));
-/** An admin-only Settings route (`AdminRoute`). */
-const admin = (element: ReactNode) => <AdminRoute>{element}</AdminRoute>;
+/**
+ * A page that a role can hide (`SectionRoute`). Its palette entry names the
+ * same section, and a detail page takes the section of its list (both
+ * checked in `routes.test.tsx`).
+ */
+const guard = (section: RouteSection, element: ReactNode) => (
+  <SectionRoute section={section}>{element}</SectionRoute>
+);
+
+const CONNECT_SECTIONS = ["channels", "tools", "ai-providers"] as const;
+
+/** An integration sits under the Connect page that lists it; an unknown id under any of them. */
+function integrationSection({ id }: Params): PageSections {
+  const def = INTEGRATIONS.find((item) => item.id === id);
+  if (!def) return CONNECT_SECTIONS;
+  if (def.category === "comm") return "channels";
+  return def.category === "llm" ? "ai-providers" : "tools";
+}
 
 const SetupPage = lazyRoute(withModelsSnapshot(() => import("@/pages/setup/page")));
 const ConnectPage = lazyRoute(() => import("@/pages/connect/page"));
 const FsContinuePage = lazyRoute(() => import("@/pages/fs-continue/page"));
 const JoinPage = lazyRoute(() => import("@/pages/join/page"));
+const WrappedPage = lazyRoute(() => import("@/pages/wrapped/page"));
+const FunStuffPage = lazyRoute(() => import("@/pages/settings/fun-stuff-page"));
+const ActivityTvPage = lazyRoute(() => import("@/pages/activity-tv/page"));
 
 /**
  * Dev-only routes. `/dev/embed-test` mounts an `<AppSurface>` outside the
@@ -269,6 +308,30 @@ export const appRoutes: RouteObject[] = [
     ),
     handle: unlisted("invite link outside the app shell"),
   },
+  // Swarm Wrapped, the year in review: full screen, outside the app shell.
+  // `/wrapped` (no year) redirects to this season's year inside the page, and
+  // the page checks access itself.
+  {
+    path: "/wrapped/:year?",
+    element: (
+      <Suspense fallback={<HiveLoadingScreen fullPage />}>
+        <WrappedPage />
+      </Suspense>
+    ),
+    handle: unlisted("year in review outside the app shell, opened from its own entry points", {
+      searchOptOut: "one page per year, not an entity list",
+    }),
+  },
+  // TV mode: the swarm activity alone, full viewport, for a wall screen.
+  {
+    path: "/activity/tv",
+    element: (
+      <Suspense fallback={<HiveLoadingScreen fullPage />}>
+        <ActivityTvPage />
+      </Suspense>
+    ),
+    handle: unlisted("wall-screen view outside the app shell, opened from Home"),
+  },
   {
     path: "/",
     element: <RootLayout />,
@@ -277,196 +340,224 @@ export const appRoutes: RouteObject[] = [
       // home surface. The former `/old-home` and `/old-dashboard` pages are gone.
       {
         index: true,
-        element: <UnifiedHome />,
-        handle: nav({ title: "Home", icon: LayoutDashboard, keywords: ["dashboard"] }),
+        element: guard("home", <UnifiedHome />),
+        handle: nav({
+          title: "Home",
+          icon: LayoutDashboard,
+          keywords: ["dashboard"],
+          section: "home",
+        }),
       },
       {
         path: "agents",
-        element: <AgentsPage />,
-        handle: nav({ title: "Agents", icon: Users }, { search: ["agents"] }),
+        element: guard("agents", <AgentsPage />),
+        handle: nav({ title: "Agents", icon: Users, section: "agents" }, { search: ["agents"] }),
       },
-      { path: "agents/:id", element: <AgentDetailPage /> },
+      { path: "agents/:id", element: guard("agents", <AgentDetailPage />) },
       {
         path: "tasks",
-        element: <TasksPage />,
-        handle: nav({ title: "Tasks", icon: ListTodo }, { search: ["tasks"] }),
+        element: guard("tasks", <TasksPage />),
+        handle: nav({ title: "Tasks", icon: ListTodo, section: "tasks" }, { search: ["tasks"] }),
       },
       {
         path: "tasks/:id",
-        element: (
+        // Sessions links to a task: either page opens it.
+        element: guard(
+          ["tasks", "sessions"],
           <LinkPreviewScope>
             <TaskDetailPage />
-          </LinkPreviewScope>
+          </LinkPreviewScope>,
         ),
       },
-      { path: "tasks/:id/lineage", element: <TaskLineagePage /> },
+      // The task page links here, so it follows the task page's guard.
+      {
+        path: "tasks/:id/lineage",
+        element: guard(["tasks", "sessions"], <TaskLineagePage />),
+      },
       // One page for both paths (as chat does), so the sessions v2 shell stays
       // mounted when the focused session changes. It also picks the legacy pages.
       {
         path: "sessions",
-        element: (
+        element: guard(
+          "sessions",
           <LinkPreviewScope>
             <SessionsPage />
-          </LinkPreviewScope>
+          </LinkPreviewScope>,
         ),
         handle: nav(
-          { title: "Sessions", icon: MessageSquare, minVersion: "1.76.0" },
+          { title: "Sessions", icon: MessageSquare, minVersion: "1.76.0", section: "sessions" },
           { searchOptOut: "the sessions page adds its own palette group" },
         ),
       },
       {
         path: "sessions/:rootTaskId",
-        element: (
+        element: guard(
+          "sessions",
           <LinkPreviewScope>
             <SessionsPage />
-          </LinkPreviewScope>
+          </LinkPreviewScope>,
         ),
       },
       {
         path: "schedules",
-        element: <SchedulesPage />,
+        element: guard("schedules", <SchedulesPage />),
         handle: nav(
-          { title: "Schedules", icon: Clock, keywords: ["cron"], adminOnly: true },
+          { title: "Schedules", icon: Clock, keywords: ["cron"], section: "schedules" },
           { search: ["schedules"] },
         ),
       },
-      { path: "schedules/:id", element: <ScheduleDetailPage /> },
+      { path: "schedules/:id", element: guard("schedules", <ScheduleDetailPage />) },
       {
         path: "workflows",
-        element: <WorkflowsPage />,
+        element: guard("workflows", <WorkflowsPage />),
         handle: nav(
-          { title: "Workflows", icon: Workflow, adminOnly: true },
+          { title: "Workflows", icon: Workflow, section: "workflows" },
           { search: ["workflows"] },
         ),
       },
-      { path: "workflows/:id", element: <WorkflowDetailPage /> },
-      { path: "workflow-runs/:id", element: <WorkflowRunDetailPage /> },
-      // Connect: three pages, admin only. `/integrations` itself redirects to Tools.
+      { path: "workflows/:id", element: guard("workflows", <WorkflowDetailPage />) },
+      { path: "workflow-runs/:id", element: guard("workflows", <WorkflowRunDetailPage />) },
+      // Connect: three pages. `/integrations` itself redirects to Tools.
       {
         path: "integrations/channels",
-        element: admin(<ChannelsPage />),
+        element: guard("channels", <ChannelsPage />),
         handle: nav({
           title: "Channels",
           icon: MessagesSquare,
           parent: "Connect",
           keywords: ["slack", "telegram", "discord", "chat sdk"],
-          adminOnly: true,
+          section: "channels",
         }),
       },
       {
         path: "integrations/tools",
-        element: admin(<ToolsPage />),
+        element: guard("tools", <ToolsPage />),
         handle: nav({
           title: "Tools",
           icon: Wrench,
           parent: "Connect",
           keywords: ["integrations", "github", "linear", "jira", "oauth"],
-          adminOnly: true,
+          section: "tools",
         }),
       },
       {
         path: "integrations/ai",
-        element: admin(<AiProvidersPage />),
+        element: guard("ai-providers", <AiProvidersPage />),
         handle: nav({
           title: "AI providers",
           icon: Cpu,
           parent: "Connect",
           keywords: ["llm", "provider keys", "api keys", "anthropic", "openai"],
-          adminOnly: true,
+          section: "ai-providers",
         }),
       },
       // The Tools tabs as static paths, so Cmd+K and the breadcrumbs can name them.
       {
         path: "integrations/tools/connections",
-        element: <RouteRedirect to="/integrations/tools?tab=connections" />,
+        element: guard("tools", <RouteRedirect to="/integrations/tools?tab=connections" />),
         handle: nav(
           {
             title: "Script connections",
             icon: Link2,
             parent: "Connect",
             keywords: ["connections", "openapi", "graphql"],
-            adminOnly: true,
+            section: "tools",
           },
           { searchOptOut: "the script-connections API has no search yet" },
         ),
       },
       {
         path: "integrations/tools/oauth-apps",
-        element: <RouteRedirect to="/integrations/tools?tab=oauth-apps" />,
+        element: guard("tools", <RouteRedirect to="/integrations/tools?tab=oauth-apps" />),
         handle: nav(
-          { title: "OAuth apps", icon: KeyRound, parent: "Connect", adminOnly: true },
+          { title: "OAuth apps", icon: KeyRound, parent: "Connect", section: "tools" },
           { searchOptOut: "OAuth apps are few and listed on the page" },
         ),
       },
       {
         path: "integrations/tools/mcp-servers",
-        element: <RouteRedirect to="/integrations/tools?tab=mcp" />,
+        element: guard("tools", <RouteRedirect to="/integrations/tools?tab=mcp" />),
         handle: nav(
-          { title: "MCP servers", icon: Cable, parent: "Connect", adminOnly: true },
+          { title: "MCP servers", icon: Cable, parent: "Connect", section: "tools" },
           { search: ["mcp-servers"] },
         ),
       },
       // Static segments (`channels`, `tools`, `ai`) rank above `:id`.
-      { path: "integrations/:id", element: admin(<IntegrationDetailPage />) },
-      { path: "integrations/tools/connections/:id", element: <ScriptConnectionDetailPage /> },
-      { path: "integrations/tools/oauth-apps/:id", element: <OAuthAppDetailPage /> },
-      { path: "integrations/tools/mcp-servers/:id", element: <McpServerDetailPage /> },
+      { path: "integrations/:id", element: guard(integrationSection, <IntegrationDetailPage />) },
+      {
+        path: "integrations/tools/connections/:id",
+        element: guard("tools", <ScriptConnectionDetailPage />),
+      },
+      {
+        path: "integrations/tools/oauth-apps/:id",
+        element: guard("tools", <OAuthAppDetailPage />),
+      },
+      {
+        path: "integrations/tools/mcp-servers/:id",
+        element: guard("tools", <McpServerDetailPage />),
+      },
       {
         path: "scripts",
-        element: <ScriptsPage />,
+        element: guard("scripts", <ScriptsPage />),
         handle: nav(
-          { title: "Scripts", icon: FileClock, keywords: ["runs"], adminOnly: true },
+          { title: "Scripts", icon: FileClock, keywords: ["runs"], section: "scripts" },
           { searchOptOut: "the scripts API has no search yet" },
         ),
       },
-      { path: "scripts/:id", element: <ScriptDetailPage /> },
-      { path: "script-runs/:id", element: <ScriptRunDetailPage /> },
+      { path: "scripts/:id", element: guard("scripts", <ScriptDetailPage />) },
+      { path: "script-runs/:id", element: guard("scripts", <ScriptRunDetailPage />) },
       {
         path: "approval-requests",
-        element: <ApprovalRequestsPage />,
+        element: guard("approvals", <ApprovalRequestsPage />),
         handle: nav(
-          { title: "Approvals", icon: ClipboardCheck, keywords: ["approval requests", "review"] },
+          {
+            title: "Approvals",
+            icon: ClipboardCheck,
+            keywords: ["approval requests", "review"],
+            section: "approvals",
+          },
           { searchOptOut: "a short queue, filtered by status on the page" },
         ),
       },
-      { path: "approval-requests/:id", element: <ApprovalRequestDetailPage /> },
+      { path: "approval-requests/:id", element: guard("approvals", <ApprovalRequestDetailPage />) },
       {
         path: "usage",
         element: <UsageLayout />,
         children: [
           {
             index: true,
-            element: <UsageContent />,
+            element: guard("usage", <UsageContent />),
             handle: nav({
               title: "Usage",
               icon: BarChart3,
               keywords: ["cost", "spend"],
-              adminOnly: true,
+              section: "usage",
             }),
           },
           {
             path: "budgets",
-            element: <BudgetsPage />,
-            handle: nav({ title: "Budgets", icon: Wallet, parent: "Usage", adminOnly: true }),
+            element: guard("usage", <BudgetsPage />),
+            handle: nav({ title: "Budgets", icon: Wallet, parent: "Usage", section: "usage" }),
           },
           {
             path: "metrics",
-            element: <MetricsPage />,
+            element: guard("usage", <MetricsPage />),
             handle: nav(
-              { title: "Metrics", icon: LineChart, parent: "Usage", adminOnly: true },
+              { title: "Metrics", icon: LineChart, parent: "Usage", section: "usage" },
               { searchOptOut: "metric definitions are listed on the page" },
             ),
           },
-          { path: "metrics/:id", element: <MetricsPage /> },
+          // The same page as `metrics`: the same wrapper keeps it mounted.
+          { path: "metrics/:id", element: guard("usage", <MetricsPage />) },
           {
             path: "savings",
-            element: <SavingsPage />,
+            element: guard("usage", <SavingsPage />),
             handle: nav({
               title: "Savings",
               icon: PiggyBank,
               parent: "Usage",
               keywords: ["automation", "saved"],
-              adminOnly: true,
+              section: "usage",
             }),
           },
         ],
@@ -507,74 +598,90 @@ export const appRoutes: RouteObject[] = [
           },
           {
             path: "secrets",
-            element: admin(<SecretsPage />),
-            handle: nav({ title: "Secrets", icon: KeyRound, parent: "Settings", adminOnly: true }),
+            element: guard("secrets", <SecretsPage />),
+            handle: nav({
+              title: "Secrets",
+              icon: KeyRound,
+              parent: "Settings",
+              section: "secrets",
+            }),
           },
           ...settingsRedirectRoutes,
           {
             path: "connection-playground",
-            element: admin(<ConnectionPlaygroundPage />),
+            element: guard("playground", <ConnectionPlaygroundPage />),
             handle: nav({
               title: "Playground",
               icon: FlaskConical,
               parent: "Settings",
               keywords: ["connection playground", "script connections", "try"],
-              adminOnly: true,
+              section: "playground",
             }),
           },
           {
             path: "fetch-credentials",
-            element: admin(<FetchCredentialsPage />),
+            element: guard("fetch-credentials", <FetchCredentialsPage />),
             handle: nav({
               title: "Fetch credentials",
               icon: Key,
               parent: "Settings",
               keywords: ["raw fetch credentials", "credential bindings", "fetch"],
-              adminOnly: true,
+              section: "fetch-credentials",
             }),
           },
           {
             path: "configuration",
-            element: admin(<ConfigurationPage />),
+            element: guard("configuration", <ConfigurationPage />),
             handle: nav({
               title: "Configuration",
               icon: SlidersHorizontal,
               parent: "Settings",
               keywords: ["env", "flags"],
-              adminOnly: true,
+              section: "configuration",
+            }),
+          },
+          {
+            path: "models",
+            element: guard(ADMIN_ONLY_PAGE, <ModelsSettingsPage />),
+            handle: nav({
+              title: "Models",
+              icon: Layers,
+              parent: "Settings",
+              keywords: ["profile", "group", "tier", "model"],
+              section: ADMIN_ONLY_PAGE,
             }),
           },
           {
             path: "extensions/new",
-            element: admin(<ExtensionCatalogPage />),
+            element: guard("extensions", <ExtensionCatalogPage />),
             handle: nav({
               title: "Extension catalog",
               icon: Store,
               parent: "Settings",
               keywords: ["install extension"],
-              adminOnly: true,
+              section: "extensions",
             }),
           },
           // One route for the grid and its detail sheet, so opening and closing
           // the sheet keeps the page mounted.
           {
             path: "extensions/:id?",
-            element: admin(<ExtensionsPage />),
+            element: guard("extensions", <ExtensionsPage />),
             handle: nav(
-              { title: "Extensions", icon: Blocks, parent: "Settings", adminOnly: true },
+              { title: "Extensions", icon: Blocks, parent: "Settings", section: "extensions" },
               { searchOptOut: "installed extensions are few and shown as a grid" },
             ),
           },
           {
             path: "runtime-pools",
-            element: admin(<RuntimePoolsPage />),
+            element: guard("runtime-pools", <RuntimePoolsPage />),
             handle: nav(
               {
                 title: "Runtime pools",
                 icon: Boxes,
                 parent: "Settings",
                 keywords: ["docker", "e2b"],
-                adminOnly: true,
+                section: "runtime-pools",
                 requires: "runtime-pools",
               },
               { searchOptOut: "pools are few and listed on the page" },
@@ -582,135 +689,188 @@ export const appRoutes: RouteObject[] = [
           },
           {
             path: "runtime-pools/new",
-            element: admin(<RuntimePoolDetailPage />),
+            element: guard("runtime-pools", <RuntimePoolDetailPage />),
             handle: nav({
               title: "New runtime pool",
               icon: Plus,
               parent: "Settings",
-              adminOnly: true,
+              section: "runtime-pools",
               requires: "runtime-pools",
             }),
           },
           {
             path: "runtime-pools/controllers",
-            element: admin(<RuntimeControllersPage />),
+            element: guard("runtime-pools", <RuntimeControllersPage />),
             handle: nav({
               title: "Runtime controllers",
               icon: Boxes,
               parent: "Settings",
-              adminOnly: true,
+              section: "runtime-pools",
               requires: "runtime-pools",
             }),
           },
-          { path: "runtime-pools/:id", element: admin(<RuntimePoolDetailPage />) },
+          { path: "runtime-pools/:id", element: guard("runtime-pools", <RuntimePoolDetailPage />) },
+          {
+            path: "roles",
+            element: guard("roles", <RolesPage />),
+            handle: nav(
+              {
+                title: "Roles",
+                icon: ShieldCheck,
+                parent: "Settings",
+                keywords: ["rbac", "permissions", "access"],
+                minVersion: RBAC_ROLES_MIN_VERSION,
+                section: "roles",
+              },
+              { searchOptOut: "roles are few and listed on the page" },
+            ),
+          },
+          {
+            path: "roles/new",
+            element: guard("roles", <RoleDetailPage />),
+            handle: nav({
+              title: "New role",
+              icon: Plus,
+              parent: "Settings",
+              minVersion: RBAC_ROLES_MIN_VERSION,
+              section: "roles",
+            }),
+          },
+          { path: "roles/:id", element: guard("roles", <RoleDetailPage />) },
           {
             path: "repos",
-            element: admin(<ReposPage />),
+            element: guard("repos", <ReposPage />),
             handle: nav({
               title: "Repos",
               icon: FolderGit2,
               parent: "Settings",
               keywords: ["repositories", "github"],
-              adminOnly: true,
+              section: "repos",
             }),
           },
           {
             path: "debug",
-            element: admin(<DebugPage />),
+            element: guard("debug", <DebugPage />),
             handle: nav({
               title: "Debug",
               icon: Bug,
               parent: "Settings",
               keywords: ["sql"],
-              adminOnly: true,
+              section: "debug",
+            }),
+          },
+          // Swarm Wrapped reads with SQL, which needs a grants-all role: the
+          // same gate as Models. The page explains an install without SQL.
+          {
+            path: "fun-stuff",
+            element: guard(ADMIN_ONLY_PAGE, <FunStuffPage />),
+            handle: nav({
+              title: "Fun stuff",
+              icon: PartyPopper,
+              parent: "Settings",
+              keywords: ["wrapped", "year in review"],
+              section: ADMIN_ONLY_PAGE,
             }),
           },
         ],
       },
       {
         path: "skills",
-        element: <SkillsPage />,
-        handle: nav({ title: "Skills", icon: BookOpen, adminOnly: true }, { search: ["skills"] }),
+        element: guard("skills", <SkillsPage />),
+        handle: nav({ title: "Skills", icon: BookOpen, section: "skills" }, { search: ["skills"] }),
       },
-      { path: "skills/:id", element: <SkillDetailPage /> },
+      { path: "skills/:id", element: guard("skills", <SkillDetailPage />) },
       // Settings-rail pages that keep their own URLs: the rail stays beside them.
       {
         element: <SettingsLayout />,
         children: [
           {
             path: "templates",
-            element: <TemplatesPage />,
+            element: guard("templates", <TemplatesPage />),
             handle: nav(
               {
                 title: "Templates",
                 icon: FileText,
                 keywords: ["prompt templates"],
-                adminOnly: true,
+                section: "templates",
               },
               { searchOptOut: "the prompt-templates API has no search yet" },
             ),
           },
-          { path: "templates/:id", element: <TemplateDetailPage /> },
-          { path: "templates/:id/history/:version", element: <TemplateVersionDetailPage /> },
-          { path: "repos/:id", element: <RepoDetailPage /> },
+          { path: "templates/:id", element: guard("templates", <TemplateDetailPage />) },
+          {
+            path: "templates/:id/history/:version",
+            element: guard("templates", <TemplateVersionDetailPage />),
+          },
+          { path: "repos/:id", element: guard("repos", <RepoDetailPage />) },
           {
             path: "people",
-            element: <PeoplePage />,
+            element: guard("people", <PeoplePage />),
             handle: nav(
               {
                 title: "People",
                 icon: Contact,
                 keywords: ["users"],
                 minVersion: "1.80.0",
-                adminOnly: true,
+                section: "people",
               },
               { searchOptOut: "the users API has no search yet" },
             ),
           },
           {
             path: "people/unmapped",
-            element: <PeoplePage />,
+            element: guard("people", <PeoplePage />),
             handle: nav({
               title: "Unmapped identities",
               icon: UserSearch,
               parent: "People",
               minVersion: "1.80.0",
-              adminOnly: true,
+              section: "people",
             }),
           },
-          { path: "people/:id", element: <PersonDetailPage /> },
+          { path: "people/:id", element: guard("people", <PersonDetailPage />) },
         ],
       },
       {
         path: "memory",
-        element: <MemoryPage />,
-        handle: nav({ title: "Memory", icon: Brain, keywords: ["memories"], adminOnly: true }),
+        element: guard("memory", <MemoryPage />),
+        handle: nav({ title: "Memory", icon: Brain, keywords: ["memories"], section: "memory" }),
       },
       {
         path: "pages",
-        element: <PagesListingPage />,
-        handle: nav({ title: "Pages", icon: Globe, minVersion: "1.79.0" }, { search: ["pages"] }),
+        element: guard("pages", <PagesListingPage />),
+        handle: nav(
+          { title: "Pages", icon: Globe, minVersion: "1.79.0", section: "pages" },
+          { search: ["pages"] },
+        ),
       },
-      { path: "pages/:id", element: <PageDetailPage /> },
+      { path: "pages/:id", element: guard("pages", <PageDetailPage />) },
       {
         path: "apps",
-        element: <AppsListingPage />,
-        handle: nav({ title: "Apps", icon: LayoutGrid }, { search: ["apps"] }),
+        element: guard("apps", <AppsListingPage />),
+        handle: nav({ title: "Apps", icon: LayoutGrid, section: "apps" }, { search: ["apps"] }),
       },
-      { path: "apps/:id", element: <AppDetailPage /> },
+      { path: "apps/:id", element: guard("apps", <AppDetailPage />) },
       // A named page of a multi-page app. Same component as `apps/:id` (which
       // renders the app's `defaultPage`) — both URLs stay valid, no redirect.
-      { path: "apps/:id/p/:page", element: <AppDetailPage /> },
+      { path: "apps/:id/p/:page", element: guard("apps", <AppDetailPage />) },
       // Comb. `/file` redirects to the swarm drive once `/status` names it.
       {
         path: "file",
-        element: <CombPage />,
+        element: guard("files", <CombPage />),
         handle: nav(
-          { title: "Files", icon: FolderOpen, keywords: ["comb", "drive"], requires: "comb" },
+          {
+            title: "Files",
+            icon: FolderOpen,
+            keywords: ["comb", "drive"],
+            requires: "comb",
+            section: "files",
+          },
           { search: ["files-name", "files-content"] },
         ),
       },
-      { path: "file/~/:orgId/:driveId/*", element: <CombPage /> },
+      // The same page as `file`: the same wrapper keeps it mounted.
+      { path: "file/~/:orgId/:driveId/*", element: guard("files", <CombPage />) },
       {
         path: "fs/continue",
         element: <FsContinuePage />,

@@ -91,7 +91,7 @@ const SKIP_STREAMDOWN = new Set([
  * `aria-hidden` decoration, anything marked `data-comb-skip` (the text viewer
  * gutter, notices), and Streamdown's own UI.
  */
-export function isSkippedElement(el: Element): boolean {
+function isSkippedElement(el: Element): boolean {
   if (SKIP_TAGS.has(el.tagName)) return true;
   if (el.getAttribute("aria-hidden") === "true") return true;
   if (el.hasAttribute("data-comb-skip")) return true;

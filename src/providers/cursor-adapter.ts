@@ -35,7 +35,7 @@ import type {
 } from "./types";
 
 /** Pinned in package.json and Dockerfile.worker; bump all three together. */
-export const CURSOR_SDK_VERSION = "1.5.2";
+export const CURSOR_SDK_VERSION = "1.5.5";
 
 /** MCP server name; Cursor reports its tools as `mcp` calls with this `providerIdentifier`. */
 const CURSOR_MCP_SERVER_NAME = "agent-swarm";
@@ -588,6 +588,9 @@ export class CursorAdapter implements ProviderAdapter {
         Authorization: `Bearer ${config.apiKey}`,
         "X-Agent-ID": config.agentId,
         "X-Source-Task-Id": config.taskId,
+        ...(config.claimEpoch !== undefined
+          ? { "X-Task-Claim-Epoch": String(config.claimEpoch) }
+          : {}),
         ...(config.contextKey ? { "X-Context-Key": config.contextKey } : {}),
         ...(runtimeInstanceId ? { "X-Runtime-Instance-ID": runtimeInstanceId } : {}),
         ...config.traceHeaders,

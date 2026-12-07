@@ -1614,7 +1614,8 @@
             "feedback",
             "fleet_benchmark",
             "telemetry_banner",
-            "identity_modal"
+            "identity_modal",
+            "home_card"
           ],
           "description": "Where the change was made. Not trigger_surface: that key fills the raw_events.trigger_surface column."
         }

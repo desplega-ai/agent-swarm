@@ -5,14 +5,47 @@ import { join, resolve } from "node:path";
 import { EMPTY_MANIFEST, emptyCoverage } from "../../scripts/e2e/coverage";
 import { mergeShardResults, type ShardFile } from "../../scripts/e2e/merge";
 import { type E2eResult, markdownSummary, parseOptions } from "../../scripts/e2e/report";
-import { bandOf, bandProblems, type Observations, parseShard } from "../../scripts/e2e/shard";
+import { assignShards, type Observations, parseShard } from "../../scripts/e2e/shard";
 import { runChild } from "./test-proc";
 
-describe("shard bands", () => {
-  test("cuts at 130, 140, 190, 500 and 9006", () => {
+describe("shard split", () => {
+  const named = (count: number) =>
+    Array.from({ length: count }, (_, index) => ({ name: `s${index}`, order: (index + 1) * 10 }));
+
+  test("every scenario lands in one shard, in runs of consecutive order", () => {
+    const scenarios = named(40).reverse();
+    const timings = Object.fromEntries(scenarios.map((s, i) => [s.name, ((i * 37) % 11) + 1]));
+    const shards = assignShards(scenarios, timings);
+    expect(shards.size).toBe(40);
+    const inOrder = named(40).map((s) => shards.get(s.name)!);
+    expect(inOrder).toEqual([...inOrder].sort((a, b) => a - b));
+    expect(new Set(inOrder)).toEqual(new Set([1, 2, 3, 4, 5, 6]));
+    expect(assignShards(scenarios, timings)).toEqual(shards);
+  });
+
+  test("cuts so the slowest shard is as fast as the timings allow", () => {
+    // s0 takes 50; the other eleven take 10 each, so no shard needs more than 50.
+    const scenarios = named(12);
+    const timings = Object.fromEntries(scenarios.map((s) => [s.name, s.name === "s0" ? 50 : 10]));
+    const shards = assignShards(scenarios, timings);
+    const totals = [1, 2, 3, 4, 5, 6].map((shard) =>
+      scenarios
+        .filter((s) => shards.get(s.name) === shard)
+        .reduce((sum, s) => sum + timings[s.name]!, 0),
+    );
+    expect(Math.max(...totals)).toBe(50);
+    expect(scenarios.filter((s) => shards.get(s.name) === 1).map((s) => s.name)).toEqual(["s0"]);
+  });
+
+  test("a scenario stays in its needs' shard, and one with no timing counts as the median", () => {
+    const scenarios = [...named(12), { name: "late", order: 125, needs: ["s0"] }];
+    const timings = Object.fromEntries(named(12).map((s) => [s.name, 10]));
+    const shards = assignShards(scenarios, timings);
+    // s0 needs every scenario up to `late` in its shard, so the rest share one shard.
+    expect(new Set(scenarios.map((s) => shards.get(s.name))).size).toBe(1);
     expect(
-      [10, 126, 129.5, 130, 136.5, 139, 140, 180, 190, 499, 500, 9005, 9006, 9446].map(bandOf),
-    ).toEqual([1, 1, 1, 2, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6]);
+      assignShards(named(7), { s0: 10, s1: 10, s2: 10, s3: 10, s4: 10, s5: 10 }).get("s6"),
+    ).toBe(6);
   });
 
   test("--shard takes i/6 only", () => {
@@ -25,16 +58,6 @@ describe("shard bands", () => {
     expect(() => parseOptions(["--shard", "1/6", "--min-route-coverage", "5"], [])).toThrow();
     expect(() => parseOptions(["--shard", "1/6", "--harness", "pi"], [])).toThrow();
     expect(parseOptions([], []).shard).toBeUndefined();
-  });
-
-  test("a need across a cut is reported", () => {
-    const scenarios = [
-      { name: "a", order: 120 },
-      { name: "b", order: 135, needs: ["a"] },
-      { name: "c", order: 136, needs: ["b"] },
-    ];
-    expect(bandProblems(scenarios)).toHaveLength(1);
-    expect(bandProblems(scenarios)[0]).toContain("b (shard 2) needs a (shard 1)");
   });
 });
 
@@ -139,6 +162,23 @@ describe("merge", () => {
     expect(partial.mergeProblems).toContain(
       "shard-3.json: the shard stopped after s3 (1 scenarios)",
     );
+  });
+
+  test("a scenario dropped from every shard or run in two fails the merge", () => {
+    const misplaced = shard(3, { calledTools: ["t2"] });
+    misplaced.result!.scenarios = [{ name: "s2", status: "pass", durationMs: 1 }];
+    const merged = mergeShardResults(
+      [shards[0]!, shards[1]!, misplaced],
+      EMPTY_MANIFEST,
+      [],
+      "2026-11-11",
+      strict,
+    );
+    expect(merged.ok).toBe(false);
+    expect(merged.mergeProblems).toEqual([
+      "s2: ran in 2 shards, want 1",
+      "s3: ran in 0 shards, want 1",
+    ]);
   });
 
   test("an expired quarantine entry fails the merged run", () => {

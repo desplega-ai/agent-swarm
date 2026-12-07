@@ -1,6 +1,7 @@
 import { Cloud, Route, Scale } from "lucide-react";
 import type { ReactNode } from "react";
 import { BrandLogo } from "@/components/shared/brand-logo";
+import { HarnessIcon } from "@/components/shared/harness-icon";
 import { ProviderIcon } from "@/components/shared/provider-icon";
 import type { AiProvider } from "@/lib/ai-providers";
 import { cn } from "@/lib/utils";
@@ -24,6 +25,8 @@ export function ProviderLogo({
   let mark: ReactNode;
   if ("provider" in logo) {
     mark = <ProviderIcon provider={logo.provider} className={cn(glyph, "opacity-100")} />;
+  } else if ("harness" in logo) {
+    mark = <HarnessIcon harness={logo.harness} className={glyph} />;
   } else if ("src" in logo) {
     mark = <BrandLogo src={logo.src} className={glyph} />;
   } else if ("img" in logo) {

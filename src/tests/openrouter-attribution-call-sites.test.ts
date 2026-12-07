@@ -109,7 +109,7 @@ describe("completeStructured (pi-ai path)", () => {
       _credentialOverride: {
         kind: "anthropic",
         apiKey: "example-ant-key",
-        modelDefault: "anthropic/claude-sonnet-4-5",
+        modelDefault: "anthropic/claude-sonnet-4-6",
       },
       _complete: async (_model, _context, options) => {
         headers = new Headers((options?.headers ?? {}) as Record<string, string>);

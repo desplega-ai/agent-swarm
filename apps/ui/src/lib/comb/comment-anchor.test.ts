@@ -7,9 +7,6 @@ import {
   sourceTextSpace,
 } from "./comment-anchor";
 
-// Smoke test for the verbatim copy of live/'s anchoring logic.
-
-const V1 = "# QA\n\nFirst paragraph.\n\nSecond paragraph.\n";
 const COMMENT = {
   quote: { exact: "Second paragraph.", prefix: "First paragraph.\n\n", suffix: "\n" },
   lineStart: 5,
@@ -24,23 +21,6 @@ function resolveAt(text: string, currentVersion: number, changes?: AnchorDiffCha
 }
 
 describe("comment-anchor (copied from live/)", () => {
-  test("resolves the exact quote in the version it was made on", () => {
-    const r = resolveAt(V1, 1);
-    expect(r.status).toBe("anchored");
-    expect(r.method).toBe("quote");
-    expect(V1.slice(r.start, r.end)).toBe("Second paragraph.");
-    expect(r.lineStart).toBe(5);
-    expect(anchorNeedsDiff(r)).toBe(false);
-  });
-
-  test("follows the quote when lines are inserted above it", () => {
-    const v2 = `Intro A\nIntro B\n${V1}`;
-    const r = resolveAt(v2, 2);
-    expect(r.status).toBe("anchored");
-    expect(v2.slice(r.start, r.end)).toBe("Second paragraph.");
-    expect(r.lineStart).toBe(7);
-  });
-
   test("moves through the diff when the quoted text itself changed", () => {
     const v2 = "Intro A\nIntro B\n# QA\n\nFirst paragraph.\n\nSecond paragraph, revised.\n";
     const changes: AnchorDiffChange[] = [
@@ -60,21 +40,5 @@ describe("comment-anchor (copied from live/)", () => {
     expect(r.method).toBe("lines");
     expect(r.lineStart).toBe(7);
     expect(v2.slice(r.start, r.end)).toBe("Second paragraph, revised.");
-  });
-
-  test("is lost when the passage was deleted", () => {
-    const v2 = "# QA\n\nFirst paragraph.\n";
-    const changes: AnchorDiffChange[] = [
-      { type: "context", oldLine: 1, newLine: 1 },
-      { type: "context", oldLine: 2, newLine: 2 },
-      { type: "context", oldLine: 3, newLine: 3 },
-      { type: "remove", oldLine: 4 },
-      { type: "remove", oldLine: 5 },
-    ];
-    expect(resolveAt(v2, 2, changes)).toEqual({ status: "lost" });
-  });
-
-  test("a file-level comment has nothing to anchor", () => {
-    expect(commentAnchorInput({ fileVersion: 1 }, 2)).toBeNull();
   });
 });

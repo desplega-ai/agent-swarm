@@ -13,11 +13,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { closeDb, getDb, initDb } from "../be/db";
-import { DB_RETENTION_TABLES } from "../be/db-retention";
-// Populate the registry before hashing the template cache; runtime boot loads this lazily.
-import "../be/seed-prompt-templates";
-import { getAllTemplateDefinitions } from "../prompts/registry";
+import { resolveEncryptionKey } from "../be/crypto";
+import { DB_RETENTION_ENV_KEYS } from "../be/db-retention-keys";
 import { clearVolatileSecretsForTesting } from "../utils/secret-scrubber";
 import { startHangWatchdog } from "./hang-watchdog";
 
@@ -73,7 +70,7 @@ process.env.BUN_FEATURE_FLAG_NO_ORPHANS = "1";
 // or a sweep set their own values; the afterEach below puts `0` back, so the
 // guard also holds when files share one process.
 function turnRetentionOffForSpawnedServers(): void {
-  for (const { envKey } of DB_RETENTION_TABLES) {
+  for (const envKey of DB_RETENTION_ENV_KEYS) {
     process.env[envKey] = "0";
   }
   // The same seed stores WORKTREE_REAPER_MODE=on; keep the pre-seed dry-run
@@ -138,10 +135,6 @@ if (process.platform === "darwin") {
   }
 }
 
-const testTemplateGlobals = globalThis as typeof globalThis & {
-  __testMigrationTemplate?: Uint8Array;
-};
-
 // Prevent tests from making real network calls to LLM providers.
 // The RawLlmExecutor tests already handle both success and failure paths,
 // so removing the key just forces the fast failure path (~0ms vs ~2s of API calls).
@@ -164,26 +157,43 @@ process.env.MULTI_RUNTIME_ENABLED = "false";
 // may swap this out via __resetEncryptionKeyForTests + env mutation.
 process.env.SECRETS_ENCRYPTION_KEY = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
 
-// Build one fully-migrated AND fully-seeded SQLite template per process.
-// initDb runs all migrations, ensureAgentProfileColumns, seedContextVersions,
-// seedDefaultTemplates, etc. We serialize the result so each test suite can
-// restore from it instantly — no per-suite migration or seeding work at all.
-//
-// Under `bun test --parallel` (which implies --isolate) this preload runs once
-// PER TEST FILE, so the serialized template is cached on disk under $TMPDIR,
-// keyed by a hash of everything that shapes it. A cache hit is a single file
-// read instead of 130+ migrations plus seeding. AGENT_SWARM_TEST_TEMPLATE_CACHE=0
-// bypasses the cache (no read, no write) for the run.
-testTemplateGlobals.__testMigrationTemplate = loadOrBuildMigrationTemplate();
-// Building the template cold runs initDb, which also sets process-wide state
-// (encryption-key cache, prompt-resolver DI, sqlite-vec load, startup audit).
-// A cache hit skips that, so open the template once through initDb's fast path
-// to reproduce the same side effects, then close it. Tests that call
-// getEncryptionKey() before their own initDb() depend on this.
-initDb(":memory:");
-closeDb();
+// Resolve the fixed fixture key without importing src/be/db or opening SQLite,
+// so non-DB test files (over half the suite) skip DB setup entirely while tests
+// calling getEncryptionKey() before initDb() still find a resolved key.
+resolveEncryptionKey(":memory:");
+
+// Build or load the pre-migrated SQLite template lazily on first access so test
+// files that never touch SQLite pay zero DB import, hashing, or deserialization
+// cost. Under `bun test --parallel` (which implies --isolate), preload runs once
+// per test file. Tests that clear or replace globalThis.__testMigrationTemplate
+// hit the setter and override the lazy value normally.
+let cachedMigrationTemplate: Uint8Array | undefined;
+let migrationTemplateLoaded = false;
+let migrationTemplateOverridden = false;
+
+Object.defineProperty(globalThis, "__testMigrationTemplate", {
+  configurable: true,
+  enumerable: true,
+  get(): Uint8Array | undefined {
+    if (migrationTemplateOverridden) return cachedMigrationTemplate;
+    if (!migrationTemplateLoaded) {
+      migrationTemplateLoaded = true;
+      cachedMigrationTemplate = loadOrBuildMigrationTemplate();
+    }
+    return cachedMigrationTemplate;
+  },
+  set(value: Uint8Array | undefined) {
+    migrationTemplateOverridden = true;
+    cachedMigrationTemplate = value;
+  },
+});
 
 function migrationTemplateCacheKey(): string {
+  // Populate the registry before hashing; runtime boot loads this lazily.
+  require("../be/seed-prompt-templates");
+  const { getAllTemplateDefinitions } =
+    require("../prompts/registry") as typeof import("../prompts/registry");
+
   const hash = createHash("sha256");
   hash.update(`bun:${Bun.version}\n`);
   const inputs = [
@@ -203,15 +213,21 @@ function migrationTemplateCacheKey(): string {
     hash.update(readFileSync(file));
     hash.update("\n");
   }
-  // seedDefaultTemplates bakes the prompt-template registry into the DB; the
-  // registry is populated by the explicit seed-prompt-templates import above,
-  // so its current content is hashed directly instead of guessing source files.
   hash.update(JSON.stringify(getAllTemplateDefinitions()));
   return hash.digest("hex").slice(0, 32);
 }
 
 function loadOrBuildMigrationTemplate(): Uint8Array {
   const cacheEnabled = process.env.AGENT_SWARM_TEST_TEMPLATE_CACHE !== "0";
+  const prewarmedPath = cacheEnabled ? process.env.AGENT_SWARM_TEST_TEMPLATE_PATH : undefined;
+  if (prewarmedPath && existsSync(prewarmedPath)) {
+    try {
+      return new Uint8Array(readFileSync(prewarmedPath));
+    } catch {
+      // Fall through to normal cache key / cold build.
+    }
+  }
+
   const cacheDir = join(tmpdir(), "agent-swarm-test-template");
   const key = cacheEnabled ? migrationTemplateCacheKey() : null;
   const cachePath = key ? join(cacheDir, `${key}.sqlite`) : null;
@@ -224,6 +240,7 @@ function loadOrBuildMigrationTemplate(): Uint8Array {
     }
   }
 
+  const { closeDb, getDb, initDb } = require("../be/db") as typeof import("../be/db");
   initDb(":memory:");
   const template = getDb().serialize();
   closeDb();

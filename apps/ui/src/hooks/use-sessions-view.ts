@@ -86,7 +86,7 @@ export function newViewLink({ supported, currentVersion, setView }: SessionsView
  * The gate reads dev mode from stats. Until stats load, an older version
  * reports "unsupported", and a view would flash legacy.
  */
-function useGatePending(gate: ReturnType<typeof useFeatureGate>): boolean {
+export function useGatePending(gate: ReturnType<typeof useFeatureGate>): boolean {
   const stats = useStats();
   return !gate.supported && !gate.isError && (gate.currentVersion == null || stats.isPending);
 }

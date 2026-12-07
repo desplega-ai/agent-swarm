@@ -50,6 +50,7 @@ import {
   insertPromptTemplateHistorySync,
   insertPromptTemplateSync,
   listPromptTemplatesSync,
+  openExistingSqlite,
   openSqliteCopySource,
   openSqliteQueryReader,
   runSqliteBoundedQuery,
@@ -225,6 +226,54 @@ export function createSqliteClient(
     { txReplay },
   );
   return client;
+}
+
+/** Open a migrated database for the Title report without seeding or migrating it. */
+export async function openTitleReportStorage(readOnly: boolean): Promise<{
+  storage: Storage;
+  close: () => void | Promise<void>;
+}> {
+  if (selectStorageEngine() === "sqlite") {
+    const database = openExistingSqlite(
+      process.env.DATABASE_PATH || "./agent-swarm-db.sqlite",
+      readOnly,
+    );
+    return {
+      storage: createStorage(
+        createSqliteClient(() => database),
+        { vectorSearch: false },
+      ),
+      close: () => database.close(),
+    };
+  }
+
+  let url: string;
+  try {
+    url = postgresUrlFromEnv();
+    new URL(url);
+  } catch {
+    throw new Error("DATABASE_URL is not a valid Postgres URL.");
+  }
+  const lock = readOnly ? null : await acquireProcessLock(url, { waitMs: PROCESS_LOCK_WAIT_MS });
+  try {
+    const client = createPostgresClient(url, {
+      max: 1,
+      ...(lock && { fence: { ownerPid: lock.pid, ownerBackendStart: lock.backendStart } }),
+    });
+    return {
+      storage: createStorage(client, { vectorSearch: false }),
+      async close() {
+        try {
+          await client.close();
+        } finally {
+          await lock?.release();
+        }
+      },
+    };
+  } catch (error) {
+    await lock?.release();
+    throw error;
+  }
 }
 
 export function isInTransaction(): boolean {

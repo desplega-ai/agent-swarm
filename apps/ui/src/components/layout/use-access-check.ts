@@ -2,16 +2,21 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   accessId,
+  allUsersWhoamiQueryKey,
   isAccessEnded,
   setAccessEnded,
+  subscribeAdmissionRefusal,
   subscribeEndedAccess,
   subscribeKeyRejection,
+  whoamiQueryKey,
 } from "@/api/access-rejection";
 import { api } from "@/api/client";
 import { useConfig } from "@/hooks/use-config";
 
 /** One check for a burst of 401s: the shell sends many requests at once. */
 const PROBE_DELAY_MS = 250;
+/** At most one whoami refetch per this window for admission refusals. */
+export const REFUSAL_REFETCH_GAP_MS = 5_000;
 
 export interface AccessCheck {
   /** A check confirmed that the API rejects the saved key of the active connection. */
@@ -91,4 +96,38 @@ export function useAccessCheck(): AccessCheck {
   }, [probe]);
 
   return { ended, checking, retry };
+}
+
+/**
+ * A 403 admission refusal means the role changed under the tab. This refetches
+ * both whoami queries of the active connection (their exact keys): the one
+ * the grants come from, and the one behind "All users", which keeps the
+ * operator's picked user. At most once per 5 s for the active connection, so a
+ * burst of refusals sends one refetch. Only the active connection's last
+ * refetch is kept: any switch, also back to an earlier connection, starts fresh.
+ * Mounted once above every route (the shell and Setup).
+ */
+export function useWhoamiRefetchOnRefusal(): void {
+  const { config } = useConfig();
+  const queryClient = useQueryClient();
+  const lastRefetch = useRef<{ id: string; at: number } | null>(null);
+
+  useEffect(() => {
+    const id = accessId(config);
+    // A switch, also back to an earlier connection, drops the old window.
+    if (lastRefetch.current?.id !== id) lastRefetch.current = null;
+    return subscribeAdmissionRefusal((refused) => {
+      const now = Date.now();
+      const last =
+        lastRefetch.current?.id === id ? lastRefetch.current.at : Number.NEGATIVE_INFINITY;
+      if (refused !== id || now - last < REFUSAL_REFETCH_GAP_MS) return;
+      lastRefetch.current = { id, at: now };
+      for (const queryKey of [
+        whoamiQueryKey(config.apiUrl, config.apiKey),
+        allUsersWhoamiQueryKey(config),
+      ]) {
+        void queryClient.refetchQueries({ queryKey, exact: true });
+      }
+    });
+  }, [config, queryClient]);
 }

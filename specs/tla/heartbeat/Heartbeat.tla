@@ -1,7 +1,7 @@
 ---------------------------- MODULE Heartbeat ----------------------------
 (***************************************************************************)
 (* Server-side heartbeat + the task lifecycle it races with, as the code   *)
-(* behaves on main @ 1f28a0c9. Every action maps to file:line and the SQL  *)
+(* behaves on main @ afcefca6. Every action maps to file:line and the SQL  *)
 (* guard it models in ACTIONS.md. Time is abstracted: `stale[t]` means     *)
 (* "lastUpdatedAt older than the stall threshold", and `Age` sets it.     *)
 (*                                                                         *)
@@ -17,6 +17,7 @@ CONSTANTS
     MaxGen,           \* MAX_RESUME_GENERATIONS (scaled down)
     MaxWorkerCrashes, \* bound on worker SIGKILLs
     MaxApiCrashes,    \* bound on API process crashes
+    MaxReopens,       \* bound on in-place reopens of failed tasks (#3951); 0 = no reopen
     G_CLAIM_STATUS,   \* claimTask:  WHERE status = 'unassigned'
     G_TERMINAL_CAS,   \* supersede/fail/complete: WHERE status NOT IN terminal
     G_REBOOT_TOUCHED, \* runRebootSweep: skip tasks claimed after boot
@@ -32,7 +33,8 @@ CONSTANTS
     TIMER_RACE,         \* boot triage may fire before runRebootSweep finishes (timing assumption off)
     RUNTIME_POOLS,      \* RUNTIME_POOLS_ENABLED (#2045, default off): pool routing, wake release, runtime recovery
     WORKFLOW_STEP,      \* the root task is a workflow agent-task step: a cut fails back to the engine (#2262)
-    G_STEP_CUT_FILTER   \* repair and boot-triage read: AND failureReason IS NOT 'superseded_workflow_task' (#2892)
+    G_STEP_CUT_FILTER,  \* repair and boot-triage read: AND failureReason IS NOT 'superseded_workflow_task' (#2892)
+    FIX_REOPEN_CHILD    \* proposed: reopen refuses a failed task that already has an active child
 
 None == "none"
 Tasks == 1..NTasks
@@ -67,13 +69,14 @@ VARIABLES
               \* superseded_workflow_task) | "queued" (detached, relabelled
               \* superseded, step retry queued) | "retried" (the retry's task
               \* exists) | "absorbed" (relabelled superseded, still bound, no retry)
-    bt        \* boot-triage gate for the current API boot: armed (90 s timer
+    bt,       \* boot-triage gate for the current API boot: armed (90 s timer
               \* pending), hit (runRebootSweep failed a task: the in-memory
               \* rebootAffectedTasks), and history of the gate step: fired,
               \* dirty (a finding or an unreadable status), created (Lead task)
+    ro        \* reopens so far (bounded by MaxReopens)
 
 vars == <<st, own, offTo, par, gen, pin, ver, stale, sess, touched, running,
-          alive, cl, acc, hb, rb, apiUp, wc, ac, liveKill, badAcc, bt, cut>>
+          alive, cl, acc, hb, rb, apiUp, wc, ac, liveKill, badAcc, bt, cut, ro>>
 
 Free == {s \in Tasks : st[s] = "free"}
 
@@ -121,6 +124,7 @@ Init ==
     /\ liveKill = FALSE /\ badAcc = FALSE
     /\ bt = BtOff
     /\ cut = [t \in Tasks |-> IF WORKFLOW_STEP /\ t = 1 THEN "step" ELSE "none"]
+    /\ ro = 0
 
 ---------------------------------------------------------------------------
 (* Worker-driven lifecycle (via HTTP: every step needs the API up).       *)
@@ -131,7 +135,7 @@ ClaimRead(w, t) ==
     /\ st[t] = "unassigned"
     /\ cl' = [cl EXCEPT ![w] = t]
     /\ UNCHANGED <<st, own, offTo, par, gen, pin, ver, stale, sess, touched,
-                   running, alive, acc, hb, rb, apiUp, wc, ac, liveKill, badAcc, bt, cut>>
+                   running, alive, acc, hb, rb, apiUp, wc, ac, liveKill, badAcc, bt, cut, ro>>
 
 \* ... then UPDATE ... WHERE id = ? AND status = 'unassigned'
 ClaimWrite(w) ==
@@ -147,7 +151,7 @@ ClaimWrite(w) ==
               /\ touched' = [touched EXCEPT ![t] = TRUE]
          ELSE UNCHANGED <<st, own, running, sess, stale, touched>>
     /\ UNCHANGED <<offTo, par, gen, pin, ver, alive, acc, hb, rb, apiUp, wc, ac,
-                   liveKill, badAcc, bt, cut>>
+                   liveKill, badAcc, bt, cut, ro>>
 
 \* acceptTask: JS check offeredTo = me ...
 AcceptRead(w, t) ==
@@ -155,7 +159,7 @@ AcceptRead(w, t) ==
     /\ st[t] = "offered" /\ offTo[t] = w
     /\ acc' = [acc EXCEPT ![w] = t]
     /\ UNCHANGED <<st, own, offTo, par, gen, pin, ver, stale, sess, touched,
-                   running, alive, cl, hb, rb, apiUp, wc, ac, liveKill, badAcc, bt, cut>>
+                   running, alive, cl, hb, rb, apiUp, wc, ac, liveKill, badAcc, bt, cut, ro>>
 
 \* ... then UPDATE SET agentId=?, status='pending' WHERE status IN ('offered','reviewing')
 AcceptWrite(w) ==
@@ -168,7 +172,7 @@ AcceptWrite(w) ==
               /\ badAcc' = (badAcc \/ offTo[t] # w)
          ELSE UNCHANGED <<st, own, badAcc>>
     /\ UNCHANGED <<offTo, par, gen, pin, ver, stale, sess, touched, running,
-                   alive, cl, hb, rb, apiUp, wc, ac, liveKill, bt, cut>>
+                   alive, cl, hb, rb, apiUp, wc, ac, liveKill, bt, cut, ro>>
 
 \* rejectTask, and releaseStaleOfferedTasksForOfflineAgents (same write).
 Reject(t) ==
@@ -176,7 +180,7 @@ Reject(t) ==
     /\ st' = [st EXCEPT ![t] = "unassigned"]
     /\ offTo' = [offTo EXCEPT ![t] = None]
     /\ UNCHANGED <<own, par, gen, pin, ver, stale, sess, touched, running, alive,
-                   cl, acc, hb, rb, apiUp, wc, ac, liveKill, badAcc, bt, cut>>
+                   cl, acc, hb, rb, apiUp, wc, ac, liveKill, badAcc, bt, cut, ro>>
 
 \* No such path exists in the code; switched on only to show the drift.
 ReOffer(t, w) ==
@@ -184,7 +188,7 @@ ReOffer(t, w) ==
     /\ st' = [st EXCEPT ![t] = "offered"]
     /\ offTo' = [offTo EXCEPT ![t] = w]
     /\ UNCHANGED <<own, par, gen, pin, ver, stale, sess, touched, running, alive,
-                   cl, acc, hb, rb, apiUp, wc, ac, liveKill, badAcc, bt, cut>>
+                   cl, acc, hb, rb, apiUp, wc, ac, liveKill, badAcc, bt, cut, ro>>
 
 \* poll.ts: pre-assigned pending -> in_progress (startTask, WHERE status='pending')
 PollStart(w, t) ==
@@ -196,15 +200,32 @@ PollStart(w, t) ==
     /\ stale' = [stale EXCEPT ![t] = FALSE]
     /\ touched' = [touched EXCEPT ![t] = TRUE]
     /\ UNCHANGED <<own, offTo, par, gen, pin, ver, alive, cl, acc, hb, rb, apiUp,
-                   wc, ac, liveKill, badAcc, bt, cut>>
+                   wc, ac, liveKill, badAcc, bt, cut, ro>>
 
-\* runner.ts POST /api/active-sessions (before provider spawn)
+\* runner.ts claimActiveSession: POST /api/active-sessions at the claim, before prep and spawn
 RegisterSession(w, t) ==
     /\ apiUp /\ alive[w] /\ t \in running[w] /\ sess[t] = "none"
     /\ st[t] \notin Terminal
     /\ sess' = [sess EXCEPT ![t] = "live"]
     /\ UNCHANGED <<st, own, offTo, par, gen, pin, ver, stale, touched, running,
-                   alive, cl, acc, hb, rb, apiUp, wc, ac, liveKill, badAcc, bt, cut>>
+                   alive, cl, acc, hb, rb, apiUp, wc, ac, liveKill, badAcc, bt, cut, ro>>
+
+\* claimActiveSession (#3867): the runner registers the session at the claim
+\* and starts the task only once the row is confirmed. Refused (4xx: the task
+\* or its row is not this runner's) or unconfirmed (no answer, the POST may
+\* have landed): the runner drops the task without a terminal write and
+\* leaves it to orphan recovery. A landed row nobody beats is `dead`;
+\* releaseUnconfirmedSessions deletes it once the API answers, as
+\* CleanupSession does. No apiUp guard: an unconfirmed claim is the API being
+\* down. Each drop spends the worker crash budget, as a SIGKILL of that one
+\* task would.
+ClaimUnconfirmed(w, t) ==
+    /\ alive[w] /\ t \in running[w] /\ sess[t] = "none" /\ wc < MaxWorkerCrashes
+    /\ running' = [running EXCEPT ![w] = @ \ {t}]
+    /\ sess' \in {sess, [sess EXCEPT ![t] = "dead"]}
+    /\ wc' = wc + 1
+    /\ UNCHANGED <<st, own, offTo, par, gen, pin, ver, stale, touched, alive,
+                   cl, acc, hb, rb, apiUp, ac, liveKill, badAcc, bt, cut, ro>>
 
 \* PostToolUse hook -> PUT /api/active-sessions/heartbeat (tool activity), or
 \* POST /api/session-logs {taskId} -> refreshActiveSessionOnActivity (provider output, #1879)
@@ -212,7 +233,7 @@ SessionBeat(w, t) ==
     /\ apiUp /\ alive[w] /\ t \in running[w] /\ sess[t] = "prelive"
     /\ sess' = [sess EXCEPT ![t] = "live"]
     /\ UNCHANGED <<st, own, offTo, par, gen, pin, ver, stale, touched, running,
-                   alive, cl, acc, hb, rb, apiUp, wc, ac, liveKill, badAcc, bt, cut>>
+                   alive, cl, acc, hb, rb, apiUp, wc, ac, liveKill, badAcc, bt, cut, ro>>
 
 \* updateTaskProgress: no status guard; bumps lastUpdatedAt unconditionally.
 Progress(w, t) ==
@@ -221,7 +242,7 @@ Progress(w, t) ==
     /\ stale' = [stale EXCEPT ![t] = FALSE]
     /\ touched' = [touched EXCEPT ![t] = TRUE]
     /\ UNCHANGED <<st, own, offTo, par, gen, pin, sess, running, alive, cl, acc,
-                   hb, rb, apiUp, wc, ac, liveKill, badAcc, bt, cut>>
+                   hb, rb, apiUp, wc, ac, liveKill, badAcc, bt, cut, ro>>
 
 \* completeTask: WHERE status NOT IN terminal; worker then drops the session.
 \* skipTask (#2571, /finish or store-progress with status 'skipped', owner
@@ -233,7 +254,7 @@ Complete(w, t) ==
     /\ running' = [running EXCEPT ![w] = @ \ {t}]
     /\ sess' = [sess EXCEPT ![t] = "none"]
     /\ UNCHANGED <<own, offTo, par, gen, pin, ver, stale, touched, alive, cl, acc,
-                   hb, rb, apiUp, wc, ac, liveKill, badAcc, bt, cut>>
+                   hb, rb, apiUp, wc, ac, liveKill, badAcc, bt, cut, ro>>
 
 \* The runner aborts any task the server holds as terminal (#1820,
 \* reconcileActiveTasks, runner.ts:5807): cancelled on every poll via
@@ -243,7 +264,7 @@ AbortTerminal(w, t) ==
     /\ apiUp /\ alive[w] /\ t \in running[w] /\ st[t] \in Terminal
     /\ running' = [running EXCEPT ![w] = @ \ {t}]
     /\ UNCHANGED <<st, own, offTo, par, gen, pin, ver, stale, sess, touched,
-                   alive, cl, acc, hb, rb, apiUp, wc, ac, liveKill, badAcc, bt, cut>>
+                   alive, cl, acc, hb, rb, apiUp, wc, ac, liveKill, badAcc, bt, cut, ro>>
 
 \* API drain handoff (#1837): a worker that sees X-Swarm-Draining on /ping or
 \* /api/poll calls POST /api/tasks/:id/supersede for its own in-flight task
@@ -286,7 +307,7 @@ DrainHandoff(w, t) ==
                    /\ pin' = [pin EXCEPT ![s] = TRUE]
               /\ UNCHANGED cut
     /\ UNCHANGED <<offTo, ver, stale, sess, touched, running, alive, cl, acc, hb, rb,
-                   apiUp, wc, ac, liveKill, badAcc, bt>>
+                   apiUp, wc, ac, liveKill, badAcc, bt, ro>>
 
 WorkerCrash(w) ==
     /\ alive[w] /\ wc < MaxWorkerCrashes
@@ -297,20 +318,20 @@ WorkerCrash(w) ==
     /\ acc' = [acc EXCEPT ![w] = 0]
     /\ wc' = wc + 1
     /\ UNCHANGED <<st, own, offTo, par, gen, pin, ver, stale, touched, hb, rb,
-                   apiUp, ac, liveKill, badAcc, bt, cut>>
+                   apiUp, ac, liveKill, badAcc, bt, cut, ro>>
 
 WorkerRestart(w) ==
     /\ ~alive[w]
     /\ alive' = [alive EXCEPT ![w] = TRUE]
     /\ UNCHANGED <<st, own, offTo, par, gen, pin, ver, stale, sess, touched,
-                   running, cl, acc, hb, rb, apiUp, wc, ac, liveKill, badAcc, bt, cut>>
+                   running, cl, acc, hb, rb, apiUp, wc, ac, liveKill, badAcc, bt, cut, ro>>
 
 \* Time passes without a lastUpdatedAt write.
 Age(t) ==
     /\ st[t] = "in_progress" /\ ~stale[t]
     /\ stale' = [stale EXCEPT ![t] = TRUE]
     /\ UNCHANGED <<st, own, offTo, par, gen, pin, ver, sess, touched, running,
-                   alive, cl, acc, hb, rb, apiUp, wc, ac, liveKill, badAcc, bt, cut>>
+                   alive, cl, acc, hb, rb, apiUp, wc, ac, liveKill, badAcc, bt, cut, ro>>
 
 ---------------------------------------------------------------------------
 (* Heartbeat sweep (API process).                                         *)
@@ -326,7 +347,7 @@ HbRead(t) ==
        IN hb' = [pc |-> "decided", t |-> t, snap |-> ver[t],
                  act |-> IF resume THEN "supersede" ELSE "fail"]
     /\ UNCHANGED <<st, own, offTo, par, gen, pin, ver, stale, sess, touched,
-                   running, alive, cl, acc, rb, apiUp, wc, ac, liveKill, badAcc, bt, cut>>
+                   running, alive, cl, acc, rb, apiUp, wc, ac, liveKill, badAcc, bt, cut, ro>>
 
 \* supersedeTask / failTask: WHERE id = ? AND status NOT IN terminal
 \* AND lastUpdatedAt = <observed> (expectedLastUpdatedAt, #1668). The fail of
@@ -343,7 +364,7 @@ HbWrite ==
          ELSE /\ hb' = [hb EXCEPT !.pc = "idle"]
               /\ UNCHANGED <<st, liveKill, sess, cut>>
     /\ UNCHANGED <<own, offTo, par, gen, pin, ver, stale, touched, running, alive,
-                   cl, acc, rb, apiUp, wc, ac, badAcc, bt>>
+                   cl, acc, rb, apiUp, wc, ac, badAcc, bt, ro>>
 
 \* createResumeFollowUp(crash_recovery): pinned to the original agent
 \* (a hard crash never marks it offline), separate write, no transaction.
@@ -353,7 +374,7 @@ HbResume ==
     /\ \E s \in Free : NewChild(s, t, own[t], gen[t] + 1, TRUE)
     /\ hb' = [hb EXCEPT !.pc = "idle"]
     /\ UNCHANGED <<offTo, ver, stale, sess, touched, running, alive, cl, acc, rb,
-                   apiUp, wc, ac, liveKill, badAcc, bt, cut>>
+                   apiUp, wc, ac, liveKill, badAcc, bt, cut, ro>>
 
 \* repairSupersededWithoutResume (#1670), step 1.5 of the sweep: a superseded
 \* parent with no resume child gets one, within the resume budget. The 1 min
@@ -367,7 +388,7 @@ HbRepair(t) ==
     /\ ~\E s \in Tasks : par[s] = t
     /\ \E s \in Free : NewChild(s, t, own[t], gen[t] + 1, TRUE)
     /\ UNCHANGED <<offTo, ver, stale, sess, touched, running, alive, cl, acc, hb, rb,
-                   apiUp, wc, ac, liveKill, badAcc, bt, cut>>
+                   apiUp, wc, ac, liveKill, badAcc, bt, cut, ro>>
 
 \* autoAssignPoolTasks -> routePoolTasks (#2045) -> assignUnassignedTaskPending:
 \* UPDATE SET agentId=?, status='pending' WHERE status='unassigned' (+ snapshot CAS).
@@ -377,7 +398,7 @@ AutoAssign(t, w) ==
     /\ st' = [st EXCEPT ![t] = "pending"]
     /\ own' = [own EXCEPT ![t] = w]
     /\ UNCHANGED <<offTo, par, gen, pin, ver, stale, sess, touched, running, alive,
-                   cl, acc, hb, rb, apiUp, wc, ac, liveKill, badAcc, bt, cut>>
+                   cl, acc, hb, rb, apiUp, wc, ac, liveKill, badAcc, bt, cut, ro>>
 
 \* escalateUnreclaimedResumes: tx { cancel pending pin; Lead reroute ->
 \* re-delegated to an explicit agent }. Over budget: fail the pin instead.
@@ -394,14 +415,45 @@ Reaper(s) ==
                 /\ gen' = [gen EXCEPT ![n] = gen[s] + 1]
                 /\ pin' = [pin EXCEPT ![n] = FALSE]
     /\ UNCHANGED <<offTo, ver, stale, sess, touched, running, alive, cl, acc, hb, rb,
-                   apiUp, wc, ac, liveKill, badAcc, bt, cut>>
+                   apiUp, wc, ac, liveKill, badAcc, bt, cut, ro>>
 
 \* cleanupStaleResources: delete sessions whose heartbeat is > 30 min old.
 CleanupSession(t) ==
     /\ apiUp /\ sess[t] = "dead"
     /\ sess' = [sess EXCEPT ![t] = "none"]
     /\ UNCHANGED <<st, own, offTo, par, gen, pin, ver, stale, touched, running,
-                   alive, cl, acc, hb, rb, apiUp, wc, ac, liveKill, badAcc, bt, cut>>
+                   alive, cl, acc, hb, rb, apiUp, wc, ac, liveKill, badAcc, bt, cut, ro>>
+
+\* reopenTask (#3951): POST /api/tasks/:id/reopen or task-action reopen, by a
+\* Lead or the task's creator (not a worker for its own task). One
+\* transaction: UPDATE ... WHERE status = 'failed' AND workflowRunId IS NULL
+\* AND workflowRunStepId IS NULL, back to `pending` for the kept or named
+\* agent, or `unassigned` for the pool. It bumps claimEpoch and lastUpdatedAt
+\* and deletes the task's active_sessions row (#3964). It does not look for an
+\* active child of the failed row (a reboot-retry child, or a child that made
+\* the heartbeat fail instead of supersede); FIX_REOPEN_CHILD adds that check,
+\* and has RebootRetry skip a parent that is no longer failed.
+\* A worker still running the old attempt is fenced: its progress, finish and
+\* store-progress carry the old claimEpoch and get refused once reopenCount >
+\* 0, its own session delete is scoped to its runnerSessionId (#3964), and a
+\* new attempt on the same runner aborts it (registerActiveTask). So the old
+\* attempt leaves `running` here. The new lastUpdatedAt also fails any
+\* in-flight HbWrite CAS on t: its observed value can no longer match.
+Reopen(t) ==
+    /\ apiUp /\ ro < MaxReopens /\ st[t] = "failed" /\ cut[t] = "none"
+    /\ FIX_REOPEN_CHILD => ~HasActiveChild(t)
+    /\ \E o \in Workers \cup {None} :
+         /\ st'  = [st  EXCEPT ![t] = IF o # None THEN "pending" ELSE "unassigned"]
+         /\ own' = [own EXCEPT ![t] = o]
+    /\ offTo' = [offTo EXCEPT ![t] = None]
+    /\ stale' = [stale EXCEPT ![t] = FALSE]
+    /\ touched' = [touched EXCEPT ![t] = TRUE]
+    /\ sess' = [sess EXCEPT ![t] = "none"]
+    /\ running' = [w \in Workers |-> running[w] \ {t}]
+    /\ hb' = IF hb.pc = "decided" /\ hb.t = t THEN [hb EXCEPT !.snap = MaxVer + 1] ELSE hb
+    /\ ro' = ro + 1
+    /\ UNCHANGED <<par, gen, pin, ver, alive, cl, acc, rb, apiUp, wc, ac, liveKill,
+                   badAcc, bt, cut>>
 
 ---------------------------------------------------------------------------
 (* Runtime pools (#2045): API-side writes gated by RUNTIME_POOLS_ENABLED.  *)
@@ -418,7 +470,7 @@ WakeRelease(t) ==
     /\ st' = [st EXCEPT ![t] = "unassigned"]
     /\ own' = [own EXCEPT ![t] = None]
     /\ UNCHANGED <<offTo, par, gen, pin, ver, stale, sess, touched, running, alive,
-                   cl, acc, hb, rb, apiUp, wc, ac, liveKill, badAcc, bt, cut>>
+                   cl, acc, hb, rb, apiUp, wc, ac, liveKill, badAcc, bt, cut, ro>>
 
 \* recordProvisionFailure: after the last provisioning attempt, failTask on the
 \* agent's oldest ready pending task (WHERE status NOT IN terminal).
@@ -426,7 +478,7 @@ ProvisionFail(t) ==
     /\ RUNTIME_POOLS /\ apiUp /\ st[t] = "pending" /\ own[t] # None /\ ~alive[own[t]]
     /\ st' = [st EXCEPT ![t] = "failed"]
     /\ UNCHANGED <<own, offTo, par, gen, pin, ver, stale, sess, touched, running, alive,
-                   cl, acc, hb, rb, apiUp, wc, ac, liveKill, badAcc, bt, cut>>
+                   cl, acc, hb, rb, apiUp, wc, ac, liveKill, badAcc, bt, cut, ro>>
 
 \* recoverRuntime -> recoverSessions -> remediateTaskForDeadRuntime: a runtime
 \* declared dead (supervisor, socket-disconnect check) has each in_progress task
@@ -452,7 +504,7 @@ RuntimeRecover(t) ==
               /\ cut' = [cut EXCEPT ![t] = IF @ = "step" THEN "cut" ELSE @]
               /\ UNCHANGED <<own, par, gen, pin>>
     /\ UNCHANGED <<offTo, ver, stale, touched, running, alive, cl, acc, hb, rb,
-                   apiUp, wc, ac, badAcc, bt>>
+                   apiUp, wc, ac, badAcc, bt, ro>>
 
 ---------------------------------------------------------------------------
 (* Workflow agent-task steps (WORKFLOW_STEP): the engine's side of a      *)
@@ -469,7 +521,7 @@ StepRetryQueue(t) ==
     /\ st'  = [st  EXCEPT ![t] = "superseded"]
     /\ cut' = [cut EXCEPT ![t] = "queued"]
     /\ UNCHANGED <<own, offTo, par, gen, pin, ver, stale, sess, touched, running, alive,
-                   cl, acc, hb, rb, apiUp, wc, ac, liveKill, badAcc, bt>>
+                   cl, acc, hb, rb, apiUp, wc, ac, liveKill, badAcc, bt, ro>>
 
 \* Retry poller, about 30 s later: the agent-task executor inserts one fresh
 \* task bound to the step, for the node's agent or the pool. It is not a child
@@ -480,7 +532,7 @@ StepRetryTask(t) ==
          /\ NewChild(s, 0, o, gen[t] + 1, FALSE)
          /\ cut' = [cut EXCEPT ![t] = "retried", ![s] = "step"]
     /\ UNCHANGED <<offTo, ver, stale, sess, touched, running, alive, cl, acc, hb, rb,
-                   apiUp, wc, ac, liveKill, badAcc, bt>>
+                   apiUp, wc, ac, liveKill, badAcc, bt, ro>>
 
 \* completeTaskStepAndResolveSuccessors with a failureReason (#2932): the
 \* workflow absorbs the failure (onNodeFailure "continue", or a
@@ -491,7 +543,7 @@ StepAbsorb(t) ==
     /\ st'  = [st  EXCEPT ![t] = "superseded"]
     /\ cut' = [cut EXCEPT ![t] = "absorbed"]
     /\ UNCHANGED <<own, offTo, par, gen, pin, ver, stale, sess, touched, running, alive,
-                   cl, acc, hb, rb, apiUp, wc, ac, liveKill, badAcc, bt>>
+                   cl, acc, hb, rb, apiUp, wc, ac, liveKill, badAcc, bt, ro>>
 
 ---------------------------------------------------------------------------
 (* API crash + boot + runRebootSweep.                                     *)
@@ -506,7 +558,7 @@ ApiCrash ==
     /\ ac' = ac + 1
     /\ bt' = [bt EXCEPT !.armed = FALSE, !.hit = FALSE]  \* timer and process memory lost
     /\ UNCHANGED <<st, own, offTo, par, gen, pin, ver, stale, sess, touched,
-                   running, alive, wc, liveKill, badAcc, cut>>
+                   running, alive, wc, liveKill, badAcc, cut, ro>>
 
 \* Boot also arms the boot-triage timer (startHeartbeatChecklist, T+90 s).
 ApiBoot ==
@@ -518,7 +570,7 @@ ApiBoot ==
               pc |-> "idle", t |-> 0]
     /\ bt' = [BtOff EXCEPT !.armed = TRUE]
     /\ UNCHANGED <<st, own, offTo, par, gen, pin, ver, stale, running,
-                   alive, cl, acc, hb, wc, ac, liveKill, badAcc, cut>>
+                   alive, cl, acc, hb, wc, ac, liveKill, badAcc, cut, ro>>
 
 \* runRebootSweep: skip if claimed after boot, if the session heartbeated
 \* since boot, or (#1669) if its heartbeat is younger than the classifier's
@@ -539,19 +591,21 @@ RebootFail(t) ==
        ELSE /\ rb' = [rb EXCEPT !.todo = @ \ {t}]
             /\ UNCHANGED <<st, liveKill, bt>>
     /\ UNCHANGED <<own, offTo, par, gen, pin, ver, stale, sess, touched, running,
-                   alive, cl, acc, hb, apiUp, wc, ac, badAcc, cut>>
+                   alive, cl, acc, hb, apiUp, wc, ac, badAcc, cut, ro>>
 
 \* Reboot retry child: fresh task, generation tag restarts at 0. Since #3008
 \* a workflow-step task (cut = "step") gets no child: the engine retries the
-\* step or fails the run from the task.failed event (not modelled).
+\* step or fails the run from the task.failed event (not modelled). The code
+\* does not re-read the parent's status, so a reopen (#3951) between the fail
+\* and this insert still gets a sibling; FIX_REOPEN_CHILD adds that re-read.
 RebootRetry ==
     /\ apiUp /\ rb.pc = "retry"
-    /\ IF Free # {} /\ cut[rb.t] # "step"
+    /\ IF Free # {} /\ cut[rb.t] # "step" /\ (FIX_REOPEN_CHILD => st[rb.t] = "failed")
          THEN \E s \in Free : NewChild(s, rb.t, own[rb.t], 0, TRUE)
          ELSE UNCHANGED <<st, own, par, gen, pin>>
     /\ rb' = [rb EXCEPT !.pc = "idle"]
     /\ UNCHANGED <<offTo, ver, stale, sess, touched, running, alive, cl, acc, hb,
-                   apiUp, wc, ac, liveKill, badAcc, bt, cut>>
+                   apiUp, wc, ac, liveKill, badAcc, bt, cut, ro>>
 
 ---------------------------------------------------------------------------
 (* Boot triage gate (#1973): createBootTriageTask at T+90 s.              *)
@@ -587,19 +641,20 @@ BootTriage ==
                    dirty   |-> ~readOk \/ findings,
                    created |-> ~clean /\ (G_STATUS_FALLBACK \/ statusOk)]
     /\ UNCHANGED <<st, own, offTo, par, gen, pin, ver, stale, sess, touched, running,
-                   alive, cl, acc, hb, rb, apiUp, wc, ac, liveKill, badAcc, cut>>
+                   alive, cl, acc, hb, rb, apiUp, wc, ac, liveKill, badAcc, cut, ro>>
 
 ---------------------------------------------------------------------------
 Next ==
     \/ \E w \in Workers, t \in Tasks :
          ClaimRead(w, t) \/ AcceptRead(w, t) \/ PollStart(w, t) \/ RegisterSession(w, t)
+         \/ ClaimUnconfirmed(w, t)
          \/ SessionBeat(w, t) \/ Progress(w, t) \/ Complete(w, t) \/ AbortTerminal(w, t) \/ ReOffer(t, w)
          \/ AutoAssign(t, w) \/ DrainHandoff(w, t)
     \/ \E w \in Workers : ClaimWrite(w) \/ AcceptWrite(w) \/ WorkerCrash(w) \/ WorkerRestart(w)
     \/ \E t \in Tasks : Reject(t) \/ Age(t) \/ HbRead(t) \/ HbRepair(t) \/ Reaper(t)
          \/ CleanupSession(t) \/ RebootFail(t)
          \/ WakeRelease(t) \/ ProvisionFail(t) \/ RuntimeRecover(t)
-         \/ StepRetryQueue(t) \/ StepRetryTask(t) \/ StepAbsorb(t)
+         \/ StepRetryQueue(t) \/ StepRetryTask(t) \/ StepAbsorb(t) \/ Reopen(t)
     \/ HbWrite \/ HbResume \/ RebootRetry \/ ApiCrash \/ ApiBoot \/ BootTriage
 
 Fairness ==
@@ -624,6 +679,7 @@ TypeOK ==
     /\ sess \in [Tasks -> {"none", "live", "prelive", "dead"}]
     /\ bt \in [armed: BOOLEAN, hit: BOOLEAN, fired: BOOLEAN, dirty: BOOLEAN, created: BOOLEAN]
     /\ cut \in [Tasks -> {"none", "step", "cut", "queued", "retried", "absorbed"}]
+    /\ ro \in 0..MaxReopens
 
 \* S1: at most one worker executes a given task row.
 OneRunner == \A t \in Tasks : Cardinality({w \in Workers : t \in running[w]}) <= 1
@@ -647,12 +703,14 @@ SupersededHasResume ==
 \* S5: accept only takes an offer made to the accepting worker.
 AcceptOwnOffer == ~badAcc
 
-\* S6 (action): terminal is absorbing, but for one relabel: since #2892 the
-\* workflow engine moves a `failed` supersede cut to `superseded`.
+\* S6 (action): terminal is absorbing, but for two exits: since #2892 the
+\* workflow engine moves a `failed` supersede cut to `superseded`, and since
+\* #3951 a reopen moves a `failed` non-workflow task back to the queue.
 TerminalAbsorbing ==
     [][\A t \in Tasks : st[t] \in Terminal =>
           \/ st'[t] = st[t]
-          \/ st[t] = "failed" /\ cut[t] = "cut" /\ st'[t] = "superseded"]_vars
+          \/ st[t] = "failed" /\ cut[t] = "cut" /\ st'[t] = "superseded"
+          \/ st[t] = "failed" /\ cut[t] = "none" /\ st'[t] \in {"pending", "unassigned"}]_vars
 
 \* L1: the work is eventually finished (completed, skipped or failed) or given up by
 \* recovery with a recorded failure; a lineage never sits forever with no

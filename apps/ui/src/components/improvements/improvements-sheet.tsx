@@ -20,10 +20,17 @@ export function ImprovementsSheet({
   const [dialogOpen, setDialogOpen] = useState(false);
   const waiting = useWaitingImprovements() ?? [];
   const canApprove = useCan("improvement.approve");
+  const canSubmit = useCan("improvement.submit");
   return (
     <>
       <ActionSheet open={open} onOpenChange={onOpenChange} title="Improvements">
-        <ActionSheetItem icon={Plus} label="New improvement" onSelect={() => setDialogOpen(true)} />
+        {canSubmit ? (
+          <ActionSheetItem
+            icon={Plus}
+            label="New improvement"
+            onSelect={() => setDialogOpen(true)}
+          />
+        ) : null}
         <div className="max-h-[60dvh] overflow-y-auto px-3 pt-1 pb-2">
           <ImprovementApprovalList rows={waiting} canApprove={canApprove} />
         </div>

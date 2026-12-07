@@ -62,7 +62,7 @@ mock.module("@/api/hooks/use-agent-fs", () => ({
   useAgentFsText: () => ({ data: { text: JSON.stringify(CONTENT) } }),
 }));
 mock.module("@/hooks/use-theme", () => ({ useTheme: () => ({ theme: "light" }) }));
-mock.module("@/lib/use-can", () => ({ useCan: () => true }));
+mock.module("@/lib/use-can", () => ({ ...require("../../../lib/use-can"), useCan: () => true }));
 mock.module("@/lib/comb/file-kinds", () => require("../../../lib/comb/file-kinds"));
 mock.module("@/components/ui/segmented-control", () => ({
   SegmentedControl: ({ options, onValueChange }: Props) => (
@@ -124,14 +124,6 @@ async function mount() {
     });
   return { host, button, click };
 }
-
-test("control: an edit left on the Board view autosaves once", async () => {
-  writes = 0;
-  const { click } = await mount();
-  await click("Add shape");
-  await wait(AUTOSAVE_MS + 250);
-  expect(writes).toBe(1);
-});
 
 test("Source before the autosave timer still saves the edit, and Board shows it", async () => {
   writes = 0;

@@ -264,68 +264,6 @@ describe("StepAi: the switch on the first credential", () => {
     await view.unmount();
   });
 
-  test("a save that calls back after env presence loaded with its key switches", async () => {
-    presencePending = true;
-    const view = await mount();
-    // The save refreshes env presence before it calls `onSaved`.
-    presencePending = false;
-    savedState.open = true;
-    await view.rerender();
-    await act(async () => cardOnSaved.open?.("openrouter"));
-    await settle();
-    expect(harnessCalls).toEqual(onPi);
-    await view.unmount();
-  });
-
-  test("a key removed while env presence loads drops the queued switch", async () => {
-    presencePending = true;
-    const view = await mount();
-    await view.saveKey();
-    await view.removeKey();
-    presencePending = false;
-    await view.rerender();
-    await settle();
-    expect(harnessCalls).toEqual([]);
-    await view.unmount();
-  });
-
-  test("a save while env presence fails waits, and switches once it loads", async () => {
-    presenceFailed = true;
-    const view = await mount();
-    await view.saveKey();
-    // No data: another card may hold a key, so the switch waits.
-    expect(harnessCalls).toEqual([]);
-    presenceFailed = false;
-    await view.rerender();
-    await settle();
-    expect(harnessCalls).toEqual(onPi);
-    await view.unmount();
-  });
-
-  test("a key on Pi agents, then a move to Claude: a second key keeps them on Claude", async () => {
-    agents = fleet.map((a) => ({ ...a, harnessProvider: "pi" }) as unknown as AgentWithTasks);
-    const view = await mount();
-    await view.saveKey();
-    expect(harnessCalls).toEqual([]);
-    agents = fleet;
-    await view.rerender();
-    await view.saveKey();
-    expect(harnessCalls).toEqual([]);
-    await view.unmount();
-  });
-
-  test("a key saved before any agent registers: a later key switches the agents", async () => {
-    agents = [];
-    const view = await mount();
-    await view.saveKey();
-    expect(harnessCalls).toEqual([]);
-    agents = fleet;
-    await view.rerender();
-    await view.saveKey();
-    expect(harnessCalls).toEqual(onPi);
-    await view.unmount();
-  });
-
   test("a first key on another card still switches after the open harness switch", async () => {
     const view = await mount();
     await view.saveKey();

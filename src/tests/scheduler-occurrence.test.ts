@@ -165,6 +165,38 @@ test("schedule advancement failure prevents dispatch and leaves the claim uncomm
   expect(await tasksFor(schedule.id)).toHaveLength(1);
 });
 
+test("a manual one-time fire consumes the occurrence before a timer can dispatch it", async () => {
+  const schedule = await dueSchedule("one_time", true);
+  const release = Promise.withResolvers<void>();
+  scriptDispatch.mockImplementationOnce(async () => {
+    await release.promise;
+    return scriptSuccess;
+  });
+  const manual = runScheduleNow(schedule.id);
+  try {
+    await waitUntil(() => scriptDispatch.mock.calls.length === 1);
+    await executeSchedule(schedule);
+  } finally {
+    release.resolve();
+    await manual;
+  }
+  expect(scriptDispatch).toHaveBeenCalledTimes(1);
+  expect((await db.getScheduledTaskById(schedule.id))?.enabled).toBe(false);
+});
+
+test("a failed manual one-time fire records its error and stays consumed", async () => {
+  const schedule = await dueSchedule("one_time", true);
+  scriptDispatch.mockRejectedValueOnce(new Error("script failed after starting"));
+  await expect(runScheduleNow(schedule.id)).rejects.toThrow("script failed after starting");
+  await executeSchedule(schedule);
+  expect(scriptDispatch).toHaveBeenCalledTimes(1);
+  expect(await db.getScheduledTaskById(schedule.id)).toMatchObject({
+    enabled: false,
+    consecutiveErrors: 1,
+    lastErrorMessage: "script failed after starting",
+  });
+});
+
 test("concurrent manual runs remain independent of the scheduled occurrence", async () => {
   const schedule = await dueSchedule();
   await Promise.all([runScheduleNow(schedule.id), runScheduleNow(schedule.id)]);

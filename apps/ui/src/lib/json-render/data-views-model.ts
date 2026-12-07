@@ -37,7 +37,7 @@ export function presetRange(
 }
 
 /** True for a real `YYYY-MM-DD` calendar date. */
-export function isIsoDate(value: unknown): value is string {
+function isIsoDate(value: unknown): value is string {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const parsed = new Date(`${value}T00:00:00`);
   return !Number.isNaN(parsed.getTime()) && isoDate(parsed) === value;
@@ -52,7 +52,7 @@ export type TimelineEntry = { row: Record<string, unknown>; index: number; ms: n
 export type TimelineDay = { key: string; label: string; entries: TimelineEntry[] };
 
 /** "Today", "Yesterday", else the full date. */
-export function timelineDayLabel(ms: number, now: Date = new Date()): string {
+function timelineDayLabel(ms: number, now: Date = new Date()): string {
   if (isSameDay(ms, now)) return "Today";
   if (isSameDay(addDays(ms, 1), now)) return "Yesterday";
   return formatDate(ms, "EEE, MMM d, yyyy");

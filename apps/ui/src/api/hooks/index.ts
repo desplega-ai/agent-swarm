@@ -16,6 +16,7 @@ export {
   useAgent,
   useAgentRuntime,
   useAgentRuntimeInstances,
+  useAgentSummary,
   useAgents,
   useSetAgentHarnessProvider,
   useUpdateAgentMaxTasks,
@@ -107,7 +108,13 @@ export {
   useUpdateMetric,
 } from "./use-metric-definitions";
 export { useMetrics } from "./use-metrics";
-export { useModelProfileCheck, useModelProfiles } from "./use-model-profiles";
+export {
+  useCreateModelProfile,
+  useDeleteModelProfile,
+  useModelProfileCheck,
+  useModelProfiles,
+  useUpdateModelProfile,
+} from "./use-model-profiles";
 export { useModelTiers } from "./use-model-tiers";
 export { useModelsCatalog } from "./use-models-catalog";
 export type { PromptTemplateFilters } from "./use-prompt-templates";
@@ -166,6 +173,11 @@ export {
 } from "./use-skills";
 export { useApiVersion, useHealth, useLogs, useStats, useSteeringEnabled } from "./use-stats";
 export { useStatus, useTestConnection } from "./use-status";
+export {
+  useDeleteModelGroup,
+  useSaveModelGroup,
+  useSwarmModelGroups,
+} from "./use-swarm-model-groups";
 export type { UseTaskTemplatesOptions } from "./use-task-templates";
 export { useTaskTemplates } from "./use-task-templates";
 export type { SteerTaskInput, TaskFilters } from "./use-tasks";

@@ -12,7 +12,8 @@ Copy both into your working directory before you edit them.
 ## When to use
 
 - On every PR that changes visible UI, and on every UI QA pass.
-- Run your normal QA with the `qa` skill. Drive the browser with the `agent-browser` skill. This skill adds recording, narration and delivery on top.
+- Run your QA pass with the `agent-browser` skill. This skill adds recording, narration and delivery on top.
+- Run `taste-gate.sh` from the `agent-browser` skill on each changed page first, and fix its FAIL findings before you record. Paste its result line in the PR next to the loom.
 - Skip it when a PR has no visible UI change.
 
 ## Requirements

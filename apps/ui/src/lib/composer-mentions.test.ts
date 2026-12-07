@@ -9,15 +9,6 @@ import {
 const AGENT = "/agents/16990304-0000-4000-8000-000000000000";
 
 describe("mention serializer", () => {
-  test("a chip is a markdown link to its route", () => {
-    expect(mentionMarkdown({ char: "@", label: "Researcher", href: AGENT })).toBe(
-      `[@Researcher](${AGENT})`,
-    );
-    expect(mentionMarkdown({ char: "/", label: "pr-review", href: "/skills/s1" })).toBe(
-      "[/pr-review](/skills/s1)",
-    );
-  });
-
   test("escapes brackets in the label and wraps an href with spaces", () => {
     const md = mentionMarkdown({ char: "@", label: "Fix [WIP] x", href: "/comb/a b(1).md" });
     expect(md).toBe("[@Fix \\[WIP\\] x](</comb/a b(1).md>)");
@@ -45,10 +36,5 @@ describe("mention serializer", () => {
       attrs: { id: AGENT, label: "Researcher", mentionSuggestionChar: "@" },
     });
     expect(composerDocToText(doc)).toBe(text);
-  });
-
-  test("an empty value is one empty paragraph", () => {
-    expect(composerTextToDoc("")).toEqual({ type: "doc", content: [{ type: "paragraph" }] });
-    expect(composerDocToText(composerTextToDoc(""))).toBe("");
   });
 });

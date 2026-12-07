@@ -7,7 +7,7 @@ import { applyTemplate } from "./apply-template";
 import { truncateText } from "./json-preview";
 
 /** Longest text a tooltip shows; past it the text ends in `…`. */
-export const TIP_MAX_CHARS = 600;
+const TIP_MAX_CHARS = 600;
 
 export interface LinkCellSource {
   /** The cell's own value. */

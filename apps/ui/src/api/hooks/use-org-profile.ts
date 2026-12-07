@@ -4,6 +4,7 @@
  * server can reach the telemetry proxy and re-initialize telemetry.
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCanRequest } from "../../lib/use-can";
 import { api, type RankingForm } from "../client";
 import type { TelemetryEnableVia, UsedByConsentInput } from "../types";
 
@@ -29,8 +30,15 @@ export function useEnableTelemetry() {
 }
 
 /** `identityKey` changes when the org name or website is saved, which refetches. */
+/** The ranking state. The read needs `config.write.any`: without it there is no request, and no cached answer. */
 export function useRanking(identityKey: string) {
-  return useQuery({ queryKey: ["ranking", identityKey], queryFn: () => api.getRanking() });
+  const allowed = useCanRequest("config.write.any");
+  const query = useQuery({
+    queryKey: ["ranking", identityKey],
+    queryFn: () => api.getRanking(),
+    enabled: allowed,
+  });
+  return allowed ? query : { ...query, data: undefined };
 }
 
 export function useRankingOptIn() {

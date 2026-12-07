@@ -36,6 +36,7 @@ declare module "swarm-extension" {
     tags?: string[] | undefined;
     priority?: number | undefined;
     dependsOn?: string[] | undefined;
+    onDependencyFailed?: "cascade" | "hold" | undefined;
     offeredTo?: string | undefined;
     status?: "draft" | "backlog" | "unassigned" | undefined;
     slackChannelId?: string | undefined;
@@ -74,7 +75,7 @@ declare module "swarm-extension" {
     parentTaskId?: string | undefined;
     model?: string | undefined;
     modelTier?: "smol" | "regular" | "smart" | "ultra" | undefined;
-    effort?: "low" | "medium" | "high" | "max" | "off" | "xhigh" | undefined;
+    effort?: "low" | "medium" | "high" | "xhigh" | "max" | "off" | undefined;
     profile?: string | undefined;
     modelGroup?: string | undefined;
     fallbackHops?:
@@ -127,6 +128,7 @@ declare module "swarm-extension" {
             | "claude-managed"
             | "grok"
             | "fx"
+            | "antigravity"
             | "dsh"
             | "cursor"
             | "amp"
@@ -178,6 +180,7 @@ declare module "swarm-extension" {
     tags: string[];
     priority: number;
     dependsOn: string[];
+    onDependencyFailed: "cascade" | "hold";
     createdAt: string;
     lastUpdatedAt: string;
     slackReplySent: boolean;
@@ -195,6 +198,8 @@ declare module "swarm-extension" {
     routingNote?: string | undefined;
     poolWakeAt?: string | undefined;
     taskType?: string | undefined;
+    claimEpoch?: number | undefined;
+    reopenCount?: number | undefined;
     offeredTo?: string | undefined;
     offeredAt?: string | undefined;
     acceptedAt?: string | undefined;
@@ -260,11 +265,11 @@ declare module "swarm-extension" {
     claudeSessionId?: string | undefined;
     model?: string | undefined;
     modelTier?: "smol" | "regular" | "smart" | "ultra" | undefined;
-    effort?: "low" | "medium" | "high" | "max" | "off" | "xhigh" | undefined;
+    effort?: "low" | "medium" | "high" | "xhigh" | "max" | "off" | undefined;
     resolvedModel?: string | undefined;
     modelSource?: string | undefined;
     modelAlias?: string | undefined;
-    resolvedEffort?: "low" | "medium" | "high" | "max" | "off" | "xhigh" | undefined;
+    resolvedEffort?: "low" | "medium" | "high" | "xhigh" | "max" | "off" | undefined;
     profile?: string | undefined;
     resolvedProfile?: string | undefined;
     modelGroup?: string | undefined;
@@ -315,6 +320,7 @@ declare module "swarm-extension" {
       | "claude-managed"
       | "grok"
       | "fx"
+      | "antigravity"
       | "dsh"
       | "cursor"
       | "amp"
@@ -338,6 +344,7 @@ declare module "swarm-extension" {
             | "claude-managed"
             | "grok"
             | "fx"
+            | "antigravity"
             | "dsh"
             | "cursor"
             | "amp"
@@ -373,6 +380,7 @@ declare module "swarm-extension" {
     agentId: string | undefined;
     runtimeInstanceId: string | undefined;
     sourceTaskId: string | undefined;
+    taskClaimEpoch?: number | undefined;
     auditSourceTaskId: string | undefined;
     contextKey: string | undefined;
     callOrigin: "native" | "mcp" | "extension" | "script-sdk";
@@ -678,6 +686,53 @@ declare module "swarm-extension" {
           workflowId: string;
         };
   }
+  /** Why a pooled key is out of the draw right now. */
+  export type CredentialBlockedBy = "rate_limited" | "rejected" | "model_blocked" | "seat_blocked";
+  /** One pooled key, as `pre.credential.select` sees it. Never carries the key itself. */
+  export interface CredentialCandidate {
+    /** Pool position: the key's index in the worker's comma-separated pool. */
+    index: number;
+    /** The last 5 characters of the key, as shown in the dashboard. */
+    keySuffix: string;
+    /** Harness provider of the key (`claude`, `codex`, ...), when the key has a status row. */
+    provider: string | null;
+    /** The key's dashboard label (`PUT /api/keys/name`), when set. */
+    name: string | null;
+    /** Subscription plan id, when known. */
+    plan: string | null;
+    /** Set on an unavailable key: why it is out of the draw. */
+    blockedBy: CredentialBlockedBy | null;
+    rateLimitedUntil: string | null;
+    /** The rate limit is a provider spend cap. */
+    spendCapped: boolean;
+    /** Max utilization of the live 5h and 7d windows (fraction, can exceed 1). */
+    usage: number;
+    /** Used minus elapsed share of the window; lower means more headroom. */
+    pace: number;
+    /** Running sessions on this key. */
+    activeSessions: number;
+  }
+  /** A worker asked which pooled keys it may use (`GET /api/keys/available`). */
+  export interface CredentialSelectEvent {
+    /** The pool variable, such as `CLAUDE_CODE_OAUTH_TOKEN`. */
+    keyType: string;
+    /** Model family the worker is about to run (`fable`, `opus`, `sonnet`, `haiku`), when sent. */
+    model?: string;
+    /** Usable keys, in pool order. Return a subset of these, in any order. */
+    candidates: CredentialCandidate[];
+    /** Keys out of the draw now, with `blockedBy` set. Context only: they cannot be returned. */
+    unavailable: CredentialCandidate[];
+    /** The requesting agent, when the worker sent it. */
+    agentId?: string;
+    /** The task the worker is about to start, when known. */
+    taskId?: string;
+    /** ISO time of the request. */
+    now: string;
+  }
+  export interface CredentialSelectModify {
+    /** A subset of `event.candidates` (matched by `index`); its order is the worker's pick order. */
+    candidates: CredentialCandidate[];
+  }
   export type HeartbeatClassification = "no-session" | "stale-session" | "fresh-stalled";
   export type HeartbeatAction = "supersede-resume" | "fail" | "record";
   export interface HeartbeatRemediateEvent {
@@ -866,6 +921,11 @@ declare module "swarm-extension" {
       event: HeartbeatRemediateEvent;
       modify: HeartbeatRemediateModify;
       result: PreResult<HeartbeatRemediateModify>;
+    };
+    "pre.credential.select": {
+      event: CredentialSelectEvent;
+      modify: CredentialSelectModify;
+      result: PreResult<CredentialSelectModify>;
     };
     "pre.tool.call": {
       event: ToolCallEvent;

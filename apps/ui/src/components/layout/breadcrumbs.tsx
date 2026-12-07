@@ -1,12 +1,13 @@
 import { ChevronDown, ChevronRight, CornerDownRight, Ellipsis, Home } from "lucide-react";
 import { Fragment, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { useAgent } from "@/api/hooks/use-agents";
+import { useAgentSummary } from "@/api/hooks/use-agents";
 import { useApprovalRequest } from "@/api/hooks/use-approval-requests";
 import { useApp } from "@/api/hooks/use-apps";
 import { useMcpServer } from "@/api/hooks/use-mcp-servers";
 import { useMetricDefinition } from "@/api/hooks/use-metric-definitions";
-import { usePage } from "@/api/hooks/use-pages";
+import { usePageMeta } from "@/api/hooks/use-pages";
+import { useRbacRoles } from "@/api/hooks/use-rbac-roles";
 import { useRepo } from "@/api/hooks/use-repos";
 import { useScheduledTask } from "@/api/hooks/use-schedules";
 import { useOAuthApps, useScriptConnection } from "@/api/hooks/use-script-connections";
@@ -24,8 +25,10 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useCurrentUser } from "@/contexts/current-user-context";
 import { chatSdkPageChannel } from "@/lib/channel-cards";
+import { useCanSeeHref } from "@/lib/command-palette/routes-context";
 import { connectPageHref, connectPageTitle, INTEGRATIONS } from "@/lib/integrations-catalog";
 import { shortId } from "@/lib/short-id";
+import { useCanSee } from "@/lib/use-can";
 import { cn } from "@/lib/utils";
 import {
   AncestorMenuItem,
@@ -65,6 +68,7 @@ const routeLabels: Record<string, string> = {
   templates: "Templates",
   history: "History",
   debug: "Debug",
+  "fun-stuff": "Fun stuff",
   integrations: "Connect",
   channels: "Channels",
   tools: "Tools",
@@ -168,6 +172,10 @@ function isEntityId(segment: string | undefined): boolean {
 
 export function Breadcrumbs() {
   const location = useLocation();
+  // A role that hides Home gets no Home crumb: the link would send it away.
+  const canSeeHome = useCanSee("home");
+  // A parent crumb whose page the role hides is plain text: its link would send the person away.
+  const canSeeHref = useCanSeeHref();
   const pathSegments = location.pathname.split("/").filter(Boolean);
   // Comb (`/file/~/<org>/<drive>/<path>`) draws its own path trail in the page.
   // Sessions stops at "Sessions": the open session's title is in its tab and
@@ -200,13 +208,13 @@ export function Breadcrumbs() {
   // `usePage` / `useUser` accept `string | undefined`; the rest
   // accept `string` and disable themselves on a falsy id. Pass `""` uniformly.
   const pageId = parent === "pages" && detailId ? detailId : undefined;
-  const { data: pageMeta } = usePage(pageId);
+  const { data: pageMeta } = usePageMeta(pageId);
 
   const personId = parent === "people" && detailId ? detailId : undefined;
   const { data: personMeta } = useUser(personId);
 
   const { data: appMeta } = useApp(idFor("apps") || undefined);
-  const { data: agentMeta } = useAgent(idFor("agents"));
+  const agentMeta = useAgentSummary(idFor("agents"));
   const { data: workflowMeta } = useWorkflow(idFor("workflows"));
   // A run has no name of its own; label it by its workflow, not its id.
   const { data: workflowRunMeta } = useWorkflowRun(idFor("workflow-runs"));
@@ -229,6 +237,11 @@ export function Breadcrumbs() {
   const metricId =
     parent === "usage" && segments[1] === "metrics" && segments[2] ? segments[2] : undefined;
   const { data: metricMeta } = useMetricDefinition(metricId);
+
+  // `/settings/roles/:id`: reads the list that the page itself fetched.
+  const roleId = parent === "settings" && segments[1] === "roles" ? segments[2] : undefined;
+  const { data: rbacRoles } = useRbacRoles({ enabled: false });
+  const roleName = rbacRoles?.roles.find((role) => role.id === roleId)?.name;
 
   // A task's ancestors go between "Tasks" and its id (`useTaskPath`, the
   // fetch the task page shares for its Session link). The desktop trail
@@ -319,12 +332,14 @@ export function Breadcrumbs() {
       if (index === 2 && metricId && segment === metricId && metricMeta?.title) {
         label = metricMeta.title.trim();
       }
+      if (index === 2 && roleName) label = roleName;
       const isLast = index === segments.length - 1;
       // The task crumb's lineage row: its hover card, and where its
       // ancestors go.
       const task = mono ? taskPath?.task : undefined;
 
-      return { path, label, isLast, mono, task };
+      const linked = !isLast && canSeeHref(path);
+      return { path, label, isLast, linked, mono, task };
     })
     .filter((_, index) => !(appPageName && index === 2));
 
@@ -340,6 +355,7 @@ export function Breadcrumbs() {
       path: "/settings",
       label: "Settings",
       isLast: false,
+      linked: true,
       mono: false,
       task: undefined,
     });
@@ -349,6 +365,7 @@ export function Breadcrumbs() {
       path: connectPageHref(integration),
       label: connectPageTitle(integration.category),
       isLast: false,
+      linked: canSeeHref(connectPageHref(integration)),
       mono: false,
       task: undefined,
     });
@@ -413,12 +430,14 @@ export function Breadcrumbs() {
             <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="max-w-[min(20rem,calc(100vw-2rem))]">
-            <DropdownMenuItem asChild>
-              <Link to="/" className="flex items-center gap-2">
-                <Home className="size-3.5 shrink-0 text-muted-foreground" />
-                <span className="truncate">Home</span>
-              </Link>
-            </DropdownMenuItem>
+            {canSeeHome ? (
+              <DropdownMenuItem asChild>
+                <Link to="/" className="flex items-center gap-2">
+                  <Home className="size-3.5 shrink-0 text-muted-foreground" />
+                  <span className="truncate">Home</span>
+                </Link>
+              </DropdownMenuItem>
+            ) : null}
             {phoneRows.map(({ key, level, row }) => {
               // Indent one step per level so the depth reads at a glance.
               const indent = { paddingLeft: `${0.5 + level * 0.75}rem` };
@@ -461,14 +480,14 @@ export function Breadcrumbs() {
               return (
                 <DropdownMenuItem
                   key={key}
-                  asChild={!crumb.isLast}
+                  asChild={crumb.linked}
                   style={indent}
                   // The leaf is the current page: shown for context, not
                   // navigable (Radix `disabled` would grey it out, so it's
                   // just a non-link row that closes the menu).
                   className={cn(crumb.isLast && "font-medium text-foreground")}
                 >
-                  {crumb.isLast ? (
+                  {!crumb.linked ? (
                     <span className="flex items-center gap-2">{content}</span>
                   ) : (
                     <Link to={crumb.path} className="flex items-center gap-2">
@@ -489,10 +508,12 @@ export function Breadcrumbs() {
         className="hidden md:flex flex-1 items-center gap-1 text-sm text-muted-foreground min-w-0"
         aria-label="Breadcrumb"
       >
-        <Link to="/" className={cn(CRUMB_LINK, "shrink-0")}>
-          Home
-        </Link>
-        {crumbs.map((crumb) => (
+        {canSeeHome ? (
+          <Link to="/" className={cn(CRUMB_LINK, "shrink-0")}>
+            Home
+          </Link>
+        ) : null}
+        {crumbs.map((crumb, index) => (
           <Fragment key={crumb.path}>
             {crumb.task && desktopFold ? (
               <>
@@ -509,7 +530,7 @@ export function Breadcrumbs() {
             {/* Only the leaf gives up width: a long task title used to squeeze
                 the "Tasks" crumb to nothing ("Home > > Fix the…"). */}
             <span className={cn("flex items-center gap-1", crumb.isLast ? "min-w-0" : "shrink-0")}>
-              <ChevronRight className="size-3 shrink-0" />
+              {canSeeHome || index > 0 ? <ChevronRight className="size-3 shrink-0" /> : null}
               {crumb.isLast ? (
                 <TaskCrumbPeek task={crumb.task}>
                   <span
@@ -524,6 +545,8 @@ export function Breadcrumbs() {
                     {crumb.label}
                   </span>
                 </TaskCrumbPeek>
+              ) : !crumb.linked ? (
+                <span className={cn("truncate", crumb.mono && "font-mono")}>{crumb.label}</span>
               ) : (
                 <TaskCrumbPeek task={crumb.task}>
                   <Link

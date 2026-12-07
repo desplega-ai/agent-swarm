@@ -6,6 +6,135 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.17.2] - 2026-12-06
+
+### Added
+- Tasks: atomic batch DAG task creation. `POST /api/tasks/batch` and the `create-task-plan` MCP tool create 1-50 dependent tasks in one transaction, with symbolic plan keys, cycle validation and plan-level idempotency (#3952).
+- Tasks: `task-action` `reopen` moves a failed non-workflow task back to `pending` or `unassigned` in place, and `onDependencyFailed: "hold"` keeps a dependent task open so a reopened dependency can still unblock it (#3951).
+- Harnesses: `antigravity`, a native adapter for Google Antigravity's `agy` CLI, with OAuth or CLI auth (`antigravity-login`) and dashboard setup (#3948).
+- Chat SDK: Rocket.Chat requests get lifecycle reactions as acknowledgements (#3949).
+
+### Changed
+- Worker image: agent-fs pins bumped 0.18.46 -> 0.18.47 (#3965), then 0.18.47 -> 0.18.48 (Dockerfile, compose files, Helm chart, onboarding, docs).
+- Worker image: claude-code, opencode, cursor, amp, copilot and grok bumped (#3958); dsh and amp bumped (#3962).
+- Skills: vendored ai-toolbox skills synced to desplega v3.3.0 (#3953).
+
+### Fixed
+- Tasks: `dependsOn` is enforced across pool claiming, routing, creation and `readyOnly` SQL pagination, and `task-action` can accept or reject reviewing offers (#3950).
+- Tasks: a fast reopen clears stale active sessions, stale claim epochs are rejected (`store-progress` `claimEpoch`), and batch plans accept `onDependencyFailed` (#3964).
+- Workflows: a task step resumes only when its bound task row is already in the matching terminal status (#3955).
+- Seed scripts: schedule-health counts runs from the database instead of reporting zero for every schedule (#3959).
+- Dashboard: Streamdown popup close buttons stay clear of headers (#3960).
+- Tests: the Claude keepalive and UI link-preview tests wait for their conditions instead of racing (#3963, #3966).
+
+## [2.17.1] - 2026-12-05
+
+### Changed
+- Worker image: agent-fs pins bumped 0.18.45 -> 0.18.46 (Dockerfile, compose files, Helm chart, onboarding, docs).
+- Worker image: amp bumped to 0.0.1796389827-ge331e4 (#3946).
+- Repository: contributor instructions trimmed and repository rules enforced by new checks (`check:test-ports`, `check:business-use`, boot-transaction and API-key-boundary checks) (#3944).
+
+### Fixed
+- Amp: ultra mode runs and is priced on Claude Fable 5.2 (#3947).
+- Storage: statements after an aborted transaction are rejected (#3940).
+- CI: the test-timings download retries once on a runner network error (#3954); the page-guest-session test retries its server boot when another server owns its port (#3945).
+
+## [2.17.0] - 2026-12-04
+
+### Added
+- Dashboard: Swarm Wrapped, a year in review of the swarm and of each person, with a receipt and profile card to share. It shows for people who may run `db-query`, from the header from December 1 to January 7 and under Settings > Fun stuff all year. On PostgreSQL it needs `DATABASE_QUERY_URL` (#3941).
+- Dashboard: TV mode for the activity view at `/activity/tv`, a full-screen wall display with controls that fade (#3938, #3939).
+- Workflows: each `swarm-script` step records a `script_runs` row, and `GET /api/script-runs` and `list-script-runs` take `source=workflow|direct` (#3925).
+- Helm chart: pool pods run under their own ServiceAccount (`poolServiceAccount`), so workload identity annotations for the API or agent-fs no longer reach workers (#3926).
+
+### Changed
+- Worker image: claude-code, codex, opencode, cursor, amp, copilot, qwen and kiro bumped (#3935).
+- Docs: TLA+ specs synced with main (#3934); seeded skill patches for code-quality and apps (#3933).
+
+### Fixed
+- Memory: tasks from untrusted senders (external or unknown Slack senders, unresolved email or chat senders) no longer store completion memory (#3936).
+- Slack: channel discovery reads every page of the channel list (#3921).
+- Metrics: updates on PostgreSQL keep the metric definition (#3930).
+- Release: the MCP Registry publish waits until npm lists the version (#3932).
+
+## [2.16.7] - 2026-12-04
+
+### Added
+- Extensions: `pre.credential.select` hook filters and reorders the pooled keys a worker may draw (#3927).
+- Approvals: `allowOther` on single-select and multi-select questions adds an Other choice with a free-text answer, in the dashboard and on Slack cards (#3919).
+- Workflows: `OPENAI_DECISIONS_BASE_URL` points OpenAI Decisions requests at a custom https gateway (#3904).
+- Onboarding: an optional "Found us" setup step and Home card store `SWARM_ORG_ACQUISITION_SOURCE` (#3928).
+
+### Changed
+- agent-fs pins bumped 0.18.44 -> 0.18.45.
+- Worker image: Bun comes from the pinned image and the NodeSource apt source is added directly (#3909); claude-code, grok, qwen, amp and the ACP SDK bumped (#3916, #3923).
+- Dependencies: vulnerable docs-site dependencies bumped (#3918).
+- Docs: TLA+ specs synced with main (#3915); the Kubernetes guide notes that workers drop API-only keys.
+
+### Fixed
+- Worker: the entrypoint unsets API-only keys (`SECRETS_ENCRYPTION_KEY`, integration signing secrets) shared through one Secret or env file (#3922); worker-owned dirs stay off the entrypoint's root PATH (#3917).
+- RBAC: the last active admin cannot be suspended or deleted, role writes re-check access inside the write, open realtime sockets re-check access on role changes, and every route is swept by role (#3907).
+- agent-fs proxy: public pages default to a sandbox CSP and `nosniff` (#3929).
+- Workflows: wait filters tell arrays from objects (#3914).
+
+## [2.16.6] - 2026-12-03
+
+### Changed
+- RBAC: writing an agent setup script, a repo's `url`, `clonePath` or `hooks`, and extensions now needs an admin-only verb (`agent.setup-script.write`, `repo.exec-config.write`); migration 406 drops these code-running verbs from stored custom roles (#3884).
+- Worker image: the bun install cache lives on the workspace volume (`BUN_INSTALL_CACHE_DIR=/workspace/personal/.bun-cache`) so worktrees hardlink `node_modules` (#3896); root npm installs skip dependency lifecycle scripts (#3905); claude-code, codex, claude-managed, gemini, grok, qwen, kiro, amp and copilot bumped (#3891, #3898).
+- Docs: production sizing guidance for `RUNNER_PREP_CONCURRENCY` (#3885, #3903); TLA+ specs synced with main (#3890); seeded skill patches (#3888).
+
+### Fixed
+- Scheduler: manual one-time runs are claimed before dispatch (#3893).
+- Workflows: a failed schedule binding no longer affects the others (#3872); retry validation resolves input aliases (#3895).
+- MCP proxy: API-owned config rows stay out of MCP header resolution (#3847).
+- UI: retrying a task keeps the model selection intent (#3826); person detail stays out of the persisted query cache (#3901); a cold dev start gets its own Vite optimizer cache (#3908).
+
+## [2.16.5] - 2026-12-02
+
+### Added
+- Runner: `RUNNER_PREP_CONCURRENCY` (default `1`) lets a worker prepare several claimed tasks in parallel before their sessions start (#3867).
+- RBAC: workflow approvals match RBAC roles, and the profile title replaces the profile role; new `rbac match-titles [--apply]` CLI command (#3843). The dashboard shows each role only the pages it lists (#3850), and the people page shows the title (#3873).
+- UI: Settings > Models page with model profile editing (#3817).
+- Telemetry: hourly `org.activity` rollup of script runs, HITL requests and workflow steps (#3659).
+- Extensions: `slack-agent-router` template (#3866).
+
+### Changed
+- agent-fs pins bumped 0.18.43 -> 0.18.44.
+- Worker image: claude-code, claude-managed, cursor, amp, grok, kiro and copilot bumped (#3854, #3870); the glab package is verified against a pinned SHA-256 (#3852).
+- Dependencies: 38 minor and patch updates (#3877).
+- Docs: Portless prerequisite for the HTTP inspector (#3861); TLA+ specs synced with main (#3855).
+
+### Fixed
+- Config: API-owned keys are hidden from config by-id reads and the config MCP tools (#3845).
+- MCP OAuth: `offline_access` is requested by default and the dashboard can pick scopes (#3860).
+- Workflows: a step whose checkpoint throws settles instead of re-running every sweep (#3851); fan-out survives a portless retry (#3857); the predicate deadline starts after sandbox setup (#3878).
+- Schedules: pending one-time deadlines survive a pause (#3871).
+- Poll: workers keep claiming pool work after a requester hits their budget (#3859).
+- Models: the catalog refresh writes multi-row INSERTs (#3863).
+- Amp: Amp's own error is kept when stdin breaks on a dying process (#3876).
+- UI: `.html` attachments are allowed in the session composer (#3875); Slack code stays inside its thread message in Sessions prompts (#3874).
+- CI and tests: Postgres client downloads retry (#3862); flaky UI e2e, migration fixture and orphan-PID tests fixed (#3864, #3865, #3886).
+
+## [2.16.4] - 2026-12-01
+
+### Added
+- RBAC: custom roles with per-area levels and a page list, plus a configurable default role for new users (`RBAC_DEFAULT_ROLE`) (#3818); the dashboard gets a Roles page and a role select on People and in invites (#3842).
+- Models: model profile and group reads (REST and `list-model-profiles`) report seed status and defaults (#3816).
+
+### Changed
+- agent-fs pins bumped 0.18.42 -> 0.18.43.
+- Worker image: Docker layers reordered so small changes rebuild less (#3836); opencode, amp and qwen bumped (#3824, #3837).
+- Docs: TLA+ specs synced with main (#3823).
+
+### Fixed
+- Security: agent-token key-status reports are accepted only for pools the agent holds (#3840); agent-token session writes are scoped to the caller in SQL (#3820); the task owner check covers task files and follow-ups (#3819); realtime sockets close when their user token is revoked (#3833); `AGENT_SWARM_API_KEY` stays out of `swarm_config` like `API_KEY` (#3844).
+- RBAC: viewers can open apps and requesters can use them (#3835).
+- HTTP: keep-alive sockets close so the API exits on SIGTERM (#3839); the task list route bounds `limit` and `offset` (#3825).
+- Sessions: threads started by the Lead show up (#3838); Slack renders Sessions follow-up replies as markdown so tables show (#3846).
+- ACP: proxy variables are forwarded to OpenCode and Gemini CLI (#3829).
+- UI: the composer mention list is wider and tells similar rows apart (#3831).
+
 ## [2.16.3] - 2026-11-30
 
 ### Added

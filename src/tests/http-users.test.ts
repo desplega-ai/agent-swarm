@@ -152,7 +152,7 @@ describe("auth", () => {
 });
 
 describe("GET /api/users", () => {
-  test("returns users composed with identities, tokens, recentEvents", async () => {
+  test("returns users composed with identities, tokens, recentEvents and roles", async () => {
     const u = await createUser({ name: "Composed", email: "c@x.com" });
     await linkIdentity(u.id, "slack", "U_COMP", { kind: "operator", id: OPERATOR_FP });
 
@@ -164,17 +164,19 @@ describe("GET /api/users", () => {
     expect(row.id).toBe(u.id);
     expect(row.identities).toEqual([{ kind: "slack", externalId: "U_COMP" }]);
     expect(row.tokens).toEqual([]);
+    expect(row.roles).toEqual(["admin"]);
     const events = row.recentEvents as Array<{ eventType: string }>;
     expect(events.map((e) => e.eventType)).toContain("identity_added");
 
-    // The list reads a fixed number of statements, not four more per user.
+    // The list reads a fixed number of statements as the number of users grows.
     const client = getDbClient();
     const statements = async () => {
       const spies = [spyOn(client, "query"), spyOn(client, "get"), spyOn(client, "run")];
       try {
         const response = await authedFetch("/api/users");
         expect(response.status).toBe(200);
-        const users = ((await response.json()) as { users: Array<{ id: string }> }).users;
+        const users = ((await response.json()) as { users: Array<{ id: string; roles: string[] }> })
+          .users;
         return { users, count: spies.reduce((n, spy) => n + spy.mock.calls.length, 0) };
       } finally {
         for (const spy of spies) spy.mockRestore();
@@ -189,8 +191,9 @@ describe("GET /api/users", () => {
     expect(one.users.length).toBe(1);
     expect(three.users.length).toBe(3);
     expect(three.count).toBe(one.count);
-    // Each listed row equals the single-user composition.
-    for (const listed of three.users) {
+    // The list includes roles alongside the single-user fields.
+    for (const { roles, ...listed } of three.users) {
+      expect(roles).toEqual(["admin"]);
       const single = await authedFetch(`/api/users/${listed.id}?recentEvents=5`);
       expect(listed).toEqual(((await single.json()) as { user: unknown }).user);
     }
@@ -371,6 +374,8 @@ describe("PATCH /api/users/:id", () => {
       dailyBudgetUsd: 10,
       status: "active",
     });
+    // A second active admin, so suspending Patcher does not hit the last-admin guard.
+    await createUser({ name: "Other admin", email: "other-admin@x.com", status: "active" });
 
     const r = await authedFetch(`/api/users/${u.id}`, {
       method: "PATCH",

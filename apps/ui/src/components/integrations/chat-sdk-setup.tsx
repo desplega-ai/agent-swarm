@@ -296,7 +296,7 @@ function nodeText(node: ReactNode): string {
  * spelled out as "label (href)". Reads the React nodes, not the DOM, so it
  * works while the list is collapsed and unmounted.
  */
-export function stepText(node: ReactNode): string {
+function stepText(node: ReactNode): string {
   return nodeText(node).replace(/\s+/g, " ").trim();
 }
 

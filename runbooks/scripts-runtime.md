@@ -1,7 +1,7 @@
 # Scripts runtime runbook
 
 Read this before you change `src/scripts-runtime/*`, `src/be/scripts/*`, `src/tools/script-*.ts` or `src/http/scripts.ts`.
-The root `CLAUDE.md` keeps only the rules that cause damage when missed. This file has the full contract.
+This file owns the runtime contract. Use [testing.md](./testing.md) for shared test policy.
 
 ## Architecture
 
@@ -41,4 +41,6 @@ Tool-call idempotency (`src/be/scripts/tool-call-idempotency.ts`): `POST /api/mc
 
 ## New MCP tools
 
-When adding a tool, register it in `SDK_TOOL_NAME_MAP` (`src/scripts-runtime/sdk-allowlist.ts`) to expose it to scripts, or add it to `EXCLUDED_TOOLS` in `scripts/check-sdk-tool-registration.ts` with a reason. Enforced by CI.
+Registration belongs in `SDK_TOOL_NAME_MAP`, or in `EXCLUDED_TOOLS` with a reason.
+[check-sdk-tool-registration.ts](../scripts/check-sdk-tool-registration.ts) enforces coverage.
+The shared [MCP tool contract](./mcp-tool-results.md) covers result construction and schemas.

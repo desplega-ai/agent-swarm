@@ -20,6 +20,7 @@ import {
   useKeyboardShortcuts,
   useMediaQuery,
 } from "@/components/shared/questions/keyboard";
+import { otherChoice, useOptionPickers } from "@/components/shared/questions/option-pickers";
 import { QuestionCard } from "@/components/shared/questions/question-card";
 import { optionValues, QuestionField } from "@/components/shared/questions/question-field";
 import { DISCARD_REASON, DiscardButton, SubmitBar } from "@/components/shared/questions/submit-bar";
@@ -38,17 +39,19 @@ import { useApprovalDraft } from "@/lib/approval-drafts";
 import {
   answerHint,
   answerProgress,
+  cannotAnswerReason,
   claimedNameFor,
   formatApprovalAnswer,
   hasAnswered,
   humanizeSeconds,
   isAnswered,
+  isNamedApprover,
   OPERATOR_RESPONDER,
   quorumLabel,
   respondErrorMessage,
 } from "@/lib/approval-format";
 import { type DetailShortcut, matchDetailShortcut } from "@/lib/approval-shortcuts";
-import { useCan } from "@/lib/use-can";
+import { useCan, useGrantsState } from "@/lib/use-can";
 import { formatSmartTime } from "@/lib/utils";
 import { ApprovalVotes } from "../components/approval-votes";
 import { RequestHeader } from "../components/request-header";
@@ -123,6 +126,7 @@ function ApprovalRequestView({ request }: { request: ApprovalRequest }) {
   const [activeIndex, setActiveIndex] = useState(-1);
   const [collapsedOverride, setCollapsedOverride] = useState<Record<string, boolean>>({});
   const [cursors, setCursors] = useState<Record<string, number>>({});
+  const pickers = useOptionPickers();
   const [sheetOpen, setSheetOpen] = useState(false);
   /** Set when this tab's answer was recorded but the policy needs more approvals. */
   const [answeredHere, setAnsweredHere] = useState(false);
@@ -142,6 +146,7 @@ function ApprovalRequestView({ request }: { request: ApprovalRequest }) {
   const answeredByMe = answeredHere || hasAnswered(request, myResponder);
   // A Viewer cannot answer: no approve or reject, only the request itself.
   const canRespond = useCan("approval.respond");
+  const roleNames = useGrantsState().grants?.roles;
   // Pending and not yet answered from this credential: the form is live.
   const editing = isPending && !answeredByMe && canRespond;
   const myVote = answeredByMe
@@ -287,14 +292,21 @@ function ApprovalRequestView({ request }: { request: ApprovalRequest }) {
         if (question.type !== "approval") return false;
         answer(targetIndex, { approved: action.type === "approve" }, true);
         return;
+      case "other":
       case "pick": {
-        const value = values[action.index];
+        const value = action.type === "other" ? otherChoice(question) : values[action.index];
         if (value === undefined) return false;
         if (question.type === "boolean") answer(targetIndex, value === "yes", true);
-        else if (question.type === "single-select") answer(targetIndex, value, true);
+        else if (question.type === "single-select")
+          // Other opens its text field: stay on this question.
+          answer(
+            targetIndex,
+            pickers.pick(question, responses[question.id], value),
+            value !== otherChoice(question),
+          );
         else if (question.type === "multi-select") {
-          toggleOption(question, value);
-          setCursors((prev) => ({ ...prev, [question.id]: action.index }));
+          answer(targetIndex, pickers.pick(question, responses[question.id], value), false);
+          setCursors((prev) => ({ ...prev, [question.id]: values.indexOf(value) }));
           setActiveIndex(targetIndex);
         } else return false;
         return;
@@ -310,7 +322,7 @@ function ApprovalRequestView({ request }: { request: ApprovalRequest }) {
       case "toggle": {
         if (question.type !== "multi-select" || values.length === 0) return false;
         const cursor = Math.max(cursors[question.id] ?? 0, 0);
-        toggleOption(question, values[cursor]);
+        answer(targetIndex, pickers.pick(question, responses[question.id], values[cursor]), false);
         setCursors((prev) => ({ ...prev, [question.id]: cursor }));
         setActiveIndex(targetIndex);
         return;
@@ -323,18 +335,6 @@ function ApprovalRequestView({ request }: { request: ApprovalRequest }) {
       }
     }
     return false;
-  };
-
-  const toggleOption = (question: ApprovalQuestion, value: string) => {
-    setResponses((prev) => {
-      const selected = Array.isArray(prev[question.id]) ? (prev[question.id] as string[]) : [];
-      return {
-        ...prev,
-        [question.id]: selected.includes(value)
-          ? selected.filter((v) => v !== value)
-          : [...selected, value],
-      };
-    });
   };
 
   useKeyboardShortcuts(matchDetailShortcut, onShortcut);
@@ -393,6 +393,7 @@ function ApprovalRequestView({ request }: { request: ApprovalRequest }) {
             onChange={(value) => answer(index, value, false)}
             disabled={submitting}
             cursor={focused ? (cursors[question.id] ?? -1) : -1}
+            pickRef={pickers.refFor(question.id)}
             showKeys={showKeys}
             onSubmitShortcut={handleSubmit}
             configState={request.configState?.[question.id]}
@@ -445,7 +446,7 @@ function ApprovalRequestView({ request }: { request: ApprovalRequest }) {
         {editing ? <div aria-hidden className="h-28 md:hidden" /> : null}
         {isPending && !answeredByMe && !canRespond ? (
           <output className="mt-3 block rounded-xl border border-border-subtle bg-muted/40 px-4 py-3 text-xs text-muted-foreground">
-            Your role cannot answer approval requests. An admin or an approver can.
+            {cannotAnswerReason(isNamedApprover(request.approvers, user, roleNames))}
           </output>
         ) : null}
         {isPending && answeredByMe ? (

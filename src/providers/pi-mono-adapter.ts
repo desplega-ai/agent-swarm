@@ -2184,6 +2184,9 @@ export class PiMonoAdapter implements ProviderAdapter {
           if (runtimeInstanceId) {
             mcpClient.customHeaders["X-Runtime-Instance-ID"] = runtimeInstanceId;
           }
+          if (config.claimEpoch !== undefined) {
+            mcpClient.customHeaders["X-Task-Claim-Epoch"] = String(config.claimEpoch);
+          }
           Object.assign(mcpClient.customHeaders, config.traceHeaders);
           await mcpClient.initialize();
           const tools = await mcpClient.listTools();

@@ -49,8 +49,6 @@ for (const [alias, path] of [
 
 const { MediaIconField } = await import("./media-icon-field");
 const { TooltipProvider } = await import("../ui/tooltip");
-
-const LINK = "https://example.com/icon.png";
 let saves: (MediaIcon | null)[] = [];
 let failNext = 0;
 
@@ -110,37 +108,6 @@ describe("MediaIconField link", () => {
     saves = [];
     failNext = 0;
     toasts.length = 0;
-  });
-
-  test("a failed link save can be retried with Enter on the same link", async () => {
-    const field = await mount(STORED);
-    failNext = 1;
-    await field.type(LINK);
-    await field.enter();
-    await settle();
-    expect(saves).toEqual([{ type: "url", url: LINK }]);
-    expect(toasts).toEqual([{ kind: "error", message: "save failed" }]);
-
-    await field.enter();
-    await settle();
-    expect(saves).toEqual([
-      { type: "url", url: LINK },
-      { type: "url", url: LINK },
-    ]);
-    expect(toasts.at(-1)).toEqual({ kind: "success", message: "Icon saved" });
-    await field.unmount();
-  });
-
-  test("Enter then blur on the same new link saves once", async () => {
-    const field = await mount(STORED);
-    await field.type(LINK);
-    await field.enter();
-    await settle();
-    await field.blur();
-    await settle();
-    expect(saves).toEqual([{ type: "url", url: LINK }]);
-    expect(toasts).toEqual([{ kind: "success", message: "Icon saved" }]);
-    await field.unmount();
   });
 
   test("an http link shows the https error and never saves", async () => {

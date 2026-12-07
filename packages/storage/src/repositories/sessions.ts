@@ -35,6 +35,9 @@ export type SessionLogRow = {
  */
 export const SESSION_LOG_BATCH_ROWS = 100;
 
+/** Rows per multi-row `pricing` insert (7 bound parameters each): 700 stays under 999. */
+export const PRICING_BATCH_ROWS = 100;
+
 export type NewSessionLog = {
   id: string;
   taskId: string | null;
@@ -325,6 +328,8 @@ export type SessionTreeRules = {
   machineSources: readonly string[];
   /** `system` task types a person starts. */
   humanSystemTaskTypes: readonly string[];
+  /** The `mcp` root task type a Lead starts for the dashboard. */
+  leadSessionTaskType: string;
 };
 
 /** One group's roots: the group key itself and its direct resource leaves. */
@@ -426,6 +431,7 @@ export type SessionTreeRow = {
   root_id: string;
   key: string;
   source: string;
+  taskType: string | null;
   slackChannelId: string | null;
   lastActivityAt: string;
   latestStatus: string;
@@ -666,6 +672,8 @@ export interface SessionsRepository {
   ): Promise<PricingRowDb | null>;
   /** Plain insert: a primary key collision throws. */
   insertPricingRow(row: PricingRowDb): Promise<void>;
+  /** Plain multi-row insert, `PRICING_BATCH_ROWS` rows per statement: a primary key collision throws. */
+  insertPricingRows(rows: readonly PricingRowDb[]): Promise<void>;
   /**
    * Inserts one boot-seed rate at `effective_from` 0 (createdAt and
    * lastUpdatedAt 0); a row already there is kept. Returns true when inserted.
@@ -725,7 +733,8 @@ export interface SessionsRepository {
   hasReadSession(rules: SessionTreeRules, spec: SessionSummarySpec): Promise<boolean>;
   /**
    * One page of the session list: the summary rows paged first, then each page
-   * root's `agent_tasks` row (`r.*`) with the summary columns as `__chainCount`,
+   * root's `agent_tasks` row (`r.*`, or with `slim` the task list's slim columns
+   * and `task` cut to its preview bytes) with the summary columns as `__chainCount`,
    * `__lastActivityAt`, `__latestStatus`, `__readState`, `__snoozeUntil`,
    * `__needsYou` and `__threadRoots`. Order: with `snoozeFirst`, snooze time
    * ascending (no snooze first); then last activity, root creation and root id,
@@ -734,7 +743,7 @@ export interface SessionsRepository {
   listSessionPage<T>(
     rules: SessionTreeRules,
     spec: SessionSummarySpec,
-    page: { snoozeFirst: boolean; limit: number; offset: number },
+    page: { snoozeFirst: boolean; limit: number; offset: number; slim?: boolean },
   ): Promise<T[]>;
   /**
    * Chain tasks of the roots with requester name and output preview, newest
@@ -1235,10 +1244,21 @@ export abstract class BaseSessionsRepository implements SessionsRepository {
   }
 
   async insertPricingRow(row: PricingRowDb): Promise<void> {
-    await this.db.run(sql`
-      INSERT INTO pricing (${PRICING_COLUMNS})
-      VALUES (${row.provider}, ${row.model}, ${row.token_class}, ${row.effective_from},
-        ${row.price_per_million_usd}, ${row.createdAt}, ${row.lastUpdatedAt})`);
+    await this.insertPricingRows([row]);
+  }
+
+  async insertPricingRows(rows: readonly PricingRowDb[]): Promise<void> {
+    for (let start = 0; start < rows.length; start += PRICING_BATCH_ROWS) {
+      const values = rows
+        .slice(start, start + PRICING_BATCH_ROWS)
+        .map(
+          (row) =>
+            sql`(${row.provider}, ${row.model}, ${row.token_class}, ${row.effective_from},
+              ${row.price_per_million_usd}, ${row.createdAt}, ${row.lastUpdatedAt})`,
+        );
+      await this.db.run(sql`
+        INSERT INTO pricing (${PRICING_COLUMNS}) VALUES ${sqlJoin(values, sql`, `)}`);
+    }
   }
 
   async prunePricingHistory(keepLatest: number): Promise<number> {
@@ -1341,7 +1361,7 @@ export abstract class BaseSessionsRepository implements SessionsRepository {
   listSessionPage<T>(
     rules: SessionTreeRules,
     spec: SessionSummarySpec,
-    page: { snoozeFirst: boolean; limit: number; offset: number },
+    page: { snoozeFirst: boolean; limit: number; offset: number; slim?: boolean },
   ): Promise<T[]> {
     const order = (alias: string) => {
       const a = sqlIdent(alias);
@@ -1349,7 +1369,8 @@ export abstract class BaseSessionsRepository implements SessionsRepository {
         ${a}."lastActivityAt" DESC, ${a}."rootCreatedAt" DESC, ${a}.root_id DESC`;
     };
     // Page first on the summaries, then read agent_tasks for the page roots only.
-    return this.db.query<T>(sql`SELECT r.*, a."chainCount" AS "__chainCount",
+    const root = page.slim ? this.slimRootColumns() : sql`r.*`;
+    return this.db.query<T>(sql`SELECT ${root}, a."chainCount" AS "__chainCount",
         a."lastActivityAt" AS "__lastActivityAt", a."latestStatus" AS "__latestStatus",
         a."readState" AS "__readState", a."snoozeUntil" AS "__snoozeUntil",
         a."needsYou" AS "__needsYou", ${this.sessionThreadRootsSql(rules)} AS "__threadRoots"
@@ -1358,6 +1379,9 @@ export abstract class BaseSessionsRepository implements SessionsRepository {
       ${this.sessionPageJoin()} agent_tasks r ON r.id = a.root_id
       ORDER BY ${order("a")}`);
   }
+
+  /** The task list's slim columns on the root alias `r` (the `task` cut is per engine). */
+  protected abstract slimRootColumns(): SqlQuery;
 
   /** The join from the page to its roots (SQLite pins the loop order with CROSS JOIN). */
   protected sessionPageJoin(): SqlQuery {

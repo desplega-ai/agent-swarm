@@ -157,3 +157,60 @@ test(
   },
   CHILD_PROCESS_TEST_BUDGET_MS,
 );
+
+test(
+  "shutdown shares one deadline with prep, reports a session that ended, and hands off a stuck prep",
+  async () => {
+    const tempDir = `/tmp/runner-prep-shutdown-${crypto.randomUUID()}`;
+    const activeId = crypto.randomUUID();
+    const preparingId = crypto.randomUUID();
+    await Bun.$`mkdir -p ${tempDir}`.quiet();
+    try {
+      await Bun.write(
+        `${tempDir}/runner.ts`,
+        `
+      import { setupShutdownHandlers } from ${JSON.stringify(`${import.meta.dir}/../commands/runner.ts`)};
+      const active = {
+        taskId: ${JSON.stringify(activeId)},
+        result: null,
+        triggerType: "task_assigned",
+        startTime: new Date(),
+        harnessProvider: "claude",
+        hasLocalEnvironment: false,
+        session: { abort: async () => console.log("aborted active") },
+      };
+      // The session ends 5 ms in; the prep never settles.
+      setTimeout(() => { active.result = { exitCode: 0 }; }, 5);
+      const state = {
+        activeTasks: new Map([[active.taskId, active]]),
+        preparingTasks: new Map([[${JSON.stringify(preparingId)}, new Promise(() => {})]]),
+        tasksProcessed: 0,
+        startedAt: Date.now(),
+        harnessProvider: "claude",
+      };
+      const shutdown = setupShutdownHandlers("worker", ${JSON.stringify(config())}, () => state);
+      await shutdown("SIGTERM");
+    `,
+      );
+      expectChildOk(
+        await runChild([process.execPath, `${tempDir}/runner.ts`], {
+          cwd: tempDir,
+          env: {
+            ...process.env,
+            PATH: tempDir,
+            ANONYMIZED_TELEMETRY: "false",
+            SHUTDOWN_TIMEOUT: "30",
+          },
+        }),
+        "runner shutdown with prep",
+      );
+      const paths = requests.map((request) => request.path);
+      expect(paths).toContain(`/api/tasks/${activeId}/finish`);
+      expect(paths).not.toContain(`/api/tasks/${activeId}/supersede`);
+      expect(paths).toContain(`/api/tasks/${preparingId}/supersede`);
+    } finally {
+      await Bun.$`rm -rf ${tempDir}`.quiet();
+    }
+  },
+  CHILD_PROCESS_TEST_BUDGET_MS,
+);

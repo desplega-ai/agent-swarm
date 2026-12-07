@@ -1,12 +1,12 @@
 import type { LiveModelsCatalog } from "@/lib/agent-runtime-models";
-import { getActiveConnection, getConfig } from "@/lib/config";
+import { type Config, getActiveConnection, getConfig } from "@/lib/config";
 import type { CompositionManifest } from "@/lib/request-composition";
 import { reportedUseCase, reportedUserFunction } from "../../../../src/utils/company-profile";
 import type { TaskUiSpec } from "../../../../src/utils/task-ui-spec";
 import { allUsersScopeEnabled, SESSION_SCOPE_HEADER } from "../lib/all-users-scope";
 import { DASHBOARD_USER_HEADER, dashboardUserIdFor } from "../lib/dashboard-user";
 import { withAddressSpace } from "../lib/local-network";
-import { type AccessConnection, noteUnauthorized } from "./access-rejection";
+import { type AccessConnection, noteForbidden, noteUnauthorized } from "./access-rejection";
 import type {
   AcpRuntimeConfig,
   Agent,
@@ -100,6 +100,8 @@ import type {
   MintTokenResponse,
   ModelProfile,
   ModelProfileCheckResult,
+  ModelProfileCreateInput,
+  ModelProfileUpdateInput,
   ModelTierPreview,
   OAuthAppDiscoveryResult,
   OAuthAuthorization,
@@ -117,6 +119,9 @@ import type {
   PricingTokenClass,
   PromptTemplate,
   PromptTemplateHistory,
+  RbacRole,
+  RbacRoleCreateInput,
+  RbacRoleInput,
   RbacRolesResponse,
   ReasoningEffortLevel,
   ResolveUnmappedInput,
@@ -180,6 +185,7 @@ import type {
   SubscriptionPlansResponse,
   SwarmConfig,
   SwarmConfigsResponse,
+  SwarmModelGroup,
   SwarmRepo,
   SwarmReposResponse,
   TaskAttachment,
@@ -206,6 +212,7 @@ import type {
   UserIdentity,
   UserMergeJob,
   UserMergeJobResponse,
+  UserRbacRoles,
   UserResponse,
   UsersResponse,
   WhoamiResponse,
@@ -230,17 +237,41 @@ import type {
  * `/setup` connect step explains it. A request to a local API gets the Local
  * Network Access hint (`lib/local-network.ts`). A 401 from the swarm API goes
  * to `noteUnauthorized`: the app shell then checks if the saved key still works.
+ * A 403 goes to `noteForbidden` with a copy of its body: on an admission
+ * refusal the app shell refetches whoami, so the tab follows a role change.
  */
-const fetch = async (input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> => {
+const fetch = (input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> =>
+  fetchAs(getConfig(), input, init);
+
+/**
+ * `fetch` for a request that `connection` issues. The 401 and 403 reports name
+ * this connection, the one the request was built for, even when the tab
+ * switched connections while it ran.
+ */
+async function fetchAs(
+  connection: Config,
+  input: RequestInfo | URL,
+  init: RequestInit = {},
+): Promise<Response> {
   if (!getActiveConnection()) throw new Error("Not connected to an API yet");
   const url = input instanceof Request ? input.url : String(input);
   const res = await globalThis.fetch(input, withAddressSpace(url, init));
-  if (res.status === 401) {
+  if (res.status === 401 || res.status === 403) {
     const headers = init.headers ?? (input instanceof Request ? input.headers : undefined);
-    noteUnauthorized(url, headers, getConfig(), globalThis.location?.origin ?? "http://localhost");
+    const origin = globalThis.location?.origin ?? "http://localhost";
+    if (res.status === 401) {
+      noteUnauthorized(url, headers, connection, origin);
+    } else {
+      // A copy: the caller still reads the body.
+      void res
+        .clone()
+        .json()
+        .then((body: unknown) => noteForbidden(url, headers, connection, origin, body))
+        .catch(() => undefined);
+    }
   }
   return res;
-};
+}
 
 /**
  * Thrown by `api.triggerWorkflow` when the server returns the frozen
@@ -345,7 +376,7 @@ export class InviteApiError extends Error {
  * `status` tells a 403 (this credential may not answer) from a 409 (already
  * resolved, or this responder already answered).
  */
-export class ApprovalRespondError extends Error {
+class ApprovalRespondError extends Error {
   readonly status: number;
   constructor(message: string, status: number) {
     super(message);
@@ -445,6 +476,28 @@ export class RuntimePoolApiError extends Error {
   }
 }
 
+/**
+ * A failed model profile or model group request. `status` tells a 403 (the
+ * dashboard key may not write profiles) from a 409 (the profile is in use).
+ */
+export class ModelsApiError extends Error {
+  readonly status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "ModelsApiError";
+    this.status = status;
+  }
+}
+
+/** Parse a model profile or group route response or throw a `ModelsApiError`. */
+async function modelsResponse<T>(res: Response, label: string): Promise<T> {
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+    throw new ModelsApiError(body.error || body.message || `${label} (${res.status})`, res.status);
+  }
+  return (await res.json()) as T;
+}
+
 /** Parse a runtime pool route response or throw a `RuntimePoolApiError`. */
 async function runtimePoolResponse<T>(res: Response, label: string): Promise<T> {
   if (!res.ok) {
@@ -505,12 +558,54 @@ export interface ModelsCatalogResponse {
   providers: LiveModelsCatalog;
 }
 
+/**
+ * The page-meta contract: the list-row fields only. The full read also carries the body,
+ * `passwordHash` and design fields, and page-meta is persisted to localStorage.
+ */
+function toPageMeta(page: Omit<PageListItem, "body">): Omit<PageListItem, "body"> {
+  const {
+    id,
+    key,
+    agentId,
+    slug,
+    title,
+    description,
+    contentType,
+    authMode,
+    needsCredentials,
+    viewCount,
+    createdAt,
+    updatedAt,
+    app_url,
+    api_url,
+    favorite,
+  } = page;
+  return {
+    id,
+    key,
+    agentId,
+    slug,
+    title,
+    description,
+    contentType,
+    authMode,
+    needsCredentials,
+    viewCount,
+    createdAt,
+    updatedAt,
+    app_url,
+    api_url,
+    favorite,
+  };
+}
+
 /** Runs fetched per workflow for the all-workflows Runs tab. */
 export const ALL_WORKFLOW_RUNS_PER_WORKFLOW = 50;
+/** Per-workflow run reads in flight at once for the Runs tab. */
+export const ALL_WORKFLOW_RUNS_CONCURRENCY = 6;
 
 class ApiClient {
-  private getHeaders(): HeadersInit {
-    const config = getConfig();
+  private getHeaders(config: Config = getConfig()): HeadersInit {
     const headers: HeadersInit = {
       "Content-Type": "application/json",
     };
@@ -531,17 +626,27 @@ class ApiClient {
     return headers;
   }
 
-  private getBaseUrl(): string {
-    const config = getConfig();
+  private getBaseUrl(config: Config = getConfig()): string {
     if (import.meta.env.DEV && config.apiUrl === "http://localhost:3013") {
       return "";
     }
     return config.apiUrl;
   }
 
-  /** A fetch with the dashboard's base URL and headers, for hosts that inject one (ObjectEmbed). */
-  fetchApi = (path: string, init: RequestInit = {}): Promise<Response> =>
-    fetch(`${this.getBaseUrl()}${path}`, { ...init, headers: this.getHeaders() });
+  /**
+   * A fetch with the dashboard's base URL and headers, for hosts that inject
+   * one (ObjectEmbed) and for signed calls outside this class. Its 401 and 403
+   * reach the access checks. A header in `init` wins (an upload's Content-Type).
+   */
+  fetchApi = (path: string, init: RequestInit = {}): Promise<Response> => {
+    const headers = new Headers(this.getHeaders());
+    for (const [name, value] of new Headers(init.headers)) headers.set(name, value);
+    return fetch(`${this.getBaseUrl()}${path}`, { ...init, headers });
+  };
+
+  /** This file's `fetch` for a caller that builds its own URL and headers (json-render actions). */
+  fetchUrl = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> =>
+    fetch(input, init);
 
   /**
    * GET a list endpoint with query params. Cmd+K search uses it: `signal`
@@ -561,7 +666,11 @@ class ApiClient {
       headers: this.getHeaders(),
       signal,
     });
-    if (!res.ok) throw new Error(`Failed to fetch ${path}: ${res.status}`);
+    if (!res.ok) {
+      throw Object.assign(new Error(`Failed to fetch ${path}: ${res.status}`), {
+        status: res.status,
+      });
+    }
     return res.json();
   }
 
@@ -586,6 +695,83 @@ class ApiClient {
     const res = await fetch(url, { headers: this.getHeaders() });
     if (!res.ok) throw new Error(`Failed to fetch model profiles: ${res.status}`);
     return res.json();
+  }
+
+  async createModelProfile(input: ModelProfileCreateInput): Promise<ModelProfile> {
+    const res = await fetch(`${this.getBaseUrl()}/api/model-profiles`, {
+      method: "POST",
+      headers: this.getHeaders(),
+      body: JSON.stringify(input),
+    });
+    return modelsResponse<ModelProfile>(res, "Failed to create model profile");
+  }
+
+  async updateModelProfile(name: string, input: ModelProfileUpdateInput): Promise<ModelProfile> {
+    const res = await fetch(`${this.getBaseUrl()}/api/model-profiles/${encodeURIComponent(name)}`, {
+      method: "PATCH",
+      headers: this.getHeaders(),
+      body: JSON.stringify(input),
+    });
+    return modelsResponse<ModelProfile>(res, "Failed to update model profile");
+  }
+
+  async deleteModelProfile(name: string): Promise<void> {
+    const res = await fetch(`${this.getBaseUrl()}/api/model-profiles/${encodeURIComponent(name)}`, {
+      method: "DELETE",
+      headers: this.getHeaders(),
+    });
+    await modelsResponse<{ deleted: true }>(res, "Failed to delete model profile");
+  }
+
+  /** Model groups (`GET /api/model-groups`), each an ordered list of profile names. */
+  async fetchSwarmModelGroups(): Promise<{ groups: SwarmModelGroup[] }> {
+    const res = await fetch(`${this.getBaseUrl()}/api/model-groups`, {
+      headers: this.getHeaders(),
+    });
+    return modelsResponse<{ groups: SwarmModelGroup[] }>(res, "Failed to fetch model groups");
+  }
+
+  async createModelGroup(input: {
+    name: string;
+    description: string | null;
+    members: string[];
+  }): Promise<SwarmModelGroup> {
+    const res = await fetch(`${this.getBaseUrl()}/api/model-groups`, {
+      method: "POST",
+      headers: this.getHeaders(),
+      body: JSON.stringify(input),
+    });
+    return modelsResponse<SwarmModelGroup>(res, "Failed to create model group");
+  }
+
+  /** The description only: the name is fixed and members go through `setModelGroupMembers`. */
+  async updateModelGroupDescription(
+    name: string,
+    description: string | null,
+  ): Promise<SwarmModelGroup> {
+    const res = await fetch(`${this.getBaseUrl()}/api/model-groups/${encodeURIComponent(name)}`, {
+      method: "PATCH",
+      headers: this.getHeaders(),
+      body: JSON.stringify({ description }),
+    });
+    return modelsResponse<SwarmModelGroup>(res, "Failed to update model group");
+  }
+
+  /** Replaces the whole ordered member list, so it also reorders. */
+  async setModelGroupMembers(name: string, members: string[]): Promise<SwarmModelGroup> {
+    const res = await fetch(
+      `${this.getBaseUrl()}/api/model-groups/${encodeURIComponent(name)}/members`,
+      { method: "PUT", headers: this.getHeaders(), body: JSON.stringify({ members }) },
+    );
+    return modelsResponse<SwarmModelGroup>(res, "Failed to set model group members");
+  }
+
+  async deleteModelGroup(name: string): Promise<void> {
+    const res = await fetch(`${this.getBaseUrl()}/api/model-groups/${encodeURIComponent(name)}`, {
+      method: "DELETE",
+      headers: this.getHeaders(),
+    });
+    await modelsResponse<{ deleted: true }>(res, "Failed to delete model group");
   }
 
   /** Whether the agent, on its saved harness, can run the profile. Read-only. */
@@ -696,7 +882,8 @@ class ApiClient {
       | "cursor"
       | "amp"
       | "grok"
-      | "fx";
+      | "fx"
+      | "antigravity";
     /** Ignored when `profile` is set. */
     model?: string | null;
     allowCustomModel?: boolean;
@@ -798,10 +985,15 @@ class ApiClient {
     return res.json();
   }
 
+  /** The error carries the HTTP `status` (403: the caller cannot read this session). */
   async fetchTask(id: string): Promise<TaskWithLogs> {
     const url = `${this.getBaseUrl()}/api/tasks/${id}`;
     const res = await fetch(url, { headers: this.getHeaders() });
-    if (!res.ok) throw new Error(`Failed to fetch task: ${res.status}`);
+    if (!res.ok) {
+      throw Object.assign(new Error(`Failed to fetch task: ${res.status}`), {
+        status: res.status,
+      });
+    }
     return res.json();
   }
 
@@ -838,6 +1030,10 @@ class ApiClient {
       contextKey?: string;
       model?: string;
       modelTier?: string;
+      profile?: string;
+      modelGroup?: string;
+      /** Continue a parent's group fallback state while retrying its current profile. */
+      continueModelGroup?: boolean;
       effort?: string;
       /** A registered repo (`owner/repo` or its URL); the server stores the repo path. */
       vcsRepo?: string;
@@ -1138,6 +1334,61 @@ class ApiClient {
     const url = `${this.getBaseUrl()}/api/codex-oauth/accounts/${encodeURIComponent(String(slot))}`;
     const res = await fetch(url, { method: "DELETE", headers: this.getHeaders() });
     return credentialResponse(res, "Could not remove the ChatGPT account");
+  }
+
+  /** Start an Antigravity Google OAuth flow. */
+  async startAntigravityAuth(): Promise<import("./types").AntigravityAuthStartResponse> {
+    const url = `${this.getBaseUrl()}/api/antigravity-oauth/auth`;
+    const res = await fetch(url, { method: "POST", headers: this.getHeaders(), body: "{}" });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ error: "Failed to start Antigravity sign-in" }));
+      throw new Error(err.error || `Failed to start Antigravity sign-in: ${res.status}`);
+    }
+    return res.json();
+  }
+
+  /** Complete an Antigravity Google OAuth flow with the pasted authorization code or URL. */
+  async completeAntigravityAuth(
+    flowId: string,
+    code: string,
+  ): Promise<import("./types").AntigravityAuthCompleteResponse> {
+    const url = `${this.getBaseUrl()}/api/antigravity-oauth/auth/${encodeURIComponent(flowId)}/complete`;
+    const res = await fetch(url, {
+      method: "POST",
+      headers: this.getHeaders(),
+      body: JSON.stringify({ code }),
+    });
+    if (!res.ok) {
+      const err = await res
+        .json()
+        .catch(() => ({ error: "Failed to complete Antigravity sign-in" }));
+      throw new Error(err.error || `Failed to complete Antigravity sign-in: ${res.status}`);
+    }
+    return res.json();
+  }
+
+  /** Cancel an in-progress Antigravity Google OAuth flow. */
+  async cancelAntigravityAuth(flowId: string): Promise<{ cancelled: boolean }> {
+    const url = `${this.getBaseUrl()}/api/antigravity-oauth/auth/${encodeURIComponent(flowId)}`;
+    const res = await fetch(url, { method: "DELETE", headers: this.getHeaders() });
+    if (!res.ok) return { cancelled: false };
+    return res.json();
+  }
+
+  /** The stored Antigravity Google accounts (`antigravity_oauth_<n>` slots), sorted by slot. */
+  async fetchAntigravityAccounts(): Promise<import("./types").AntigravityAccountsResponse> {
+    const url = `${this.getBaseUrl()}/api/antigravity-oauth/accounts`;
+    const res = await fetch(url, { headers: this.getHeaders() });
+    return credentialResponse(res, "Could not load the Antigravity accounts");
+  }
+
+  /** Delete one Antigravity Google account slot. Returns the accounts that are left. */
+  async removeAntigravityAccount(
+    slot: number,
+  ): Promise<import("./types").AntigravityAccountsResponse> {
+    const url = `${this.getBaseUrl()}/api/antigravity-oauth/accounts/${encodeURIComponent(String(slot))}`;
+    const res = await fetch(url, { method: "DELETE", headers: this.getHeaders() });
+    return credentialResponse(res, "Could not remove the Antigravity account");
   }
 
   /** The keys of one credential pool var. Only suffixes leave the server. */
@@ -1805,13 +2056,30 @@ class ApiClient {
     perWorkflowLimit = ALL_WORKFLOW_RUNS_PER_WORKFLOW,
   ): Promise<{ runs: WorkflowRunSummary[]; capped: boolean }> {
     const { workflows } = await this.fetchWorkflows();
-    const runs: WorkflowRunSummary[] = [];
-    let capped = false;
-    for (const w of workflows) {
-      const result = await this.fetchWorkflowRuns(w.id, { limit: perWorkflowLimit });
-      runs.push(...result.runs);
-      capped ||= result.page.hasMore;
-    }
+    // A few reads in flight at once, not one per workflow: a swarm has 100+ workflows.
+    const results: Awaited<ReturnType<ApiClient["fetchWorkflowRuns"]>>[] = [];
+    let next = 0;
+    let failed = false;
+    const worker = async () => {
+      // After a failure no worker starts another read: the query is already lost.
+      while (!failed && next < workflows.length) {
+        const i = next++;
+        try {
+          results[i] = await this.fetchWorkflowRuns(workflows[i].id, { limit: perWorkflowLimit });
+        } catch (err) {
+          failed = true;
+          throw err;
+        }
+      }
+    };
+    // Reject only once the reads in flight settle, so a retry never overlaps them.
+    const settled = await Promise.allSettled(
+      Array.from({ length: Math.min(ALL_WORKFLOW_RUNS_CONCURRENCY, workflows.length) }, worker),
+    );
+    const rejected = settled.find((result) => result.status === "rejected");
+    if (rejected) throw rejected.reason;
+    const runs = results.flatMap((result) => result.runs);
+    const capped = results.some((result) => result.page.hasMore);
     runs.sort((a, b) => new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime());
     return { runs, capped };
   }
@@ -3473,8 +3741,15 @@ class ApiClient {
    * react-query retries and refetches on focus/reconnect instead of the
    * caller mistaking a transient blip for an unsupported server.
    */
-  async whoami(): Promise<WhoamiResponse | null> {
-    const res = await fetch(`${this.getBaseUrl()}/api/whoami`, { headers: this.getHeaders() });
+  /**
+   * `connection` pins the request to the connection its query key names, so
+   * an answer is never cached under another connection's key. Default: the
+   * active connection.
+   */
+  async whoami(connection: Config = getConfig()): Promise<WhoamiResponse | null> {
+    const res = await fetchAs(connection, `${this.getBaseUrl(connection)}/api/whoami`, {
+      headers: this.getHeaders(connection),
+    });
     if (res.status === 404) return null;
     if (!res.ok) throw new Error(`Failed to resolve whoami: ${res.status}`);
     return (await res.json()) as WhoamiResponse;
@@ -3606,10 +3881,55 @@ class ApiClient {
   }
 
   async fetchRbacRoles(): Promise<RbacRolesResponse> {
-    const url = `${this.getBaseUrl()}/api/rbac/roles`;
-    const res = await fetch(url, { headers: this.getHeaders() });
-    if (!res.ok) throw new Error(`Failed to fetch roles: ${res.status}`);
-    return (await res.json()) as RbacRolesResponse;
+    return this.rbacRequest("GET", "/api/rbac/roles", "Failed to fetch roles");
+  }
+
+  async createRbacRole(input: RbacRoleCreateInput): Promise<RbacRole> {
+    return this.rbacRequest("POST", "/api/rbac/roles", "Failed to create role", input);
+  }
+
+  async updateRbacRole(id: string, input: RbacRoleInput): Promise<RbacRole> {
+    const path = `/api/rbac/roles/${encodeURIComponent(id)}`;
+    return this.rbacRequest("PATCH", path, "Failed to save role", input);
+  }
+
+  async deleteRbacRole(id: string): Promise<void> {
+    const path = `/api/rbac/roles/${encodeURIComponent(id)}`;
+    await this.rbacRequest("DELETE", path, "Failed to delete role");
+  }
+
+  async fetchUserRoles(userId: string): Promise<UserRbacRoles> {
+    const path = `/api/users/${encodeURIComponent(userId)}/roles`;
+    return this.rbacRequest("GET", path, "Failed to fetch the person's roles");
+  }
+
+  /**
+   * Replaces the person's roles: exactly one main role plus any extras, by name.
+   * Fails with `roles_changed` when the person no longer holds `expected`.
+   */
+  async setUserRoles(userId: string, roles: string[], expected: string[]): Promise<UserRbacRoles> {
+    const path = `/api/users/${encodeURIComponent(userId)}/roles`;
+    const body = { roles, expected };
+    return this.rbacRequest("PUT", path, "Failed to save the person's roles", body);
+  }
+
+  /** The thrown message is the server's own when it sends one. */
+  private async rbacRequest<T>(
+    method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE",
+    path: string,
+    failure: string,
+    body?: unknown,
+  ): Promise<T> {
+    const res = await fetch(`${this.getBaseUrl()}${path}`, {
+      method,
+      headers: this.getHeaders(),
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    if (!res.ok) {
+      const error = (await res.json().catch(() => null)) as { error?: string } | null;
+      throw new Error(error?.error ?? `${failure}: ${res.status}`);
+    }
+    return (await res.json()) as T;
   }
 
   async revokeUserToken(id: string, tokenId: string): Promise<User> {
@@ -4380,6 +4700,18 @@ class ApiClient {
     const res = await fetch(url, { headers: this.getHeaders() });
     if (!res.ok) throw new Error(`getPage ${id}: ${res.status}`);
     return res.json();
+  }
+
+  /**
+   * A page's list row without its body (`/api/pages/:id/meta`), for views that show its title.
+   * An API older than that route answers 404 for every id, so a 404 falls back to the full read.
+   */
+  async getPageMeta(id: string): Promise<Omit<PageListItem, "body">> {
+    const url = `${this.getBaseUrl()}/api/pages/${encodeURIComponent(id)}/meta`;
+    const res = await fetch(url, { headers: this.getHeaders() });
+    if (res.status === 404) return toPageMeta(await this.getPage(id));
+    if (!res.ok) throw new Error(`getPageMeta ${id}: ${res.status}`);
+    return toPageMeta(await res.json());
   }
 
   /** The Open Graph preview of an external link, fetched and cached by the API. */

@@ -1,6 +1,6 @@
 # Dashboard primitives
 
-Moved from `apps/ui/CLAUDE.md`, which keeps the rule that causes damage when missed and a pointer here. Paths are relative to `apps/ui/` unless a line says repo root.
+Paths are relative to `apps/ui/` unless specified otherwise.
 
 <!-- Applies when you are building a page, modifying a page's layout, or composing UI in ui. -->
 
@@ -63,6 +63,7 @@ Pages and composed components are built from primitives. Raw `<div>` layouts tha
 | `NameConnectionModal` | first-time connection naming | mounted on first connect |
 | `OAuthSection`, `OAuthStatusRow`, `OAuthSectionRow` | shared OAuth integration shell (codex/linear/jira/claude-managed) | `<OAuthSection title="Connection"><OAuthStatusRow connected={ok} label="..." actions={...} /></OAuthSection>` |
 | `PageSkeleton` | route-page loading placeholder | `<PageSkeleton />` |
+| `RoleSelect` | pick one RBAC role by name. `busy` blocks input while a write runs and keeps the focus | `<RoleSelect id="main-role" value={name} roles={mainRoles(roles)} onValueChange={...} />` |
 | `SessionId` | short clickable session/agent ID chip | `<SessionId id={id} />` |
 | `SessionLogViewer` | streaming agent-session log viewer | `<SessionLogViewer sessionId={id} />` |
 | `StatsBar` | compact horizontal stats strip (used on dashboard) | `<StatsBar agents={...} tasks={...} />` |

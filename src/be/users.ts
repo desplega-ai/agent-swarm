@@ -21,12 +21,15 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import type { IdentityEventRow, UserRow } from "@desplega/storage";
+import { userAccessTopic } from "../realtime/access-topics";
+import { realtimeBus } from "../realtime/bus";
 import { scheduleOrgDomainRecompute } from "../telemetry-identity";
 import type { User } from "../types";
 import type { ScriptRunProvenance } from "../utils/request-auth-context";
 import { registerVolatileSecret, unregisterVolatileSecret } from "../utils/secret-scrubber";
 import { closeSessionTokenConnections } from "../utils/session-token-connections";
 import { randomChars } from "../utils/short-id";
+import { applyDefaultRole } from "./rbac-roles";
 import { getStorage } from "./storage";
 import { validateRuntimeTokenTtlHours } from "./swarm-config-guard";
 
@@ -94,6 +97,7 @@ function rowToUser(row: UserRow): User {
     id: row.id,
     name: row.name,
     email: row.email ?? undefined,
+    title: row.role ?? undefined,
     role: row.role ?? undefined,
     notes: row.notes ?? undefined,
     emailAliases: row.emailAliases ? (JSON.parse(row.emailAliases) as string[]) : [],
@@ -214,14 +218,29 @@ export type IdentityEvent = {
   createdAt: string;
 };
 
+function storedIdentityTitle(eventType: string, value: unknown): unknown {
+  if (
+    (eventType === "profile_changed" || eventType === "manual_merge") &&
+    value &&
+    typeof value === "object" &&
+    "title" in value
+  ) {
+    const { title, ...fields } = value;
+    return "role" in fields ? fields : { ...fields, role: title };
+  }
+  return value;
+}
+
 function rowToEvent(row: IdentityEventRow): IdentityEvent {
+  const decode = (json: string | null): unknown =>
+    json === null ? null : storedIdentityTitle(row.eventType, JSON.parse(json));
   return {
     id: row.id,
     userId: row.userId,
     eventType: row.eventType,
     actor: row.actor,
-    before: row.beforeJson == null ? null : (JSON.parse(row.beforeJson) as unknown),
-    after: row.afterJson == null ? null : (JSON.parse(row.afterJson) as unknown),
+    before: decode(row.beforeJson),
+    after: decode(row.afterJson),
     createdAt: row.createdAt,
   };
 }
@@ -273,11 +292,11 @@ export type UserListDetails = {
   identities: Array<{ kind: string; externalId: string }>;
   tokens: UserTokenSummary[];
   recentEvents: IdentityEvent[];
+  roles: string[];
 };
 
 /**
- * Each user with `getUserIdentities` + `listUserTokens` + `listUserEvents({ limit })`
- * attached, read in three statements for the whole list instead of three per user.
+ * Attach identity details and role names using one statement per collection.
  */
 export async function withUserListDetails<T extends { id: string }>(
   users: T[],
@@ -287,22 +306,24 @@ export async function withUserListDetails<T extends { id: string }>(
   const limit = Math.max(0, Math.min(recentEventLimit, 200));
   // shortcut: one IN list of every id, bounded by the engine's bind-parameter cap
   // (32766 on SQLite); chunk the ids if a swarm ever has that many users.
-  const [identities, tokens, events] = await Promise.all([
+  const [identities, tokens, events, roles] = await Promise.all([
     usersRepo().listExternalIdsForUsers(userIds),
     usersRepo().listUserTokensForUsers(userIds),
     usersRepo().listRecentIdentityEventsForUsers(userIds, limit),
+    getStorage().repos.rbac.listUserRoleNames(userIds),
   ]);
   const details = new Map<string, UserListDetails>(
-    userIds.map((id) => [id, { identities: [], tokens: [], recentEvents: [] }]),
+    userIds.map((id) => [id, { identities: [], tokens: [], recentEvents: [], roles: [] }]),
   );
   for (const { userId, kind, externalId } of identities) {
     details.get(userId)?.identities.push({ kind, externalId });
   }
   for (const token of tokens) details.get(token.userId)?.tokens.push(token);
   for (const event of events) details.get(event.userId)?.recentEvents.push(rowToEvent(event));
+  for (const { userId, name } of roles) details.get(userId)?.roles.push(name);
   return users.map((u) => ({
     ...u,
-    ...(details.get(u.id) ?? { identities: [], tokens: [], recentEvents: [] }),
+    ...(details.get(u.id) ?? { identities: [], tokens: [], recentEvents: [], roles: [] }),
   }));
 }
 
@@ -339,8 +360,8 @@ export async function recordIdentityEvent(
     userId,
     eventType,
     actor: actorString(actor),
-    beforeJson: before == null ? null : JSON.stringify(before),
-    afterJson: after == null ? null : JSON.stringify(after),
+    beforeJson: before == null ? null : JSON.stringify(storedIdentityTitle(eventType, before)),
+    afterJson: after == null ? null : JSON.stringify(storedIdentityTitle(eventType, after)),
     createdAt: new Date().toISOString(),
   });
 }
@@ -394,6 +415,7 @@ export async function findOrCreateUserByEmail(
       now,
     });
     if (!row) throw new Error("Failed to create user");
+    await applyDefaultRole(id);
     await recordIdentityEvent(id, "identity_added", actor, null, { email, name });
     return rowToUser(row);
   });
@@ -408,7 +430,9 @@ export async function findOrCreateUserByEmail(
  * resolve to the target and the source can no longer authenticate.
  */
 export async function markUserMergedInto(sourceId: string, targetId: string): Promise<void> {
-  await usersRepo().markUserMergedInto(sourceId, targetId, new Date().toISOString());
+  const storage = getStorage();
+  await storage.repos.users.markUserMergedInto(sourceId, targetId, new Date().toISOString());
+  storage.afterCommit(() => realtimeBus.publish(userAccessTopic(sourceId), null));
 }
 
 /** A profile lookup can finish after a manual edit. Test the stored value in the write. */
@@ -560,6 +584,7 @@ export async function revokeToken(tokenId: string, actor: IdentityActor): Promis
       { tokenId, label: row.label, preview: row.tokenPreview },
       null,
     );
+    getStorage().afterCommit(() => closeSessionTokenConnections([tokenId]));
   });
 }
 
@@ -586,6 +611,7 @@ export async function revokeAllUserCredentials(
       );
     }
     await usersRepo().spendUnusedConnectorCodes(userId, now);
+    getStorage().afterCommit(() => closeSessionTokenConnections(live.map((token) => token.id)));
   });
 }
 

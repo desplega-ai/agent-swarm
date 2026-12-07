@@ -1,5 +1,5 @@
 import { sql } from "../db";
-import { asRecord, asRecords, expect, expectStatus } from "../http";
+import { asRecord, asRecords, asString, expect, expectStatus } from "../http";
 import type { Scenario, ScenarioContext } from "../run";
 import {
   cancelQuietly,
@@ -217,6 +217,146 @@ export const platformKeys: Scenario = {
     );
     await cancelQuietly(ctx, running);
     await retireAgent(ctx, worker);
+
+    // ── an agent token reports only keys of pools it holds ───────────────────
+    {
+      const poolType = `${keyType}_SCOPED`;
+      const reporter = await registerWorker(ctx, "key-reporter");
+      const owner = await registerWorker(ctx, "key-owner");
+      const minted = await ctx.api("POST", `/api/agents/${reporter}/token`, { body: {} });
+      expectStatus(minted, [200], "mint the reporter token");
+      const asReporter = { apiKey: asString(asRecord(minted.json).plaintext, "reporter token") };
+      const own = await putConfig(ctx, {
+        scope: "agent",
+        scopeId: reporter,
+        key: poolType,
+        value: `e2e-${ctx.nonce}-aaaaa`,
+        isSecret: true,
+      });
+      const foreign = await putConfig(ctx, {
+        scope: "agent",
+        scopeId: owner,
+        key: poolType,
+        value: `e2e-${ctx.nonce}-bbbbb`,
+        isSecret: true,
+      });
+      try {
+        const rateLimit = (suffix: string) => ({
+          keyType: poolType,
+          keySuffix: suffix,
+          keyIndex: 0,
+          rateLimitedUntil: future,
+          spendCap: { limitUsd: 1, spendUsd: 1, resetsAt: null },
+        });
+        expectStatus(
+          await ctx.api("POST", "/api/keys/report-rate-limit", {
+            ...asReporter,
+            body: rateLimit("aaaaa"),
+          }),
+          [200],
+          "an agent token reports a key of its own pool",
+        );
+        expectStatus(
+          await ctx.api("POST", "/api/keys/report-rate-limit", {
+            ...asReporter,
+            body: { ...rateLimit("bbbbb"), scope: "agent", scopeId: owner },
+          }),
+          [403],
+          "an agent token cannot report a key of another agent's pool",
+        );
+        expect(
+          (
+            await available(ctx, `keyType=${poolType}&totalKeys=1&keySuffixes=bbbbb`)
+          ).spendCappedIndices.join() === "",
+          "the other agent's key stays usable",
+        );
+        // Every route whose write admission reads holds the same line.
+        const key = (suffix: string) => ({ keyType: poolType, keySuffix: suffix, keyIndex: 0 });
+        const opusBlock = {
+          seven_day_opus: {
+            status: "rejected",
+            resetsAt: Math.floor(Date.now() / 1000) + 3_600,
+            lastSeenAt: new Date().toISOString(),
+          },
+        };
+        expectStatus(
+          await ctx.api("POST", "/api/keys/report-auth-failure", {
+            ...asReporter,
+            body: key("aaaaa"),
+          }),
+          [200],
+          "an agent token reports an auth failure on its own pool",
+        );
+        for (const attempt of [1, 2]) {
+          expectStatus(
+            await ctx.api("POST", "/api/keys/report-auth-failure", {
+              ...asReporter,
+              body: { ...key("bbbbb"), scope: "agent", scopeId: owner },
+            }),
+            [403],
+            `auth failure ${attempt} on another agent's pool is refused`,
+          );
+        }
+        expectStatus(
+          await ctx.api("POST", "/api/keys/report-rate-limit-windows", {
+            ...asReporter,
+            body: { ...key("aaaaa"), windows: {} },
+          }),
+          [200],
+          "an agent token reports windows of its own pool",
+        );
+        const refused: Array<[string, string, Record<string, unknown>]> = [
+          ["POST", "report-rate-limit-windows", { ...key("bbbbb"), windows: opusBlock }],
+          [
+            "POST",
+            "report-validation",
+            {
+              keyType: poolType,
+              keys: [{ keyIndex: 0, keySuffix: "bbbbb", ok: false, httpStatus: 401 }],
+            },
+          ],
+          ["POST", "report-seat-mismatch", { ...key("bbbbb"), model: "opus" }],
+          ["POST", "report-usage", key("bbbbb")],
+          ["PATCH", "plan", { keyType: poolType, keySuffix: "bbbbb", plan: null }],
+        ];
+        for (const [method, path, body] of refused) {
+          expectStatus(
+            await ctx.api(method, `/api/keys/${path}`, { ...asReporter, body }),
+            [403],
+            `${path} on another agent's pool is refused`,
+          );
+        }
+        const foreignKey = await available(
+          ctx,
+          `keyType=${poolType}&totalKeys=1&keySuffixes=bbbbb&model=opus`,
+        );
+        expect(
+          foreignKey.availableIndices.join() === "0" &&
+            foreignKey.rejectedIndices.length === 0 &&
+            foreignKey.modelBlockedIndices?.length === 0,
+          "the other agent's key is not benched, rejected or model-blocked",
+        );
+        expectStatus(
+          await ctx.api("POST", "/api/keys/report-rate-limit", {
+            agentId: reporter,
+            body: rateLimit("bbbbb"),
+          }),
+          [200],
+          "the shared key still reports any key",
+        );
+      } finally {
+        for (const suffix of ["aaaaa", "bbbbb"]) {
+          await ctx.api("POST", "/api/keys/clear-rate-limit", {
+            body: { keyType: poolType, keySuffix: suffix },
+          });
+        }
+        await deleteConfig(ctx, asString(own.id, "own pool id"));
+        await deleteConfig(ctx, asString(foreign.id, "foreign pool id"));
+        await ctx.api("DELETE", `/api/agents/${reporter}/token`);
+        await retireAgent(ctx, reporter);
+        await retireAgent(ctx, owner);
+      }
+    }
 
     // ── rate limit, clear, expiry ────────────────────────────────────────────
     await report(ctx, "report-rate-limit", {
@@ -1356,6 +1496,270 @@ export const platformCodexAccounts: Scenario = {
         await ctx.api("POST", "/api/codex-oauth/device/not-a-uuid/poll", { body: {} }),
         [400],
         "poll with a bad flow id",
+      );
+    } finally {
+      await cleanup.run();
+    }
+  },
+};
+
+export const platformAntigravityAccounts: Scenario = {
+  name: "platform-antigravity-accounts",
+  order: 621,
+  async run(ctx) {
+    const cleanup = cleanupStack(ctx);
+    const slot = 94;
+    const configKey = `antigravity_oauth_${slot}`;
+    const email = `antigravity-${ctx.nonce}@example.com`;
+    const creds = {
+      token: {
+        access_token: `ya29.e2e-access-${ctx.nonce}`,
+        token_type: "Bearer",
+        refresh_token: `1//e2e-refresh-${ctx.nonce}`,
+        expiry: new Date(Date.now() + 9 * 86_400_000).toISOString(),
+      },
+      auth_method: "consumer" as const,
+      id_token_email: email,
+      user_tier: "google-ai-pro",
+    };
+    try {
+      // ── auth guards ────────────────────────────────────────────────────────
+      expectStatus(
+        await ctx.api("GET", "/api/antigravity-oauth/accounts", { apiKey: null }),
+        [401],
+        "antigravity accounts unauth",
+      );
+      expectStatus(
+        await ctx.api("DELETE", `/api/antigravity-oauth/accounts/${slot}`, { apiKey: null }),
+        [401],
+        "antigravity delete account unauth",
+      );
+      expectStatus(
+        await ctx.api("POST", "/api/antigravity-oauth/accounts", {
+          apiKey: null,
+          body: { credentials: creds },
+        }),
+        [401],
+        "antigravity create account unauth",
+      );
+      expectStatus(
+        await ctx.api("POST", "/api/antigravity-oauth/accounts", {
+          body: { credentials: { invalid: true } },
+        }),
+        [400],
+        "antigravity create account invalid payload",
+      );
+
+      // ── atomic server-side account store + auto slot allocation ────────────
+      const createdAuto = await ctx.api("POST", "/api/antigravity-oauth/accounts", {
+        body: { credentials: creds },
+      });
+      expectStatus(createdAuto, [200], "atomic antigravity account create");
+      const autoSlot = Number(asRecord(createdAuto.json).slot);
+      expect(Number.isInteger(autoSlot) && autoSlot >= 0, "auto-allocated slot is valid");
+      cleanup.add("delete auto-allocated antigravity slot", async () => {
+        await ctx.api("DELETE", `/api/antigravity-oauth/accounts/${autoSlot}`);
+      });
+      const createdSecond = await ctx.api("POST", "/api/antigravity-oauth/accounts", {
+        body: { credentials: creds },
+      });
+      expectStatus(createdSecond, [200], "second atomic antigravity account create");
+      const secondSlot = Number(asRecord(createdSecond.json).slot);
+      expect(secondSlot !== autoSlot, "second atomic login allocates a distinct slot");
+      expect(
+        Array.isArray(asRecord(createdSecond.json).duplicateSlots) &&
+          (asRecord(createdSecond.json).duplicateSlots as number[]).includes(autoSlot),
+        "duplicate email reports existing slot",
+      );
+      cleanup.add("delete second auto-allocated antigravity slot", async () => {
+        await ctx.api("DELETE", `/api/antigravity-oauth/accounts/${secondSlot}`);
+      });
+      expectStatus(
+        await ctx.api("DELETE", `/api/antigravity-oauth/accounts/${secondSlot}`),
+        [200],
+        "delete second auto-allocated slot",
+      );
+      expectStatus(
+        await ctx.api("DELETE", `/api/antigravity-oauth/accounts/${autoSlot}`),
+        [200],
+        "delete first auto-allocated slot",
+      );
+
+      // ── list & status transitions ──────────────────────────────────────────
+      const before = await ctx.api("GET", "/api/antigravity-oauth/accounts");
+      expectStatus(before, [200], "list antigravity accounts");
+      expect(
+        !asRecords(before.json, "accounts").some((a) => a.slot === slot),
+        "slot 94 starts free",
+      );
+
+      const seeded = await putConfig(ctx, {
+        key: configKey,
+        value: JSON.stringify(creds),
+        isSecret: true,
+      });
+      cleanup.add("delete the antigravity slot", async () => {
+        await ctx.api("DELETE", `/api/antigravity-oauth/accounts/${slot}`);
+      });
+      expect(
+        seeded.isSecret === true && seeded.value !== JSON.stringify(creds),
+        "the antigravity credentials row is a masked secret",
+      );
+
+      const listed = await ctx.api("GET", "/api/antigravity-oauth/accounts");
+      const account = asRecords(listed.json, "accounts").find((a) => a.slot === slot);
+      expect(account, "the seeded antigravity slot is listed");
+      expect(
+        account.configKey === configKey &&
+          account.email === email &&
+          account.authMethod === "consumer" &&
+          account.tier === "google-ai-pro",
+        `the account carries email, authMethod and tier: ${JSON.stringify(account)}`,
+      );
+      expect(
+        typeof account.suffix === "string" && account.suffix.length === 5,
+        "the key suffix is a 5-character digest",
+      );
+      expect(account.status === "unchecked", "an unused antigravity account is unchecked");
+      expect(
+        !JSON.stringify(listed.json).includes(creds.token.refresh_token) &&
+          !JSON.stringify(listed.json).includes(creds.token.access_token),
+        "the list never exposes raw token material",
+      );
+      const suffix = String(account.suffix);
+
+      await report(ctx, "report-usage", {
+        keyType: "ANTIGRAVITY_OAUTH",
+        keySuffix: suffix,
+        keyIndex: slot,
+      });
+      expect(
+        asRecords((await ctx.api("GET", "/api/antigravity-oauth/accounts")).json, "accounts").find(
+          (a) => a.slot === slot,
+        )?.status === "ok",
+        "a used antigravity account is ok",
+      );
+
+      await report(ctx, "report-auth-failure", {
+        keyType: "ANTIGRAVITY_OAUTH",
+        keySuffix: suffix,
+        keyIndex: slot,
+      });
+      await report(ctx, "report-auth-failure", {
+        keyType: "ANTIGRAVITY_OAUTH",
+        keySuffix: suffix,
+        keyIndex: slot,
+      });
+      expect(
+        asRecords((await ctx.api("GET", "/api/antigravity-oauth/accounts")).json, "accounts").find(
+          (a) => a.slot === slot,
+        )?.status === "needs_login",
+        "a benched antigravity account needs a login",
+      );
+
+      // ── delete ─────────────────────────────────────────────────────────────
+      expectStatus(
+        await ctx.api("DELETE", "/api/antigravity-oauth/accounts/101"),
+        [400],
+        "antigravity slot above maximum",
+      );
+      expectStatus(
+        await ctx.api("DELETE", "/api/antigravity-oauth/accounts/abc"),
+        [400],
+        "antigravity non-numeric slot",
+      );
+      expectStatus(
+        await ctx.api("DELETE", "/api/antigravity-oauth/accounts/93"),
+        [404],
+        "antigravity missing slot",
+      );
+      const removed = await ctx.api("DELETE", `/api/antigravity-oauth/accounts/${slot}`);
+      expectStatus(removed, [200], "delete the antigravity account");
+      expect(
+        !asRecords(removed.json, "accounts").some((a) => a.slot === slot),
+        "delete returns remaining antigravity accounts",
+      );
+      expect(
+        ctx.db.get(
+          sql`SELECT 1 AS one FROM swarm_config WHERE key = ${configKey} AND scope = 'global'`,
+        ) === null,
+        "the antigravity credentials row is deleted",
+      );
+      expect(
+        ctx.db.get(
+          sql`SELECT 1 AS one FROM api_key_status WHERE "keyType" = 'ANTIGRAVITY_OAUTH' AND "keySuffix" = ${suffix}`,
+        ) === null,
+        "deleting the antigravity account retires its key-status row",
+      );
+      expectStatus(
+        await ctx.api("DELETE", `/api/antigravity-oauth/accounts/${slot}`),
+        [404],
+        "delete the antigravity account twice",
+      );
+
+      // ── interactive auth flow routes ───────────────────────────────────────
+      expectStatus(
+        await ctx.api("POST", "/api/antigravity-oauth/auth", { apiKey: null, body: {} }),
+        [401],
+        "antigravity auth start unauth",
+      );
+      expectStatus(
+        await ctx.api("POST", "/api/antigravity-oauth/auth", {
+          rawBody: "[1,2]",
+          headers: { "Content-Type": "application/json" },
+        }),
+        [400],
+        "antigravity auth start non-object body",
+      );
+      const started = await ctx.api("POST", "/api/antigravity-oauth/auth", { body: {} });
+      expectStatus(started, [200, 409], "antigravity auth start returns flow or 409 without agy");
+      if (started.status === 200) {
+        const startedFlowId = String(asRecord(started.json).flowId ?? "");
+        expect(startedFlowId.length > 0, "started flow returns flowId");
+        const cancelled = await ctx.api("DELETE", `/api/antigravity-oauth/auth/${startedFlowId}`);
+        expectStatus(cancelled, [200], "cancel started antigravity flow");
+        expect(asRecord(cancelled.json).cancelled === true, "started flow reports cancelled: true");
+      }
+
+      const unknownId = crypto.randomUUID();
+      expectStatus(
+        await ctx.api("POST", `/api/antigravity-oauth/auth/${unknownId}/complete`, {
+          apiKey: null,
+          body: { code: "test-code" },
+        }),
+        [401],
+        "antigravity complete unauth",
+      );
+      expectStatus(
+        await ctx.api("POST", "/api/antigravity-oauth/auth/not-a-uuid/complete", {
+          body: { code: "test-code" },
+        }),
+        [400],
+        "antigravity complete bad flow id",
+      );
+      expectStatus(
+        await ctx.api("POST", `/api/antigravity-oauth/auth/${unknownId}/complete`, {
+          body: { code: "test-code" },
+        }),
+        [404],
+        "antigravity complete unknown flow",
+      );
+
+      expectStatus(
+        await ctx.api("DELETE", `/api/antigravity-oauth/auth/${unknownId}`, { apiKey: null }),
+        [401],
+        "antigravity cancel unauth",
+      );
+      expectStatus(
+        await ctx.api("DELETE", "/api/antigravity-oauth/auth/not-a-uuid"),
+        [400],
+        "antigravity cancel bad flow id",
+      );
+      const cancelUnknown = await ctx.api("DELETE", `/api/antigravity-oauth/auth/${unknownId}`);
+      expectStatus(cancelUnknown, [200], "antigravity cancel unknown flow");
+      expect(
+        asRecord(cancelUnknown.json).cancelled === false,
+        "cancelling an unknown flow reports cancelled: false",
       );
     } finally {
       await cleanup.run();

@@ -339,3 +339,33 @@ describe("chatgptSubscriptionModel", () => {
     expect(chatgptSubscriptionModel("claude", "gpt-5.6-luna")).toBe(null);
   });
 });
+
+describe("antigravity model support", () => {
+  test("accepts Antigravity Gemini and Claude models and rejects OpenAI models", () => {
+    expect(isHarnessModelJudged("antigravity")).toBe(true);
+    expect(harnessModelMismatch("gemini-4-neon", "antigravity", catalog)).toBeNull();
+    expect(harnessModelMismatch("google/gemini-3.1-pro-high", "antigravity", catalog)).toBeNull();
+    expect(harnessModelMismatch("claude-opus-5-5", "antigravity", catalog)).toBeNull();
+    expect(harnessModelMismatch("gpt-5.6-sol", "antigravity", catalog)).toContain(
+      "does not run on the antigravity harness",
+    );
+  });
+
+  test("rejects Antigravity-native Gemini models (bare and effort-suffixed) on codex, claude, grok, and fx", () => {
+    expect(harnessModelMismatch("gemini-4-neon-high", "antigravity", catalog)).toBeNull();
+    for (const harness of ["codex", "claude", "grok", "fx"]) {
+      for (const model of [
+        "gemini-4-neon",
+        "gemini-4-neon-high",
+        "gemini-4-carbon-xhigh",
+        "gemini-pro-orchestrator-neon",
+      ]) {
+        expect(harnessModelMismatch(model, harness, catalog)).toContain(
+          `does not run on the ${harness} harness`,
+        );
+      }
+    }
+    // Hosted Claude models still pass on the native Claude harness.
+    expect(harnessModelMismatch("claude-opus-5-5", "claude", catalog)).toBeNull();
+  });
+});

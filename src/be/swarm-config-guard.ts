@@ -1,5 +1,6 @@
 import { validateChatSdkAdaptersValue } from "../integrations/chat-sdk/schema";
 import { parseTelemetryRanking, TELEMETRY_RANKING_KEY } from "../ranking/telemetry-ranking";
+import { RoleNameSchema } from "../rbac/role-name";
 import { validateQuickJSPoolSize } from "../scripts-runtime/executors/quickjs-pool-config";
 import { normalizeSlackReactionShortcode } from "../slack/reaction-shortcode";
 import { SLACK_WORKFLOW_BOT_IDS_KEY, validateSlackWorkflowBotIds } from "../slack/workflow-bots";
@@ -10,6 +11,7 @@ import {
 } from "../ui-spec/script-allowlist";
 import { API_DRAIN_MAX_MS_LIMIT } from "../utils/api-drain";
 import {
+  ACQUISITION_DETAIL_MAX,
   COMPANY_ACQUISITION_SOURCES,
   COMPANY_TEAM_SIZES,
   COMPANY_USE_CASES,
@@ -25,6 +27,7 @@ import {
 import { INTERNAL_LLM_PROVIDER_OPTIONS, kindForModelString } from "../utils/internal-ai/models";
 import { CREDENTIAL_SELECTION_STRATEGIES } from "../utils/key-usage";
 import { normalizeOrgWebsite } from "../utils/org-website";
+import { systemOneEndpointFromBase } from "../utils/system-one-url";
 import { parseTaskToolManifest } from "../utils/task-tool-manifest";
 import { isTierConfigKey, validateTierConfigValue } from "./model-tier-keys";
 
@@ -69,6 +72,8 @@ export function teamsSdkEnvKeysSql(): string {
 
 const RESERVED_KEYS = new Set([
   "API_KEY",
+  // getApiKey() reads this name before API_KEY, so it is just as env-only.
+  "AGENT_SWARM_API_KEY",
   "SECRETS_ENCRYPTION_KEY",
   "CORS_ALLOW_ANY_ORIGIN",
   "EXTENSION_ALLOW_LEAD_ACTIVATION",
@@ -77,6 +82,10 @@ const RESERVED_KEYS = new Set([
   // config writer must not be able to point the Codex device login or the telemetry
   // relay at a host of their choosing.
   "CODEX_OAUTH_DEVICE_BASE_URL",
+  "ANTIGRAVITY_OAUTH_BASE_URL",
+  "ANTIGRAVITY_OAUTH_CLIENT_ID",
+  "ANTIGRAVITY_OAUTH_CLIENT_SECRET",
+  "ANTIGRAVITY_OAUTH_REDIRECT_URI",
   "DESPLEGA_TELEMETRY_ENDPOINT",
   "CLOUDFLARE_API_BASE_URL",
   // GitHub host (GHES): the API base receives the PAT, the App JWT and installation
@@ -123,6 +132,9 @@ const API_PROCESS_CONTROL_ENV_KEYS = new Set([
   // Names the executable the API runs for its own `claude -p` calls
   // (`defaultSpawnClaudeCli`). Workers read it from their config overlay.
   "CLAUDE_BINARY",
+  // Names the executable the API runs for interactive `agy acp --login`.
+  "AGY_BINARY",
+  "ANTIGRAVITY_BINARY",
 ]);
 const API_PROCESS_CONTROL_ENV_PREFIXES = ["LD_", "DYLD_", "BASH_", "BUN_INSPECT"];
 
@@ -167,6 +179,14 @@ export function isInternalConfigKey(key: string): boolean {
   return INTERNAL_CONFIG_KEYS.has(key.toLowerCase());
 }
 
+/**
+ * Keys every generic config read (HTTP list, resolved and by-id routes, and the
+ * get-config / list-config MCP tools) leaves out, whatever the caller's role.
+ */
+export function isHiddenFromConfigReads(key: string): boolean {
+  return isApiOnlyConfigKey(key) || isInternalConfigKey(key);
+}
+
 export function internalConfigKeyError(key: string): Error {
   const lower = key.toLowerCase();
   const owner =
@@ -182,7 +202,7 @@ export function internalConfigKeyError(key: string): Error {
  * Keys only a user (a user token or dashboard session) may write or delete.
  * With RBAC enabled, that user must be an admin. Agents, including the lead,
  * guests and the shared operator key cannot change them. The deployment env
- * can still seed them.
+ * can still supply defaults.
  * `UI_SPEC_SCRIPT_ACTIONS` decides which scripts a card button may run.
  *
  * shortcut: this stops direct writes, not a determined holder of the
@@ -200,10 +220,19 @@ export function internalConfigKeyError(key: string): Error {
  */
 // WORKFLOW_INPUT_ENV_ALLOWLIST limits which server env vars a workflow can read, so an agent
 // (the lead included) must not widen it.
+export const RBAC_DEFAULT_ROLE_KEY = "RBAC_DEFAULT_ROLE";
+
+export function normalizeConfigKey(key: string): string {
+  return key.toUpperCase() === RBAC_DEFAULT_ROLE_KEY ? RBAC_DEFAULT_ROLE_KEY : key;
+}
+
+export class DefaultRoleConfigError extends Error {}
+
 const HUMAN_ONLY_CONFIG_KEYS = new Set([
   UI_SPEC_SCRIPT_ACTIONS_KEY,
   "WORKFLOW_INPUT_ENV_ALLOWLIST",
   "RESTRICT_WORKER_WRITES",
+  RBAC_DEFAULT_ROLE_KEY,
 ]);
 
 export function isHumanOnlyConfigKey(key: string): boolean {
@@ -211,6 +240,9 @@ export function isHumanOnlyConfigKey(key: string): boolean {
 }
 
 export function humanOnlyConfigKeyError(key: string): string {
+  if (key.toUpperCase() === RBAC_DEFAULT_ROLE_KEY) {
+    return "Changing RBAC_DEFAULT_ROLE requires a user token or dashboard session with full access.";
+  }
   return `Changing key '${key}' requires a user token or dashboard user session. With RBAC enabled, the user must be an admin. Agents and the shared API key cannot change it.`;
 }
 
@@ -530,6 +562,10 @@ function validateWorkflowInputEnvAllowlist(value: unknown): string | null {
 }
 
 const VALIDATED_KEYS: Record<string, ConfigValidator> = {
+  [RBAC_DEFAULT_ROLE_KEY]: (value) =>
+    RoleNameSchema.safeParse(value).success
+      ? null
+      : "RBAC_DEFAULT_ROLE must be a lowercase role name of at most 40 characters",
   SLACK_DEFAULT_TIMEZONE: (value) =>
     isValidTimezone(value) ? null : "SLACK_DEFAULT_TIMEZONE must be a valid IANA timezone",
   ...booleanValidators(["RESTRICT_WORKER_WRITES"]),
@@ -625,6 +661,10 @@ const VALIDATED_KEYS: Record<string, ConfigValidator> = {
   // or a fragment would build a nonsense URL — reject those here rather than
   // letting workers fail one request at a time. Blank is meaningful and allowed:
   // it is how an operator reverts to openrouter.ai without deleting the row.
+  OPENAI_DECISIONS_BASE_URL: (value) =>
+    typeof value === "string" && (!value.trim() || systemOneEndpointFromBase(value, "/decisions"))
+      ? null
+      : "Invalid OpenAI Decisions base URL. Use HTTPS (HTTP for loopback) without credentials, query, or fragment.",
   OPENROUTER_BASE_URL: (value) =>
     validateHttpBaseUrl(
       value,
@@ -718,6 +758,11 @@ const VALIDATED_KEYS: Record<string, ConfigValidator> = {
   ...enumValidator("SWARM_ORG_TEAM_SIZE", ["", ...COMPANY_TEAM_SIZES]),
   ...enumValidator("SWARM_ORG_USE_CASE", ["", ...COMPANY_USE_CASES]),
   ...enumValidator("SWARM_ORG_ACQUISITION_SOURCE", ["", ...COMPANY_ACQUISITION_SOURCES]),
+  // Free text behind "Other". Stays on the swarm: never read into telemetry.
+  SWARM_ORG_ACQUISITION_DETAIL: (value) =>
+    typeof value === "string" && value.length <= ACQUISITION_DETAIL_MAX
+      ? null
+      : `Invalid SWARM_ORG_ACQUISITION_DETAIL (must be text of at most ${ACQUISITION_DETAIL_MAX} characters)`,
   ...booleanValidators([
     "SWARM_USED_BY_CONSENT",
     "PUBLIC_RANKING_ENABLED",
@@ -883,6 +928,7 @@ const VALIDATED_KEYS: Record<string, ConfigValidator> = {
   ),
   // 0 is meaningful here: "auto-assign nothing this sweep".
   ...integerValidators(["HEARTBEAT_MAX_AUTO_ASSIGN"], 0),
+  ...integerValidators(["RUNNER_PREP_CONCURRENCY"], 1),
   // 0 disables the `latest:...@stable` soak window.
   ...integerValidators(["MODEL_LATEST_SOAK_DAYS"], 0),
   // 0 turns approval auto-cancellation off.
@@ -940,6 +986,9 @@ export function validateConfigEntry(entry: {
   if (keyError) return keyError;
   if (isReservedConfigKey(entry.key)) return reservedKeyError(entry.key).message;
   if (isInternalConfigKey(entry.key)) return internalConfigKeyError(entry.key).message;
+  if (entry.key.toUpperCase() === RBAC_DEFAULT_ROLE_KEY && entry.scope !== "global") {
+    return "RBAC_DEFAULT_ROLE requires global scope";
+  }
   return (
     validateConfigValue(entry.key, entry.value) ?? validateExportToEnv(entry.key, entry.exportToEnv)
   );

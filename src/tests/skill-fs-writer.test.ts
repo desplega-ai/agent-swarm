@@ -73,7 +73,7 @@ describe("writeSkillsToFilesystem", () => {
     const entries = [skillEntry({ name: "multi-skill", content: "# Multi" })];
     const result = writeSkillsToFilesystem(entries, "all", FAKE_HOME);
 
-    expect(result.synced).toBe(5); // claude + pi + codex + opencode + .agents
+    expect(result.synced).toBe(6); // claude + pi + codex + opencode + antigravity + .agents
     expect(existsSync(join(FAKE_HOME, ".claude", "skills", "multi-skill", "SKILL.md"))).toBe(true);
     expect(existsSync(join(FAKE_HOME, ".pi", "agent", "skills", "multi-skill", "SKILL.md"))).toBe(
       true,
@@ -82,6 +82,9 @@ describe("writeSkillsToFilesystem", () => {
     expect(existsSync(join(FAKE_HOME, ".opencode", "skills", "multi-skill", "SKILL.md"))).toBe(
       true,
     );
+    expect(
+      existsSync(join(FAKE_HOME, ".gemini", "config", "skills", "multi-skill", "SKILL.md")),
+    ).toBe(true);
     expect(existsSync(join(FAKE_HOME, ".agents", "skills", "multi-skill", "SKILL.md"))).toBe(true);
   });
 

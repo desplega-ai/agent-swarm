@@ -164,6 +164,24 @@ bunx @desplega.ai/agent-swarm codex-login --api-url https://swarm.example.com
 
 See [Provider Auth: Codex OAuth](/docs/guides/provider-auth/codex-oauth) for the full ChatGPT OAuth flow.
 
+### antigravity-login
+
+Authenticate Google Antigravity (the `antigravity` harness, driving the native `agy` CLI) via OAuth: local browser callback, remote code paste, or import of an existing token file. Stores credentials in the swarm API config store (`antigravity_oauth_<n>`) for deployed workers. Run from your laptop, **not** inside a worker container.
+
+```bash
+bunx @desplega.ai/agent-swarm antigravity-login
+bunx @desplega.ai/agent-swarm antigravity-login --remote --api-url https://swarm.example.com
+bunx @desplega.ai/agent-swarm antigravity-login --from-file
+```
+
+| Option | Description |
+|--------|-------------|
+| `--api-url <url>` | Swarm API URL (default: `MCP_BASE_URL` or `http://localhost:3013`) |
+| `--api-key <key>` | Swarm API key (default: `AGENT_SWARM_API_KEY` or `API_KEY`, falling back to `123123`) |
+| `--slot <n>` | Target pool slot (`0-100`; default: next free slot) |
+| `--remote` | Use remote code paste instead of the local browser callback |
+| `--from-file [path]` | Import an existing `antigravity-oauth-token` file |
+
 ### rbac bootstrap
 
 Seed the built-in RBAC roles and backfill the default role onto any zero-role
@@ -176,8 +194,31 @@ npx @desplega.ai/agent-swarm rbac bootstrap
 agent-swarm rbac bootstrap
 ```
 
-The command accepts exactly the `bootstrap` subcommand. Anything else prints
-help and exits non-zero.
+### rbac match-titles
+
+Report approval roles that do not resolve, and users whose profile title maps
+to an RBAC role they do not hold yet. Without `--apply` it is a dry run and
+changes nothing.
+
+```bash
+agent-swarm rbac match-titles           # dry run: findings + planned role changes
+agent-swarm rbac match-titles --apply   # write the planned role changes
+```
+
+The report has two parts:
+
+- **Approval role findings**: each workflow approval node and pending approval
+  request that names a role which does not exist or lacks `approval.respond`.
+  Templated role names (`{{...}}`) are listed as unchecked.
+- **Users with matching titles**: each titled user's current roles and the
+  roles the title maps to. Merge sources and a change that would remove the
+  last active admin are skipped.
+
+`--apply` re-reads every user before writing and skips any user whose roles
+changed since the report. It needs migration 399.
+
+`rbac` accepts only `bootstrap`, `match-titles` and `match-titles --apply`.
+Anything else prints help and exits non-zero.
 
 ### db-copy
 

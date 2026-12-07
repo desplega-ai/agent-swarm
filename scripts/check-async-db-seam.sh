@@ -74,4 +74,6 @@ if [ -n "$SQLITE_ONLY" ]; then
   exit 1
 fi
 
+bun "$(dirname "$0")/check-boot-transactions.ts" "${ALLOWLIST[@]}"
+
 echo "Async DB seam check passed."

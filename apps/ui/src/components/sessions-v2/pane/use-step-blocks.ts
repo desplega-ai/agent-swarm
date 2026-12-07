@@ -9,7 +9,7 @@ import { useCallback, useLayoutEffect, useSyncExternalStore } from "react";
  * block is open, except the ones a person closed during this On period. Any
  * change of Handoffs forgets those closes.
  */
-export interface StepBlocks {
+interface StepBlocks {
   opened: ReadonlySet<string>;
   /** Blocks closed while Handoffs was On. */
   shut: ReadonlySet<string>;
@@ -19,7 +19,7 @@ export interface StepBlocks {
 
 const EMPTY: StepBlocks = { opened: new Set(), shut: new Set() };
 
-export function isBlockOpen(blocks: StepBlocks, id: string, handoffs: boolean): boolean {
+function isBlockOpen(blocks: StepBlocks, id: string, handoffs: boolean): boolean {
   if (!handoffs) return blocks.opened.has(id);
   return blocks.handoffs !== true || !blocks.shut.has(id);
 }
@@ -30,14 +30,14 @@ function flip(ids: ReadonlySet<string>, id: string): ReadonlySet<string> {
   return next;
 }
 
-export function toggleBlock(blocks: StepBlocks, id: string, handoffs: boolean): StepBlocks {
+function toggleBlock(blocks: StepBlocks, id: string, handoffs: boolean): StepBlocks {
   if (!handoffs) return { ...blocks, opened: flip(blocks.opened, id) };
   const shut = blocks.handoffs === true ? blocks.shut : EMPTY.shut;
   return { ...blocks, shut: flip(shut, id), handoffs: true };
 }
 
 /** After Handoffs changes: forget the closes of the earlier On period. */
-export function syncHandoffs(blocks: StepBlocks, handoffs: boolean): StepBlocks {
+function syncHandoffs(blocks: StepBlocks, handoffs: boolean): StepBlocks {
   return blocks.handoffs === handoffs ? blocks : { ...blocks, shut: EMPTY.shut, handoffs };
 }
 
