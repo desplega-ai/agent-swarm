@@ -75,7 +75,12 @@ function isWakeWorker(agent: Agent, pools: RuntimePool[], now: Date): boolean {
 
 type PoolTaskFields = Pick<
   AgentTask,
-  "routingAffinity" | "routingAffinityInvalid" | "profile" | "modelGroup" | "vcsRepo"
+  | "routingAffinity"
+  | "routingAffinityInvalid"
+  | "profile"
+  | "modelGroup"
+  | "vcsRepo"
+  | "fallbackHops"
 > &
   TaskModelPinFields;
 

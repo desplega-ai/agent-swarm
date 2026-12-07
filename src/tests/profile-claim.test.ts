@@ -29,6 +29,8 @@ import { handlePoll } from "../http/poll";
 import { taskModelPin } from "../tasks/model-pin";
 import { inheritedModelSelection, nextFallback } from "../tasks/worker-follow-up";
 import { registerPollTaskTool } from "../tools/poll-task";
+import { taskActionHandler } from "../tools/task-action";
+import { ownerCtx } from "../tools/task-tool-ctx";
 import { setRequestAuth } from "../utils/request-auth-context";
 
 const TEST_DB_PATH = "./test-profile-claim.sqlite";
@@ -210,6 +212,31 @@ describe("a task's own profile", () => {
     const trigger = await callPoll(claude.id);
     expect(trigger?.taskId).toBe(task.id);
     expect(trigger?.task.resolvedProfile).toBe("claude-opus-high");
+
+    // A cross-harness resume waits for a known match: a worker with no harness
+    // recorded may run the harness the work just left, so it neither polls,
+    // claims nor gets routed the resume while a Claude worker is free.
+    const unknown = await createAgent({ name: "p-pool-unknown", isLead: false, status: "idle" });
+    const free = await worker("p-pool-claude-free", "claude");
+    const resume = await createTaskExtended("cross-harness resume", {
+      profile: "claude-opus-high",
+      fallbackHops: [
+        {
+          from: "codex-sol",
+          profile: "claude-opus-high",
+          errorClass: "model_window",
+          at: new Date().toISOString(),
+          crossHarness: true,
+        },
+      ],
+    });
+    expect(await callPoll(unknown.id)).toBeNull();
+    const claim = await taskActionHandler(ownerCtx({ agentId: unknown.id }), {
+      action: "claim",
+      taskId: resume.id,
+    } as Parameters<typeof taskActionHandler>[1]);
+    expect(claim.ok).toBe(false);
+    expect(await routePoolTasks()).toEqual([{ taskId: resume.id, agentId: free.id }]);
   });
 
   test("a pool task waits for a worker that passes the profile check", async () => {
