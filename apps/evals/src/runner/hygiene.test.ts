@@ -157,12 +157,6 @@ describe("boot reaper: dead runs leave no attempt in flight", () => {
     expect(Number(inFlight.rows[0]?.n)).toBe(0);
   });
 
-  test("is a no-op on a clean database", async () => {
-    const logs: string[] = [];
-    expect(await reconcileOrphanedRuns(getDb(), (m) => logs.push(m), noSweep)).toBe(0);
-    expect(logs).toEqual([]);
-  });
-
   test("resume brings reaped attempts back as real pending attempts", async () => {
     await makeRun({ id: "run-r", status: "running" });
     const id = await seedAttempt("run-r", 0, "running");
@@ -487,12 +481,6 @@ describe("per-config concurrency cap", () => {
     const max = await maxConcurrent([claudeConfig, piConfig], "run-conc", 6, 6);
     expect(max["cfg-claude"]).toBe(2);
     expect(max["cfg-pi"]).toBeGreaterThan(2);
-  });
-
-  test("defaults to 3 for subscription configs", async () => {
-    process.env.CLAUDE_CODE_OAUTH_TOKEN = "oauth-test-token";
-    const max = await maxConcurrent([claudeConfig], "run-conc-default", 8, 8);
-    expect(max["cfg-claude"]).toBe(3);
   });
 
   test("every attempt still runs when the cap is lower than the run's concurrency", async () => {

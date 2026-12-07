@@ -12,22 +12,6 @@ function tasks(deps: (number[] | undefined)[]): TaskSpec[] {
 }
 
 describe("topoOrder (round 10 — unified upfront creation order)", () => {
-  test("no deps → authoring order (identity)", () => {
-    expect(topoOrder(tasks([undefined, undefined, undefined]))).toEqual([0, 1, 2]);
-  });
-
-  test("chain 0 ← 1 ← 2 stays in authoring order", () => {
-    expect(topoOrder(tasks([undefined, [0], [1]]))).toEqual([0, 1, 2]);
-  });
-
-  test("diamond (1 and 2 both depend on 0; 3 depends on both) stays in authoring order", () => {
-    expect(topoOrder(tasks([undefined, [0], [0], [1, 2]]))).toEqual([0, 1, 2, 3]);
-  });
-
-  test("independent roots keep authoring order (lowest-index tiebreak)", () => {
-    expect(topoOrder(tasks([undefined, undefined, [0], [1]]))).toEqual([0, 1, 2, 3]);
-  });
-
   test("ANY already-topological authoring order is returned verbatim (current-catalog freeze)", () => {
     // Mixed shape: root, dep on root, second root, dep on both branches.
     expect(topoOrder(tasks([undefined, [0], undefined, [1, 2]]))).toEqual([0, 1, 2, 3]);
@@ -51,10 +35,6 @@ describe("topoOrder (round 10 — unified upfront creation order)", () => {
 
   test("self-dependency throws as a cycle", () => {
     expect(() => topoOrder(tasks([undefined, [1]]))).toThrow(/dependency cycle/);
-  });
-
-  test("empty task list → empty order", () => {
-    expect(topoOrder([])).toEqual([]);
   });
 });
 

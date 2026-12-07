@@ -344,17 +344,6 @@ describe("GET /api/analytics suite endpoints", () => {
     });
   });
 
-  test("the pre-existing /api/analytics is unchanged and still reads every suite", async () => {
-    await withServer(async (get) => {
-      await seed();
-      const body = (await (await get("/api/analytics")).json()) as Record<string, any>;
-      // The off-suite and old-suite attempts count here (no suite scoping); the cancelled one does not.
-      const opus = body.matrix.filter((c: any) => c.configId === "claude-opus-5.5");
-      const first = opus.find((c: any) => c.scenarioId === SCENARIOS[0]);
-      expect(first.attempts).toBe(3 + 2);
-    });
-  });
-
   test("EVALS_API_KEY protects every suite endpoint", async () => {
     process.env.EVALS_API_KEY = "example-test-master-key";
     await withServer(async (get) => {

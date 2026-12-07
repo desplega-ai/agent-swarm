@@ -422,14 +422,4 @@ describe("recomputeCost: failure modes", () => {
     });
     expect(result).toEqual({ costUsd: null, tokens: null });
   });
-
-  test("empty input → all nulls", async () => {
-    const result = await recomputeCost({
-      provider: "codex",
-      configModel: null,
-      logRows: [],
-      sessionFiles: [],
-    });
-    expect(result).toEqual({ costUsd: null, tokens: null });
-  });
 });

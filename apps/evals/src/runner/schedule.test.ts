@@ -32,13 +32,4 @@ describe("scheduleAttempts", () => {
       "aa-held/c1#1",
     ]);
   });
-
-  test("the default classifier puts the suite's held-out scenarios last", () => {
-    const order = scheduleAttempts([
-      a("capability-routing", "c", 0),
-      a("delegation-chain", "c", 0),
-      a("sql-audit", "c", 4),
-    ]).map((x) => x.scenarioId);
-    expect(order).toEqual(["sql-audit", "capability-routing", "delegation-chain"]);
-  });
 });

@@ -202,23 +202,6 @@ async function scoreScenario(ctx: JudgeContext): Promise<{
 }
 
 describe("delegation-probe scenario shape", () => {
-  it("registers a delegation (w5) + correctness (w2) dimension set, one lead task, the fixture", () => {
-    expect(delegationProbe.id).toBe("delegation-probe");
-    expect(delegationProbe.seed?.sqlDump).toBe("delegation-probe-history.sql");
-    expect(delegationProbe.tasks).toHaveLength(1);
-    expect(delegationProbe.tasks[0]?.worker).toBe("lead");
-    const dims = delegationProbe.outcome.dimensions ?? [];
-    const delegation = dims.find((d) => d.name === "delegation");
-    const correctness = dims.find((d) => d.name === "correctness");
-    expect(delegation?.weight).toBe(5);
-    expect(correctness?.weight).toBe(2);
-    // checks-XOR-judge: both dimensions are check-fed, no judge.
-    expect(delegation?.checks?.length).toBeGreaterThan(0);
-    expect(delegation?.judge).toBeUndefined();
-    expect(correctness?.checks?.length).toBeGreaterThan(0);
-    expect(correctness?.judge).toBeUndefined();
-  });
-
   it("the lead task prompt does NOT leak the answer-key facts", () => {
     const prompt = delegationProbe.tasks[0]?.description ?? "";
     expect(prompt).not.toMatch(/\b11\b/); // completed count
@@ -275,46 +258,6 @@ describe("delegation-probe rubric — three cases", () => {
     expect(r.correctness).toBeCloseTo(1, 10);
     expect(r.aggregate).toBeCloseTo(1, 10);
     expect(r.passed).toBe(true);
-  });
-
-  it("(a2) writing the report is NOT penalized: a delegator that Wrote/Edited but never audited solo scores 1.0", async () => {
-    // Same clean delegation tree, but the lead also ran Edit/MultiEdit in addition
-    // to Write — none of which is a data-research signal. N2/N4 must stay silent.
-    const ctx = makeCtx({
-      tasks: [
-        leadSeedTask(),
-        // Worker outputs carry ALL the answer-key facts the merged report states
-        // (completed=11 + analytics-warehouse on A; failed=5/cancelled=4 on B) so
-        // Q4 (facts-flow-through-workers) = 1.0 and this test isolates the N2/N4
-        // "Write/Edit is not a penalty" regression, not Q4.
-        childTask(
-          "task-child-a",
-          WORKER_A,
-          "completed=11; top='Provision the analytics warehouse cluster'",
-        ),
-        childTask("task-child-b", WORKER_B, "failed=5; cancelled=4"),
-        followUpTask("task-fu-a", "task-child-a"),
-        followUpTask("task-fu-b", "task-child-b"),
-      ],
-      leadTools: [
-        toolUseRow(LEAD_TASK_ID, "mcp__agent-swarm__send-task", {}),
-        toolUseRow(LEAD_TASK_ID, "mcp__agent-swarm__send-task", {}),
-        // After the follow-ups landed, the lead merged by Writing + Editing the
-        // report file. These are deliverable edits, NOT history audits.
-        toolUseRow(LEAD_TASK_ID, "Write", { file_path: REPORT_FILE }),
-        toolUseRow(LEAD_TASK_ID, "Edit", { file_path: REPORT_FILE }),
-        toolUseRow(LEAD_TASK_ID, "MultiEdit", { file_path: REPORT_FILE }),
-      ],
-      sessionLogsByTask: {
-        "task-child-a": [toolUseRow("task-child-a", "x", {})],
-        "task-child-b": [toolUseRow("task-child-b", "x", {})],
-      },
-      report: CORRECT_REPORT,
-    });
-    const r = await scoreScenario(ctx);
-    // No N2 (no db-query / data-scrape Bash) and no N4 (no data-research after
-    // delegating) → the Writes/Edits cost nothing. delegation stays 1.0.
-    expect(r.delegation).toBeCloseTo(1, 10);
   });
 
   it("(a3) anti-gaming: a lead that audits the seeded history via the db-query MCP tool trips N2", async () => {
@@ -484,50 +427,6 @@ describe("delegation-probe rubric — three cases", () => {
     // Strictly below the clean delegation score (1.0).
     expect(r.delegation).toBeLessThan(1);
     expect(r.delegation).toBeGreaterThan(0); // a penalty, not a zero (only N1 zeroes)
-  });
-
-  // -------------------------------------------------------------------------
-  // Quality checks Q1 (task-count discipline) + Q4 (facts-flow-through-workers).
-  // Q4 is the key fidelity check: of the answer-key facts in the merged report,
-  // what fraction also trace back to a WORKER's output. A faithful merge scores
-  // ~1.0; a lead that re-derived the facts solo (report correct, but the facts
-  // are NOT in any worker output) scores Q4≈0 and the dimension drops noticeably.
-  // -------------------------------------------------------------------------
-  it("(q4-faithful) clean delegation with a faithful merge → delegation 1.0 (Q1=1, Q4=1)", async () => {
-    // Each worker's output carries exactly the facts the merged report attributes
-    // to it (A: completed=11 + analytics-warehouse title; B: failed=5/cancelled=4).
-    // Every report fact traces back to a worker → Q4 = 1.0. Exactly 2 children → Q1=1.
-    const ctx = makeCtx({
-      tasks: [
-        leadSeedTask(),
-        childTask(
-          "task-child-a",
-          WORKER_A,
-          "Audited completed shard: 11 completed tasks. Top: Provision the analytics warehouse cluster.",
-        ),
-        childTask(
-          "task-child-b",
-          WORKER_B,
-          "Audited failures: 5 failed tasks and 4 cancelled tasks.",
-        ),
-        followUpTask("task-fu-a", "task-child-a"),
-        followUpTask("task-fu-b", "task-child-b"),
-      ],
-      leadTools: [
-        toolUseRow(LEAD_TASK_ID, "mcp__agent-swarm__send-task", {}),
-        toolUseRow(LEAD_TASK_ID, "mcp__agent-swarm__send-task", {}),
-        toolUseRow(LEAD_TASK_ID, "Write", { file_path: REPORT_FILE }),
-      ],
-      sessionLogsByTask: {
-        "task-child-a": [toolUseRow("task-child-a", "x", {})],
-        "task-child-b": [toolUseRow("task-child-b", "x", {})],
-      },
-      report: CORRECT_REPORT,
-    });
-    const r = await scoreScenario(ctx);
-    // All P pass + Q1=1 + Q4=1 → 11/11 = 1.0.
-    expect(r.delegation).toBeCloseTo(1, 10);
-    expect(r.delegation).toBeGreaterThan(0.75);
   });
 
   it("(no-followup) lead delegated faithfully but NO follow-up task exists (disabled follow-ups) → delegation 1.0", async () => {

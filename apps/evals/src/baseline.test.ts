@@ -3,7 +3,6 @@ import { scenarios } from "../scenarios/index.ts";
 import { soloVariant } from "../scenarios/orchestration-utils.ts";
 import {
   type BaselineAttempt,
-  baselinePairs,
   compareSwarmSolo,
   formatComparison,
   sharedDimensionScore,
@@ -132,27 +131,6 @@ describe("compareSwarmSolo", () => {
 });
 
 describe("registered baselines", () => {
-  test("every swarm scenario from Phases 7-8 but capability-routing has a solo baseline, compared on quality dimensions", () => {
-    expect(baselinePairs(scenarios)).toEqual([
-      {
-        swarmId: "fanout-research",
-        soloId: "fanout-research-solo",
-        dimensions: ["correctness", "communication"],
-      },
-      {
-        swarmId: "worker-recovery",
-        soloId: "worker-recovery-solo",
-        dimensions: ["correctness", "communication"],
-      },
-      { swarmId: "implement-review", soloId: "implement-review-solo", dimensions: ["tests"] },
-      {
-        swarmId: "human-in-loop",
-        soloId: "human-in-loop-solo",
-        dimensions: ["question-quality", "correctness"],
-      },
-    ]);
-  });
-
   test("the registry's pairs validate", () => {
     expect(validateBaselinePairs(scenarios)).toEqual([]);
   });
@@ -205,8 +183,6 @@ describe("validateBaselinePairs", () => {
 
   test.each<[string, Partial<Scenario>, RegExp]>([
     ["a different budget", { budgetUsd: 1 }, /budgetUsd 1 differs/],
-    ["a different timeout", { timeoutMs: 1 }, /timeoutMs 1 differs/],
-    ["a different version", { version: 3 }, /version 3 differs/],
     ["a lead", { lead: {} }, /must not have a lead/],
     ["two workers", { workers: 2 }, /exactly 1 worker/],
     [

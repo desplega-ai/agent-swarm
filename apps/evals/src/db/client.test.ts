@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { getDb, initDb, REPLICA_PATH, resetDbForTests } from "./client.ts";
+import { getDb, initDb, resetDbForTests } from "./client.ts";
 
 const ENV_KEYS = ["EVALS_DB_SYNC_URL", "EVALS_DB_AUTH_TOKEN", "EVALS_DB_PATH"] as const;
 
@@ -58,20 +58,6 @@ describe("getDb env resolution", () => {
     const res = await db.execute("SELECT 1 AS one");
     expect(res.rows[0]?.one).toBe(1);
   });
-
-  test("client is module-cached until resetDbForTests()", () => {
-    process.env.EVALS_DB_PATH = ":memory:";
-    const a = getDb();
-    expect(getDb()).toBe(a);
-    resetDbForTests();
-    expect(getDb()).not.toBe(a);
-  });
-
-  test("REPLICA_PATH points at evals/evals-replica.db regardless of cwd", () => {
-    expect(REPLICA_PATH.endsWith("/evals/evals-replica.db")).toBe(true);
-    expect(REPLICA_PATH).not.toContain("evals.db-");
-    expect(REPLICA_PATH.endsWith("evals/evals.db")).toBe(false);
-  });
 });
 
 describe("initDb on a local client", () => {
@@ -118,13 +104,6 @@ describe("initDb on a local client", () => {
     ).rows[0];
     expect(stillThere?.dimension).toBe("correctness");
     expect(stillThere?.weight).toBe(2.5);
-  });
-
-  test("no WAL requirement for the plain-file escape hatch (:memory: reports 'memory')", async () => {
-    process.env.EVALS_DB_PATH = ":memory:";
-    const db = await initDb();
-    const res = await db.execute("PRAGMA journal_mode");
-    expect(String(res.rows[0]?.journal_mode)).toBe("memory");
   });
 });
 

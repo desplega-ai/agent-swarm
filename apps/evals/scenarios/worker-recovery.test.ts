@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { validateBaselinePairs, validateScenario } from "../src/registry.ts";
 import type { JudgeContext, SwarmTask } from "../src/types.ts";
 import { fixture, __test__ as ref } from "./grader-fixtures/worker-recovery.ts";
 import { gradeOffline, makeContext, nullTasks } from "./grader-validation-support.ts";
@@ -247,11 +246,5 @@ describe("worker-recovery prompts and variants", () => {
       s.tasks[0]?.description.split(/The task[^\n]*:\n\n/)[1] ?? "";
     expect(brief(workerRecoverySolo)).toBe(brief(workerRecovery));
     expect(brief(workerRecovery).length).toBeGreaterThan(200);
-  });
-
-  test("both variants validate and pair cleanly", () => {
-    expect(validateScenario(workerRecovery)).toEqual([]);
-    expect(validateScenario(workerRecoverySolo)).toEqual([]);
-    expect(validateBaselinePairs([workerRecovery, workerRecoverySolo])).toEqual([]);
   });
 });

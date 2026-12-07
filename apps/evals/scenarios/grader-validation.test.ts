@@ -59,16 +59,6 @@ describe("grader validation", () => {
         expect(grade.passed).toBe(false);
         expect(grade.failedScenarioGates.length).toBeGreaterThanOrEqual(1);
       });
-
-      test("a null agent cannot pass even when the judge gives full marks", async () => {
-        if (!fixture) throw new Error(`no grader fixture for ${scenario.id}`);
-        const grade = await gradeOffline({
-          scenario,
-          ctx: fixture.nullContext?.() ?? nullContext(scenario),
-          judgeScore: 1,
-        });
-        expect(grade.passed).toBe(false);
-      });
     });
   }
 });

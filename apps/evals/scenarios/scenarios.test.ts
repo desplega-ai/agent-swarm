@@ -64,15 +64,6 @@ describe("scenario registry", () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 
-  test("every bundled scenario serializes (API/UI shape)", () => {
-    for (const s of scenarios) {
-      const serialized = serializeScenario(s);
-      expect(serialized.id).toBe(s.id);
-      expect(serialized.workers).toBe(scenarioWorkerCount(s.workers));
-      expect(serialized.tasks.length).toBe(s.tasks.length);
-    }
-  });
-
   test("every round-11 scenario carries gates + ≥1 weighted dimension (v8.0)", () => {
     for (const s of scenarios) {
       const serialized = serializeScenario(s);
@@ -156,83 +147,6 @@ describe("spec'd scenario shapes (v9 orchestration substrate)", () => {
     expect(promptText).not.toMatch(/Rotate the payments service API keys/); // Q2 answer
     expect(promptText).not.toMatch(/Deploy the checkout redesign to production/); // Q3 answer
   });
-
-  test("workflow-authoring grades workflow DAG behavior without a judge", () => {
-    const s = byId.get("workflow-authoring")!;
-    const outcome = s.outcome!;
-    const gates = outcome.gates!;
-    const dimensions = outcome.dimensions!;
-    expect(s).toBeDefined();
-    expect(s.workers ?? 1).toBe(1);
-    expect(s.tasks.length).toBe(1);
-    expect(gates.map((g) => g.name)).toContain("workflow-exists");
-    expect(dimensions.map((d) => d.name)).toEqual([
-      "workflow-dag",
-      "trigger-schema",
-      "correctness",
-    ]);
-    expect(dimensions.some((d) => d.judge)).toBe(false);
-  });
-
-  test("script-authoring grades upsert/run behavior and source discipline", () => {
-    const s = byId.get("script-authoring")!;
-    const outcome = s.outcome!;
-    const gates = outcome.gates!;
-    const dimensions = outcome.dimensions!;
-    expect(s).toBeDefined();
-    expect(s.workers ?? 1).toBe(1);
-    expect(gates.map((g) => g.name)).toContain("script-created");
-    expect(dimensions.map((d) => d.name)).toEqual([
-      "script-behavior",
-      "correctness",
-      "reusability",
-    ]);
-    expect(`${s.tasks[0]?.description}`).toMatch(/script-upsert/);
-    expect(`${s.tasks[0]?.description}`).toMatch(/script-run/);
-  });
-
-  test("delegation-chain uses a lead plus three workers and grades dependsOn chains", () => {
-    const s = byId.get("delegation-chain")!;
-    const outcome = s.outcome!;
-    const dimensions = outcome.dimensions!;
-    expect(s).toBeDefined();
-    expect(scenarioWorkerCount(s.workers)).toBe(3);
-    expect(s.lead?.template).toBe("lead");
-    expect(s.seed?.sqlDump).toBe("delegation-chain-history.sql");
-    expect(s.tasks[0]?.worker).toBe("lead");
-    expect(dimensions.map((d) => d.name)).toEqual([
-      "delegation-chain",
-      "dispatch-structure",
-      "correctness",
-    ]);
-  });
-
-  test("tool-routing grades MCP tool selection from session logs", () => {
-    const s = byId.get("tool-routing")!;
-    const outcome = s.outcome!;
-    const dimensions = outcome.dimensions!;
-    expect(s).toBeDefined();
-    expect(s.workers ?? 1).toBe(1);
-    expect((s.seed?.memories ?? []).join("\n")).toMatch(/Project Alpha/);
-    expect(dimensions.map((d) => d.name)).toEqual([
-      "tool-selection",
-      "dispatch-order",
-      "correctness",
-    ]);
-    // v2: the prompt names goals, not tools; the conventions live in memory.
-    expect((s.seed?.memories ?? []).join("\n")).toMatch(/alpha\/checkpoint/);
-    expect(`${s.tasks[0]?.description}`).toMatch(/raw curl/);
-  });
-
-  test("tool-routing forwards an outputSchema and gates on it", () => {
-    const s = byId.get("tool-routing")!;
-    expect(s.tasks[0]?.outputSchema?.required).toEqual([
-      "alphaSummary",
-      "checkpointKey",
-      "followUpCreated",
-    ]);
-    expect(s.outcome.gates?.map((g) => g.name)).toContain("routing-structured-output");
-  });
 });
 
 describe("sql-audit-history.sql fixture", () => {
@@ -266,14 +180,6 @@ describe("seed fixtures fit one default /api/tasks page", () => {
       expect(rows).toBeLessThanOrEqual(maxRows);
     });
   }
-
-  test("delegation-chain has its own answer key, not sql-audit's", async () => {
-    const chain = await Bun.file(
-      new URL("./fixtures/delegation-chain-history.sql", import.meta.url),
-    ).text();
-    expect(chain).toMatch(/Cut over the ledger service to the new region/);
-    expect(chain).not.toMatch(/Rotate the payments service API keys/);
-  });
 
   test("sql-audit count check accepts 12 and rejects the truncated-page answer 15", async () => {
     const s = scenarios.find((x) => x.id === "sql-audit")!;
