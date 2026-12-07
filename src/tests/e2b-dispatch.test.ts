@@ -14,6 +14,7 @@ import {
 import {
   buildImageTemplate,
   buildTrackedShell,
+  deleteTemplate,
   type E2BSandboxInfo,
   e2bSdkConnectionOptions,
   sandboxLogPath,
@@ -240,6 +241,45 @@ describe("E2B dispatch helpers", () => {
         authorization: "Bearer swarm-secret",
       },
     ]);
+  });
+
+  test("deleteTemplate supports dry-run cleanup", async () => {
+    await expect(
+      deleteTemplate({
+        name: "agent-swarm-worker-e2e",
+        e2bEnv: { E2B_API_KEY: "secret" },
+        dryRun: true,
+      }),
+    ).resolves.toMatchObject({
+      exitCode: 0,
+      stdout: "e2b template delete agent-swarm-worker-e2e -y\n",
+    });
+  });
+
+  test("setTemplateVisibility supports dry-run publish and unpublish", async () => {
+    await expect(
+      setTemplateVisibility({
+        name: "agent-swarm-worker-latest",
+        public: true,
+        e2bEnv: { E2B_API_KEY: "secret" },
+        dryRun: true,
+      }),
+    ).resolves.toMatchObject({
+      exitCode: 0,
+      stdout: 'PATCH /v2/templates/agent-swarm-worker-latest {"public":true}\n',
+    });
+
+    await expect(
+      setTemplateVisibility({
+        name: "agent-swarm-worker-latest",
+        public: false,
+        e2bEnv: { E2B_API_KEY: "secret" },
+        dryRun: true,
+      }),
+    ).resolves.toMatchObject({
+      exitCode: 0,
+      stdout: 'PATCH /v2/templates/agent-swarm-worker-latest {"public":false}\n',
+    });
   });
 
   test("setTemplateVisibility updates templates through the E2B API key path", async () => {
