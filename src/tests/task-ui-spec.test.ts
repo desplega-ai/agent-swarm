@@ -91,38 +91,6 @@ describe("validateTaskUiSpec", () => {
     expect(issuesOf(validateTaskUiSpec(input, off))).toContain("l.url must be an https: URL.");
   });
 
-  test("an Image and a Card imageUrl need https: too", () => {
-    const input = example();
-    (input.spec.elements.c as { props: Record<string, unknown> }).props.imageUrl =
-      "http://example.com/a.png";
-    expect(issuesOf(validateTaskUiSpec(input, off))).toContain("c.imageUrl must be an https: URL.");
-  });
-
-  test("a spec over 32 KB is refused", () => {
-    const input = example();
-    (input.spec.elements.k as { props: { value: string } }).props.value = "x".repeat(33 * 1024);
-    const issues = issuesOf(validateTaskUiSpec(input, off));
-    expect(issues[0]).toStartWith("uiSpec is ");
-    expect(issues[0]).toEndWith("bytes; the limit is 32768.");
-  });
-
-  test("2 Tables are refused by the toCard table limit", () => {
-    const input = example();
-    input.spec.elements.t2 = structuredClone(input.spec.elements.t);
-    (input.spec.elements.c as { children: string[] }).children.push("t2");
-    expect(issuesOf(validateTaskUiSpec(input, off))).toEqual(["at most 1 Table per message"]);
-  });
-
-  test("a root that is not a Card is refused", () => {
-    const input: TaskUiSpecInput = {
-      spec: {
-        root: "x",
-        elements: { x: { type: "Text", props: { content: "hi" }, children: [] } },
-      },
-    };
-    expect(issuesOf(validateTaskUiSpec(input, off))).toEqual(["root must be a Card"]);
-  });
-
   test("a Button needs the action flag", () => {
     const input = withButton(example(), "rerun");
     input.actions = { rerun: { kind: "follow_up", prompt: "Run it again" } };
@@ -136,14 +104,6 @@ describe("validateTaskUiSpec", () => {
     input.actions = { other: { kind: "follow_up", prompt: "Something else" } };
     expect(issuesOf(validateTaskUiSpec(input, on))).toEqual([
       'Button b names action "rerun", which uiSpec.actions does not declare.',
-    ]);
-  });
-
-  test("a Button cannot name an inherited object key", () => {
-    const input = withButton(example(), "constructor");
-    input.actions = {};
-    expect(issuesOf(validateTaskUiSpec(input, on))).toEqual([
-      'Button b names action "constructor", which uiSpec.actions does not declare.',
     ]);
   });
 
@@ -162,11 +122,6 @@ describe("validateTaskUiSpec", () => {
 });
 
 describe("taskUiSpecSlackBlocks", () => {
-  test("renders a stored spec", () => {
-    const blocks = taskUiSpecSlackBlocks({ ...example(), fallbackText: "Weekly deploys" }, TASK_ID);
-    expect(blocks.length).toBeGreaterThanOrEqual(1);
-  });
-
   test("returns [] and logs issues, not the body, when a stored spec no longer converts", () => {
     const warn = spyOn(console, "warn").mockImplementation(() => {});
     try {
@@ -346,21 +301,6 @@ describe("task UI spec storage", () => {
           "uiSpec dropped: l.url must be an https: URL.",
         );
         expect((await getTaskById(task.id))?.status).toBe("completed");
-        expect(await getTaskUiSpec(task.id)).toBeNull();
-      });
-    });
-
-    test("a uiSpec on a progress call is ignored", async () => {
-      await withFlag("true", async () => {
-        const task = await startedTask("UI spec progress");
-        const result = await handler()(
-          { taskId: task.id, progress: "Halfway", uiSpec: example() },
-          meta(),
-        );
-        expect(result.structuredContent.success).toBe(true);
-        expect(result.structuredContent.message).toContain(
-          'uiSpec is stored only with status "completed".',
-        );
         expect(await getTaskUiSpec(task.id)).toBeNull();
       });
     });

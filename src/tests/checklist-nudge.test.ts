@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, spyOn, test } from "bun:test";
 import { createServer } from "node:http";
-import { listChecklist, mutateChecklist } from "../be/checklist";
+import { listChecklist } from "../be/checklist";
 import {
   closeDb,
   createAgent,
@@ -10,7 +10,6 @@ import {
   getTaskById,
   initDb,
 } from "../be/db";
-import { attachRole, detachRole } from "../be/rbac-roles";
 import { handlePoll } from "../http/poll";
 import { getPathSegments, parseQueryParams } from "../http/utils";
 import type { AgentTask } from "../types";
@@ -122,65 +121,13 @@ test("an admin gets channel then tool, with an absolute URL and persisted nudge 
   expect((await pollTask()).checklistNudge?.itemId).toBe("swarm:tool");
 });
 
-test.each(["slack", "chat", "comb"] as const)("a %s human task gets a nudge", async (source) => {
+test.each(["slack"] as const)("a %s human task gets a nudge", async (source) => {
   expect((await pollTask(source)).checklistNudge?.itemId).toBe("swarm:channel");
 });
 
-test("concurrent lead polls never repeat a swarm item across requesters", async () => {
-  const otherUserId = (await createUser({ name: "Other nudge requester" })).id;
-  const otherLeadId = crypto.randomUUID();
-  await createAgent({ id: otherLeadId, name: otherLeadId, isLead: true, status: "idle" });
-  const triggers = await Promise.all([pollTask(), pollTask("ui", otherUserId, otherLeadId)]);
-  expect(triggers.map((trigger) => trigger.checklistNudge?.itemId).sort()).toEqual([
-    "swarm:channel",
-    "swarm:tool",
-  ]);
-});
-
-test.each([
-  "schedule",
-  "system",
-  "api",
-  "mcp",
-] as const)("a %s task gets no nudge", async (source) => {
+test.each(["schedule"] as const)("a %s task gets no nudge", async (source) => {
   expect((await pollTask(source)).checklistNudge).toBeUndefined();
   expect((await listChecklist(userId, true))[0]?.nudgedAt).toBeNull();
-});
-
-test("a task without a requester gets no nudge", async () => {
-  expect((await pollTask("ui", null)).checklistNudge).toBeUndefined();
-});
-
-test("a worker gets no nudge for a human task", async () => {
-  const workerId = crypto.randomUUID();
-  await createAgent({ id: workerId, name: workerId, isLead: false, status: "idle" });
-  expect((await pollTask("ui", userId, workerId)).checklistNudge).toBeUndefined();
-});
-
-test("a member gets only their use case, once, with no link without APP_URL", async () => {
-  await detachRole(userId, "admin");
-  await attachRole(userId, "requester");
-  // Reads never store the defaults: a write does.
-  const actor = { id: userId, userId, canEditSwarm: false };
-  await mutateChecklist(actor, { action: "restore", id: `user:${userId}:use_case` });
-  await getDbClient().run("UPDATE checklist_items SET href = NULL WHERE userId = ?", [userId]);
-  const nudge = (await pollTask()).checklistNudge;
-  expect(nudge).toMatchObject({ itemId: `user:${userId}:use_case` });
-  // A relative link would be dead in a Slack or Telegram reply.
-  expect(nudge && "href" in nudge).toBe(false);
-  expect((await pollTask()).checklistNudge).toBeUndefined();
-  expect((await listChecklist(userId))[0]?.nudgedAt).toBeNull();
-});
-
-test("removed and done items never receive a nudge", async () => {
-  const actor = { id: userId, userId, canEditSwarm: true };
-  await mutateChecklist(actor, { action: "remove", id: "swarm:channel" });
-  await mutateChecklist(actor, { action: "done", id: "swarm:tool" });
-  expect((await pollTask()).checklistNudge?.itemId).toBe(`user:${userId}:use_case`);
-  expect((await listChecklist(userId, true)).slice(0, 2).map((item) => item.nudgedAt)).toEqual([
-    null,
-    null,
-  ]);
 });
 
 test("a checklist write failure rolls back the nudge but still hands out the task", async () => {

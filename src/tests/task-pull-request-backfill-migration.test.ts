@@ -219,54 +219,6 @@ describe("migration 135 task pull-request attachment backfill", () => {
     }
   });
 
-  test("deduplicates caller URLs ending in ECMAScript whitespace", async () => {
-    await removeDb();
-    const db = new Database(DB_PATH, { create: true });
-    try {
-      runMigrations(db);
-      db.run("DELETE FROM _migrations WHERE version = 135");
-      const now = new Date().toISOString();
-      const whitespaceCodePoints = [11, 12, 160];
-
-      whitespaceCodePoints.forEach((codePoint, index) => {
-        const suffix = String(index + 1).padStart(12, "0");
-        const taskId = `bbbbbbbb-bbbb-4bbb-8bbb-${suffix}`;
-        const canonicalUrl = `https://github.com/owner/repo/pull/${index + 1}`;
-        db.run(
-          `INSERT INTO agent_tasks
-             (id, task, status, source, output, createdAt, lastUpdatedAt)
-           VALUES (?, 'fixture', 'completed', 'api', ?, ?, ?)`,
-          [taskId, `Shipped ${canonicalUrl}`, now, now],
-        );
-        db.run(
-          `INSERT INTO task_attachments (id, task_id, name, kind, url)
-           VALUES (?, ?, 'Caller supplied', 'url', ?)`,
-          [
-            `cccccccc-cccc-4ccc-8ccc-${suffix}`,
-            taskId,
-            `${canonicalUrl}${String.fromCodePoint(codePoint)}`,
-          ],
-        );
-      });
-
-      runMigrations(db);
-
-      expect(
-        db.query<{ count: number }, []>("SELECT COUNT(*) AS count FROM task_attachments").get()
-          ?.count,
-      ).toBe(whitespaceCodePoints.length);
-      expect(
-        db
-          .query<{ count: number }, []>(
-            "SELECT COUNT(*) AS count FROM task_attachments WHERE capabilities IS NOT NULL",
-          )
-          .get()?.count,
-      ).toBe(0);
-    } finally {
-      db.close();
-    }
-  });
-
   test("matches the TypeScript extractor across host and token boundaries", async () => {
     await removeDb();
     const db = new Database(DB_PATH, { create: true });

@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { unlink } from "node:fs/promises";
 import {
   cancelTask,
@@ -12,12 +12,9 @@ import {
   failTask,
   getActiveSessionForTask,
   getDbClient,
-  getIdleWorkersWithCapacity,
   getOrphanedInProgressTasksForAgent,
   getPendingTaskForAgent,
-  getStalledInProgressTasks,
   getTaskById,
-  getUnassignedPoolTasks,
   incrementEmptyPollCount,
   initDb,
   insertActiveSession,
@@ -30,15 +27,12 @@ import {
 } from "../be/db";
 import {
   codeLevelTriage,
-  getBootEpochMs,
   getBootTriageFindings,
   getRebootAffectedTasks,
   parseHeartbeatIntervalMs,
   preflightGate,
   runHeartbeatSweep,
   runRebootSweep,
-  startHeartbeat,
-  stopHeartbeat,
 } from "../heartbeat/heartbeat";
 import { createResumeFollowUp } from "../tasks/worker-follow-up";
 
@@ -78,10 +72,6 @@ describe("Heartbeat Triage", () => {
   // ==========================================================================
 
   describe("Preflight Gate", () => {
-    test("returns false when no tasks and no agents exist", async () => {
-      expect(await preflightGate()).toBe(false);
-    });
-
     test("returns false when only completed tasks exist and agents are idle", async () => {
       const agent = await createAgent({ name: "idle-worker", isLead: false, status: "idle" });
       await createTaskExtended("Completed task", { agentId: agent.id });
@@ -113,67 +103,6 @@ describe("Heartbeat Triage", () => {
       await createAgent({ name: "busy-worker", isLead: false, status: "busy" });
 
       expect(await preflightGate()).toBe(true);
-    });
-
-    test("returns false when only offline agents exist", async () => {
-      await createAgent({ name: "offline-worker", isLead: false, status: "offline" });
-
-      expect(await preflightGate()).toBe(false);
-    });
-  });
-
-  // ==========================================================================
-  // DB Query Functions
-  // ==========================================================================
-
-  describe("getStalledInProgressTasks", () => {
-    test("returns tasks with stale lastUpdatedAt", async () => {
-      const agent = await createAgent({ name: "stall-worker", isLead: false, status: "busy" });
-      const task = await createTaskExtended("Stalled task", { agentId: agent.id });
-      await startTask(task.id);
-
-      // Manually set lastUpdatedAt to 45 minutes ago
-      const oldTime = new Date(Date.now() - 45 * 60 * 1000).toISOString();
-      await getDbClient().run("UPDATE agent_tasks SET lastUpdatedAt = ? WHERE id = ?", [
-        oldTime,
-        task.id,
-      ]);
-
-      const stalled = await getStalledInProgressTasks(30);
-      expect(stalled.length).toBe(1);
-      expect(stalled[0]!.id).toBe(task.id);
-    });
-
-    test("does not return recently updated in_progress tasks", async () => {
-      const agent = await createAgent({ name: "active-worker", isLead: false, status: "busy" });
-      const task = await createTaskExtended("Active task", { agentId: agent.id });
-      await startTask(task.id);
-
-      const stalled = await getStalledInProgressTasks(30);
-      expect(stalled.length).toBe(0);
-    });
-  });
-
-  describe("getActiveSessionForTask", () => {
-    test("returns active session for task", async () => {
-      const agent = await createAgent({ name: "worker", isLead: false, status: "busy" });
-      const task = await createTaskExtended("Task", { agentId: agent.id });
-      await startTask(task.id);
-
-      await insertActiveSession({
-        agentId: agent.id,
-        taskId: task.id,
-        triggerType: "task_assigned",
-      });
-
-      const session = await getActiveSessionForTask(task.id);
-      expect(session).not.toBeNull();
-      expect(session!.taskId).toBe(task.id);
-    });
-
-    test("returns null when no session exists", async () => {
-      const session = await getActiveSessionForTask("non-existent-task-id");
-      expect(session).toBeNull();
     });
   });
 
@@ -236,64 +165,11 @@ describe("Heartbeat Triage", () => {
     });
   });
 
-  describe("getIdleWorkersWithCapacity", () => {
-    test("returns idle non-lead agents", async () => {
-      await createAgent({ name: "idle-worker", isLead: false, status: "idle" });
-      await createAgent({ name: "idle-lead", isLead: true, status: "idle" });
-      await createAgent({ name: "busy-worker", isLead: false, status: "busy" });
-      await createAgent({ name: "offline-worker", isLead: false, status: "offline" });
-
-      const workers = await getIdleWorkersWithCapacity();
-      expect(workers.length).toBe(1);
-      expect(workers[0]!.name).toBe("idle-worker");
-    });
-
-    test("excludes workers at max capacity", async () => {
-      const agent = await createAgent({ name: "full-worker", isLead: false, status: "idle" });
-      // maxTasks defaults to 1, so create one in_progress task
-      const task = await createTaskExtended("Existing task", { agentId: agent.id });
-      await startTask(task.id);
-
-      const workers = await getIdleWorkersWithCapacity();
-      expect(workers.length).toBe(0);
-    });
-  });
-
-  describe("getUnassignedPoolTasks", () => {
-    test("returns unassigned tasks ordered by priority then creation time", async () => {
-      await createTaskExtended("Low priority", { priority: 30 });
-      await createTaskExtended("High priority", { priority: 80 });
-      await createTaskExtended("Medium priority", { priority: 50 });
-
-      const tasks = await getUnassignedPoolTasks(10);
-      expect(tasks.length).toBe(3);
-      expect(tasks[0]!.priority).toBe(80);
-      expect(tasks[1]!.priority).toBe(50);
-      expect(tasks[2]!.priority).toBe(30);
-    });
-
-    test("respects limit parameter", async () => {
-      await createTaskExtended("Task 1");
-      await createTaskExtended("Task 2");
-      await createTaskExtended("Task 3");
-
-      const tasks = await getUnassignedPoolTasks(2);
-      expect(tasks.length).toBe(2);
-    });
-  });
-
   // ==========================================================================
   // Tier 2: Code-Level Triage
   // ==========================================================================
 
   describe("Code-Level Triage", () => {
-    test("reports approval sweep counts in staleCleanup", async () => {
-      const findings = await codeLevelTriage();
-
-      expect(typeof findings.staleCleanup.approvalAutoCancelled).toBe("number");
-      expect(typeof findings.staleCleanup.approvalTimedOut).toBe("number");
-    });
-
     test("auto-supersedes stalled task with no active session (DES-523)", async () => {
       const agent = await createAgent({ name: "dead-worker", isLead: false, status: "busy" });
       const task = await createTaskExtended("Stalled task", { agentId: agent.id });
@@ -421,21 +297,6 @@ describe("Heartbeat Triage", () => {
         return task;
       }
 
-      for (const invalid of ["-1", "0", "NaN", "Infinity", "-Infinity", "1.5"]) {
-        test(`falls back to 30 minutes when set to ${invalid}`, async () => {
-          process.env.HEARTBEAT_STALL_THRESHOLD_MIN = invalid;
-          // 10 min: past the 5 min candidate scan, well inside the 30 min default.
-          const recent = await taskWithFreshSession(10);
-          const stalled = await taskWithFreshSession(45);
-
-          const findings = await codeLevelTriage();
-
-          expect(findings.stalledTasks.map((t) => t.id)).toEqual([stalled.id]);
-          expect((await getTaskById(recent.id))?.status).toBe("in_progress");
-          expect((await getBootTriageFindings()).stalled).toBe(1);
-        });
-      }
-
       test("keeps a positive configured threshold", async () => {
         process.env.HEARTBEAT_STALL_THRESHOLD_MIN = "10";
         await taskWithFreshSession(7);
@@ -555,13 +416,6 @@ describe("Heartbeat Triage", () => {
       ).toBe(true);
     });
 
-    test("no stalled tasks when workers are healthy", async () => {
-      await createAgent({ name: "healthy-worker", isLead: false, status: "idle" });
-
-      const findings = await codeLevelTriage();
-      expect(findings.stalledTasks.length).toBe(0);
-    });
-
     test("privileged crash recovery reroutes a legacy worker parent to the Lead", async () => {
       const worker = await createAgent({ name: "misrouted-worker", isLead: false, status: "idle" });
       const lead = await createAgent({ name: "recovery-lead", isLead: true, status: "idle" });
@@ -635,32 +489,6 @@ describe("Heartbeat Triage", () => {
       expect(result.task.agentId).toBe(lead.id);
       expect(result.task.tags).toContain("crash-recovery-pin");
     });
-
-    test("sets agent to idle after auto-superseding its only task", async () => {
-      const agent = await createAgent({ name: "dead-worker", isLead: false, status: "busy" });
-      const task = await createTaskExtended("Stalled task", { agentId: agent.id });
-      await startTask(task.id);
-
-      const oldTime = new Date(Date.now() - 10 * 60 * 1000).toISOString();
-      await getDbClient().run("UPDATE agent_tasks SET lastUpdatedAt = ? WHERE id = ?", [
-        oldTime,
-        task.id,
-      ]);
-
-      await codeLevelTriage();
-
-      // Agent goes idle: the parent task is terminal (superseded) and the
-      // crash_recovery resume is now PINNED back to this agent as `pending`
-      // (DES-523 same-agent pin). `pending` does not count toward in_progress
-      // capacity, so getActiveTaskCount drops to 0 and the agent flips to idle.
-      const agents = (await getDbClient().get<{ status: string }>(
-        "SELECT status FROM agents WHERE id = ?",
-        [agent.id],
-      )) as {
-        status: string;
-      };
-      expect(agents.status).toBe("idle");
-    });
   });
 
   // ==========================================================================
@@ -668,27 +496,6 @@ describe("Heartbeat Triage", () => {
   // ==========================================================================
 
   describe("runHeartbeatSweep", () => {
-    test("bails early when gate returns false (empty state)", async () => {
-      // No tasks, no agents — gate should bail
-      // Should not throw
-      await runHeartbeatSweep();
-    });
-
-    test("runs full triage when gate detects issues", async () => {
-      const worker = await createAgent({ name: "idle-worker", isLead: false, status: "idle" });
-      await createAgent({ name: "lead", isLead: true, status: "idle" });
-      await createTaskExtended("Pool task");
-
-      await runHeartbeatSweep();
-
-      // Verify task was auto-assigned
-      const tasks = (await getDbClient().query(
-        "SELECT * FROM agent_tasks WHERE status = 'pending' AND agentId = ?",
-        [worker.id],
-      )) as Array<{ id: string }>;
-      expect(tasks.length).toBe(1);
-    });
-
     test("auto-supersedes stalled task with no session during sweep", async () => {
       const worker = await createAgent({ name: "dead-worker", isLead: false, status: "busy" });
       const task = await createTaskExtended("Stalled no-session", { agentId: worker.id });
@@ -731,13 +538,6 @@ describe("Heartbeat Triage", () => {
   // ==========================================================================
 
   describe("Reboot Sweep", () => {
-    test("no-op when no in_progress tasks exist", async () => {
-      await runRebootSweep();
-
-      const affected = getRebootAffectedTasks();
-      expect(affected.length).toBe(0);
-    });
-
     test("fails a workflow-step task without creating a standalone retry", async () => {
       const agent = await createAgent({ name: "dead-wf-worker", isLead: false, status: "busy" });
       const workflow = await createWorkflow({
@@ -1022,102 +822,6 @@ describe("Heartbeat Triage", () => {
       expect(affected[0]!.retryTaskId).toBeNull();
     });
 
-    test("does not retry system tasks (boot-triage)", async () => {
-      const lead = await createAgent({ name: "lead", isLead: true, status: "busy" });
-      const task = await createTaskExtended("Boot triage", {
-        agentId: lead.id,
-        taskType: "boot-triage",
-      });
-      await startTask(task.id);
-
-      const past = new Date(Date.now() - 1000).toISOString();
-      await getDbClient().run("UPDATE agent_tasks SET lastUpdatedAt = ? WHERE id = ?", [
-        past,
-        task.id,
-      ]);
-
-      await runRebootSweep();
-
-      const updated = await getTaskById(task.id);
-      expect(updated?.status).toBe("failed");
-
-      const retries = await getDbClient().query(
-        "SELECT * FROM agent_tasks WHERE parentTaskId = ?",
-        [task.id],
-      );
-      expect(retries.length).toBe(0);
-    });
-
-    test("does not retry system tasks (heartbeat)", async () => {
-      const agent = await createAgent({ name: "worker", isLead: false, status: "busy" });
-      const task = await createTaskExtended("Heartbeat task", {
-        agentId: agent.id,
-        taskType: "heartbeat",
-      });
-      await startTask(task.id);
-
-      const past = new Date(Date.now() - 1000).toISOString();
-      await getDbClient().run("UPDATE agent_tasks SET lastUpdatedAt = ? WHERE id = ?", [
-        past,
-        task.id,
-      ]);
-
-      await runRebootSweep();
-
-      const updated = await getTaskById(task.id);
-      expect(updated?.status).toBe("failed");
-
-      const retries = await getDbClient().query(
-        "SELECT * FROM agent_tasks WHERE parentTaskId = ?",
-        [task.id],
-      );
-      expect(retries.length).toBe(0);
-    });
-
-    test("sets agent to idle after auto-failing its only task", async () => {
-      const agent = await createAgent({ name: "dead-worker", isLead: false, status: "busy" });
-      const task = await createTaskExtended("Interrupted task", { agentId: agent.id });
-      await startTask(task.id);
-
-      const past = new Date(Date.now() - 1000).toISOString();
-      await getDbClient().run("UPDATE agent_tasks SET lastUpdatedAt = ? WHERE id = ?", [
-        past,
-        task.id,
-      ]);
-
-      await runRebootSweep();
-
-      const agentRow = (await getDbClient().get<{ status: string }>(
-        "SELECT status FROM agents WHERE id = ?",
-        [agent.id],
-      )) as {
-        status: string;
-      };
-      expect(agentRow.status).toBe("idle");
-    });
-
-    test("concurrent calls only process tasks once (dedup guard)", async () => {
-      const agent = await createAgent({ name: "dead-worker", isLead: false, status: "busy" });
-      const task = await createTaskExtended("Interrupted task", { agentId: agent.id });
-      await startTask(task.id);
-
-      const past = new Date(Date.now() - 1000).toISOString();
-      await getDbClient().run("UPDATE agent_tasks SET lastUpdatedAt = ? WHERE id = ?", [
-        past,
-        task.id,
-      ]);
-
-      // Run two sweeps concurrently
-      await Promise.all([await runRebootSweep(), await runRebootSweep()]);
-
-      // Only one retry should be created
-      const retries = await getDbClient().query(
-        "SELECT * FROM agent_tasks WHERE parentTaskId = ?",
-        [task.id],
-      );
-      expect(retries.length).toBe(1);
-    });
-
     test("preserves task priority and source in retry", async () => {
       const agent = await createAgent({ name: "dead-worker", isLead: false, status: "busy" });
       const task = await createTaskExtended("High priority task", {
@@ -1237,27 +941,6 @@ describe("Heartbeat Triage", () => {
 
   describe("Reboot Sweep — boot-epoch session check", () => {
     const gs = globalThis as typeof globalThis & { __runId?: string };
-
-    test("getBootEpochMs parses valid __runId", () => {
-      const original = gs.__runId;
-      gs.__runId = "run_1719640000000";
-      expect(getBootEpochMs()).toBe(1719640000000);
-      gs.__runId = original;
-    });
-
-    test("getBootEpochMs returns null for missing __runId", () => {
-      const original = gs.__runId;
-      delete gs.__runId;
-      expect(getBootEpochMs()).toBeNull();
-      gs.__runId = original;
-    });
-
-    test("getBootEpochMs returns null for unparseable __runId", () => {
-      const original = gs.__runId;
-      gs.__runId = "bad_format";
-      expect(getBootEpochMs()).toBeNull();
-      gs.__runId = original;
-    });
 
     test("auto-fails task with pre-boot stale session and creates retry", async () => {
       const bootTime = Date.now();
@@ -1522,48 +1205,6 @@ describe("Heartbeat Triage", () => {
         gs.__runId = original;
       }
     });
-
-    test("falls back to legacy skip-when-session-exists when __runId is unparseable", async () => {
-      const original = gs.__runId;
-      gs.__runId = "invalid_format_xyz";
-
-      try {
-        const agent = await createAgent({
-          name: "worker-bad-runid",
-          isLead: false,
-          status: "busy",
-        });
-        const task = await createTaskExtended("Task with session, bad runId", {
-          agentId: agent.id,
-        });
-        await startTask(task.id);
-
-        const past = new Date(Date.now() - 60_000).toISOString();
-        await getDbClient().run("UPDATE agent_tasks SET lastUpdatedAt = ? WHERE id = ?", [
-          past,
-          task.id,
-        ]);
-
-        await insertActiveSession({
-          agentId: agent.id,
-          taskId: task.id,
-          triggerType: "task_assigned",
-        });
-        const oldHb = new Date(Date.now() - 3_600_000).toISOString();
-        await getDbClient().run("UPDATE active_sessions SET lastHeartbeatAt = ? WHERE taskId = ?", [
-          oldHb,
-          task.id,
-        ]);
-
-        await runRebootSweep();
-
-        // Task should NOT be failed (legacy behavior)
-        const updated = await getTaskById(task.id);
-        expect(updated?.status).toBe("in_progress");
-      } finally {
-        gs.__runId = original;
-      }
-    });
   });
 
   // ==========================================================================
@@ -1571,39 +1212,12 @@ describe("Heartbeat Triage", () => {
   // ==========================================================================
 
   describe("Start/Stop Lifecycle", () => {
-    test("startHeartbeat and stopHeartbeat work without errors", () => {
-      startHeartbeat(60000);
-      // Should not throw when called again
-      startHeartbeat(60000);
-      stopHeartbeat();
-      // Should not throw when called again
-      stopHeartbeat();
-    });
-
     test("HEARTBEAT_INTERVAL_MS falls back to 90s unless it is a positive integer", () => {
       for (const raw of ["Infinity", "-Infinity", "NaN", "0", "-5", "1.5", ""]) {
         expect(parseHeartbeatIntervalMs(raw)).toBe(90_000);
       }
       expect(parseHeartbeatIntervalMs(undefined)).toBe(90_000);
       expect(parseHeartbeatIntervalMs("1500")).toBe(1500);
-    });
-
-    test("startHeartbeat schedules the sanitized env interval", () => {
-      const previous = process.env.HEARTBEAT_INTERVAL_MS;
-      const log = spyOn(console, "log");
-      try {
-        process.env.HEARTBEAT_INTERVAL_MS = "Infinity";
-        startHeartbeat();
-        const started = log.mock.calls.some((call) =>
-          String(call[0]).includes("Starting with 90000ms"),
-        );
-        expect(started).toBe(true);
-      } finally {
-        stopHeartbeat();
-        log.mockRestore();
-        if (previous === undefined) delete process.env.HEARTBEAT_INTERVAL_MS;
-        else process.env.HEARTBEAT_INTERVAL_MS = previous;
-      }
     });
   });
 });

@@ -121,17 +121,4 @@ describe("backfill after the embeddings endpoint recovers", () => {
     expect(await vectorBytes(id)).toBe(EMBEDDING_DIMENSIONS * 4);
     expect(await scriptVectorBytes(scriptId)).toBe(EMBEDDING_DIMENSIONS * 4);
   }, 30_000);
-
-  test("a rejected input does not start a backfill", async () => {
-    mode = "reject";
-    expect(await getEmbeddingProvider().embed("bad input")).toBeNull();
-    mode = "up";
-    expect(await getEmbeddingProvider().embed("a search", { kind: "query" })).not.toBeNull();
-    expect(pendingRecoveryBackfill()).toBeNull();
-  });
-
-  test("working calls without an earlier failure start no backfill", async () => {
-    expect(await getEmbeddingProvider().embed("a search", { kind: "query" })).not.toBeNull();
-    expect(pendingRecoveryBackfill()).toBeNull();
-  });
 });

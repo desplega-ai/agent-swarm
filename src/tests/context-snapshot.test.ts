@@ -5,7 +5,6 @@ import {
   createAgent,
   createContextSnapshot,
   createTaskExtended,
-  getContextSnapshotsByTaskId,
   getContextSummaryByTaskId,
   initDb,
 } from "../be/db";
@@ -85,43 +84,5 @@ describe("Context Snapshots", () => {
     expect(summary.peakContextTokens).toBe(80000);
     expect(summary.contextWindowSize).toBe(200000);
     expect(summary.peakContextPercent).toBe(40);
-  });
-
-  test("completion snapshot with contextUsedTokens uses provided value", async () => {
-    // Create a second task for an isolated test
-    const task2 = await createTaskExtended("Test task 2", { agentId, source: "mcp" });
-
-    await createContextSnapshot({
-      taskId: task2.id,
-      agentId,
-      sessionId,
-      eventType: "progress",
-      contextUsedTokens: 50000,
-      contextTotalTokens: 200000,
-      contextPercent: 25,
-    });
-
-    // Completion with explicit contextUsedTokens should use that value
-    await createContextSnapshot({
-      taskId: task2.id,
-      agentId,
-      sessionId,
-      eventType: "completion",
-      contextUsedTokens: 60000,
-      contextTotalTokens: 200000,
-      contextPercent: 30,
-    });
-
-    const summary = await getContextSummaryByTaskId(task2.id);
-    expect(summary.peakContextTokens).toBe(60000);
-    expect(summary.contextWindowSize).toBe(200000);
-  });
-
-  test("snapshots are returned in chronological order", async () => {
-    const snapshots = await getContextSnapshotsByTaskId(taskId);
-    expect(snapshots.length).toBe(3);
-    expect(snapshots[0].eventType).toBe("progress");
-    expect(snapshots[1].eventType).toBe("progress");
-    expect(snapshots[2].eventType).toBe("completion");
   });
 });

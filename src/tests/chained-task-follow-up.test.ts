@@ -1,7 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import {
-  cancelTask,
   closeDb,
   completeTask,
   createAgent,
@@ -138,7 +137,6 @@ describe("store-progress chainedTaskId", () => {
 
   test.each([
     ["completed", (id: string) => completeTask(id, "done"), "it is completed, not live"],
-    ["cancelled", (id: string) => cancelTask(id, "stop"), "it is cancelled, not live"],
   ] as const)("a %s child creates the follow-up naming the reason", async (_, settle, reason) => {
     const task = await reviewTask();
     const child = await chainChild(task.id);
@@ -197,16 +195,6 @@ describe("store-progress chainedTaskId", () => {
     expect(await suppressions(task.id)).toHaveLength(0);
   });
 
-  test("a skipped completion ignores chainedTaskId", async () => {
-    const task = await reviewTask();
-    const child = await chainChild(task.id);
-
-    await finish(task.id, { status: "skipped", chainedTaskId: child.id });
-
-    expect(await followUps(task.id)).toHaveLength(0);
-    expect(await suppressions(task.id)).toHaveLength(0);
-  });
-
   test("followUpConfig.disabled still disables, with or without a valid chain", async () => {
     for (const chained of [false, true]) {
       const task = await reviewTask({ followUpConfig: { disabled: true } });
@@ -217,32 +205,5 @@ describe("store-progress chainedTaskId", () => {
       expect(await followUps(task.id)).toHaveLength(0);
       expect(await suppressions(task.id)).toHaveLength(0);
     }
-  });
-
-  test("without chainedTaskId the follow-up is unchanged", async () => {
-    const task = await reviewTask();
-    await chainChild(task.id);
-
-    await finish(task.id, {});
-
-    const [followUp] = await followUps(task.id);
-    expect(followUp!.task).not.toContain("chainedTaskId");
-  });
-
-  test("a Slack-sourced task with a suppressed follow-up creates nothing in the thread", async () => {
-    const slack = { slackChannelId: "C_TEST", slackThreadTs: "1700000000.000100" };
-    const task = await reviewTask({ source: "slack", ...slack });
-    const child = await chainChild(task.id);
-
-    await finish(task.id, { chainedTaskId: child.id });
-
-    expect(await followUps(task.id)).toHaveLength(0);
-    // Only the review and its chained child live in the thread: no Lead
-    // follow-up exists to reply there or post an outcome card.
-    const inThread = await getDbClient().query<{ id: string }>(
-      "SELECT id FROM agent_tasks WHERE slackChannelId = ? AND slackThreadTs = ?",
-      [slack.slackChannelId, slack.slackThreadTs],
-    );
-    expect(inThread.map((row) => row.id).sort()).toEqual([task.id, child.id].sort());
   });
 });

@@ -60,7 +60,7 @@ export function stripSiblingBlock(description: string): string {
   return before ? `${before}\n\n${after}` : after;
 }
 
-export function truncateForBlock(s: string, max: number = DESCRIPTION_TRUNCATE): string {
+function truncateForBlock(s: string, max: number = DESCRIPTION_TRUNCATE): string {
   if (typeof s !== "string") return "";
   // Collapse any embedded newlines so each sibling stays on one rendered line
   // (the description follows the bullet on its own continuation line).
@@ -87,7 +87,7 @@ export function formatRelativeTime(then: string | number | Date, now: number = D
  * Render the sibling-tasks block. Returns "" when there are no siblings so
  * callers can unconditionally prepend the result.
  */
-export function renderSiblingBlock(
+function renderSiblingBlock(
   contextKey: string,
   siblings: SiblingTaskInfo[],
   now: number = Date.now(),

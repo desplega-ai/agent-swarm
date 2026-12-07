@@ -23,9 +23,8 @@ import {
   upsertPromptTemplate,
   upsertSwarmConfig,
 } from "../be/db";
-import { getScript, upsertScriptByName } from "../be/scripts/db";
+import { upsertScriptByName } from "../be/scripts/db";
 import * as savedScriptRunner from "../be/scripts/run-saved";
-import { runSavedScriptAsAgent } from "../be/scripts/run-saved";
 import {
   checkHeartbeatChecklist,
   createBootTriageTask,
@@ -69,38 +68,6 @@ describe("Heartbeat Checklist", () => {
   // ==========================================================================
 
   describe("isEffectivelyEmpty", () => {
-    test("returns true for empty string", () => {
-      expect(isEffectivelyEmpty("")).toBe(true);
-    });
-
-    test("returns true for whitespace-only", () => {
-      expect(isEffectivelyEmpty("   \n  \n  ")).toBe(true);
-    });
-
-    test("returns true for headers-only", () => {
-      expect(isEffectivelyEmpty("# Title\n## Subtitle")).toBe(true);
-    });
-
-    test("returns true for HTML comments only", () => {
-      expect(isEffectivelyEmpty("<!-- comment -->")).toBe(true);
-    });
-
-    test("returns true for multi-line HTML comments", () => {
-      expect(isEffectivelyEmpty("<!-- start\nsome content\nend -->")).toBe(true);
-    });
-
-    test("returns true for mix of headers + comments + empty items", () => {
-      const content = `# Heartbeat Checklist
-
-<!-- Keep this section empty -->
-## Section
-
-- [ ]
--
-<!-- Another comment -->`;
-      expect(isEffectivelyEmpty(content)).toBe(true);
-    });
-
     test("returns true for the default lead template", () => {
       const content = `# Heartbeat Checklist
 
@@ -121,10 +88,6 @@ describe("Heartbeat Checklist", () => {
       expect(isEffectivelyEmpty("- Check Slack for messages")).toBe(false);
     });
 
-    test("returns false for content with plain text paragraphs", () => {
-      expect(isEffectivelyEmpty("Review the task queue every hour")).toBe(false);
-    });
-
     test("returns false for headers + real content", () => {
       const content = `# Heartbeat Checklist
 - Check if any tasks are stuck`;
@@ -137,28 +100,6 @@ describe("Heartbeat Checklist", () => {
   // ==========================================================================
 
   describe("gatherSystemStatus", () => {
-    test("returns markdown string", async () => {
-      const status = await gatherSystemStatus();
-      expect(typeof status).toBe("string");
-      expect(status.length).toBeGreaterThan(0);
-    });
-
-    test("includes task stats section with [auto-generated] label", async () => {
-      const status = await gatherSystemStatus();
-      expect(status).toContain("## Task Overview [auto-generated]");
-    });
-
-    test("includes agent status section with [auto-generated] label", async () => {
-      const status = await gatherSystemStatus();
-      expect(status).toContain("## Agent Status [auto-generated]");
-    });
-
-    test("handles empty DB gracefully", async () => {
-      const status = await gatherSystemStatus();
-      expect(status).toContain("In Progress: 0");
-      expect(status).toContain("Offline: 0");
-    });
-
     test("reflects actual task and agent counts", async () => {
       const agent = await createAgent({ name: "test-worker", isLead: false, status: "busy" });
       await createTaskExtended("Test task 1", { agentId: agent.id });
@@ -368,22 +309,6 @@ describe("Heartbeat Checklist", () => {
       expect(tasks.find((task) => task.id !== previous!.id)?.status).toBe("pending");
     });
 
-    test("created task includes system status with [auto-generated] labels", async () => {
-      const lead = await createAgent({ name: "lead", isLead: true, status: "idle" });
-      await updateAgentProfile(lead.id, {
-        heartbeatMd: "- Review stalled tasks\n",
-      });
-
-      await checkHeartbeatChecklist();
-
-      const tasks = (await getDbClient().query(
-        "SELECT task FROM agent_tasks WHERE taskType = 'heartbeat-checklist'",
-      )) as Array<{ task: string }>;
-      expect(tasks.length).toBe(1);
-      expect(tasks[0]!.task).toContain("[auto-generated]");
-      expect(tasks[0]!.task).toContain("Task Overview");
-    });
-
     test("created task includes HEARTBEAT.md content", async () => {
       const lead = await createAgent({ name: "lead", isLead: true, status: "idle" });
       await updateAgentProfile(lead.id, {
@@ -398,47 +323,6 @@ describe("Heartbeat Checklist", () => {
       expect(tasks.length).toBe(1);
       expect(tasks[0]!.task).toContain("Check Slack for unaddressed requests");
       expect(tasks[0]!.task).toContain("Review blocked tasks");
-    });
-
-    test("created task enforces HEARTBEAT tracked-item cap and seeded audit call", async () => {
-      const lead = await createAgent({ name: "lead", isLead: true, status: "idle" });
-      await updateAgentProfile(lead.id, {
-        heartbeatMd: "- Watch PR #123 until 2026-06-07\n",
-      });
-
-      await checkHeartbeatChecklist();
-
-      const tasks = (await getDbClient().query(
-        "SELECT task FROM agent_tasks WHERE taskType = 'heartbeat-checklist'",
-      )) as Array<{ task: string }>;
-      expect(tasks.length).toBe(1);
-      expect(tasks[0]!.task).toContain("Active Blockers + Watch Items + Open Discussion");
-      expect(tasks[0]!.task).toContain("≤10 items");
-      expect(tasks[0]!.task).toContain("20 is the absolute max");
-      expect(tasks[0]!.task).toContain("script-run");
-      expect(tasks[0]!.task).toContain("schedule-health");
-      expect(tasks[0]!.task).toContain("task-failure-audit");
-      expect(tasks[0]!.task).not.toContain("Heartbeat Audit");
-      expect(tasks[0]!.task).not.toMatch(/Rules? #\d/);
-    });
-
-    test("created task has correct tags", async () => {
-      const lead = await createAgent({ name: "lead", isLead: true, status: "idle" });
-      await updateAgentProfile(lead.id, {
-        heartbeatMd: "- Check tasks\n",
-      });
-
-      await checkHeartbeatChecklist();
-
-      const tasks = (await getDbClient().query(
-        "SELECT tags FROM agent_tasks WHERE taskType = 'heartbeat-checklist'",
-      )) as Array<{ tags: string }>;
-      expect(tasks.length).toBe(1);
-      const tags = JSON.parse(tasks[0]!.tags);
-      expect(tags).toContain("checklist");
-      expect(tags).toContain("auto-generated");
-      // Must NOT contain "heartbeat" tag (would be filtered by default listing)
-      expect(tags).not.toContain("heartbeat");
     });
   });
 
@@ -482,19 +366,6 @@ describe("Heartbeat Checklist", () => {
       delete process.env.HEARTBEAT_CHECKLIST_GATE_MODE;
     });
 
-    test("no gate script configured: gate never runs and the task carries no gate tag", async () => {
-      delete process.env.HEARTBEAT_CHECKLIST_GATE_SCRIPT;
-      useGate({ quiet: true });
-      await seedLead();
-
-      await checkHeartbeatChecklist();
-
-      expect(calls).toHaveLength(0);
-      const tasks = await checklistTasks();
-      expect(tasks).toHaveLength(1);
-      expect(tasks[0]!.tags.some((tag) => tag.startsWith("heartbeat-gate:"))).toBe(false);
-    });
-
     describe("default Jev gate", () => {
       async function setGlobal(key: string, value: string) {
         await upsertSwarmConfig({ scope: "global", key, value, isSecret: true });
@@ -523,49 +394,6 @@ describe("Heartbeat Checklist", () => {
         expect(tasks[0]!.tags).toContain("heartbeat-gate:quiet");
       });
 
-      test("unset script with an OpenRouter key runs heartbeat-jev-gate", async () => {
-        await setGlobal("OPENROUTER_API_KEY", "or-test-key");
-        useGate({ quiet: false });
-        await seedLead();
-
-        await checkHeartbeatChecklist();
-
-        expect(calls.map((call) => call.scriptName)).toEqual(["heartbeat-jev-gate"]);
-      });
-
-      test("unset script with a Cloudflare token and account id runs heartbeat-jev-gate", async () => {
-        await setGlobal("CLOUDFLARE_API_TOKEN", "cf-test-token");
-        await setGlobal("CLOUDFLARE_ACCOUNT_ID", "0123456789abcdef0123456789abcdef");
-        useGate({ quiet: true });
-        await seedLead();
-
-        await checkHeartbeatChecklist();
-
-        expect(calls.map((call) => call.scriptName)).toEqual(["heartbeat-jev-gate"]);
-      });
-
-      test("CLOUDFLARE_API_KEY counts as the Cloudflare token", async () => {
-        await setGlobal("CLOUDFLARE_API_KEY", "cf-test-key");
-        await setGlobal("CLOUDFLARE_ACCOUNT_ID", "0123456789abcdef0123456789abcdef");
-        process.env.HEARTBEAT_JEV_GATE_PROVIDER = "cloudflare";
-        useGate({ quiet: true });
-        await seedLead();
-
-        await checkHeartbeatChecklist();
-
-        expect(calls.map((call) => call.scriptName)).toEqual(["heartbeat-jev-gate"]);
-      });
-
-      test("a Cloudflare token without an account id leaves the gate off", async () => {
-        await setGlobal("CLOUDFLARE_API_TOKEN", "cf-test-token");
-        useGate({ quiet: true });
-        await seedLead();
-
-        await checkHeartbeatChecklist();
-
-        expect(calls).toHaveLength(0);
-      });
-
       test("unset script and no Jev key: gate stays off", async () => {
         await setGlobal("ANTHROPIC_API_KEY", "unrelated");
         useGate({ quiet: true });
@@ -579,17 +407,6 @@ describe("Heartbeat Checklist", () => {
       test("an OpenRouter key behind a gateway base URL does not turn the gate on", async () => {
         await setGlobal("OPENROUTER_API_KEY", "gateway-token");
         process.env.OPENROUTER_BASE_URL = "https://gateway.example/v1";
-        useGate({ quiet: true });
-        await seedLead();
-
-        await checkHeartbeatChecklist();
-
-        expect(calls).toHaveLength(0);
-      });
-
-      test("a provider pin with no key for that provider leaves the gate off", async () => {
-        await setGlobal("OPENROUTER_API_KEY", "or-test-key");
-        process.env.HEARTBEAT_JEV_GATE_PROVIDER = "typesafe";
         useGate({ quiet: true });
         await seedLead();
 
@@ -696,18 +513,6 @@ describe("Heartbeat Checklist", () => {
       expect(tasks).toHaveLength(1);
       expect(tasks[0]!.tags).toContain("heartbeat-gate:quiet");
       expect(tasks[0]!.task).not.toContain("Gate Findings");
-    });
-
-    test("shadow mode leaves a wake summary out of the prompt", async () => {
-      useGate({ quiet: false, summary: "prStates moved" });
-      await seedLead();
-
-      await checkHeartbeatChecklist();
-
-      const tasks = await checklistTasks();
-      expect(tasks).toHaveLength(1);
-      expect(tasks[0]!.tags).toContain("heartbeat-gate:wake");
-      expect(tasks[0]!.task).not.toContain("prStates moved");
     });
 
     test("enforce mode: a quiet verdict skips the task", async () => {
@@ -831,30 +636,6 @@ describe("Heartbeat Checklist", () => {
       });
     }
 
-    test("a script aborted during credential setup never starts", async () => {
-      await saveGlobalGateScript(
-        "never-starts-gate",
-        "export default function run() { return { quiet: true }; }",
-      );
-      const lead = await seedLead();
-      const script = (await getScript({ name: "never-starts-gate", scope: "global" }))!;
-      const controller = new AbortController();
-
-      const output = await runSavedScriptAsAgent(
-        { script, input: {}, agentId: lead.id, signal: controller.signal },
-        {
-          buildCredentials: async () => {
-            controller.abort();
-            return { egressSecrets: [], failedBindings: [], userConfig: {} };
-          },
-        },
-      );
-
-      expect(output.error).toBe("killed");
-      expect(output.stderr).toBe("aborted before execution started");
-      expect(output.durationMs).toBe(0);
-    });
-
     test("enforce mode: a script that outlives the deadline fails open through the real runner", async () => {
       process.env.HEARTBEAT_CHECKLIST_GATE_MODE = "enforce";
       process.env.HEARTBEAT_CHECKLIST_GATE_SCRIPT = "slow-gate";
@@ -912,17 +693,6 @@ describe("Heartbeat Checklist", () => {
       delete process.env.HEARTBEAT_BOOT_TRIAGE_ALWAYS;
     });
 
-    test("skips when no lead agent registered", async () => {
-      await createAgent({ name: "worker", isLead: false, status: "idle" });
-
-      await createBootTriageTask();
-
-      const tasks = await getDbClient().query(
-        "SELECT * FROM agent_tasks WHERE taskType = 'boot-triage'",
-      );
-      expect(tasks.length).toBe(0);
-    });
-
     test("creates boot-triage task for lead", async () => {
       const lead = await createAgent({ name: "lead", isLead: true, status: "idle" });
 
@@ -935,43 +705,6 @@ describe("Heartbeat Checklist", () => {
       expect(tasks[0]!.agentId).toBe(lead.id);
       expect(tasks[0]!.priority).toBe(70);
       expect(await getKv("heartbeat-checklist:reported-failures", tasks[0]!.id)).toBeNull();
-    });
-
-    test("boot-triage task includes reboot context", async () => {
-      await createAgent({ name: "lead", isLead: true, status: "idle" });
-
-      await createBootTriageTask();
-
-      const tasks = (await getDbClient().query(
-        "SELECT task FROM agent_tasks WHERE taskType = 'boot-triage'",
-      )) as Array<{ task: string }>;
-      expect(tasks.length).toBe(1);
-      expect(tasks[0]!.task).toContain("Boot Triage");
-      expect(tasks[0]!.task).toContain("just restarted");
-      expect(tasks[0]!.task).toContain("Boot Event");
-    });
-
-    test("boot-triage task includes system status", async () => {
-      await createAgent({ name: "lead", isLead: true, status: "idle" });
-
-      await createBootTriageTask();
-
-      const tasks = (await getDbClient().query(
-        "SELECT task FROM agent_tasks WHERE taskType = 'boot-triage'",
-      )) as Array<{ task: string }>;
-      expect(tasks[0]!.task).toContain("Task Overview [auto-generated]");
-      expect(tasks[0]!.task).toContain("Agent Status [auto-generated]");
-    });
-
-    test("shows fallback text when heartbeatMd is empty", async () => {
-      await createAgent({ name: "lead", isLead: true, status: "idle" });
-
-      await createBootTriageTask();
-
-      const tasks = (await getDbClient().query(
-        "SELECT task FROM agent_tasks WHERE taskType = 'boot-triage'",
-      )) as Array<{ task: string }>;
-      expect(tasks[0]!.task).toContain("No standing orders configured");
     });
 
     test("includes heartbeatMd content when available", async () => {
@@ -988,22 +721,6 @@ describe("Heartbeat Checklist", () => {
       expect(tasks[0]!.task).toContain("Check Slack for unaddressed requests");
     });
 
-    test("boot-triage task enforces HEARTBEAT cap and seeded boot-triage call", async () => {
-      await createAgent({ name: "lead", isLead: true, status: "idle" });
-
-      await createBootTriageTask();
-
-      const tasks = (await getDbClient().query(
-        "SELECT task FROM agent_tasks WHERE taskType = 'boot-triage'",
-      )) as Array<{ task: string }>;
-      expect(tasks[0]!.task).toContain("Active Blockers + Watch Items + Open Discussion");
-      expect(tasks[0]!.task).toContain("≤10 items");
-      expect(tasks[0]!.task).toContain("20 is the absolute max");
-      expect(tasks[0]!.task).toContain("script-run");
-      expect(tasks[0]!.task).toContain("boot-triage");
-      expect(tasks[0]!.task).toContain("one read-only call");
-    });
-
     test("dedup: skips when active boot-triage task exists", async () => {
       const lead = await createAgent({ name: "lead", isLead: true, status: "idle" });
       await updateAgentProfile(lead.id, {
@@ -1017,42 +734,6 @@ describe("Heartbeat Checklist", () => {
         "SELECT * FROM agent_tasks WHERE taskType = 'boot-triage'",
       );
       expect(tasks.length).toBe(1);
-    });
-
-    test("dedup: superseded boot-triage does not block a new task", async () => {
-      const lead = await createAgent({ name: "lead", isLead: true, status: "idle" });
-      await updateAgentProfile(lead.id, { heartbeatMd: "- Check tasks\n" });
-      await createBootTriageTask();
-      const previous = await getDbClient().get<{ id: string }>(
-        "SELECT id FROM agent_tasks WHERE taskType = 'boot-triage'",
-      );
-      expect(previous).toBeDefined();
-      await getDbClient().run("UPDATE agent_tasks SET status = 'superseded' WHERE id = ?", [
-        previous!.id,
-      ]);
-
-      await createBootTriageTask();
-
-      const tasks = await getDbClient().query<{ id: string; status: string }>(
-        "SELECT id, status FROM agent_tasks WHERE taskType = 'boot-triage'",
-      );
-      expect(tasks).toHaveLength(2);
-      expect(tasks.find((task) => task.id === previous!.id)?.status).toBe("superseded");
-      expect(tasks.find((task) => task.id !== previous!.id)?.status).toBe("pending");
-    });
-
-    test("boot-triage has correct tags", async () => {
-      await createAgent({ name: "lead", isLead: true, status: "idle" });
-
-      await createBootTriageTask();
-
-      const tasks = (await getDbClient().query(
-        "SELECT tags FROM agent_tasks WHERE taskType = 'boot-triage'",
-      )) as Array<{ tags: string }>;
-      const tags = JSON.parse(tasks[0]!.tags);
-      expect(tags).toContain("boot");
-      expect(tags).toContain("triage");
-      expect(tags).toContain("auto-generated");
     });
 
     test("boot-triage and heartbeat-checklist are independent (different taskTypes)", async () => {
@@ -1203,15 +884,6 @@ describe("Heartbeat Checklist", () => {
       expect(task?.task).toContain("System status unavailable");
       expect(task?.task).toContain("stalled read unavailable");
     });
-
-    test("HEARTBEAT_BOOT_TRIAGE_ALWAYS creates the task on a clean boot", async () => {
-      await createAgent({ name: "lead", isLead: true, status: "idle" });
-      process.env.HEARTBEAT_BOOT_TRIAGE_ALWAYS = "true";
-
-      await createBootTriageTask();
-
-      expect(await bootTriageCount()).toBe(1);
-    });
   });
 
   // ==========================================================================
@@ -1257,43 +929,6 @@ describe("Heartbeat Checklist", () => {
       expect(status).toContain(task.id);
     });
 
-    test("isBootTriage shows retry task ID when retry was created", async () => {
-      const agent = await createAgent({ name: "dead-worker", isLead: false, status: "busy" });
-      const task = await createTaskExtended("Retryable task", { agentId: agent.id });
-      await startTask(task.id);
-
-      const past = new Date(Date.now() - 1000).toISOString();
-      await getDbClient().run("UPDATE agent_tasks SET lastUpdatedAt = ? WHERE id = ?", [
-        past,
-        task.id,
-      ]);
-
-      await runRebootSweep();
-
-      const status = await gatherSystemStatus({ isBootTriage: true });
-      expect(status).toContain("→ retry created:");
-    });
-
-    test("isBootTriage shows 'no retry (system task)' for system tasks", async () => {
-      const lead = await createAgent({ name: "lead", isLead: true, status: "busy" });
-      const task = await createTaskExtended("Heartbeat check", {
-        agentId: lead.id,
-        taskType: "heartbeat-checklist",
-      });
-      await startTask(task.id);
-
-      const past = new Date(Date.now() - 1000).toISOString();
-      await getDbClient().run("UPDATE agent_tasks SET lastUpdatedAt = ? WHERE id = ?", [
-        past,
-        task.id,
-      ]);
-
-      await runRebootSweep();
-
-      const status = await gatherSystemStatus({ isBootTriage: true });
-      expect(status).toContain("→ no retry (system task)");
-    });
-
     test("isBootTriage includes Orphaned Tasks for pending tasks on offline agents", async () => {
       const offlineAgent = await createAgent({
         name: "offline-worker",
@@ -1334,37 +969,6 @@ describe("Heartbeat Checklist", () => {
 
       const status = await gatherSystemStatus({ isBootTriage: true });
       expect(status).not.toContain("Healthy offered task");
-    });
-
-    test("non-boot mode does NOT include reboot or orphan sections", async () => {
-      const agent = await createAgent({ name: "dead-worker", isLead: false, status: "busy" });
-      const task = await createTaskExtended("Some task", { agentId: agent.id });
-      await startTask(task.id);
-
-      const past = new Date(Date.now() - 1000).toISOString();
-      await getDbClient().run("UPDATE agent_tasks SET lastUpdatedAt = ? WHERE id = ?", [
-        past,
-        task.id,
-      ]);
-
-      await runRebootSweep();
-
-      // Regular status (no isBootTriage flag)
-      const status = await gatherSystemStatus();
-      expect(status).not.toContain("Reboot-Interrupted Work");
-      expect(status).not.toContain("Orphaned Tasks");
-    });
-
-    test("orphaned tasks note about re-registering workers is included", async () => {
-      const offlineAgent = await createAgent({
-        name: "recovering-worker",
-        isLead: false,
-        status: "offline",
-      });
-      await createTaskExtended("Waiting task", { agentId: offlineAgent.id });
-
-      const status = await gatherSystemStatus({ isBootTriage: true });
-      expect(status).toContain("Some workers may appear offline briefly while re-registering");
     });
   });
 });

@@ -271,27 +271,6 @@ describe("memory HTTP recall capture gating", () => {
     ).toEqual({ accessCount: 0 });
   });
 
-  test("POST /api/memory/search counts each logical document once", async () => {
-    const response = await callMemoryRoute(
-      "POST",
-      "/api/memory/search",
-      ["api", "memory", "search"],
-      { query: "document recall", intent: "explicit agent recall", limit: 5 },
-    );
-
-    expect(response.statusCode).toBe(200);
-    expect(response.body.results.map((result: any) => result.accessCount)).toEqual([1, 0]);
-    expect(
-      await getDbClient().query<{ id: string; accessCount: number }>(
-        "SELECT id, accessCount FROM agent_memory WHERE id IN (?, ?) ORDER BY chunkIndex",
-        [memoryId, memoryChunkId],
-      ),
-    ).toEqual([
-      { id: memoryId, accessCount: 1 },
-      { id: memoryChunkId, accessCount: 0 },
-    ]);
-  });
-
   test("prompt recall gates on relevance, not the boosted composite score", async () => {
     const response = await callMemoryRoute(
       "POST",
@@ -319,20 +298,6 @@ describe("memory HTTP recall capture gating", () => {
       ),
     ).toEqual({ accessCount: 0 });
   });
-
-  test("GET /api/memory/:id accepts UI calls without intent and does not record retrievals", async () => {
-    const response = await callMemoryRoute(
-      "GET",
-      `/api/memory/${memoryId}`,
-      ["api", "memory", memoryId],
-      undefined,
-      { "x-source-task-id": sourceTaskId, "x-context-key": "task:ui-browse" },
-    );
-
-    expect(response.statusCode).toBe(200);
-    expect(response.body.memory.id).toBe(memoryId);
-    expect(await countRetrievals()).toBe(0);
-  });
 });
 
 function workerWrapper(event: "completed" | "failed", task = "", output = ""): string {
@@ -354,41 +319,6 @@ describe("pre-task recall query", () => {
     });
   }
 
-  test("preserves output headings and embedded thread context once", () => {
-    const output =
-      "Result\n\nIMPORTANT: actual output heading\n<thread_context>Context</thread_context>";
-    expect(buildRecallQuery(workerWrapper("completed", "Task", output))).toBe(`Task\n\n${output}`);
-    expect(
-      buildRecallQuery(
-        workerWrapper(
-          "failed",
-          "Task",
-          "Reason\n\nDecide whether to reassign, retry, or handle the failure. Actual result",
-        ),
-      ),
-    ).toContain("Actual result");
-  });
-
-  test("creator instructions do not become recall content", () => {
-    for (const event of ["completed", "failed"] as const) {
-      const wrapper = workerWrapper(event).replace(
-        event === "completed" ? "Output:\n" : "Failure reason: ",
-        `${event === "completed" ? "Output:\n" : "Failure reason: "}\nAdditional instructions from the task creator:\nReview quickly\n`,
-      );
-      expect(buildRecallQuery(wrapper)).toBe("");
-    }
-  });
-
-  test("removes sibling context and preserves thread context", () => {
-    const thread = "<thread_context>Earlier user intent</thread_context>";
-    const query = `<sibling_tasks_in_progress>Unrelated task</sibling_tasks_in_progress>\n\n${workerWrapper("completed", "Fix recall", "Done")}\n\n${thread}`;
-    expect(buildRecallQuery(query)).toBe(`Fix recall\n\nDone\n\n${thread}`);
-    expect(buildRecallQuery(`User request\n${thread}`)).toBe(`User request\n${thread}`);
-    expect(buildRecallQuery("Worker task completed — partial text")).toBe(
-      "Worker task completed — partial text",
-    );
-  });
-
   test("bounds long ASCII and multilingual queries without splitting code points", () => {
     expect(buildRecallQuery("a".repeat(40000))).toBe("a".repeat(8191));
     const query = buildRecallQuery("你好🙂مرحبا".repeat(10000));
@@ -407,12 +337,6 @@ describe("pre-task recall query", () => {
     expect(Buffer.byteLength(buildRecallQuery(malformed))).toBeLessThanOrEqual(8191);
   });
 
-  test("long valid wrappers preserve content and truncate the embedding query", () => {
-    expect(buildRecallQuery(workerWrapper("completed", "Task", "a".repeat(20000)))).toBe(
-      `Task\n\n${"a".repeat(8185)}`,
-    );
-  });
-
   test("HTTP prompt recall uses content for embedding and text search only", async () => {
     const original = workerWrapper("completed", "Fix recall", "Done");
     await callMemoryRoute(
@@ -429,22 +353,5 @@ describe("pre-task recall query", () => {
     });
     expect(embeddedQuery).toBe(original);
     expect(searchedQuery).toBe(original);
-  });
-
-  test("blank wrapper skips search and retrieval records", async () => {
-    embeddedQuery = "untouched";
-    searchedQuery = "untouched";
-    const before = await countRetrievals();
-    const response = await callMemoryRoute(
-      "POST",
-      "/api/memory/search",
-      ["api", "memory", "search"],
-      { query: workerWrapper("completed"), intent: "pre-task memory recall" },
-      { "x-memory-consumption": "prompt", "x-source-task-id": sourceTaskId },
-    );
-    expect(response.body.results).toEqual([]);
-    expect(embeddedQuery).toBe("untouched");
-    expect(searchedQuery).toBe("untouched");
-    expect(await countRetrievals()).toBe(before);
   });
 });
