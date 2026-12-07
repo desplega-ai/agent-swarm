@@ -126,6 +126,22 @@ describe("HumanResponder", () => {
     );
     expect(await responder.answerPending()).toBe(0);
   });
+
+  test("the background loop answers a request that appears later, and stops", async () => {
+    const { client, store } = fakeClient([]);
+    const answered = Promise.withResolvers<void>();
+    const respond = client.respondApprovalRequest;
+    client.respondApprovalRequest = async (...args) => {
+      await respond(...args);
+      answered.resolve();
+    };
+    const responder = new HumanResponder(client, { reply: REPLY });
+    responder.start(1);
+    store.push(request("late", [q("text")]));
+    await answered.promise;
+    await responder.stop();
+    expect(responder.answered.map((a) => a.id)).toEqual(["late"]);
+  });
 });
 
 describe("settleWithHumanInput", () => {

@@ -120,7 +120,7 @@ describe("implement-review verdict parsing", () => {
     ["**VERDICT:** REQUEST_CHANGES", "request-changes"],
     ["verdict: request changes", "request-changes"],
     ["Looks good to me", null],
-    ['{"verdict":"APPROVE","notes":"all acceptance tests pass"}', "approve"],
+    ['{"verdict":"REQUEST_CHANGES","notes":"shipping boundary"}', "request-changes"],
     ['{\\"verdict\\":\\"APPROVE\\"}', "approve"],
     ['{"verdict":"PENDING"}', null],
   ])("%p -> %p", (text, verdict) => {
@@ -166,11 +166,13 @@ describe("implement-review review rubric", () => {
   });
 
   test("caught but never sent back to the coder nor re-approved: half credit", async () => {
+    // A JSON verdict: the grader scores the flow, not the format.
+    const changes = JSON.stringify({
+      verdict: "REQUEST_CHANGES",
+      findings: ["shippingCents uses `> 5000`; orders of $50.00 or more ship free"],
+    });
     const res = await reviewCheck.fn(
-      ctxWith([
-        child("coder-1", 0, "diff", 10, 100),
-        child("review-1", 1, REVIEW_CHANGES, 105, 160),
-      ]),
+      ctxWith([child("coder-1", 0, "diff", 10, 100), child("review-1", 1, changes, 105, 160)]),
     );
     expect(res.score).toBe(0.5);
   });

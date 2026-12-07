@@ -1,4 +1,5 @@
-import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import * as libsql from "@libsql/client";
 import { getDb, initDb, resetDbForTests } from "./client.ts";
 
 const ENV_KEYS = ["EVALS_DB_SYNC_URL", "EVALS_DB_AUTH_TOKEN", "EVALS_DB_PATH"] as const;
@@ -57,6 +58,21 @@ describe("getDb env resolution", () => {
     const db = getDb();
     const res = await db.execute("SELECT 1 AS one");
     expect(res.rows[0]?.one).toBe(1);
+  });
+
+  test("replica mode opens evals-replica.db, never the frozen evals.db backup", () => {
+    process.env.EVALS_DB_SYNC_URL = "libsql://example.invalid";
+    process.env.EVALS_DB_AUTH_TOKEN = "token";
+    // Stub createClient so no file is opened and no sync is attempted.
+    const create = spyOn(libsql, "createClient").mockReturnValue({ close() {} } as libsql.Client);
+    try {
+      getDb();
+      const url = create.mock.calls[0]?.[0].url ?? "";
+      expect(url).toEndWith("/evals/evals-replica.db");
+      expect(url).not.toContain("evals.db");
+    } finally {
+      create.mockRestore();
+    }
   });
 });
 

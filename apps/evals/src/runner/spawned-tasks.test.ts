@@ -8,8 +8,10 @@ import { classifyTaskOrigin } from "./index.ts";
  * test exercises the SAME algorithm against a synthetic full-task list so we can
  * assert the behavior without booting an E2B stack:
  *
- *   - 1 upfront LEAD task (the scenario's `worker:"lead"` task)
- *   - 2 child tasks delegated by the lead (creatorAgentId=lead, parentTaskId=lead task)
+ *   - 1 upfront LEAD task (the scenario's `worker:"lead"` task), still pending and
+ *     unassigned: only its upfront id marks it as a run task
+ *   - 2 child tasks delegated by the lead (creatorAgentId=lead, parentTaskId=lead task);
+ *     child B is still pending with no assignee: only its creator marks it as run
  *   - 2 auto follow-ups (taskType="follow-up", source="system")
  *
  * Expectation: all 5 land in ctx.tasks (the upfront set was just the 1 lead task).
@@ -27,8 +29,7 @@ function fixtureFullTaskList(): SwarmTask[] {
       id: LEAD_TASK_ID,
       title: "Audit the task history",
       description: "Delegate to your two researchers and merge their reports.",
-      status: "completed",
-      agentId: LEAD_AGENT,
+      status: "pending",
     },
     {
       id: "task-child-a",
@@ -43,8 +44,7 @@ function fixtureFullTaskList(): SwarmTask[] {
       id: "task-child-b",
       title: "Research shard B",
       description: "Count failed tasks.",
-      status: "completed",
-      agentId: WORKER_B,
+      status: "pending",
       creatorAgentId: LEAD_AGENT,
       parentTaskId: LEAD_TASK_ID,
     },
