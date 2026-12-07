@@ -122,23 +122,25 @@ export const CONFIG_PRESETS: ConfigPreset[] = [
     id: "weekly-matrix",
     label: "Weekly matrix",
     description:
-      "Canary configs + Sonnet 5.5 + Codex 6.1 sol + Codex 6.1 terra + DeepSeek V4.1 Flash on the whole suite (solo baselines and held-out included), 5 repeats, $25 metered cap.",
+      "Canary configs + Sonnet 5.5 + Codex 6.2 sol + Codex 6.2 astra + DeepSeek V4.1 Flash 1017 on the whole suite (solo baselines and held-out included), 5 repeats, $32 metered cap.",
     // Claude and Codex run on subscription, so the cap is mostly E2B time and the
-    // judge. Weekly metered $ per config (measured on the 2026-10-25 matrix and the
-    // 2026-10-27 quick matrix; terra estimated from codex overhead): opus 3.79,
-    // sonnet ~2.95, sol 3.40, terra ~3.2, luna 2.77, DeepSeek 4.57 (tokens
-    // included) = ~$20.7; the cap is that plus 20%. With Codex metered
-    // (EVALS_SWARM_API_URL/KEY unset) Codex tokens alone exceed it and this cap
-    // stops the run early.
+    // judge. Weekly metered $ per config (mean of the 2026-11-22 and 2026-11-29
+    // matrices; 6.2 sol taken as 6.1 sol, astra as sol x 1.04 from the 2026-10-25
+    // matrix that ran codex-6-astra; DeepSeek 1017 as V4.1 Flash with its ~0.6
+    // token share at the 1017 list price): opus 4.10, sonnet 2.71, sol 4.72, astra
+    // ~4.91, luna 4.83, DeepSeek ~5.55 (tokens included) = ~$26.8; the cap is that
+    // plus ~20%. With Codex metered (EVALS_SWARM_API_URL/KEY unset) Codex tokens
+    // alone exceed it and this cap stops the run early. Keep the pins on the
+    // newest snapshot release of each family: registry.test.ts fails otherwise.
     configIds: [
       "claude-opus-5.5",
       "claude-sonnet-5.5",
-      "codex-6.1-sol",
-      "codex-6.1-terra",
+      "codex-6.2-sol",
+      "codex-6.2-astra",
       "codex-6-luna",
-      "pi-deepseek-v4.1-flash",
+      "pi-deepseek-v4.1-flash-1017",
     ],
-    runDefaults: { attemptsPerCell: 5, maxMeteredUsd: 25 },
+    runDefaults: { attemptsPerCell: 5, maxMeteredUsd: 32 },
   },
   {
     id: "helmcode",

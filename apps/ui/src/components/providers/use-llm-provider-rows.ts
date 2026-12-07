@@ -1,6 +1,8 @@
 import { useQueries } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { api } from "@/api/client";
+import { LIVE_POLL_MS } from "@/api/hooks/live-poll";
+import { useAntigravityAccounts } from "@/api/hooks/use-antigravity-accounts";
 import { useApiKeyStatuses } from "@/api/hooks/use-api-keys";
 import { useCodexAccounts } from "@/api/hooks/use-codex-accounts";
 import { useUsageSummary } from "@/api/hooks/use-costs";
@@ -14,6 +16,7 @@ import {
   type ProviderRow,
   unhealthyCredentialCount,
 } from "@/lib/ai-providers";
+import { useCanRequest } from "@/lib/use-can";
 
 /** The pool vars plus the keys that mark a provider without its own pool as set up. */
 const PRESENCE_KEYS = [
@@ -56,16 +59,20 @@ export interface LlmProviderRows {
 export function useLlmProviderRows(): LlmProviderRows {
   const presenceQuery = useEnvPresence(PRESENCE_KEYS);
   const presence = presenceQuery.data ?? NO_PRESENCE;
-  // Same query keys as `usePoolKeys`, so the side panel shares the cache.
+  // Same query keys as `usePoolKeys`, so the side panel shares the cache. Pool
+  // reads need `config.read.secrets`, as in `usePoolKeys`.
+  const readsSecrets = useCanRequest("config.read.secrets");
   const poolQueries = useQueries({
     queries: LIST_POOL_VARS.map((envVar) => ({
       queryKey: poolKeysQueryKey(envVar),
       queryFn: () => api.fetchPoolKeys(envVar),
-      enabled: presence[envVar] === true,
+      enabled: readsSecrets && presence[envVar] === true,
+      refetchInterval: LIVE_POLL_MS,
     })),
     combine: combinePools,
   });
   const codex = useCodexAccounts();
+  const antigravity = useAntigravityAccounts();
   const statuses = useApiKeyStatuses();
   const today = utcDay(0);
   const weekStart = utcDay(6);
@@ -77,21 +84,24 @@ export function useLlmProviderRows(): LlmProviderRows {
       buildProviderRows({
         pools: Object.fromEntries(
           LIST_POOL_VARS.map((envVar, i) => {
-            const pool = poolQueries.pools[i];
+            const pool = readsSecrets ? poolQueries.pools[i] : undefined;
             // A var that is not set has no keys, even when an old answer is cached.
             return [envVar, presence[envVar] && pool ? pool : undefined];
           }),
         ),
         codexAccounts: codex.data,
+        antigravityAccounts: antigravity.data,
         statuses: statuses.data,
         usageToday: usageToday.data?.byCredential,
         usage7d: usage7d.data?.byCredential,
         presence,
       }),
     [
+      readsSecrets,
       poolQueries.pools,
       presence,
       codex.data,
+      antigravity.data,
       statuses.data,
       usageToday.data?.byCredential,
       usage7d.data?.byCredential,
@@ -100,8 +110,9 @@ export function useLlmProviderRows(): LlmProviderRows {
 
   return {
     rows,
-    loading: presenceQuery.isLoading || codex.isLoading || poolQueries.loading,
+    loading:
+      presenceQuery.isLoading || codex.isLoading || antigravity.isLoading || poolQueries.loading,
     presence,
-    unhealthyKeys: unhealthyCredentialCount(statuses.data, codex.data),
+    unhealthyKeys: unhealthyCredentialCount(statuses.data, codex.data, antigravity.data),
   };
 }

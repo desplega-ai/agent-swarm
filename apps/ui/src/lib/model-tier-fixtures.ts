@@ -5,7 +5,7 @@ import type { ModelTier, ModelTierPreview } from "@/api/types";
  * The defaults mirror `DEFAULT_MODEL_TIER_MAP` in `src/types.ts` (the shipped
  * tier config): a test that retunes a tier passes its own values.
  */
-export const DEFAULT_TIER_VALUES: Record<string, Record<ModelTier, string>> = {
+const DEFAULT_TIER_VALUES: Record<string, Record<ModelTier, string>> = {
   claude: { smol: "haiku", regular: "sonnet", smart: "opus", ultra: "fable" },
   codex: {
     smol: "gpt-6-luna",
@@ -38,6 +38,12 @@ export const DEFAULT_TIER_VALUES: Record<string, Record<ModelTier, string>> = {
     regular: "openrouter/deepseek/deepseek-v4.1-flash-1017",
     smart: "openrouter/moonshotai/kimi-k3.1-pro",
     ultra: "openrouter/anthropic/claude-opus-5.5",
+  },
+  antigravity: {
+    smol: "gemini-4-hydrogen",
+    regular: "gemini-4-carbon",
+    smart: "gemini-4-neon",
+    ultra: "claude-opus-5-5",
   },
 };
 

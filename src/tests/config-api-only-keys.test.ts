@@ -8,14 +8,19 @@ import {
 } from "node:http";
 import { closeDb, createAgent, initDb, upsertSwarmConfig } from "../be/db";
 import { handleConfig } from "../http/config";
+import { handleCore } from "../http/core";
 import { getPathSegments, parseQueryParams } from "../http/utils";
+import { registerGetConfigTool } from "../tools/swarm-config/get-config";
+import { registerListConfigTool } from "../tools/swarm-config/list-config";
 import { listenOnFreePort } from "./test-net";
 
 // Regression guard for the agent-fs bootstrap-key leak (PR #850 review): the
 // API-owned API_AGENT_FS_API_KEY must never be handed out over /api/config
 // routes. The original filter only stripped it when the agentId query param was
 // present, but the docker entrypoint and runner fetch resolved/global config
-// WITHOUT agentId — so the bootstrap admin key reached every worker.
+// WITHOUT agentId — so the bootstrap admin key reached every worker. The by-id
+// route and the get-config / list-config MCP tools hide them too, even from the
+// lead with includeSecrets=true.
 
 const TEST_DB_PATH = "./test-config-api-only-keys.sqlite";
 const API_KEY = "example-test-config-key";
@@ -32,9 +37,30 @@ async function removeDbFiles(path: string): Promise<void> {
   }
 }
 
+type ToolHandler = (args: unknown, meta: unknown) => Promise<unknown> | unknown;
+
+class MockMcpServer {
+  handlers = new Map<string, ToolHandler>();
+
+  registerTool(name: string, _config: unknown, handler: ToolHandler) {
+    this.handlers.set(name, handler);
+    return { name };
+  }
+}
+
+const mcpServer = new MockMcpServer();
+const API_ONLY_KEYS = [BOOTSTRAP_KEY, "SLACK_SIGNING_SECRET", "TRANSCRIPTION_API_KEY"];
+const API_ONLY_VALUES = [
+  BOOTSTRAP_VALUE,
+  "synthetic-api-only-signing-secret",
+  "synthetic-api-only-transcription-key",
+];
+
 let server: Server;
 let port: number;
 let agentId: string;
+let leadId: string;
+const apiOnlyIds: string[] = [];
 
 beforeAll(async () => {
   await removeDbFiles(TEST_DB_PATH);
@@ -42,26 +68,18 @@ beforeAll(async () => {
 
   const agent = await createAgent({ name: "worker-under-test", isLead: false, status: "idle" });
   agentId = agent.id;
+  leadId = (await createAgent({ name: "lead-under-test", isLead: true, status: "idle" })).id;
 
-  // The API-owned bootstrap key + a normal global secret a worker legitimately reads.
-  await upsertSwarmConfig({
-    scope: "global",
-    key: BOOTSTRAP_KEY,
-    value: BOOTSTRAP_VALUE,
-    isSecret: true,
-  });
-  await upsertSwarmConfig({
-    scope: "global",
-    key: "SLACK_SIGNING_SECRET",
-    value: "synthetic-api-only-signing-secret",
-    isSecret: true,
-  });
-  await upsertSwarmConfig({
-    scope: "global",
-    key: "TRANSCRIPTION_API_KEY",
-    value: "synthetic-api-only-transcription-key",
-    isSecret: true,
-  });
+  // The API-owned keys + a normal global secret a worker legitimately reads.
+  for (const [index, key] of API_ONLY_KEYS.entries()) {
+    const row = await upsertSwarmConfig({
+      scope: "global",
+      key,
+      value: API_ONLY_VALUES[index]!,
+      isSecret: true,
+    });
+    apiOnlyIds.push(row.id);
+  }
   await upsertSwarmConfig({
     scope: "global",
     key: "SOME_WORKER_SECRET",
@@ -69,7 +87,13 @@ beforeAll(async () => {
     isSecret: true,
   });
 
+  registerGetConfigTool(mcpServer as unknown as Parameters<typeof registerGetConfigTool>[0]);
+  registerListConfigTool(mcpServer as unknown as Parameters<typeof registerListConfigTool>[0]);
+
   server = createHttpServer(async (req: IncomingMessage, res: ServerResponse) => {
+    if (await handleCore(req, res, req.headers["x-agent-id"] as string | undefined, API_KEY)) {
+      return;
+    }
     const pathSegments = getPathSegments(req.url || "");
     const queryParams = parseQueryParams(req.url || "");
     const ok = await handleConfig(req, res, pathSegments, queryParams);
@@ -94,30 +118,60 @@ async function getJson(path: string): Promise<{ configs: Array<{ key: string; va
   return (await res.json()) as { configs: Array<{ key: string; value?: string }> };
 }
 
+function expectNoApiOnlyKeys(configs: Array<{ key: string }>) {
+  for (const key of API_ONLY_KEYS) {
+    expect(configs.some((c) => c.key === key)).toBe(false);
+  }
+}
+
 describe("API-only config keys are never served over HTTP", () => {
-  test("GET /api/config/resolved WITHOUT agentId strips the bootstrap key", async () => {
-    const { configs } = await getJson("/api/config/resolved?includeSecrets=true");
-    expect(configs.some((c) => c.key === BOOTSTRAP_KEY)).toBe(false);
-    expect(configs.some((c) => c.key === "SLACK_SIGNING_SECRET")).toBe(false);
-    expect(configs.some((c) => c.key === "TRANSCRIPTION_API_KEY")).toBe(false);
+  test("GET /api/config/resolved strips API-only keys with and without agentId", async () => {
+    const withoutAgent = await getJson("/api/config/resolved?includeSecrets=true");
+    expectNoApiOnlyKeys(withoutAgent.configs);
     // A legitimate worker secret still comes through.
-    expect(configs.some((c) => c.key === "SOME_WORKER_SECRET")).toBe(true);
+    expect(withoutAgent.configs.some((c) => c.key === "SOME_WORKER_SECRET")).toBe(true);
+
+    const withAgent = await getJson(`/api/config/resolved?includeSecrets=true&agentId=${agentId}`);
+    expectNoApiOnlyKeys(withAgent.configs);
   });
 
-  test("GET /api/config/resolved WITH agentId strips the bootstrap key", async () => {
-    const { configs } = await getJson(
-      `/api/config/resolved?includeSecrets=true&agentId=${agentId}`,
-    );
-    expect(configs.some((c) => c.key === BOOTSTRAP_KEY)).toBe(false);
-    expect(configs.some((c) => c.key === "SLACK_SIGNING_SECRET")).toBe(false);
-    expect(configs.some((c) => c.key === "TRANSCRIPTION_API_KEY")).toBe(false);
-  });
-
-  test("GET /api/config?scope=global strips the bootstrap key", async () => {
+  test("GET /api/config list and by-id reads hide API-only keys", async () => {
     const { configs } = await getJson("/api/config?scope=global&includeSecrets=true");
-    expect(configs.some((c) => c.key === BOOTSTRAP_KEY)).toBe(false);
-    expect(configs.some((c) => c.key === "SLACK_SIGNING_SECRET")).toBe(false);
-    expect(configs.some((c) => c.key === "TRANSCRIPTION_API_KEY")).toBe(false);
+    expectNoApiOnlyKeys(configs);
     expect(configs.some((c) => c.key === "SOME_WORKER_SECRET")).toBe(true);
+
+    // The shared key resolves to the operator even with a worker's X-Agent-ID.
+    for (const callerId of [leadId, agentId]) {
+      for (const id of apiOnlyIds) {
+        const res = await fetch(`http://localhost:${port}/api/config/${id}?includeSecrets=true`, {
+          headers: { Authorization: `Bearer ${API_KEY}`, "X-Agent-ID": callerId },
+        });
+        const text = await res.text();
+        for (const value of API_ONLY_VALUES) expect(text).not.toContain(value);
+        expect(res.status).toBe(404);
+      }
+    }
+  });
+
+  test("MCP get-config and list-config hide API-only keys, even from the lead", async () => {
+    for (const tool of ["get-config", "list-config"] as const) {
+      for (const callerId of [leadId, agentId]) {
+        const result = (await mcpServer.handlers.get(tool)!(
+          { includeSecrets: true },
+          { sessionId: "test-session", requestInfo: { headers: { "x-agent-id": callerId } } },
+        )) as {
+          structuredContent: { success: boolean; configs?: Array<{ id: string; key: string }> };
+        };
+        expect(result.structuredContent.success).toBe(true);
+        const configs = result.structuredContent.configs ?? [];
+        expectNoApiOnlyKeys(configs);
+        for (const id of apiOnlyIds) expect(configs.some((c) => c.id === id)).toBe(false);
+        const serialized = JSON.stringify(result);
+        for (const value of API_ONLY_VALUES) expect(serialized).not.toContain(value);
+        // The lead still reads an ordinary secret unmasked.
+        expect(configs.some((c) => c.key === "SOME_WORKER_SECRET")).toBe(true);
+        if (callerId === leadId) expect(serialized).toContain('"value":"ok"');
+      }
+    }
   });
 });

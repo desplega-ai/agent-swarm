@@ -1,7 +1,8 @@
-import { ArrowLeft, ChevronDown, Plus, UserRound, X } from "lucide-react";
+import { ArrowLeft, Plus, UserRound, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
+import { useApiVersion } from "@/api/hooks/use-stats";
 import { useUpdateUser, useUser } from "@/api/hooks/use-users";
 import type { MediaIcon, User, UserCommsPrefs } from "@/api/types";
 import { MediaIconField } from "@/components/shared/media-icon-field";
@@ -11,14 +12,6 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import {
-  Command,
-  CommandEmpty,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-  CommandList,
-} from "@/components/ui/command";
-import {
   DetailPageBody,
   DetailPageRail,
   QuickStat,
@@ -26,7 +19,6 @@ import {
 } from "@/components/ui/detail-page-layout";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
   Select,
   SelectContent,
@@ -41,7 +33,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useRolesGate } from "@/hooks/use-roles-gate";
 import { formatRelative } from "@/lib/relative-time";
-import { cn, formatSmartTime } from "@/lib/utils";
+import { titleEdit, titleWriteKey, userTitle } from "@/lib/user-title";
+import { formatSmartTime } from "@/lib/utils";
 import { IdentitiesTable } from "../identities-table";
 import { getIntegrationLabel, IntegrationIcon } from "../integration-icons";
 import { BudgetBadge, UserStatusPill } from "../user-status";
@@ -50,11 +43,6 @@ import { EventsTable } from "./events-table";
 import { TokensTable } from "./tokens-table";
 
 const STATUS_OPTIONS: Array<User["status"]> = ["invited", "active", "suspended"];
-const ROLE_PRESETS: Array<{ value: string; label: string }> = [
-  { value: "admin", label: "Admin" },
-  { value: "editor", label: "Editor" },
-  { value: "viewer", label: "Viewer" },
-];
 const CHANNEL_OPTIONS = [
   { value: "slack", label: "Slack" },
   { value: "email", label: "Email" },
@@ -104,7 +92,7 @@ function readComms(user: User): UserCommsPrefs {
 interface ProfileDraft {
   name: string;
   email: string;
-  role: string;
+  title: string;
   emailAliases: string[];
   notes: string;
   status: User["status"];
@@ -122,7 +110,7 @@ function userToDraft(user: User): ProfileDraft {
   return {
     name: user.name,
     email: user.email ?? "",
-    role: user.role ?? "",
+    title: userTitle(user) ?? "",
     emailAliases: [...(user.emailAliases ?? [])],
     notes: user.notes ?? "",
     status: user.status,
@@ -136,18 +124,20 @@ function userToDraft(user: User): ProfileDraft {
   };
 }
 
+/** `titleKey`: the field that the API accepts for the Title (`role` before 2.16.5). */
 function draftDiff(
   user: User,
   draft: ProfileDraft,
+  titleKey: "title" | "role",
 ): { changes: Record<string, unknown>; error: string | null } {
   const changes: Record<string, unknown> = {};
   if (draft.name.trim() !== user.name) changes.name = draft.name.trim();
   if ((draft.email.trim() || undefined) !== (user.email ?? undefined)) {
     changes.email = draft.email.trim() === "" ? undefined : draft.email.trim();
   }
-  if ((draft.role.trim() || undefined) !== (user.role ?? undefined)) {
-    changes.role = draft.role.trim() === "" ? undefined : draft.role.trim();
-  }
+  // An empty string clears the Title: JSON drops `undefined`.
+  const title = titleEdit(userTitle(user), draft.title);
+  if (title !== undefined) changes[titleKey] = title;
   if ((draft.notes.trim() || undefined) !== (user.notes ?? undefined)) {
     changes.notes = draft.notes.trim() === "" ? undefined : draft.notes.trim();
   }
@@ -198,74 +188,6 @@ function draftDiff(
   return { changes, error: null };
 }
 
-function RoleSelect({ value, onChange }: { value: string; onChange: (next: string) => void }) {
-  const [open, setOpen] = useState(false);
-  const [search, setSearch] = useState("");
-
-  const matchesPreset = ROLE_PRESETS.some((r) => r.value === search.trim().toLowerCase());
-  const customRole = search.trim();
-
-  const display =
-    ROLE_PRESETS.find((r) => r.value === value)?.label ?? (value ? value : "Select a role");
-
-  return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button
-          variant="outline"
-          role="combobox"
-          aria-expanded={open}
-          className="h-9 justify-between font-normal"
-        >
-          <span className={cn("capitalize", !value && "text-muted-foreground")}>{display}</span>
-          <ChevronDown className="h-3.5 w-3.5 opacity-50 ml-2" />
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent className="w-(--radix-popover-trigger-width) min-w-[220px] p-0" align="start">
-        <Command>
-          <CommandInput
-            placeholder="Search or type a custom role…"
-            value={search}
-            onValueChange={setSearch}
-          />
-          <CommandList>
-            <CommandEmpty>No preset matches.</CommandEmpty>
-            <CommandGroup heading="Presets">
-              {ROLE_PRESETS.map((r) => (
-                <CommandItem
-                  key={r.value}
-                  value={r.label}
-                  onSelect={() => {
-                    onChange(r.value);
-                    setOpen(false);
-                    setSearch("");
-                  }}
-                >
-                  {r.label}
-                </CommandItem>
-              ))}
-            </CommandGroup>
-            {customRole && !matchesPreset && (
-              <CommandGroup heading="Custom">
-                <CommandItem
-                  value={`custom:${customRole}`}
-                  onSelect={() => {
-                    onChange(customRole);
-                    setOpen(false);
-                    setSearch("");
-                  }}
-                >
-                  Use "{customRole}" as role
-                </CommandItem>
-              </CommandGroup>
-            )}
-          </CommandList>
-        </Command>
-      </PopoverContent>
-    </Popover>
-  );
-}
-
 /** Saves on its own, like the agent avatar: each pick or upload stores at once. */
 function AvatarCard({ user }: { user: User }) {
   const updateUser = useUpdateUser();
@@ -289,6 +211,7 @@ function AvatarCard({ user }: { user: User }) {
 
 function ProfileCard({ user }: { user: User }) {
   const updateUser = useUpdateUser();
+  const titleKey = titleWriteKey(useApiVersion().data);
   const [draft, setDraft] = useState<ProfileDraft>(() => userToDraft(user));
   const [newAlias, setNewAlias] = useState("");
 
@@ -299,7 +222,10 @@ function ProfileCard({ user }: { user: User }) {
     setDraft(JSON.parse(seedKey) as ProfileDraft);
   }, [seedKey]);
 
-  const { changes, error } = useMemo(() => draftDiff(user, draft), [user, draft]);
+  const { changes, error } = useMemo(
+    () => draftDiff(user, draft, titleKey),
+    [user, draft, titleKey],
+  );
   const hasChanges = Object.keys(changes).length > 0;
 
   async function save() {
@@ -352,7 +278,7 @@ function ProfileCard({ user }: { user: User }) {
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-x-6 gap-y-4">
-          {/* LEFT COLUMN — identity, role, aliases. Notes moved to the
+          {/* LEFT COLUMN: identity, title, aliases. Notes moved to the
               full-width row below so its textarea can actually breathe. */}
           <div className="space-y-4">
             <Field label="Name" htmlFor="f-name" required>
@@ -377,13 +303,20 @@ function ProfileCard({ user }: { user: User }) {
             </Field>
 
             <Field
-              label="Role"
-              htmlFor="f-role"
-              helper="Roles aren't enforced yet — informational only."
+              label="Title"
+              htmlFor="f-title"
+              helper={
+                titleKey === "title"
+                  ? "Shown to agents in task prompts. It grants nothing."
+                  : "Shown to agents in task prompts. An API before 2.16.5 can also match it against the roles that an approval lists."
+              }
             >
-              <RoleSelect
-                value={draft.role}
-                onChange={(role) => setDraft((d) => ({ ...d, role }))}
+              <Input
+                id="f-title"
+                value={draft.title}
+                onChange={(e) => setDraft((d) => ({ ...d, title: e.target.value }))}
+                placeholder="Head of support"
+                className="h-9"
               />
             </Field>
 
@@ -701,6 +634,7 @@ export default function PersonDetailPage() {
     );
   }
 
+  const title = userTitle(user);
   return (
     <div className="flex flex-col flex-1 min-h-0 gap-3 overflow-hidden">
       <div className="shrink-0">
@@ -720,9 +654,9 @@ export default function PersonDetailPage() {
         {user.email && (
           <span className="text-sm text-muted-foreground font-mono">{user.email}</span>
         )}
-        {user.role && (
-          <Badge variant="outline" size="tag" className="capitalize">
-            {user.role}
+        {title && (
+          <Badge variant="outline" size="tag">
+            {title}
           </Badge>
         )}
       </div>

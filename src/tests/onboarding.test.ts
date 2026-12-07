@@ -270,6 +270,7 @@ describe("onboarding state", () => {
       null,
       null,
       null,
+      null,
     ]);
   });
 

@@ -28,6 +28,26 @@ declare module "swarm-sdk" {
         }
       | { agentId?: never; routingReason?: never; routingNote?: string }
     );
+  export type PlanDependencyRef = string | { key: string };
+  export type TaskPlanItemArgs = Record<string, unknown> & {
+    key?: string;
+    task: string;
+    dependsOn?: PlanDependencyRef[];
+    assetKey?: string;
+  } & (
+      | {
+          agentId: string;
+          routingReason: RoutingReason;
+          /** At least 10 characters after trim; maximum 200. */
+          routingNote: string;
+        }
+      | { agentId?: never; routingReason?: never; routingNote?: string }
+    );
+  export type TaskCreatePlanArgs = {
+    tasks: TaskPlanItemArgs[];
+    idempotencyKey?: string;
+    parentTaskId?: string;
+  };
   export type AgentTaskStepConfig = {
     template?: string;
     task?: string;
@@ -694,6 +714,8 @@ declare module "swarm-sdk" {
     slack_listChannels(args?: {
       types?: Array<"public" | "private" | "dm" | "mpim">;
       limit?: number;
+      name?: string;
+      cursor?: string;
     }): Promise<unknown>;
     // --- chat sdk ---
     chat_readThread(args: { threadId: string; limit?: number }): Promise<unknown>;
@@ -786,6 +808,7 @@ declare module "swarm-sdk" {
 
     // --- write: tasks ---
     task_send(args: TaskSendArgs): Promise<unknown>;
+    task_createPlan(args: TaskCreatePlanArgs): Promise<unknown>;
     task_cancel(args: { taskId: string }): Promise<unknown>;
     task_steer(args: {
       taskId: string;

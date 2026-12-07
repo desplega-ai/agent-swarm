@@ -25,6 +25,8 @@ export interface StepCardProps {
   inGroup?: boolean;
   /** A foreach item's earlier attempt rows, oldest first. `step` is the latest attempt. */
   earlierAttempts?: WorkflowRunStep[];
+  /** A linked step row (`?step=`): an earlier attempt it names opens and is marked. */
+  focusStepId?: string;
 }
 
 /** Format a byte count as a human-readable string (B, KB, MB). */
@@ -35,7 +37,7 @@ function formatBytes(bytes: number): string {
 }
 
 /** Safely get the JSON string length of a value for byte-size display. */
-export function jsonByteSize(value: unknown): number {
+function jsonByteSize(value: unknown): number {
   try {
     const str = typeof value === "string" ? value : JSON.stringify(value);
     return new TextEncoder().encode(str).length;
@@ -65,6 +67,7 @@ export const StepCard = forwardRef<HTMLDivElement, StepCardProps>(
       onToggleExpand,
       inGroup,
       earlierAttempts = [],
+      focusStepId,
     },
     ref,
   ) => {
@@ -267,7 +270,12 @@ export const StepCard = forwardRef<HTMLDivElement, StepCardProps>(
             <StepOutput step={step} node={node} />
 
             {earlierAttempts.length > 0 && (
-              <AttemptHistory attempts={earlierAttempts} node={node} />
+              <AttemptHistory
+                attempts={earlierAttempts}
+                node={node}
+                focusStepId={focusStepId}
+                defaultOpen={earlierAttempts.some((attempt) => attempt.id === focusStepId)}
+              />
             )}
           </div>
         )}
@@ -354,7 +362,7 @@ function AgentTaskOutput({ step }: { step: WorkflowRunStep }) {
   );
 }
 
-export function HitlOutput({ step, node }: { step: WorkflowRunStep; node?: WorkflowNode }) {
+function HitlOutput({ step, node }: { step: WorkflowRunStep; node?: WorkflowNode }) {
   const output = step.output as
     | {
         requestId: string;
@@ -620,7 +628,7 @@ function ConfidenceBar({
 }
 
 /** A `system-one-decision` step: each question's answer, how sure the model was, and who decided. */
-export function SystemOneOutput({ step, node }: { step: WorkflowRunStep; node?: WorkflowNode }) {
+function SystemOneOutput({ step, node }: { step: WorkflowRunStep; node?: WorkflowNode }) {
   const output = step.output as SystemOneDecision | null | undefined;
 
   if (output == null || typeof output !== "object" || !output.answers) {
@@ -983,10 +991,13 @@ export function AttemptHistory({
   attempts,
   node,
   defaultOpen = false,
+  focusStepId,
 }: {
   attempts: WorkflowRunStep[];
   node?: WorkflowNode;
   defaultOpen?: boolean;
+  /** The linked attempt row, outlined. */
+  focusStepId?: string;
 }) {
   const [open, setOpen] = useState(defaultOpen);
   return (
@@ -1007,7 +1018,11 @@ export function AttemptHistory({
           {attempts.map((attempt, i) => (
             <div
               key={attempt.id}
-              className="rounded-md border border-border/50 px-3 py-2 space-y-2"
+              data-focused={attempt.id === focusStepId || undefined}
+              className={cn(
+                "rounded-md border border-border/50 px-3 py-2 space-y-2",
+                attempt.id === focusStepId && "border-primary ring-1 ring-primary/40",
+              )}
             >
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="text-xs font-medium">attempt {i + 1}</span>
@@ -1207,7 +1222,7 @@ function CollapsibleOutput({ label, data }: { label: string; data: unknown }) {
 
 // --- Raw JSON Toggle ---
 
-export function RawJsonToggle({ data }: { data: unknown }) {
+function RawJsonToggle({ data }: { data: unknown }) {
   const [showRaw, setShowRaw] = useState(false);
 
   return (

@@ -47,7 +47,7 @@ import type {
  * default; the image installs exactly this version and the per-task settings
  * set `amp.updates.mode: "disabled"`. Bump it deliberately, with a live run.
  */
-export const AMP_PACKAGE = "@ampcode/cli@0.0.1796048490-gc2c91b";
+export const AMP_PACKAGE = "@ampcode/cli@0.0.1796616041-g6c715d";
 
 /** MCP server name. Amp exposes its tools as `agent_swarm` / `store_progress` (dashes become underscores). */
 const AMP_MCP_SERVER_NAME = "agent-swarm";
@@ -220,6 +220,9 @@ function swarmMcpConfig(config: ProviderSessionConfig): Record<string, unknown> 
         Authorization: `Bearer ${config.apiKey}`,
         "X-Agent-ID": config.agentId,
         "X-Source-Task-Id": config.taskId,
+        ...(config.claimEpoch !== undefined
+          ? { "X-Task-Claim-Epoch": String(config.claimEpoch) }
+          : {}),
         ...(config.contextKey ? { "X-Context-Key": config.contextKey } : {}),
         ...(runtimeInstanceId ? { "X-Runtime-Instance-ID": runtimeInstanceId } : {}),
         ...config.traceHeaders,
@@ -472,6 +475,8 @@ class AmpSession implements ProviderSession {
   private output: string | undefined;
   private lastAssistantText = "";
   private failure: string | undefined;
+  /** A broken stdin is a symptom: Amp's own error, when it printed one, says why. */
+  private inputFailure: string | undefined;
   private stderr = "";
   private aborted = false;
   private completion: Promise<ProviderResult>;
@@ -1043,7 +1048,7 @@ class AmpSession implements ProviderSession {
         this.readStdout(),
         this.readStderr(),
         this.writeInput(prompt).catch((error) => {
-          this.failure = `Amp stdin write failed: ${scrubSecrets(String(error))}`;
+          this.inputFailure = `Amp stdin write failed: ${scrubSecrets(String(error))}`;
           this.endInput();
           void this.terminate();
         }),
@@ -1060,13 +1065,19 @@ class AmpSession implements ProviderSession {
         this.result !== undefined && (this.result.is_error || this.result.subtype !== "success");
       const output = this.output ?? (this.lastAssistantText || undefined);
       const isError =
-        this.aborted || exitCode !== 0 || !!this.failure || !this.result || resultFailed;
+        this.aborted ||
+        exitCode !== 0 ||
+        !!this.failure ||
+        !!this.inputFailure ||
+        !this.result ||
+        resultFailed;
       const failureReason = isError
         ? this.aborted
           ? "amp session aborted"
           : this.failure ||
             (resultFailed ? this.result?.error || this.result?.result : undefined) ||
             this.stderr.trim().split("\n").slice(-3).join("\n") ||
+            this.inputFailure ||
             `amp exited ${exitCode} without a result`
         : undefined;
       if (failureReason) this.emit({ type: "error", message: failureReason });

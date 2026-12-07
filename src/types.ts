@@ -197,6 +197,13 @@ export const DEFAULT_MODEL_TIER_MAP: Record<ProviderName, Record<ModelTier, stri
     smart: "openrouter/moonshotai/kimi-k3.1-pro",
     ultra: "openrouter/anthropic/claude-opus-5.5",
   },
+  // Google Antigravity CLI (`agy models`). Effort rides on `--effort`.
+  antigravity: {
+    smol: "gemini-4-hydrogen",
+    regular: "gemini-4-carbon",
+    smart: "gemini-4-neon",
+    ultra: "claude-opus-5-5",
+  },
   // ACP has no portable tier-to-model mapping. Operators may set an explicit
   // MODEL_OVERRIDE, which the adapter applies through an advertised `model`
   // config option with a target-specific startup fallback.
@@ -531,6 +538,7 @@ export const ProviderNameSchema = z.enum([
   "cursor",
   "grok",
   "fx",
+  "antigravity",
 ]);
 export type ProviderName = z.infer<typeof ProviderNameSchema>;
 
@@ -873,6 +881,9 @@ export const PROVIDER_STEER_CAPABILITIES: Record<ProviderName, SteerMode[]> = {
   // running turn lands at the next tool boundary without cancelling it (fx
   // 0.0.15 probe, 2026-10-29). Queue is not measured, so it is not advertised.
   fx: ["steer"],
+  // `agy --input-format stream-json --output-format stream-json` queues a
+  // follow-up user turn on stdin after the running turn emits `result`.
+  antigravity: ["queue"],
 };
 
 export type DevinProviderMeta = {
@@ -897,6 +908,7 @@ export type ProviderMetaMap = {
   cursor: NoProviderMeta;
   grok: NoProviderMeta;
   fx: NoProviderMeta;
+  antigravity: NoProviderMeta;
 };
 
 export const FollowUpConfigSchema = z
@@ -955,6 +967,9 @@ export const TaskSlackParticipantsSchema = z.object({
 });
 export type TaskSlackParticipants = z.infer<typeof TaskSlackParticipantsSchema>;
 
+export const TaskDependencyFailurePolicySchema = z.enum(["cascade", "hold"]);
+export type TaskDependencyFailurePolicy = z.infer<typeof TaskDependencyFailurePolicySchema>;
+
 export const AgentTaskSchema = z
   .object({
     id: z.uuid(),
@@ -983,6 +998,21 @@ export const AgentTaskSchema = z
     // body accepts arbitrary strings and the DB stores them verbatim, so a
     // uuid pin here would make response validation reject honest rows.
     dependsOn: z.array(z.string()).default([]),
+    onDependencyFailed: TaskDependencyFailurePolicySchema.default("cascade").describe(
+      "Policy when a dependency in `dependsOn` fails or is cancelled: `cascade` (default) cascade-fails this task; `hold` leaves this task open so reopening and completing the failed dependency can unblock it.",
+    ),
+    claimEpoch: z
+      .number()
+      .int()
+      .min(0)
+      .optional()
+      .describe("Monotonic claim/reopen epoch incremented on each start, claim, and reopen."),
+    reopenCount: z
+      .number()
+      .int()
+      .min(0)
+      .optional()
+      .describe("Number of times this task has been reopened in place after failure."),
 
     // Acceptance tracking
     offeredTo: z.string().optional(), // Agent the task was offered to
@@ -1178,6 +1208,7 @@ export const CreateTaskOptionsSchema = z.object({
   tags: z.array(z.string()).optional(),
   priority: z.number().int().min(0).max(100).optional(),
   dependsOn: z.array(z.string()).optional(),
+  onDependencyFailed: TaskDependencyFailurePolicySchema.optional(),
   offeredTo: z.string().optional(),
   /** Explicitly set initial status. */
   status: z.enum(["draft", "backlog", "unassigned"]).optional(),
@@ -1392,12 +1423,23 @@ export type TaskAttachment = z.infer<typeof TaskAttachmentSchema>;
 // User Identity Types
 // ============================================================================
 
+export const UserTitleFields = {
+  title: z.string().optional().describe("Free-form profile title."),
+  role: z.string().optional().openapi({ deprecated: true }).describe("Deprecated alias for title."),
+};
+
+export function userTitleFieldsAgree({ title, role }: { title?: string; role?: string }): boolean {
+  return title === undefined || role === undefined || title === role;
+}
+
+export const USER_TITLE_CONFLICT = "title and role must match when both are provided";
+
 export const UserSchema = z
   .object({
     id: z.string(),
     name: z.string().min(1),
     email: z.string().optional(),
-    role: z.string().optional(),
+    ...UserTitleFields,
     notes: z.string().optional(),
     emailAliases: z.array(z.string()).default([]),
     preferredChannel: z.string().default("slack"),
@@ -2156,6 +2198,10 @@ export const AgentLogEventTypeSchema = z.enum([
   "task_model_group_resolved",
   // Reboot sweep moved a never-started dependent from the swept task to its retry
   "task_dependency_repointed",
+  // A dependent with onDependencyFailed="hold" stayed open when a dependency failed or was cancelled
+  "task_dependency_held",
+  // A failed task was reopened in place back to pending or unassigned
+  "task_reopened",
   "task_released",
   // A settled task's settlement fired a deferred wait (metadata names the waiter)
   "task_deferred_wait_woke",
@@ -2949,7 +2995,19 @@ export type ExecutorMeta = z.infer<typeof ExecutorMetaSchema> & {
    * effect should forward it so a timed-out step stops instead of finishing.
    */
   signal?: AbortSignal;
+  /**
+   * Runtime-only. The swarm-script executor writes the script name it looked
+   * up and the source it ran here, so the attempt's history row records what
+   * ran even when the catalog changes or the step fails before any output.
+   */
+  scriptRun?: ScriptRunCapture;
 };
+
+/** What one swarm-script execution resolved; see `ExecutorMeta.scriptRun`. */
+export interface ScriptRunCapture {
+  scriptName?: string;
+  source?: string;
+}
 
 // --- Validation ---
 
@@ -4041,6 +4099,10 @@ export const ScriptRunSchema = z
     requestedByUserId: z.string().optional(),
     /** Task whose session launched the run; the follow-up re-delegation guard reads it. */
     sourceTaskId: z.string().optional(),
+    /** Workflow step that ran this script (`workflowRunId` set) or whose script called it. */
+    sourceStepId: z.string().optional(),
+    /** Set only on the row of a workflow swarm-script step: the run that step belongs to. */
+    workflowRunId: z.string().optional(),
   })
   .openapi("ScriptRun");
 export type ScriptRun = z.infer<typeof ScriptRunSchema>;
@@ -4861,6 +4923,7 @@ export const PricingProviderSchema = z.enum([
   "cursor",
   "grok",
   "fx",
+  "antigravity",
   // SystemOne decisions recorded on a task; model keys are `<host>/<model>`
   // (e.g. `cloudflare/clef`). No seeded rows: unpriced until an operator adds one.
   "system-one",

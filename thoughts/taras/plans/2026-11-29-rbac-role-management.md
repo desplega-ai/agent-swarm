@@ -558,18 +558,29 @@ The wrapper redirects only when the whoami query reports `isFetchedAfterMount`. 
 **File**: `packages/ui-e2e/specs/role-sections.spec.ts` (new), `packages/ui-e2e/fixtures/index.ts`, the 15 `mock.module` calls on `@/lib/use-can` (each must export the new hook, because Bun mocks leak across the process)
 **Changes**: Add an `asUser(token)` fixture. The spec creates a "Sessions only" role and a user through the API, opens a context with that user's token, and asserts that only the Sessions link is in the sidebar, that `/workflows` redirects to `/sessions`, and that `/` redirects to `/sessions`. It then adds a page to the role through the API, reloads on that new page, and asserts that the user stays there and the new link shows. A second test creates one role per preset and asserts that every visible page loads with no `/api` response of status 403. A unit test covers the old-API case: grants without `sections` fall back to the legacy pages.
 
+### Phase 7 results (2026-12-01)
+
+- Executor Opus 5.5, reviews `gpt-6.2-astra` (Standards, Spec), one fix round.
+- `section` replaces `adminOnly` on every navigation entry. `SectionRoute` replaces `AdminRoute` and also guards detail pages by their list's section. `/tasks/:id` opens with Tasks or Sessions (Sessions links to it). `/integrations/:id` follows its catalog category.
+- A redirect needs a successful whoami from this page load (counted after the cache restore, per connection). A failed refetch never redirects. Until then the page renders.
+- Requests the server can refuse (ranking, `db-query`, Codex accounts, pool keys) start only with fresh grants that allow them, and their cached data is not shown otherwise.
+- Redirect target and brand link: the first sidebar entry that passes every gate (section, version, Comb, runtime pools), else `/settings/appearance`.
+- Home keeps every tile and row for existing roles and drops only links to hidden pages. Claude's call from "no behavior change for existing users"; the plan text said to hide tiles.
+- Debug stays in the Configuration area and shows a note without full access. A role without Agents loses `@agent` mentions. Codex accounts need `config.read.secrets`.
+- Not run locally: the dashboard Docker image (low disk, CI builds it).
+
 ### Success Criteria:
 
 #### Automated Verification:
-- [ ] Dashboard checks pass: `cd apps/ui && bun run lint && bunx tsc -b`
-- [ ] Dashboard unit tests pass: `bun run test:root -- apps/ui/src/lib apps/ui/src/app apps/ui/src/components/shared apps/ui/src/pages/settings`
-- [ ] The new spec passes three times in a row: `bun run e2e:ui -- --no-build --repeat-each=3 specs/role-sections.spec.ts`
-- [ ] The full UI suite passes: `bun run e2e:ui`
+- [x] Dashboard checks pass: `cd apps/ui && bun run lint && bunx tsc -b`
+- [x] Dashboard unit tests pass: `bun run test:root -- apps/ui/src/lib apps/ui/src/app apps/ui/src/components/shared apps/ui/src/pages/settings`
+- [x] The new spec passes three times in a row: `bun run e2e:ui -- --no-build --repeat-each=3 specs/role-sections.spec.ts`
+- [x] The full UI suite passes: `bun run e2e:ui` (CI on #3850 passed 329 of 329, 79 skipped)
 - [ ] The dashboard image builds: `bun run docker:build:ui && bash scripts/smoke-ui-image.sh agent-swarm-ui:latest`
 
 #### Automated QA:
-- [ ] The agent opens the dashboard as an invited "Sessions only" user with `agent-browser` (user token in the connection), records the reduced sidebar and one redirect, and saves before and after screenshots of the sidebar for an admin, a requester and the custom role.
-- [ ] The agent opens the dashboard on an operator-key tab and confirms that every page is still visible.
+- [x] The agent opens the dashboard as an invited "Sessions only" user with `agent-browser` (user token in the connection), records the reduced sidebar and one redirect, and saves before and after screenshots of the sidebar for an admin, a requester and the custom role.
+- [x] The agent opens the dashboard on an operator-key tab and confirms that every page is still visible.
 
 #### Manual Verification:
 - [ ] Taras invites a test user with a "Sessions only" role and checks what that user sees on a phone and on a desktop.
@@ -596,7 +607,7 @@ The wrapper redirects only when the whoami query reports `isFetchedAfterMount`. 
 
 #### 3. Remaining authorization readers
 **File**: the `sql-admin-only` extension template under `templates/extensions/`, `src/slack/enrich.ts:167`
-**Changes**: The template gates on the task creator's RBAC roles (a join on `principal_roles`), not on the profile text. Fix its README. Regenerate with `bun run build:extension-catalog && bun run build:extension-schema`. Slack enrichment stops writing `member`.
+**Changes**: The template gates on the task creator's RBAC roles (a join on `principal_roles`), not on the profile text. Fix its README. Regenerate with `bun run build:extension-catalog && bun run build:extension-schema`. Slack enrichment keeps writing the Title `member` (Taras, 2026-12-01).
 
 #### 4. Report and optional mapping command
 **File**: `src/be/rbac-roles.ts` (`runRbacCliCommand`), `src/cli.tsx`
@@ -606,18 +617,26 @@ The wrapper redirects only when the whoami query reports `isFetchedAfterMount`. 
 **File**: `scripts/e2e/scenarios/workflow-approvals.ts`, `scripts/e2e/scenarios/slack-approval-buttons.ts`, `scripts/e2e/scenarios/platform-users.ts`, `MCP.md`, `runbooks/workflows.md:259`, `docs-site/content/docs/(documentation)/features/team-collaboration.mdx`, `personalization.mdx`, `harness-providers.mdx:890`
 **Changes**: Approver matched by an RBAC role name. A Title that equals a listed value no longer matches. `title` and `role` round trip on the user routes and on `manage-user`. The poll `requestedBy` payload carries both. Docs describe `title`, mark `role` as deprecated, and state that `approvers.roles` means RBAC roles.
 
+### Phase 8 results (2026-11-30)
+
+- PR #3843. Executor Codex `gpt-6.2-sol`, reviews `gpt-6.2-astra` (Standards, Spec) and desplega-bot.
+- Votes re-read the active user, `approval.respond` and the role names inside the vote transaction. Empty or absent `approvers.roles` keeps main's behavior.
+- `rbac match-titles`: one transaction for `--apply`, full main-role set compared, extras kept, skips printed (last admin, merge source), dynamic `{{...}}` role names reported as unchecked, runs on a database without migration 399 (dry run).
+- Slack enrichment keeps writing the Title `member` (Taras, 2026-12-01): the dreaming memtax script skips users with an empty Title as placeholders. The Title grants nothing.
+- Production report (read-only SQL over `ssh swarm`, Taras's choice instead of a database copy, 2026-11-30): 0 pending approvals; 27 approval nodes, one lists roles (`lead`, workflow `system-one-decision-demo`, disabled); two people with the Title `admin` (no change); two RBAC admins with the Title `editor` or `viewer`, which `--apply` would demote. Recommendation: do not run `--apply` on production.
+
 ### Success Criteria:
 
 #### Automated Verification:
-- [ ] The changed scenarios pass: `bun run e2e --only workflow-approvals`, `bun run e2e --only slack-approval-buttons`, `bun run e2e --only platform-users-lifecycle`
-- [ ] The strict contract passes, including the new CLI commands: `bun run e2e --strict`
-- [ ] CLI help lists the command: `bun run src/cli.tsx rbac --help`
-- [ ] The spec and generated files are fresh: `bun run docs:openapi && bun run build:extension-catalog && bun run build:extension-schema && git diff --exit-code`
-- [ ] MCP tool checks pass: `bun scripts/check-sdk-tool-registration.ts && bun run build:script-types && git diff --exit-code src/scripts-runtime/types`
-- [ ] Type check and lint pass: `bun run tsc:check:tsc && bun run lint`
+- [x] The changed scenarios pass: `bun run e2e --only workflow-approvals`, `bun run e2e --only slack-approval-buttons`, `bun run e2e --only platform-users-lifecycle`
+- [x] The strict contract passes, including the new CLI commands: `bun run e2e --strict`
+- [x] CLI help lists the command: `bun run src/cli.tsx rbac --help`
+- [x] The spec and generated files are fresh: `bun run docs:openapi && bun run build:extension-catalog && bun run build:extension-schema && git diff --exit-code`
+- [x] MCP tool checks pass: `bun scripts/check-sdk-tool-registration.ts && bun run build:script-types && git diff --exit-code src/scripts-runtime/types`
+- [x] Type check and lint pass: `bun run tsc:check:tsc && bun run lint`
 
 #### Automated QA:
-- [ ] The agent runs `bun run src/cli.tsx rbac match-titles` against a copy of the production database (recipe in memory note `project_prod_copy_rehearsal`) and attaches the two reports. Nothing is applied.
+- [x] The agent runs `bun run src/cli.tsx rbac match-titles` against a copy of the production database (recipe in memory note `project_prod_copy_rehearsal`) and attaches the two reports. Nothing is applied. Replaced by Taras's choice: the same two reports as read-only SQL on production (Phase 8 results).
 
 #### Manual Verification:
 - [ ] Taras reads the approvers report and decides whether any workflow needs an edit before the release.
@@ -638,7 +657,7 @@ The People page shows a plain "Title" text field with a note that it grants noth
 **File**: `apps/ui/src/pages/people/[id]/page.tsx` (`ROLE_PRESETS` `:50-54`, RoleSelect `:198`, `:379`), `apps/ui/src/pages/people/page.tsx`, `apps/ui/src/api/types.ts`
 **Changes**: Replace the RoleSelect with a text input labelled "Title". Helper text: "Shown to agents in task prompts. It grants nothing." Remove the presets. The list column and the search haystack use the title. Other readers of the field to move to `title`: `apps/ui/src/pages/connect/page.tsx:412,490`, `apps/ui/src/pages/tasks/page.tsx:375`, `apps/ui/src/pages/people/[id]/page.tsx:719`. The dashboard reads `title ?? role` and keeps writing `role` until `useFeatureGate` reports an API that accepts `title`: an older API drops the unknown field and answers 400.
 
-#### 2. isAdminLike call sites
+#### 2. isAdminLike call sites, then the Slack default
 **File**: `apps/ui/src/lib/user-role.ts` (delete), and its six callers
 **Changes**:
 
@@ -651,22 +670,33 @@ The People page shows a plain "Title" text field with a note that it grants noth
 | `components/dashboard/dashboard-nudges.tsx:62` | `useCan('config.write.any')` |
 | `lib/feedback-popup.ts:114` | take a boolean from the caller |
 
+Slack enrichment keeps writing the Title `member` (Taras, 2026-12-01): the dreaming memtax script skips users with an empty Title as placeholders. The Title grants nothing.
+
 On an operator-key tab these controls now show for every picked user. That matches every other grant check in the dashboard.
 
 #### 3. Tests
 **File**: `apps/ui/src/lib/feedback-popup.test.tsx`, `packages/ui-e2e/specs/organization-name.spec.ts:174-186`
 **Changes**: The Playwright spec uses a user-token tab with a role that lacks grant-all.
 
+### Phase 9 results (2026-12-01)
+
+- Executor Opus 5.5, review `gpt-6.2-astra` (Standards and Spec), one fix round.
+- The person page edits a free-text Title ("Shown to agents in task prompts. It grants nothing."). Readers use `title ?? role`. The page writes `title` only when the API reports 2.16.5 or later (dev mode does not count), else `role`. An empty string clears it.
+- `isAdminLike` and `lib/user-role.ts` are gone. The six controls use `config.write.any`. The feedback popup and the organization-name dialog wait for fresh grants from this page load.
+- Inline approvals no longer match the Title: without `viewerCanRespond` (API before 2.16.5) a request that lists roles shows the Review link only.
+- Slack enrichment keeps writing `member` (Taras): the dreaming memtax script skips users with an empty Title as placeholders.
+- desplega-bot review on PR 4: the popup and the dialog also need grants in the answer (`useCanPrompt`), so an API before 2.7.1 (no grants) shows neither. Clearing a Title of only spaces is an edit. Before API 2.16.5 the Title helper says that approvals can still match it.
+
 ### Success Criteria:
 
 #### Automated Verification:
-- [ ] No reader remains, the comment at `components/identity/identity-form.tsx:294` included: `! grep -rn "isAdminLike" apps/ui/src`
-- [ ] Dashboard checks pass: `cd apps/ui && bun run lint && bunx tsc -b`
-- [ ] Dashboard unit tests pass: `bun run test:root -- apps/ui/src/lib apps/ui/src/components`
-- [ ] The full UI suite passes: `bun run e2e:ui`
+- [x] No reader remains, the comment at `components/identity/identity-form.tsx:294` included: `! grep -rn "isAdminLike" apps/ui/src`
+- [x] Dashboard checks pass: `cd apps/ui && bun run lint && bunx tsc -b`
+- [x] Dashboard unit tests pass: `bun run test:root -- apps/ui/src/lib apps/ui/src/components` (with `--parallel=4`: 3514 pass; the serial form fails the same way on main, Happy DOM registers twice)
+- [x] The full UI suite passes: `bun run e2e:ui` (CI on PR 4: 330 passed, 0 failed. The last local run: 328 passed, and 2 session specs failed and then passed 3 times alone)
 
 #### Automated QA:
-- [ ] The agent edits a Title on the person page with `agent-browser`, confirms that `GET /api/users/{id}` returns the same value in `title` and `role`, and saves a before and after screenshot of the person page.
+- [x] The agent edits a Title on the person page with `agent-browser`, confirms that `GET /api/users/{id}` returns the same value in `title` and `role`, and saves a before and after screenshot of the person page.
 
 #### Manual Verification:
 - [ ] None.

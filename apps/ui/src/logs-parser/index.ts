@@ -1,6 +1,7 @@
 import {
   normalizeAcp,
   normalizeAnthropic,
+  normalizeAntigravity,
   normalizeClaudeManaged,
   normalizeCodex,
   normalizeCursor,
@@ -60,6 +61,8 @@ const ADAPTERS: Record<string, Adapter> = {
   grok: normalizeAcp,
   // fx runs on the ACP client (`fx acp`), so its session logs are ACP updates.
   fx: normalizeAcp,
+  // Antigravity runs native `agy --output-format stream-json`.
+  antigravity: normalizeAntigravity,
 };
 
 export function normalizeSessionLogs(logs: SessionLogRecord[]): TranscriptParseResult {
@@ -316,6 +319,9 @@ function sniffAdapter(ordered: ReturnType<typeof orderDecodedRecords>): Adapter 
     }
     if (event.type === "message.part.delta") return normalizeOpencode;
     if (event.type === "item.started" || event.type === "item.completed") return normalizeCodex;
+    if (event.event === "step_update" || (event.event === "init" && isRecord(event.init))) {
+      return normalizeAntigravity;
+    }
     if (isRecord(event.message) && Array.isArray(event.message.content)) return normalizeAnthropic;
   }
   return undefined;

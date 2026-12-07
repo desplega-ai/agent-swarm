@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
 import {
+  type AvailableKeyIndicesResult,
   clearKeyRateLimit,
   getAvailableKeyIndices,
   getKeyCostSummary,
@@ -21,6 +22,8 @@ import {
   KeyWindowUsageLimitError,
   keyWindowUsageSchema,
 } from "../be/key-window-usage";
+import type { CredentialCandidate } from "../extensions/contract";
+import { dispatchPre, hasHandlers } from "../extensions/dispatcher";
 import { keySuffix as credentialSuffix, splitCredentialPool } from "../utils/credentials";
 import {
   MAX_RATE_LIMIT_RESET_MS,
@@ -42,6 +45,7 @@ import {
   windowFieldObservedAtSchema,
 } from "../utils/provider-account-telemetry";
 import { getRequestAuth } from "../utils/request-auth-context";
+import { scrubSecrets } from "../utils/secret-scrubber";
 import {
   isSubscriptionPlanId,
   SUBSCRIPTION_PLANS,
@@ -409,6 +413,8 @@ const getAvailable = route({
         .string()
         .transform((value) => value.split(","))
         .optional(),
+      /** The task the worker is about to start. Passed to `pre.credential.select` hooks only. */
+      taskId: z.string().optional(),
     })
     .refine((query) => !query.keySuffixes || query.keySuffixes.length === query.totalKeys, {
       message: "keySuffixes must list exactly totalKeys suffixes",
@@ -456,6 +462,13 @@ const getAvailable = route({
          * keys within 0.10 of the lowest ranking score. It never excludes a key.
          */
         activeSessions: z.array(z.number().int().min(0)),
+        /**
+         * Set when a `pre.credential.select` extension changed the list: `availableIndices`
+         * is then in the extension's order, and the worker takes the first usable one.
+         */
+        extensionOrdered: z.boolean().optional(),
+        /** Available indices a `pre.credential.select` extension dropped. The worker's fallback pick skips them too. */
+        extensionDroppedIndices: z.array(z.number().int()).optional(),
       }),
     },
     400: { description: "Validation error" },
@@ -806,6 +819,135 @@ async function refuseUnheldPoolKey(
   return true;
 }
 
+/** Per-handler budget for `pre.credential.select`: it runs on every task spawn. */
+const CREDENTIAL_SELECT_TIMEOUT_MS = 1_000;
+
+/**
+ * Runs `pre.credential.select` over the available keys. Fails open: a throw, a timeout,
+ * a block, or a list with a key that was not offered keeps `availableIndices` as it was.
+ */
+async function applyCredentialSelect(input: {
+  keyType: string;
+  totalKeys: number;
+  scope?: string;
+  scopeId: string | null;
+  model?: string;
+  keySuffixes?: string[];
+  agentId?: string;
+  taskId?: string;
+  result: AvailableKeyIndicesResult;
+}): Promise<{ availableIndices: number[]; ordered?: boolean; dropped?: number[] }> {
+  const { result } = input;
+  if (!hasHandlers("pre.credential.select")) return { availableIndices: result.availableIndices };
+  try {
+    const rows = await getKeyStatuses(input.keyType);
+    const available = new Set(result.availableIndices);
+    const candidate = (i: number): CredentialCandidate => {
+      const suffix = input.keySuffixes?.[i];
+      const matches = rows.filter((r) =>
+        suffix !== undefined
+          ? r.keySuffix === suffix
+          : r.keyIndex === i &&
+            r.scope === (input.scope ?? "global") &&
+            (r.scopeId ?? "") === (input.scopeId ?? ""),
+      );
+      const row = matches.find((r) => r.status === "rate_limited") ?? matches[0];
+      return {
+        index: i,
+        keySuffix: suffix ?? row?.keySuffix ?? "",
+        provider: row?.provider ?? null,
+        name: matches.find((r) => r.name)?.name ?? null,
+        plan: row?.plan ?? null,
+        blockedBy: available.has(i)
+          ? null
+          : result.rejectedIndices.includes(i)
+            ? "rejected"
+            : result.seatBlockedIndices.includes(i)
+              ? "seat_blocked"
+              : result.modelBlockedIndices.includes(i)
+                ? "model_blocked"
+                : "rate_limited",
+        rateLimitedUntil: row?.rateLimitedUntil ?? null,
+        spendCapped: result.spendCappedIndices.includes(i),
+        usage: result.keyUsage[i] ?? 0,
+        pace: result.keyPace[i] ?? 0,
+        activeSessions: result.activeSessions[i] ?? 0,
+      };
+    };
+    const all = Array.from({ length: input.totalKeys }, (_, i) => candidate(i));
+    // Server-owned: the keys the next handler may return. Never read back from the handler-visible payload.
+    let allowed = new Map(
+      all.filter((c) => c.blockedBy === null).map((c) => [c.index, structuredClone(c)]),
+    );
+    const outcome = await dispatchPre(
+      "pre.credential.select",
+      {
+        keyType: input.keyType,
+        ...(input.model ? { model: input.model } : {}),
+        candidates: all.filter((c) => c.blockedBy === null),
+        unavailable: all.filter((c) => c.blockedBy !== null),
+        ...(input.agentId ? { agentId: input.agentId } : {}),
+        ...(input.taskId ? { taskId: input.taskId } : {}),
+        now: new Date().toISOString(),
+      },
+      {
+        timeoutMs: CREDENTIAL_SELECT_TIMEOUT_MS,
+        // Each handler edits its own copy, so an in-place push or index rewrite stays with it.
+        isolatePayload: true,
+        // Only keys this handler was offered, each once. The server's objects replace the
+        // returned ones, so a handler cannot rewrite a key's fields for the next handler.
+        transformModify: ({ data }) => {
+          const picked = Array.isArray(data.candidates)
+            ? data.candidates.map((c) => (c as { index?: unknown } | null)?.index)
+            : null;
+          if (
+            !picked ||
+            picked.some((i) => typeof i !== "number" || !allowed.has(i)) ||
+            new Set(picked).size !== picked.length
+          ) {
+            throw new Error(
+              "pre.credential.select must return a subset of event.candidates, each key once",
+            );
+          }
+          const prev = allowed;
+          allowed = new Map(picked.map((i) => [i as number, prev.get(i as number)!]));
+          return { candidates: [...allowed.values()].map((c) => structuredClone(c)) };
+        },
+      },
+    );
+    if (outcome.action === "block") {
+      console.warn(
+        `[api-keys] pre.credential.select cannot block spawning; ignored block from ${outcome.extension.name}`,
+      );
+    }
+    if (outcome.action !== "modify") return { availableIndices: result.availableIndices };
+    const kept = outcome.data.candidates.map((c) => c.index);
+    // Defence in depth: whatever the chain did, the answer is a duplicate-free subset of the draw.
+    if (new Set(kept).size !== kept.length || kept.some((i) => !available.has(i))) {
+      throw new Error("pre.credential.select chain returned a key outside the available set");
+    }
+    return {
+      availableIndices: kept,
+      ordered: kept.some((index, k) => k > 0 && index < kept[k - 1]!),
+      dropped: result.availableIndices.filter((i) => !kept.includes(i)),
+    };
+  } catch (err) {
+    console.warn(
+      "[api-keys] pre.credential.select failed, using the unfiltered key list:",
+      scrubSecrets(err instanceof Error ? err.message : String(err)),
+    );
+    return { availableIndices: result.availableIndices };
+  }
+}
+
+/** The calling agent: its own token, else the `X-Agent-ID` header a shared-key worker sends. */
+function requestAgentId(req: IncomingMessage): string | undefined {
+  const auth = getRequestAuth(req);
+  if (auth?.kind === "agent") return auth.agentId;
+  const header = req.headers["x-agent-id"];
+  return typeof header === "string" && header ? header : undefined;
+}
+
 // ─── Handler ─────────────────────────────────────────────────────────────────
 
 export async function handleApiKeys(
@@ -985,7 +1127,7 @@ export async function handleApiKeys(
     const parsed = await getAvailable.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
 
-    const { keyType, totalKeys, scope, scopeId, model, keySuffixes } = parsed.query;
+    const { keyType, totalKeys, scope, scopeId, model, keySuffixes, taskId } = parsed.query;
     try {
       const result = await getAvailableKeyIndices(
         keyType,
@@ -995,9 +1137,20 @@ export async function handleApiKeys(
         model,
         keySuffixes,
       );
+      const selected = await applyCredentialSelect({
+        keyType,
+        totalKeys,
+        scope,
+        scopeId: scopeId ?? null,
+        model,
+        keySuffixes,
+        agentId: requestAgentId(req),
+        taskId,
+        result,
+      });
       getAvailable.respond(res, 200, {
         success: true,
-        availableIndices: result.availableIndices,
+        availableIndices: selected.availableIndices,
         rejectedIndices: result.rejectedIndices,
         spendCappedIndices: result.spendCappedIndices,
         totalKeys,
@@ -1006,6 +1159,9 @@ export async function handleApiKeys(
         keyPace: result.keyPace,
         selectionStrategy: credentialSelectionStrategy(process.env.CREDENTIAL_SELECTION_STRATEGY),
         activeSessions: result.activeSessions,
+        ...(selected.dropped
+          ? { extensionOrdered: selected.ordered, extensionDroppedIndices: selected.dropped }
+          : {}),
         ...(model !== undefined
           ? {
               modelBlockedIndices: result.modelBlockedIndices,

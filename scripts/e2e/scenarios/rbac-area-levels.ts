@@ -221,20 +221,10 @@ function areaProbes(missing: string, agentId: string, nonce: string): Record<str
       ["design-system.write", "PUT", "/api/design-system", 200, {}],
     ],
     configuration: [
-      ["models.groups.write", "POST", "/api/model-groups", 400, {}],
       ["heartbeat.trigger", "POST", "/api/heartbeat/checklist", 200],
       ["prompt-template.write", "PUT", "/api/prompt-templates", 400, {}],
       ["repo.merge-policy.write", "POST", "/api/repos", 400, {}],
-      ["repo.exec-config.write", "PUT", `/api/repos/${missing}`, 404, { clonePath: "/repo" }],
       ["repo.delete", "DELETE", `/api/repos/${missing}`, 404],
-      [
-        "extension.write",
-        "POST",
-        "/api/extensions/install",
-        404,
-        { template: "rbac-area-missing-template" },
-      ],
-      ["extension.activate", "POST", `/api/extensions/${missing}/disable`, 404],
     ],
     "usage-budgets": [["budget.write", "DELETE", `/api/budgets/user/${missing}`, 404]],
   };
@@ -330,13 +320,19 @@ export const rbacAreaLevels: Scenario = {
         "X-Agent-ID required for scripts API",
       ],
     ];
-    const repoExec = probesByArea.configuration?.find(
-      ([verb]) => verb === "repo.exec-config.write",
-    );
-    expect(repoExec, "expected a repo exec-config admission probe");
+    // Admin only now: no area grants it. A role stored with it before migration 406 loses it
+    // on upgrade, so the route (which also admits it) refuses that role at admission.
+    const repoExec: Probe = [
+      "repo.exec-config.write",
+      "PUT",
+      `/api/repos/${missing}`,
+      403,
+      { clonePath: "/repo" },
+      "missing permission 'repo.merge-policy.write'",
+    ];
     const specialRoles: [string, AreaProbe[], string[]?][] = [
-      // Exercise alsoAdmits with a role that lacks the route's primary permission.
-      ["repo-exec-config", [repoExec]],
+      // Stored before the upgrade with only the now admin-only verb.
+      ["repo-exec-config-upgraded", [repoExec]],
       ["handler-denials", deniedProbes],
       ["task-creator", [], ["task.create.own"]],
     ];
@@ -429,11 +425,34 @@ export const rbacAreaLevels: Scenario = {
         }
         const verbs = asRecord(created.json).verbs;
         if (area === "configuration") {
+          const sections = asRecord(created.json).sections;
+          expect(
+            Array.isArray(sections) &&
+              sections.includes("configuration") &&
+              !sections.includes("debug"),
+            `Configuration lists no Debug page: ${JSON.stringify(sections)}`,
+          );
           expect(
             Array.isArray(verbs) &&
               !verbs.includes("config.write.any") &&
               !verbs.includes("config.delete.any"),
             "Configuration Manage excludes both swarm config write verbs",
+          );
+          for (const verb of ["repo.exec-config.write", "extension.write", "extension.activate"]) {
+            expect(
+              Array.isArray(verbs) && !verbs.includes(verb),
+              `Configuration Manage excludes ${verb}: it runs code on workers or in the API`,
+            );
+          }
+          expect(
+            Array.isArray(verbs) && !verbs.includes("models.groups.write"),
+            "Configuration Manage excludes models.groups.write: Settings > Models is admin only",
+          );
+        }
+        if (area === "agents-runtime") {
+          expect(
+            Array.isArray(verbs) && !verbs.includes("agent.setup-script.write"),
+            "Agents Manage excludes the setup script write verb",
           );
         }
         expect(
@@ -477,6 +496,13 @@ export const rbacAreaLevels: Scenario = {
               "Forbidden: admission: missing permission 'config.delete.any'",
             "the RBAC config delete fails at admission",
           );
+          const group = await api("POST", "/api/model-groups", { apiKey, body: {} });
+          expectStatus(group, [403], "Configuration Manage cannot write model groups");
+          expect(
+            asRecord(group.json).error ===
+              "Forbidden: admission: missing permission 'models.groups.write'",
+            "the model group write fails at admission",
+          );
           const scoped = await api("POST", "/api/tasks", {
             apiKey,
             body: { task: "RBAC control" },
@@ -486,6 +512,141 @@ export const rbacAreaLevels: Scenario = {
             asRecord(scoped.json).error ===
               "Forbidden: admission: missing permission 'task.create.own'",
             "task creation still fails at RBAC admission",
+          );
+
+          // The merge policy admits the repo routes, but a url, clonePath or hooks change
+          // needs the admin-only verb: workers clone the url and run the hook install.
+          const repo = await api("POST", "/api/repos", {
+            body: {
+              url: `https://github.com/rbac-area/${ctx.nonce}`,
+              name: `rbac-area-${ctx.nonce}`,
+            },
+          });
+          expectStatus(repo, [201], "the operator creates a repo");
+          const repoPath = `/api/repos/${asString(asRecord(repo.json).id, "repo id")}`;
+          // An unchanged value passes: flip the stored hooks setting.
+          const hooksOn = asRecord(asRecord(repo.json).hooks).enabled === true;
+          const execMessage =
+            "Forbidden: changing a repo's url, clonePath or hooks needs 'repo.exec-config.write'.";
+          for (const [label, change] of [
+            ["url", { url: `https://github.com/rbac-area/${ctx.nonce}-other` }],
+            ["clonePath", { clonePath: `/tmp/rbac-area-${ctx.nonce}` }],
+            ["hooks", { hooks: { enabled: !hooksOn } }],
+          ] as const) {
+            const refused = await api("PUT", repoPath, { apiKey, body: change });
+            expectStatus(refused, [403], `Configuration Manage cannot change the repo ${label}`);
+            expect(asRecord(refused.json).error === execMessage, `repo ${label}: ${refused.text}`);
+          }
+          const hooked = await api("POST", "/api/repos", {
+            apiKey,
+            body: {
+              url: `https://github.com/rbac-area/${ctx.nonce}-hooked`,
+              name: `rbac-area-${ctx.nonce}-hooked`,
+              hooks: { enabled: true },
+            },
+          });
+          expectStatus(hooked, [403], "Configuration Manage cannot create a repo with hooks");
+          const plain = await api("POST", "/api/repos", {
+            apiKey,
+            body: {
+              url: `https://github.com/rbac-area/${ctx.nonce}-plain`,
+              name: `rbac-area-${ctx.nonce}-plain`,
+            },
+          });
+          expectStatus(plain, [403], "Configuration Manage cannot pick a url and clone path");
+          expect(asRecord(plain.json).error === execMessage, `repo create: ${plain.text}`);
+          expectStatus(await api("DELETE", repoPath), [200], "remove the test repo");
+
+          for (const [verb, method, path, body] of [
+            ["extension.write", "POST", "/api/extensions/install", { template: "rbac-area" }],
+            ["extension.activate", "POST", `/api/extensions/${missing}/disable`, undefined],
+          ] as const) {
+            const refused = await api(method, path, { apiKey, body });
+            expectStatus(refused, [403], `Configuration Manage cannot use ${verb}`);
+            expect(
+              asRecord(refused.json).error === `Forbidden: admission: missing permission '${verb}'`,
+              `${verb} fails at admission: ${refused.text}`,
+            );
+          }
+        }
+        if (area === "agents-runtime") {
+          // A worker runs the setup script as bash at boot: Agents Manage edits the
+          // profile, but only an admin changes the script.
+          const profile = `/api/agents/${agentId}/profile`;
+          const setupScript = async () => {
+            const agent = await api("GET", `/api/agents/${agentId}`);
+            expectStatus(agent, [200], "read the agent setup script");
+            return asRecord(agent.json).setupScript ?? null;
+          };
+          const original = await setupScript();
+          const stored = `echo rbac-stored-${ctx.nonce}`;
+          expectStatus(
+            await api("PUT", profile, { body: { setupScript: stored } }),
+            [200],
+            "the operator writes a setup script",
+          );
+          const denied = await api("PUT", profile, {
+            apiKey,
+            body: { setupScript: `echo rbac-denied-${ctx.nonce}` },
+          });
+          expectStatus(denied, [403], "Agents Manage cannot change the setup script");
+          expect(
+            asRecord(denied.json).error ===
+              "Forbidden: writing a setup script needs 'agent.setup-script.write'",
+            `setup script refusal names the verb: ${denied.text}`,
+          );
+          const unchanged = await api("PUT", profile, {
+            apiKey,
+            body: { setupScript: stored, description: `RBAC area test ${ctx.nonce}` },
+          });
+          expectStatus(unchanged, [200], "Agents Manage resends the same setup script");
+          expect((await setupScript()) === stored, "the refused write left the script as it was");
+          // A resent script is not written, so it cannot undo an admin edit made in between.
+          for (let round = 0; round < 5; round++) {
+            const edited = `echo rbac-race-${round}-${ctx.nonce}`;
+            const before = await setupScript();
+            const [byOperator, resent] = await Promise.all([
+              api("PUT", profile, { body: { setupScript: edited } }),
+              api("PUT", profile, {
+                apiKey,
+                body: { setupScript: before ?? "", description: `RBAC race ${round}` },
+              }),
+            ]);
+            expectStatus(byOperator, [200], `round ${round}: the operator edits the script`);
+            expectStatus(resent, [200, 403], `round ${round}: the resent script`);
+            expect((await setupScript()) === edited, `round ${round}: the operator edit stays`);
+          }
+
+          const admin = await api("POST", "/api/users", {
+            body: { name: `Setup script admin ${ctx.nonce}` },
+          });
+          expectStatus(admin, [200], "create an admin for the setup script write");
+          const adminId = String(asRecord(asRecord(admin.json).user).id);
+          expectStatus(
+            await api("PUT", `/api/users/${adminId}/roles`, { body: { roles: ["admin"] } }),
+            [200],
+            "assign the admin role",
+          );
+          const adminToken = await api("POST", `/api/users/${adminId}/mcp-tokens`, { body: {} });
+          expectStatus(adminToken, [200], "mint an admin token");
+          const adminKey = asString(asRecord(adminToken.json).plaintext, "admin token");
+          const byAdmin = `echo rbac-admin-${ctx.nonce}`;
+          expectStatus(
+            await api("PUT", profile, { apiKey: adminKey, body: { setupScript: byAdmin } }),
+            [200],
+            "an admin changes the setup script",
+          );
+          expect((await setupScript()) === byAdmin, "the admin write landed");
+          expectStatus(
+            await api("PUT", profile, { body: { setupScript: original ?? "" } }),
+            [200],
+            "restore the setup script",
+          );
+          // People cannot be deleted: leave the extra admin without admin rights.
+          expectStatus(
+            await api("PUT", `/api/users/${adminId}/roles`, { body: { roles: ["viewer"] } }),
+            [200],
+            "demote the setup script admin",
           );
         }
         let taskId: string = missing;
@@ -584,11 +745,8 @@ export const rbacAreaLevels: Scenario = {
             : { apiKey: viewerToken };
           const denied = await api(method, path, { ...viewerCaller, body });
           expectStatus(denied, [403], `viewer control for ${label}`);
-          const admissionVerb =
-            verb === "repo.exec-config.write" ? "repo.merge-policy.write" : verb;
           expect(
-            asRecord(denied.json).error ===
-              `Forbidden: admission: missing permission '${admissionVerb}'`,
+            asRecord(denied.json).error === `Forbidden: admission: missing permission '${verb}'`,
             `viewer control for ${label} must fail at admission`,
           );
           if (verb === "page.delete.any") {
@@ -598,6 +756,101 @@ export const rbacAreaLevels: Scenario = {
       }
     } finally {
       await fixture.stop();
+    }
+
+    // Debug is admin-only. A Configuration role stored while the area still
+    // listed Debug loses the page when it is served, without a migration.
+    const debugRole = `e2e-config-debug-${ctx.nonce}`;
+    // Configuration Manage whose only page was Debug: no page is left.
+    const debugOnlyRole = `e2e-config-debug-only-${ctx.nonce}`;
+    const debugUserId: string = crypto.randomUUID();
+    const { fixture: debugDb } = editDbFixture(
+      base,
+      "rbac-area-levels-debug",
+      (db) => {
+        const now = new Date().toISOString();
+        db.run("INSERT INTO roles (id, name, sections) VALUES (?, ?, ?)", [
+          debugRole,
+          debugRole,
+          JSON.stringify(["configuration", "debug"]),
+        ]);
+        db.run("INSERT INTO roles (id, name, sections) VALUES (?, ?, ?)", [
+          debugOnlyRole,
+          debugOnlyRole,
+          JSON.stringify(["debug"]),
+        ]);
+        db.run('INSERT INTO role_permissions ("roleId", verb) VALUES (?, ?)', [
+          debugOnlyRole,
+          "heartbeat.trigger",
+        ]);
+        db.run('INSERT INTO users (id, name, "createdAt", "lastUpdatedAt") VALUES (?, ?, ?, ?)', [
+          debugUserId,
+          debugRole,
+          now,
+          now,
+        ]);
+        db.run('DELETE FROM principal_roles WHERE "principalType" = ? AND "principalId" = ?', [
+          "user",
+          debugUserId,
+        ]);
+        db.run(
+          'INSERT INTO principal_roles ("principalType", "principalId", "roleId") VALUES (?, ?, ?)',
+          ["user", debugUserId, debugRole],
+        );
+      },
+      { migrate: true },
+    );
+    const debugSut = await ctx.startFixtureSut(debugDb, { RBAC_ENABLED: "true" });
+    try {
+      const { api } = debugSut;
+      const debugToken = await userToken(api, debugUserId, debugRole);
+      const debugGrants = asRecord(
+        asRecord((await api("GET", "/api/whoami", { apiKey: debugToken })).json).grants,
+      );
+      expect(
+        JSON.stringify(debugGrants.sections) === JSON.stringify(["configuration"]),
+        `whoami drops the stored Debug page: ${JSON.stringify(debugGrants.sections)}`,
+      );
+      const catalog = await api("GET", "/api/rbac/roles");
+      expectStatus(catalog, [200], "list roles");
+      const catalogRoles = asRecord(catalog.json).roles;
+      const storedDebug = Array.isArray(catalogRoles)
+        ? catalogRoles.map(asRecord).find((role) => role.name === debugRole)
+        : undefined;
+      expect(
+        JSON.stringify(storedDebug?.sections) === JSON.stringify(["configuration"]),
+        `the role catalog drops the stored Debug page: ${JSON.stringify(storedDebug?.sections)}`,
+      );
+      const catalogAreas = asRecord(catalog.json).areas;
+      expect(
+        Array.isArray(catalogAreas) &&
+          catalogAreas.every((area) => !JSON.stringify(asRecord(area).pages).includes('"debug"')),
+        "no area lists the Debug page",
+      );
+
+      // A fresh read of the Debug-only role is what an editor sends back as
+      // `expected`: a description save with it must not answer 409.
+      const debugOnly = Array.isArray(catalogRoles)
+        ? catalogRoles.map(asRecord).find((role) => role.name === debugOnlyRole)
+        : undefined;
+      expect(
+        JSON.stringify(debugOnly?.sections) === "[]" &&
+          asRecord(debugOnly?.areas).configuration === "manage",
+        `the Debug-only role keeps Configuration Manage with no page: ${JSON.stringify(debugOnly)}`,
+      );
+      const described = await api("PATCH", `/api/rbac/roles/${debugOnlyRole}`, {
+        body: {
+          description: "Kept after Debug became admin-only",
+          expected: { areas: debugOnly?.areas, sections: debugOnly?.sections },
+        },
+      });
+      expectStatus(described, [200], "save a description against a fresh read");
+      expect(
+        asRecord(described.json).description === "Kept after Debug became admin-only",
+        "the description is stored",
+      );
+    } finally {
+      await debugSut.stop();
     }
   },
 };

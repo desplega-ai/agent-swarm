@@ -192,7 +192,7 @@ export function sweepExpiredDrafts(
  * (status 0) or a server error. A 4xx will fail again the same way, so the
  * composer shows it inline instead.
  */
-export function isRetryableSendError(error: unknown): boolean {
+function isRetryableSendError(error: unknown): boolean {
   if (!(error instanceof AgentFsError)) return true;
   return error.status === 0 || error.status >= 500;
 }

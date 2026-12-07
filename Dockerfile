@@ -126,6 +126,7 @@ RUN bun build ./src/api-entry.ts ./src/scripts-runtime/executors/quickjs-worker.
 
 # Stage 2: Minimal runtime image
 FROM debian:bookworm-slim
+ARG TARGETARCH
 
 # Install minimal dependencies (for bun:sqlite and networking).
 # python3 is required by the script-workflow executor's `python` runtime.
@@ -137,6 +138,30 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     python3 \
     fuse3 libfuse2 \
     && rm -rf /var/lib/apt/lists/*
+
+# Google Antigravity CLI (`agy`) enables interactive Google OAuth sign-in from
+# Connect > AI providers (`POST /api/antigravity-oauth/auth`) on stock API
+# deployments without embedding any Google OAuth client secret in source code.
+# Keep AGY_VERSION, AGY_BUILD, both SHA-512 pins, Dockerfile.worker, and
+# AGY_PINNED_VERSION in src/providers/antigravity-adapter.ts in sync.
+ARG AGY_VERSION=1.5.25
+ARG AGY_BUILD=4542227695927296
+ARG AGY_SHA512_AMD64=b14aeb6be86ba4111ed327e18c6b7b624bb17d34dbf9d72b9e3abb77af7caf1108a45fe6f480764f1e95adeb684bc4112642bc0ce4d5a7637a6eef74edf85e0a
+ARG AGY_SHA512_ARM64=dc0b974affde9623b159eec34d72fd48f0d220538a7fa60c68ff78615e65b732a3e02069f0c46c3c7d25493a19f9a6da6fe60dd71d35dc3eb1dc5718b747d446
+RUN case "$TARGETARCH" in \
+      amd64) agy_dir=linux-x64; agy_file=cli_linux_x64.tar.gz; agy_sha512="$AGY_SHA512_AMD64" ;; \
+      arm64) agy_dir=linux-arm; agy_file=cli_linux_arm64.tar.gz; agy_sha512="$AGY_SHA512_ARM64" ;; \
+      *) echo "Unsupported agy architecture: $TARGETARCH" >&2; exit 1 ;; \
+    esac \
+    && mkdir -p /tmp/agy-stage \
+    && curl -fsSL "https://storage.googleapis.com/antigravity-public/antigravity-cli/${AGY_VERSION}-${AGY_BUILD}/${agy_dir}/${agy_file}" -o /tmp/agy-stage/agy.tgz \
+    && echo "${agy_sha512}  /tmp/agy-stage/agy.tgz" | sha512sum -c - \
+    && tar -xzf /tmp/agy-stage/agy.tgz --no-same-owner -C /tmp/agy-stage \
+    && agy_bin=$(find /tmp/agy-stage -maxdepth 2 -type f \( -name antigravity -o -name agy \) | head -n 1) \
+    && test -n "$agy_bin" \
+    && install -m 0755 "$agy_bin" /usr/local/bin/agy \
+    && HOME=/tmp/agy-home AGY_CLI_DISABLE_AUTO_UPDATE=1 /usr/local/bin/agy --version | grep -qx "${AGY_VERSION}" \
+    && rm -rf /tmp/agy-stage /tmp/agy-home
 
 # Copy the bun CLI from the builder image so the script-workflow executor's
 # `ts` runtime (`bun -e <script>`) works at runtime. The compiled API binary

@@ -8,7 +8,7 @@ interface AgentStatusBadgeProps {
   className?: string;
 }
 
-export const ON_DEMAND_TOOLTIP = "Ready. No runtime is up yet: sending a task starts one.";
+const ON_DEMAND_TOOLTIP = "Ready. No runtime is up yet: sending a task starts one.";
 
 /**
  * An agent's health chip. An offline pool agent that a sent task wakes reads

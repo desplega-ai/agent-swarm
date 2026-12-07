@@ -13,7 +13,7 @@ CI runs strict.
 ```bash
 bun run e2e                       # every scenario, coverage report, no gate
 bun run e2e --strict              # the full contract, one process
-bun run e2e --shard 2/6           # one fixed band, as each CI shard runs it
+bun run e2e --shard 2/6           # one shard, as CI runs it (split by shard-timings.json)
 bun scripts/e2e/merge.ts --strict shard-1.json shard-2.json shard-3.json shard-4.json shard-5.json shard-6.json  # gate the union
 bun run e2e --coverage            # also write lcov per API process to ./e2e-coverage/
 bun scripts/e2e/diff-coverage.ts  # changed API lines (vs origin/main) no scenario runs
@@ -33,7 +33,8 @@ This file is the authoring guide.
 | Path | Role |
 |---|---|
 | `run.ts` | Entry point. Boots mocks + SUT, runs scenarios in `order`, reruns failures once on a fresh SUT, computes coverage, applies gates, writes reports. |
-| `shard.ts`, `merge.ts` | `--shard i/6` bands (`SHARD_CUTS`) and the raw coverage observations a shard writes; `merge.ts` unions them and applies `--strict` and the minimums once. |
+| `shard.ts`, `merge.ts` | `--shard i/6` split (`assignShards`, by `shard-timings.json`) and the raw coverage observations a shard writes; `merge.ts` unions them, checks every scenario ran in exactly one shard, and applies `--strict` and the minimums once. |
+| `shard-timings.ts`, `shard-timings.json` | Past run time per scenario that `--shard` splits by, and the script that refreshes it from Merge Gate runs. |
 | `rerun.ts` | Rerun plan (`needs`, transitively) and how two attempts settle into one result (`flaky` or `fail`). |
 | `quarantine.ts`, `quarantine.json` | Quarantined scenarios: they run and report but cannot fail the run. Ships empty. |
 | `sut.ts` | Spawns `bun run src/http.ts` with every capability, `CHAT_SDK_ENABLED=true`, a 1 s Slack watcher tick (`SLACK_TASK_WATCHER_INTERVAL_MS=1000`, the server default is 10 s), and mock endpoints. External integrations remain disabled until a scenario configures a mock. |
@@ -142,21 +143,25 @@ routes only it would have reached uncovered, so the strict gate can still name t
 
 ### Shards
 
-CI splits the run into six bands by `order`, cut at 130, 140, 190, 500 and 9006 (`SHARD_CUTS`
-in `shard.ts`): shard 1 runs below 130, shard 2 runs 130 up to 140, shard 3 runs 140 up to
-190, shard 4 runs 190 up to 500, shard 5 runs 500 up to 9006, shard 6 runs 9006 on. Each band
-boots its own API process and database, so a band starts from a fresh server. The first two
-cuts sit where the Slack renderer flags change for the rest of a process: `SLACK_RENDER_V2`
-goes on at 130 and `SLACK_RENDER_V2_DELEGATION` at 140. The cuts at 190, 500 and 9006 balance
-the bands by Postgres time. A band-entry scenario sits at each of them
-(`slack-delegation-band-entry`, `-knowledge` and `-storage`) and sets both flags again, so
-shards 4 to 6 run in the state they had inside shard 3. Two rules follow:
+CI splits the run into six shards of consecutive `order`, cut where the slowest shard is
+fastest by the past run time of each scenario in `shard-timings.json` (`assignShards` in
+`shard.ts`). A scenario with no entry counts as the median one. The split depends only on
+the committed scenarios and timings, so all six jobs agree and a PR's CI runs the split it
+will merge with. Each shard boots its own API process and database, so it starts from a fresh
+server, and each scenario still runs after the ones just before it. The merge job fails when
+a scenario ran in no shard or in two.
 
-- A scenario's `needs` must sit in its own band. `--shard` refuses to start when one crosses
-  a cut.
-- A scenario at the start of a band must set the flag state it asserts itself. Placing a
-  scenario that relied on an earlier band's leftovers just after a cut breaks it in CI only.
-  Check with `bun run e2e --shard i/6 --only <name>` before you pick an order near a cut.
+Two scenarios turn a Slack renderer flag on for the rest of a process:
+`slack-delegation-flag-off-repro` (`SLACK_RENDER_V2`, order 130) and
+`slack-delegation-child-result` (`SLACK_RENDER_V2_DELEGATION`, order 140). A shard that
+starts after one of them sets the same flags before its first scenario (`enterShard` in
+`run.ts`). A new scenario that leaves process-wide state on for later ones needs a line there.
+
+- A scenario's `needs` stay in its shard: the split never cuts between them.
+- When the shards drift apart (the **Merge shards** summary lists each shard's time), refresh
+  the timings from a few recent green Merge Gate runs and commit the file:
+  `bun scripts/e2e/shard-timings.ts <run-id> <run-id> ...`. Check a scenario near a cut with
+  `bun run e2e --shard i/6 --only <name>`.
 
 ## The scenario context
 
@@ -192,6 +197,7 @@ shards 4 to 6 run in the state they had inside shard 3. Two rules follow:
 | Chat SDK Rocket.Chat | `CHAT_SDK_API_URL_OVERRIDES.rocketchat` set at boot, adapter config with fake credentials | `platform-chat-sdk-rocketchat` starts a loopback Rocket.Chat REST API. It checks config validation, the webhook token, a mention becoming a chat task, the unmapped sender list, and a `chat-post` reply. |
 | GitHub (provider flows) | `github-emulate-flows` starts `@emulators/github` (the `emulate` devDependency) and restarts the SUT with `GITHUB_API_URL` = its origin plus App credentials | A stateful GitHub: repos, issues, PRs, merges, App installation tokens, and HMAC-signed App webhooks sent to `/api/github/webhook`. No reactions, GraphQL, repository rules or combined commit status: those calls get 404. |
 | Linear (provider flows) | `linear-emulate-flows` starts `@emulators/linear` and restarts the SUT with `LINEAR_URL` and `LINEAR_API_URL` = its origin (deployment env only, reserved in config) | A stateful Linear GraphQL API, OAuth (consent, token, refresh, revoke) and signed webhooks sent to `/api/trackers/linear/webhook`. `User.organization` is missing, so the OAuth callback's app-user capture fails. |
+| Google Antigravity OAuth | `antigravity-emulate-oauth` starts `@emulators/google` (the `emulate` devDependency) and restarts the SUT with `ANTIGRAVITY_OAUTH_BASE_URL` = its origin | Full PKCE S256 sign-in flow: consent form, code exchange, userinfo, encrypted `antigravity_oauth_<slot>` storage, state mismatch rejection, cancellation, RBAC, and slot deletion. |
 | GitHub, GitLab, Linear, Jira, AgentMail, Kapso | Disabled (`*_DISABLE=true`) | Their routes answer the disabled or bad-signature contract. Cover that contract and say so in the manifest only when a route cannot be reached at all. |
 
 `CLOUDFLARE_API_BASE_URL` is reserved for tests and cannot be stored in config.

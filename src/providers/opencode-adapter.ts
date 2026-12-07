@@ -1014,6 +1014,9 @@ export class OpencodeAdapter implements ProviderAdapter {
           // Per-task identity, same as claude/codex: gives `store-progress` a
           // default task. The host is per task, so this is not shared.
           "X-Source-Task-Id": taskId,
+          ...(config.claimEpoch !== undefined
+            ? { "X-Task-Claim-Epoch": String(config.claimEpoch) }
+            : {}),
           ...(config.contextKey ? { "X-Context-Key": config.contextKey } : {}),
           ...(runtimeInstanceId ? { "X-Runtime-Instance-ID": runtimeInstanceId } : {}),
           ...config.traceHeaders,

@@ -19,7 +19,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { CURRENT_USER_CARD_KEY } from "@/contexts/current-user-context";
 import { deriveStorageKey } from "@/hooks/use-dismissible-card-key";
+import { credentialId } from "@/lib/all-users-scope";
 import { type Connection, getConnections } from "@/lib/config";
+import { userTitle } from "@/lib/user-title";
 import { cn } from "@/lib/utils";
 import {
   ConnectApiError,
@@ -289,14 +291,17 @@ function UserStep({
 }) {
   const clientName = CONNECT_CLIENT_NAMES[client];
   const host = hostOf(connection.apiUrl);
+  // Keyed by a one-way id of the whole key: two keys can share their last
+  // characters. The ":v2" roots leave the old suffix-keyed entries unread.
+  const credential = credentialId(connection.apiKey);
   const whoami = useQuery({
-    queryKey: ["connect-whoami", connection.apiUrl, connection.apiKey.slice(-4)],
+    queryKey: ["connect-whoami:v2", connection.apiUrl, credential],
     queryFn: () => fetchWhoami(connection),
     retry: false,
   });
   const userStep = whoami.isSuccess ? resolveUserStep(whoami.data) : null;
   const users = useQuery({
-    queryKey: ["connect-users", connection.apiUrl, connection.apiKey.slice(-4)],
+    queryKey: ["connect-users:v2", connection.apiUrl, credential],
     queryFn: () => fetchUsers(connection),
     enabled: userStep?.kind === "pick",
     retry: false,
@@ -409,9 +414,9 @@ function UserStep({
                   Last used
                 </Badge>
               ) : null}
-              {user.role ? (
+              {userTitle(user) ? (
                 <Badge variant="secondary" size="tag">
-                  {user.role}
+                  {userTitle(user)}
                 </Badge>
               ) : null}
             </CommandItem>
@@ -486,9 +491,8 @@ function ConfirmStep({
       description={
         <>
           The token can do what {user.name} can do on{" "}
-          <span className="font-medium text-foreground">{host}</span>
-          {user.role ? ` (${user.role})` : ""}, nothing more. You then go back to{" "}
-          <span className="font-medium text-foreground">{returnTo.host}</span>.
+          <span className="font-medium text-foreground">{host}</span>, nothing more. You then go
+          back to <span className="font-medium text-foreground">{returnTo.host}</span>.
         </>
       }
     >

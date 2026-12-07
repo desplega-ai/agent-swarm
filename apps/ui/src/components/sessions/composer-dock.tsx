@@ -69,6 +69,9 @@ const ALLOWED_ATTACHMENT_EXTENSIONS = [
   ".md",
   ".csv",
   ".json",
+  // The file viewer shows HTML as source with a sandboxed preview.
+  ".html",
+  ".htm",
   ".doc",
   ".docx",
   ".xls",

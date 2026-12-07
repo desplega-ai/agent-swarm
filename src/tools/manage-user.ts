@@ -8,7 +8,11 @@ import {
   getUserById,
   updateUser,
 } from "@/be/db";
-import { assertMayActOnOperatorGrantedTarget } from "@/be/rbac-roles";
+import {
+  assertMayActOnOperatorGrantedTarget,
+  assertNotLastAdmin,
+  LastAdminError,
+} from "@/be/rbac-roles";
 import { getStorage } from "@/be/storage";
 import {
   getUserIdentities,
@@ -19,7 +23,12 @@ import {
 } from "@/be/users";
 import { can } from "@/rbac";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
-import { UserAvatarSchema } from "@/types";
+import {
+  USER_TITLE_CONFLICT,
+  UserAvatarSchema,
+  UserTitleFields,
+  userTitleFieldsAgree,
+} from "@/types";
 
 // Loose mirror of UserSchema for tool output: every field optional, no
 // datetime format pins.
@@ -27,7 +36,7 @@ const userOutputShape = z.looseObject({
   id: z.string().optional(),
   name: z.string().optional(),
   email: z.string().optional(),
-  role: z.string().optional(),
+  ...UserTitleFields,
   notes: z.string().optional(),
   emailAliases: z.array(z.string()).optional(),
   preferredChannel: z.string().optional(),
@@ -61,7 +70,8 @@ const InputSchema = z.object({
   userId: z.string().optional().describe("User ID (required for update/delete/get)"),
   name: z.string().optional().describe("Display name (required for create)"),
   email: z.string().optional().describe("Primary email address"),
-  role: z.string().optional().describe('Role (e.g., "founder", "engineer")'),
+  title: z.string().optional().describe("Free-form profile title."),
+  role: z.string().optional().describe("Deprecated alias for title."),
   notes: z.string().optional().describe("Free-form notes"),
   identities: z
     .array(IdentityEntry)
@@ -140,7 +150,7 @@ export const registerManageUserTool = (server: McpServer) => {
     {
       title: "Manage user profiles",
       description:
-        "Create, update, delete, or list user profiles in the user registry. Identities are managed via an `identities: [{kind, externalId}]` array (declarative — update computes diff). comms is the merge-safe way to set communication preferences; metadata replaces the whole blob. Lead-only.",
+        "Create, update, delete, or list user profiles in the user registry. Identities are managed via an `identities: [{kind, externalId}]` array. Updates compute the difference. comms is the merge-safe way to set communication preferences; metadata replaces the whole blob. Lead-only. Use title for the free-form profile text. When title and the deprecated role alias are both supplied, they must match.",
       annotations: { readOnlyHint: false },
       inputSchema: InputSchema,
       outputSchema: swarmToolOutputSchema({
@@ -169,6 +179,9 @@ export const registerManageUserTool = (server: McpServer) => {
         kind: "operator",
         id: callerAgent.id,
       };
+
+      if (!userTitleFieldsAgree(input)) return toolErr(USER_TITLE_CONFLICT);
+      const title = input.title ?? input.role;
 
       switch (input.action) {
         case "list": {
@@ -206,7 +219,7 @@ export const registerManageUserTool = (server: McpServer) => {
               const created = await createUser({
                 name,
                 email: input.email,
-                role: input.role,
+                role: title,
                 notes: input.notes,
                 emailAliases: input.emailAliases,
                 preferredChannel: input.preferredChannel,
@@ -266,10 +279,13 @@ export const registerManageUserTool = (server: McpServer) => {
                   userId,
                 );
               }
+              if (input.status !== undefined && input.status !== "active") {
+                await assertNotLastAdmin(userId);
+              }
               const updated = await updateUser(userId, {
                 name: input.name,
                 email: input.email,
-                role: input.role,
+                role: title,
                 notes: input.notes,
                 emailAliases: input.emailAliases,
                 preferredChannel: input.preferredChannel,
@@ -280,6 +296,15 @@ export const registerManageUserTool = (server: McpServer) => {
                 metadata,
               });
               if (!updated) return null;
+              if (title !== undefined && title !== before.title) {
+                await recordIdentityEvent(
+                  userId,
+                  "profile_changed",
+                  operatorActor,
+                  { role: before.title ?? null },
+                  { role: title },
+                );
+              }
 
               // Identity diff — pass the desired set, helper emits the deltas.
               if (input.identities !== undefined) {
@@ -330,6 +355,11 @@ export const registerManageUserTool = (server: McpServer) => {
               data: { user },
             });
           } catch (err: unknown) {
+            if (err instanceof LastAdminError) {
+              return toolErr("The last active admin must stay active.", {
+                data: { error: "last_admin" },
+              });
+            }
             const message = err instanceof Error ? err.message : String(err);
             return toolErr(`Failed to update user: ${message}`);
           }
@@ -339,10 +369,18 @@ export const registerManageUserTool = (server: McpServer) => {
           if (!input.userId) {
             return toolErr("userId is required for delete action.");
           }
-          const deleted = await deleteUser(input.userId);
-          return deleted
-            ? toolOk(`User ${input.userId} deleted.`)
-            : toolErr(`User ${input.userId} not found.`);
+          try {
+            const deleted = await deleteUser(input.userId);
+            return deleted
+              ? toolOk(`User ${input.userId} deleted.`)
+              : toolErr(`User ${input.userId} not found.`);
+          } catch (err) {
+            if (err instanceof LastAdminError)
+              return toolErr("Cannot delete the last active admin.", {
+                data: { error: "last_admin" },
+              });
+            throw err;
+          }
         }
 
         default:

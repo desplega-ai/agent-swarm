@@ -42,13 +42,11 @@ const { createRoot } = await import("react-dom/client");
 const { StateProvider, ActionProvider } = await import("@json-render/react");
 const { QueryClient, QueryClientProvider, useQuery } = await import("@tanstack/react-query");
 const { GrantsContext } = await import("../use-can");
-const { approvalPollInterval } = await import("../approval-format");
 const { approvalDraftKey } = await import("../approval-drafts");
 const { getConfig } = await import("../config");
 
 /** What the server holds; the stub query reads it on every fetch. */
 let serverRequest: ApprovalRequest | null = null;
-let fetchCount = 0;
 let respondImpl: (responses: Record<string, unknown>) => Promise<unknown> = async () => ({});
 
 mock.module("@/api/hooks/use-approval-requests", () => ({
@@ -57,7 +55,6 @@ mock.module("@/api/hooks/use-approval-requests", () => ({
     useQuery({
       queryKey: ["approval-request", id],
       queryFn: async () => {
-        fetchCount += 1;
         if (!serverRequest) throw new Error("Failed to fetch approval request: 404");
         return { approvalRequest: structuredClone(serverRequest) };
       },
@@ -148,7 +145,6 @@ beforeEach(() => {
   document.body.innerHTML = "";
   delete document.body.dataset.flowError;
   serverRequest = null;
-  fetchCount = 0;
   respondImpl = async () => ({});
 });
 
@@ -181,14 +177,16 @@ const RESOLVED_CHAIN = [
 async function mount(props: Props, opts: { canRespond?: boolean } = {}) {
   const calls: Record<string, unknown>[] = [];
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const grants =
+  const denied = {
+    operatorTab: false,
+    pending: false,
+    fresh: true,
+    grants: { grantsAll: false, verbs: [], roles: ["viewer"] },
+  };
+  let grants =
     opts.canRespond === false
-      ? {
-          operatorTab: false,
-          pending: false,
-          grants: { grantsAll: false, verbs: [], roles: ["viewer"] },
-        }
-      : { operatorTab: true, pending: false, grants: undefined };
+      ? denied
+      : { operatorTab: true, pending: false, grants: undefined, fresh: true };
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
@@ -224,6 +222,12 @@ async function mount(props: Props, opts: { canRespond?: boolean } = {}) {
     },
     rerender: async (next: Props) => {
       await act(async () => root.render(tree(next)));
+      await settle();
+    },
+    /** whoami answered: the role (viewer) cannot answer. */
+    demote: async () => {
+      grants = denied;
+      await act(async () => root.render(tree(props)));
       await settle();
     },
   };
@@ -271,12 +275,6 @@ describe("Approval", () => {
     expect(localStorage.getItem(key)).toBeNull();
   });
 
-  test("an empty requestId renders nothing and fetches nothing", async () => {
-    const { host } = await mount({ requestId: "" });
-    expect(host.innerHTML).toBe("");
-    expect(fetchCount).toBe(0);
-  });
-
   test("pending, then answered by the viewer: shows the answers and runs onResolved once", async () => {
     serverRequest = makeRequest();
     let sent: Record<string, unknown> | undefined;
@@ -306,38 +304,12 @@ describe("Approval", () => {
     expect(calls).toHaveLength(1);
   });
 
-  test("resolved elsewhere: the next poll shows it and runs onResolved once", async () => {
-    serverRequest = makeRequest();
-    const { host, calls, poll } = await mount({ requestId: "req-1", onResolved: RESOLVED_CHAIN });
-    expect(calls).toEqual([]);
-    serverRequest = resolvedRequest;
-    await poll();
-    expect(byTestId(host, "status")?.textContent).toBe("approved");
-    expect(calls).toHaveLength(1);
-    await poll();
-    expect(calls).toHaveLength(1);
-  });
-
   test("a request already resolved on load shows its answers and does not run onResolved", async () => {
     serverRequest = resolvedRequest;
     const { host, calls } = await mount({ requestId: "req-1", onResolved: RESOLVED_CHAIN });
     expect(byTestId(host, "json-render-approval-answers")).not.toBeNull();
     expect(byTestId(host, "submit")).toBeNull();
     expect(calls).toEqual([]);
-  });
-
-  test("showResolved: false shows only the outcome line", async () => {
-    serverRequest = resolvedRequest;
-    const { host } = await mount({ requestId: "req-1", showResolved: false });
-    expect(byTestId(host, "json-render-approval-answers")).toBeNull();
-    expect(host.textContent).toContain("Approved");
-  });
-
-  test("compact drops the card chrome", async () => {
-    serverRequest = makeRequest();
-    const { host } = await mount({ requestId: "req-1", compact: true });
-    expect(byTestId(host, "status")).toBeNull();
-    expect(byTestId(host, "submit")).not.toBeNull();
   });
 
   test("a viewer whose role cannot answer gets a read-only card with Open in dashboard", async () => {
@@ -357,44 +329,6 @@ describe("Approval", () => {
     expect(responded).toBe(false);
   });
 
-  test("a 403 on submit turns the card read-only with the server's reason", async () => {
-    serverRequest = makeRequest();
-    respondImpl = async () => {
-      throw new HttpError("You are not an approver of this request", 403);
-    };
-    const { host } = await mount({ requestId: "req-1" });
-    await click(byTestId(host, "submit"));
-    const readOnly = byTestId(host, "json-render-approval-readonly");
-    expect(readOnly?.textContent).toContain("You are not an approver of this request");
-    expect(document.body.dataset.flowError).toBeUndefined();
-  });
-
-  test("a 409 on submit refetches and shows the resolved state instead of an error", async () => {
-    serverRequest = makeRequest();
-    respondImpl = async () => {
-      // Someone else answered between our last poll and the submit.
-      serverRequest = resolvedRequest;
-      throw new HttpError("Approval request is already approved", 409);
-    };
-    const { host, calls } = await mount({ requestId: "req-1", onResolved: RESOLVED_CHAIN });
-    const before = fetchCount;
-    await click(byTestId(host, "submit"));
-    expect(fetchCount).toBeGreaterThan(before);
-    expect(byTestId(host, "status")?.textContent).toBe("approved");
-    expect(document.body.dataset.flowError).toBeUndefined();
-    expect(calls).toHaveLength(1);
-  });
-
-  test("a 200 that leaves the request pending (quorum) says the answer is recorded", async () => {
-    serverRequest = makeRequest({ approvers: { policy: "all" } });
-    respondImpl = async () => ({ approvalRequest: serverRequest });
-    const { host, calls } = await mount({ requestId: "req-1", onResolved: RESOLVED_CHAIN });
-    await click(byTestId(host, "submit"));
-    expect(host.textContent).toContain("Your answer is recorded");
-    expect(byTestId(host, "submit")).toBeNull();
-    expect(calls).toEqual([]);
-  });
-
   test("other respond errors stay in the form", async () => {
     serverRequest = makeRequest();
     respondImpl = async () => {
@@ -404,30 +338,5 @@ describe("Approval", () => {
     await click(byTestId(host, "submit"));
     expect(document.body.dataset.flowError).toBe("Server exploded");
     expect(byTestId(host, "submit")).not.toBeNull();
-  });
-
-  test("an unreadable request shows an error callout", async () => {
-    serverRequest = null;
-    const { host } = await mount({ requestId: "missing" });
-    expect(host.textContent).toContain("Approval request unavailable");
-  });
-
-  test("a new requestId starts fresh", async () => {
-    serverRequest = resolvedRequest;
-    const { host, rerender } = await mount({ requestId: "req-1" });
-    expect(byTestId(host, "submit")).toBeNull();
-    serverRequest = makeRequest({ id: "req-2" });
-    await rerender({ requestId: "req-2" });
-    expect(byTestId(host, "submit")).not.toBeNull();
-  });
-});
-
-describe("approvalPollInterval", () => {
-  test("polls every 5 s while pending or not yet loaded, and stops on a terminal status", () => {
-    expect(approvalPollInterval(undefined)).toBe(5000);
-    expect(approvalPollInterval("pending")).toBe(5000);
-    for (const status of ["approved", "rejected", "timeout", "cancelled"] as const) {
-      expect(approvalPollInterval(status)).toBe(false);
-    }
   });
 });

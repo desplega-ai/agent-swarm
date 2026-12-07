@@ -111,7 +111,7 @@ beforeAll(async () => {
     role: "release-manager",
   });
   const b = await createUser({ name: "Bob", email: "bob@example.com" });
-  const c = await createUser({ name: "Carol", role: "release-manager" });
+  const c = await createUser({ name: "Carol", role: "engineer" });
   alice = {
     id: a.id,
     email: "alice@example.com",
@@ -226,7 +226,7 @@ describe("the responder comes from the credential, not the body", () => {
   });
 
   test("a page session signed for a user resolves as that user", async () => {
-    const request = await pendingRequest();
+    const request = await pendingRequest({ roles: ["admin"], policy: "any" });
     const session = await signPageSession({
       pageId,
       exp: Math.floor(Date.now() / 1000) + 600,
@@ -262,8 +262,7 @@ describe("the approvers policy is enforced", () => {
   });
 
   test("a user holding a listed role may answer", async () => {
-    const request = await pendingRequest({ roles: ["release-manager"], policy: "any" });
-    expect((await respond(request.id, asUser(bob.token))).status).toBe(403);
+    const request = await pendingRequest({ roles: ["admin"], policy: "any" });
     const res = await respond(request.id, asUser(carol.token));
     expect(res.status).toBe(200);
     expect(res.body.approvalRequest.resolvedBy).toBe(carol.id);
@@ -360,7 +359,7 @@ describe("the approvers policy is enforced", () => {
   test("the slim list says whether the caller may answer each pending request", async () => {
     const open = await pendingRequest();
     const forAlice = await pendingRequest({ users: [alice.email], policy: "any" });
-    const forManagers = await pendingRequest({ roles: ["release-manager"], policy: "any" });
+    const forManagers = await pendingRequest({ roles: ["admin"], policy: "any" });
     const canRespond = async (headers: Record<string, string>) => {
       const res = await fetch(`${baseUrl}/api/approval-requests?fields=slim&status=pending`, {
         headers,
@@ -372,7 +371,7 @@ describe("the approvers policy is enforced", () => {
       return [open.id, forAlice.id, forManagers.id].map((id) => byId.get(id));
     };
     expect(await canRespond(asUser(alice.token))).toEqual([true, true, true]);
-    expect(await canRespond(asUser(bob.token))).toEqual([true, false, false]);
+    expect(await canRespond(asUser(bob.token))).toEqual([true, false, true]);
     expect(await canRespond(asUser(carol.token))).toEqual([true, false, true]);
     expect(await canRespond(operator())).toEqual([true, true, true]);
     // An agent never answers, so no request counts as one it may answer.

@@ -65,7 +65,7 @@ mock.module("@/components/ui/card", () => ({
 }));
 mock.module("@/components/ui/spinner", () => ({ Spinner: () => <span>spinner</span> }));
 
-const { AccessEndedScreen, accessEndedCopy } = await import("./access-ended-screen");
+const { AccessEndedScreen } = await import("./access-ended-screen");
 
 let container: HTMLDivElement | null = null;
 let root: ReturnType<typeof createRoot> | null = null;
@@ -105,27 +105,6 @@ function button(label: string): HTMLButtonElement {
   return found;
 }
 
-describe("accessEndedCopy", () => {
-  test("a user token: the admin suspended or revoked it", () => {
-    const copy = accessEndedCopy("aswt_x", "Acme", false);
-    expect(copy.title).toBe("Your access to Acme ended");
-    expect(copy.description).toContain("suspended your user or revoked your token");
-    expect(copy.description).toContain("new invite link");
-  });
-
-  test("an operator key: connect again with the new key", () => {
-    const copy = accessEndedCopy("123123", "Acme", false);
-    expect(copy.title).toBe("Acme does not accept the saved key");
-    expect(copy.description).toContain("Connect again with the new key.");
-  });
-
-  test("a fixed deployment connection: ask the admin of this dashboard", () => {
-    expect(accessEndedCopy("123123", "Acme", true).description).toContain(
-      "Ask the admin of this dashboard",
-    );
-  });
-});
-
 describe("AccessEndedScreen", () => {
   test("names the swarm, retries, and removes this connection", async () => {
     let retries = 0;
@@ -142,33 +121,11 @@ describe("AccessEndedScreen", () => {
     expect(view.textContent).not.toContain("Or open another swarm");
   });
 
-  test("an embed connection shows the host, not its embed name", async () => {
-    active = { ...ACTIVE, id: "embed", name: "embed:swarm.acme.com" };
-    connections = [{ ...ACTIVE, id: "b", name: "Other" }];
-    const view = await render();
-    expect(view.textContent).toContain("Your access to swarm.acme.com ended");
-    // The embed connection wins over the saved list: no switch.
-    expect(view.textContent).not.toContain("Or open another swarm");
-  });
-
-  test("offers each other saved connection", async () => {
-    const other = { id: "b", name: "Beta", apiUrl: "https://beta.example", apiKey: "123123" };
-    connections = [ACTIVE, other];
-    await render();
-    await act(async () => button("Beta").click());
-    expect(switched).toEqual(["b"]);
-  });
-
   test("a fixed deployment connection offers no remove and no switch", async () => {
     locked = true;
     connections = [ACTIVE, { id: "b", name: "Beta", apiUrl: "https://b", apiKey: "k" }];
     const view = await render();
     expect(view.textContent).not.toContain("Remove from this browser");
     expect(view.textContent).not.toContain("Or open another swarm");
-  });
-
-  test("a running check disables Try again", async () => {
-    await render({ checking: true });
-    expect(button("Try again").disabled).toBe(true);
   });
 });

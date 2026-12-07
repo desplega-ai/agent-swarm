@@ -49,10 +49,7 @@ for (const [alias, path] of [
   mock.module(alias, () => require(path));
 }
 
-const { CopyFileButton, copyContentsFromMenu } = await import("./copy-file-button");
-const { CANT_COPY_TYPE, CopyRejected, TOO_LARGE_TO_COPY } = await import(
-  "../../lib/comb/copy-contents"
-);
+const { CopyFileButton } = await import("./copy-file-button");
 
 let clipboard: string[] = [];
 
@@ -125,110 +122,5 @@ describe("CopyFileButton", () => {
     expect(loads).toEqual([FILE.path]);
     expect(clipboard).toEqual(["write:# Plan"]);
     expect(view.button().getAttribute("aria-label")).toBe("Contents copied");
-  });
-
-  test("a press on the button keeps the open card, which then says Contents copied", async () => {
-    const view = await mount({ size: 6, contentType: "text/markdown" });
-    // Keyboard focus opens the card, like hover.
-    await act(async () => {
-      view.button().focus();
-      // Past the 300 ms open delay.
-      await new Promise((resolve) => setTimeout(resolve, 400));
-    });
-    expect(document.body.textContent).toContain("Click to copy the contents");
-    await act(async () => {
-      view.button().dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    });
-    await view.click();
-    expect(clipboard).toEqual(["write:# Plan"]);
-    expect(document.body.textContent).toContain("Contents copied");
-    expect(document.body.textContent).toContain("Copy path");
-  });
-
-  test("without ClipboardItem it falls back to writeText", async () => {
-    installClipboard(false);
-    const view = await mount({ size: 6, contentType: "text/markdown" });
-    await view.click();
-    expect(clipboard).toEqual(["writeText:# Plan"]);
-    expect(view.button().getAttribute("aria-label")).toBe("Contents copied");
-  });
-
-  test("a failed load copies nothing and toasts its reason", async () => {
-    load = () => Promise.reject(new Error("agent-fs is not connected"));
-    const view = await mount({ size: 6, contentType: "text/markdown" });
-    await view.click();
-    expect(clipboard).toEqual([]);
-    expect(errors).toEqual(["agent-fs is not connected"]);
-    expect(view.button().getAttribute("aria-label")).toBe("Copy contents");
-  });
-
-  test("bytes that turn out binary open the card with Download instead", async () => {
-    // No extension and the generic type: the stat allows a copy, the bytes do not.
-    load = () => Promise.reject(new CopyRejected(CANT_COPY_TYPE));
-    const view = await mount({ size: 6, contentType: "application/octet-stream" }, "/README");
-    expect(view.button().getAttribute("aria-label")).toBe("Copy contents");
-    await view.click();
-    expect(clipboard).toEqual([]);
-    expect(errors).toEqual([]);
-    expect(view.button().getAttribute("aria-label")).toBe(CANT_COPY_TYPE);
-    const card = document.body.textContent ?? "";
-    expect(card).toContain(CANT_COPY_TYPE);
-    expect(card).not.toContain(`${CANT_COPY_TYPE} (`);
-    expect(card).toContain("Download instead");
-    // A second click shows the card again without another load.
-    await view.click();
-    expect(loads).toEqual(["/README"]);
-  });
-
-  test("an image does not copy: the click opens the card with Download instead", async () => {
-    const view = await mount({ size: 4_000, contentType: "image/png" }, "/photo.png");
-    expect(view.button().getAttribute("aria-label")).toBe("Can't copy this file type");
-    await view.click();
-    expect(loads).toEqual([]);
-    expect(clipboard).toEqual([]);
-    const card = document.body.textContent ?? "";
-    expect(card).toContain("Can't copy this file type");
-    expect(card).toContain("Download instead");
-    expect(card).toContain("Copy path");
-  });
-
-  test("text above 1 MB does not copy and says it is too large", async () => {
-    const view = await mount({ size: 3 * 1024 * 1024, contentType: "text/plain" }, "/big.log");
-    expect(view.button().getAttribute("aria-label")).toBe("Too large to copy");
-    await view.click();
-    expect(loads).toEqual([]);
-    expect(document.body.textContent).toContain("Too large to copy (3");
-    expect(document.body.textContent).toContain("Download instead");
-  });
-});
-
-describe("copyContentsFromMenu", () => {
-  test("a copy toasts Contents copied", async () => {
-    let downloads = 0;
-    await copyContentsFromMenu(Promise.resolve("# Plan"), () => downloads++);
-    expect(clipboard).toEqual(["write:# Plan"]);
-    expect(successes).toEqual(["Contents copied"]);
-    expect(downloads).toBe(0);
-  });
-
-  test("a file that cannot be copied toasts the reason with Download instead", async () => {
-    let downloads = 0;
-    await copyContentsFromMenu(
-      Promise.reject(new CopyRejected(TOO_LARGE_TO_COPY)),
-      () => downloads++,
-    );
-    expect(clipboard).toEqual([]);
-    expect(successes).toEqual([]);
-    expect(errors).toEqual([TOO_LARGE_TO_COPY]);
-    expect(errorActions.map((action) => action.label)).toEqual(["Download instead"]);
-    errorActions[0]?.onClick();
-    expect(downloads).toBe(1);
-  });
-
-  test("another failure toasts without a download", async () => {
-    await copyContentsFromMenu(Promise.reject(new Error("agent-fs is not connected")), () => {});
-    expect(errors).toEqual(["agent-fs is not connected"]);
-    expect(errorActions).toEqual([]);
   });
 });

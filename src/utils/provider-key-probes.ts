@@ -24,7 +24,9 @@ const LIVE_TEST_TIMEOUT_MS = 5_000;
 function scrubProbeBody(body: string, init: RequestInit): string {
   const headers = new Headers(init.headers);
   const apiKey =
-    headers.get("x-api-key") ?? headers.get("authorization")?.replace(/^Bearer\s+/i, "");
+    headers.get("x-api-key") ??
+    headers.get("x-goog-api-key") ??
+    headers.get("authorization")?.replace(/^Bearer\s+/i, "");
   return scrubSecrets(apiKey ? body.replaceAll(apiKey, "[REDACTED]") : body);
 }
 
@@ -268,6 +270,30 @@ async function checkRoute(
   };
 }
 
+export async function checkGeminiApiKey(
+  apiKey: string,
+  options: ProbeOptions = {},
+): Promise<LiveValidationResult> {
+  const baseUrl = (
+    options.env?.GOOGLE_GEMINI_BASE_URL?.trim() || "https://generativelanguage.googleapis.com"
+  ).replace(/\/$/, "");
+  const r = await timedFetch(
+    `${baseUrl}/v1beta/models?pageSize=1`,
+    {
+      method: "GET",
+      headers: { "x-goog-api-key": apiKey },
+    },
+    options,
+  );
+  if (r.ok) return { ok: true, latency_ms: r.latency_ms };
+  return {
+    ok: false,
+    error: scrubSecrets(`HTTP ${r.status}: ${r.bodyText.slice(0, 200)}`),
+    httpStatus: r.status,
+    latency_ms: r.latency_ms,
+  };
+}
+
 /** Check one newly submitted pool member without loading a worker harness. */
 export async function checkProviderPoolKey(
   keyType: string,
@@ -300,6 +326,8 @@ export async function checkProviderPoolKey(
         return await checkDeepSeekApiKey(apiKey, options);
       case "XAI_API_KEY":
         return await checkXaiApiKey(apiKey, options);
+      case "GEMINI_API_KEY":
+        return await checkGeminiApiKey(apiKey, options);
       case "CLAUDE_CODE_OAUTH_TOKEN": {
         const tokenEnv = { CLAUDE_CODE_OAUTH_TOKEN: apiKey };
         return await checkRoute(deriveDefaultRoute("claude", tokenEnv)!, tokenEnv);

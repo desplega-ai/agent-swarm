@@ -8,6 +8,7 @@ import {
   ensureSlackDelegationActivation,
   ensureSlackRenderV2Activation,
   getAgentById,
+  getAgentNamesByIds,
   getChildTasks,
   getResolvableDeferralOutcomes,
   getSlackDelegationActivatedAt,
@@ -443,6 +444,8 @@ async function taskStateGlyph(
     case "reviewing":
       return "🕒";
     case "pending": {
+      // No dependencies in the thread's snapshot: ready, without re-reading the task row.
+      if (!task.dependsOn?.length) return "▶️";
       const { ready } = await checkDependencies(task.id);
       return ready ? "▶️" : "⛔";
     }
@@ -529,10 +532,13 @@ function buildRenderForest(tasks: AgentTask[]): RenderNode[] {
   return roots;
 }
 
-async function renderNodeLabel(node: RenderNode, isAsk: boolean): Promise<string> {
+/** Agent names by id, loaded once per tree render. */
+type AgentNames = ReadonlyMap<string, string>;
+
+function renderNodeLabel(node: RenderNode, isAsk: boolean, names: AgentNames): string {
   if (isAsk) return markdownToSlack(cleanTaskDescription(node.task));
   return truncateTreeLabel(
-    node.task.agentId ? ((await getAgentById(node.task.agentId))?.name ?? "Worker") : "Worker",
+    (node.task.agentId ? names.get(node.task.agentId) : undefined) ?? "Worker",
   );
 }
 
@@ -563,6 +569,7 @@ async function renderNodeLines(
   now: Date,
   isAsk: boolean,
   threadTasks: readonly AgentTask[],
+  names: AgentNames,
 ): Promise<string[]> {
   const duration = formatV2Duration(new Date(node.task.createdAt), terminalEnd(node.task, now));
   const indent = FIGURE_SPACE.repeat(
@@ -572,7 +579,7 @@ async function renderNodeLines(
     indent.length > MAX_TREE_PREFIX_LENGTH
       ? `${indent.slice(0, MAX_TREE_PREFIX_LENGTH - 1)}…`
       : indent;
-  let line = `${boundedPrefix}↳ ${iconPrefix(await taskStateGlyph(node.task, now, threadTasks))}${await renderNodeLabel(node, isAsk)} · ${duration} · ${getTaskLink(node.task.id)}`;
+  let line = `${boundedPrefix}↳ ${iconPrefix(await taskStateGlyph(node.task, now, threadTasks))}${renderNodeLabel(node, isAsk, names)} · ${duration} · ${getTaskLink(node.task.id)}`;
   // A skip posts no outcome card, so its row carries the reason. Editing the
   // tree is silent; it notifies no one.
   const detail =
@@ -590,7 +597,7 @@ async function renderNodeLines(
   }
   const lines = [line];
   for (const child of node.children) {
-    lines.push(...(await renderNodeLines(child, depth + 1, now, false, threadTasks)));
+    lines.push(...(await renderNodeLines(child, depth + 1, now, false, threadTasks, names)));
   }
   return lines;
 }
@@ -656,9 +663,13 @@ export async function renderThreadTree(
       }, new Date(first.createdAt));
   const threadDuration = formatV2Duration(new Date(first.createdAt), threadEnd);
   const lines = [threadHeaderText(tasks, now, threadDuration)];
+  // One narrow read for every label, not a full agent row per node.
+  const names = await getAgentNamesByIds(tasks.flatMap((task) => task.agentId ?? []));
   const roots = buildRenderForest(tasks);
   for (const root of roots) {
-    lines.push(...(await renderNodeLines(root, 1, now, root.task.source === "slack", tasks)));
+    lines.push(
+      ...(await renderNodeLines(root, 1, now, root.task.source === "slack", tasks, names)),
+    );
   }
   const text = normalizeV2Text(lines.join("\n"));
   if (text.length <= MAX_SECTION_LENGTH) return text;
@@ -668,7 +679,7 @@ export async function renderThreadTree(
   for (let index = tasks.length - 1; index >= 0; index--) {
     const task = tasks[index]!;
     const recentLine = (
-      await renderNodeLines({ task, children: [] }, 1, now, task.source === "slack", tasks)
+      await renderNodeLines({ task, children: [] }, 1, now, task.source === "slack", tasks, names)
     )[0]!;
     const candidateLines = [recentLine, ...recentLines];
     const omitted = index;
@@ -2059,6 +2070,7 @@ export async function streamOutcomeCard(
   return await updateSlackMessageRecord(outcome.id, {
     permalink,
     finalized: true,
+    renderedFinishedAt: task.finishedAt ?? undefined,
     conclusionKind: options?.conclusionKind,
   });
 }
@@ -2068,32 +2080,38 @@ export async function streamOutcomeCard(
  * task's card. The settled-outcome skip in the thread render never edits it,
  * so this is its own path. Returns whether Slack was called.
  */
-export async function refreshSlackOutcomeCard(taskId: string): Promise<boolean> {
+async function refreshSlackOutcomeCardWithSnapshot(
+  taskId: string,
+  options?: { buildContent?: (task: AgentTask, slackReplySent: boolean) => Promise<string> },
+): Promise<{ updated: boolean; renderedFinishedAt?: string }> {
   const app = getSlackApp();
-  if (!app) return false;
+  if (!app) return { updated: false };
   const task = await getTaskById(taskId);
-  if (!task?.slackChannelId || !task.slackThreadTs) return false;
+  if (!task?.slackChannelId || !task.slackThreadTs) return { updated: false };
   const card = await getSlackOutcomeMessage(task.id);
-  if (!card?.ts || !card.finalizedAt || !isSettledSlackMessage(card)) return false;
+  if (!card?.ts || !card.finalizedAt || !isSettledSlackMessage(card)) return { updated: false };
 
   const tasks = await getSlackTasksInThread(task.slackChannelId, task.slackThreadTs);
   // A merged card shows several tasks: re-render all of them, never one alone.
   const group = await getSlackOutcomeGroupOf(card.id);
   if (group) {
-    return await updateOutcomeGroupCard(
+    const members = await outcomeGroupMembers(group, tasks);
+    const groupTask = members.find((member) => member.id === task.id) ?? task;
+    const updated = await updateOutcomeGroupCard(
       app.client,
       task.slackChannelId,
       group,
-      await outcomeGroupMembers(group, tasks),
+      members,
       tasks,
     );
+    return { updated, renderedFinishedAt: groupTask.finishedAt ?? undefined };
   }
   // A merged row whose host card is gone has no Slack message to edit.
-  if (isMergedSlackMessageTs(card.ts)) return false;
+  if (isMergedSlackMessageTs(card.ts)) return { updated: false };
   const duration = formatV2Duration(new Date(task.createdAt), terminalEnd(task, new Date()));
-  const content = await outcomeContent(task, task.slackReplySent);
+  const content = await (options?.buildContent ?? outcomeContent)(task, task.slackReplySent);
   const presentation = await outcomePresentation(task, content);
-  if (!presentation) return false;
+  if (!presentation) return { updated: false };
   const captions = [
     ...(await outcomeCaptionBlocks(task, content)),
     ...(await outcomeFooter([task], tasks, duration)),
@@ -2115,7 +2133,14 @@ export async function refreshSlackOutcomeCard(taskId: string): Promise<boolean> 
       ],
     });
   });
-  return true;
+  return { updated: true, renderedFinishedAt: task.finishedAt ?? undefined };
+}
+
+export async function refreshSlackOutcomeCard(
+  taskId: string,
+  options?: { buildContent?: (task: AgentTask, slackReplySent: boolean) => Promise<string> },
+): Promise<boolean> {
+  return (await refreshSlackOutcomeCardWithSnapshot(taskId, options)).updated;
 }
 
 /** True when Slack timestamp `a` is later than `b`. Avoids float rounding of the microseconds. */
@@ -2364,7 +2389,13 @@ async function mergeLeadFollowUpCard(
     );
     return false;
   }
-  await recordMergedSlackOutcome({ host: group, channelId, threadTs, taskId: task.id });
+  await recordMergedSlackOutcome({
+    host: group,
+    channelId,
+    threadTs,
+    taskId: task.id,
+    renderedFinishedAt: task.finishedAt ?? undefined,
+  });
   await clearAssistantStatus(app.client, channelId, threadTs, statusBudget);
   console.log(
     `[Slack] Merged the card of task ${task.id.slice(0, 8)} into the card of task ${group.taskId.slice(0, 8)}`,
@@ -2819,12 +2850,46 @@ async function processSlackThread(
   // compute conclusionResultsLines() against children that have no card
   // yet, permanently fall back to digest text, and never self-correct —
   // the conclusion card is immutable once finalized.
+  const maybeRefreshReopenedOutcomeCard = async (
+    task: AgentTask,
+    card: SlackMessageRecord,
+    buildContent?: (task: AgentTask, slackReplySent: boolean) => Promise<string>,
+  ): Promise<boolean> => {
+    const displayedAt = card.renderedFinishedAt ?? card.finalizedAt;
+    if (
+      !isOutcomeStatus(task.status) ||
+      !displayedAt ||
+      !task.finishedAt ||
+      Date.parse(task.finishedAt) <= Date.parse(displayedAt)
+    ) {
+      return false;
+    }
+    try {
+      const refreshed = await refreshSlackOutcomeCardWithSnapshot(task.id, { buildContent });
+      if (refreshed.updated) {
+        await updateSlackMessageRecord(card.id, {
+          refinalize: true,
+          renderedFinishedAt: refreshed.renderedFinishedAt ?? task.finishedAt,
+        });
+        await finalizeTerminalSlackReactions([task]);
+        outcomeCreated = true;
+      }
+      return refreshed.updated;
+    } catch (error) {
+      await noteOutcomeDeliveryFailure(task, error, statusTick.budget);
+      return false;
+    }
+  };
+
   let childCardsThisTick = 0;
   for (const task of tasks) {
     if (!isSlackRenderV2Enabled()) return "stop";
     if (task.source === "slack") continue;
     const card = await outcomeOf(task.id);
-    if (card && isSettledSlackMessage(card)) continue;
+    if (card && isSettledSlackMessage(card)) {
+      await maybeRefreshReopenedOutcomeCard(task, card, childOutcomeContent);
+      continue;
+    }
     if (!card && endedBefore(task, outcomeWindow.finishedAfter)) continue;
     if (!delegationEnabled || delegationActivatedAt === null) continue;
     if (!isChildCardCandidate(task, delegationActivatedAt) || task.slackReplySent) continue;
@@ -2869,7 +2934,10 @@ async function processSlackThread(
     }
     if (!(await taskNeedsDirectOutcome(task, activatedAt, leadFollowUp))) continue;
     const card = await outcomeOf(task.id);
-    if (card && isSettledSlackMessage(card)) continue;
+    if (card && isSettledSlackMessage(card)) {
+      await maybeRefreshReopenedOutcomeCard(task, card);
+      continue;
+    }
     if (await isAnsweredByDeferralCard(task, tasks)) continue;
     // A pending card has no bound Slack message, so its retry would create
     // the first one: it passes the same gate as a new card.
@@ -3041,6 +3109,7 @@ const SLACK_RENDER_TASK_EVENTS = [
   "task.cancelled",
   "task.skipped",
   "task.superseded",
+  "task.reopened",
   "task.progress",
 ] as const;
 

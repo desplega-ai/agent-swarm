@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { getConfig } from "@/lib/config";
+import { api } from "@/api/client";
 
 // ---------------------------------------------------------------------------
 // Jira tracker status hook
@@ -58,26 +58,8 @@ export interface JiraDisconnectResult {
   revokeNote: string;
 }
 
-function getBaseUrl(): string {
-  const config = getConfig();
-  if (import.meta.env.DEV && config.apiUrl === "http://localhost:3013") {
-    return "";
-  }
-  return config.apiUrl;
-}
-
-function getHeaders(): HeadersInit {
-  const config = getConfig();
-  const headers: HeadersInit = { "Content-Type": "application/json" };
-  if (config.apiKey) {
-    headers.Authorization = `Bearer ${config.apiKey}`;
-  }
-  return headers;
-}
-
 async function fetchJiraStatus(): Promise<JiraTrackerStatus> {
-  const url = `${getBaseUrl()}/api/trackers/jira/status`;
-  const res = await fetch(url, { headers: getHeaders() });
+  const res = await api.fetchApi("/api/trackers/jira/status");
 
   if (res.status === 503) {
     return {
@@ -121,10 +103,7 @@ export function useDisconnectJira() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (): Promise<JiraDisconnectResult> => {
-      const res = await fetch(`${getBaseUrl()}/api/trackers/jira/disconnect`, {
-        method: "DELETE",
-        headers: getHeaders(),
-      });
+      const res = await api.fetchApi("/api/trackers/jira/disconnect", { method: "DELETE" });
       if (!res.ok) {
         const text = await res.text().catch(() => "");
         throw new Error(`Disconnect failed (${res.status}): ${text}`);

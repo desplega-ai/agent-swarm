@@ -1,6 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../client";
 import type { Workflow } from "../types";
+import { LIVE_POLL_MS } from "./live-poll";
 import { invalidateStatusQuery } from "./status-query";
 
 export function useWorkflows() {
@@ -11,11 +12,13 @@ export function useWorkflows() {
   });
 }
 
-export function useWorkflow(id: string) {
+/** Pass `refetchInterval` on the workflow page, which reloads on a new revision; name readers don't. */
+export function useWorkflow(id: string, options?: { refetchInterval?: number }) {
   return useQuery({
     queryKey: ["workflow", id],
     queryFn: () => api.fetchWorkflow(id),
     enabled: !!id,
+    refetchInterval: options?.refetchInterval ?? false,
   });
 }
 
@@ -24,15 +27,21 @@ export function useWorkflowRuns(workflowId: string, page: { limit: number; offse
     queryKey: ["workflow-runs", workflowId, page.limit, page.offset],
     queryFn: () => api.fetchWorkflowRuns(workflowId, page),
     enabled: !!workflowId,
+    refetchInterval: LIVE_POLL_MS,
     // Keep the current rows on screen while the next page loads.
     placeholderData: keepPreviousData,
   });
 }
 
-export function useAllWorkflowRuns() {
+/**
+ * The runs of every workflow, one read per workflow. Only for the open Runs
+ * tab, and not polled: a refresh costs 100+ requests on a large swarm.
+ */
+export function useAllWorkflowRuns(options?: { enabled?: boolean }) {
   return useQuery({
     queryKey: ["workflow-runs-all"],
     queryFn: () => api.fetchAllWorkflowRuns(),
+    enabled: options?.enabled ?? true,
   });
 }
 
@@ -41,6 +50,7 @@ export function useWorkflowRun(id: string) {
     queryKey: ["workflow-run", id],
     queryFn: () => api.fetchWorkflowRun(id),
     enabled: !!id,
+    refetchInterval: LIVE_POLL_MS,
   });
 }
 
@@ -53,6 +63,7 @@ export function useWorkflowRunSlim(id: string) {
     queryKey: ["workflow-run", id, "slim"],
     queryFn: () => api.fetchWorkflowRunSlim(id),
     enabled: !!id,
+    refetchInterval: LIVE_POLL_MS,
   });
 }
 

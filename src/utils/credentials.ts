@@ -22,6 +22,8 @@ export const CREDENTIAL_POOL_VARS = [
   "AMP_API_KEY",
   "CURSOR_API_KEY",
   "XAI_API_KEY",
+  "ANTIGRAVITY_OAUTH",
+  "GEMINI_API_KEY",
   // The canonical key var of every OpenAI-compatible registry provider
   // (`@desplega/model-catalog`). Aliases are normalized into these by the
   // runner (`normalizeProviderKeyAliases`), so they never pool.
@@ -64,6 +66,7 @@ export const PROVIDER_CREDENTIAL_VARS: Record<string, readonly string[]> = {
   cursor: ["CURSOR_API_KEY"],
   grok: ["XAI_API_KEY", "OPENROUTER_API_KEY"],
   fx: ["OPENROUTER_API_KEY", "OPENAI_API_KEY", "AI_GATEWAY_API_KEY"],
+  antigravity: ["ANTIGRAVITY_OAUTH", "GEMINI_API_KEY"],
   opencode: ["OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"],
 };
 
@@ -113,6 +116,11 @@ export function getModelAwareCredentialVars(provider: string, model?: string): r
   // `helmcode/<id>` never pool an OpenRouter or Anthropic key.
   const direct = providerForModel(model);
   if (direct) return [direct.envVar];
+  if (model.toLowerCase().startsWith("google/")) {
+    return provider === "pi"
+      ? ["GEMINI_API_KEY", "OPENROUTER_API_KEY"]
+      : ["GEMINI_API_KEY", ...base.filter((v) => v !== "OPENAI_API_KEY")];
+  }
   if (model.includes("/")) {
     return base.filter((v) => v !== "OPENAI_API_KEY");
   }
@@ -147,6 +155,9 @@ export function deriveProviderFromKeyType(keyType: string): string {
       return "cursor";
     case "XAI_API_KEY":
       return "grok";
+    case "ANTIGRAVITY_OAUTH":
+    case "GEMINI_API_KEY":
+      return "antigravity";
     case "DEVIN_API_KEY":
       return "devin";
     default:
@@ -476,6 +487,10 @@ export interface AvailabilityInfo {
   selectionStrategy?: CredentialSelectionStrategy;
   /** Running sessions per pool position. Breaks ties within the usage band; never excludes. */
   activeSessions?: number[];
+  /** A `pre.credential.select` extension ordered `availableIndices`: its order wins over the score. */
+  extensionOrdered?: boolean;
+  /** Available indices a `pre.credential.select` extension dropped: no pick takes them while another key is left. */
+  extensionDroppedIndices?: number[];
 }
 
 /**
@@ -490,10 +505,15 @@ async function fetchAvailableIndices(
   apiKey: string,
   poolVars: readonly string[] = CREDENTIAL_POOL_VARS,
   modelFamily?: ModelFamily,
+  caller?: { agentId?: string; taskId?: string },
 ): Promise<Record<string, AvailabilityInfo>> {
   const availableIndicesMap: Record<string, AvailabilityInfo> = {};
   const window = modelFamily ? windowForModelFamily(modelFamily) : undefined;
   const modelParam = window ? `&model=${encodeURIComponent(modelFamily as string)}` : "";
+  // Agent and task reach `pre.credential.select` extensions only.
+  const taskParam = caller?.taskId ? `&taskId=${encodeURIComponent(caller.taskId)}` : "";
+  const headers: Record<string, string> = { Authorization: `Bearer ${apiKey}` };
+  if (caller?.agentId) headers["X-Agent-ID"] = caller.agentId;
   for (const envVar of poolVars) {
     const val = env[envVar];
     if (val) {
@@ -503,8 +523,8 @@ async function fetchAvailableIndices(
       const totalKeys = keySuffixes.length;
       try {
         const resp = await fetch(
-          `${apiUrl}/api/keys/available?keyType=${encodeURIComponent(envVar)}&totalKeys=${totalKeys}${modelParam}&keySuffixes=${encodeURIComponent(keySuffixes.join(","))}`,
-          { headers: { Authorization: `Bearer ${apiKey}` } },
+          `${apiUrl}/api/keys/available?keyType=${encodeURIComponent(envVar)}&totalKeys=${totalKeys}${modelParam}${taskParam}&keySuffixes=${encodeURIComponent(keySuffixes.join(","))}`,
+          { headers },
         );
         if (resp.ok) {
           const data = (await resp.json()) as {
@@ -518,6 +538,8 @@ async function fetchAvailableIndices(
             keyPace?: number[];
             selectionStrategy?: CredentialSelectionStrategy;
             activeSessions?: number[];
+            extensionOrdered?: boolean;
+            extensionDroppedIndices?: number[];
           };
           availableIndicesMap[envVar] = {
             availableIndices: data.availableIndices,
@@ -530,6 +552,8 @@ async function fetchAvailableIndices(
             keyPace: data.keyPace,
             selectionStrategy: data.selectionStrategy,
             activeSessions: data.activeSessions,
+            extensionOrdered: data.extensionOrdered,
+            extensionDroppedIndices: data.extensionDroppedIndices,
           };
           if (data.availableIndices.length < totalKeys) {
             console.log(
@@ -605,6 +629,9 @@ export async function resolveCredentialPools(
     allowedKeySuffixes?: Record<string, string[]>;
     /** Profile name for the `CredentialAllowlistError` message. */
     allowlistProfile?: string;
+    /** Sent to `GET /api/keys/available` for `pre.credential.select` extensions. */
+    agentId?: string;
+    taskId?: string;
   },
 ): Promise<CredentialSelection[]> {
   const providerVars = opts?.provider
@@ -617,7 +644,10 @@ export async function resolveCredentialPools(
   const availableIndicesMap =
     opts?.availableIndicesMap ??
     (opts?.apiUrl && opts?.apiKey
-      ? await fetchAvailableIndices(env, opts.apiUrl, opts.apiKey, providerVars, modelFamily)
+      ? await fetchAvailableIndices(env, opts.apiUrl, opts.apiKey, providerVars, modelFamily, {
+          agentId: opts.agentId,
+          taskId: opts.taskId,
+        })
       : undefined);
 
   const nowMs = Date.now();
@@ -643,6 +673,15 @@ export async function resolveCredentialPools(
       const inAllowlist = (i: number) => !allowedIdx || allowedIdx.includes(i);
 
       const info = availableIndicesMap?.[envVar];
+      // Keys a `pre.credential.select` extension dropped stay out of the fallback picks too,
+      // unless nothing else is left: the hook never stops a spawn.
+      const dropped = info?.extensionDroppedIndices ?? [];
+      if (dropped.length > 0) {
+        const kept = (allowedIdx ?? splitCredentialPool(val).map((_, i) => i)).filter(
+          (i) => !dropped.includes(i),
+        );
+        if (kept.length > 0) allowedIdx = kept;
+      }
       let available = allowedIdx
         ? info?.availableIndices?.filter(inAllowlist)
         : info?.availableIndices;
@@ -713,7 +752,15 @@ export async function resolveCredentialPools(
       // Pace only when the server opts in and sends `keyPace`; otherwise rank by usage, as before.
       const strategy: CredentialSelectionStrategy =
         info?.keyPace && info.selectionStrategy === "pace" ? "pace" : "usage";
-      const usage = strategy === "pace" ? info?.keyPace : info?.keyUsage;
+      // An extension's order ranks by list position; whole steps sit outside the score band.
+      const usage = info?.extensionOrdered
+        ? splitCredentialPool(val).map((_, i) => {
+            const rank = info.availableIndices.indexOf(i);
+            return rank === -1 ? info.availableIndices.length : rank;
+          })
+        : strategy === "pace"
+          ? info?.keyPace
+          : info?.keyUsage;
       const sessions = info?.activeSessions;
       const result = seatFallbackIndices
         ? {

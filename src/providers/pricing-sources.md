@@ -73,6 +73,11 @@ session window overrides the catalog for context telemetry; see the
   - DeepSeek direct-API models (models.dev `deepseek` section, bare ids) →
     rows under `provider='dsh'`. dsh's `deepseek-flash` id is not in that
     section and stays `unpriced`.
+  - Google and Anthropic models (models.dev `google` and `anthropic` sections,
+    bare ids) -> rows under `provider='antigravity'`. Antigravity runs Gemini
+    and Claude models through the native `agy` CLI; lookup strips a leading
+    `google/` or `anthropic/` prefix when present. Preview ids not yet in
+    models.dev stay `unpriced`.
   - Anthropic, OpenAI, Google and Fireworks models (models.dev `anthropic`,
     `openai`, `google`, `fireworks-ai` sections, the vendor's own ids) → rows
     under `provider='amp'`. Amp reports the model it routed a mode to

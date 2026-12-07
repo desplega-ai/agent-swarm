@@ -1,6 +1,6 @@
 {
   "category": "skills",
-  "description": "Small-scope plan+implement in one session. Assess the prompt, optionally one bundled round of questions, maintain a lightweight yolo plan while implementing, verify, quick code review, commit. Use when the user invokes /one-shot, or asks to \"just build/fix/add\" something small without the full create-plan → implement-plan pipeline. Small means ≤ ~3 phases inside one subsystem — anything bigger escalates to /desplega:create-plan.",
+  "description": "Plan and implement a small task in one session with a lightweight yolo plan. Use when the user invokes /one-shot, or asks to \"just build/fix/add\" something small without the full create-plan and implement-plan pipeline. Small means about 3 phases or fewer in one subsystem.",
   "displayName": "One Shot",
   "kind": "skill",
   "name": "one-shot",

@@ -290,8 +290,7 @@ export function IdentityForm({
     if (websiteInput && !website) {
       throw new Error("Enter a public website, such as example.com, or clear it.");
     }
-    // The job function lives in metadata: `users.role` stays empty, so the
-    // user keeps the admin-level prompts (`isAdminLike`).
+    // The job function lives in metadata, not in the Title.
     const user = await createUser.mutateAsync({
       name,
       email: email.trim(),

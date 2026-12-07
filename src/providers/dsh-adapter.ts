@@ -37,7 +37,7 @@ import type {
 } from "./types";
 
 // npm's `latest` is older and lacks the JSON/stdin contract used here.
-export const DSH_PACKAGE = "@deepseek-ai/dsh@0.2.3-alpha.3";
+export const DSH_PACKAGE = "@deepseek-ai/dsh@0.2.3-alpha.4";
 
 /** Held stderr past this is flushed as is, so a line with no newline cannot grow without bound. */
 const STDERR_HOLD_MAX = 64 * 1024;
@@ -446,6 +446,9 @@ export class DshAdapter implements ProviderAdapter {
                     Authorization: `Bearer ${config.apiKey}`,
                     "X-Agent-ID": config.agentId,
                     "X-Source-Task-Id": config.taskId,
+                    ...(config.claimEpoch !== undefined
+                      ? { "X-Task-Claim-Epoch": String(config.claimEpoch) }
+                      : {}),
                     ...(config.contextKey ? { "X-Context-Key": config.contextKey } : {}),
                     ...(runtimeInstanceId ? { "X-Runtime-Instance-ID": runtimeInstanceId } : {}),
                     ...config.traceHeaders,

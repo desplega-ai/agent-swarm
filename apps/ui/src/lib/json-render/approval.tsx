@@ -31,17 +31,20 @@ import { StatusBadge } from "@/components/shared/status-badge";
 import { AlertCallout } from "@/components/ui/alert-callout";
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useOptionalCurrentUser } from "@/contexts/current-user-context";
 import { useApprovalDraft } from "@/lib/approval-drafts";
-import { quorumLabel, respondErrorMessage } from "@/lib/approval-format";
-import { useCan } from "@/lib/use-can";
+import {
+  cannotAnswerReason,
+  isNamedApprover,
+  quorumLabel,
+  respondErrorMessage,
+} from "@/lib/approval-format";
+import { useCan, useGrantsState } from "@/lib/use-can";
 import { cn } from "@/lib/utils";
 import { resolveScopedParams } from "./action-params";
 import type { ActionChain, swarmCatalog } from "./catalog";
 
 type ApprovalProps = InferComponentProps<typeof swarmCatalog, "Approval">;
-
-const ROLE_CANNOT_ANSWER =
-  "Your role cannot answer approval requests. An admin or an approver can.";
 
 /** Dashboard page for one request; opens in a new tab so a chromeless embed keeps its page. */
 function dashboardHref(id: string): string {
@@ -61,6 +64,8 @@ function ApprovalRequestCard({ requestId, props }: { requestId: string; props: A
   const respond = useRespondToApprovalRequest();
   const queryClient = useQueryClient();
   const canRespond = useCan("approval.respond");
+  const viewer = useOptionalCurrentUser()?.user;
+  const roleNames = useGrantsState().grants?.roles;
   const runResolved = useResolvedChainRunner(props.onResolved);
   const draft = useApprovalDraft(request);
   /** The server refused this viewer's answer, or answered 409 with the request still pending. */
@@ -140,7 +145,18 @@ function ApprovalRequestCard({ requestId, props }: { requestId: string; props: A
       </Note>
     );
   } else if (!canRespond || refusal) {
-    body = <ReadOnlyBody request={request} reason={refusal ?? ROLE_CANNOT_ANSWER} />;
+    body = (
+      <ReadOnlyBody
+        request={request}
+        // Once the grants confirm the denial, the role explains it better than
+        // a 403 stored before (a demotion while the card was open).
+        reason={
+          refusal && canRespond
+            ? refusal
+            : cannotAnswerReason(isNamedApprover(request.approvers, viewer, roleNames))
+        }
+      />
+    );
   } else {
     body = (
       <QuestionFlow

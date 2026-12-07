@@ -29,6 +29,7 @@ CONSTANTS
   ReplayUnreadable,  \* TRUE: a sealed replay read may fail (#1926: missing or rotated key, corrupt ciphertext)
   ChildRunResume,    \* TRUE (#2030): every async branch is a `sub-workflow` step whose "task" is a child run
   TaskEndNoRetry,    \* TRUE: an agent task may also end cancelled or (#2571) skipped outside a run cancel ("nr"); its event and the recovery sweep fail the step with no retry
+  CheckpointThrows,  \* TRUE (#3851): a walk's checkpoint write after the claim may throw and roll back (e.g. a value Postgres jsonb refuses); executeStep's catch fails the row with no retry
   \* --- historical guards (CALIBRATION.md removes them) ---
   GuardActiveWalk,   \* bf12ab53 / #1584: recovery skips runs with a live walk
   GuardConvergeSeed, \* d4753302 lineage: walkGraph gates start nodes on predecessors
@@ -45,9 +46,12 @@ CONSTANTS
   FixParkSiblings,   \* F10 (#2957, #2966): a parked step pauses only its own branch; the walk keeps routing its siblings' successors and then runs its finalizer
   FixSuccessorDebt,  \* F11 (#2966, #2974): a walk holds its run from entry until just before its finalizer (a claim's hold is handed to the walk it starts); every run finalizer leaves a held run to the holder
   FixJoinRetryPending, \* F12 (#3019): a branch whose latest row is pending its retry holds the join: awaitedNodeIds counts it (seed filter and batch gate), and the batch gate does not count it as completed
-  FixTaskReclaim     \* F13 (#3215): with FixStepFence, an orphaned running agent-task row is re-claimed like a sub-workflow row; the executor parks on the task the attempt already dispatched (getTaskByWorkflowRunStepId) or dispatches it when there is none
+  FixTaskReclaim,    \* F13 (#3215): with FixStepFence, an orphaned running agent-task row is re-claimed like a sub-workflow row; the executor parks on the task the attempt already dispatched (getTaskByWorkflowRunStepId) or dispatches it when there is none
+  FixThrowSettles    \* F14 (#3851): with CheckpointThrows, executeStep's catch settles a claimed row whose checkpoint threw (fenced, no retry: step and run failed); off, the row stays `running` with no owner
 
 ASSUME MaxRetries >= 1 /\ BranchOutcomes \subseteq {"ok", "fail", "async"}
+\* #3851 settles a throw through the claim fence, so it exists only with F8.
+ASSUME CheckpointThrows => FixStepFence
 
 Nodes == {"T"} \cup Branches \cup (IF Converge THEN {"M"} ELSE {})
 Succ(n) == IF n = "T" THEN Branches
@@ -397,6 +401,28 @@ XFail(t) ==
      /\ UNCHANGED run
   /\ UNCHANGED <<active, execLive, okCount, hbLeft, crashes>>
 
+\* XT (#3851) engine.ts:1029-1045 — CheckpointThrows: the checkpoint write
+\* (checkpointStep at xCkOk, checkpointStepWaiting at xCkWait) throws and its
+\* transaction rolls back, so the throw writes nothing. executeStep's catch
+\* then settles the claimed row with a fenced checkpointStepFailure and no
+\* retry policy (maxRetries 0): the exhausted XFail branch, step and run
+\* failed in one transaction. Stale: nothing is written. Either way executeStep
+\* rethrows and walkGraph's catch (engine.ts:627) reports "failed". Before
+\* #3851 (F14 off) the catch wrote nothing: the row stayed `running` with no
+\* owner, and recovery re-walked it every sweep (F13 re-claims an agent-task
+\* row; any other node gets a new row). The throw has no effect of its own,
+\* so it is fused with the catch.
+XCkThrow(t) ==
+  /\ CheckpointThrows
+  /\ thr[t].pc \in {"xCkOk", "xCkWait"}
+  /\ LET i == thr[t].sid IN
+     IF ~FixThrowSettles \/ ~Fence(t)
+     THEN StaleOut(t) /\ UNCHANGED <<steps, run>>
+     ELSE /\ steps' = [steps EXCEPT ![i].st = "failed", ![i].nra = FALSE]
+          /\ run' = "failed"
+          /\ StaleOut(t)
+  /\ UNCHANGED <<active, execLive, okCount, hbLeft, crashes>>
+
 \* X5 engine.ts:729-732 + checkpoint.ts:82-104 — checkpointStepWaiting CAS.
 \* CR (#2030) engine.ts:952-957: a parked sub-workflow step calls
 \* resumeFromChildRun inline, because a child that finished before the park
@@ -525,7 +551,7 @@ RFRun(t) ==
   /\ UNCHANGED <<steps, active, execLive, okCount, hbLeft, crashes>>
 
 Walk(t) == WStart(t) \/ WPick(t) \/ XDedup(t) \/ XRun(t) \/ XChild(t) \/ XTaskIns(t) \/ XCkOk(t) \/ XFail(t)
-           \/ XCkWait(t) \/ WBatchEnd(t) \/ WFinal(t) \/ WRet(t)
+           \/ XCkWait(t) \/ XCkThrow(t) \/ WBatchEnd(t) \/ WFinal(t) \/ WRet(t)
            \/ WStartUnreadable(t) \/ XDedupUnreadable(t) \/ RFStep(t) \/ RFRun(t)
 
 ----------------------------------------------------------------------------
@@ -1046,8 +1072,13 @@ TaskFinish(i) ==
                                             !.g = steps[i].tg])
   /\ UNCHANGED <<run, active, execLive, okCount, hbLeft, crashes>>
 
-\* E1 resume.ts:198-228 / 327-342 — pre-checks outside any transaction,
-\* including isStaleTaskEvent (resume.ts:440-444): another task is bound now.
+\* E1 resume.ts:240-272 / 371-388 — pre-checks outside any transaction.
+\* #3955 boundTaskInStatus (resume.ts:484-492): the step's bound task must be
+\* the event's task and already hold the event's status, else the event is
+\* dropped. A detached row (task = "none") now drops it too; before #3955
+\* isStaleTaskEvent dropped it only when another task was bound. TaskFinish
+\* sets the bound row's status before queueing its event, so Bound(i, g)
+\* is the whole check for every modelled event.
 \* CR (#2030): a `workflow.child.finished` event runs resumeFromChildRun
 \* (resume.ts:979-985). Pre-F8: no generation fence, the child outcome must
 \* be terminal, and a failed child fails the step (no retry policy, EF).
@@ -1057,7 +1088,7 @@ E1(t) ==
   /\ LET i == thr[t].sid IN
      SetT(t, [thr[t] EXCEPT !.pc =
                 IF run \notin {"waiting", "running"} \/ steps[i].st # "waiting"
-                   \/ (~ChildRunResume /\ steps[i].tg # thr[t].g)
+                   \/ (~ChildRunResume /\ ~Bound(i, thr[t].g))
                    \/ (ChildRunResume /\ ~FixStepFence /\ steps[i].task \notin {"ok", "fail"}) THEN "eDone"
                 ELSE IF ChildRunResume /\ FixStepFence THEN "eC"
                 ELSE IF steps[i].task = "ok" THEN "e2"

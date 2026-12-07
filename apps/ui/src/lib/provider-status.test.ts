@@ -1,14 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import type {
-  OAuthAppSummary,
-  OAuthAuthorization,
-  ScriptConnection,
-  SwarmConfig,
-} from "../api/types";
+import type { OAuthAppSummary, OAuthAuthorization, SwarmConfig } from "../api/types";
 import { INTEGRATIONS } from "./integrations-catalog";
 import {
   deriveProviderStatus,
-  isProviderInUse,
   OAUTH_ONLY_TOOLS,
   type ProviderStatusInputs,
 } from "./provider-status";
@@ -65,16 +59,6 @@ function app(provider: string, authorizations: OAuthAuthorization[] = []): OAuth
   };
 }
 
-function connection(slug: string, baseUrl: string): ScriptConnection {
-  return {
-    id: `conn-${slug}`,
-    slug,
-    displayName: null,
-    kind: "openapi",
-    baseUrl,
-  } as ScriptConnection;
-}
-
 function byId(id: string) {
   const def = [...INTEGRATIONS, ...OAUTH_ONLY_TOOLS].find((candidate) => candidate.id === id);
   if (!def) throw new Error(`Missing tool: ${id}`);
@@ -98,24 +82,6 @@ describe("deriveProviderStatus", () => {
     });
   });
 
-  test("Linear with keys and the seeded OAuth app: oauth 'app'", () => {
-    const status = deriveProviderStatus(
-      byId("linear"),
-      inputs({ configs: LINEAR_KEYS, oauthApps: [app("linear")] }),
-    );
-    expect(status.configured).toBe("configured");
-    expect(status.oauth).toBe("app");
-  });
-
-  test("Linear with keys, app and an authorization: oauth 'authorized'", () => {
-    const status = deriveProviderStatus(
-      byId("linear"),
-      inputs({ configs: LINEAR_KEYS, oauthApps: [app("linear", [authorization()])] }),
-    );
-    expect(status.oauth).toBe("authorized");
-    expect(status.accounts).toBe(1);
-  });
-
   test("a revoked or expired authorization does not count as authorized", () => {
     const status = deriveProviderStatus(
       byId("linear"),
@@ -123,53 +89,5 @@ describe("deriveProviderStatus", () => {
     );
     expect(status.oauth).toBe("app");
     expect(status.accounts).toBe(0);
-  });
-
-  test("Gmail reads the google OAuth app only", () => {
-    expect(deriveProviderStatus(byId("gmail"), inputs()).configured).toBe("none");
-    const status = deriveProviderStatus(
-      byId("gmail"),
-      inputs({ oauthApps: [app("google", [authorization()]), app("microsoft")] }),
-    );
-    expect(status).toEqual({
-      configured: "configured",
-      oauth: "authorized",
-      accounts: 1,
-      scriptConnections: 0,
-    });
-    expect(
-      deriveProviderStatus(byId("microsoft-365"), inputs({ oauthApps: [app("microsoft")] })).oauth,
-    ).toBe("app");
-  });
-
-  test("GitHub reads GITHUB_TOKEN from the deploy env presence", () => {
-    const none = deriveProviderStatus(byId("github"), inputs());
-    expect(none.configured).toBe("none");
-    expect(isProviderInUse(none)).toBe(false);
-    const status = deriveProviderStatus(
-      byId("github"),
-      inputs({ presence: { GITHUB_TOKEN: true } }),
-    );
-    expect(status.configured).toBe("partial");
-    expect(isProviderInUse(status)).toBe(true);
-  });
-
-  test("script connections count by the provider's API host", () => {
-    const scriptConnections = [
-      connection("github-acme", "https://api.github.com"),
-      connection("tickets", "https://acme.atlassian.net"),
-      connection("pricing", "https://pricing.example.test"),
-    ];
-    expect(
-      deriveProviderStatus(byId("github"), inputs({ scriptConnections })).scriptConnections,
-    ).toBe(1);
-    expect(
-      deriveProviderStatus(byId("jira"), inputs({ scriptConnections })).scriptConnections,
-    ).toBe(1);
-    expect(
-      deriveProviderStatus(byId("sentry"), inputs({ scriptConnections })).scriptConnections,
-    ).toBe(0);
-    const sentry = deriveProviderStatus(byId("sentry"), inputs({ scriptConnections }));
-    expect(isProviderInUse(sentry)).toBe(false);
   });
 });

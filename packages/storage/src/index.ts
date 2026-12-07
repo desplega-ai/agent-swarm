@@ -4,6 +4,7 @@ export {
   type DbClient,
   type DbExecutor,
   type DbParam,
+  DbTransactionAbortedError,
   DbTransactionDeadlineError,
   type StatementObserver,
   type TransactionObservation,
@@ -25,6 +26,7 @@ export type {
 } from "./data-copy";
 export {
   type Dialect,
+  epochMs,
   forUpdate,
   forUpdateSkipLocked,
   greatestStrict,

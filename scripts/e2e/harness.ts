@@ -213,6 +213,17 @@ function requireCredential(provider: string): void {
       Bun.which(process.env.AMP_BINARY || "amp"),
       "Amp requires a preinstalled amp executable",
     );
+  } else if (provider === "antigravity") {
+    expect(
+      process.env.ANTIGRAVITY_OAUTH ||
+        process.env.GEMINI_API_KEY ||
+        process.env.AGY_ADC_AUTH === "true",
+      "Antigravity requires ANTIGRAVITY_OAUTH, GEMINI_API_KEY, or AGY_ADC_AUTH=true",
+    );
+    expect(
+      Bun.which(process.env.AGY_BINARY || process.env.ANTIGRAVITY_BINARY || "agy"),
+      "Antigravity requires a preinstalled agy executable",
+    );
   } else if (provider === "opencode" || provider === "acp") {
     expect(
       process.env.OPENROUTER_API_KEY || process.env.ANTHROPIC_API_KEY || process.env.OPENAI_API_KEY,
@@ -438,9 +449,19 @@ async function runHarnessAttempt(
   let result: HarnessAttempt;
   try {
     expect(
-      ["claude", "codex", "pi", "opencode", "dsh", "cursor", "amp", "grok", "fx", "acp"].includes(
-        provider,
-      ),
+      [
+        "claude",
+        "codex",
+        "pi",
+        "opencode",
+        "dsh",
+        "cursor",
+        "amp",
+        "grok",
+        "fx",
+        "antigravity",
+        "acp",
+      ].includes(provider),
       `Unsupported harness provider: ${provider}`,
     );
     requireCredential(provider);

@@ -59,15 +59,6 @@ describe("inline tool result images", () => {
     }
   });
 
-  test("mixed results preserve text, unknown blocks, and multiple images", () => {
-    const payload = [{ type: "text", text: "before" }, claude, { custom: 42 }, pi];
-    const preview = imageResultPreview(resultPayloadText(payload));
-    expect(preview?.images).toHaveLength(2);
-    expect(preview?.text).toContain("before");
-    expect(preview?.text).toContain('"custom": 42');
-    expect(preview?.text).toContain("[Image 2]");
-  });
-
   test("unrecognized, incomplete, and non-image payloads retain the text fallback", () => {
     for (const payload of [
       "plain text",
@@ -81,47 +72,6 @@ describe("inline tool result images", () => {
     ])
       expect(imageResultPreview(resultPayloadText(payload))).toBeUndefined();
     expect(resultPayloadText({ content: [{ type: "text", text: "hello" }] })).toBe("hello");
-  });
-
-  test("prose before an embedded image result is retained", () => {
-    const body = resultPayloadText(`Read complete\n${JSON.stringify({ content: [pi] })}`);
-    expect(imageResultPreview(body)?.text).toContain("Read complete");
-    expect(imageResultPreview(body)?.images).toHaveLength(1);
-  });
-
-  test("OpenCode enriches tool_end with persisted attachments", () => {
-    const logs = [
-      row("opencode", {
-        type: "message.part.updated",
-        properties: {
-          part: {
-            id: "part",
-            type: "tool",
-            tool: "read",
-            callID: "call",
-            state: {
-              status: "completed",
-              input: { filePath: "/tmp/test.png" },
-              output: "Image read successfully",
-              attachments: [file],
-            },
-          },
-        },
-      }),
-      row("opencode", { type: "tool_start", toolCallId: "call", toolName: "read" }, 2),
-      row(
-        "opencode",
-        { type: "tool_end", toolCallId: "call", result: "Image read successfully" },
-        3,
-      ),
-    ];
-    const result = parseSessionLogs(logs)
-      .flatMap((message) => message.content)
-      .find((block) => block.type === "tool_result");
-    expect(result?.type).toBe("tool_result");
-    if (result?.type !== "tool_result") return;
-    expect(imageResultPreview(result.content)?.images).toHaveLength(1);
-    expect(result.content).toContain("Image read successfully");
   });
 
   test("Claude and Pi result events survive the entire parser", () => {

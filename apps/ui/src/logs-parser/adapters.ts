@@ -1708,3 +1708,177 @@ function knownLifecycleType(type: string | undefined): boolean {
 function isParseError(value: unknown): value is { _parseError: true; raw: string } {
   return isRecord(value) && value._parseError === true;
 }
+
+/**
+ * Antigravity native CLI (`agy --output-format stream-json`) NDJSON events:
+ * `init`, `step_update` (`agent_response`, `tool`, `subagent`, `user_input`),
+ * and `result`.
+ */
+export function normalizeAntigravity(ordered: DecodedRecord[]): NormalizedItem[] {
+  const items: NormalizedItem[] = [];
+  const textByStep = new Map<number, string>();
+  const startedTools = new Set<string>();
+
+  for (const d of ordered) {
+    const ev = d.event;
+    if (isParseError(ev)) {
+      items.push(makeItem(d, "parse_error", { raw: { raw: ev.raw } }));
+      continue;
+    }
+    if (!isRecord(ev)) {
+      items.push(makeItem(d, "unknown", { raw: ev }));
+      continue;
+    }
+    if (emitStderr(items, d, ev)) continue;
+
+    if (ev.event === "init") {
+      const init = isRecord(ev.init) ? ev.init : undefined;
+      items.push(
+        makeItem(d, "lifecycle", {
+          role: "system",
+          meta: {
+            subtype: "init",
+            ...(init?.model ? { model: String(init.model) } : {}),
+            ...(ev.conversation_id ? { session_id: String(ev.conversation_id) } : {}),
+          },
+          raw: ev,
+        }),
+      );
+      continue;
+    }
+
+    if (ev.event === "step_update" && isRecord(ev.step_update)) {
+      const step = ev.step_update;
+      const stepIndex = typeof step.step_index === "number" ? step.step_index : 0;
+      const stepType = asString(step.step_type);
+      const state = asString(step.state);
+
+      if (stepType === "agent_response") {
+        const delta = asString(step.text_delta);
+        if (delta) {
+          textByStep.set(stepIndex, (textByStep.get(stepIndex) ?? "") + delta);
+        }
+        if (state === "DONE") {
+          const text = textByStep.get(stepIndex)?.trim();
+          textByStep.delete(stepIndex);
+          const usage = isRecord(step.usage) ? step.usage : undefined;
+          const callUsage: CallUsage | undefined =
+            usage && typeof usage.input_tokens === "number"
+              ? {
+                  callId: `agy-step-${stepIndex}`,
+                  promptTokens:
+                    tokenCount(usage.input_tokens) + tokenCount(usage.cache_read_tokens),
+                  cacheReadTokens: tokenCount(usage.cache_read_tokens),
+                  cacheWriteTokens: 0,
+                  uncachedInputTokens: tokenCount(usage.input_tokens),
+                  outputTokens: tokenCount(usage.output_tokens),
+                  reasoningTokens: tokenCount(usage.thinking_tokens),
+                  sidechain: false,
+                  harness: "antigravity",
+                  reportedAt: "end",
+                }
+              : undefined;
+          if (text) {
+            items.push(
+              makeItem(d, "text", {
+                role: "assistant",
+                text,
+              }),
+            );
+          }
+          if (callUsage) {
+            items.push(
+              makeItem(d, "call_usage", {
+                role: "assistant",
+                usage: callUsage,
+              }),
+            );
+          }
+        }
+        continue;
+      }
+
+      if (stepType === "tool") {
+        const toolCallId = `agy-step-${stepIndex}`;
+        const toolInfo = isRecord(step.tool_info) ? step.tool_info : undefined;
+        const input = isRecord(toolInfo?.parameters) ? toolInfo.parameters : {};
+        const rawToolName = asString(step.tool_name) ?? asString(toolInfo?.name) ?? "tool";
+        let toolName = rawToolName;
+        if (rawToolName === "call_mcp_tool") {
+          const server = asString(input.ServerName) ?? asString(input.server_name);
+          const name = asString(input.ToolName) ?? asString(input.tool_name);
+          if (server && name) toolName = `mcp__${server}__${name}`;
+        }
+
+        if (state === "ACTIVE") {
+          if (!startedTools.has(toolCallId)) {
+            startedTools.add(toolCallId);
+            items.push(
+              makeItem(d, "tool_call", {
+                role: "assistant",
+                tool: { id: toolCallId, name: toolName, input },
+              }),
+            );
+          }
+          continue;
+        }
+        if (state === "DONE") {
+          if (!startedTools.has(toolCallId)) {
+            startedTools.add(toolCallId);
+            items.push(
+              makeItem(d, "tool_call", {
+                role: "assistant",
+                tool: { id: toolCallId, name: toolName, input },
+              }),
+            );
+          }
+          const isError = Boolean(toolInfo?.error);
+          const resultPayload = isError ? toolInfo?.error : toolInfo?.output;
+          items.push(
+            makeItem(d, "tool_result", {
+              role: "user",
+              result: {
+                id: toolCallId,
+                payload: resultPayload ?? "",
+                isError,
+              },
+            }),
+          );
+        }
+        continue;
+      }
+
+      if (stepType === "user_input" || stepType === "checkpoint") {
+        continue;
+      }
+      continue;
+    }
+
+    if (ev.event === "result" && isRecord(ev.result)) {
+      const res = ev.result;
+      const status = asString(res.status) ?? "SUCCESS";
+      const errText = asString(res.error);
+      const isError = status !== "SUCCESS";
+      items.push(
+        makeItem(d, "result", {
+          role: "system",
+          meta: {
+            subtype: isError ? "error" : "success",
+            is_error: isError,
+            ...(typeof res.duration_seconds === "number"
+              ? { duration_ms: Math.round(res.duration_seconds * 1000) }
+              : {}),
+            ...(typeof res.num_turns === "number" ? { num_turns: res.num_turns } : {}),
+            ...(errText ? { error: errText } : {}),
+          },
+          raw: ev,
+        }),
+      );
+      continue;
+    }
+
+    items.push(makeItem(d, "unknown", { raw: ev }));
+  }
+
+  return items;
+}

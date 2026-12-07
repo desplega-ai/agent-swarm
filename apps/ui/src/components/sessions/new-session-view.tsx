@@ -9,7 +9,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { useTaskTemplates } from "@/api/hooks/use-task-templates";
 import type { AgentTask } from "@/api/types";
 import { SuggestionChips } from "@/components/shared/suggestion-chips";
-import { useCan } from "@/lib/use-can";
+import { useCan, useCanSee } from "@/lib/use-can";
 import { RecordAudioButton, useAudioRecorder } from "./audio-recorder";
 import { ComposerDock } from "./composer-dock";
 import { useStartSession } from "./use-start-session";
@@ -39,6 +39,7 @@ export function NewSessionView({
   const navigate = useNavigate();
   // A Viewer reads sessions but cannot start one.
   const mayCreate = useCan("task.create.own");
+  const mayRead = useCanSee("sessions");
   const { userId, setDraft, isPending, addAttachment, composerProps } = useStartSession({
     key: startKey,
     onStarted: onStarted ?? ((created) => void navigate(`/sessions/${created.id}`)),
@@ -95,7 +96,9 @@ export function NewSessionView({
             />
           ) : (
             <p className="text-sm text-muted-foreground">
-              Your role can read sessions but not start them. Ask an admin for the Requester role.
+              {mayRead
+                ? "Your role can read sessions but not start them. Ask an admin for the Requester role."
+                : "Your role cannot start sessions."}
             </p>
           )}
         </div>

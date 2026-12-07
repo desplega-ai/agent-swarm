@@ -12,3 +12,8 @@ export class TaskCreationBlockedError extends Error {
 export class TaskRoutingAuthorizationError extends Error {
   override name = "TaskRoutingAuthorizationError";
 }
+
+/** Prerequisite tasks in `dependsOn` failed creation-time validation. */
+export class TaskDependencyValidationError extends Error {
+  override name = "TaskDependencyValidationError";
+}

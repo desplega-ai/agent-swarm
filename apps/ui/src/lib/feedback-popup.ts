@@ -1,5 +1,4 @@
 import type { CurrentUserState } from "@/contexts/current-user-context";
-import { isAdminLike } from "./user-role";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const STORAGE_VERSION = 1;
@@ -7,7 +6,7 @@ const STORAGE_VERSION = 1;
 /** A successful submission is enough feedback for one quarter. */
 export const FEEDBACK_SUBMISSION_COOLDOWN_MS = 90 * DAY_MS;
 /** A dismissal is a softer signal, but still suppresses the prompt for a month. */
-export const FEEDBACK_DISMISS_COOLDOWN_MS = 30 * DAY_MS;
+const FEEDBACK_DISMISS_COOLDOWN_MS = 30 * DAY_MS;
 /** `quarterly`: an install at least this old that was not asked for this long. */
 export const FEEDBACK_QUARTERLY_MS = 90 * DAY_MS;
 /** `tasks_completed`: the install is at least this old ... */
@@ -74,7 +73,8 @@ export function parseFeedbackPopupState(raw: string | null): FeedbackPopupState 
 export interface FeedbackEligibility {
   isCloud: boolean;
   currentUserState: CurrentUserState;
-  user: { role?: string } | null;
+  /** The caller may write config (`useCan("config.write.any")`). */
+  isAdmin: boolean;
   state: FeedbackPopupState;
   /** `telemetry_installed_at`, else `/status` `instance.first_seen_at` (telemetry off). */
   installedAt: string | null;
@@ -111,7 +111,7 @@ export function feedbackPopupTrigger(input: FeedbackEligibility): FeedbackTrigge
   if (
     input.isCloud ||
     input.currentUserState !== "ready" ||
-    !isAdminLike(input.user) ||
+    !input.isAdmin ||
     input.otherDialogOpen
   ) {
     return null;

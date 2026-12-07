@@ -34,6 +34,8 @@ import {
   type Server,
   ServerResponse,
 } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   closeDb,
   createAgent,
@@ -60,7 +62,7 @@ import { setRequestAuth } from "../utils/request-auth-context";
 import { listenOnFreePort } from "./test-net";
 
 const TEST_DB_PATH = "./test-rbac-charact-http.sqlite";
-const TEST_FS_DIR = "./test-rbac-charact-http-data";
+const TEST_FS_DIR = join(tmpdir(), `agent-swarm-test-rbac-charact-http-data-${process.pid}`);
 const API_KEY = "example-test-rbac-http-key";
 const ACTOR: IdentityActor = { kind: "operator", id: "test" };
 

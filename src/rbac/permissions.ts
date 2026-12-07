@@ -25,6 +25,10 @@ export const PERMISSIONS = {
     description: "Update another agent's profile.",
     namespace: "agent",
   },
+  "agent.setup-script.write": {
+    description: "Write an agent's setup script, which its worker runs as bash at boot.",
+    namespace: "agent",
+  },
   "agent.act.any": {
     description: "Act on another agent's scope over HTTP.",
     namespace: "agent",
@@ -48,6 +52,10 @@ export const PERMISSIONS = {
   },
   "task.cancel.any": {
     description: "Cancel any task (beyond tasks the caller created).",
+    namespace: "task",
+  },
+  "task.reopen.any": {
+    description: "Reopen any failed task (beyond tasks the caller created).",
     namespace: "task",
   },
   "approval.cancel.any": {
@@ -303,7 +311,7 @@ export const PERMISSIONS = {
   },
   "models.groups.write": {
     description:
-      "Create, update, reorder, or delete model groups (named, ordered lists of model profiles). Lead, operator, or dashboard user.",
+      "Create, update, reorder, or delete model groups (named, ordered lists of model profiles). Lead, operator, or admin user.",
     namespace: "models",
   },
   "config.read.secrets": {

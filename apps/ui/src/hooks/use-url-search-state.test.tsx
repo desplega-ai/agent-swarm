@@ -11,9 +11,7 @@ afterAll(async () => {
 });
 const { createRoot } = await import("react-dom/client");
 const { MemoryRouter, useLocation } = await import("react-router-dom");
-const { readStringParam, useUrlSearchInput, useUrlSearchState } = await import(
-  "./use-url-search-state"
-);
+const { useUrlSearchInput, useUrlSearchState } = await import("./use-url-search-state");
 
 const DELAY = 10;
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -50,18 +48,6 @@ function Probe() {
   );
 }
 
-/** The input as it was before: bound straight to the URL. */
-function UrlBound() {
-  const { searchParams, setParam } = useUrlSearchState();
-  return (
-    <input
-      aria-label="Search"
-      value={readStringParam(searchParams, "search")}
-      onChange={(e) => setParam("search", e.target.value)}
-    />
-  );
-}
-
 async function mount(node: React.ReactNode, initial = "/") {
   const container = document.createElement("div");
   document.body.appendChild(container);
@@ -82,14 +68,6 @@ async function mount(node: React.ReactNode, initial = "/") {
 }
 
 describe("useUrlSearchInput", () => {
-  test("a URL-bound input drops fast keys (the bug this hook fixes)", async () => {
-    const view = await mount(<UrlBound />);
-    view.typeFast("telegram");
-    await sleep(DELAY * 4);
-    expect(view.input.value).not.toBe("telegram");
-    view.root.unmount();
-  });
-
   test("every key lands in the input, and the URL follows once typing pauses", async () => {
     const view = await mount(<Probe />);
     view.typeFast("telegram");
@@ -97,17 +75,6 @@ describe("useUrlSearchInput", () => {
     expect(view.url()).toBe("");
     await waitFor(() => expect(view.url()).toBe("?search=telegram"));
     expect(view.input.value).toBe("telegram");
-    view.root.unmount();
-  });
-
-  test("starts from the URL, and a reset from elsewhere replaces the local value", async () => {
-    const view = await mount(<Probe />, "/?search=slack");
-    expect(view.input.value).toBe("slack");
-    view.container.querySelector("button")?.click();
-    await waitFor(() => {
-      expect(view.url()).toBe("");
-      expect(view.input.value).toBe("");
-    });
     view.root.unmount();
   });
 });

@@ -44,6 +44,7 @@ export {
   type BusyRetryOptions,
   createBunSqliteClient,
   isInTransaction,
+  openExistingSqlite,
   SLOW_STATEMENT_WARN_MS,
   type SqliteClientOptions,
 } from "./client";

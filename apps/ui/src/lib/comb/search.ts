@@ -50,9 +50,9 @@ export const SEARCH_OPS: Record<SearchMode, "find" | "fts" | "search"> = {
 /** A one-character name query matches most of the drive, so name search waits for two. */
 export const MIN_NAME_QUERY_LENGTH = 2;
 /** Most name matches one search lists. `total` still counts the rest. */
-export const NAME_RESULT_LIMIT = 50;
+const NAME_RESULT_LIMIT = 50;
 /** Most semantic hits one search lists. */
-export const SEMANTIC_RESULT_LIMIT = 20;
+const SEMANTIC_RESULT_LIMIT = 20;
 
 /** True when `query` is long enough to send for `mode`. */
 export function isSearchable(mode: SearchMode, query: string): boolean {
@@ -76,7 +76,7 @@ export function hasFileExtension(path: string, extensions: readonly string[]): b
  * becomes a quoted phrase (inner quotes doubled), and the words are joined with
  * `AND`, so "a-b c" searches the text as typed and never fails to parse.
  */
-export function literalFtsPattern(query: string): string {
+function literalFtsPattern(query: string): string {
   return query
     .split(/\s+/)
     .filter(Boolean)

@@ -98,6 +98,35 @@ export function openReadOnlyDb(target: DbTarget | string): ReadOnlyDb {
   return resolved.engine === "postgres" ? openPostgres(resolved.url) : openSqlite(resolved.path);
 }
 
+/** Seed a private, offline fixture for a database maintenance command. */
+export async function seedOfflineDb(target: DbTarget, queries: SqlQuery[]): Promise<void> {
+  if (target.engine === "postgres") {
+    const db = new Bun.SQL({ url: target.url, max: 1 });
+    try {
+      await db.begin(async (tx) => {
+        for (const query of queries) {
+          const { text, params } = query.render("postgres");
+          await tx.unsafe(text, params);
+        }
+      });
+    } finally {
+      await db.close();
+    }
+    return;
+  }
+  const db = new Database(target.path);
+  try {
+    db.transaction(() => {
+      for (const query of queries) {
+        const { text, params } = query.render("sqlite");
+        db.run(text, params as SQLQueryBindings[]);
+      }
+    }).immediate();
+  } finally {
+    db.close();
+  }
+}
+
 function openSqlite(path: string): ReadOnlyDb {
   // Opened on first use: the file only exists once the SUT booted and ran its
   // migrations.

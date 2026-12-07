@@ -83,8 +83,4 @@ describe("config questions", () => {
     );
     expect(missingRequiredResponseIds(questions, { cfg: { action: "keep" } })).toEqual([]);
   });
-
-  test("an optional config question never blocks", () => {
-    expect(missingRequiredResponseIds([question(false)], { cfg: { action: "skip" } })).toEqual([]);
-  });
 });

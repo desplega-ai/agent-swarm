@@ -42,6 +42,13 @@ export class SqliteConfigRepository extends BaseConfigRepository {
       ORDER BY rowid`);
   }
 
+  listAntigravityOauthConfigs(): Promise<{ key: string; value: string; encrypted: number }[]> {
+    return this.db.query(sql`
+      SELECT key, value, encrypted FROM swarm_config
+      WHERE scope = 'global' AND (key = 'antigravity_oauth' OR key GLOB 'antigravity_oauth_[0-9]*')
+      ORDER BY rowid`);
+  }
+
   listKeyLabels(): Promise<
     Pick<ApiKeyStatusRow, "keyType" | "keySuffix" | "name" | "plan" | "planSource">[]
   > {

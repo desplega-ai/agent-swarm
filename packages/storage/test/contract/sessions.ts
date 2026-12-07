@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
   type NewSessionCost,
   type NewSessionLog,
+  PRICING_BATCH_ROWS,
   SESSION_LOG_BATCH_ROWS,
   type SessionSummarySpec,
   type SessionsRepository,
@@ -433,6 +434,15 @@ export function sessionsContract(engine: ContractEngine): void {
         lastUpdatedAt: 500,
         createdAt: 1,
       });
+      // More rows than one multi-row INSERT holds: every batch lands, a collision throws.
+      const many = Array.from({ length: PRICING_BATCH_ROWS * 2 + 1 }, (_, i) =>
+        row(`batch${i}`, "input", 100, i),
+      );
+      await repo.insertPricingRows(many);
+      expect(
+        (await repo.listPricingRows()).filter((r) => r.model.startsWith("batch")).length,
+      ).toBe(many.length);
+      await expect(repo.insertPricingRows([row("batch0", "input", 100, 1)])).rejects.toThrow();
     });
 
     test("findActiveSessionIdentity reads the active session by runner or row id", async () => {
@@ -720,6 +730,26 @@ export function sessionsContract(engine: ContractEngine): void {
             },
           }
         : undefined,
+    });
+
+    test("session page: slim reads the list columns with the task cut to its preview bytes", async () => {
+      await insertRoot("p1", "shared/other/", { task: "x".repeat(5000) });
+      await storage.executor.run(
+        sql`UPDATE agent_tasks SET output = 'out', progress = 'prog' WHERE id = 'p1'`,
+      );
+      const page = { snoozeFirst: false, limit: 10, offset: 0 };
+      const [full] = await repo.listSessionPage<Record<string, unknown>>(RULES, summary(null), page);
+      const [slim] = await repo.listSessionPage<Record<string, unknown>>(RULES, summary(null), {
+        ...page,
+        slim: true,
+      });
+      expect(full).toMatchObject({ id: "p1", output: "out", progress: "prog", __chainCount: 1 });
+      expect(full!.task).toBe("x".repeat(5000));
+      expect(slim).toMatchObject({ id: "p1", progress: "prog", __chainCount: 1, __threadRoots: 0 });
+      expect(slim).not.toHaveProperty("output");
+      const task = slim!.task as Uint8Array;
+      expect(task.length).toBeLessThan(5000);
+      expect(new TextDecoder().decode(task)).toBe("x".repeat(task.length));
     });
 
     test("session tree: summaries, counts, thread roots, read state and triage upsert", async () => {

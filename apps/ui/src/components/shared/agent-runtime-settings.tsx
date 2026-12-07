@@ -2,6 +2,7 @@ import { nearestReasoningLevel, openAICompatibleKeyVars } from "@desplega/model-
 import { AlertTriangle, ArrowUpCircle, Info, Save } from "lucide-react";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import {
   useAgentRuntime,
@@ -70,6 +71,7 @@ import {
   modelGroupsForHarness,
   pickDefaultModelForHarness,
 } from "@/lib/agent-runtime-models";
+import { useIsAdmin } from "@/lib/use-can";
 import { cn } from "@/lib/utils";
 
 /** Unset sentinel — no `REASONING_EFFORT_OVERRIDE` (harness-native default). */
@@ -99,6 +101,9 @@ const CREDENTIAL_KEYS = [
   "AMP_API_KEY",
   "CURSOR_API_KEY",
   "XAI_API_KEY",
+  "ANTIGRAVITY_OAUTH",
+  "GEMINI_API_KEY",
+  "AGY_ADC_AUTH",
   "OPENCODE_API_KEY",
   // OpenAI-compatible registry provider keys, canonical and alias.
   ...openAICompatibleKeyVars(),
@@ -142,9 +147,7 @@ function configuredValue(
   return configs?.find((config) => config.key === key)?.value ?? "";
 }
 
-export function configuredAcpCommand(
-  configs: { key: string; value: string }[] | undefined,
-): string {
+function configuredAcpCommand(configs: { key: string; value: string }[] | undefined): string {
   return configuredValue(configs, "ACP_TARGET_COMMAND") || configuredValue(configs, "ACP_COMMAND");
 }
 
@@ -200,6 +203,7 @@ export function AgentRuntimeSettings({ agent }: { agent: Agent }) {
   const setHarnessProvider = useSetAgentHarnessProvider();
   const gate = useFeatureGate(RUNTIME_EDIT_MIN_VERSION);
   const acpGate = useFeatureGate(ACP_RUNTIME_EDIT_MIN_VERSION);
+  const isAdmin = useIsAdmin();
 
   const configs = configsQuery.data ?? [];
   const [harness, setHarness] = useState<LocalHarnessProvider>(initialHarness);
@@ -648,6 +652,15 @@ export function AgentRuntimeSettings({ agent }: { agent: Agent }) {
                     ) : null}
                   </SelectContent>
                 </Select>
+                {/* Settings > Models is an admin route: a non-admin would land on Appearance. */}
+                {isAdmin ? (
+                  <Link
+                    to="/settings/models"
+                    className="text-xs text-muted-foreground hover:text-foreground hover:underline"
+                  >
+                    Manage profiles
+                  </Link>
+                ) : null}
                 {modelProfileActive ? (
                   <ModelProfileCheckSummary
                     loading={modelProfileCheckable && modelProfileCheckQuery.isLoading}

@@ -93,9 +93,11 @@ export function AccessCard({ user }: { user: User }) {
   const stored = useUserRoles(user.id);
   const save = useSetUserRoles(user.id);
   const { operatorTab } = useGrantsState();
-  const { userId: ownId } = useCurrentUser();
+  const { userId: ownId, state: identityState } = useCurrentUser();
   // On a user token, wait for whoami: a change to your own role asks first.
   const identified = operatorTab || ownId !== null;
+  // whoami answered without a person (it failed, or the API is too old).
+  const unidentified = !identified && identityState !== "pending";
   const isAdmin = useIsAdmin();
   const canEdit = isAdmin && identified;
   // The role to confirm stays while the dialog closes, so its text does not blank.
@@ -160,11 +162,13 @@ export function AccessCard({ user }: { user: User }) {
         <div className="space-y-1">
           <h2 className="text-sm font-semibold tracking-tight">Access</h2>
           <p className="text-xs text-muted-foreground">
-            {!identified
-              ? "Checking your account…"
-              : isAdmin
-                ? "Changes save right away."
-                : "Only an admin can change roles."}
+            {unidentified
+              ? "Could not check your account. Reload to try again."
+              : !identified
+                ? "Checking your account…"
+                : isAdmin
+                  ? "Changes save right away."
+                  : "Only an admin can change roles."}
           </p>
         </div>
         {!stored.isFetchedAfterMount || !catalog.isFetchedAfterMount ? (

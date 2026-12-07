@@ -271,9 +271,11 @@ export const LEGACY_RULES = {
 export const LEGACY_POLICY = {
   "user.manage": leadOnly,
   "agent.profile.update.any": leadOnly,
+  "agent.setup-script.write": leadOnly,
   "agent.act.any": leadOnly,
   "agent.context.read.any": leadOnly,
   "task.cancel.any": leadOrTaskCreator,
+  "task.reopen.any": leadOrTaskCreator,
   "approval.cancel.any": humanOrLeadOrResourceOwner,
   "approval.respond": operatorOrUser,
   "improvement.submit": anyAuthenticated,

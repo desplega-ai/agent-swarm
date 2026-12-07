@@ -170,9 +170,12 @@ export async function verifyWebhookRequest(
   }
 }
 
-/** Outcome of a webhook delivery: a started run, or a delivery the trigger filter dropped. */
+/** Internal dispatch outcome. A run ID can refer to a rejected setup record;
+ * admitted records whether execution passed initial setup/readiness/inputs,
+ * independently of the run's eventual success or failure.
+ */
 export type WebhookTriggerResult =
-  | { runId: string; skipped?: undefined }
+  | { runId: string; skipped?: undefined; admitted: boolean }
   | (WebhookDeliverySkip & { runId?: undefined });
 
 export interface HandleWebhookTriggerOptions {
@@ -187,6 +190,8 @@ export interface HandleWebhookTriggerOptions {
   alreadyAuthenticated?: boolean;
   /** Canonical user resolved by an authenticated integration ingress. */
   requestedByUserId?: string;
+  /** Return after admission; let the engine supervise the graph walk in background. */
+  detach?: boolean;
 }
 
 /**
@@ -262,11 +267,16 @@ export async function handleWebhookTrigger(
     if (decision.action === "skip") return decision.skip;
   }
 
+  let admitted = false;
   const runId = await startWorkflowExecution(workflow, triggerData, registry, {
     triggerType: "event",
     requestedByUserId: options.requestedByUserId,
+    detach: options.detach,
+    accept: async (result) => {
+      admitted = result.admitted;
+    },
   });
-  return { runId };
+  return { runId, admitted };
 }
 
 /**
@@ -396,22 +406,35 @@ export async function handleScheduleTrigger(
   if (workflows.length === 0) return [];
 
   const runIds: string[] = [];
+  let firstFailure: Error | undefined;
   for (const workflow of workflows) {
     const triggerData = {
       scheduleId,
       scheduleName: schedule.name,
       firedAt: new Date().toISOString(),
     };
-    const runId = await startWorkflowExecution(workflow, triggerData, registry, {
-      triggerType: "schedule",
-      triggeredByAgentId: schedule.createdByAgentId,
-      requestedByUserId: schedule.createdBy,
-    });
-    runIds.push(runId);
-    console.log(
-      `[Triggers] Schedule "${schedule.name}" triggered workflow "${workflow.name}" (run: ${runId})`,
-    );
+    try {
+      const runId = await startWorkflowExecution(workflow, triggerData, registry, {
+        triggerType: "schedule",
+        triggeredByAgentId: schedule.createdByAgentId,
+        requestedByUserId: schedule.createdBy,
+      });
+      runIds.push(runId);
+      console.log(
+        `[Triggers] Schedule "${schedule.name}" triggered workflow "${workflow.name}" (run: ${runId})`,
+      );
+    } catch (err) {
+      const failure = err instanceof Error ? err : new Error(String(err));
+      firstFailure ??= failure;
+      console.error(
+        `[Triggers] Schedule ${scheduleId} failed to start workflow ${workflow.id}:`,
+        scrubSecrets(failure.message),
+      );
+    }
   }
+  // An empty result means no bindings and creates a standalone task. If every start
+  // failed, keep the scheduler's error policy. A partial success keeps its cadence.
+  if (runIds.length === 0 && firstFailure) throw firstFailure;
   return runIds;
 }
 

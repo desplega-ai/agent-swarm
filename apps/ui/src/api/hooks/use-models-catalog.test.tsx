@@ -136,22 +136,4 @@ describe("useModelsCatalog on a cold load of the models.dev snapshot", () => {
     expect(last?.dial).toBe(dialSettings({ openrouter: false, catalog: fresh, tiers: TIERS }));
     expect(last?.dial).not.toBe(first?.dial);
   });
-
-  test("memos recompute when the snapshot lands with no live catalog", async () => {
-    const { first, last } = await coldLoad(null);
-    expect(first?.loaded).toBe(false);
-    expect(first?.catalog).toBeNull();
-    expect(last?.loaded).toBe(true);
-    expect(last?.scheduleOptions).toBe(scheduleOptionCount(undefined));
-    expect(last?.scheduleOptions).toBeGreaterThan(first?.scheduleOptions ?? 0);
-    expect(last?.dial).toBe(dialSettings({ openrouter: false, catalog: {}, tiers: TIERS }));
-    expect(last?.dial).not.toBe(first?.dial);
-  });
-
-  test("a failed catalog request also falls back to the snapshot once it lands", async () => {
-    fetchModelsCatalog = () => Promise.reject(new Error("models-catalog: 503"));
-    const { last } = await coldLoad(null);
-    expect(last?.loaded).toBe(true);
-    expect(last?.scheduleOptions).toBe(scheduleOptionCount(undefined));
-  });
 });

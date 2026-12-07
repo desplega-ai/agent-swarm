@@ -16,6 +16,8 @@ export const { docs, meta } = defineDocs({
   dir: "content/docs",
   docs: {
     schema: frontmatterSchema.extend({
+      title: z.string().min(1),
+      description: z.string().min(1),
       agent: agentFrontmatterSchema.optional(),
     }),
     postprocess: {

@@ -177,7 +177,7 @@ export function fileExtension(name: string): string {
 }
 
 /** Unknown files at or above this size open in the fallback viewer, unread. */
-export const SNIFF_MAX_BYTES = 256 * 1024;
+const SNIFF_MAX_BYTES = 256 * 1024;
 
 /** How much of an unknown file `looksLikeText` checks. */
 const SNIFF_HEAD_CHARS = 8 * 1024;

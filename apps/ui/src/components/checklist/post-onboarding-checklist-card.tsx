@@ -41,6 +41,7 @@ import {
 import { Label } from "@/components/ui/label";
 import { Progress } from "@/components/ui/progress";
 import { Textarea } from "@/components/ui/textarea";
+import { useCanSeeHref } from "@/lib/command-palette/routes-context";
 import { failingChecks } from "@/lib/setup-checks";
 import { useCan } from "@/lib/use-can";
 import { cn } from "@/lib/utils";
@@ -334,6 +335,7 @@ function PhaseHeader({ step, title, note }: { step: number; title: string; note:
 }
 
 function SetupRow({ item }: { item: SetupPhaseItem }) {
+  const canSeeHref = useCanSeeHref();
   return (
     <li className="flex items-start gap-3 px-4 py-3">
       <StatusIcon
@@ -344,7 +346,7 @@ function SetupRow({ item }: { item: SetupPhaseItem }) {
         <p className="text-sm font-medium">{item.label}</p>
         {item.hint ? <p className="text-xs text-muted-foreground">{item.hint}</p> : null}
       </div>
-      {item.href ? (
+      {item.href && canSeeHref(item.href) ? (
         <Button asChild size="xs" variant="outline" className="shrink-0">
           <Link to={item.href}>{item.action}</Link>
         </Button>
@@ -369,10 +371,12 @@ function ChecklistRow({
   onAddChannel: (adapter: (typeof CHANNEL_ADAPTERS)[number]) => void | Promise<void>;
 }) {
   const hint = item.done ? null : itemHint(item);
+  const canSeeHref = useCanSeeHref();
   // A swarm item a member cannot change has no action for them: Connect pages are admin only.
-  // A use case starts as a session that asks the Lead to plan it.
+  // A use case starts as a session that asks the Lead to plan it. No action
+  // links to a page that the caller's role hides.
   const href = item.kind === "use_case" ? NEW_USE_CASE_HREF : item.href;
-  const action = !item.done && href && item.editable ? href : null;
+  const action = !item.done && href && item.editable && canSeeHref(href) ? href : null;
   const hasMenu = item.editable || canAddChannel;
 
   return (

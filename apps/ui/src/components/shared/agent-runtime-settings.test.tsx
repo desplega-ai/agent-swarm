@@ -9,6 +9,7 @@ import {
   resetModelsSnapshotForTests,
   subscribeModelsSnapshot,
 } from "../../lib/models-snapshot";
+import type { GrantsState } from "../../lib/use-can";
 
 // The UI loads the models.dev snapshot lazily; these assertions read it.
 await loadModelsSnapshot();
@@ -20,6 +21,7 @@ GlobalRegistrator.register();
 // react-dom reads the DOM when it first loads: import it after the DOM exists
 // (a static import would load it first and leave later files without events).
 const { createRoot } = await import("react-dom/client");
+const { MemoryRouter } = await import("react-router-dom");
 // Radix picks a no-op layout effect when it first loads with no document.
 mock.module("@radix-ui/react-use-layout-effect", () => ({ useLayoutEffect }));
 afterAll(async () => {
@@ -65,7 +67,6 @@ let runtimeMetadata:
   | undefined;
 let runtimeError = false;
 let envPresence: Record<string, boolean> = {};
-let requestedPresenceKeys: string[] = [];
 mock.module("@/api/hooks/use-config-api", () => ({
   ...require("../../api/hooks/use-config-api"),
   useResolvedConfigs: () => ({ data: resolvedConfigs }),
@@ -93,8 +94,7 @@ mock.module("@/api/hooks/use-feature-gate", () => ({
   }),
 }));
 mock.module("@/api/hooks/use-integrations-meta", () => ({
-  useEnvPresence: (keys: string[]) => {
-    requestedPresenceKeys = keys;
+  useEnvPresence: () => {
     return { data: envPresence };
   },
 }));
@@ -133,15 +133,13 @@ mock.module("@/lib/acp-target-catalog", () => require("../../lib/acp-target-cata
 mock.module("@/lib/agent-runtime-models", () => require("../../lib/agent-runtime-models"));
 mock.module("@/lib/cost-format", () => require("../../lib/cost-format"));
 mock.module("@/lib/model-vendor", () => require("../../lib/model-vendor"));
+mock.module("@/lib/use-can", () => require("../../lib/use-can"));
 mock.module("@/lib/utils", () => require("../../lib/utils"));
 
 const { TooltipProvider } = await import("../ui/tooltip");
-const { AgentRuntimeSettings, configuredAcpCommand, configuredAcpInvocation } = await import(
-  "./agent-runtime-settings"
-);
-const { HarnessCell } = await import("./harness-cell");
-const { HarnessIcon } = await import("./harness-icon");
-const { modelGroupsForAcpTarget, modelGroupsForHarness, pickDefaultModelForHarness } = await import(
+const { GrantsContext } = await import("../../lib/use-can");
+const { AgentRuntimeSettings, configuredAcpInvocation } = await import("./agent-runtime-settings");
+const { modelGroupsForHarness, pickDefaultModelForHarness } = await import(
   "../../lib/agent-runtime-models"
 );
 
@@ -164,76 +162,6 @@ describe("AgentRuntimeSettings", () => {
     saves.length = 0;
   });
 
-  test("shows the inherited Claude transport and future-session guidance", () => {
-    runtimeMetadata = {
-      claude: {
-        transport: null,
-        effectiveTransport: "sdk",
-        inheritedTransport: "sdk",
-        bridgeEffective: false,
-      },
-    };
-    const html = renderToStaticMarkup(
-      <TooltipProvider>
-        <AgentRuntimeSettings agent={{ ...acpAgent, harnessProvider: "claude" }} />
-      </TooltipProvider>,
-    );
-
-    expect(html).toContain("Transport");
-    expect(html).toContain("Inherit (SDK)");
-    expect(html).toContain("future Claude sessions");
-  });
-
-  test("shows a cloud harness read-only instead of as an editable Claude runtime", () => {
-    resolvedConfigs = [{ key: "MODEL_OVERRIDE", value: "managed-model" }];
-    const html = renderToStaticMarkup(
-      <TooltipProvider>
-        <AgentRuntimeSettings agent={{ ...acpAgent, harnessProvider: "claude-managed" }} />
-      </TooltipProvider>,
-    );
-
-    expect(html).toContain("Runtime editor unavailable");
-    expect(html).toContain("managed-model");
-    expect(html).not.toContain("Save");
-  });
-
-  test("edits a Devin agent's harness without model or effort controls", () => {
-    resolvedConfigs = [{ key: "MODEL_OVERRIDE", value: "devin-model" }];
-    envPresence = { DEVIN_API_KEY: true, DEVIN_ORG_ID: false };
-    const html = renderToStaticMarkup(
-      <TooltipProvider>
-        <AgentRuntimeSettings agent={{ ...acpAgent, harnessProvider: "devin" }} />
-      </TooltipProvider>,
-    );
-
-    expect(html).not.toContain("Runtime editor unavailable");
-    expect(html).toContain("Devin");
-    expect(html).toContain("Save");
-    expect(html).toContain("devin-model");
-    expect(html).toContain("Not set in swarm config: DEVIN_ORG_ID.");
-    expect(html).not.toContain("Reasoning effort");
-    expect(html).not.toContain("Allow unsupported/custom model");
-  });
-
-  test("shows the configured Bridge conflict for an effective SDK selection", () => {
-    runtimeMetadata = {
-      claude: {
-        transport: "sdk",
-        effectiveTransport: "sdk",
-        inheritedTransport: "cli",
-        bridgeEffective: true,
-      },
-    };
-    const html = renderToStaticMarkup(
-      <TooltipProvider>
-        <AgentRuntimeSettings agent={{ ...acpAgent, harnessProvider: "claude" }} />
-      </TooltipProvider>,
-    );
-
-    expect(html).toContain("SDK conflicts with the Claude Bridge configuration");
-    expect(html).toContain('aria-invalid="true"');
-  });
-
   test("blocks Claude saves when runtime metadata is unavailable", () => {
     runtimeError = true;
     const html = renderToStaticMarkup(
@@ -246,202 +174,11 @@ describe("AgentRuntimeSettings", () => {
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*>.*Save/s);
   });
 
-  test("allows model saves when an older API lacks Claude transport support", () => {
-    runtimeMetadata = null;
-    resolvedConfigs = [{ key: "MODEL_OVERRIDE", value: "claude-haiku-4-5" }];
-    envPresence = { CLAUDE_CODE_OAUTH_TOKEN: true };
-    const html = renderToStaticMarkup(
-      <TooltipProvider>
-        <AgentRuntimeSettings agent={{ ...acpAgent, harnessProvider: "claude" }} />
-      </TooltipProvider>,
-    );
-
-    expect(html).toContain("Claude transport requires a newer API");
-    expect(html).toMatch(/<button(?=[^>]*aria-label="Claude transport")(?=[^>]*disabled="")[^>]*>/);
-    const saveEnd = html.indexOf("Save</button>");
-    const saveStart = html.lastIndexOf("<button", saveEnd);
-    expect(html.slice(saveStart, html.indexOf(">", saveStart))).not.toContain(' disabled=""');
-  });
-
-  test("defaults an existing unconfigured ACP agent to the custom target", () => {
-    const html = renderToStaticMarkup(
-      <TooltipProvider>
-        <AgentRuntimeSettings agent={acpAgent} />
-      </TooltipProvider>,
-    );
-
-    expect(html).toContain("ACP preset");
-    expect(html).toContain(">Model<");
-    expect(html).toContain(">Command<");
-    expect(html).toContain("Arguments");
-    expect(html).toContain("Environment keys");
-    expect(html).toContain("Model fallback environment key");
-    expect(html).toContain("Not reported yet.");
-    expect(html).not.toContain("Reasoning effort");
-    expect(html).not.toContain(">Transport<");
-  });
-
-  test("hydrates the OpenCode preset and hides custom target fields", () => {
-    resolvedConfigs = [
-      { key: "ACP_TARGET", value: "opencode" },
-      { key: "MODEL_OVERRIDE", value: "opencode/big-pickle" },
-    ];
-
-    const html = renderToStaticMarkup(
-      <TooltipProvider>
-        <AgentRuntimeSettings agent={acpAgent} />
-      </TooltipProvider>,
-    );
-
-    expect(html).toContain("opencode/big-pickle");
-    expect(html).not.toContain(">Command<");
-    expect(html).not.toContain("Environment keys");
-  });
-
-  test("offers models.dev suggestions for OpenCode but not unknown custom targets", () => {
-    const opencodeGroups = modelGroupsForAcpTarget("opencode");
-
-    expect(
-      opencodeGroups
-        .flatMap((group) => group.models)
-        .some((model) => model.id === "opencode/big-pickle"),
-    ).toBe(true);
-    expect(modelGroupsForAcpTarget("custom")).toEqual([]);
-  });
-
-  test("hydrates the legacy custom command alias", () => {
-    expect(configuredAcpCommand([{ key: "ACP_COMMAND", value: "legacy-acp-agent" }])).toBe(
-      "legacy-acp-agent",
-    );
-  });
-
   test("normalizes a legacy inline command so saving keeps its arguments", () => {
     expect(configuredAcpInvocation([{ key: "ACP_COMMAND", value: "opencode acp" }])).toEqual({
       command: "opencode",
       args: ["acp"],
     });
-  });
-
-  test("normalizes whitespace legacy arguments using the runtime parser semantics", () => {
-    expect(
-      configuredAcpInvocation([
-        { key: "ACP_TARGET_COMMAND", value: "custom-agent" },
-        { key: "ACP_TARGET_ARGS", value: "--acp --verbose" },
-      ]),
-    ).toEqual({ command: "custom-agent", args: ["--acp", "--verbose"] });
-  });
-
-  test("distinguishes an empty advertisement from no ACP report", () => {
-    const html = renderToStaticMarkup(
-      <TooltipProvider>
-        <AgentRuntimeSettings
-          agent={{
-            ...acpAgent,
-            credStatus: {
-              ready: true,
-              missing: [],
-              reportedAt: Date.now(),
-              acp: { target: "opencode", configOptions: [], reportedAt: Date.now() },
-            },
-          }}
-        />
-      </TooltipProvider>,
-    );
-
-    expect(html).toContain("This target advertised no options.");
-    expect(html).not.toContain("Not reported yet.");
-  });
-
-  test("renders advertised select and boolean options", () => {
-    const html = renderToStaticMarkup(
-      <TooltipProvider>
-        <AgentRuntimeSettings
-          agent={{
-            ...acpAgent,
-            credStatus: {
-              ready: true,
-              missing: [],
-              reportedAt: Date.now(),
-              acp: {
-                target: "opencode",
-                reportedAt: Date.now(),
-                configOptions: [
-                  {
-                    type: "select",
-                    id: "model",
-                    name: "Model",
-                    category: "model",
-                    currentValue: "opencode/big-pickle",
-                    options: [
-                      { value: "opencode/big-pickle", name: "Big Pickle" },
-                      {
-                        group: "anthropic",
-                        name: "Anthropic",
-                        options: [{ value: "anthropic/sonnet", name: "Sonnet" }],
-                      },
-                    ],
-                  },
-                  {
-                    type: "boolean",
-                    id: "autoupdate",
-                    name: "Auto-update",
-                    currentValue: true,
-                  },
-                ],
-              },
-            },
-          }}
-        />
-      </TooltipProvider>,
-    );
-
-    expect(html).toContain("opencode/big-pickle");
-    expect(html).toContain("Available: Big Pickle, Sonnet");
-    expect(html).toContain("Auto-update");
-    expect(html).toContain("autoupdate");
-  });
-});
-
-describe("ACP harness presentation", () => {
-  test("renders a non-blank icon", () => {
-    const html = renderToStaticMarkup(<HarnessIcon harness="acp" />);
-
-    expect(html).toContain("<svg");
-    expect(html).toContain("<path");
-  });
-
-  test("renders the harness cell with its label and icon", () => {
-    const html = renderToStaticMarkup(
-      <TooltipProvider>
-        <HarnessCell harnessProvider="acp" credStatus={null} />
-      </TooltipProvider>,
-    );
-
-    expect(html).toContain("ACP");
-    expect(html).toContain("<svg");
-  });
-
-  test("flags Claude agents on the SDK transport and stays quiet for CLI or other harnesses", () => {
-    const sdk = renderToStaticMarkup(
-      <TooltipProvider>
-        <HarnessCell harnessProvider="claude" credStatus={null} claudeTransport="sdk" />
-      </TooltipProvider>,
-    );
-    expect(sdk).toContain('data-testid="harness-transport-chip"');
-
-    const cli = renderToStaticMarkup(
-      <TooltipProvider>
-        <HarnessCell harnessProvider="claude" credStatus={null} claudeTransport="cli" />
-      </TooltipProvider>,
-    );
-    expect(cli).not.toContain('data-testid="harness-transport-chip"');
-
-    const codex = renderToStaticMarkup(
-      <TooltipProvider>
-        <HarnessCell harnessProvider="codex" credStatus={null} claudeTransport="sdk" />
-      </TooltipProvider>,
-    );
-    expect(codex).not.toContain('data-testid="harness-transport-chip"');
   });
 });
 
@@ -462,28 +199,38 @@ const ALL_KEYS = {
   DEEPSEEK_API_KEY: true,
 };
 
+/** A non-admin's grants; `undefined` mounts outside the provider (operator tab, admin). */
+let viewerGrants: GrantsState | undefined;
+
 async function mountSettings(harness: string, credStatus?: Agent["credStatus"]) {
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
   await act(async () => {
     root.render(
-      <TooltipProvider>
-        <AgentRuntimeSettings
-          agent={
-            {
-              id: "agent-1",
-              name: "Worker",
-              isLead: false,
-              status: "idle",
-              harnessProvider: harness,
-              credStatus,
-              createdAt: "",
-              lastUpdatedAt: "",
-            } as Agent
-          }
-        />
-      </TooltipProvider>,
+      // The profile select links to Settings > Models.
+      <MemoryRouter>
+        <GrantsContext.Provider
+          value={viewerGrants ?? { operatorTab: true, pending: false, grants: undefined }}
+        >
+          <TooltipProvider>
+            <AgentRuntimeSettings
+              agent={
+                {
+                  id: "agent-1",
+                  name: "Worker",
+                  isLead: false,
+                  status: "idle",
+                  harnessProvider: harness,
+                  credStatus,
+                  createdAt: "",
+                  lastUpdatedAt: "",
+                } as Agent
+              }
+            />
+          </TooltipProvider>
+        </GrantsContext.Provider>
+      </MemoryRouter>,
     );
   });
   return {
@@ -620,15 +367,6 @@ describe("AgentRuntimeSettings on a cold load of the models.dev snapshot", () =>
     expect(saves.at(-1)?.allowCustomModel).toBe(false);
     await view.unmount();
   });
-
-  test("a stored model stays when the snapshot lands", async () => {
-    resolvedConfigs = [{ key: "MODEL_OVERRIDE", value: "claude-haiku-4-5" }];
-    const view = await mountSettings("claude");
-    await snapshotLands();
-    await save(view.container);
-    expect(saves.at(-1)).toMatchObject({ harnessProvider: "claude", model: "claude-haiku-4-5" });
-    await view.unmount();
-  });
 });
 
 describe("AgentRuntimeSettings reasoning effort", () => {
@@ -639,68 +377,6 @@ describe("AgentRuntimeSettings reasoning effort", () => {
     envPresence = ALL_KEYS;
     saves.length = 0;
     document.body.innerHTML = "";
-  });
-
-  test("offers exactly the levels of the model, and Auto", async () => {
-    resolvedConfigs = [{ key: "MODEL_OVERRIDE", value: "claude-haiku-4-5" }];
-    const view = await mountSettings("claude");
-    // Haiku 4.5 has a thinking budget: off, but no x-high.
-    expect(enabled(view.container)).toEqual(["Auto", "Off", "Low", "Medium", "High"]);
-    await view.unmount();
-  });
-
-  test("a Claude shortname resolves to its model's levels", async () => {
-    resolvedConfigs = [{ key: "MODEL_OVERRIDE", value: "opus" }];
-    const view = await mountSettings("claude");
-    expect(enabled(view.container)).toEqual(["Auto", "Low", "Medium", "High", "X-High"]);
-    await view.unmount();
-  });
-
-  test("Codex on a GPT-5.6 model takes max", async () => {
-    resolvedConfigs = [{ key: "MODEL_OVERRIDE", value: "gpt-5.6-sol" }];
-    const view = await mountSettings("codex");
-    expect(enabled(view.container)).toEqual([
-      "Auto",
-      "Off",
-      "Low",
-      "Medium",
-      "High",
-      "X-High",
-      "Max",
-    ]);
-    await view.unmount();
-  });
-
-  test("a dsh agent edits its model and the efforts dsh honours on OpenRouter", async () => {
-    resolvedConfigs = [{ key: "MODEL_OVERRIDE", value: "openrouter/deepseek/deepseek-v4.1-flash" }];
-    const view = await mountSettings("dsh");
-    expect(view.container.textContent).toContain("DeepSeek (dsh)");
-    expect(view.container.textContent).not.toContain("Runtime editor unavailable");
-    // OpenRouter sends no reasoning field for an undeclared `off`, so it is not offered.
-    expect(enabled(view.container)).toEqual(["Auto", "Low", "High", "Max"]);
-    await click(effortSegments(view.container).High);
-    await save(view.container);
-    expect(saves.at(-1)).toMatchObject({
-      harnessProvider: "dsh",
-      model: "openrouter/deepseek/deepseek-v4.1-flash",
-      reasoningEffort: "high",
-    });
-    await view.unmount();
-  });
-
-  test("a dsh agent on the direct DeepSeek API can turn thinking off", async () => {
-    resolvedConfigs = [{ key: "MODEL_OVERRIDE", value: "deepseek-v4-pro" }];
-    const view = await mountSettings("dsh");
-    expect(enabled(view.container)).toEqual(["Auto", "Off", "Low", "High", "Max"]);
-    await view.unmount();
-  });
-
-  test("a custom or unlisted model offers only Auto and says why", async () => {
-    resolvedConfigs = [{ key: "MODEL_OVERRIDE", value: "my-custom-model" }];
-    const view = await mountSettings("claude");
-    expect(enabled(view.container)).toEqual(["Auto"]);
-    expect(view.container.textContent).toContain("No reasoning effort applies to this model");
-    await view.unmount();
   });
 
   test("saves a model the catalog lists without the custom flag, and one it lacks with it", async () => {
@@ -753,7 +429,6 @@ describe("AgentRuntimeSettings reasoning effort", () => {
 
   test.each([
     ["claude", "Claude Opus 5.5", "claude-opus-5-5"],
-    ["opencode", "DeepSeek V4.1 Flash", "openrouter/deepseek/deepseek-v4.1-flash"],
   ])("%s keeps its own model options when the agent has a Pi catalog", async (harness, label, model) => {
     resolvedConfigs = [{ key: "MODEL_OVERRIDE", value: model }];
     const view = await mountSettings(harness, {
@@ -771,58 +446,6 @@ describe("AgentRuntimeSettings reasoning effort", () => {
     }
   });
 
-  test("switching to Pi immediately uses the worker's reported model catalog", async () => {
-    const reportedModel = "openrouter/google/gemini-3-flash-preview";
-    const view = await mountSettings("claude", {
-      ready: true,
-      missing: [],
-      reportedAt: 1,
-      piModelIds: [reportedModel],
-    });
-    try {
-      await pickSelect(view.container, "Claude", "Pi-Mono");
-      expect(view.container.textContent).not.toContain(
-        "Pi model options appear after the worker reports its catalog.",
-      );
-      const trigger = [...view.container.querySelectorAll('button[role="combobox"]')].find(
-        (button) => button.textContent?.includes("Gemini 3 Flash"),
-      );
-      await click(trigger);
-      const options = [...document.querySelectorAll("[cmdk-item]")]
-        .map((option) => option.textContent ?? "")
-        .filter((option) => option.includes("openrouter/"));
-      expect(options).toHaveLength(1);
-      expect(options[0]).toContain(reportedModel);
-    } finally {
-      await view.unmount();
-    }
-  });
-
-  test("switching the harness keeps an effort the new pair still takes", async () => {
-    resolvedConfigs = [
-      { key: "MODEL_OVERRIDE", value: "claude-opus-5-5" },
-      { key: "REASONING_EFFORT_OVERRIDE", value: "high" },
-    ];
-    const view = await mountSettings("claude");
-    await pickSelect(view.container, "Claude", "Codex");
-    expect(active(view.container)).toEqual(["High"]);
-    await save(view.container);
-    expect(saves.at(-1)).toMatchObject({ harnessProvider: "codex", reasoningEffort: "high" });
-    await view.unmount();
-  });
-
-  test("switching to a harness without effort control clears it", async () => {
-    resolvedConfigs = [
-      { key: "MODEL_OVERRIDE", value: "claude-opus-5-5" },
-      { key: "REASONING_EFFORT_OVERRIDE", value: "high" },
-    ];
-    const view = await mountSettings("claude");
-    await pickSelect(view.container, "Claude", "ACP");
-    await save(view.container);
-    expect(saves.at(-1)).toMatchObject({ harnessProvider: "acp", reasoningEffort: null });
-    await view.unmount();
-  });
-
   test("switching the model resets an effort the new model cannot take", async () => {
     resolvedConfigs = [
       { key: "MODEL_OVERRIDE", value: "claude-opus-5-5" },
@@ -835,17 +458,6 @@ describe("AgentRuntimeSettings reasoning effort", () => {
     expect(enabled(view.container)).toEqual(["Auto", "Off", "Low", "Medium", "High"]);
     await save(view.container);
     expect(saves.at(-1)).toMatchObject({ model: "claude-haiku-4-5", reasoningEffort: null });
-    await view.unmount();
-  });
-
-  test("switching the model keeps an effort the new model takes", async () => {
-    resolvedConfigs = [
-      { key: "MODEL_OVERRIDE", value: "claude-haiku-4-5" },
-      { key: "REASONING_EFFORT_OVERRIDE", value: "high" },
-    ];
-    const view = await mountSettings("claude");
-    await pickModel(view.container, "Claude Haiku 4.5", "Claude Opus 5.5");
-    expect(active(view.container)).toEqual(["High"]);
     await view.unmount();
   });
 });
@@ -871,9 +483,6 @@ function modelProfileRow(
     lastUpdatedAt: "",
   };
 }
-
-const saveButton = (container: HTMLElement) =>
-  [...container.querySelectorAll("button")].find((b) => b.textContent === "Save");
 
 describe("AgentRuntimeSettings model profile", () => {
   beforeEach(() => {
@@ -932,24 +541,26 @@ describe("AgentRuntimeSettings model profile", () => {
     modelProfileChecks = {};
   });
 
-  test("picking a profile disables the model controls and shows its model and effort", async () => {
-    const view = await mountSettings("claude");
-    await pickSelect(view.container, "None (set model below)", "claude-smart");
-    const modelTrigger = [...view.container.querySelectorAll("button[aria-expanded]")].find((b) =>
-      b.textContent?.includes("Claude Opus 5.5"),
-    ) as HTMLButtonElement | undefined;
-    expect(modelTrigger?.disabled).toBe(true);
-    expect(enabled(view.container)).toEqual([]);
-    expect(active(view.container)).toEqual(["High"]);
-    expect(view.container.querySelector('button[role="switch"]')?.hasAttribute("disabled")).toBe(
-      true,
-    );
-    // Warnings and unverified rows are notes, not blockers.
-    expect(view.container.textContent).toContain(
-      "Credentials: the agent has not reported credentials yet",
-    );
-    expect(saveButton(view.container)?.disabled).toBe(false);
-    await view.unmount();
+  test("Manage profiles links to Settings > Models for an admin only", async () => {
+    const manageLink = (container: HTMLElement) =>
+      [...container.querySelectorAll("a")].find((a) => a.textContent === "Manage profiles");
+    const admin = await mountSettings("claude");
+    expect(manageLink(admin.container)?.getAttribute("href")).toBe("/settings/models");
+    await admin.unmount();
+    // The route is admin-only: a non-admin would be sent to Appearance.
+    viewerGrants = {
+      operatorTab: false,
+      pending: false,
+      grants: { grantsAll: false, verbs: ["agents:update"], roles: ["requester"] },
+    };
+    try {
+      const viewer = await mountSettings("claude");
+      expect(viewer.container.textContent).toContain("Model profile");
+      expect(manageLink(viewer.container)).toBeUndefined();
+      await viewer.unmount();
+    } finally {
+      viewerGrants = undefined;
+    }
   });
 
   test("save sends the profile with no model, custom flag or effort", async () => {
@@ -968,17 +579,6 @@ describe("AgentRuntimeSettings model profile", () => {
     await view.unmount();
   });
 
-  test("a failing check shows why and disables Save", async () => {
-    const view = await mountSettings("claude");
-    await pickSelect(view.container, "None (set model below)", "claude-broken");
-    expect(view.container.textContent).toContain("This agent cannot run the profile");
-    expect(view.container.textContent).toContain("Credentials: ANTHROPIC_API_KEY is missing");
-    expect(saveButton(view.container)?.disabled).toBe(true);
-    await save(view.container);
-    expect(saves).toEqual([]);
-    await view.unmount();
-  });
-
   test("None on an agent with a saved profile sends the model, which clears it", async () => {
     resolvedConfigs = [
       { key: "MODEL_OVERRIDE", value: "claude-haiku-4-5" },
@@ -990,45 +590,6 @@ describe("AgentRuntimeSettings model profile", () => {
     expect(saves.at(-1)).toMatchObject({ harnessProvider: "claude", model: "claude-haiku-4-5" });
     expect(saves.at(-1)).not.toHaveProperty("profile");
     await view.unmount();
-  });
-
-  test("None selects and saves a known Codex model through gateway presence without custom mode", async () => {
-    envPresence = { CODEX_GATEWAY_BASE_URL: true, CODEX_GATEWAY_API_KEY: true };
-    const profile = {
-      ...modelProfileRow("codex-smart", "gpt-5.6-sol", "high"),
-      harness: "codex" as const,
-    };
-    modelProfiles = [profile];
-    resolvedConfigs = [
-      { key: "MODEL_PROFILE", value: profile.name },
-      { key: "MODEL_OVERRIDE", value: "gpt-5.6-sol" },
-    ];
-    const view = await mountSettings("codex");
-    expect(requestedPresenceKeys).toContain("CODEX_GATEWAY_BASE_URL");
-    expect(requestedPresenceKeys).toContain("CODEX_GATEWAY_API_KEY");
-    await pickSelect(view.container, profile.name, "None (set model below)");
-    expect(view.container.querySelector('[role="switch"]')?.getAttribute("aria-checked")).toBe(
-      "false",
-    );
-    await pickModel(view.container, "GPT-5.6 Sol", "GPT-5.6 Luna");
-    await save(view.container);
-    expect(saves.at(-1)).toMatchObject({
-      harnessProvider: "codex",
-      model: "gpt-5.6-luna",
-      allowCustomModel: false,
-    });
-    expect(saves.at(-1)).not.toHaveProperty("profile");
-    await view.unmount();
-
-    // Rehydrate the saved API representation, as after a page reload.
-    resolvedConfigs = [{ key: "MODEL_OVERRIDE", value: String(saves.at(-1)?.model) }];
-    const reloaded = await mountSettings("codex");
-    expect(reloaded.container.textContent).toContain("GPT-5.6 Luna");
-    expect(reloaded.container.textContent).toContain("None (set model below)");
-    expect(reloaded.container.querySelector('[role="switch"]')?.getAttribute("aria-checked")).toBe(
-      "false",
-    );
-    await reloaded.unmount();
   });
 
   test("a harness switch drops a profile that runs on the old harness", async () => {

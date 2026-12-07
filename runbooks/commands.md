@@ -1,6 +1,7 @@
 # Commands
 
-Every script an agent or a maintainer runs from the repo root. The root `CLAUDE.md` lists only the everyday ones.
+Human reference for common commands from the repository root. [package.json](../package.json) defines the scripts.
+Use [ci.md](./ci.md) for gates and [local-development.md](./local-development.md) for setup.
 
 | Command | What it does |
 |---|---|
@@ -11,7 +12,7 @@ Every script an agent or a maintainer runs from the repo root. The root `CLAUDE.
 | `bun run lint:slop` | Anti-slop Oxlint rules (`oxlint.config.ts`) |
 | `bun run check:local` | Check loop on your change: frozen install, Biome, `bun check`, drift, affected tests, scoped E2E (`--skip-e2e` skips it) |
 | `bun run tsc:check` | Type check with `bun check` (`tsc:check:tsc` runs tsc 5, the CI authority) |
-| `bun run test:root` | Root unit tests (`bun run test:root -- src/tests/<file>.test.ts` for one) |
+| `bun run test:root` | Root unit tests: local default runs `--changed=<merge-base>` with CPU-aware `--parallel`; pass `src/tests/<file>.test.ts` for one file or `--all` for the full suite |
 | `bun run e2e:ui` | Playwright UI suite: builds `apps/ui` (`-- --grep @smoke`, `-- --no-build`) |
 | `bun run docker:build:worker` | Worker image (full) |
 | `bun run docker:build:worker:slim` | Slim worker image (`--target worker-slim`, for CI/E2E) |

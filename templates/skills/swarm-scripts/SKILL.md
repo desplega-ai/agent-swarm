@@ -25,6 +25,8 @@ Reference point: a workflow triage that took about 26 tool calls returns as one 
 
 Pick the run mode before you author. A short inline `script-run` is for small lookups only. A job that scans a whole population or may run past the inline cap of about 30 s starts as a durable `launch-script-run` from the start. A single `ctx.step.swarmScript` step has the same cap, so collect in bounded steps: each step takes a cursor, collects one slice in well under 30 s, and returns its rows plus the next cursor. Label each step with its slice (`collect-${page}`) so the journal checkpoints it, then compute from the collected slices in a final step. Restarting a long inline run throws away the work it already did.
 
+Size both ends of an inline run. The `source` travels inside the tool call, so a long source (a big pasted `IN` list, an inlined dataset) overflows the call: keep such lists to the narrowest keys, query them inside the script, or move the logic to a named script (see "Upserting a large source"). A result over about 10 KB comes back truncated, and the full value spills to your own `mcp:overflow` KV namespace for 24 hours, which other agents cannot read. When the return value may be large, write it to the agent-fs drive with `ctx.fs` inside the script and return only the path and summary counts.
+
 ## Loading the tools
 
 The script tools are deferred. Load them with your harness tool search before the first call: `script-search`, `script-run`, `script-upsert`, `script-query-types`, `script-delete`, and for durable runs `launch-script-run`, `get-script-run`, `list-script-runs`.

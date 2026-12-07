@@ -9,6 +9,7 @@ import {
   readableSessionRowSql,
   SqlQuery,
   sql,
+  sqlIdent,
   sqlList,
   sqlWhere,
   TASK_FTS_COMPLETE,
@@ -48,7 +49,7 @@ const TASK_PREVIEW_START = `CASE
     ELSE 1 END`;
 const TASK_PREVIEW_SQL = `substr(${TASK_BLOB}, ${TASK_PREVIEW_START}, ${TASK_PREVIEW_BYTES}) AS task`;
 
-const LIST_COLUMNS: Record<TaskListFields, string> = {
+export const LIST_COLUMNS: Record<TaskListFields, string> = {
   full: "agent_tasks.*",
   slim: `agent_tasks.id, agent_tasks."key", agent_tasks."agentId", agent_tasks."creatorAgentId",
     ${TASK_PREVIEW_SQL}, agent_tasks.title, agent_tasks.status, agent_tasks.source,
@@ -139,6 +140,16 @@ export class SqliteTasksRepository extends BaseTasksRepository {
 
   protected insertionOrder(alias?: string): SqlQuery {
     return new SqlQuery([alias ? `${alias}.rowid` : "rowid"], []);
+  }
+
+  protected dependenciesSatisfiedCondition(alias = "agent_tasks"): SqlQuery {
+    const col = sql`${sqlIdent(alias)}."dependsOn"`;
+    return sql`(${col} IS NULL OR ${col} = '[]' OR NOT EXISTS (
+      SELECT 1
+      FROM json_each(${col}) AS dep
+      LEFT JOIN agent_tasks AS prereq ON prereq.id = dep.value
+      WHERE prereq.id IS NULL OR prereq.status NOT IN ('completed', 'skipped')
+    ))`;
   }
 
   listSupersededWithUnsettledDependents(
@@ -703,7 +714,7 @@ export class SqliteTasksRepository extends BaseTasksRepository {
               SELECT 1
               FROM json_each(COALESCE(queued."dependsOn", '[]')) dep
               LEFT JOIN agent_tasks prerequisite ON prerequisite.id = dep.value
-              WHERE prerequisite.id IS NULL OR prerequisite.status != 'completed'
+              WHERE prerequisite.id IS NULL OR prerequisite.status NOT IN ('completed', 'skipped')
             )
         ),
         oldest AS (

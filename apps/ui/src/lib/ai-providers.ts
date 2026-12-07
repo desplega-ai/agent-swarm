@@ -1,7 +1,9 @@
 import type {
+  AntigravityAccount,
   ApiKeyStatus,
   CodexAccount,
   PoolKey,
+  ProviderName,
   SpendCap,
   UsageSummaryByCredentialRow,
 } from "@/api/types";
@@ -28,6 +30,7 @@ export const AI_PROVIDER_GROUPS: { id: AiProviderGroup; label: string }[] = [
 /** A provider mark: a `ProviderIcon` glyph, a mono logo file, a lucide icon, or a letter. */
 export type AiProviderLogo =
   | { provider: ProviderIconKey }
+  | { harness: ProviderName }
   /** A monochrome mark, tinted with the text colour. */
   | { src: string }
   /** A full-colour logo image, shown as is. */
@@ -159,6 +162,28 @@ export const AI_PROVIDERS: AiProvider[] = [
     fields: [],
   },
   {
+    id: "antigravity",
+    name: "Google Antigravity",
+    group: "subscription",
+    type: "OAuth",
+    logo: { harness: "antigravity" },
+    harnesses: ["Antigravity"],
+    noun: "account",
+    vendor: "Google",
+    poolVar: "ANTIGRAVITY_OAUTH",
+    liveCheck: false,
+    summary:
+      "Sign in with your Google Antigravity account for the native agy CLI harness. Agents rotate across signed-in accounts.",
+    steps: [
+      { text: "Click Sign in with Google to get a sign-in link." },
+      { text: "Open the link in your browser and approve access." },
+      { text: "Copy the authorization code (or full callback URL) and paste it below." },
+    ],
+    note: "You can also authenticate Antigravity with a Gemini API key under API keys, or run `agent-swarm antigravity-login` locally.",
+    docs: { label: "Antigravity docs", href: "https://antigravity.google/docs/install" },
+    fields: [],
+  },
+  {
     id: "opencode-go",
     name: "OpenCode Go",
     group: "subscription",
@@ -273,6 +298,28 @@ export const AI_PROVIDERS: AiProvider[] = [
     ],
     docs: { label: "Grok guide", href: `${DOCS}/provider-auth/grok` },
     fields: [{ key: "XAI_API_KEY", label: "API key", kind: "pool", placeholder: "xai-..." }],
+  },
+  {
+    id: "gemini",
+    name: "Google Gemini",
+    group: "api-key",
+    type: "API key",
+    logo: { harness: "antigravity" },
+    harnesses: ["Antigravity", "pi", "opencode"],
+    noun: "key",
+    vendor: "Google",
+    poolVar: "GEMINI_API_KEY",
+    liveCheck: true,
+    summary:
+      "Billed per token through the Gemini API. Antigravity uses it when no Google OAuth account is stored.",
+    steps: [
+      {
+        text: "Create a key in [Google AI Studio](https://aistudio.google.com/app/api-keys).",
+      },
+      { text: "Paste it below." },
+    ],
+    docs: { label: "Antigravity API key guide", href: "https://antigravity.google/docs/install" },
+    fields: [{ key: "GEMINI_API_KEY", label: "API key", kind: "pool", placeholder: "AIza..." }],
   },
   {
     id: "amp",
@@ -754,6 +801,14 @@ export const SYSTEM_ONE_SETUP: AiProvider[] = [
         placeholder: "sk-...",
         help: SECRETS_NOTE,
       },
+      {
+        key: "OPENAI_DECISIONS_BASE_URL",
+        label: "Decisions base URL",
+        kind: "text",
+        optional: true,
+        placeholder: "https://api.openai.com/v1",
+        help: "For a custom gateway, enter its versioned base URL. The server appends /decisions.",
+      },
     ],
   },
 ];
@@ -775,15 +830,15 @@ export function matchAiProviders(providers: AiProvider[], query: string): AiProv
   );
 }
 
-/** Pool vars the list reads, in registry order. `CODEX_OAUTH` is excluded: it is the accounts route. */
+/** Pool vars the list reads, in registry order. OAuth account pools use dedicated accounts routes. */
 export const LIST_POOL_VARS: string[] = AI_PROVIDERS.flatMap((p) =>
-  p.poolVar && p.poolVar !== "CODEX_OAUTH" ? [p.poolVar] : [],
+  p.poolVar && p.poolVar !== "CODEX_OAUTH" && p.poolVar !== "ANTIGRAVITY_OAUTH" ? [p.poolVar] : [],
 );
 
 // ─── Key health and the provider roll-up ────────────────────────────────────
 
 /** The sidebar dot and the LLMs tab dot: any key rate limited or rejected by its provider. */
-export function isUnhealthyKey(key: ApiKeyStatus): boolean {
+function isUnhealthyKey(key: ApiKeyStatus): boolean {
   return key.status === "rate_limited" || key.lastValidationFailedAt != null;
 }
 
@@ -794,15 +849,22 @@ export function isUnhealthyKey(key: ApiKeyStatus): boolean {
 export function unhealthyCredentialCount(
   statuses: ApiKeyStatus[] | undefined,
   codexAccounts: CodexAccount[] | undefined,
+  antigravityAccounts?: AntigravityAccount[] | undefined,
 ): number {
   const unhealthy = (statuses ?? []).filter(isUnhealthyKey);
-  const counted = new Set(
+  const countedCodex = new Set(
     unhealthy.filter((s) => s.keyType === "CODEX_OAUTH").map((s) => s.keySuffix),
   );
-  const signIns = (codexAccounts ?? []).filter(
-    (a) => a.status === "needs_login" && !(a.suffix && counted.has(a.suffix)),
+  const codexSignIns = (codexAccounts ?? []).filter(
+    (a) => a.status === "needs_login" && !(a.suffix && countedCodex.has(a.suffix)),
   );
-  return unhealthy.length + signIns.length;
+  const countedAntigravity = new Set(
+    unhealthy.filter((s) => s.keyType === "ANTIGRAVITY_OAUTH").map((s) => s.keySuffix),
+  );
+  const antigravitySignIns = (antigravityAccounts ?? []).filter(
+    (a) => a.status === "needs_login" && !(a.suffix && countedAntigravity.has(a.suffix)),
+  );
+  return unhealthy.length + codexSignIns.length + antigravitySignIns.length;
 }
 
 export type KeyHealth = "ok" | "unchecked" | "limited" | "failing";
@@ -862,7 +924,7 @@ export interface ProviderRow {
   configOnly?: boolean;
 }
 
-export function rollUpHealth(keys: { health: KeyHealth }[]): KeyHealth {
+function rollUpHealth(keys: { health: KeyHealth }[]): KeyHealth {
   for (const state of HEALTH_ORDER) {
     if (keys.some((k) => k.health === state)) return state;
   }
@@ -876,7 +938,7 @@ function poolKeyHealth(key: PoolKey): KeyHealth {
   return "ok";
 }
 
-function codexHealth(account: CodexAccount): KeyHealth {
+function codexHealth(account: { status: "ok" | "needs_login" | "unchecked" }): KeyHealth {
   if (account.status === "needs_login") return "failing";
   if (account.status === "unchecked") return "unchecked";
   return "ok";
@@ -940,6 +1002,7 @@ export interface ProviderRowsInput {
   /** `GET /api/config/pool-keys` per pool var, for the vars that are set. */
   pools: Record<string, { keys: PoolKey[]; readOnly: boolean } | undefined>;
   codexAccounts: CodexAccount[] | undefined;
+  antigravityAccounts?: AntigravityAccount[] | undefined;
   statuses: ApiKeyStatus[] | undefined;
   /** `byCredential` of the usage summary since the start of today. */
   usageToday: UsageSummaryByCredentialRow[] | undefined;
@@ -1031,6 +1094,20 @@ export function buildProviderRows(input: ProviderRowsInput): ProviderRow[] {
           {
             reason: account.status === "needs_login" ? "sign in again" : null,
             accountPlan: account.plan,
+          },
+        ),
+      );
+    } else if (poolVar === "ANTIGRAVITY_OAUTH") {
+      keys = (input.antigravityAccounts ?? []).map((account) =>
+        makeKey(
+          poolVar,
+          account.slot,
+          account.suffix,
+          account.email ?? `Google account in slot ${account.slot}`,
+          codexHealth(account),
+          {
+            reason: account.status === "needs_login" ? "sign in again" : null,
+            accountPlan: account.tier,
           },
         ),
       );

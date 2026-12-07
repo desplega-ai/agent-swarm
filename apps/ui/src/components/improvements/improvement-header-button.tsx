@@ -12,14 +12,16 @@ import { ImprovementDialog } from "./improvement-dialog";
 /**
  * Header door to improvements: a popover with the drafts waiting for a
  * person (approve or discard) and a "New improvement" entry that opens the
- * dialog. Hidden while `IMPROVEMENTS_ENABLED` is off (or on an API without
- * the route). A dot shows while drafts wait.
+ * dialog (only for a role with `improvement.submit`). Hidden while
+ * `IMPROVEMENTS_ENABLED` is off (or on an API without the route). A dot
+ * shows while drafts wait.
  */
 export function ImprovementHeaderButton() {
   const [popoverOpen, setPopoverOpen] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
   const { data } = useImprovements();
   const canApprove = useCan("improvement.approve");
+  const canSubmit = useCan("improvement.submit");
   if (!data?.enabled) return null;
   const waiting = data.improvements.filter(isActionableImprovement);
 
@@ -58,17 +60,19 @@ export function ImprovementHeaderButton() {
         >
           <div className="flex items-center justify-between gap-2">
             <p className="text-sm font-medium">Improvements</p>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => {
-                setPopoverOpen(false);
-                setDialogOpen(true);
-              }}
-            >
-              <Plus className="size-3.5" />
-              New improvement
-            </Button>
+            {canSubmit ? (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  setPopoverOpen(false);
+                  setDialogOpen(true);
+                }}
+              >
+                <Plus className="size-3.5" />
+                New improvement
+              </Button>
+            ) : null}
           </div>
           <ImprovementApprovalList rows={waiting} canApprove={canApprove} />
         </PopoverContent>

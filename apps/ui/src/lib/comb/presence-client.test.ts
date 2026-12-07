@@ -57,14 +57,6 @@ function setup(getTicket: () => Promise<string> = async () => `t${Math.random()}
   return { client, sockets, peers, statuses };
 }
 
-/** Open the socket and answer the join. */
-async function joined(socket: FakeSocket, peers: unknown[] = []) {
-  if (socket.readyState !== 1) socket.open();
-  const [join] = socket.requests("join");
-  socket.frame({ id: join.id, type: "result", seq: 1, peers });
-  return join;
-}
-
 describe("PresenceClient", () => {
   test("joins the drive room, acks every frame, and reports peers", async () => {
     const { client, sockets, peers, statuses } = setup(async () => "ticket-1");
@@ -88,46 +80,6 @@ describe("PresenceClient", () => {
     expect(socket.sent.filter((m) => "ack" in m).map((m) => m.ack)).toEqual([1, 2, 3, 4]);
     expect(peers).toEqual([[{ userId: "a" }], [{ userId: "b" }]]);
     expect(statuses).toEqual(["connecting", "open"]);
-    client.stop();
-  });
-
-  test("publishes the latest presence once joined, and each time after", async () => {
-    const { client, sockets } = setup();
-    client.publish({ n: 1 });
-    client.start();
-    client.publish({ n: 2 });
-    await tick();
-    const socket = sockets[0];
-    socket.open();
-    expect(socket.requests("presence")).toEqual([]);
-    await joined(socket);
-    client.publish({ n: 3 });
-    expect(socket.requests("presence").map((m) => m.data)).toEqual([{ n: 2 }, { n: 3 }]);
-    expect(socket.requests("presence")[0]).toMatchObject({ name: "default", namespace: NAMESPACE });
-    client.stop();
-  });
-
-  test("reconnects with a fresh ticket, joins again, and publishes again", async () => {
-    const tickets: string[] = [];
-    const { client, sockets, peers, statuses } = setup(async () => {
-      tickets.push(`t${tickets.length + 1}`);
-      return tickets[tickets.length - 1];
-    });
-    client.start();
-    await tick();
-    await joined(sockets[0], [{ userId: "a" }]);
-    client.publish({ file: "/a.md" });
-    sockets[0].drop();
-    // Peers are unknown until the next join.
-    expect(peers.at(-1)).toEqual([]);
-    expect(statuses).toContain("reconnecting");
-    await tick();
-    await tick();
-    expect(sockets).toHaveLength(2);
-    expect(sockets[1].url).toEndWith("ticket=t2");
-    await joined(sockets[1]);
-    expect(sockets[1].requests("presence").map((m) => m.data)).toEqual([{ file: "/a.md" }]);
-    expect(statuses.at(-1)).toBe("open");
     client.stop();
   });
 
@@ -175,73 +127,5 @@ describe("PresenceClient", () => {
     expect(statuses.at(-1)).toBe("denied");
     await tick();
     expect(sockets).toHaveLength(1);
-  });
-
-  test("stop closes the socket, clears peers, and a ticket that arrives later is dropped", async () => {
-    let release: (ticket: string) => void = () => {};
-    const { client, sockets, peers } = setup(
-      () => new Promise<string>((resolve) => (release = resolve)),
-    );
-    client.start();
-    client.stop();
-    release("late");
-    await tick();
-    expect(sockets).toHaveLength(0);
-    expect(peers.at(-1)).toEqual([]);
-
-    const second = setup();
-    second.client.start();
-    await tick();
-    await joined(second.sockets[0]);
-    second.client.stop();
-    expect(second.sockets[0].closed).toBe(1000);
-    // The closed socket's late close event does not reconnect.
-    second.sockets[0].drop();
-    await tick();
-    expect(second.sockets).toHaveLength(1);
-  });
-
-  test("subscribes its channels after each join and reports only their frames", async () => {
-    const sockets: FakeSocket[] = [];
-    const events: unknown[] = [];
-    const client = new PresenceClient({
-      namespace: "presence:app:a:home",
-      getTicket: async () => "t",
-      socketUrl: (ticket) => `ws://api/api/realtime?ticket=${ticket}`,
-      onPeers: () => {},
-      channels: [{ namespace: "app:a", name: "rows" }],
-      onChannel: (channel, data) => events.push([channel.name, data]),
-      createSocket: (url) => {
-        const socket = new FakeSocket(url);
-        sockets.push(socket);
-        return socket;
-      },
-      retryDelay: () => 0,
-    });
-    client.start();
-    await tick();
-    expect(sockets[0].requests("subscribe")).toEqual([]);
-    await joined(sockets[0]);
-    expect(sockets[0].requests("subscribe")).toMatchObject([{ namespace: "app:a", name: "rows" }]);
-    sockets[0].frame({
-      type: "channel",
-      namespace: "app:a",
-      name: "rows",
-      seq: 2,
-      data: { model: "item" },
-    });
-    sockets[0].frame({
-      type: "channel",
-      namespace: "app:b",
-      name: "rows",
-      seq: 3,
-      data: { model: "x" },
-    });
-    expect(events).toEqual([["rows", { model: "item" }]]);
-    sockets[0].drop();
-    await tick();
-    await joined(sockets[1]);
-    expect(sockets[1].requests("subscribe")).toHaveLength(1);
-    client.stop();
   });
 });

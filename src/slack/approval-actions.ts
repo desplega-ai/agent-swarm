@@ -26,6 +26,12 @@ function answerModal(
   metadata: ModalMetadata,
 ): Record<string, unknown> {
   const deny = question.type === "approval";
+  const multi = question.type === "multi-select";
+  const textInput = {
+    type: "plain_text_input",
+    action_id: "text",
+    max_length: INLINE_TEXT_MAX_LENGTH,
+  };
   return {
     type: "modal",
     callback_id: APPROVAL_MODAL_CALLBACK,
@@ -33,22 +39,43 @@ function answerModal(
     title: { type: "plain_text", text: deny ? "Deny" : "Answer" },
     submit: { type: "plain_text", text: deny ? "Deny" : "Submit" },
     close: { type: "plain_text", text: "Cancel" },
-    blocks: [
-      {
-        type: "input",
-        block_id: "answer",
-        optional: deny,
-        label: {
-          type: "plain_text",
-          text: deny ? "Reason (optional)" : question.label.slice(0, 2000) || "Answer",
-        },
-        element: {
-          type: "plain_text_input",
-          action_id: "text",
-          max_length: INLINE_TEXT_MAX_LENGTH,
-        },
-      },
-    ],
+    blocks: multi
+      ? [
+          // Both optional: the respond route checks the selection limits and says what is missing.
+          {
+            type: "input",
+            block_id: "picks",
+            optional: true,
+            label: { type: "plain_text", text: question.label.slice(0, 2000) || "Answer" },
+            element: {
+              type: "checkboxes",
+              action_id: "options",
+              options: question.options.map((option, index) => ({
+                text: { type: "plain_text", text: (option.label || option.value).slice(0, 75) },
+                value: String(index),
+              })),
+            },
+          },
+          {
+            type: "input",
+            block_id: "answer",
+            optional: true,
+            label: { type: "plain_text", text: "Other" },
+            element: textInput,
+          },
+        ]
+      : [
+          {
+            type: "input",
+            block_id: "answer",
+            optional: deny,
+            label: {
+              type: "plain_text",
+              text: deny ? "Reason (optional)" : question.label.slice(0, 2000) || "Answer",
+            },
+            element: textInput,
+          },
+        ],
   };
 }
 
@@ -72,6 +99,7 @@ async function answer(
     requestId: string;
     choice: string;
     text?: string;
+    picked?: string[];
     slackUserId: string;
     channelId?: string;
   },
@@ -81,6 +109,7 @@ async function answer(
     requestId: input.requestId,
     choice: input.choice,
     text: input.text,
+    picked: input.picked,
     identity: { kind: "slack", externalId: input.slackUserId },
   });
   if (outcome.kind !== "resolved") {
@@ -137,10 +166,14 @@ export function registerApprovalActionHandlers(app: App): void {
     }
     if (!metadata.r || !metadata.c) return ignoreSlackInbound("approval_modal_malformed");
     const text = view.state.values.answer?.text?.value ?? "";
+    const picked = view.state.values.picks?.options?.selected_options?.flatMap(
+      (o) => o.value ?? [],
+    );
     await answer(client, {
       requestId: metadata.r,
       choice: metadata.c,
       text,
+      picked,
       slackUserId: body.user.id,
       channelId: metadata.ch,
     });

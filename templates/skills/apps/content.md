@@ -6,6 +6,12 @@ Swarm Apps are persistent, agent-authored internal applications: a schema-backed
 
 > **Capability gate**: app tools are available when the server's `CAPABILITIES` includes `pages` (for example `CAPABILITIES=core,task-pool,pages`). There is no separate `apps` capability. If these tools are absent from your MCP list, this is why.
 
+## Gotchas
+
+- Inline video: the catalog has no Video component, and `File` plays a video only for a viewer who has connected agent-fs. For a video every viewer can play, put a `<video>` in an HTML page, mount it with `PageFrame`, and use a public agent-fs share link as its `src`.
+- `visible` binds only `$state` (combined with `$and`/`$or`); the validator rejects an `$item` binding, so a node inside a `repeat` cannot hide per item. Split the list into one query or state path per variant, or render it in a `PageFrame` page.
+- An HTML page in a `PageFrame` measures the iframe, not the dashboard: `vw` and media queries see the frame width, and `appContext` carries no viewport width. Size with container query units, and check the preview inside the app at the frame's width, not only as a standalone page.
+
 ## Tools and iteration loop
 
 | Tool | Use it for |
@@ -872,6 +878,19 @@ SearchInput, Select, NumberInput, Chips, and Tree are client-side controls: each
   }
 ]
 ```
+
+## Taste baseline
+
+People open apps on phones too. Check every page at 375px and 1280px wide.
+
+- Structure: each page has one `Heading` with `level: "h1"` and a one-line `Text` lede, then `h2` headings or `Section`s. The first screen says what the page is for and shows its key numbers: `Metric` tiles in a `Grid` above the tables.
+- Layout: a `Stack` is the page spine. Every row `Stack` and `Split` sets `collapseBelow`, so it stacks on phones. Give `Grid` a bare column count (responsive by default), or a `base` of 1. `Metric` tiles are the exception: `columns: { "base": 2, "md": 4 }` keeps them two-up on phones, so the first screen shows the numbers and the start of the table. Drop a tile that repeats a number the lede already states.
+- Tables: set `mobileFields` so the phone card list leads with the column people scan for. Pin the id and actions columns, and use `truncate: "middle"` for ids and paths.
+- Copy: headings are labels, in sentence case. A button names its action ("Run tick now", not "Submit"). Every Table and list has an `emptyState` that says what fills it.
+- Restraint: a tone means a status, never decoration. One filled (default variant) button per view; the rest `outline` or `secondary`. No Card inside a Card.
+- A `PageFrame` page follows the Taste baseline of the `pages` skill, sized with container query units (see Gotchas).
+
+Before you hand the app to a person, run `taste-gate.sh` from the `agent-browser` skill on the `ui-dev` ready-line `url` plus `?mode=chromeless`, and fix every FAIL your definition causes. The dashboard's status chips render 9px text today: pass `IGNORE='text-status-'` and name it in the handoff, since that fix belongs to the dashboard. The gate does not look inside `PageFrame` iframes: run it on each framed page's own URL too.
 
 ## Bindings, sentinels, and action chains
 

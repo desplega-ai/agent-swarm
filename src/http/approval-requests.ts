@@ -29,7 +29,7 @@ import {
   recordApprovalVotes,
   resolveApprovalRequest,
 } from "../be/db";
-import { getUserGrant } from "../be/rbac-roles";
+import { approvalRoleWarnings, getUserGrant } from "../be/rbac-roles";
 import { getStorage } from "../be/storage";
 import { DefaultRoleConfigError } from "../be/swarm-config-guard";
 import { findUserById } from "../be/users";
@@ -43,6 +43,7 @@ import {
   dispatchApprovalNotifications,
 } from "../workflows/approval-notifications";
 import { workflowEventBus } from "../workflows/event-bus";
+import { isActiveUser } from "./auth";
 import { ensureConfigAdmin, ensureHumanOnlyConfigWrite, runConfigWriteSideEffects } from "./config";
 import { type ApprovalResponder, approvalResponder, responderKey } from "./person-responder";
 import { agentFirstPrincipal, authUserId } from "./request-principal";
@@ -73,6 +74,12 @@ const QuestionSchema = z.object({
     .optional(),
   minSelections: z.number().int().min(0).optional(),
   maxSelections: z.number().int().min(1).optional(),
+  allowOther: z
+    .boolean()
+    .optional()
+    .describe(
+      'Select questions only: also offer "Other" with a free-text answer, stored as the typed string (one extra entry in a multi-select array)',
+    ),
   defaultValue: z.boolean().optional(),
   config: ConfigQuestionSettingsSchema.optional().describe(
     "Config question settings. Answers are written to swarm_config and replaced by a result that never holds a secret value.",
@@ -101,17 +108,22 @@ export type ApprovalQuestion = z.infer<typeof QuestionSchema>;
 
 const ApproversSchema = z.object({
   users: z.array(z.string()).optional(),
-  roles: z.array(z.string()).optional(),
+  roles: z
+    .array(z.string())
+    .optional()
+    .describe("RBAC role names. Users also need approval.respond."),
   policy: z.union([z.literal("any"), z.literal("all"), z.object({ min: z.number().int().min(1) })]),
 });
 type ApproversShape = z.infer<typeof ApproversSchema>;
 
 const NotificationChannelSchema = z.object({
-  channel: z.enum(["slack", "email"]),
+  channel: z.enum(["slack", "email", "telegram"]),
   target: z.string(),
   // Added post-creation by workflows/executors/human-in-the-loop.ts once the
   // notification message is sent (see `updateApprovalRequestNotifications`).
   messageTs: z.string().optional(),
+  threadId: z.string().optional().describe("Telegram: the Chat SDK thread the card was posted in."),
+  messageId: z.string().optional().describe("Telegram: the card's message id."),
 });
 type NotificationChannelShape = z.infer<typeof NotificationChannelSchema>;
 
@@ -157,6 +169,10 @@ const ApprovalRequestSchema = z.object({
       "Every accepted answer, in order. A request with an `all` or `{ min: N }` policy stays pending until enough approve.",
     ),
   approvalProgress: ApprovalProgressSchema,
+  viewerCanRespond: z
+    .boolean()
+    .optional()
+    .describe("Whether the caller is eligible to answer a pending request."),
   resolvedBy: z
     .string()
     .nullable()
@@ -188,6 +204,7 @@ const ApprovalRequestSummarySchema = ApprovalRequestSchema.omit({
   resolutionReason: true,
   notificationChannels: true,
   configState: true,
+  viewerCanRespond: true,
 }).extend({
   questionCount: z.number().int(),
   viewerCanRespond: z
@@ -205,7 +222,11 @@ const ApprovalRequestSummarySchema = ApprovalRequestSchema.omit({
  */
 async function toApprovalRequestResponse(
   request: ApprovalRequest,
-  options: { withConfigState?: boolean } = {},
+  options: {
+    withConfigState?: boolean;
+    viewerCanRespond?: boolean;
+    voterEmails?: VoterEmails;
+  } = {},
 ): Promise<z.infer<typeof ApprovalRequestSchema>> {
   const approvers = request.approvers as ApproversShape;
   const approvals = request.approvals ?? null;
@@ -214,13 +235,16 @@ async function toApprovalRequestResponse(
     : undefined;
   return {
     ...request,
+    ...(options.viewerCanRespond !== undefined && { viewerCanRespond: options.viewerCanRespond }),
     ...(configState ? { configState } : {}),
     questions: request.questions as ApprovalQuestion[],
     approvers,
     responses: request.responses as Record<string, unknown> | null,
     approvals,
     approvalProgress:
-      request.status === "pending" ? await approvalProgress(approvers, approvals ?? []) : null,
+      request.status === "pending"
+        ? await approvalProgress(approvers, approvals ?? [], options.voterEmails)
+        : null,
     notificationChannels: request.notificationChannels as NotificationChannelShape[] | null,
   };
 }
@@ -234,20 +258,27 @@ async function withApprovalProgress(
   viewer: ApprovalResponder | null,
 ): Promise<z.infer<typeof ApprovalRequestSummarySchema>[]> {
   const pendingIds = rows.filter((row) => row.status === "pending").map((row) => row.id);
-  const state = new Map(
-    (await getPendingApprovalVoteState(pendingIds)).map((entry) => [entry.id, entry]),
-  );
+  const entries = await getPendingApprovalVoteState(pendingIds);
+  const state = new Map(entries.map((entry) => [entry.id, entry]));
+  const [roles, voterEmails] = await Promise.all([
+    approverRoleNames(viewer, entries),
+    loadApprovalVoterEmails(entries),
+  ]);
   return Promise.all(
     rows.map(async (row) => {
       const entry = state.get(row.id);
       return {
         ...row,
         approvalProgress: entry
-          ? await approvalProgress(entry.approvers as ApproversShape, entry.approvals ?? [])
+          ? await approvalProgress(
+              entry.approvers as ApproversShape,
+              entry.approvals ?? [],
+              voterEmails,
+            )
           : null,
         ...(entry && {
           viewerCanRespond:
-            viewer !== null && isListedApprover(entry.approvers as ApproversShape, viewer),
+            viewer !== null && isListedApprover(entry.approvers as ApproversShape, viewer, roles),
         }),
       };
     }),
@@ -298,6 +329,15 @@ export async function getWorkflowApprovalUnavailableReason(
   return null;
 }
 
+function isOption(question: ApprovalQuestion, value: unknown): boolean {
+  return !question.options || question.options.some((option) => option.value === value);
+}
+
+/** A free-text "Other" answer: offered by the question and not blank. */
+function isOtherAnswer(question: ApprovalQuestion, value: unknown): boolean {
+  return question.allowOther === true && typeof value === "string" && value.trim() !== "";
+}
+
 function hasRequiredResponse(question: ApprovalQuestion, response: unknown): boolean {
   switch (question.type) {
     case "approval":
@@ -312,7 +352,7 @@ function hasRequiredResponse(question: ApprovalQuestion, response: unknown): boo
       return (
         typeof response === "string" &&
         response.length > 0 &&
-        (!question.options || question.options.some((option) => option.value === response))
+        (isOption(question, response) || isOtherAnswer(question, response))
       );
     case "multi-select": {
       if (!Array.isArray(response)) return false;
@@ -321,11 +361,10 @@ function hasRequiredResponse(question: ApprovalQuestion, response: unknown): boo
       if (question.maxSelections !== undefined && response.length > question.maxSelections) {
         return false;
       }
-      return response.every(
-        (value) =>
-          typeof value === "string" &&
-          (!question.options || question.options.some((option) => option.value === value)),
-      );
+      if (!response.every((value) => typeof value === "string")) return false;
+      // At most one free-text "Other" entry, and only when the question offers it.
+      const others = response.filter((value) => !isOption(question, value));
+      return others.length === 0 || (others.length === 1 && isOtherAnswer(question, others[0]));
     }
     case "boolean":
       return typeof response === "boolean";
@@ -408,7 +447,7 @@ const createRoute = route({
     notifications: z
       .array(
         z.object({
-          channel: z.enum(["slack", "email"]),
+          channel: z.enum(["slack", "email", "telegram"]),
           target: z.string(),
         }),
       )
@@ -420,7 +459,10 @@ const createRoute = route({
   responses: {
     201: {
       description: "Approval request created",
-      schema: z.object({ approvalRequest: ApprovalRequestSchema }),
+      schema: z.object({
+        approvalRequest: ApprovalRequestSchema,
+        warnings: z.array(z.string()).optional().describe("Listed roles that cannot respond."),
+      }),
     },
     400: { description: "Validation error" },
     403: { description: "Slack notifications require a lead agent" },
@@ -457,7 +499,7 @@ const respondRoute = route({
   pattern: ["api", "approval-requests", null, "respond"],
   summary: "Submit a response to an approval request",
   description:
-    'Only a person may answer: a user token, a page session signed for a user, or the shared key with no agent identity (recorded as `operator`). The responder is taken from the credential. When the request lists `approvers.users` or `approvers.roles`, a user must match one of them. A rejection resolves the request at once; approvals resolve it when the `any`, `all` or `{ min: N }` policy is met, and until then it stays pending with the answer recorded in `approvals`. A `config` question takes `{ action: "set", value }`, `{ action: "keep" }` (key must exist) or `{ action: "skip" }` (optional questions only); `set` also needs the config write permission. The value is written only when the request is approved, and the stored answer is the result, never a secret value.',
+    'Only a person may answer: a user token, a page session signed for a user, or the shared key with no agent identity (recorded as `operator`). The responder is taken from the credential. When the request lists `approvers.users` or `approvers.roles`, a user must match a listed user or RBAC role and hold the approval.respond permission. A rejection resolves the request at once; approvals resolve it when the `any`, `all` or `{ min: N }` policy is met, and until then it stays pending with the answer recorded in `approvals`. A `config` question takes `{ action: "set", value }`, `{ action: "keep" }` (key must exist) or `{ action: "skip" }` (optional questions only); `set` also needs the config write permission. The value is written only when the request is approved, and the stored answer is the result, never a secret value.',
   tags: ["ApprovalRequests"],
   params: z.object({ id: z.string().uuid() }),
   body: z.object({
@@ -612,7 +654,8 @@ export async function answerApprovalRequest(
   }
 
   const approvers = existing.approvers as ApproversShape;
-  if (!isListedApprover(approvers, responder)) {
+  const roles = await approverRoleNames(responder, [existing]);
+  if (!isListedApprover(approvers, responder, roles)) {
     return { kind: "error", status: 403, message: "You are not one of this request's approvers" };
   }
 
@@ -677,6 +720,33 @@ export async function answerApprovalRequest(
       const current = await getApprovalRequestById(input.id);
       if (!current || current.status !== "pending")
         return { kind: "unavailable" as const, configWrites };
+      const currentApprovers = current.approvers as ApproversShape;
+      if (responder.kind === "user") {
+        const user = await findUserById(responderId);
+        if (!isActiveUser(user)) {
+          return { kind: "forbidden" as const, configWrites };
+        }
+        // The verb check follows admission (approvalResponder): RBAC on. A role list
+        // keeps its check with RBAC off too, as before.
+        if (isRbacEnabled() || currentApprovers.roles?.length) {
+          const grant = await getUserGrant(responderId);
+          if (!grant.grantsAll && !grant.verbs.has("approval.respond")) {
+            return { kind: "forbidden" as const, configWrites };
+          }
+        }
+        if (currentApprovers.roles?.length) {
+          const rows = await getStorage().repos.rbac.listUserRoleNames([responderId]);
+          if (
+            !isListedApprover(
+              currentApprovers,
+              { kind: "user", user },
+              rows.map(({ name }) => name),
+            )
+          ) {
+            return { kind: "forbidden" as const, configWrites };
+          }
+        }
+      }
       const prior = current.approvals ?? [];
       if (prior.some((v) => v.responder === responderId))
         return { kind: "duplicate" as const, configWrites };
@@ -745,6 +815,9 @@ export async function answerApprovalRequest(
   }
   if (outcome.kind === "conflict") {
     return { kind: "error", status: 409, message: outcome.message };
+  }
+  if (outcome.kind === "forbidden") {
+    return { kind: "error", status: 403, message: "You are not one of this request's approvers" };
   }
   // The transaction has committed: run what PUT /api/config runs after a write.
   for (const { result, value } of outcome.configWrites) {
@@ -892,8 +965,18 @@ export async function handleApprovalRequests(
       return true;
     }
 
+    const approvers = request.approvers as ApproversShape;
+    let viewerCanRespond: boolean | undefined;
+    if (request.status === "pending" && approvers.roles?.length) {
+      const viewer = await approvalResponder(req);
+      const roles = await approverRoleNames(viewer.ok ? viewer.responder : null, [request]);
+      viewerCanRespond = viewer.ok && isListedApprover(approvers, viewer.responder, roles);
+    }
     getByIdRoute.respond(res, 200, {
-      approvalRequest: await toApprovalRequestResponse(request, { withConfigState: true }),
+      approvalRequest: await toApprovalRequestResponse(request, {
+        withConfigState: true,
+        viewerCanRespond,
+      }),
     });
     return true;
   }
@@ -913,6 +996,13 @@ export async function handleApprovalRequests(
         return true;
       }
     }
+    if (parsed.body.notifications?.some((notification) => notification.channel === "telegram")) {
+      const { principal } = await approvalCallerPrincipal(req);
+      if (!can({ principal, verb: "integration.chat.post", source: "http" }).allow) {
+        jsonError(res, TELEGRAM_NOTIFICATION_REFUSED, 403);
+        return true;
+      }
+    }
 
     const normalized = await normalizeApprovalQuestions(parsed.body.questions, {
       approvers: parsed.body.approvers,
@@ -922,6 +1012,7 @@ export async function handleApprovalRequests(
       return true;
     }
     const questions = normalized.questions;
+    const warnings = await approvalRoleWarnings(parsed.body.approvers);
 
     const id = crypto.randomUUID();
     // Prefer a trusted authenticated user (never client-controlled); else fall
@@ -965,6 +1056,7 @@ export async function handleApprovalRequests(
 
     createRoute.respond(res, 201, {
       approvalRequest: await toApprovalRequestResponse(request),
+      ...(warnings.length > 0 ? { warnings } : {}),
     });
     return true;
   }
@@ -992,9 +1084,12 @@ export async function handleApprovalRequests(
     }
 
     const requests = await listApprovalRequests(filters);
+    const voterEmails = await loadApprovalVoterEmails(
+      requests.filter((request) => request.status === "pending"),
+    );
     listRoute.respond(res, 200, {
       approvalRequests: await Promise.all(
-        requests.map((request) => toApprovalRequestResponse(request)),
+        requests.map((request) => toApprovalRequestResponse(request, { voterEmails })),
       ),
     });
     return true;
@@ -1002,6 +1097,9 @@ export async function handleApprovalRequests(
 
   return false;
 }
+
+const TELEGRAM_NOTIFICATION_REFUSED =
+  "Telegram notifications require lead privileges (integration.chat.post). Create the request without them, or ask the lead to post the link.";
 
 const SLACK_NOTIFICATION_REFUSED =
   "Slack notifications require lead privileges (integration.slack.post). Create the request without them, or ask the lead to post the link.";
@@ -1032,20 +1130,57 @@ function userMatchesListed(user: Pick<User, "id" | "email">, listed: string): bo
   return !!user.email && listed.toLowerCase() === user.email.toLowerCase();
 }
 
-/**
- * Whether the responder may answer this request. With no `users` or `roles`
- * listed, any person may. The operator key is the deployment's admin
- * credential and may answer any request, counting as the single responder
- * `operator`.
- */
-export function isListedApprover(approvers: ApproversShape, responder: ApprovalResponder): boolean {
+/** Read the viewer's role names once for the requests that use a role list. */
+async function approverRoleNames(
+  viewer: ApprovalResponder | null,
+  requests: { approvers: unknown }[],
+): Promise<string[] | null> {
+  if (
+    viewer?.kind !== "user" ||
+    !requests.some(({ approvers }) => (approvers as ApproversShape).roles?.length)
+  ) {
+    return [];
+  }
+  // Role-scoped requests require this verb even when the global admission check is off.
+  if (!isRbacEnabled()) {
+    const grant = await getUserGrant(viewer.user.id);
+    if (!grant.grantsAll && !grant.verbs.has("approval.respond")) return null;
+  }
+  const rows = await getStorage().repos.rbac.listUserRoleNames([viewer.user.id]);
+  return rows.map(({ name }) => name);
+}
+
+function isListedApprover(
+  approvers: ApproversShape,
+  responder: ApprovalResponder,
+  roleNames: string[] | null,
+): boolean {
   const users = approvers.users ?? [];
   const roles = approvers.roles ?? [];
   if (users.length === 0 && roles.length === 0) return true;
   if (responder.kind === "operator") return true;
+  if (roles.length > 0 && roleNames === null) return false;
   const { user } = responder;
   if (users.some((listed) => userMatchesListed(user, listed))) return true;
-  return !!user.role && roles.includes(user.role);
+  return roleNames !== null && roles.some((role) => roleNames.includes(role));
+}
+
+type VoterEmails = ReadonlyMap<string, string | null>;
+
+/** Resolve email-based quorum entries in one query for an entire list. */
+async function loadApprovalVoterEmails(
+  requests: { approvers: unknown; approvals?: ApprovalVote[] | null }[],
+): Promise<VoterEmails> {
+  const ids = new Set<string>();
+  for (const request of requests) {
+    const approvers = request.approvers as ApproversShape;
+    if (approvers.policy !== "all" || !approvers.users?.length) continue;
+    for (const vote of request.approvals ?? []) {
+      if (vote.approved && vote.responder !== "operator") ids.add(vote.responder);
+    }
+  }
+  const rows = await getStorage().repos.users.listUserEmailsByIds([...ids]);
+  return new Map(rows.map(({ id, email }) => [id, email]));
 }
 
 /**
@@ -1056,6 +1191,7 @@ export function isListedApprover(approvers: ApproversShape, responder: ApprovalR
 export async function approvalProgress(
   approvers: ApproversShape,
   votes: ApprovalVote[],
+  voterEmails?: VoterEmails,
 ): Promise<{ approved: number; required: number }> {
   const approving = votes.filter((v) => v.approved);
   const distinct = new Set(approving.map((v) => v.responder)).size;
@@ -1064,12 +1200,11 @@ export async function approvalProgress(
   if (policy === "all") {
     const listed = approvers.users ?? [];
     if (listed.length === 0) return { approved: Math.min(distinct, 1), required: 1 };
-    const approvingUsers: Pick<User, "id" | "email">[] = [];
-    for (const vote of approving) {
-      if (vote.responder === "operator") continue;
-      const user = await findUserById(vote.responder);
-      approvingUsers.push(user ?? { id: vote.responder });
-    }
+    const emails =
+      voterEmails ?? (await loadApprovalVoterEmails([{ approvers, approvals: votes }]));
+    const approvingUsers = approving
+      .filter((vote) => vote.responder !== "operator")
+      .map(({ responder: id }) => ({ id, email: emails.get(id) ?? undefined }));
     const approved = listed.filter((entry) =>
       approvingUsers.some((u) => userMatchesListed(u, entry)),
     ).length;

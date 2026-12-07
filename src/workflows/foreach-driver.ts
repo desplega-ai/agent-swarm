@@ -12,7 +12,9 @@ import {
 } from "../be/db";
 import { getRunLineageBlock, getWorkflowRunStatus } from "../be/db/workflow-runs";
 import { getStorage } from "../be/storage";
+import { recordWorkflowStep } from "../telemetry-activity";
 import type {
+  ScriptRunCapture,
   Workflow,
   WorkflowDefinition,
   WorkflowNode,
@@ -48,6 +50,7 @@ import {
 } from "./foreach-join";
 import { getSecretInputKeys } from "./input";
 import { runWithNodeDeadline } from "./node-timeout";
+import { recordSettledScriptStep } from "./script-step-runs";
 import { rebuildNodeExecutionInput } from "./step-input";
 import { claimAndOweWalk, type SuccessorWalkDebt } from "./successor-routing";
 
@@ -190,12 +193,19 @@ async function driveForeachOwed(
         if (liveness === "run-ended") return notJoined();
         if (liveness === "child-ended") continue;
         started.add(child.id);
+        // A queued child counts as a workflow step only here, when its claimed
+        // attempt row reaches an executor: never while pending, requeued or
+        // cancelled. Each retry attempt is its own row and counts once.
+        recordWorkflowStep(child.nodeType);
+        const attemptStartedAt = new Date().toISOString();
+        const scriptRun: ScriptRunCapture = {};
         const outcome = await startChild({
           def,
           child,
           registry,
           ctx,
           meta,
+          scriptRun: bodyType === "swarm-script" ? scriptRun : undefined,
           bodyType,
           item: items.find((candidate) => candidate[itemKeyField] === childItemKey(child)),
         });
@@ -206,6 +216,17 @@ async function driveForeachOwed(
           settleForeachChild(def, runId, child.id, outcome, ctx, { from: ["running"] }),
         );
         ownedChildren.delete(child.id);
+        // Each item attempt is its own step row; record it once settled.
+        if (bodyType === "swarm-script") {
+          await recordSettledScriptStep({
+            runId,
+            stepId: child.id,
+            config: resolveStepNode(def, child.nodeId)?.config ?? {},
+            capture: scriptRun,
+            startedAt: attemptStartedAt,
+            requestedByUserId: meta.requestedByUserId,
+          });
+        }
         if (settled.joined) {
           owed.debt = settled.successorDebt;
           return {
@@ -475,10 +496,12 @@ async function startChild(input: {
     requestedByUserId?: string;
     inputCtx: Record<string, unknown>;
   };
+  /** This item attempt's own capture: never the parent's or a sibling's. */
+  scriptRun?: ScriptRunCapture;
   bodyType: string;
   item: Record<string, unknown> | undefined;
 }): Promise<ForeachChildOutcome | null> {
-  const { def, child, registry, ctx, meta, bodyType, item } = input;
+  const { def, child, registry, ctx, meta, bodyType, item, scriptRun } = input;
   if (!item) {
     return {
       status: "failed",
@@ -539,7 +562,7 @@ async function startChild(input: {
     result = await runWithNodeDeadline({ type: bodyType, config }, executor, {
       config,
       context: { ...ctx, ...bodyCtx },
-      meta: { ...meta, stepId: child.id, nodeId: child.nodeId },
+      meta: { ...meta, stepId: child.id, nodeId: child.nodeId, scriptRun },
     });
   } catch (err) {
     return { status: "failed", error: err instanceof Error ? err.message : String(err) };
