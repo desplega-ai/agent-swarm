@@ -554,8 +554,6 @@ describe("harness compatibility at every create entry point", () => {
 });
 
 describe("nan and helmcode catalog models", () => {
-  beforeAll(async () => {});
-
   const ids = [
     "nan/glm5.3-flash",
     "nan/glm5.3",
@@ -575,8 +573,6 @@ describe("nan and helmcode catalog models", () => {
 });
 
 describe("ChatGPT subscription models (openai-codex/<id>)", () => {
-  beforeAll(async () => {});
-
   test("known when the bare id is an openai catalog model", () => {
     const catalog = { openai: { models: { "gpt-5.6-sol": {} } } };
     expect(isKnownCatalogModel("openai-codex/gpt-5.6-sol", catalog)).toBe(true);

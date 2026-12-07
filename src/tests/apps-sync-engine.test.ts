@@ -1442,8 +1442,6 @@ describe("sync action kind", () => {
   });
 });
 
-spawnDescribe("app-sync MCP tool", () => {});
-
 describe("script delete guard", () => {
   /** A model whose only source binding is the join key — patchable to sourceless. */
   function guardDefinition(scriptId: string): Definition {
