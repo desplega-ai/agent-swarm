@@ -889,6 +889,10 @@ export function tasksContract(engine: ContractEngine): void {
         "c1",
         "c0",
       ]);
+      expect(await repo.listRecentlyCancelledTaskIds("ag", "2026-11-21T09:00:00.000Z")).toEqual([
+        "c1",
+        "c0",
+      ]);
       await seedTask(storage, { id: "kid", parentTaskId: "p1" });
       expect(await repo.listChildTaskIds("p1")).toEqual(["kid"]);
       expect(await repo.deleteTask("kid")).toBe(1);

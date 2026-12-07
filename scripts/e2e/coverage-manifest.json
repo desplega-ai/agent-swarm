@@ -312,6 +312,10 @@
       "description": "Health endpoint and the operator-key gate: no key and a wrong key are 401, the right key passes",
       "scenarios": ["health", "auth"]
     },
+    "http-edge-chatter": {
+      "description": "Worker chatter at the HTTP edge: JSON bodies over 1 KiB are gzipped for a gzip client and smaller ones are not, CORS preflights are cacheable, and the cancelled-task poll can return IDs only",
+      "scenarios": ["http-edge-chatter"]
+    },
     "app-engine": {
       "description": "app definition write, rows, queries, actions, swarm-tasks sync, versions, lossy migration, rollback, delete, bundle export and import",
       "scenarios": [
@@ -608,6 +612,10 @@
     "script-tool-usage": {
       "description": "The seeded tool-usage script counts tool_use lines from session_logs, filters by the task owner's agent, and binds every argument as a SQL parameter.",
       "scenarios": ["script-tool-usage"]
+    },
+    "script-procmem-mine": {
+      "description": "The seeded procmem-mine script clusters completed tasks by the tool calls in their session logs (Postgres; SQLite returns ok false and an empty top), and the seeded dreaming workflow runs it between the report merge and the Lead synthesis, handing the top clusters to synthesis. Steps keep their logged order across iterations. An upgrade replaces the hand-promoted prototype, so synthesis reads an explicit ok.",
+      "scenarios": ["script-procmem-mine", "upgrade-procmem-mine"]
     },
     "schedule-health": {
       "description": "The seeded schedule-health script counts agent-task schedule runs from agent_tasks and script schedule runs from the scheduler's script_runs rows (manual runs left out), and fails with an incomplete-report error when the db-query row cap cuts a result.",

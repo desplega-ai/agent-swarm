@@ -197,7 +197,7 @@ export function drivePins(
 }
 
 /** The pins the global sidebar lists before its "Show all" row. */
-export const SIDEBAR_PIN_PREVIEW = 5;
+const SIDEBAR_PIN_PREVIEW = 5;
 
 /**
  * The pins of one drive that the global sidebar lists. Folded, it lists the

@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom";
-import { useAgent } from "@/api/hooks/use-agents";
+import { useAgentSummary } from "@/api/hooks/use-agents";
 import { cn } from "@/lib/utils";
 
 /**
@@ -15,7 +15,7 @@ export function AgentLink({
   onClick?: (e: React.MouseEvent) => void;
   className?: string;
 }) {
-  const { data: agent } = useAgent(agentId);
+  const agent = useAgentSummary(agentId);
   const label = agent?.name ?? `${agentId.slice(0, 8)}\u2026`;
 
   return (

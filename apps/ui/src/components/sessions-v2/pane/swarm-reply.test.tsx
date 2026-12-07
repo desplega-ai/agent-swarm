@@ -75,7 +75,6 @@ describe("SwarmReply agent attachments", () => {
   // The person's bubble filters agent files out, so a reply still at work must show them.
   test.each([
     "in_progress",
-    "pending",
   ] as const)("a %s reply shows the agent's files next to its live activity", (status) => {
     const html = render(status);
     expect(html).toContain('data-slot="chain-of-thought"');

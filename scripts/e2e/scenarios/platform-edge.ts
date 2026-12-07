@@ -1,5 +1,5 @@
-import { asRecord, asRecords, expect, expectStatus, pollUntil } from "../http";
 import { sql } from "../db";
+import { asRecord, asRecords, expect, expectStatus, pollUntil } from "../http";
 import type { Scenario, ScenarioContext } from "../run";
 import { cleanupStack, createUser, hmacSignature, registerAgent, userOf } from "./platform-helpers";
 
@@ -63,8 +63,9 @@ export const platformEdge: Scenario = {
       expectStatus(await ctx.api("POST", "/ping", { agentId }), [204], "ping after close");
       expect((await statusOf()) === "idle", "a ping brings the agent back");
 
-      // A ping that keeps the status logs nothing but still moves `lastUpdatedAt`,
-      // which the API drain reads to tell live workers from dead ones.
+      // A ping that keeps the status logs nothing. It skips the `lastUpdatedAt` write
+      // while the row was touched under 10 s ago; the API drain widens its liveness
+      // window by those 10 s, so a worker pinging every 30 s still reads live.
       const statusLog = () =>
         ctx.db.query<{ oldValue: string | null; newValue: string | null }>(
           sql`SELECT "oldValue", "newValue" FROM agent_log
@@ -81,22 +82,31 @@ export const platformEdge: Scenario = {
         logBefore.some((row) => row.oldValue === "offline" && row.newValue === "idle"),
         "the revive ping logs offline -> idle",
       );
-      let touchedAt = lastUpdatedAt();
+      const touchedAt = lastUpdatedAt();
       for (let i = 0; i < 3; i++) {
         await Bun.sleep(10);
         expectStatus(await ctx.api("POST", "/ping", { agentId }), [204], `same-status ping ${i}`);
         const next = lastUpdatedAt();
         expect(
-          new Date(next).getTime() > new Date(touchedAt).getTime(),
-          `same-status ping ${i} moves lastUpdatedAt (${touchedAt} -> ${next})`,
+          next === touchedAt,
+          `a fresh same-status ping ${i} skips the write (${touchedAt} -> ${next})`,
         );
-        touchedAt = next;
       }
       expect((await statusOf()) === "idle", "same-status pings keep the agent idle");
       expect(
         statusLog().length === logBefore.length,
         `same-status pings add no agent_status_change rows (${logBefore.length} -> ${statusLog().length})`,
       );
+      // A status change always writes, however fresh the row.
+      expectStatus(await ctx.api("POST", "/close", { agentId }), [204], "close again");
+      const closedAt = lastUpdatedAt();
+      await Bun.sleep(10);
+      expectStatus(await ctx.api("POST", "/ping", { agentId }), [204], "revive ping");
+      expect(
+        new Date(lastUpdatedAt()).getTime() > new Date(closedAt).getTime(),
+        `a status-changing ping moves lastUpdatedAt (${closedAt} -> ${lastUpdatedAt()})`,
+      );
+      expect((await statusOf()) === "idle", "the revive ping marks the agent idle");
 
       // ── realtime browser SDK ───────────────────────────────────────────────
       const sdk = await ctx.api("GET", "/@swarm/realtime.js", { apiKey: null });

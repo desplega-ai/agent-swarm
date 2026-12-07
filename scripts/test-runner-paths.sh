@@ -196,10 +196,10 @@ swarm_acquire_test_lock() {
   local lock_status=0
   if [[ "$extra_env_flag" == "pre-push" ]]; then
     PRE_PUSH_TESTS_LOCKED=1 SWARM_TESTS_LOCKED=1 SWARM_TEST_ACTIVE_LOCK_DIR="$lock_dir" \
-      "${hold_lock[@]}" bash "$script_path" "$@" || lock_status=$?
+      "${hold_lock[@]}" bash "$script_path" ${@+"$@"} || lock_status=$?
   else
     SWARM_TESTS_LOCKED=1 SWARM_TEST_ACTIVE_LOCK_DIR="$lock_dir" \
-      "${hold_lock[@]}" bash "$script_path" "$@" || lock_status=$?
+      "${hold_lock[@]}" bash "$script_path" ${@+"$@"} || lock_status=$?
   fi
 
   if [[ "$lock_status" -eq 75 ]]; then

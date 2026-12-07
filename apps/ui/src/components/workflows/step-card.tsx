@@ -37,7 +37,7 @@ function formatBytes(bytes: number): string {
 }
 
 /** Safely get the JSON string length of a value for byte-size display. */
-export function jsonByteSize(value: unknown): number {
+function jsonByteSize(value: unknown): number {
   try {
     const str = typeof value === "string" ? value : JSON.stringify(value);
     return new TextEncoder().encode(str).length;
@@ -362,7 +362,7 @@ function AgentTaskOutput({ step }: { step: WorkflowRunStep }) {
   );
 }
 
-export function HitlOutput({ step, node }: { step: WorkflowRunStep; node?: WorkflowNode }) {
+function HitlOutput({ step, node }: { step: WorkflowRunStep; node?: WorkflowNode }) {
   const output = step.output as
     | {
         requestId: string;
@@ -628,7 +628,7 @@ function ConfidenceBar({
 }
 
 /** A `system-one-decision` step: each question's answer, how sure the model was, and who decided. */
-export function SystemOneOutput({ step, node }: { step: WorkflowRunStep; node?: WorkflowNode }) {
+function SystemOneOutput({ step, node }: { step: WorkflowRunStep; node?: WorkflowNode }) {
   const output = step.output as SystemOneDecision | null | undefined;
 
   if (output == null || typeof output !== "object" || !output.answers) {
@@ -1222,7 +1222,7 @@ function CollapsibleOutput({ label, data }: { label: string; data: unknown }) {
 
 // --- Raw JSON Toggle ---
 
-export function RawJsonToggle({ data }: { data: unknown }) {
+function RawJsonToggle({ data }: { data: unknown }) {
   const [showRaw, setShowRaw] = useState(false);
 
   return (

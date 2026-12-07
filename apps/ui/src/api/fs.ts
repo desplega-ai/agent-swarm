@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { toast } from "sonner";
 import { api } from "@/api/client";
+import { LIVE_POLL_MS } from "@/api/hooks/live-poll";
 import { getConfig } from "@/lib/config";
 import { TERMINAL_STATUSES } from "@/lib/task-activity";
 import type { AgentTaskStatus, TaskAttachment } from "./types";
@@ -133,15 +134,15 @@ export function useTaskAttachments(
   initialData?: TaskAttachment[],
   options?: { status?: AgentTaskStatus },
 ) {
-  // A finished task stops the 10 s default poll: its file list is settled,
-  // and this tab's own upload or delete invalidates the key.
+  // A finished task stops the poll: its file list is settled, and this tab's
+  // own upload or delete invalidates the key.
   const terminal = options?.status ? TERMINAL_STATUSES.has(options.status) : false;
   const query = useQuery({
     queryKey: ["task", taskId, "attachments"],
     queryFn: () => fetchTaskAttachments(taskId),
     enabled: !!taskId,
     initialData: initialData ? { attachments: initialData } : undefined,
-    ...(terminal ? { refetchInterval: false as const } : {}),
+    refetchInterval: terminal ? false : LIVE_POLL_MS,
   });
   // The files an agent stores with its final progress land as it finishes:
   // read the list once more when the task turns terminal.

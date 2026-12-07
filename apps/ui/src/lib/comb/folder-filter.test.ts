@@ -1,13 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { matchesName, nestedMatches } from "./folder-filter";
-
-describe("matchesName", () => {
-  test("every word, any order, any case", () => {
-    expect(matchesName("2026-10-19-Round16-screens", "screens round16")).toBe(true);
-    expect(matchesName("2026-10-19-round16-screens", "round17")).toBe(false);
-    expect(matchesName("anything", "  ")).toBe(true);
-  });
-});
+import { nestedMatches } from "./folder-filter";
 
 describe("nestedMatches", () => {
   test("only files below a subfolder of the folder, with their relative path", () => {

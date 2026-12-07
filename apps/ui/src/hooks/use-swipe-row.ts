@@ -11,7 +11,7 @@ import {
 export type SwipeSide = "left" | "right";
 
 /** The action runs past this distance (SPEC R8.5). */
-export const SWIPE_THRESHOLD_PX = 80;
+const SWIPE_THRESHOLD_PX = 80;
 /** Below this move, the gesture has no direction yet. */
 const LOCK_PX = 8;
 /** The row leaves or snaps back in this time, on the swift curve (UX review R9). */
@@ -28,7 +28,7 @@ const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)"
  * What a move from the press point is: nothing yet (under 8 px), a swipe
  * (mostly sideways), or a scroll (anything else, the browser keeps it).
  */
-export function swipeMode(dx: number, dy: number): "swipe" | "scroll" | null {
+function swipeMode(dx: number, dy: number): "swipe" | "scroll" | null {
   if (Math.abs(dx) < LOCK_PX && Math.abs(dy) < LOCK_PX) return null;
   return Math.abs(dx) > Math.abs(dy) * 1.2 ? "swipe" : "scroll";
 }
@@ -38,7 +38,7 @@ export function swipeMode(dx: number, dy: number): "swipe" | "scroll" | null {
  * threshold it follows more slowly, so the end feels firm. It never leaves
  * the row's width.
  */
-export function swipeOffset(dx: number, width: number): number {
+function swipeOffset(dx: number, width: number): number {
   const distance = Math.abs(dx);
   const eased =
     distance <= SWIPE_THRESHOLD_PX

@@ -45,7 +45,7 @@ export function swarmThreadStatus(
 }
 
 /** The task to watch for "Processing": an open thread that was sent and not answered yet. */
-export function watchedTaskId(
+function watchedTaskId(
   thread: CommentListEntry,
   serviceUserId: string | null = null,
 ): string | null {

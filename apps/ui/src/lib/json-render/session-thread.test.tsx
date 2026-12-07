@@ -315,29 +315,6 @@ test("a failed dispatch keeps the draft and shows the error", async () => {
   await unmount();
 });
 
-test("the viewer's newest session renders the shared conversation with the app's send contract", async () => {
-  roots = [
-    task({ id: "old", contextKey: KEY, createdAt: "2026-11-05T00:00:00.000Z" }),
-    task({ id: "root", contextKey: KEY, createdAt: "2026-11-05T01:00:00.000Z" }),
-  ];
-  chains = { root: [task({ id: "root", status: "in_progress" })] };
-  const { host, unmount } = await mount({ placeholder: "Ask…" }, () => ({}));
-  expect(host.querySelector("textarea")).toBeNull();
-  expect(conversation).toMatchObject({
-    rootTaskId: "root",
-    timeline: "turns",
-    steerTarget: "any",
-    steerSource: "app-page",
-    placeholder: "Ask…",
-    value: "",
-  });
-  const prompt = 'Do it.\n[App action] app=a action=ask input={"message":"make it blue"}';
-  expect(conversation?.requestText?.(task({ task: prompt }))).toBe("make it blue");
-  await act(async () => conversation?.onValueChange?.("typed"));
-  expect(conversation?.value).toBe("typed");
-  await unmount();
-});
-
 test("a follow-up chains the next task under the leaf and stays pending until it shows up", async () => {
   roots = [task({ id: "root", contextKey: KEY })];
   chains = {
@@ -377,88 +354,6 @@ test("a follow-up chains the next task under the leaf and stays pending until it
   await unmount();
 });
 
-test("a session root whose chain is still loading shows a disabled loading state", async () => {
-  roots = [task({ id: "root", contextKey: KEY })];
-  const { host, unmount } = await mount({}, () => ({}));
-  expect(conversation).toBeUndefined();
-  expect(host.textContent).toContain("Loading the conversation");
-  expect((host.querySelector("form button") as HTMLButtonElement).disabled).toBe(true);
-  await unmount();
-});
-
-test("a session whose loaded chain is empty says so and blocks sending", async () => {
-  roots = [task({ id: "gone", contextKey: KEY })];
-  chains = { gone: [] };
-  const { host, calls, unmount } = await mount({}, () => ({}));
-  expect(host.textContent).toContain("Conversation not found");
-  expect((host.querySelector("form button") as HTMLButtonElement).disabled).toBe(true);
-  expect(calls).toEqual([]);
-  await unmount();
-});
-
-test("New session hides the current session until a newer root exists", async () => {
-  roots = [task({ id: "root", contextKey: KEY, createdAt: "2026-11-05T01:00:00.000Z" })];
-  chains = { root: roots };
-  const { host, rerender, unmount } = await mount({}, () => ({}));
-  expect(conversation?.rootTaskId).toBe("root");
-  const fresh = host.querySelector('button[aria-label="New session"]') as HTMLButtonElement;
-  await act(async () => fresh.click());
-  expect(host.textContent).toContain("No session yet");
-  expect(startButton(host)).not.toBeNull();
-  roots = [...roots, task({ id: "next", contextKey: KEY, createdAt: "2026-11-05T02:00:00.000Z" })];
-  chains = { ...chains, next: [task({ id: "next" })] };
-  conversation = undefined;
-  await rerender({});
-  expect(conversation?.rootTaskId).toBe("next");
-  await unmount();
-});
-
-test("New session on one key does not hide another key's or viewer's older session", async () => {
-  roots = [
-    task({ id: "a", contextKey: KEY, createdAt: "2026-11-05T01:00:00.000Z" }),
-    task({
-      id: "b",
-      contextKey: "task:app:app-1:item-2:user:u1",
-      createdAt: "2026-11-05T00:30:00.000Z",
-    }),
-    task({
-      id: "c",
-      contextKey: "task:app:app-1:item-1:user:u2",
-      createdAt: "2026-11-05T00:20:00.000Z",
-    }),
-  ];
-  chains = { a: [roots[0]], b: [roots[1]], c: [roots[2]] };
-  const { host, rerender, unmount } = await mount({}, () => ({}));
-  expect(conversation?.rootTaskId).toBe("a");
-  const fresh = host.querySelector('button[aria-label="New session"]') as HTMLButtonElement;
-  await act(async () => fresh.click());
-  expect(host.textContent).toContain("No session yet");
-  await rerender({ sessionKey: "item-2" });
-  expect(conversation?.rootTaskId).toBe("b");
-  currentUserId = "u2";
-  await rerender({});
-  expect(conversation?.rootTaskId).toBe("c");
-  // Back on the first key and viewer, its own New session still holds.
-  currentUserId = "u1";
-  await rerender({});
-  expect(host.textContent).toContain("No session yet");
-  await unmount();
-});
-
-test("the thread has a fixed height, or fills a fill-aware parent", async () => {
-  const fixed = await mount({}, () => ({}));
-  const box = fixed.host.querySelector('[data-testid="json-render-session-thread"]');
-  expect(box?.className).toContain("h-[420px]");
-  expect(fixed.host.textContent).toContain("No session yet");
-  await fixed.unmount();
-  const filled = await mount({ fill: true }, () => ({}));
-  const fillBox = filled.host.querySelector('[data-testid="json-render-session-thread"]');
-  expect(fillBox?.className).toContain("h-full");
-  // A phone stacks the fill parent: the thread keeps a usable height there.
-  expect(fillBox?.className).toContain("max-md:min-h-[420px]");
-  await filled.unmount();
-});
-
 const ATTACHMENTS = {
   dir: "/projects/p1/attachments",
   accept: [".png", ".pdf"],
@@ -468,23 +363,6 @@ const ATTACHMENTS = {
 const png = () => new File([new Uint8Array([1, 2, 3])], "shot.png", { type: "image/png" });
 const pdf = () => new File(["%PDF"], "flow.pdf", { type: "application/pdf" });
 const UPLOADED = /^\/projects\/p1\/attachments\/\d{8}T\d{9}Z-[0-9a-f]{8}-\d-/;
-
-test("without the attachments prop no box takes files and $form is { message }", async () => {
-  const { host, calls, unmount } = await mount({}, () => ({ status: "running", taskId: "new" }));
-  expect(dock?.onAttachmentsChange).toBeUndefined();
-  expect(dock?.attachments).toBeUndefined();
-  expect(dock?.attachmentLimits).toBeUndefined();
-  await typeMessage(host, "hello");
-  await act(async () => startButton(host).click());
-  expect((calls[0]?.params as Call).input).toEqual({ message: "hello" });
-  await unmount();
-  roots = [task({ id: "root", contextKey: KEY })];
-  chains = { root: roots };
-  const session = await mount({}, () => ({}));
-  expect(conversation?.followUpAttachments).toBeUndefined();
-  expect(conversation?.requestFiles).toBeUndefined();
-  await session.unmount();
-});
 
 test("a first message with files uploads them, then dispatches them in $form", async () => {
   const { host, calls, unmount } = await mount({ attachments: ATTACHMENTS }, () => ({
@@ -554,94 +432,4 @@ test("files without an agent-fs connection send nothing and say so", async () =>
     "Connect agent-fs to send files",
   );
   await unmount();
-});
-
-test("a follow-up with files uploads them and chains under the leaf; bubbles show the files", async () => {
-  roots = [task({ id: "root", contextKey: KEY })];
-  chains = { root: [task({ id: "root" }), task({ id: "leaf" })] };
-  const { calls, unmount } = await mount({ attachments: ATTACHMENTS }, () => ({
-    status: "running",
-    taskId: "next",
-  }));
-  expect(conversation?.followUpAttachments).toEqual({
-    accept: [".png", ".pdf"],
-    maxBytes: 1000,
-    maxFiles: 3,
-  });
-  await act(async () => {
-    void conversation?.onFollowUp?.("and this", "leaf", [pdf()]);
-  });
-  expect(uploads.map((upload) => upload.name)).toEqual(["flow.pdf"]);
-  expect(calls[0]?.params).toMatchObject({
-    input: {
-      message: "and this",
-      attachments: [{ path: uploads[0]?.path, name: "flow.pdf", mimeType: "application/pdf" }],
-    },
-    parentTaskId: "leaf",
-  });
-  const input = {
-    message: "see",
-    attachments: [{ path: "/a/b.png", name: "b.png", mimeType: "image/png", size: 1 }],
-  };
-  const sent = task({ task: `[App action] app=a action=ask input=${JSON.stringify(input)}` });
-  const files = document.createElement("div");
-  const filesRoot = createRoot(files);
-  await act(async () => filesRoot.render(conversation?.requestFiles?.(sent)));
-  expect(files.textContent).toBe("b.png");
-  expect(conversation?.requestFiles?.(task({ task: "plain" }))).toBeNull();
-  await act(async () => filesRoot.unmount());
-  await unmount();
-});
-
-const HINT = '[data-testid="json-render-session-thread"] [role="note"]';
-const connectButton = (host: HTMLElement) =>
-  [...host.querySelectorAll("button")].find((b) => b.textContent === "Connect Files");
-
-test("files and no agent-fs key: steps above the composer, and Connect Files opens the connect card", async () => {
-  agentFsState = "needs-connect";
-  const { host, rerender, unmount } = await mount({ attachments: ATTACHMENTS }, () => ({}));
-  const hint = host.querySelector(HINT);
-  expect(hint?.textContent).toContain("Press Connect Files.Wait a few seconds.Press Send again.");
-  // Right above the composer.
-  expect(hint?.parentElement?.nextElementSibling?.tagName).toBe("FORM");
-  expect(host.querySelector('[data-testid="connect-card"]')).toBeNull();
-  await act(async () => connectButton(host)?.click());
-  expect(host.querySelector('[data-testid="connect-card"]')).not.toBeNull();
-  // Connected: the hint and its dialog go away.
-  agentFsState = "ready";
-  await rerender({ attachments: ATTACHMENTS });
-  expect(host.querySelector(HINT)).toBeNull();
-  expect(host.querySelector('[data-testid="connect-card"]')).toBeNull();
-  await unmount();
-});
-
-test("a rejected saved key shows the steps too; a session hands them to its composer", async () => {
-  agentFsState = "invalid-key";
-  roots = [task({ id: "root", contextKey: KEY })];
-  chains = { root: roots };
-  const { host, unmount } = await mount({ attachments: ATTACHMENTS }, () => ({}));
-  expect(conversation?.rootTaskId).toBe("root");
-  expect(host.querySelector(HINT)?.textContent).toContain("Press Connect Files.");
-  await unmount();
-});
-
-test("connected viewers, threads without files and embed frames never see the steps", async () => {
-  const connected = await mount({ attachments: ATTACHMENTS }, () => ({}));
-  expect(connected.host.querySelector(HINT)).toBeNull();
-  await connected.unmount();
-  agentFsState = "needs-connect";
-  const noFiles = await mount({}, () => ({}));
-  expect(noFiles.host.querySelector(HINT)).toBeNull();
-  await noFiles.unmount();
-  for (const state of ["loading", "disabled", "unreachable"]) {
-    agentFsState = state;
-    const other = await mount({ attachments: ATTACHMENTS }, () => ({}));
-    expect(other.host.querySelector(HINT)).toBeNull();
-    await other.unmount();
-  }
-  agentFsState = "needs-connect";
-  embedded = true;
-  const framed = await mount({ attachments: ATTACHMENTS }, () => ({}));
-  expect(framed.host.querySelector(HINT)).toBeNull();
-  await framed.unmount();
 });

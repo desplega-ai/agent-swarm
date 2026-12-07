@@ -1,6 +1,7 @@
 import { useQueries } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { api } from "@/api/client";
+import { LIVE_POLL_MS } from "@/api/hooks/live-poll";
 import { useAntigravityAccounts } from "@/api/hooks/use-antigravity-accounts";
 import { useApiKeyStatuses } from "@/api/hooks/use-api-keys";
 import { useCodexAccounts } from "@/api/hooks/use-codex-accounts";
@@ -66,6 +67,7 @@ export function useLlmProviderRows(): LlmProviderRows {
       queryKey: poolKeysQueryKey(envVar),
       queryFn: () => api.fetchPoolKeys(envVar),
       enabled: readsSecrets && presence[envVar] === true,
+      refetchInterval: LIVE_POLL_MS,
     })),
     combine: combinePools,
   });

@@ -463,8 +463,10 @@ test.describe("role sections @local", () => {
     await page.goto("/sessions");
     await first;
     await expect(productLinks(nav)).toHaveText(SESSIONS_ONLY_LINKS);
-    // Let the persister write the answer.
-    await page.waitForTimeout(1_500);
+    // Let the persister write the answer (it writes at most every 5 s).
+    await expect
+      .poll(async () => Object.values(await persistedWhoami(page)), { timeout: POLL_TIMEOUT })
+      .toContain(userId);
 
     await page.route("**/api/whoami", (route) => route.fulfill({ status: 500, body: "{}" }));
     const failed = page.waitForResponse(
@@ -914,7 +916,9 @@ test.describe("role sections @local", () => {
     const firstKey = await storedKey(page);
     // The persister wrote this person's answer under the key's digest.
     await expect
-      .poll(async () => (await persistedWhoami(page))[credentialDigest(firstKey)])
+      .poll(async () => (await persistedWhoami(page))[credentialDigest(firstKey)], {
+        timeout: POLL_TIMEOUT,
+      })
       .toBe(userId);
 
     // A second token, stored under a key that ends like the first one.
@@ -961,7 +965,9 @@ test.describe("role sections @local", () => {
     await first;
     const firstKey = await storedKey(page);
     await expect
-      .poll(async () => (await persistedWhoami(page))[credentialDigest(firstKey)])
+      .poll(async () => (await persistedWhoami(page))[credentialDigest(firstKey)], {
+        timeout: POLL_TIMEOUT,
+      })
       .toBe(userId);
 
     const path = `/api/users/${seed?.user.id}/mcp-tokens`;

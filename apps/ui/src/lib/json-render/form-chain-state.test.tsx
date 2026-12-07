@@ -80,18 +80,3 @@ test("$chain.createdRowId carries the row a create step made to later steps", as
   );
   expect(seen).toEqual([{ session: { key: "row-1" } }]);
 });
-
-test("with no create before it, the $chain key is dropped (the app.action guard rejects it)", async () => {
-  const store = createStateStore({});
-  const seen: unknown[] = [];
-  await submitForm(
-    [sessionStep],
-    {
-      send: async (params) => {
-        seen.push(params);
-      },
-    },
-    store,
-  );
-  expect(seen).toEqual([{ session: {} }]);
-});

@@ -15,7 +15,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Ban, ChevronDown, ChevronRight, Maximize2, Pause, Play, Split } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { useAgent } from "@/api/hooks/use-agents";
+import { useAgentSummary } from "@/api/hooks/use-agents";
 import { useCancelTask, usePauseTask, useResumeTask } from "@/api/hooks/use-tasks";
 import type { AgentTask, SessionLog } from "@/api/types";
 import { AgentAvatar } from "@/components/shared/agent-avatar";
@@ -122,9 +122,9 @@ export function TaskCard({
   const canPause = mayAct && task.status === "in_progress";
   const canResume = mayAct && task.status === "paused";
 
-  const { data: agent } = useAgent(task.agentId ?? "");
+  const agent = useAgentSummary(task.agentId ?? "");
   const showDelegation = !!parentAgentId && !!task.agentId && parentAgentId !== task.agentId;
-  const { data: parentAgent } = useAgent(showDelegation ? (parentAgentId ?? "") : "");
+  const parentAgent = useAgentSummary(showDelegation ? (parentAgentId ?? "") : "");
 
   const cachedLogs = queryClient.getQueryData<SessionLog[]>(["task", task.id, "session-logs"]);
   const summaryLines = useMemo(() => {
@@ -374,7 +374,7 @@ export function ParallelGroup({
   className,
 }: ParallelGroupProps) {
   const [expanded, setExpanded] = useState<boolean>(count <= 3);
-  const { data: parentAgent } = useAgent(parentAgentId ?? "");
+  const parentAgent = useAgentSummary(parentAgentId ?? "");
   const parentName = parentAgent?.name ?? null;
   return (
     <div data-slot="session-parallel-group" className={cn("ml-11", className)}>

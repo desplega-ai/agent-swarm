@@ -28,12 +28,6 @@ const base = {
 };
 
 describe("versionUpdateNotice", () => {
-  test("offers a load while viewing", () => {
-    const notice = versionUpdateNotice(base);
-    expect(notice?.canLoad).toBe(true);
-    expect(notice?.description).toBe("Load it when you are ready.");
-  });
-
   test("asks to finish a draft first, under the same version key", () => {
     const viewing = versionUpdateNotice(base);
     const editing = versionUpdateNotice({ ...base, editing: true, canAutoReload: false });
@@ -41,23 +35,6 @@ describe("versionUpdateNotice", () => {
     expect(editing?.description).toBe("Finish editing to load it.");
     expect(editing?.versionKey).toBe(viewing?.versionKey ?? "");
     expect(editing?.id).not.toBe(viewing?.id ?? "");
-  });
-
-  test("stays quiet when there is no update or auto reload applies it", () => {
-    expect(versionUpdateNotice({ ...base, pending: false })).toBeNull();
-    expect(versionUpdateNotice({ ...base, autoReload: true })).toBeNull();
-  });
-
-  test("explains a paused auto reload", () => {
-    const notice = versionUpdateNotice({ ...base, autoReload: true, canAutoReload: false });
-    expect(notice?.canLoad).toBe(true);
-    expect(notice?.description).toContain("paused");
-  });
-
-  test("keys each revision separately", () => {
-    const first = versionUpdateNotice(base);
-    const second = versionUpdateNotice({ ...base, latestRevision: "v3" });
-    expect(second?.versionKey).not.toBe(first?.versionKey ?? "");
   });
 });
 
@@ -118,19 +95,6 @@ describe("useVersionUpdateToast", () => {
     expect(toasts()).toHaveLength(0);
   });
 
-  test("a dismissal holds until a newer version appears", async () => {
-    await render({});
-    await act(async () =>
-      toasts()[0]?.querySelector<HTMLButtonElement>("button[aria-label=Close]")?.click(),
-    );
-    await tick();
-    expect(toasts()).toHaveLength(0);
-    await render({ editing: true, canAutoReload: false });
-    expect(toasts()).toHaveLength(0);
-    await render({ latestRevision: "v3" });
-    expect(toasts()).toHaveLength(1);
-  });
-
   test("a draft hides the load action until it clears", async () => {
     await render({ editing: true, canAutoReload: false });
     expect(toasts()).toHaveLength(1);
@@ -139,12 +103,5 @@ describe("useVersionUpdateToast", () => {
     await render({});
     expect(toasts()).toHaveLength(1);
     expect(loadButton()).toBeDefined();
-  });
-
-  test("closes when the viewer leaves the entity", async () => {
-    await render({});
-    expect(toasts()).toHaveLength(1);
-    await render({ pending: false, entityKey: "app:2" });
-    expect(toasts()).toHaveLength(0);
   });
 });

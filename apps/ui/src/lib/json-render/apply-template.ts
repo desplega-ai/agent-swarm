@@ -1,7 +1,7 @@
 import { jsonPreview, truncateText } from "./json-preview";
 
 /** Longest text a `format` template produces; past it the cell ends in `…`. */
-export const TEMPLATE_MAX_CHARS = 500;
+const TEMPLATE_MAX_CHARS = 500;
 
 /** `{{key}}` placeholders: word characters and dots only (no hyphens or spaces). */
 const PLACEHOLDER = /\{\{\s*([\w.]+)\s*\}\}/g;

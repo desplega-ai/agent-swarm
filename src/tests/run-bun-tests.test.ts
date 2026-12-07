@@ -543,16 +543,24 @@ exit 0
   );
 
   test(
-    "B2: guards directory and filter runs with the shared lock and worker cap while keeping one file unlocked",
+    "B2: guards directory, bare filename, and unanchored filter runs with the shared lock and worker cap while keeping explicit single-file paths unlocked",
     async () => {
       fixtureDir = await mkdtemp(join(tmpdir(), "bun-test-wrapper-"));
       const { repoDir } = await createGitFixture(fixtureDir);
+      const rootOneTest = join(repoDir, "one.test.ts");
+      const nestedDir = join(repoDir, "nested");
       const testsSubdir = join(repoDir, "suite");
+      const otherSuiteDir = join(repoDir, "other", "suite");
+      await mkdir(nestedDir);
       await mkdir(testsSubdir);
+      await mkdir(otherSuiteDir, { recursive: true });
       const firstTest = join(testsSubdir, "one.test.ts");
       const secondTest = join(testsSubdir, "two.test.ts");
+      await writeFile(rootOneTest, "// root one\n");
+      await writeFile(join(nestedDir, "one.test.ts"), "// nested one\n");
       await writeFile(firstTest, "// one\n");
       await writeFile(secondTest, "// two\n");
+      await writeFile(join(otherSuiteDir, "one.test.ts"), "// other suite one\n");
 
       const fakeBinDir = join(fixtureDir, "bin");
       const argsFile = join(fixtureDir, "args.txt");
@@ -585,7 +593,8 @@ exit 0
       expect(dirRes.exitCode).toBe(0);
       expect(await readFile(argsFile, "utf-8")).toBe(`test\n--parallel=2\n${testsSubdir}\n`);
 
-      // Unlocked substring filter run: injects --parallel=2, no --changed.
+      // Unlocked substring filter, bare filename, and unanchored relative path: all are Bun filters,
+      // so each injects --parallel=2 and uses the suite path.
       const filterRes = await runChild(["bash", RUN_BUN_TESTS, "auth"], {
         cwd: repoDir,
         env: baseEnv,
@@ -593,8 +602,23 @@ exit 0
       expect(filterRes.exitCode).toBe(0);
       expect(await readFile(argsFile, "utf-8")).toBe("test\n--parallel=2\nauth\n");
 
-      // Hold the shared lock in the background and verify directory + filter wait/timeout,
-      // while a single existing test file takes the fast path without blocking on the lock.
+      const bareNameRes = await runChild(["bash", RUN_BUN_TESTS, "one.test.ts"], {
+        cwd: repoDir,
+        env: baseEnv,
+      });
+      expect(bareNameRes.exitCode).toBe(0);
+      expect(await readFile(argsFile, "utf-8")).toBe("test\n--parallel=2\none.test.ts\n");
+
+      const unanchoredRelRes = await runChild(["bash", RUN_BUN_TESTS, "suite/one.test.ts"], {
+        cwd: repoDir,
+        env: baseEnv,
+      });
+      expect(unanchoredRelRes.exitCode).toBe(0);
+      expect(await readFile(argsFile, "utf-8")).toBe("test\n--parallel=2\nsuite/one.test.ts\n");
+
+      // Hold the shared lock in the background and verify directory, substring filter, bare filename,
+      // and unanchored relative path all wait/timeout, while explicit file paths (./... and /...) take
+      // the fast path without blocking on the lock.
       const lockFile = join(lockDir, "tests.lock");
       const ownerFile = join(lockDir, "tests.lock.owner");
       await writeFile(ownerFile, "pid 9999 in /work/other since 12:00:00\n", { mode: 0o600 });
@@ -618,6 +642,25 @@ exit 0
           env: baseEnv,
         });
         expect(heldFilterRes.exitCode).toBe(75);
+
+        const heldBareNameRes = await runChild(["bash", RUN_BUN_TESTS, "one.test.ts"], {
+          cwd: repoDir,
+          env: baseEnv,
+        });
+        expect(heldBareNameRes.exitCode).toBe(75);
+
+        const heldUnanchoredRes = await runChild(["bash", RUN_BUN_TESTS, "suite/one.test.ts"], {
+          cwd: repoDir,
+          env: baseEnv,
+        });
+        expect(heldUnanchoredRes.exitCode).toBe(75);
+
+        const explicitRelRes = await runChild(["bash", RUN_BUN_TESTS, "./one.test.ts"], {
+          cwd: repoDir,
+          env: baseEnv,
+        });
+        expect(explicitRelRes.exitCode).toBe(0);
+        expect(await readFile(argsFile, "utf-8")).toBe("test\n./one.test.ts\n");
 
         const singleFileRes = await runChild(["bash", RUN_BUN_TESTS, firstTest], {
           cwd: repoDir,
@@ -865,6 +908,54 @@ exit 0
       expect((await lstat(homeLockDir)).mode & 0o777).toBe(0o700);
       expect((await lstat(join(homeLockDir, "tests.lock"))).mode & 0o777).toBe(0o600);
       expect((await lstat(join(homeLockDir, "tests.lock.owner"))).mode & 0o777).toBe(0o600);
+    },
+    CHILD_PROCESS_TEST_BUDGET_MS,
+  );
+
+  test(
+    "B5: pre-push-tests.sh reads selected test files without Bash 4+ mapfile/readarray builtins",
+    async () => {
+      fixtureDir = await mkdtemp(join(tmpdir(), "bun-test-wrapper-"));
+      const { repoDir } = await createGitFixture(fixtureDir);
+      const fakeBinDir = join(fixtureDir, "bin");
+      const argsFile = join(fixtureDir, "pre-push-args.txt");
+      const bashEnvFile = join(fixtureDir, "disable-bash4.sh");
+      const lockDir = join(fixtureDir, "lock-dir");
+      await mkdir(lockDir, { mode: 0o700 });
+      await writeFile(bashEnvFile, "enable -n mapfile readarray 2>/dev/null || true\n");
+
+      await createFakeBun(
+        fakeBinDir,
+        `#!/usr/bin/env bash
+if [[ "\${1:-}" == "scripts/pre-push-affected-tests.ts" ]]; then
+  printf 'src/tests/alpha.test.ts\\nsrc/tests/beta.test.ts\\n'
+  exit 0
+fi
+if [[ "\${1:-}" == "run" && "\${2:-}" == "test:root" ]]; then
+  printf '%s\\n' "$@" >"$BUN_ARGS_FILE"
+  exit 0
+fi
+exit 0
+`,
+      );
+
+      const result = await runChild(["bash", PRE_PUSH_TESTS], {
+        cwd: repoDir,
+        env: cleanRunnerEnv({
+          PATH: `${fakeBinDir}:${process.env.PATH ?? ""}`,
+          BASH_ENV: bashEnvFile,
+          SWARM_TEST_LOCK_DIR: lockDir,
+          SWARM_TEST_PARALLEL: "2",
+          SWARM_TEST_KEEP_TMPDIR: "1",
+          AGENT_SWARM_TEST_TEMPLATE_CACHE: "0",
+          BUN_ARGS_FILE: argsFile,
+        }),
+      });
+
+      expect(result.exitCode).toBe(0);
+      expect(await readFile(argsFile, "utf-8")).toBe(
+        "run\ntest:root\n--\n--timeout\n10000\n--parallel=2\nsrc/tests/alpha.test.ts\nsrc/tests/beta.test.ts\n",
+      );
     },
     CHILD_PROCESS_TEST_BUDGET_MS,
   );

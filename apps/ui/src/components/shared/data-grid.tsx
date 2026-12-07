@@ -91,7 +91,7 @@ const NO_OVERRIDES: GridColumnOverrides = { show: new Set(), hide: new Set() };
  * `overrides` only apply to marked columns: `hide` removes one, `show` keeps it
  * visible without evicting another, so the grid scrolls horizontally instead.
  */
-export function resolveCompactColumnDefs<TData>(
+function resolveCompactColumnDefs<TData>(
   columnDefs: ColDef<TData>[],
   containerWidth: number,
   overrides: GridColumnOverrides = NO_OVERRIDES,
@@ -140,7 +140,7 @@ export interface DataGridColumnEntry {
  * Menu entries for the columns a grid can show: every column with an id and a
  * label, minus the ones the caller hides outright (`hide: true`).
  */
-export function summarizeGridColumns<TData>(
+function summarizeGridColumns<TData>(
   columnDefs: ColDef<TData>[],
   effectiveColumnDefs: ColDef<TData>[],
 ): { entries: DataGridColumnEntry[]; hiddenCount: number } {

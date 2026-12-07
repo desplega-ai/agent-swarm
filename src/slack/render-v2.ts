@@ -8,6 +8,7 @@ import {
   ensureSlackDelegationActivation,
   ensureSlackRenderV2Activation,
   getAgentById,
+  getAgentNamesByIds,
   getChildTasks,
   getResolvableDeferralOutcomes,
   getSlackDelegationActivatedAt,
@@ -443,6 +444,8 @@ async function taskStateGlyph(
     case "reviewing":
       return "🕒";
     case "pending": {
+      // No dependencies in the thread's snapshot: ready, without re-reading the task row.
+      if (!task.dependsOn?.length) return "▶️";
       const { ready } = await checkDependencies(task.id);
       return ready ? "▶️" : "⛔";
     }
@@ -529,10 +532,13 @@ function buildRenderForest(tasks: AgentTask[]): RenderNode[] {
   return roots;
 }
 
-async function renderNodeLabel(node: RenderNode, isAsk: boolean): Promise<string> {
+/** Agent names by id, loaded once per tree render. */
+type AgentNames = ReadonlyMap<string, string>;
+
+function renderNodeLabel(node: RenderNode, isAsk: boolean, names: AgentNames): string {
   if (isAsk) return markdownToSlack(cleanTaskDescription(node.task));
   return truncateTreeLabel(
-    node.task.agentId ? ((await getAgentById(node.task.agentId))?.name ?? "Worker") : "Worker",
+    (node.task.agentId ? names.get(node.task.agentId) : undefined) ?? "Worker",
   );
 }
 
@@ -563,6 +569,7 @@ async function renderNodeLines(
   now: Date,
   isAsk: boolean,
   threadTasks: readonly AgentTask[],
+  names: AgentNames,
 ): Promise<string[]> {
   const duration = formatV2Duration(new Date(node.task.createdAt), terminalEnd(node.task, now));
   const indent = FIGURE_SPACE.repeat(
@@ -572,7 +579,7 @@ async function renderNodeLines(
     indent.length > MAX_TREE_PREFIX_LENGTH
       ? `${indent.slice(0, MAX_TREE_PREFIX_LENGTH - 1)}…`
       : indent;
-  let line = `${boundedPrefix}↳ ${iconPrefix(await taskStateGlyph(node.task, now, threadTasks))}${await renderNodeLabel(node, isAsk)} · ${duration} · ${getTaskLink(node.task.id)}`;
+  let line = `${boundedPrefix}↳ ${iconPrefix(await taskStateGlyph(node.task, now, threadTasks))}${renderNodeLabel(node, isAsk, names)} · ${duration} · ${getTaskLink(node.task.id)}`;
   // A skip posts no outcome card, so its row carries the reason. Editing the
   // tree is silent; it notifies no one.
   const detail =
@@ -590,7 +597,7 @@ async function renderNodeLines(
   }
   const lines = [line];
   for (const child of node.children) {
-    lines.push(...(await renderNodeLines(child, depth + 1, now, false, threadTasks)));
+    lines.push(...(await renderNodeLines(child, depth + 1, now, false, threadTasks, names)));
   }
   return lines;
 }
@@ -656,9 +663,13 @@ export async function renderThreadTree(
       }, new Date(first.createdAt));
   const threadDuration = formatV2Duration(new Date(first.createdAt), threadEnd);
   const lines = [threadHeaderText(tasks, now, threadDuration)];
+  // One narrow read for every label, not a full agent row per node.
+  const names = await getAgentNamesByIds(tasks.flatMap((task) => task.agentId ?? []));
   const roots = buildRenderForest(tasks);
   for (const root of roots) {
-    lines.push(...(await renderNodeLines(root, 1, now, root.task.source === "slack", tasks)));
+    lines.push(
+      ...(await renderNodeLines(root, 1, now, root.task.source === "slack", tasks, names)),
+    );
   }
   const text = normalizeV2Text(lines.join("\n"));
   if (text.length <= MAX_SECTION_LENGTH) return text;
@@ -668,7 +679,7 @@ export async function renderThreadTree(
   for (let index = tasks.length - 1; index >= 0; index--) {
     const task = tasks[index]!;
     const recentLine = (
-      await renderNodeLines({ task, children: [] }, 1, now, task.source === "slack", tasks)
+      await renderNodeLines({ task, children: [] }, 1, now, task.source === "slack", tasks, names)
     )[0]!;
     const candidateLines = [recentLine, ...recentLines];
     const omitted = index;

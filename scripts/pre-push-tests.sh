@@ -39,7 +39,7 @@ source "${script_dir}/test-runner-paths.sh"
 unset $(git rev-parse --local-env-vars)
 
 if [[ "${PRE_PUSH_TESTS_LOCKED:-}" != 1 && "${SWARM_TESTS_LOCKED:-}" != 1 && "${SWARM_TEST_NO_LOCK:-}" != 1 ]]; then
-  swarm_acquire_test_lock "pre-push-tests" "${BASH_SOURCE[0]}" "pre-push" "$@"
+  swarm_acquire_test_lock "pre-push-tests" "${BASH_SOURCE[0]}" "pre-push" ${@+"$@"}
 fi
 if [[ "${PRE_PUSH_TESTS_LOCKED:-}" == 1 && -n "${SWARM_TEST_ACTIVE_LOCK_DIR:-}" ]]; then
   swarm_write_lock_owner "$SWARM_TEST_ACTIVE_LOCK_DIR" || true
@@ -155,9 +155,16 @@ if grep -Eq "$FULL_RUN_PATHS" <<<"$changed"; then
 fi
 
 # Command substitution, not process substitution: a selector crash must fail the hook.
+# Portable read loop instead of `mapfile` so stock macOS Bash 3.2 runs this hook cleanly.
 selection=$(bun scripts/pre-push-affected-tests.ts <<<"$changed")
-mapfile -t tests <<<"$selection"
-[[ -n "$selection" ]] || tests=()
+tests=()
+if [[ -n "$selection" ]]; then
+  while IFS= read -r test_file; do
+    if [[ -n "$test_file" ]]; then
+      tests+=("$test_file")
+    fi
+  done <<<"$selection"
+fi
 if [[ "${#tests[@]}" -eq 0 ]]; then
   echo "[pre-push-tests] no affected test files since $base; CI runs the rest (PRE_PUSH_FULL=1 runs the full suite)"
   exit 0

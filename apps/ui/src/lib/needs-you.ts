@@ -50,7 +50,7 @@ export function needsYouItems(input: {
 }
 
 /** How often the sidebar Home badge polls off Home. On Home it follows the widget's reads. */
-export const NEEDS_YOU_BADGE_POLL_MS = 30_000;
+const NEEDS_YOU_BADGE_POLL_MS = 30_000;
 
 /** The badge's poll for `pathname`: undefined keeps each read's own poll (Home). */
 export function needsYouBadgePoll(pathname: string): number | undefined {
