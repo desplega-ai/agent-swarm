@@ -17,3 +17,20 @@ export function parseModelPick(value: string): ModelPick {
   if (value.startsWith("profile:")) return { profile: value.slice(8), modelGroup: "" };
   return { profile: "", modelGroup: "" };
 }
+
+export const NO_MODEL_PICK: ModelPick = { profile: "", modelGroup: "" };
+
+/**
+ * The profile/group fields of a schedule edit: only those that differ from the
+ * stored pick, "" sent as null (an explicit clear). An unchanged pick is left
+ * out, so the server keeps it and re-judges it only on a target-agent move.
+ */
+export function modelPickPatch(
+  stored: ModelPick,
+  pick: ModelPick,
+): { profile?: string | null; modelGroup?: string | null } {
+  return {
+    ...(pick.profile !== stored.profile && { profile: pick.profile || null }),
+    ...(pick.modelGroup !== stored.modelGroup && { modelGroup: pick.modelGroup || null }),
+  };
+}

@@ -93,7 +93,8 @@ export function ScheduleDialog({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onSubmit: (data: ScheduleFormData) => void;
+  /** Rejects to keep the dialog open, showing the error with the values kept. */
+  onSubmit: (data: ScheduleFormData) => Promise<unknown>;
   editData?: ScheduleFormData | null;
   /** The Sessions group a new schedule starts in (the use-case Overview's "New schedule"). */
   initialKey?: string | null;
@@ -110,10 +111,21 @@ export function ScheduleDialog({
   const { userId } = useCurrentUser();
   const me = userId ?? null;
   const { targets, writeBlock } = useMyGroups(me);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
-  function handleSubmit(e: React.FormEvent) {
+  async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    onSubmit(form);
+    setSaving(true);
+    setSaveError(null);
+    try {
+      await onSubmit(form);
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : String(error));
+      return;
+    } finally {
+      setSaving(false);
+    }
     if (!editData) setForm({ ...emptyScheduleForm, key: initialKey });
     onOpenChange(false);
   }
@@ -207,19 +219,22 @@ export function ScheduleDialog({
                 onChange={(e) => setForm({ ...form, description: e.target.value })}
               />
             </div>
-            <div className="space-y-2">
-              <Label>Model group or profile</Label>
-              <ModelPickSelect
-                value={form}
-                onChange={(pick) =>
-                  setForm({
-                    ...form,
-                    ...pick,
-                    ...((pick.profile || pick.modelGroup) && { model: "", modelTier: "" }),
-                  })
-                }
-              />
-            </div>
+            {/* Only an agent task uses it: a workflow node picks its own model. */}
+            {form.targetType === "agent-task" && (
+              <div className="space-y-2">
+                <Label>Model group or profile</Label>
+                <ModelPickSelect
+                  value={form}
+                  onChange={(pick) =>
+                    setForm({
+                      ...form,
+                      ...pick,
+                      ...((pick.profile || pick.modelGroup) && { model: "", modelTier: "" }),
+                    })
+                  }
+                />
+              </div>
+            )}
             <div className="space-y-2">
               <Label>Model Tier</Label>
               <Select
@@ -328,6 +343,11 @@ export function ScheduleDialog({
               <Label htmlFor="schedule-enabled">Enabled</Label>
             </div>
           </div>
+          {saveError && (
+            <p role="alert" className="pb-4 text-sm text-destructive">
+              {saveError}
+            </p>
+          )}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
               Cancel
@@ -335,7 +355,7 @@ export function ScheduleDialog({
             <Button
               type="submit"
               className="bg-primary hover:bg-primary/90"
-              disabled={!form.name.trim() || isScheduleTargetInvalid(form)}
+              disabled={saving || !form.name.trim() || isScheduleTargetInvalid(form)}
             >
               {editData ? "Update" : "Create"}
             </Button>
@@ -373,8 +393,10 @@ export function scheduleCreateInput(data: ScheduleFormData): CreateScheduleInput
     ...(data.timezone !== "UTC" && { timezone: data.timezone }),
     ...(data.model && { model: data.model }),
     ...(data.modelTier && { modelTier: data.modelTier }),
-    ...(data.profile && { profile: data.profile }),
-    ...(data.modelGroup && { modelGroup: data.modelGroup }),
+    ...(data.targetType === "agent-task" && {
+      ...(data.profile && { profile: data.profile }),
+      ...(data.modelGroup && { modelGroup: data.modelGroup }),
+    }),
     enabled: data.enabled,
   };
 }

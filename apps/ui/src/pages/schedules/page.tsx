@@ -67,7 +67,7 @@ export default function SchedulesPage() {
   }, [schedules]);
 
   function handleCreateSubmit(data: ScheduleFormData) {
-    createSchedule.mutate(scheduleCreateInput(data));
+    return createSchedule.mutateAsync(scheduleCreateInput(data));
   }
 
   const agentMap = useMemo(() => {
