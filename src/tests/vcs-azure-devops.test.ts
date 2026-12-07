@@ -70,6 +70,27 @@ describe("Azure Repos URL helpers", () => {
     expect(parseAzureDevOpsRepoUrl("https://dev.azure.com/org/project")).toBeNull();
   });
 
+  test("canonicalizes and parses scheme-less Azure Repos remotes", () => {
+    const remote = "dev.azure.com/acme/web/_git/widgets";
+    expect(canonicalAzureDevOpsRepoUrl(remote)).toBe(`https://${remote}`);
+    expect(parseAzureDevOpsRepoUrl(remote)).toEqual({
+      orgUrl: "https://dev.azure.com/acme",
+      project: "web",
+      repository: "widgets",
+    });
+    expect(parseAzureDevOpsRepoUrl("  Fabrikam.visualstudio.com/_git/Fabrikam.git/  ")).toEqual({
+      orgUrl: "https://fabrikam.visualstudio.com",
+      project: "Fabrikam",
+      repository: "Fabrikam",
+    });
+  });
+
+  test("leaves scheme-less remotes on other hosts unparsed", () => {
+    const remote = "gitlab.com/acme/dev.azure.com/_git/widgets";
+    expect(canonicalAzureDevOpsRepoUrl(remote)).toBe(remote);
+    expect(parseAzureDevOpsRepoUrl(remote)).toBeNull();
+  });
+
   test("context key round-trips", () => {
     const key = azureDevOpsContextKey({ repositoryId: "repo-guid", pullRequestId: 7 });
     expect(key).toBe("task:trackers:azure-devops:repo-guid:pr:7");

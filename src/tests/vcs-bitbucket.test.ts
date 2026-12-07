@@ -79,6 +79,12 @@ describe("Bitbucket Cloud URL helpers", () => {
     expect(bitbucketFullName("git@bitbucket.org:ws/repo.git")).toBe("ws/repo");
   });
 
+  test("parses scheme-less Bitbucket remotes accepted by the detector", () => {
+    expect(detectVcsProvider("bitbucket.org/acme/widgets")).toBe("bitbucket");
+    expect(bitbucketFullName("bitbucket.org/acme/widgets")).toBe("acme/widgets");
+    expect(bitbucketFullName("  Bitbucket.org/acme/widgets.git/  ")).toBe("acme/widgets");
+  });
+
   test("detectVcsProvider checks Bitbucket before the GitHub owner/repo fallback", () => {
     expect(detectVcsProvider("https://bitbucket.org/ws/repo")).toBe("bitbucket");
     expect(detectVcsProvider("ws/repo")).toBe("github");
@@ -87,5 +93,6 @@ describe("Bitbucket Cloud URL helpers", () => {
   test("a bitbucket.org path segment on another host keeps that host's provider", () => {
     expect(detectVcsProvider("https://gitlab.com/bitbucket.org/repo.git")).toBe("gitlab");
     expect(parseBitbucketRepoUrl("https://gitlab.com/bitbucket.org/repo.git")).toBeNull();
+    expect(parseBitbucketRepoUrl("gitlab.com/bitbucket.org/repo.git")).toBeNull();
   });
 });
