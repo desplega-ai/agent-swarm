@@ -700,7 +700,7 @@ export default function ScheduleDetailPage() {
   );
 }
 
-function EditScheduleDialog({
+export function EditScheduleDialog({
   schedule,
   agents,
   open,
@@ -800,15 +800,21 @@ function EditScheduleDialog({
     }
   }
 
+  // A save in flight holds the dialog open and its fields read-only: its completion
+  // closes the dialog, so it must never land on a draft typed after it was sent.
+  function close(next: boolean) {
+    if (!saving) onOpenChange(next);
+  }
+
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={close}>
       <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
         <form onSubmit={handleSubmit}>
           <DialogHeader>
             <DialogTitle>Edit Schedule</DialogTitle>
             <DialogDescription>Update schedule configuration.</DialogDescription>
           </DialogHeader>
-          <div className="space-y-4 py-4">
+          <fieldset disabled={saving} className="min-w-0 space-y-4 py-4">
             <div className="space-y-2">
               <Label>Name *</Label>
               <Input value={name} onChange={(e) => setName(e.target.value)} required />
@@ -978,14 +984,14 @@ function EditScheduleDialog({
               <Label>Description</Label>
               <Input value={description} onChange={(e) => setDescription(e.target.value)} />
             </div>
-          </div>
+          </fieldset>
           {saveError && (
             <p role="alert" className="pb-4 text-sm text-destructive">
               {saveError}
             </p>
           )}
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+            <Button type="button" variant="outline" onClick={() => close(false)}>
               Cancel
             </Button>
             <Button

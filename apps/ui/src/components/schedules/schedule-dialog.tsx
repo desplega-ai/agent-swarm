@@ -130,8 +130,14 @@ export function ScheduleDialog({
     onOpenChange(false);
   }
 
+  // A save in flight holds the dialog open and its fields read-only: its completion
+  // closes the dialog, so it must never land on a draft typed after it was sent.
+  function close(next: boolean) {
+    if (!saving) onOpenChange(next);
+  }
+
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={close}>
       <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
         <form onSubmit={handleSubmit}>
           <DialogHeader>
@@ -140,7 +146,7 @@ export function ScheduleDialog({
               {editData ? "Update schedule configuration." : "Set up a recurring task schedule."}
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-4 py-4">
+          <fieldset disabled={saving} className="min-w-0 space-y-4 py-4">
             <div className="space-y-2">
               <Label>Name *</Label>
               <Input
@@ -342,14 +348,14 @@ export function ScheduleDialog({
               />
               <Label htmlFor="schedule-enabled">Enabled</Label>
             </div>
-          </div>
+          </fieldset>
           {saveError && (
             <p role="alert" className="pb-4 text-sm text-destructive">
               {saveError}
             </p>
           )}
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+            <Button type="button" variant="outline" onClick={() => close(false)}>
               Cancel
             </Button>
             <Button
