@@ -5,7 +5,6 @@ import {
   createTaskExtended,
   getActiveTaskCount,
   getAgentById,
-  getAllAgents,
   getAvailableKeyIndices,
   getDependentTasks,
   getLeadAgent,
@@ -25,6 +24,7 @@ import {
 } from "../be/model-group-resolution";
 import { checkProfileForAgent, configPools } from "../be/model-profile-check";
 import { isAgentReachable } from "../be/runtime-pools/reachability";
+import { hasPoolWorkerFor } from "../be/runtime-pools/routing";
 import { carryUnhandledSteering } from "../be/steering";
 import { dispatchPre } from "../extensions/dispatcher";
 import { resolveTemplate } from "../prompts/resolver";
@@ -510,17 +510,23 @@ export async function nextFallback(
 /** Clock skew allowed between the worker's file times and the API's task times. */
 const WORKSPACE_CLOCK_SKEW_MS = 5 * 60_000;
 
+/** Ancestors read back to find where the work began; a longer history refuses the hop. */
+const WORK_HISTORY_LIMIT = 50;
+
 /**
  * When this agent started the work: the oldest task on the agent among the
- * parent and its ancestors (resumes, retries, follow-ups), at most 20 back.
- * Any unsaved change on the agent from then on may be this work's.
+ * parent and its ancestors (resumes, retries, follow-ups). Any unsaved change
+ * on the agent from then on may be this work's. Null when the history is
+ * longer than `WORK_HISTORY_LIMIT` or an ancestor is gone: the start is then
+ * unknown.
  */
-async function workStartedOnAgent(parent: FallbackParent): Promise<number> {
+async function workStartedOnAgent(parent: FallbackParent): Promise<number | null> {
   let started = Date.parse(parent.createdAt);
   let next = parent.parentTaskId;
-  for (let depth = 0; next && depth < 20; depth++) {
+  for (let depth = 0; next; depth++) {
+    if (depth === WORK_HISTORY_LIMIT) return null;
     const ancestor = await getTaskById(next);
-    if (!ancestor) break;
+    if (!ancestor) return null;
     if (ancestor.agentId === parent.agentId) {
       started = Math.min(started, Date.parse(ancestor.createdAt));
     }
@@ -534,9 +540,10 @@ async function workStartedOnAgent(parent: FallbackParent): Promise<number> {
  * own harness are used up. The resume then leaves this agent's disk, so the
  * hop needs the worker's report that no unsaved git change was made since the
  * work began here (older ones belong to other work and stay on that disk).
- * A member wins when an online agent of its harness is eligible for the
- * resume (same role rule as the claim) and passes its profile check, so the
- * pool resume has a claimer. Members the work already ran on are passed over.
+ * A member wins when a worker the pool router hands tasks to fits the resume
+ * (`hasPoolWorkerFor`: role rule, harness, profile check on each of its
+ * runtimes' config views), so the pool resume has a claimer. Members the work
+ * already ran on are passed over.
  */
 async function crossHarnessMember(
   parent: FallbackParent,
@@ -555,8 +562,10 @@ async function crossHarnessMember(
   if (!workspace) {
     blocked = "the worker sent no workspace report";
   } else if (workspace.latestChangeAt !== null) {
-    const since = (await workStartedOnAgent(parent)) - WORKSPACE_CLOCK_SKEW_MS;
-    if (Date.parse(workspace.latestChangeAt) >= since) {
+    const started = await workStartedOnAgent(parent);
+    if (started === null) {
+      blocked = `unsaved changes (last at ${workspace.latestChangeAt}) on agent ${agentId}, and the work's start there is unknown (history over ${WORK_HISTORY_LIMIT} tasks or an ancestor gone)`;
+    } else if (Date.parse(workspace.latestChangeAt) >= started - WORKSPACE_CLOCK_SKEW_MS) {
       blocked = `unsaved changes (uncommitted or unpushed, last at ${workspace.latestChangeAt}) on agent ${agentId}`;
     }
   }
@@ -565,27 +574,21 @@ async function crossHarnessMember(
       skipped: members.map((m) => ({ profile: m.profile, reason: `other harness: ${blocked}` })),
     };
   }
-  // The affinity `createResumeFollowUp` stamps on the resume.
-  const resume = {
-    routingAffinity: (await buildRoutingAffinityFromAgent(agentId)) ?? parent.routingAffinity,
-    routingAffinityInvalid: parent.routingAffinityInvalid,
-  };
-  const online = (await getAllAgents({ slim: true })).filter(
-    (a) => a.status !== "offline" && isAgentEligibleForTask(a, resume),
-  );
+  // The resume as `createResumeFollowUp` writes it: the source agent's affinity, the member as `profile`.
+  const routingAffinity = (await buildRoutingAffinityFromAgent(agentId)) ?? parent.routingAffinity;
   const skipped: GroupMemberSkip[] = [];
   for (const member of members) {
-    for (const candidate of online) {
-      if ((candidate.harnessProvider ?? candidate.provider) !== member.harness) continue;
-      const result = await checkProfileForAgent(candidate.id, member.profile, {
-        vcsRepo: parent.vcsRepo,
-        fallbacks: false,
-      });
-      if (result?.ok) return { profile: member.profile, skipped };
-    }
+    const resume = {
+      routingAffinity,
+      routingAffinityInvalid: parent.routingAffinityInvalid,
+      profile: member.profile,
+      modelGroup: group,
+      vcsRepo: parent.vcsRepo,
+    };
+    if (await hasPoolWorkerFor(resume)) return { profile: member.profile, skipped };
     skipped.push({
       profile: member.profile,
-      reason: `other harness: no online ${member.harness} agent can take the resume`,
+      reason: `other harness: no ${member.harness} worker the pool routes to can take the resume`,
     });
   }
   return { skipped };

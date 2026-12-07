@@ -14,6 +14,7 @@ import {
   initDb,
   upsertSwarmConfig,
 } from "../be/db";
+import { createModelGroup } from "../be/db/model-groups";
 import { createModelProfile, getAgentDefaultProfileName } from "../be/db/model-profiles";
 import { checkProfileForAgent } from "../be/model-profile-check";
 import { upsertRuntimeInstance } from "../be/multi-runtime";
@@ -26,7 +27,7 @@ import { routePoolTasks } from "../be/runtime-pools/routing";
 import { mintRuntimeToken } from "../be/users";
 import { handlePoll } from "../http/poll";
 import { taskModelPin } from "../tasks/model-pin";
-import { inheritedModelSelection } from "../tasks/worker-follow-up";
+import { inheritedModelSelection, nextFallback } from "../tasks/worker-follow-up";
 import { registerPollTaskTool } from "../tools/poll-task";
 import { setRequestAuth } from "../utils/request-auth-context";
 
@@ -146,6 +147,8 @@ beforeEach(async () => {
   await client.run("DELETE FROM swarm_config WHERE scope IN ('agent', 'repo')");
   await client.run("DELETE FROM swarm_repos");
   await client.run("DELETE FROM agents");
+  await client.run("DELETE FROM model_group_members");
+  await client.run("DELETE FROM model_groups");
   await client.run("DELETE FROM model_profiles");
   await createModelProfile({
     name: "claude-opus-high",
@@ -361,6 +364,27 @@ describe("a task's own profile", () => {
       expect(await routePoolTasks()).toEqual([]);
       expect(await callPoll(w.id, runtimeId)).toBeNull();
       expect((await getTaskById(task.id))?.status).toBe("unassigned");
+      // A cross-harness group hop judges its pool resume the same way, so it never
+      // strands a resume on a worker whose runtime cannot read the key.
+      const source = await worker("p-route-runtime-source", "codex");
+      // The resume keeps the source's role affinity: both workers share the role.
+      await getDbClient().run("UPDATE agents SET role = 'worker' WHERE id IN (?, ?)", [
+        w.id,
+        source.id,
+      ]);
+      await createModelGroup({ name: "hop-runtime", members: ["codex-sol", task.profile!] });
+      const hopParent = {
+        ...(await createTaskExtended("hop work", {
+          agentId: source.id,
+          modelGroup: "hop-runtime",
+          vcsRepo: "acme/widgets",
+        })),
+        resolvedProfile: "codex-sol",
+        modelSource: "profile:group",
+      };
+      const hop = () =>
+        nextFallback(hopParent, "model_window", { workspace: { latestChangeAt: null } });
+      expect(await hop()).toMatchObject({ kind: "none" });
 
       // Control: the same key as a plain repo row reaches the runtime, and routes.
       await upsertSwarmConfig({
@@ -375,6 +399,7 @@ describe("a task's own profile", () => {
       const trigger = await callPoll(w.id, runtimeId);
       expect(trigger?.taskId).toBe(task.id);
       expect(trigger?.task.resolvedProfile).toBe("claude-secret-repo-key");
+      expect(await hop()).toMatchObject({ kind: "picked", profile: "claude-secret-repo-key" });
     } finally {
       await getDbClient().run("DELETE FROM runtime_instances");
       for (const [key, value] of Object.entries(saved)) {

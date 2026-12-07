@@ -14,7 +14,7 @@
  */
 
 import { mkdir, readdir, readlink, realpath, rename, rm, stat, statfs } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { isTerminalTaskStatus } from "../types";
 
 export type WorktreeReaperMode = "off" | "dry-run" | "on";
@@ -198,71 +198,153 @@ async function procCwds(): Promise<string[]> {
   return cwds.filter((cwd): cwd is string => cwd !== null);
 }
 
-async function mainWorktreeOf(dir: string): Promise<string | null> {
-  const common = await git(dir, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
-  if (!common.ok || !common.stdout.endsWith("/.git")) return null;
-  return dirname(common.stdout);
-}
-
-/** Main worktrees found (depth 3) under `scanRoots`. */
-async function findRepoRoots(scanRoots: string[]): Promise<string[]> {
-  const roots: string[] = [];
-  for (const scanRoot of scanRoots) {
-    if (!(await exists(scanRoot))) continue;
-    const found =
-      await Bun.$`find ${scanRoot} -maxdepth 3 -name node_modules -prune -o -name .git -type d -print`
-        .quiet()
-        .nothrow();
-    for (const line of found.stdout.toString().split("\n")) {
-      if (line.trim()) roots.push(dirname(line.trim()));
-    }
-  }
-  return roots;
-}
-
 /**
- * Newest unsaved git change (epoch ms) in any worktree of the repos under
- * `scanRoots` or holding `extraDirs`, or null when every worktree is clean
- * and pushed. A worktree with tracked or untracked (not ignored) changes, or
- * commits on no remote ref, counts at the newest of: its changed files'
- * mtimes (a deleted file's directory), its unpushed commits' commit times,
- * and its last HEAD move. A worktree that cannot be read throws: the caller
- * must then treat the workspace as unsaved.
+ * Newest unsaved git change (epoch ms) in any repo under `scanRoots` (any
+ * depth) or holding `extraDirs`, or null when everything is clean and pushed.
+ * Unsaved: tracked or untracked (not ignored) changes in a worktree, or
+ * commits on no remote ref, on a worktree's HEAD or any local branch. Each
+ * counts at the newest of its files' ctimes (a gone file's directory; the
+ * index for staged changes), its commits' commit times, and its ref and
+ * reflog ctimes. Ctime, not mtime: `git mv` or a copy keeps an old mtime, and
+ * no tool can set ctime back. A checkout git cannot read counts at its newest
+ * file. A directory or repo that cannot be listed throws: the caller must then
+ * treat the workspace as unsaved.
  */
 export async function latestUnsavedChangeAt(
   scanRoots: string[],
   extraDirs: string[] = [],
 ): Promise<number | null> {
-  const roots = new Set<string>();
-  for (const dir of [...(await findRepoRoots(scanRoots)), ...extraDirs]) {
-    const root = await mainWorktreeOf(dir);
-    if (root) roots.add(root);
-  }
-  const paths = new Set<string>();
-  for (const root of roots) {
-    const listed = await git(root, ["worktree", "list", "--porcelain"]);
-    if (!listed.ok) throw new Error(`git worktree list failed in ${root}: ${listed.stderr}`);
-    for (const info of parseWorktreeList(listed.stdout)) {
-      if (!info.bare && !info.prunable) paths.add(info.path);
+  const commonDirs = new Set<string>();
+  const times: number[] = [];
+  const extra = [];
+  for (const dir of extraDirs) if (await exists(dir)) extra.push(dir);
+  for (const dir of [...(await findCheckouts(scanRoots)), ...extra]) {
+    const common = await git(dir, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+    if (common.ok) commonDirs.add(common.stdout);
+    // A checkout git cannot read (its repo moved or gone) still holds files: count its newest.
+    else if (!/not a git repository \(or any/.test(common.stderr)) {
+      times.push(await newestCtimeUnder(dir));
     }
   }
-  let latest: number | null = null;
+  const paths = new Set<string>();
+  for (const common of commonDirs) {
+    const listed = await git(common, ["worktree", "list", "--porcelain"]);
+    if (!listed.ok) throw new Error(`git worktree list failed in ${common}: ${listed.stderr}`);
+    const worktrees = parseWorktreeList(listed.stdout).filter((w) => !w.bare && !w.prunable);
+    for (const info of worktrees) paths.add(info.path);
+    // shortcut: a bare repo with no worktree is taken as a remote others push to, not a
+    // place work is made; count its branches too if agents ever commit into one directly.
+    if (worktrees.length > 0) times.push(...(await unpushedBranchTimes(common)));
+  }
   const queue = [...paths];
   // 8 git readers at a time: a full container scan takes a few seconds.
   await Promise.all(
     Array.from({ length: Math.min(8, queue.length) }, async () => {
       for (let path = queue.pop(); path !== undefined; path = queue.pop()) {
         const at = await unsavedChangeAt(path);
-        if (at !== null && (latest === null || at > latest)) latest = at;
+        if (at !== null) times.push(at);
       }
     }),
   );
-  return latest;
+  return times.length > 0 ? Math.max(...times) : null;
+}
+
+/**
+ * Every checkout (a `.git` directory or file) and bare repo (`HEAD` beside
+ * `objects` and `refs`) under `scanRoots`, at any depth. Throws when part of
+ * a tree cannot be read.
+ */
+async function findCheckouts(scanRoots: string[]): Promise<string[]> {
+  const dirs: string[] = [];
+  for (const scanRoot of scanRoots) {
+    if (!(await exists(scanRoot))) continue;
+    const found =
+      await Bun.$`find ${scanRoot} -name node_modules -prune -o -name .git -prune -print -o -type f -name HEAD -print`
+        .quiet()
+        .nothrow();
+    if (found.exitCode !== 0) {
+      throw new Error(`find failed under ${scanRoot}: ${found.stderr.toString().trim()}`);
+    }
+    for (const line of found.stdout.toString().split("\n")) {
+      if (!line) continue;
+      const dir = dirname(line);
+      if (
+        basename(line) === ".git" ||
+        ((await exists(join(dir, "objects"))) && (await exists(join(dir, "refs"))))
+      ) {
+        dirs.push(dir);
+      }
+    }
+  }
+  return dirs;
+}
+
+/** Newest ctime of any file under `dir`, `node_modules` aside. Throws when part of it cannot be read. */
+async function newestCtimeUnder(dir: string): Promise<number> {
+  const found = await Bun.$`find ${dir} -name node_modules -prune -o -printf ${"%C@\n"}`
+    .quiet()
+    .nothrow();
+  if (found.exitCode !== 0) {
+    throw new Error(`find failed under ${dir}: ${found.stderr.toString().trim()}`);
+  }
+  let newest = 0;
+  for (const line of found.stdout.toString().split("\n")) {
+    if (line) newest = Math.max(newest, Number(line) * 1000);
+  }
+  return newest;
+}
+
+async function ctimeOf(path: string): Promise<number | null> {
+  return (await stat(path).catch(() => null))?.ctimeMs ?? null;
+}
+
+/** Commit times of local-branch commits on no remote ref, plus the ctimes of those branches' refs and reflogs. */
+async function unpushedBranchTimes(common: string): Promise<number[]> {
+  const unpushed = await git(common, [
+    "log",
+    "--branches",
+    "--not",
+    "--remotes",
+    "--format=%H %ct",
+  ]);
+  if (!unpushed.ok) throw new Error(`git log failed in ${common}: ${unpushed.stderr}`);
+  if (!unpushed.stdout) return [];
+  const shas = new Set<string>();
+  const times: number[] = [];
+  for (const line of unpushed.stdout.split("\n")) {
+    const [sha, at] = line.split(" ");
+    shas.add(sha!);
+    times.push(Number(at) * 1000);
+  }
+  const refs = await git(common, [
+    "for-each-ref",
+    "--format=%(objectname) %(refname)",
+    "refs/heads",
+  ]);
+  if (!refs.ok) throw new Error(`git for-each-ref failed in ${common}: ${refs.stderr}`);
+  for (const line of refs.stdout.split("\n")) {
+    const [sha, ref] = line.split(" ");
+    // A branch holds unpushed commits exactly when its tip is one.
+    if (!sha || !ref || !shas.has(sha)) continue;
+    for (const path of [join(common, ref), join(common, "logs", ref)]) {
+      const at = await ctimeOf(path);
+      if (at !== null) times.push(at);
+    }
+  }
+  return times;
 }
 
 async function unsavedChangeAt(worktree: string): Promise<number | null> {
   // A worktree whose directory is gone holds no files to lose.
   if (!(await exists(worktree))) return null;
+  // Read before `git status`, which may rewrite the index while refreshing it.
+  const indexPath = await git(worktree, [
+    "rev-parse",
+    "--path-format=absolute",
+    "--git-path",
+    "index",
+  ]);
+  const indexAt = indexPath.ok ? await ctimeOf(indexPath.stdout) : null;
   // Not `git()`: its trim would eat the leading blank of a " M path" entry.
   const status =
     await Bun.$`env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_PREFIX git -C ${worktree} status --porcelain=v1 -z --untracked-files=all`
@@ -280,12 +362,15 @@ async function unsavedChangeAt(worktree: string): Promise<number | null> {
   const entries = changed.split("\0").filter(Boolean);
   for (let i = 0; i < entries.length; i++) {
     const entry = entries[i]!;
-    // A rename or copy is followed by its source path.
-    if (/[RC]/.test(entry.slice(0, 2))) i++;
+    // A staged change rewrote the index.
+    if (!" ?".includes(entry[0]!)) times.push(indexAt ?? Date.now());
     const file = join(worktree, entry.slice(3));
-    const info =
-      (await stat(file).catch(() => null)) ?? (await stat(dirname(file)).catch(() => null));
-    times.push(info?.mtimeMs ?? Date.now());
+    times.push((await ctimeOf(file)) ?? (await ctimeOf(dirname(file))) ?? Date.now());
+    // A rename or copy is followed by its source path, whose directory lost the entry.
+    if (/[RC]/.test(entry.slice(0, 2))) {
+      const source = join(worktree, entries[++i] ?? "");
+      times.push((await ctimeOf(dirname(source))) ?? Date.now());
+    }
   }
   const headLog = await git(worktree, [
     "rev-parse",
@@ -293,8 +378,8 @@ async function unsavedChangeAt(worktree: string): Promise<number | null> {
     "--git-path",
     "logs/HEAD",
   ]);
-  const moved = headLog.ok ? await stat(headLog.stdout).catch(() => null) : null;
-  if (moved) times.push(moved.mtimeMs);
+  const moved = headLog.ok ? await ctimeOf(headLog.stdout) : null;
+  if (moved !== null) times.push(moved);
   return Math.max(...times);
 }
 
@@ -438,6 +523,27 @@ export class WorktreeReaper {
     await rename(tmp, this.opts.ledgerPath);
   }
 
+  private async mainWorktreeOf(dir: string): Promise<string | null> {
+    const common = await git(dir, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+    if (!common.ok || !common.stdout.endsWith("/.git")) return null;
+    return dirname(common.stdout);
+  }
+
+  private async discoverRoots(): Promise<string[]> {
+    const roots: string[] = [];
+    for (const scanRoot of this.opts.scanRoots) {
+      if (!(await exists(scanRoot))) continue;
+      const found =
+        await Bun.$`find ${scanRoot} -maxdepth 3 -name node_modules -prune -o -name .git -type d -print`
+          .quiet()
+          .nothrow();
+      for (const line of found.stdout.toString().split("\n")) {
+        if (line.trim()) roots.push(dirname(line.trim()));
+      }
+    }
+    return roots;
+  }
+
   /**
    * List every linked worktree of every known repo, add the new ones to the
    * ledger, and drop entries git no longer lists. Returns path -> info.
@@ -448,10 +554,10 @@ export class WorktreeReaper {
   ): Promise<Map<string, WorktreeInfo>> {
     const ledger = await this.loadLedger();
     if (refreshRoots || this.discoveredRoots.length === 0) {
-      this.discoveredRoots = await findRepoRoots(this.opts.scanRoots);
+      this.discoveredRoots = await this.discoverRoots();
     }
     const taskRoots = await Promise.all(
-      active.flatMap((t) => (t.workingDir ? [mainWorktreeOf(t.workingDir)] : [])),
+      active.flatMap((t) => (t.workingDir ? [this.mainWorktreeOf(t.workingDir)] : [])),
     );
     const candidates = new Set([
       ...this.discoveredRoots,
@@ -461,7 +567,7 @@ export class WorktreeReaper {
     ]);
     const roots = new Set<string>();
     for (const candidate of candidates) {
-      const root = await mainWorktreeOf(candidate);
+      const root = await this.mainWorktreeOf(candidate);
       if (root) roots.add(root);
     }
 

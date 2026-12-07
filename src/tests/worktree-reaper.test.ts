@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, realpath, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -296,6 +296,55 @@ describe("latestUnsavedChangeAt", () => {
     expect(await latestUnsavedChangeAt([root])).toBeNull();
     await writeFile(join(repo, "new.ts"), "x\n");
     expect(await latestUnsavedChangeAt([], [repo])).toBeGreaterThanOrEqual(before);
+  });
+
+  test("an unpushed branch counts after the checkout switches back to pushed main", async () => {
+    const before = Date.now() - 1_000;
+    await git(repo, ["switch", "-q", "-c", "local-only"]);
+    await writeFile(join(repo, "wip.ts"), "x\n");
+    await git(repo, ["add", "wip.ts"]);
+    await git(repo, ["commit", "-q", "-m", "wip"]);
+    await git(repo, ["switch", "-q", "main"]);
+    expect(await latestUnsavedChangeAt([root])).toBeGreaterThanOrEqual(before);
+  });
+
+  test("a rename of an old file on an old HEAD reflog counts now, not at its mtime", async () => {
+    const old = new Date("2000-01-01T00:00:00Z");
+    await utimes(join(repo, "README.md"), old, old);
+    await utimes(join(repo, ".git", "logs", "HEAD"), old, old);
+    expect(await latestUnsavedChangeAt([root])).toBeNull();
+    const before = Date.now() - 1_000;
+    await git(repo, ["mv", "README.md", "MOVED.md"]);
+    expect(await latestUnsavedChangeAt([root])).toBeGreaterThanOrEqual(before);
+  });
+
+  test("finds nested, bare-linked and unreadable checkouts", async () => {
+    const origin = join(root, "origin.git");
+    const nested = join(root, "repos", "org", "nested");
+    await git(root, ["clone", "-q", origin, nested]);
+    const bare = join(root, "bare.git");
+    await git(root, ["clone", "-q", "--bare", origin, bare]);
+    await git(bare, ["fetch", "-q", "origin", "+refs/heads/*:refs/remotes/origin/*"]);
+    const bareLinked = join(root, "bare-linked");
+    await git(bare, ["worktree", "add", "-q", bareLinked, "main"]);
+    await mkdir(join(root, "plain"));
+    expect(await latestUnsavedChangeAt([root], [join(root, "plain")])).toBeNull();
+
+    const before = Date.now() - 1_000;
+    await writeFile(join(nested, "README.md"), "edited\n");
+    expect(await latestUnsavedChangeAt([root])).toBeGreaterThanOrEqual(before);
+    await git(nested, ["checkout", "-q", "README.md"]);
+    await writeFile(join(bareLinked, "new.ts"), "x\n");
+    expect(await latestUnsavedChangeAt([root])).toBeGreaterThanOrEqual(before);
+    expect(await latestUnsavedChangeAt([], [bareLinked])).toBeGreaterThanOrEqual(before);
+
+    await rm(join(bareLinked, "new.ts"));
+    expect(await latestUnsavedChangeAt([root])).toBeNull();
+    // A checkout whose repo is gone still holds its files: they count, never skipped.
+    await mkdir(join(root, "broken"));
+    await writeFile(join(root, "broken", ".git"), "gitdir: /nonexistent/.git/worktrees/x\n");
+    await writeFile(join(root, "broken", "wip.ts"), "x\n");
+    expect(await latestUnsavedChangeAt([root])).toBeGreaterThanOrEqual(before);
   });
 });
 

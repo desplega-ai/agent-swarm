@@ -1,7 +1,7 @@
 import { sql } from "../db";
 import { asRecord, asString, expect, expectStatus } from "../http";
 import type { Scenario } from "../run";
-import { expectToolOk, withMcp } from "./core-helpers";
+import { expectToolError, expectToolOk, withMcp } from "./core-helpers";
 import { Cleanup, retireAgent } from "./platformb-helpers";
 
 /**
@@ -243,16 +243,13 @@ export const modelGroupResolution: Scenario = {
 
       // ===== cross-harness hop: only with no unsaved change since the work began =====
       // The resume keeps the source agent's role affinity, so the claude worker needs that role.
-      for (const id of [codexId, claudeId]) {
+      const setRole = async (id: string, role: string) =>
         expectStatus(
-          await ctx.api("PUT", `/api/agents/${id}/profile`, {
-            agentId: id,
-            body: { role: "worker" },
-          }),
+          await ctx.api("PUT", `/api/agents/${id}/profile`, { agentId: id, body: { role } }),
           [200],
-          "give the worker its role",
+          `give agent ${id} role ${role}`,
         );
-      }
+      for (const id of [codexId, claudeId]) await setRole(id, "worker");
       const cross = await createGroup("cross", ["codex-smol", "claude-smol"]);
       response = await ctx.api("POST", "/api/tasks", {
         body: {
@@ -284,6 +281,32 @@ export const modelGroupResolution: Scenario = {
           String(dirty.failureReason).includes("claude-smol (other harness: unsaved changes"),
         `Dirty workspace hopped: ${String(dirty.failureReason ?? dirty.kind)}`,
       );
+      // A Lead of the member's harness never takes pool work, so it is no claimer.
+      response = await ctx.api("POST", "/api/agents", {
+        body: {
+          name: `e2e-mgr-lead-${ctx.nonce}`,
+          isLead: true,
+          status: "online",
+          harness_provider: "claude",
+        },
+      });
+      expectStatus(response, [201], "register a claude lead");
+      const leadId = String(asRecord(response.json).id);
+      agents.push(leadId);
+      await setRole(leadId, "worker");
+      await setRole(claudeId, "reviewer");
+      response = await crossSupersede(new Date(Date.now() - 3_600_000).toISOString());
+      expectStatus(response, [200], "supersede with only a lead on the member's harness");
+      const leadOnly = asRecord(response.json);
+      expect(
+        leadOnly.kind === "noFallback" &&
+          String(leadOnly.failureReason).includes(
+            "claude-smol (other harness: no claude worker the pool routes to",
+          ),
+        `A lead counted as the resume's claimer: ${String(leadOnly.failureReason ?? leadOnly.kind)}`,
+      );
+      await retireAgent(ctx, leadId);
+      await setRole(claudeId, "worker");
       // Clean: the only unsaved change predates the work (another task's), so the resume
       // goes to the pool on the claude member.
       response = await crossSupersede(new Date(Date.now() - 3_600_000).toISOString());
@@ -313,6 +336,15 @@ export const modelGroupResolution: Scenario = {
         asRecord(asRecord(response.json).trigger ?? {}).taskId !== crossResumeId,
         "The codex worker claimed a resume pinned to a claude profile",
       );
+      // An explicit claim waits for the member's harness the same way.
+      await withMcp(ctx, codexId, (codex) =>
+        expectToolError(
+          codex,
+          "task-action",
+          { action: "claim", taskId: crossResumeId },
+          "runs on another harness",
+        ),
+      );
       task = await claim(claudeId, crossResumeId, "claude claims the cross-harness resume");
       expect(
         task.resolvedProfile === "claude-smol" && task.modelSource === "profile:task",
@@ -325,6 +357,65 @@ export const modelGroupResolution: Scenario = {
         }),
         [200],
         "finish the cross-harness resume",
+      );
+
+      // A history too long to read back to the work's start: the start is unknown, so even
+      // an old unsaved change keeps the work on the agent.
+      const history: string[] = [];
+      for (let i = 0; i <= 50; i++) {
+        response = await ctx.api("POST", "/api/tasks", {
+          body: {
+            task: `mgr history ${i} ${ctx.nonce}`,
+            source: "api",
+            draft: true,
+            ...(history.length > 0 ? { parentTaskId: history[history.length - 1] } : {}),
+          },
+        });
+        expectStatus(response, [201], `history task ${i}`);
+        history.push(String(asRecord(response.json).id));
+      }
+      for (const id of history) {
+        expectStatus(
+          await ctx.api("POST", `/api/tasks/${id}/cancel`, { body: { reason: "history only" } }),
+          [200],
+          "cancel a history task",
+        );
+      }
+      response = await ctx.api("POST", "/api/tasks", {
+        body: {
+          task: `mgr deep ${ctx.nonce}`,
+          source: "api",
+          agentId: codexId,
+          routingReason: "human_pinned",
+          modelGroup: cross,
+          parentTaskId: history[history.length - 1],
+        },
+      });
+      expectStatus(response, [201], "group task with a long history");
+      const deepId = String(asRecord(response.json).id);
+      await claim(codexId, deepId, "codex claims the long-history task");
+      response = await ctx.api("POST", `/api/tasks/${deepId}/supersede`, {
+        agentId: codexId,
+        body: {
+          reason: "provider_fallback",
+          errorClass: "model_window",
+          workspace: { latestChangeAt: new Date(Date.now() - 3_600_000).toISOString() },
+        },
+      });
+      expectStatus(response, [200], "supersede with a history past the limit");
+      const deep = asRecord(response.json);
+      expect(
+        deep.kind === "noFallback" &&
+          String(deep.failureReason).includes("the work's start there is unknown"),
+        `A long history hopped: ${String(deep.failureReason ?? deep.kind)}`,
+      );
+      expectStatus(
+        await ctx.api("POST", `/api/tasks/${deepId}/finish`, {
+          agentId: codexId,
+          body: { status: "completed", output: "done" },
+        }),
+        [200],
+        "finish the long-history task",
       );
 
       // ===== dashboard Retry keeps group continuation after a provider hop =====
