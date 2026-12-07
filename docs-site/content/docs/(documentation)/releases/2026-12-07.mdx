@@ -1,0 +1,136 @@
+---
+title: "Release Notes — Week of November 30 to December 7, 2026"
+description: "Agents submit whole task graphs in one atomic call and reopen failed work in place, admins build custom roles that shape the dashboard and approvals, Antigravity joins the harness lineup with a Settings > Models page to manage profiles and groups, and approvals reach Telegram, across 148 commits from v2.16.3 to v2.17.2."
+---
+
+This week the swarm grew up as a team platform: agents plan whole task graphs atomically and recover failures in place, admins decide who sees and approves what, and operators get more harness and model choice with faster task starts.
+
+148 commits landed across v2.16.4 to v2.17.2. Work that merged after the v2.17.2 tag is marked **on main after v2.17.2** inline.
+
+## Breaking Changes
+
+No commit is marked breaking, but five permission tightenings and two hidden-field changes can reject or change calls that worked last week.
+
+- **Setup scripts, repo exec config and extensions are admin-only.** Migration 406 drops the code-running verbs from stored custom roles, and creating repos now needs admin ([#3884](https://github.com/desplega-ai/agent-swarm/pull/3884)). Action: give admin to whoever manages setup scripts, repo exec settings or extensions.
+- **Approvals target RBAC roles, and a person's title replaces the free-text profile role** ([#3843](https://github.com/desplega-ai/agent-swarm/pull/3843), [#3907](https://github.com/desplega-ai/agent-swarm/pull/3907)). Approval creation now warns when a listed role cannot answer. Action: point approval role lists at RBAC role names.
+- **Config reads hide API-owned keys.** `GET /api/config/{id}` and the `get-config` / `list-config` MCP tools no longer return API-only rows, and `AGENT_SWARM_API_KEY` stays out of swarm config entirely ([#3845](https://github.com/desplega-ai/agent-swarm/pull/3845), [#3844](https://github.com/desplega-ai/agent-swarm/pull/3844)). Action: read those values from the API's environment.
+- **Task list paging is bounded.** `limit` accepts 0 to 1200 and `offset` at least 0 on `GET /api/tasks` ([#3825](https://github.com/desplega-ai/agent-swarm/pull/3825)). Action: page with `offset` instead of a negative or oversized `limit`.
+- **Task files and follow-ups check ownership.** A requester can no longer upload or delete files on, or attach follow-ups to, a task they do not own ([#3819](https://github.com/desplega-ai/agent-swarm/pull/3819)). Action: use an admin or operator key for cross-owner follow-ups.
+- **Model group writes and the Debug page are admin-only** ([#3961](https://github.com/desplega-ai/agent-swarm/pull/3961), [#3911](https://github.com/desplega-ai/agent-swarm/pull/3911), both on main after v2.17.2). Action: use an admin role to edit model groups.
+
+## Highlights
+
+### Plan a whole task graph in one call
+
+`POST /api/tasks/batch` and the `create-task-plan` MCP tool create 1 to 50 tasks in a single storage transaction. Tasks reference each other by symbolic plan keys, or depend on task UUIDs that already exist. Unknown keys, duplicates, cycles, external dependencies, models, profiles, routing and permissions are all validated before a single task is written, so a plan lands whole or not at all ([#3952](https://github.com/desplega-ai/agent-swarm/pull/3952)). Failure is now recoverable too: `POST /api/tasks/{id}/reopen` reopens a failed task in place, and the new `onDependencyFailed` policy chooses between `cascade` (the default) and `hold`, which keeps a dependent open so reopening and completing its failed dependency unblocks it ([#3951](https://github.com/desplega-ai/agent-swarm/pull/3951), [#3964](https://github.com/desplega-ai/agent-swarm/pull/3964)). Reopen refuses anything that is not failed, and refuses workflow-owned tasks. Batch plans accept `onDependencyFailed` too, and dependency enforcement, validation and `readyOnly` reads were hardened in the same round ([#3950](https://github.com/desplega-ai/agent-swarm/pull/3950)).
+
+A lead's multi-step plan stops being N racing `send-task` calls and a failure stops being a rebuild. See [the task graph docs](/docs/api-reference/tasks) and [task lifecycle](/docs/concepts/task-lifecycle).
+
+### Custom roles that shape the dashboard and approvals
+
+Admins now define roles in Settings > Roles: a level per product area plus a page list. A person sees only the pages their role lists, across the sidebar, Settings, Cmd+K and composer menus ([#3818](https://github.com/desplega-ai/agent-swarm/pull/3818), [#3850](https://github.com/desplega-ai/agent-swarm/pull/3850)). The Roles page ships with a role select on People and in invites, and new people get a configurable default role through `RBAC_DEFAULT_ROLE` ([#3842](https://github.com/desplega-ai/agent-swarm/pull/3842)). Approvals match RBAC roles instead of free-text labels ([#3843](https://github.com/desplega-ai/agent-swarm/pull/3843)).
+
+The hardening matters as much: a last-admin guard, in-transaction rechecks on writes, realtime sockets that recheck access on a role change, and `x-rbac` on every OpenAPI operation with a route sweep against every role ([#3907](https://github.com/desplega-ai/agent-swarm/pull/3907), [#3911](https://github.com/desplega-ai/agent-swarm/pull/3911), the latter on main after v2.17.2). Viewers can open apps and requesters can use them ([#3835](https://github.com/desplega-ai/agent-swarm/pull/3835)). Hiding a page is display-only: the server still decides every request. Docs: [team collaboration and permissions](/docs/features/team-collaboration#access-control-and-permissions).
+
+### Antigravity joins the harness lineup
+
+A native `agy` CLI adapter arrives with OAuth and CLI auth plus dashboard screens for accounts and model picking ([#3948](https://github.com/desplega-ai/agent-swarm/pull/3948)). Usage plans cover Google AI Ultra 5x and Gemini Enterprise and show the OAuth subscription, with a model-mismatch guard ([#3975](https://github.com/desplega-ai/agent-swarm/pull/3975), [#3969](https://github.com/desplega-ai/agent-swarm/pull/3969), both on main after v2.17.2). Docs: [harness providers](/docs/guides/harness-providers) and [Antigravity OAuth](/docs/api-reference/antigravity-oauth).
+
+### Manage model profiles and groups from Settings
+
+Settings > Models is now the place to edit model profiles ([#3817](https://github.com/desplega-ai/agent-swarm/pull/3817), shipped in v2.16.4) and model groups ([#3961](https://github.com/desplega-ai/agent-swarm/pull/3961), on main after v2.17.2). Profile and group reads report whether a row is still seed-managed or locally edited ([#3816](https://github.com/desplega-ai/agent-swarm/pull/3816)), so upgrades no longer silently overwrite intent. Docs: [models API](/docs/api-reference/models).
+
+### Start more tasks at once with parallel prep
+
+`RUNNER_PREP_CONCURRENCY` lets a worker prepare claimed tasks in parallel instead of one at a time ([#3867](https://github.com/desplega-ai/agent-swarm/pull/3867)). The production sweep in the configuration docs: the 20th task started after 59.5 s at 1 slot, 28.2 s at 2, 18.1 s at 4 and 14.6 s at 6, with no gain past 6, roughly 4x faster ([#3903](https://github.com/desplega-ai/agent-swarm/pull/3903), [#3885](https://github.com/desplega-ai/agent-swarm/pull/3885)). It is read live, no restart, and an agent-scope value overrides the global one. Docs: [configuration](/docs/ui/configuration) and [environment variables](/docs/reference/environment-variables).
+
+## Improvements
+
+**Approvals and chat**
+
+- **Telegram approval cards** with inline buttons, so approvals no longer need a Slack detour ([#3208](https://github.com/desplega-ai/agent-swarm/pull/3208), on main after v2.17.2). Docs: [human-in-the-loop gates](/docs/playbooks/patterns/hitl-gates).
+- **Rocket.Chat acknowledgements** land in the Chat SDK channel ([#3949](https://github.com/desplega-ai/agent-swarm/pull/3949)). Docs: [chat SDK](/docs/integrations/chat-sdk).
+- **Select questions take a free-text Other answer**, so a required choice no longer blocks a human with an option that does not fit ([#3919](https://github.com/desplega-ai/agent-swarm/pull/3919)).
+- **Slack channel discovery paginates** past the first page ([#3921](https://github.com/desplega-ai/agent-swarm/pull/3921)).
+- **Sessions follow-up replies render markdown tables in Slack** ([#3846](https://github.com/desplega-ai/agent-swarm/pull/3846)).
+
+**Extensions and integrations**
+
+- **`pre.credential.select` hook** filters and reorders pooled keys before a run picks one, so spend routes where you want it ([#3927](https://github.com/desplega-ai/agent-swarm/pull/3927)). Docs: [extensions](/docs/guides/extensions).
+- **`slack-agent-router` extension template** routes Slack messages to an agent by rule ([#3866](https://github.com/desplega-ai/agent-swarm/pull/3866)).
+- **MCP OAuth requests `offline_access` by default** and lets the dashboard choose scopes ([#3860](https://github.com/desplega-ai/agent-swarm/pull/3860)).
+- **Custom OpenAI Decisions base URL** for proxies and gateways ([#3904](https://github.com/desplega-ai/agent-swarm/pull/3904)).
+- **Amp ultra mode runs and prices on Claude Fable 5.2** ([#3947](https://github.com/desplega-ai/agent-swarm/pull/3947)).
+
+**Dashboard**
+
+- **Swarm Wrapped**, the year in review, and it is disabled in demo mode ([#3941](https://github.com/desplega-ai/agent-swarm/pull/3941), [#3989](https://github.com/desplega-ai/agent-swarm/pull/3989), the latter on main after v2.17.2).
+- **TV mode** for the swarm activity view ([#3938](https://github.com/desplega-ai/agent-swarm/pull/3938), [#3939](https://github.com/desplega-ai/agent-swarm/pull/3939)).
+- **Titles on the People page**, and onboarding asks admins how they heard about us ([#3873](https://github.com/desplega-ai/agent-swarm/pull/3873), [#3928](https://github.com/desplega-ai/agent-swarm/pull/3928)).
+- **`.html` attachments in the session composer** ([#3875](https://github.com/desplega-ai/agent-swarm/pull/3875)).
+
+**Workflows, memory and observability**
+
+- **A script run row per swarm-script workflow step**, so each step is inspectable on its own ([#3925](https://github.com/desplega-ai/agent-swarm/pull/3925)).
+- **Dreaming feeds measured procedure clusters into the scriptify lane** ([#3992](https://github.com/desplega-ai/agent-swarm/pull/3992), on main after v2.17.2). Docs: [dreaming](/docs/guides/dreaming).
+- **Hourly `org.activity` rollup** of script runs, human-in-the-loop requests and workflow steps ([#3659](https://github.com/desplega-ai/agent-swarm/pull/3659)).
+- **Helm: pool pods run under their own ServiceAccount** ([#3926](https://github.com/desplega-ai/agent-swarm/pull/3926)).
+
+**Performance (on main after v2.17.2 unless noted)**
+
+- **The API coalesces worker reads, skips no-op writes, gzips JSON, and caches preflights and assets** ([#3991](https://github.com/desplega-ai/agent-swarm/pull/3991)).
+- **The dashboard stops idle polling of large bodies** ([#3995](https://github.com/desplega-ai/agent-swarm/pull/3995)).
+- **Narrower session list read, batched Slack tree agent names** ([#3993](https://github.com/desplega-ai/agent-swarm/pull/3993)).
+- **The catalog refresh writes multi-row INSERTs** ([#3863](https://github.com/desplega-ai/agent-swarm/pull/3863), shipped in v2.16.4).
+
+## Bug Fixes
+
+**Tasks and scheduling**
+
+- **Fast reopen leaves no stale `active_sessions` row**, and batch plans accept `onDependencyFailed` ([#3964](https://github.com/desplega-ai/agent-swarm/pull/3964)).
+- **Dependency enforcement, validation, `readyOnly` reads and reviewing offers hardened** ([#3950](https://github.com/desplega-ai/agent-swarm/pull/3950)).
+- **Pool work keeps flowing after a requester hits their budget** instead of stalling the queue ([#3859](https://github.com/desplega-ai/agent-swarm/pull/3859)).
+- **A manual one-time schedule run is claimed before dispatch**, so a double submit cannot run twice ([#3893](https://github.com/desplega-ai/agent-swarm/pull/3893)).
+- **Pausing a schedule keeps pending one-time deadlines** ([#3871](https://github.com/desplega-ai/agent-swarm/pull/3871)).
+- **GitLab active tasks scope to the issue or merge request** ([#3983](https://github.com/desplega-ai/agent-swarm/pull/3983), on main after v2.17.2).
+- **Retrying a task keeps the model you picked** ([#3826](https://github.com/desplega-ai/agent-swarm/pull/3826)).
+
+**Workflows**
+
+- **A task step resumes only when its bound task row agrees** ([#3955](https://github.com/desplega-ai/agent-swarm/pull/3955)).
+- **Wait filters tell arrays from objects** ([#3914](https://github.com/desplega-ai/agent-swarm/pull/3914)).
+- **Retry validation resolves input aliases** ([#3895](https://github.com/desplega-ai/agent-swarm/pull/3895)).
+- **A failed schedule binding no longer takes healthy ones down with it** ([#3872](https://github.com/desplega-ai/agent-swarm/pull/3872)).
+- **The predicate deadline starts after sandbox setup** ([#3878](https://github.com/desplega-ai/agent-swarm/pull/3878)).
+- **Fan-out survives a portless retry** ([#3857](https://github.com/desplega-ai/agent-swarm/pull/3857)).
+- **A step whose checkpoint throws settles instead of re-running on every sweep** ([#3851](https://github.com/desplega-ai/agent-swarm/pull/3851)).
+
+**Security and access**
+
+- **Realtime sockets close when the user token behind them is revoked** ([#3833](https://github.com/desplega-ai/agent-swarm/pull/3833)).
+- **Agent-token key-status reports are accepted only for pools the agent holds** ([#3840](https://github.com/desplega-ai/agent-swarm/pull/3840)).
+- **Agent-token session writes scope to the caller in SQL** ([#3820](https://github.com/desplega-ai/agent-swarm/pull/3820)).
+- **Public pages default to a sandbox CSP with `nosniff`** ([#3929](https://github.com/desplega-ai/agent-swarm/pull/3929)).
+- **Completion memory skips tasks from untrusted senders** ([#3936](https://github.com/desplega-ai/agent-swarm/pull/3936)).
+- **MCP header resolution ignores API-owned config rows** ([#3847](https://github.com/desplega-ai/agent-swarm/pull/3847)).
+- **Workers drop API-only env keys at boot** ([#3922](https://github.com/desplega-ai/agent-swarm/pull/3922)).
+
+**Runtime and infrastructure**
+
+- **The API exits on SIGTERM** instead of hanging on keep-alive sockets ([#3839](https://github.com/desplega-ai/agent-swarm/pull/3839)).
+- **Proxy variables reach OpenCode and Gemini CLI** ([#3829](https://github.com/desplega-ai/agent-swarm/pull/3829)).
+- **Amp keeps its own error when stdin breaks on a dying process** ([#3876](https://github.com/desplega-ai/agent-swarm/pull/3876)).
+- **Statements after an aborted transaction are rejected** ([#3940](https://github.com/desplega-ai/agent-swarm/pull/3940)).
+- **Metric definitions survive PostgreSQL updates** ([#3930](https://github.com/desplega-ai/agent-swarm/pull/3930)).
+- **The bun install cache stays on the workspace volume**, so worktrees hardlink ([#3896](https://github.com/desplega-ai/agent-swarm/pull/3896)).
+- **Worker-owned dirs stay off the entrypoint's root PATH** ([#3917](https://github.com/desplega-ai/agent-swarm/pull/3917)).
+- **Root npm installs skip dependency lifecycle scripts** ([#3905](https://github.com/desplega-ai/agent-swarm/pull/3905)).
+- **The glab package is verified against a pinned SHA-256** ([#3852](https://github.com/desplega-ai/agent-swarm/pull/3852)).
+
+**Dashboard and Sessions**
+
+- **Threads started by the Lead appear in the session tree** ([#3838](https://github.com/desplega-ai/agent-swarm/pull/3838)).
+- **The composer mention list is wider and tells similar rows apart** ([#3831](https://github.com/desplega-ai/agent-swarm/pull/3831)).
+- **Slack code stays inside its thread message in Sessions prompts** ([#3874](https://github.com/desplega-ai/agent-swarm/pull/3874)).
+- **Person detail stays out of the persisted query cache** ([#3901](https://github.com/desplega-ai/agent-swarm/pull/3901)).
+- **Streamdown popup close buttons clear the header** ([#3960](https://github.com/desplega-ai/agent-swarm/pull/3960)).
