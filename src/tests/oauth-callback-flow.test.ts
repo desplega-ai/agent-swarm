@@ -407,6 +407,31 @@ describe("step-4 security hardening", () => {
     }
   });
 
+  test("app-write rejects a private-host revocationUrl (SSRF, production)", async () => {
+    const saved = process.env.NODE_ENV;
+    process.env.NODE_ENV = "production";
+    try {
+      const res = await fetch(`${appBase}/api/oauth-apps`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-agent-id": LEAD_ID },
+        body: JSON.stringify({
+          provider: "sec-revoke",
+          clientId: "c",
+          clientSecret: "s",
+          authorizeUrl: "https://oauth.example.test/authorize",
+          tokenUrl: "https://oauth.example.test/token",
+          revocationUrl: "http://127.0.0.1/revoke",
+          scopes: [],
+        }),
+      });
+      expect(res.status).toBe(400);
+      expect(await getOAuthAppIdByProvider("sec-revoke")).toBeNull();
+    } finally {
+      if (saved === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = saved;
+    }
+  });
+
   test("captureIdentity fails closed on a private-host userinfo URL", async () => {
     const saved = process.env.NODE_ENV;
     process.env.NODE_ENV = "production";
