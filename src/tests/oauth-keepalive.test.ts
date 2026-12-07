@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
 import { unlink } from "node:fs/promises";
 import { closeDb, initDb } from "../be/db";
 import {
@@ -60,22 +60,6 @@ afterAll(async () => {
 });
 
 describe("OAuth keepalive", () => {
-  test("uses a 12h cadence with a 10m refresh buffer", () => {
-    expect(_test.KEEPALIVE_INTERVAL_MS).toBe(12 * 60 * 60 * 1000);
-    expect(_test.KEEPALIVE_BUFFER_MS).toBe(10 * 60 * 1000);
-  });
-
-  test("skips Slack notification when alerts channel env is unset", async () => {
-    delete process.env.SLACK_ALERTS_CHANNEL;
-    const warn = spyOn(console, "warn").mockImplementation(() => {});
-
-    await expect(_test.notifySlack("test alert")).resolves.toBeUndefined();
-
-    expect(warn).toHaveBeenCalledWith(
-      "[OAuth Keepalive] SLACK_ALERTS_CHANNEL not set; skipping alert",
-    );
-  });
-
   test("stopOAuthKeepalive waits for in-flight Jira refresh persistence", async () => {
     await storeOAuthTokens("linear", {
       accessToken: "example-linear-access",

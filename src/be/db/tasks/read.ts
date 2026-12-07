@@ -25,6 +25,7 @@ import type {
   RoutingAffinity,
   RoutingReason,
   RoutingSource,
+  TaskDependencyFailurePolicy,
   TaskSlackParticipants,
   TaskStatusKind,
 } from "../../../types";
@@ -47,7 +48,6 @@ import { getStorage } from "../../storage";
 import { getAgentById } from "../agents";
 
 type TaskReadDependencies = {
-  checkDependencies: (taskId: string) => Promise<{ ready: boolean; blockedBy: string[] }>;
   assetKeyPrefixPattern: (input: string) => string;
   previewText: (text: string | null | undefined, maxChars: number) => string;
 };
@@ -172,6 +172,11 @@ function taskPreview(task: TaskPreviewSource["task"]): string {
   return dependencies.previewText(text, TASK_PREVIEW_LENGTH);
 }
 
+/** Unknown or NULL policy reads as the default "cascade". */
+function parseOnDependencyFailed(value: string | null | undefined): TaskDependencyFailurePolicy {
+  return value === "hold" ? "hold" : "cascade";
+}
+
 /** A kind this build does not know (written by a newer one) reads as unknown. */
 function parseStatusKind(value: string | null | undefined): TaskStatusKind | undefined {
   const parsed = TaskStatusKindSchema.safeParse(value);
@@ -269,6 +274,9 @@ export function rowToAgentTask(row: AgentTaskRow): AgentTask {
     tags: row.tags ? JSON.parse(row.tags) : [],
     priority: row.priority ?? 50,
     dependsOn: row.dependsOn ? JSON.parse(row.dependsOn) : [],
+    onDependencyFailed: parseOnDependencyFailed(row.onDependencyFailed),
+    claimEpoch: row.claimEpoch ?? 0,
+    reopenCount: row.reopenCount ?? 0,
     offeredTo: row.offeredTo ?? undefined,
     offeredAt: row.offeredAt ?? undefined,
     acceptedAt: row.acceptedAt ?? undefined,
@@ -754,6 +762,7 @@ function toListFilters(filters: TaskFilters | undefined): TaskListFilters {
     search: filters?.search,
     unassigned: filters?.unassigned,
     offeredTo: filters?.offeredTo,
+    readyOnly: filters?.readyOnly,
     taskType: filters?.taskType,
     tags: filters?.tags,
     scheduleId: filters?.scheduleId,
@@ -801,43 +810,23 @@ export async function getAllTasks(
     return rows.map(rowToAgentTaskTimelineItem);
   }
 
-  // Filter for ready tasks (dependencies met) if requested. Both the full and
-  // the slim row shapes carry `id` + `dependsOn`, so the same predicate works.
-  const filterReady = async <T extends { id: string; dependsOn: string[] }>(
-    items: T[],
-  ): Promise<T[]> => {
-    const readyFlags = await Promise.all(
-      items.map(async (task) => {
-        if (!task.dependsOn || task.dependsOn.length === 0) return true;
-        return (await dependencies.checkDependencies(task.id)).ready;
-      }),
-    );
-    return items.filter((_, i) => readyFlags[i]);
-  };
-
   if (opts?.slim) {
     const rows = await tasksRepo().listTasks(listFilters, page, "slim");
-    let tasks = rows.map((row) => ({
+    return rows.map((row) => ({
       ...rowToAgentTaskSummary(row),
       runModel: row.runModel ?? undefined,
     }));
-    if (filters?.readyOnly) tasks = await filterReady(tasks);
-    return tasks;
   }
 
   const rows = await tasksRepo().listTasks(listFilters, page, "full");
-  let tasks = rows.map(rowToAgentTask);
-  if (filters?.readyOnly) tasks = await filterReady(tasks);
-  return tasks;
+  return rows.map(rowToAgentTask);
 }
 
 /**
  * Get total count of tasks matching the given filters (ignoring limit).
  * Used alongside getAllTasks to display accurate total counts in UI.
  */
-export async function getTasksCount(
-  filters?: Omit<TaskFilters, "limit" | "readyOnly">,
-): Promise<number> {
+export async function getTasksCount(filters?: Omit<TaskFilters, "limit">): Promise<number> {
   return tasksRepo().countTasks(toListFilters(filters));
 }
 

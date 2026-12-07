@@ -1,12 +1,12 @@
 import { ChevronDown, ChevronRight, CornerDownRight, Ellipsis, Home } from "lucide-react";
 import { Fragment, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { useAgent } from "@/api/hooks/use-agents";
+import { useAgentSummary } from "@/api/hooks/use-agents";
 import { useApprovalRequest } from "@/api/hooks/use-approval-requests";
 import { useApp } from "@/api/hooks/use-apps";
 import { useMcpServer } from "@/api/hooks/use-mcp-servers";
 import { useMetricDefinition } from "@/api/hooks/use-metric-definitions";
-import { usePage } from "@/api/hooks/use-pages";
+import { usePageMeta } from "@/api/hooks/use-pages";
 import { useRbacRoles } from "@/api/hooks/use-rbac-roles";
 import { useRepo } from "@/api/hooks/use-repos";
 import { useScheduledTask } from "@/api/hooks/use-schedules";
@@ -208,13 +208,13 @@ export function Breadcrumbs() {
   // `usePage` / `useUser` accept `string | undefined`; the rest
   // accept `string` and disable themselves on a falsy id. Pass `""` uniformly.
   const pageId = parent === "pages" && detailId ? detailId : undefined;
-  const { data: pageMeta } = usePage(pageId);
+  const { data: pageMeta } = usePageMeta(pageId);
 
   const personId = parent === "people" && detailId ? detailId : undefined;
   const { data: personMeta } = useUser(personId);
 
   const { data: appMeta } = useApp(idFor("apps") || undefined);
-  const { data: agentMeta } = useAgent(idFor("agents"));
+  const agentMeta = useAgentSummary(idFor("agents"));
   const { data: workflowMeta } = useWorkflow(idFor("workflows"));
   // A run has no name of its own; label it by its workflow, not its id.
   const { data: workflowRunMeta } = useWorkflowRun(idFor("workflow-runs"));

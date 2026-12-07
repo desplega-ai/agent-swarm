@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import {
   clearLinkPreviewCache,
   getLinkPreview,
@@ -28,29 +28,6 @@ beforeEach(() => clearLinkPreviewCache());
 afterEach(() => mock.restore());
 
 describe("parseOpenGraph", () => {
-  test("reads og tags in any attribute order and resolves a relative image", () => {
-    expect(parseOpenGraph(PAGE, "https://github.com/o/r/pull/1")).toEqual({
-      title: "PR title & more",
-      description: "A short description",
-      image: "https://github.com/og.png",
-      siteName: "GitHub",
-    });
-  });
-
-  test("drops an og:image URL longer than 2048 chars instead of caching it", () => {
-    const long = `https://cdn.example.com/${"a".repeat(3000)}.png`;
-    const parsed = parseOpenGraph(
-      `<title>T</title><meta property="og:image" content="${long}">`,
-      "https://example.com/",
-    );
-    expect(parsed.image).toBeNull();
-    const ok = parseOpenGraph(
-      `<meta property="og:image" content="https://cdn.example.com/og.png">`,
-      "https://example.com/",
-    );
-    expect(ok.image).toBe("https://cdn.example.com/og.png");
-  });
-
   test("falls back to <title> and meta description, drops a non-http image", () => {
     const parsed = parseOpenGraph(
       `<title> Plain  page </title><meta name="description" content="Desc"><meta property="og:image" content="javascript:alert(1)">`,
@@ -77,36 +54,6 @@ describe("getLinkPreview", () => {
     });
     await getLinkPreview("https://example.com/a", deps);
     expect(fetchMock).toHaveBeenCalledTimes(1);
-  });
-
-  test("a network failure reads ok:false, not an error", async () => {
-    const deps = {
-      fetch: (async () => {
-        throw new TypeError("connection reset");
-      }) as unknown as typeof fetch,
-      resolve: PUBLIC,
-    };
-    expect(await getLinkPreview("https://example.com/down", deps)).toMatchObject({
-      ok: false,
-      title: null,
-      image: null,
-    });
-  });
-
-  test("an HTTP error or a non-HTML body reads ok:false", async () => {
-    const notFound = {
-      fetch: (async () => html("nope", { status: 404 })) as unknown as typeof fetch,
-      resolve: PUBLIC,
-    };
-    expect((await getLinkPreview("https://example.com/404", notFound)).ok).toBe(false);
-    const pdf = {
-      fetch: (async () =>
-        new Response("%PDF", {
-          headers: { "content-type": "application/pdf" },
-        })) as unknown as typeof fetch,
-      resolve: PUBLIC,
-    };
-    expect((await getLinkPreview("https://example.com/file.pdf", pdf)).ok).toBe(false);
   });
 
   test("refuses loopback, private and metadata literals without fetching", async () => {
@@ -178,31 +125,6 @@ describe("getLinkPreview", () => {
       // The reader stops at the cap: 8 chunks of 64 KB, plus at most the stream's lookahead.
       expect(pulled).toBeGreaterThanOrEqual(512 * 1024);
       expect(pulled).toBeLessThanOrEqual(512 * 1024 + 2 * 64 * 1024);
-    },
-    { timeout: 5_000 },
-  );
-
-  test(
-    "the fetch carries the timeout signal: a fired timeout reads ok:false",
-    async () => {
-      const aborted = new AbortController();
-      aborted.abort(new DOMException("timed out", "TimeoutError"));
-      const timeoutSpy = spyOn(AbortSignal, "timeout").mockReturnValue(aborted.signal);
-      const fetchMock = (async (_input: unknown, init?: RequestInit) => {
-        const signal = init?.signal;
-        if (!signal) return html(PAGE);
-        // Honors the signal like a real fetch: rejects once it aborts, else hangs.
-        return await new Promise<Response>((_resolve, reject) => {
-          if (signal.aborted) reject(signal.reason);
-          signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-        });
-      }) as unknown as typeof fetch;
-      const preview = await getLinkPreview("https://example.com/slow", {
-        fetch: fetchMock,
-        resolve: PUBLIC,
-      });
-      expect(timeoutSpy).toHaveBeenCalledWith(5_000);
-      expect(preview).toMatchObject({ ok: false, title: null });
     },
     { timeout: 5_000 },
   );

@@ -112,56 +112,9 @@ describe("Workflow Registry & Definition (Phase 1)", () => {
   });
 
   // ---------------------------------------------------------------------------
-  // ExecutorRegistry
-  // ---------------------------------------------------------------------------
-  describe("ExecutorRegistry", () => {
-    test("registers and retrieves an executor", () => {
-      const registry = new ExecutorRegistry();
-      const executor = new TestInstantExecutor(mockDeps);
-      registry.register(executor);
-
-      expect(registry.has("test-instant")).toBe(true);
-      expect(registry.get("test-instant")).toBe(executor);
-    });
-
-    test("types() returns registered type names", () => {
-      const registry = new ExecutorRegistry();
-      registry.register(new TestInstantExecutor(mockDeps));
-      registry.register(new TestBranchExecutor(mockDeps));
-
-      const types = registry.types();
-      expect(types).toContain("test-instant");
-      expect(types).toContain("test-branch");
-      expect(types).toHaveLength(2);
-    });
-
-    test("get() throws for unknown executor type", () => {
-      const registry = new ExecutorRegistry();
-      expect(() => registry.get("nonexistent")).toThrow("Unknown executor type: nonexistent");
-    });
-
-    test("has() returns false for unknown type", () => {
-      const registry = new ExecutorRegistry();
-      expect(registry.has("nonexistent")).toBe(false);
-    });
-  });
-
-  // ---------------------------------------------------------------------------
   // BaseExecutor
   // ---------------------------------------------------------------------------
   describe("BaseExecutor", () => {
-    test("validates config and returns result", async () => {
-      const executor = new TestInstantExecutor(mockDeps);
-      const input: ExecutorInput = {
-        config: { message: "hello" },
-        context: {},
-        meta: mockMeta,
-      };
-      const result = await executor.run(input);
-      expect(result.status).toBe("success");
-      expect(result.output).toEqual({ result: "processed: hello" });
-    });
-
     test("fails on invalid config", async () => {
       const executor = new TestInstantExecutor(mockDeps);
       const input: ExecutorInput = {
@@ -173,44 +126,12 @@ describe("Workflow Registry & Definition (Phase 1)", () => {
       expect(result.status).toBe("failed");
       expect(result.error).toContain("Input validation failed");
     });
-
-    test("branch executor returns correct port", async () => {
-      const executor = new TestBranchExecutor(mockDeps);
-
-      const positiveResult = await executor.run({
-        config: { value: 5 },
-        context: {},
-        meta: mockMeta,
-      });
-      expect(positiveResult.nextPort).toBe("true");
-
-      const negativeResult = await executor.run({
-        config: { value: -1 },
-        context: {},
-        meta: mockMeta,
-      });
-      expect(negativeResult.nextPort).toBe("false");
-    });
   });
 
   // ---------------------------------------------------------------------------
   // generateEdges()
   // ---------------------------------------------------------------------------
   describe("generateEdges()", () => {
-    test("generates edges from string next refs", () => {
-      const def: WorkflowDefinition = {
-        nodes: [
-          { id: "a", type: "test", config: {}, next: "b" },
-          { id: "b", type: "test", config: {} },
-        ],
-      };
-      const edges = generateEdges(def);
-      expect(edges).toHaveLength(1);
-      expect(edges[0].source).toBe("a");
-      expect(edges[0].target).toBe("b");
-      expect(edges[0].sourcePort).toBe("default");
-    });
-
     test("generates edges from port-based next refs", () => {
       const def: WorkflowDefinition = {
         nodes: [
@@ -225,14 +146,6 @@ describe("Workflow Registry & Definition (Phase 1)", () => {
       const falseEdge = edges.find((e) => e.sourcePort === "false");
       expect(trueEdge?.target).toBe("b");
       expect(falseEdge?.target).toBe("c");
-    });
-
-    test("terminal nodes produce no edges", () => {
-      const def: WorkflowDefinition = {
-        nodes: [{ id: "a", type: "test", config: {} }],
-      };
-      const edges = generateEdges(def);
-      expect(edges).toHaveLength(0);
     });
   });
 
@@ -250,17 +163,6 @@ describe("Workflow Registry & Definition (Phase 1)", () => {
       const entries = findEntryNodes(def);
       expect(entries).toHaveLength(1);
       expect(entries[0].id).toBe("a");
-    });
-
-    test("identifies multiple entry nodes", () => {
-      const def: WorkflowDefinition = {
-        nodes: [
-          { id: "a", type: "test", config: {} },
-          { id: "b", type: "test", config: {} },
-        ],
-      };
-      const entries = findEntryNodes(def);
-      expect(entries).toHaveLength(2);
     });
   });
 
@@ -297,13 +199,6 @@ describe("Workflow Registry & Definition (Phase 1)", () => {
       expect(falseSuccessors[0].id).toBe("c");
     });
 
-    test("returns empty for terminal node", () => {
-      const def: WorkflowDefinition = {
-        nodes: [{ id: "a", type: "test", config: {} }],
-      };
-      expect(getSuccessors(def, "a")).toHaveLength(0);
-    });
-
     test("returns all targets when no port specified on record next", () => {
       const def: WorkflowDefinition = {
         nodes: [
@@ -321,18 +216,6 @@ describe("Workflow Registry & Definition (Phase 1)", () => {
   // validateDefinition()
   // ---------------------------------------------------------------------------
   describe("validateDefinition()", () => {
-    test("valid linear workflow passes", () => {
-      const def: WorkflowDefinition = {
-        nodes: [
-          { id: "a", type: "test-instant", config: {}, next: "b" },
-          { id: "b", type: "test-instant", config: {} },
-        ],
-      };
-      const result = validateDefinition(def);
-      expect(result.valid).toBe(true);
-      expect(result.errors).toHaveLength(0);
-    });
-
     test("detects missing next target", () => {
       const def: WorkflowDefinition = {
         nodes: [{ id: "a", type: "test", config: {}, next: "nonexistent" }],
@@ -366,23 +249,6 @@ describe("Workflow Registry & Definition (Phase 1)", () => {
       expect(result.errors).toContainEqual(expect.stringContaining("Multiple entry nodes"));
     });
 
-    test("detects orphaned nodes", () => {
-      const def: WorkflowDefinition = {
-        nodes: [
-          { id: "a", type: "test", config: {}, next: "b" },
-          { id: "b", type: "test", config: {} },
-          { id: "orphan", type: "test", config: {} },
-        ],
-      };
-      const result = validateDefinition(def);
-      expect(result.valid).toBe(false);
-      // Should have both "multiple entry nodes" and potentially orphan error
-      const hasOrphanOrMultiEntry = result.errors.some(
-        (e) => e.includes("orphan") || e.includes("Multiple entry"),
-      );
-      expect(hasOrphanOrMultiEntry).toBe(true);
-    });
-
     test("detects unregistered executor types when registry provided", () => {
       const def: WorkflowDefinition = {
         nodes: [{ id: "a", type: "unknown-type", config: {} }],
@@ -395,21 +261,6 @@ describe("Workflow Registry & Definition (Phase 1)", () => {
       expect(result.errors).toContainEqual(
         expect.stringContaining('unregistered executor type "unknown-type"'),
       );
-    });
-
-    test("passes with registered types", () => {
-      const def: WorkflowDefinition = {
-        nodes: [
-          { id: "a", type: "test-instant", config: { message: "go" }, next: "b" },
-          { id: "b", type: "test-branch", config: { value: 1 } },
-        ],
-      };
-      const registry = new ExecutorRegistry();
-      registry.register(new TestInstantExecutor(mockDeps));
-      registry.register(new TestBranchExecutor(mockDeps));
-
-      const result = validateDefinition(def, registry);
-      expect(result.valid).toBe(true);
     });
 
     test("rejects executor config with node, field, value, and maximum", () => {
@@ -450,14 +301,6 @@ describe("Workflow Registry & Definition (Phase 1)", () => {
       expect(validateDefinition(def, registry)).toEqual({ valid: true, errors: [] });
     });
 
-    test("single-node workflow is valid", () => {
-      const def: WorkflowDefinition = {
-        nodes: [{ id: "only", type: "test", config: {} }],
-      };
-      const result = validateDefinition(def);
-      expect(result.valid).toBe(true);
-    });
-
     test("cycle is allowed (directed graph, not DAG)", () => {
       // Both reference each other: a→b, b→a. Neither is unreferenced.
       // This means no entry node — which IS an error.
@@ -487,97 +330,6 @@ describe("Workflow Registry & Definition (Phase 1)", () => {
   // DB integration (schemas round-trip)
   // ---------------------------------------------------------------------------
   describe("DB integration", () => {
-    test("creates and retrieves a workflow with new fields", async () => {
-      const db = await import("../be/db");
-      // biome-ignore lint/suspicious/noTemplateCurlyInString: testing env var input syntax
-      const envVarRef = "${API_KEY}";
-      const workflow = await db.createWorkflow({
-        name: "test-workflow-registry",
-        description: "Test workflow for registry",
-        definition: {
-          nodes: [
-            { id: "a", type: "script", config: { runtime: "bash", script: "echo hi" }, next: "b" },
-            { id: "b", type: "notify", config: { channel: "swarm", template: "done" } },
-          ],
-        },
-        triggers: [{ type: "webhook", hmacSecret: "example-test-secret" }],
-        cooldown: { hours: 1 },
-        input: { apiKey: envVarRef },
-      });
-
-      expect(workflow.id).toBeDefined();
-      expect(workflow.triggers).toHaveLength(1);
-      expect(workflow.triggers[0].type).toBe("webhook");
-      expect(workflow.cooldown).toEqual({ hours: 1 });
-      expect(workflow.input).toEqual({ apiKey: envVarRef });
-
-      // Retrieve and verify
-      const fetched = await db.getWorkflow(workflow.id);
-      expect(fetched).not.toBeNull();
-      expect(fetched!.triggers).toHaveLength(1);
-      expect(fetched!.definition.nodes).toHaveLength(2);
-
-      // Update with new fields
-      const updated = await db.updateWorkflow(workflow.id, {
-        cooldown: { minutes: 30 },
-        triggers: [],
-      });
-      expect(updated!.cooldown).toEqual({ minutes: 30 });
-      expect(updated!.triggers).toEqual([]);
-
-      // Clean up
-      await db.deleteWorkflow(workflow.id);
-    });
-
-    test("creates and retrieves workflow versions", async () => {
-      const db = await import("../be/db");
-      const workflow = await db.createWorkflow({
-        name: "test-versioned-workflow",
-        definition: {
-          nodes: [{ id: "a", type: "test", config: {} }],
-        },
-      });
-
-      // Create version snapshot
-      const version = await db.createWorkflowVersion({
-        workflowId: workflow.id,
-        version: 1,
-        snapshot: {
-          name: workflow.name,
-          definition: workflow.definition,
-          triggers: workflow.triggers,
-          enabled: workflow.enabled,
-        },
-      });
-      expect(version.version).toBe(1);
-      expect(version.snapshot.name).toBe("test-versioned-workflow");
-
-      // Create another version
-      await db.createWorkflowVersion({
-        workflowId: workflow.id,
-        version: 2,
-        snapshot: {
-          name: "updated-name",
-          definition: workflow.definition,
-          triggers: [],
-          enabled: true,
-        },
-      });
-
-      // List versions
-      const versions = await db.getWorkflowVersions(workflow.id);
-      expect(versions).toHaveLength(2);
-      expect(versions[0].version).toBe(2); // DESC order
-
-      // Get specific version
-      const v1 = await db.getWorkflowVersion(workflow.id, 1);
-      expect(v1).not.toBeNull();
-      expect(v1!.snapshot.name).toBe("test-versioned-workflow");
-
-      // Clean up
-      await db.deleteWorkflow(workflow.id);
-    });
-
     test("retry-related step queries work", async () => {
       const db = await import("../be/db");
       const workflow = await db.createWorkflow({

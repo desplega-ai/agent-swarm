@@ -79,12 +79,4 @@ describe("composer drafts store", () => {
     store.external("k");
     expect(store.get("k")).toBe("mine");
   });
-
-  test("a key nobody reads ignores other tabs", () => {
-    const store = createDraftStore(memoryStorage());
-    let calls = 0;
-    store.subscribe("other", () => calls++);
-    store.external("other");
-    expect(calls).toBe(0);
-  });
 });

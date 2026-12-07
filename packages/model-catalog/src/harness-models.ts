@@ -45,8 +45,114 @@ export function harnessCatalogSection(harness: string): "anthropic" | "openai" |
  */
 export function isHarnessModelJudged(harness: string | null | undefined): boolean {
   return (
-    !!harness && (harnessCatalogSection(harness) !== null || harness === "grok" || harness === "fx")
+    !!harness &&
+    (harnessCatalogSection(harness) !== null ||
+      harness === "grok" ||
+      harness === "fx" ||
+      harness === "antigravity")
   );
+}
+
+/**
+ * First-party and hosted models offered by Google's native Antigravity CLI
+ * (`agy models`). Models also found in models.dev (`google`, `anthropic`) pick
+ * up cost and context metadata from the catalog; entries not yet listed in
+ * models.dev remain selectable in pickers with their known effort levels.
+ */
+export interface AntigravityCatalogModel {
+  readonly id: string;
+  readonly label: string;
+  readonly vendor: "google" | "anthropic";
+  readonly reasoningLevels: ReadonlyArray<"low" | "medium" | "high" | "xhigh" | "max">;
+  readonly contextWindow: number;
+}
+
+export const ANTIGRAVITY_MODELS: readonly AntigravityCatalogModel[] = [
+  {
+    id: "gemini-4-neon",
+    label: "Gemini 4 Neon",
+    vendor: "google",
+    reasoningLevels: ["low", "medium", "high", "xhigh"],
+    contextWindow: 1_000_000,
+  },
+  {
+    id: "gemini-4-carbon",
+    label: "Gemini 4 Carbon",
+    vendor: "google",
+    reasoningLevels: ["low", "medium", "high"],
+    contextWindow: 1_000_000,
+  },
+  {
+    id: "gemini-4-hydrogen",
+    label: "Gemini 4 Hydrogen",
+    vendor: "google",
+    reasoningLevels: ["low", "medium", "high", "xhigh"],
+    contextWindow: 1_000_000,
+  },
+  {
+    id: "gemini-pro-orchestrator-neon",
+    label: "Orchestrator (Neon)",
+    vendor: "google",
+    reasoningLevels: [],
+    contextWindow: 1_000_000,
+  },
+  {
+    id: "gemini-pro-orchestrator",
+    label: "Orchestrator (Carbon)",
+    vendor: "google",
+    reasoningLevels: [],
+    contextWindow: 1_000_000,
+  },
+  {
+    id: "gemini-pro-orchestrator-argon",
+    label: "Orchestrator (Argon)",
+    vendor: "google",
+    reasoningLevels: [],
+    contextWindow: 1_000_000,
+  },
+  {
+    id: "claude-opus-5-5",
+    label: "Claude Opus 5.5",
+    vendor: "anthropic",
+    reasoningLevels: ["low", "medium", "high"],
+    contextWindow: 200_000,
+  },
+  {
+    id: "claude-sonnet-5-5",
+    label: "Claude Sonnet 5.5",
+    vendor: "anthropic",
+    reasoningLevels: ["low", "medium", "high"],
+    contextWindow: 200_000,
+  },
+] as const;
+
+const ANTIGRAVITY_PREFIX_RE = /^(google|anthropic)\//i;
+const ANTIGRAVITY_EFFORT_SUFFIX_RE = /-(low|medium|high|xhigh|max)$/i;
+
+/**
+ * Strip an optional `google/` or `anthropic/` catalog prefix so `agy --model`
+ * receives the bare slug it expects (e.g. `google/gemini-4-neon` -> `gemini-4-neon`).
+ */
+export function normalizeAntigravityModel(model: string): string {
+  return model.trim().replace(ANTIGRAVITY_PREFIX_RE, "");
+}
+
+/**
+ * Base Antigravity model id with any legacy effort suffix stripped
+ * (`gemini-4-neon-high` -> `gemini-4-neon`).
+ */
+export function antigravityBaseModelId(model: string): string {
+  return normalizeAntigravityModel(model).replace(ANTIGRAVITY_EFFORT_SUFFIX_RE, "");
+}
+
+/** True when a bare model id is in Antigravity's native Gemini or hosted Claude lineup. */
+export function isAntigravityModelId(model: string): boolean {
+  const bare = normalizeAntigravityModel(model).toLowerCase();
+  if (!bare || bare.includes("/")) return false;
+  if (bare.startsWith("gemini-")) return true;
+  if (bare.startsWith("claude-opus-") || bare.startsWith("claude-sonnet-")) return true;
+  const base = bare.replace(ANTIGRAVITY_EFFORT_SUFFIX_RE, "");
+  return ANTIGRAVITY_MODELS.some((m) => m.id === bare || m.id === base);
 }
 
 /** Where the fx harness sends a model: the fx provider, the id fx gets and the key it reads. */
@@ -288,6 +394,7 @@ export function harnessModelMismatch(
   }
   if (harness === "grok") return grokModelMismatch(model, sections, context);
   if (harness === "fx") return fxModelMismatch(model, sections, context);
+  if (harness === "antigravity") return antigravityModelMismatch(model, sections, context);
   const section = harness ? harnessCatalogSection(harness) : null;
   if (!harness || !section) return null;
   const id = model.trim().replace(CONTEXT_SUFFIX_RE, "");
@@ -323,6 +430,7 @@ export function harnessModelMismatch(
     if (name === section) continue;
     if (other?.models && Object.hasOwn(other.models, bare)) return fail();
   }
+  if (isAntigravityGoogleModel(bare)) return fail();
   return null;
 }
 
@@ -356,6 +464,7 @@ function grokModelMismatch(
     if (name === "xai") continue;
     if (other?.models && Object.hasOwn(other.models, bare)) return fail();
   }
+  if (isAntigravityGoogleModel(bare)) return fail();
   return null;
 }
 
@@ -398,7 +507,65 @@ function fxModelMismatch(
       );
     }
   }
+  if (isAntigravityGoogleModel(id)) {
+    return fail(
+      `A bare id runs on OpenAI (OPENAI_API_KEY), and "${id}" is a Google Antigravity model, not openai. ${FX_ROUTES_HINT}`,
+    );
+  }
   return null;
+}
+
+/**
+ * The antigravity harness runs Google Gemini models (via Google OAuth or
+ * GEMINI_API_KEY) and Antigravity-hosted Claude models (via Google OAuth).
+ * Bare Gemini/Claude ids (or `google/` / `anthropic/` qualified forms) and
+ * unknown custom ids pass; other vendors' namespaces, aliases or catalog ids fail.
+ */
+function antigravityModelMismatch(
+  model: string,
+  sections: HarnessCatalogSections,
+  context: { agentName?: string | null; agentId?: string | null },
+): string | null {
+  const id = model.trim();
+  if (!id) return null;
+  const agent = context.agentId
+    ? ` of agent "${context.agentName ?? context.agentId}" (${context.agentId})`
+    : "";
+  const examples = ANTIGRAVITY_MODELS.slice(0, 6)
+    .map((m) => m.id)
+    .join(", ");
+  const fail = () =>
+    `Model "${id}" does not run on the antigravity harness${agent}. The antigravity harness accepts Gemini and Antigravity-hosted Claude models (for example: ${examples}). Use modelTier (smol, regular, smart, ultra) for portable intent, or omit model and let the assignee resolve it.`;
+  if (isAlias(id)) {
+    const parsed = parseAlias(id);
+    if (!parsed) return null;
+    return parsed.kind === "anthropic" ? null : fail();
+  }
+  const bare = normalizeAntigravityModel(id);
+  if (!bare || bare.includes("/")) return fail();
+  if (isAntigravityModelId(bare)) return null;
+  const base = antigravityBaseModelId(bare);
+  if (
+    Object.hasOwn(sections.google?.models ?? {}, bare) ||
+    Object.hasOwn(sections.google?.models ?? {}, base)
+  ) {
+    return null;
+  }
+  for (const [name, other] of Object.entries(sections)) {
+    if (name === "google" || !other?.models) continue;
+    if (
+      Object.hasOwn(other.models, bare) ||
+      (name === "anthropic" && isClaudeShortname(bare, other))
+    ) {
+      return fail();
+    }
+  }
+  return null;
+}
+
+function isAntigravityGoogleModel(id: string): boolean {
+  const base = antigravityBaseModelId(id).toLowerCase();
+  return ANTIGRAVITY_MODELS.some((m) => m.vendor === "google" && m.id === base);
 }
 
 function isClaudeShortname(

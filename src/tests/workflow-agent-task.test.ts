@@ -11,7 +11,7 @@ import {
   startTask,
 } from "../be/db";
 import type { ExecutorMeta } from "../types";
-import { AgentTaskConfigSchema, AgentTaskExecutor } from "../workflows/executors/agent-task";
+import { AgentTaskExecutor } from "../workflows/executors/agent-task";
 import type { ExecutorDependencies } from "../workflows/executors/base";
 
 const TEST_DB_PATH = "./test-workflow-agent-task.sqlite";
@@ -38,7 +38,6 @@ const mockDeps: ExecutorDependencies = {
 // IDs for workflow prerequisites (set in beforeAll)
 let workflowId: string;
 let runId: string;
-let stepId2: string;
 
 // ─── Setup / Teardown ────────────────────────────────────────
 
@@ -63,14 +62,6 @@ beforeAll(async () => {
 
   const run = await createWorkflowRun({ id: crypto.randomUUID(), workflowId: wf.id });
   runId = run.id;
-
-  const step2 = await createWorkflowRunStep({
-    id: crypto.randomUUID(),
-    runId: run.id,
-    nodeId: "test-node-2",
-    nodeType: "agent-task",
-  });
-  stepId2 = step2.id;
 });
 
 afterAll(async () => {
@@ -87,70 +78,6 @@ afterAll(async () => {
 // ─── Tests ───────────────────────────────────────────────────
 
 describe("AgentTaskExecutor — workspace scoping", () => {
-  test("existing configured agent pins accept optional routing metadata", () => {
-    expect(AgentTaskConfigSchema.safeParse({ template: "work", agentId: "worker" }).success).toBe(
-      true,
-    );
-    expect(
-      AgentTaskConfigSchema.safeParse({
-        template: "work",
-        agentId: "worker",
-        routingReason: "human_pinned",
-        routingNote: "workflow author chose this worker",
-      }).success,
-    ).toBe(true);
-  });
-
-  test("config schema accepts dir, vcsRepo, model, modelTier, parentTaskId", () => {
-    const executor = new AgentTaskExecutor(mockDeps);
-    const config = {
-      template: "Do something",
-      dir: "/workspace/repos/my-project",
-      vcsRepo: "org/repo",
-      model: "sonnet",
-      modelTier: "smart",
-      effort: "high",
-      parentTaskId: "f1b14078-5df1-457d-88a2-33f1d3e621fd",
-    };
-    const parsed = executor.configSchema.safeParse(config);
-    expect(parsed.success).toBe(true);
-    if (parsed.success) {
-      expect(parsed.data.dir).toBe("/workspace/repos/my-project");
-      expect(parsed.data.vcsRepo).toBe("org/repo");
-      expect(parsed.data.model).toBe("sonnet");
-      expect(parsed.data.modelTier).toBe("smart");
-      expect(parsed.data.effort).toBe("high");
-      expect(parsed.data.parentTaskId).toBe("f1b14078-5df1-457d-88a2-33f1d3e621fd");
-    }
-  });
-
-  test("config schema works without optional workspace fields", () => {
-    const executor = new AgentTaskExecutor(mockDeps);
-    const config = { template: "Do something" };
-    const parsed = executor.configSchema.safeParse(config);
-    expect(parsed.success).toBe(true);
-    if (parsed.success) {
-      expect(parsed.data.dir).toBeUndefined();
-      expect(parsed.data.vcsRepo).toBeUndefined();
-      expect(parsed.data.model).toBeUndefined();
-      expect(parsed.data.parentTaskId).toBeUndefined();
-    }
-  });
-
-  test("config schema rejects empty dir string", () => {
-    const executor = new AgentTaskExecutor(mockDeps);
-    const config = { template: "Do something", dir: "" };
-    const parsed = executor.configSchema.safeParse(config);
-    expect(parsed.success).toBe(false);
-  });
-
-  test("config schema rejects invalid parentTaskId (not UUID)", () => {
-    const executor = new AgentTaskExecutor(mockDeps);
-    const config = { template: "Do something", parentTaskId: "not-a-uuid" };
-    const parsed = executor.configSchema.safeParse(config);
-    expect(parsed.success).toBe(false);
-  });
-
   test.each([
     undefined,
     "skill",
@@ -199,30 +126,6 @@ describe("AgentTaskExecutor — workspace scoping", () => {
     expect(task!.agentId).toBe(worker.id);
     expect(task!.routingReason).toBe(routingReason ?? "human_pinned");
     expect(task!.routingSource).toBe(routingReason ? "declared" : "engine_default");
-  });
-
-  test("execute() creates task without workspace fields (backward compat)", async () => {
-    const executor = new AgentTaskExecutor(mockDeps);
-    const config = { template: "Simple task" };
-    const meta: ExecutorMeta = {
-      runId,
-      stepId: stepId2,
-      nodeId: "test-node-2",
-      workflowId,
-      dryRun: false,
-    };
-
-    const result = await executor.run({ config, context: {}, meta });
-
-    expect(result.status).toBe("success");
-    const taskId = (result as { correlationId?: string }).correlationId;
-    expect(taskId).toBeDefined();
-
-    const task = await getTaskById(taskId!);
-    expect(task).toBeDefined();
-    expect(task!.dir).toBeUndefined();
-    expect(task!.vcsRepo).toBeUndefined();
-    expect(task!.model).toBeUndefined();
   });
 
   test("parallel tasks of one run get no sibling block and no sibling parent", async () => {

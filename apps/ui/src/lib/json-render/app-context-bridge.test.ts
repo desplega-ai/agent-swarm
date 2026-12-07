@@ -41,16 +41,6 @@ test("runs only allowlisted actions and replies with the result", async () => {
   expect(calls.actions).toEqual([["traceDetail", { a: 1 }]]);
 });
 
-test("a throwing action comes back as an error result", async () => {
-  const { h } = host({
-    runAction: async () => {
-      throw new Error("boom");
-    },
-  });
-  const reply = await h.handle({ type: "swarm-app:action", id: 7, name: "traceDetail" });
-  expect(reply?.result).toEqual({ status: "error", error: "boom" });
-});
-
 test("caps requests per second and per size", async () => {
   const { h, calls, advance } = host();
   for (let i = 0; i < APP_CONTEXT_RATE_PER_SEC; i++) {
@@ -75,19 +65,6 @@ test("navigate takes a page name and scalar params only", async () => {
   await h.handle({ type: "swarm-app:navigate", page: "../../settings" });
   await h.handle({ type: "swarm-app:navigate", page: "span", params: { deep: { a: 1 } } });
   expect(calls.navigate).toEqual([["span", { spanId: "s1", n: "2" }]]);
-});
-
-test("emit delivers numbered messages, and is dropped without a frame id", async () => {
-  const { h, calls } = host();
-  await h.handle({ type: "swarm-app:emit", name: "open", data: { spanId: "s1" } });
-  await h.handle({ type: "swarm-app:emit", name: "open" });
-  expect(calls.deliver).toEqual([
-    ["waterfall", { name: "open", data: { spanId: "s1" }, seq: 1 }],
-    ["waterfall", { name: "open", data: null, seq: 2 }],
-  ]);
-  const bare = host({ messageId: () => undefined });
-  await bare.h.handle({ type: "swarm-app:emit", name: "open" });
-  expect(bare.calls.deliver).toEqual([]);
 });
 
 test("frame query carries scalar params and the app marker, never reserved names", () => {

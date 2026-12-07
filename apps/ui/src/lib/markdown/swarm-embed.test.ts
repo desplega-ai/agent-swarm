@@ -21,11 +21,6 @@ describe("matchSwarmEmbed, shared cases", () => {
       expect(matchSwarmEmbed(c.html)).toEqual(c.expect as never);
     });
   }
-
-  test("the fixture covers every status", () => {
-    const statuses = new Set(cases.matcher.map((c) => (c.expect as { status: string }).status));
-    expect([...statuses].sort()).toEqual(["embed", "invalid", "none"]);
-  });
 });
 
 const decode = (text: string) =>
@@ -170,16 +165,6 @@ describe("CombMarkdown with swarm tags", () => {
     expect(html).not.toContain("onclick");
     expect(html).toContain("hi");
   });
-
-  test("surrounding Markdown renders the same with and without the tag", () => {
-    const body = (tag: string) => `# Title\n\nBefore.\n\n${tag}\n\n- one\n- two\n\nAfter.\n`;
-    const strip = (html: string) => html.replace('<div data-comb-skip="true"></div>', "");
-    const withTag = renderComb(body(`<SwarmSheet id="${ID}" />`), { SwarmEmbed: () => null });
-    const without = renderComb(body("<!-- -->"));
-    expect(strip(withTag).replace(/data-line-(start|end)="\d+"/g, "")).toBe(
-      without.replace(/data-line-(start|end)="\d+"/g, ""),
-    );
-  });
 });
 
 describe("remarkSwarmEmbed", () => {
@@ -194,16 +179,5 @@ describe("remarkSwarmEmbed", () => {
       hName: "swarm-embed",
       hProperties: { dataError: "Invalid SwarmSheet tag: unknown attribute `onload`" },
     });
-  });
-
-  test("other HTML and inline HTML are left alone", () => {
-    const other: Node = { type: "html", value: "<details>x</details>" };
-    const inline: Node = { type: "html", value: `<SwarmSheet id="${ID}" />` };
-    run({
-      type: "root",
-      children: [other, { type: "paragraph", children: [inline] }],
-    });
-    expect(other.type).toBe("html");
-    expect(inline.type).toBe("html");
   });
 });

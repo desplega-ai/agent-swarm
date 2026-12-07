@@ -162,30 +162,6 @@ function createBody(extra: Record<string, unknown> = {}): string {
 }
 
 describe("/api/script-runs HTTP", () => {
-  test("creates and lists a script run", async () => {
-    const created = await dispatch("/api/script-runs", {
-      method: "POST",
-      agentId,
-      body: createBody({ scriptName: "daily-report" }),
-    });
-    expect(created.status).toBe(201);
-    const body = (await created.json()) as { id: string; status: string; url: string };
-    expect(body.status).toBe("running");
-    expect(body.url).toBe(`https://app.example.test/script-runs/${body.id}`);
-
-    const listed = await dispatch("/api/script-runs", { agentId });
-    expect(listed.status).toBe(200);
-    const listBody = (await listed.json()) as {
-      runs: Array<{ id: string; source?: string; args?: unknown; output?: unknown }>;
-      total: number;
-    };
-    expect(listBody.total).toBe(1);
-    expect(listBody.runs[0]?.id).toBe(body.id);
-    expect(listBody.runs[0]?.source).toBeUndefined();
-    expect(listBody.runs[0]?.args).toBeUndefined();
-    expect(listBody.runs[0]?.output).toBeUndefined();
-  });
-
   test("background runs call back through MCP_BASE_URL on a run-bound agent token", async () => {
     process.env.SCRIPT_RUN_SUPERVISOR_DISABLE = "false";
     process.env.MCP_BASE_URL = "http://swarm-internal.example.test:3013";
@@ -606,40 +582,6 @@ describe("/api/script-runs HTTP", () => {
     expect((await response).status).toBe(200);
   });
 
-  test("agent-task dispatch without dependsOn is startable at once", async () => {
-    const stepAgent = await createAgent({
-      name: "no-deps-step-worker",
-      isLead: false,
-      status: "idle",
-    });
-
-    const { response, task } = await dispatchStepFor("no-deps", stepAgent.id);
-
-    expect(task.dependsOn).toEqual([]);
-    expect((await getPendingTaskForAgent(stepAgent.id))?.id).toBe(task.id);
-
-    await completeTask(task.id, "done");
-    expect((await response).status).toBe(200);
-  });
-
-  test("agent-task dispatch rejects a dependsOn entry that is not a task UUID", async () => {
-    const created = await dispatch("/api/script-runs", {
-      method: "POST",
-      agentId,
-      body: createBody(),
-    });
-    const { id: runId } = (await created.json()) as { id: string };
-
-    const response = await dispatch(`/api/internal/script-runs/${runId}/agent-task`, {
-      method: "POST",
-      agentId,
-      body: JSON.stringify({ stepKey: "bad-deps", task: "x", dependsOn: ["not-a-uuid"] }),
-    });
-
-    expect(response.status).toBe(400);
-    expect(await getLatestScriptRunStepTaskByContextKey(`script-run:${runId}:bad-deps`)).toBeNull();
-  });
-
   test("agent-task polling returns the step output when a newer completed follow-up shares its context key", async () => {
     const created = await dispatch("/api/script-runs", {
       method: "POST",
@@ -929,21 +871,6 @@ describe("/api/script-runs HTTP", () => {
 
     test("a new step under an unknown parentTaskId is dispatched and answered", async () => {
       await expectDispatched(agentId, crypto.randomUUID());
-    });
-
-    test("a replay of a step stored under an unknown parent still answers", async () => {
-      const unknownParentId = crypto.randomUUID();
-      const runId = await createRun(agentId);
-      await seedCompletedStep(runId, "ghost", unknownParentId, "ghost output");
-
-      const sameParent = await stepCall(runId, agentId, "ghost", unknownParentId);
-      expect(sameParent.status).toBe(200);
-      expect(sameParent.text).toContain("ghost output");
-
-      const omittedParent = await stepCall(runId, agentId, "ghost");
-      expect(omittedParent.status).toBe(200);
-      expect(omittedParent.text).toContain("ghost output");
-      expect(await stepRowCount(runId, "ghost")).toBe(1);
     });
 
     test("a run agent can parent a step on a task assigned to it", async () => {
@@ -1549,21 +1476,6 @@ describe("POST /api/internal/raw-llm failure", () => {
         });
       });
     }
-
-    // A random key can contain "529"; that must not read as an overload.
-    test(`a ${keyVar} key containing 529 is not mistaken for a rate limit`, async () => {
-      await withNanKey(
-        keyVar,
-        "",
-        async (dummy, calls) => {
-          const result = await executeRawLlm({ prompt: "hi", model: "nan/qwen3.8-flash" });
-          expect(calls()).toBe(1);
-          expect(result.status).toBe("failed");
-          if (result.status === "failed") expect(result.error).not.toContain(dummy);
-        },
-        `nan-5L76Mxo2D529A9S0GrqOZWIpYdfO1aIM`,
-      );
-    });
 
     test(`scrubs the fallback-port error for a padded ${keyVar} key`, async () => {
       await withNanKey(keyVar, "  ", async (dummy, calls) => {

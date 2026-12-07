@@ -9,7 +9,11 @@ import {
   useModelProfiles,
   useUpdateModelProfile,
 } from "@/api/hooks/use-model-profiles";
-import { useSwarmModelGroups } from "@/api/hooks/use-swarm-model-groups";
+import {
+  useDeleteModelGroup,
+  useSaveModelGroup,
+  useSwarmModelGroups,
+} from "@/api/hooks/use-swarm-model-groups";
 import type { ModelProfile, SwarmModelGroup } from "@/api/types";
 import { DataGrid } from "@/components/shared/data-grid";
 import { EmptyState } from "@/components/shared/empty-state";
@@ -42,6 +46,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { useIsMobile } from "@/hooks/use-mobile";
 import { HARNESS_LABEL } from "@/lib/agent-runtime-models";
 import {
+  canResetGroupSeed,
   canResetProfileSeed,
   groupSeedBadge,
   isTierSeed,
@@ -49,6 +54,7 @@ import {
   type SeedBadge,
   type SeedBadgeTone,
 } from "@/lib/model-seed-badge";
+import { GroupDialog } from "./models/group-dialog";
 import { ProfileDialog } from "./models/profile-dialog";
 
 const ALL_HARNESSES = "__all__";
@@ -257,7 +263,7 @@ function ProfilesTab({ readOnly, onForbidden }: { readOnly: boolean; onForbidden
 
   /** The grid's row actions, as 44px tap targets beside a phone row. */
   function phoneControls(row: ModelProfile) {
-    return [
+    const controls = [
       canResetProfileSeed(row) ? (
         <Button
           key="reset"
@@ -285,6 +291,8 @@ function ProfilesTab({ readOnly, onForbidden }: { readOnly: boolean; onForbidden
         </Button>
       ),
     ];
+    // An empty slot on a row without actions keeps every row's chevron in one column.
+    return controls.some(Boolean) ? controls : [<span key="slot" aria-hidden />];
   }
 
   if (profiles.isLoading) return <PageSkeleton />;
@@ -470,18 +478,55 @@ function ProfilesTab({ readOnly, onForbidden }: { readOnly: boolean; onForbidden
   );
 }
 
-/** Read-only in this release: create, reorder and reset come with the Groups editor. */
-function GroupsTab() {
+function GroupsTab({ readOnly, onForbidden }: { readOnly: boolean; onForbidden: () => void }) {
   const isMobile = useIsMobile();
   const groups = useSwarmModelGroups();
+  const profiles = useModelProfiles();
+  const save = useSaveModelGroup();
+  const remove = useDeleteModelGroup();
+  // `undefined` = closed, `null` = create, a group = edit.
+  const [editing, setEditing] = useState<SwarmModelGroup | null | undefined>(undefined);
+  // Targets outlive `open`, so a title keeps its name while the dialog closes.
+  const [resetting, setResetting] = useState<SwarmModelGroup | null>(null);
+  const [resetOpen, setResetOpen] = useState(false);
+  const [deleting, setDeleting] = useState<SwarmModelGroup | null>(null);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
+  function openReset(row: SwarmModelGroup) {
+    setResetting(row);
+    setResetOpen(true);
+  }
+
+  function openDelete(row: SwarmModelGroup) {
+    setDeleting(row);
+    setDeleteError(null);
+    setDeleteOpen(true);
+  }
+
+  // Same latch as the Profiles tab: a 403 closes every write dialog.
+  function lockReadOnly() {
+    setEditing(undefined);
+    setResetOpen(false);
+    setDeleteOpen(false);
+    onForbidden();
+  }
+
+  /** True (and the tab locked) on a 403. */
+  function forbidden(err: Error): boolean {
+    if (!(err instanceof ModelsApiError) || err.status !== 403) return false;
+    lockReadOnly();
+    return true;
+  }
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the openers only call state setters.
   const columnDefs = useMemo<ColDef<SwarmModelGroup>[]>(
     () => [
       {
         headerName: "Name",
         field: "name",
         flex: 1,
-        minWidth: 220,
+        minWidth: 170,
         cellRenderer: (p: ICellRendererParams<SwarmModelGroup>) =>
           p.data ? <NameCell name={p.data.name} subtitle={p.data.description} /> : null,
       },
@@ -489,7 +534,9 @@ function GroupsTab() {
         headerName: "Members",
         colId: "members",
         flex: 2,
-        minWidth: 260,
+        // The four columns' floor (644px) must fit the grid beside the settings rail: a wider
+        // floor scrolled the grid and clipped the actions column at the right edge.
+        minWidth: 200,
         // One line, first preferred; the tooltip holds the whole list.
         cellClass: "font-mono text-xs",
         valueGetter: (p) => p.data?.members.join(" › ") ?? "",
@@ -503,54 +550,257 @@ function GroupsTab() {
         cellRenderer: (p: ICellRendererParams<SwarmModelGroup>) =>
           p.data ? <SeedChip badge={groupSeedBadge(p.data)} /> : null,
       },
+      {
+        headerName: "",
+        colId: "actions",
+        width: 84,
+        suppressSizeToFit: true,
+        sortable: false,
+        hide: readOnly,
+        cellRenderer: (p: ICellRendererParams<SwarmModelGroup>) => {
+          const row = p.data;
+          if (!row) return null;
+          return (
+            <span className="flex h-full w-full items-center justify-end gap-1.5">
+              {canResetGroupSeed(row) ? (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      type="button"
+                      size="icon"
+                      variant="outline"
+                      className="h-7 w-7"
+                      aria-label={`Reset ${row.name} to default`}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        openReset(row);
+                      }}
+                    >
+                      <RotateCcw className="h-4 w-4" />
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>Reset to default</TooltipContent>
+                </Tooltip>
+              ) : null}
+              {isTierSeed(row) ? null : (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      type="button"
+                      size="icon"
+                      variant="destructive-outline"
+                      className="h-7 w-7"
+                      aria-label={`Delete ${row.name}`}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        openDelete(row);
+                      }}
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>Delete</TooltipContent>
+                </Tooltip>
+              )}
+            </span>
+          );
+        },
+      },
     ],
-    [],
+    [readOnly],
   );
+
+  /** The grid's row actions, as 44px tap targets beside a phone row. */
+  function phoneControls(row: SwarmModelGroup) {
+    const controls = [
+      canResetGroupSeed(row) ? (
+        <Button
+          key="reset"
+          type="button"
+          size="icon"
+          variant="ghost"
+          className="h-9 w-9 text-muted-foreground"
+          aria-label={`Reset ${row.name} to default`}
+          onClick={() => openReset(row)}
+        >
+          <RotateCcw className="h-4 w-4" />
+        </Button>
+      ) : null,
+      isTierSeed(row) ? null : (
+        <Button
+          key="delete"
+          type="button"
+          size="icon"
+          variant="ghost"
+          className="h-9 w-9 text-muted-foreground"
+          aria-label={`Delete ${row.name}`}
+          onClick={() => openDelete(row)}
+        >
+          <Trash2 className="h-4 w-4" />
+        </Button>
+      ),
+    ];
+    // An empty slot on a row without actions keeps every row's chevron in one column.
+    return controls.some(Boolean) ? controls : [<span key="slot" aria-hidden />];
+  }
 
   if (groups.isLoading) return <PageSkeleton />;
   const rows = groups.data ?? [];
+  const defaults = resetting?.seed?.defaults;
 
-  if (groups.error) {
-    return (
-      <Alert variant="destructive">
-        <AlertDescription>Failed to load model groups: {groups.error.message}</AlertDescription>
-      </Alert>
-    );
-  }
-  if (rows.length === 0) {
-    return (
-      <EmptyState
-        icon={Layers}
-        title="No model groups"
-        description="A group is an ordered list of profiles that may span harnesses."
-      />
-    );
-  }
-  return isMobile ? (
-    <MobileList label="Model groups" emptyMessage="No groups" className="flex-none">
-      {rows.map((group) => {
-        const badge = groupSeedBadge(group);
-        return (
-          <MobileListRow
-            key={group.id}
-            title={group.name}
-            titleLines={1}
-            status={badge ? <SeedChip badge={badge} /> : undefined}
-            meta={group.members}
-          />
-        );
-      })}
-    </MobileList>
-  ) : (
-    <DataGrid
-      rowData={rows}
-      columnDefs={columnDefs}
-      domLayout="autoHeight"
-      pagination={false}
-      emptyMessage="No groups."
-      rowHeight={56}
-      getRowId={(p) => p.data.id}
-    />
+  return (
+    <div className="flex flex-col gap-4">
+      {readOnly ? (
+        <AlertCallout tone="info" icon={AlertCircle}>
+          Read only: writing model groups needs an admin.
+        </AlertCallout>
+      ) : (
+        <div className="flex justify-end">
+          <Button type="button" size="sm" onClick={() => setEditing(null)}>
+            <Plus className="h-4 w-4" />
+            New group
+          </Button>
+        </div>
+      )}
+
+      {groups.error ? (
+        <Alert variant="destructive">
+          <AlertDescription>Failed to load model groups: {groups.error.message}</AlertDescription>
+        </Alert>
+      ) : rows.length === 0 ? (
+        <EmptyState
+          icon={Layers}
+          title="No model groups"
+          description="A group is an ordered list of profiles that may span harnesses."
+        />
+      ) : isMobile ? (
+        <MobileList label="Model groups" emptyMessage="No groups" className="flex-none">
+          {rows.map((group) => {
+            const badge = groupSeedBadge(group);
+            return (
+              <MobileListRow
+                key={group.id}
+                onClick={readOnly ? undefined : () => setEditing(group)}
+                title={group.name}
+                titleLines={1}
+                status={badge ? <SeedChip badge={badge} /> : undefined}
+                meta={group.members}
+                controls={readOnly ? undefined : phoneControls(group)}
+              />
+            );
+          })}
+        </MobileList>
+      ) : (
+        <DataGrid
+          rowData={rows}
+          columnDefs={columnDefs}
+          domLayout="autoHeight"
+          pagination={false}
+          emptyMessage="No groups."
+          rowHeight={56}
+          getRowId={(p) => p.data.id}
+          onRowClicked={(event) => {
+            // AG Grid sees the native click before React's stopPropagation.
+            const target = event.event?.target as HTMLElement | null;
+            if (readOnly || target?.closest("button")) return;
+            if (event.data) setEditing(event.data);
+          }}
+        />
+      )}
+
+      {editing !== undefined ? (
+        <GroupDialog
+          key={editing?.id ?? "new"}
+          group={editing}
+          profiles={profiles.data ?? []}
+          onOpenChange={(open) => {
+            if (!open) setEditing(undefined);
+          }}
+          onForbidden={lockReadOnly}
+        />
+      ) : null}
+
+      <AlertDialog open={resetOpen} onOpenChange={setResetOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Reset {resetting?.name} to its default?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Sets the members back to {defaults?.members.join(" › ")} and the description to the
+              tier's.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <Button
+              type="button"
+              disabled={save.isPending}
+              onClick={() => {
+                const target = resetting;
+                const input = target?.seed?.defaults;
+                if (!target || !input) return;
+                save.mutate(
+                  { create: false, name: target.name, ...input },
+                  {
+                    onSuccess: () => {
+                      toast.success(`Reset ${target.name}`);
+                      setResetOpen(false);
+                    },
+                    onError: (err) => {
+                      forbidden(err);
+                      toast.error(err.message);
+                    },
+                  },
+                );
+              }}
+            >
+              {save.isPending ? "Resetting…" : "Reset"}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete {deleting?.name}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              A group that a schedule or an open task still names cannot be deleted.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          {deleteError ? (
+            <AlertCallout tone="error" icon={AlertCircle}>
+              {deleteError}
+            </AlertCallout>
+          ) : null}
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={remove.isPending}
+              onClick={() => {
+                const target = deleting;
+                if (!target) return;
+                setDeleteError(null);
+                remove.mutate(target.name, {
+                  onSuccess: () => {
+                    toast.success(`Deleted ${target.name}`);
+                    setDeleteOpen(false);
+                  },
+                  // The 409 names what still holds the group; keep the dialog open to show it.
+                  onError: (err) => {
+                    if (forbidden(err)) toast.error(err.message);
+                    else setDeleteError(err.message);
+                  },
+                });
+              }}
+            >
+              {remove.isPending ? "Deleting…" : "Delete"}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
   );
 }
 
@@ -558,8 +808,10 @@ function GroupsTab() {
 export default function ModelsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const tab = searchParams.get("tab") === "groups" ? "groups" : "profiles";
-  // Profile writes are operator-only; a 403 on any write turns the tab read-only.
+  // A 403 on a write turns that tab read-only. Separate latches: profile writes need the
+  // operator key, group writes an admin, so an admin user's tab can lock on profiles only.
   const [readOnly, setReadOnly] = useState(false);
+  const [groupsReadOnly, setGroupsReadOnly] = useState(false);
 
   return (
     <div className="flex flex-col gap-6">
@@ -589,7 +841,7 @@ export default function ModelsPage() {
           <ProfilesTab readOnly={readOnly} onForbidden={() => setReadOnly(true)} />
         </TabsContent>
         <TabsContent value="groups" className="pt-2">
-          <GroupsTab />
+          <GroupsTab readOnly={groupsReadOnly} onForbidden={() => setGroupsReadOnly(true)} />
         </TabsContent>
       </Tabs>
     </div>

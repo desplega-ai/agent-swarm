@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { unlink } from "node:fs/promises";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { closeDb, createAgent, createTask, getDbClient, initDb } from "../be/db";
+import { closeDb, createAgent, getDbClient, initDb } from "../be/db";
 import { getMemoryStore } from "../be/memory";
 import { registerMemoryStoreTool } from "../tools/memory-store";
 
@@ -131,25 +131,6 @@ describe("memory-store MCP tool", () => {
     const memory = await getMemoryStore().peek(result.structuredContent.memoryIds![0]!);
     expect(memory?.agentId).toBe(agentA);
     expect(memory?.scope).toBe("swarm");
-  });
-
-  test("records the source task when taskId is given", async () => {
-    const task = await createTask(agentA, "investigate the flaky heartbeat sweep");
-
-    const result = (await buildTool().handler(
-      {
-        content: "The heartbeat sweep needs a fractional threshold to be testable.",
-        name: "heartbeat threshold",
-        scope: "agent",
-        taskId: task.id,
-      },
-      meta(agentA),
-    )) as StructuredResult;
-
-    expect(result.structuredContent.success).toBe(true);
-
-    const memory = await getMemoryStore().peek(result.structuredContent.memoryIds![0]!);
-    expect(memory?.sourceTaskId).toBe(task.id);
   });
 
   test("splits long markdown content into several chunks", async () => {

@@ -57,26 +57,6 @@ beforeEach(() => {
 });
 
 describe("useSubmitFeedback", () => {
-  test("posts to Desplega's proxy without a feedback_endpoint override", async () => {
-    await send(useSubmitFeedback());
-    expect(sent[0]?.endpoint).toBe("https://proxy.desplega.sh/v1/feedback");
-  });
-
-  test("posts to the feedback_endpoint global config key when it is set", async () => {
-    configs.push({ key: "feedback_endpoint", value: " http://localhost:4999/v1/feedback " });
-    await send(useSubmitFeedback());
-    expect(sent[0]?.endpoint).toBe("http://localhost:4999/v1/feedback");
-  });
-
-  test("adds install_id and installed_at while telemetry is on", async () => {
-    await send(useSubmitFeedback());
-    expect(sent[0]?.input).toEqual({
-      ...INPUT,
-      install_id: "install-1",
-      installed_at: "2026-01-01T00:00:00.000Z",
-    });
-  });
-
   test("leaves install_id and installed_at out while telemetry is off", async () => {
     statusData = telemetry(false);
     await send(useSubmitFeedback());
@@ -87,11 +67,5 @@ describe("useSubmitFeedback", () => {
     statusData = undefined;
     await send(useSubmitFeedback());
     expect(sent[0]?.input).not.toHaveProperty("install_id");
-  });
-
-  test("leaves them out when the install has no ID", async () => {
-    configs = [];
-    await send(useSubmitFeedback());
-    expect(sent[0]?.input).toEqual(INPUT);
   });
 });

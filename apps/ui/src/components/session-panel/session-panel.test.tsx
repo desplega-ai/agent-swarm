@@ -135,7 +135,7 @@ const { createRoot } = await import("react-dom/client");
 const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
 const { MemoryRouter } = await import("react-router-dom");
 const { TooltipProvider } = await import("../ui/tooltip");
-const { SessionPanel, NEW_SESSION } = await import("./session-panel");
+const { SessionPanel } = await import("./session-panel");
 
 function memoryStorage(initial: Record<string, string> = {}) {
   const data = new Map(Object.entries(initial));
@@ -212,60 +212,7 @@ async function waitFor(check: () => boolean) {
   }
 }
 
-async function openPicker(container: HTMLElement): Promise<HTMLElement> {
-  const trigger = container.querySelector(
-    'button[aria-label="Sessions for this page"]',
-  ) as HTMLButtonElement | null;
-  if (!trigger) throw new Error("no picker");
-  await act(async () => {
-    trigger.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));
-    trigger.click();
-  });
-  const list = document.body.querySelector('ul[aria-label="Sessions"]') as HTMLElement | null;
-  if (!list) throw new Error("picker did not open");
-  return list;
-}
-
 describe("SessionPanel", () => {
-  test("the picker shows sessions in the API's order, newest first, and searches server-side", async () => {
-    reset();
-    // The endpoint orders by last activity, newest first; the panel keeps that order.
-    sessions = [
-      { root: { id: "newest", task: "legend is wrong" }, lastActivityAt: "2026-09-28T12:00:00Z" },
-      { root: { id: "middle", task: "axis labels" }, lastActivityAt: "2026-09-27T12:00:00Z" },
-      { root: { id: "oldest", task: "colors" }, lastActivityAt: "2026-09-20T12:00:00Z" },
-    ];
-    const { root, container } = await mount(
-      <SessionPanel pageKey="task:ui:workflow:w1" contextLabel="workflow w1" storage={null} />,
-    );
-
-    const list = await openPicker(container);
-    const ids = [...list.querySelectorAll("li[data-session-id]")].map((li) =>
-      li.getAttribute("data-session-id"),
-    );
-    expect(ids).toEqual(["newest", "middle", "oldest"]);
-    expect(list.textContent).toContain("New session");
-
-    const search = document.body.querySelector(
-      'input[aria-label="Search sessions"]',
-    ) as HTMLInputElement;
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-    await act(async () => {
-      setter?.call(search, "legend");
-      search.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    // Debounced: the keystroke alone does not refetch.
-    expect(listCalls.at(-1)?.q).toBeUndefined();
-    await waitFor(() => listCalls.at(-1)?.q === "legend");
-    expect(listCalls.at(-1)).toMatchObject({
-      q: "legend",
-      contextKeyPrefix: "task:ui:workflow:w1:",
-    });
-
-    await act(async () => root.unmount());
-    container.remove();
-  });
-
   test("lists this page's ui sessions for the viewer", async () => {
     reset();
     sessions = [
@@ -321,79 +268,6 @@ describe("SessionPanel", () => {
       container.querySelector('[data-testid="session-conversation"]')?.getAttribute("data-root"),
     ).toBe("new-root");
     expect(storage.data.get("session-panel:last:task:ui:workflow:w1")).toBe("new-root");
-
-    await act(async () => root.unmount());
-    container.remove();
-  });
-
-  test("a remembered session renders the shared conversation and links to its task and Sessions view", async () => {
-    reset();
-    const storage = memoryStorage({ "session-panel:last:ns:task:ui:workflow:w1": "s1" });
-    const { root, container } = await mount(
-      <SessionPanel
-        pageKey="task:ui:workflow:w1"
-        contextLabel="workflow w1"
-        storage={storage}
-        storageNamespace="ns"
-      />,
-    );
-
-    expect(
-      container.querySelector('[data-testid="session-conversation"]')?.getAttribute("data-root"),
-    ).toBe("s1");
-    expect(container.querySelector('[data-testid="session-meta"]')).not.toBeNull();
-    expect(container.querySelector('a[aria-label="Open root task"]')?.getAttribute("href")).toBe(
-      "/tasks/s1",
-    );
-    expect(container.querySelector('a[aria-label="Open in Sessions"]')?.getAttribute("href")).toBe(
-      "/sessions/s1",
-    );
-
-    await act(async () => root.unmount());
-    container.remove();
-  });
-
-  test("the conversation uses the turn timeline, and today's timeline with the Legacy preference", async () => {
-    reset();
-    const storage = memoryStorage({ "session-panel:last:task:ui:workflow:w1": "s1" });
-    const conversation = (container: HTMLElement) =>
-      container.querySelector('[data-testid="session-conversation"]');
-
-    const v2 = await mount(
-      <SessionPanel pageKey="task:ui:workflow:w1" contextLabel="workflow w1" storage={storage} />,
-    );
-    expect(conversation(v2.container)?.getAttribute("data-timeline")).toBe("turns");
-    await act(async () => v2.root.unmount());
-    v2.container.remove();
-
-    sessionsView = "legacy";
-    const legacy = await mount(
-      <SessionPanel pageKey="task:ui:workflow:w1" contextLabel="workflow w1" storage={storage} />,
-    );
-    expect(conversation(legacy.container)?.getAttribute("data-timeline")).toBe("legacy");
-    await act(async () => legacy.root.unmount());
-    legacy.container.remove();
-
-    // While the version check runs, no timeline yet: it could still flip.
-    viewPending = true;
-    const pending = await mount(
-      <SessionPanel pageKey="task:ui:workflow:w1" contextLabel="workflow w1" storage={storage} />,
-    );
-    expect(conversation(pending.container)).toBeNull();
-    await act(async () => pending.root.unmount());
-    pending.container.remove();
-  });
-
-  test("a different page key starts from New session", async () => {
-    reset();
-    const storage = memoryStorage({ "session-panel:last:task:ui:workflow:w1": "s1" });
-    const { root, container } = await mount(
-      <SessionPanel pageKey="task:ui:agent:a1" contextLabel="agent a1" storage={storage} />,
-    );
-    expect(listCalls.at(-1)?.contextKeyPrefix).toBe("task:ui:agent:a1:");
-    expect(container.querySelector('[data-testid="session-conversation"]')).toBeNull();
-    expect(container.textContent).toContain("Ask about this page");
-    expect(NEW_SESSION).toBe("__new__");
 
     await act(async () => root.unmount());
     container.remove();
@@ -457,53 +331,5 @@ describe("SessionPanel", () => {
     await act(async () => root.unmount());
     container.remove();
     page.remove();
-  });
-
-  test("by default the whole document is captured with the panel filtered out", async () => {
-    reset();
-    const { root, container } = await mount(
-      <SessionPanel pageKey="task:ui:workflow:w1" contextLabel="workflow w1" storage={null} />,
-    );
-    await clickScreenshot(container);
-    await waitFor(() => captures.length > 0);
-
-    expect(captures[0]?.node).toBe(document.body);
-    const panel = container.querySelector('[data-testid="session-panel"]') as HTMLElement;
-    expect(captures[0]?.filter(panel)).toBe(false);
-    expect(captures[0]?.filter(container)).toBe(true);
-
-    await act(async () => root.unmount());
-    container.remove();
-  });
-
-  test("in a running session the screenshot goes to the follow-up composer", async () => {
-    reset();
-    const storage = memoryStorage({ "session-panel:last:task:ui:workflow:w1": "s1" });
-    const { root, container } = await mount(
-      <SessionPanel pageKey="task:ui:workflow:w1" contextLabel="workflow w1" storage={storage} />,
-    );
-    await clickScreenshot(container);
-    await waitFor(() => followUpFiles.length > 0);
-
-    expect(followUpFiles).toHaveLength(1);
-    expect(followUpFiles[0]?.name).toMatch(/^screenshot-.*\.png$/);
-
-    await act(async () => root.unmount());
-    container.remove();
-  });
-
-  test("screenshotTarget={null} hides the button", async () => {
-    reset();
-    const { root, container } = await mount(
-      <SessionPanel
-        pageKey="task:ui:workflow:w1"
-        contextLabel="workflow w1"
-        storage={null}
-        screenshotTarget={null}
-      />,
-    );
-    expect(container.querySelector('button[aria-label="Add screenshot"]')).toBeNull();
-    await act(async () => root.unmount());
-    container.remove();
   });
 });

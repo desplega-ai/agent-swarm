@@ -8,7 +8,7 @@ export function appQueryKey(appId: string, queryName: string) {
   return ["app-query", appId, queryName] as const;
 }
 
-/** App catalog for `/apps`. 5s polling matches the dashboard default. */
+/** App catalog for `/apps`, polled every 5s. */
 export function useApps() {
   return useQuery({
     queryKey: ["apps"],

@@ -8,7 +8,7 @@
 
 import { FileText, Globe, ListTodo, type LucideIcon } from "lucide-react";
 import { useMemo } from "react";
-import { usePage } from "@/api/hooks/use-pages";
+import { usePageMeta } from "@/api/hooks/use-pages";
 import { useTask } from "@/api/hooks/use-tasks";
 import { LinkPreviewContent } from "@/components/link-preview/link-preview-panel";
 import { EmptyState } from "@/components/shared/empty-state";
@@ -30,7 +30,7 @@ export function useAssetTabLabel(tab: string): { title: string; icon: LucideIcon
   const target = useAssetTabTarget(tab);
   // A page link can name a slug: only an id reads the page here, the slug shows as written.
   const pageId = target?.kind === "page" && PAGE_ID_RE.test(target.id) ? target.id : undefined;
-  const { data: page } = usePage(pageId);
+  const { data: page } = usePageMeta(pageId);
   const { data: task } = useTask(target?.kind === "task" ? target.taskId : "");
   if (!isAssetTab(tab)) return null;
   if (!target) return { title: "Unavailable", icon: FileText };

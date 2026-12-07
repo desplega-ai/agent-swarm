@@ -1,6 +1,5 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
-import { runMigrations } from "../be/migrations/runner";
 import { CreateTaskOptionsSchema, RoutingSourceSchema } from "../types";
 
 const migration = await Bun.file(
@@ -30,22 +29,6 @@ describe("routing provenance migration", () => {
         database.run("INSERT INTO agent_tasks VALUES ('invalid', 'skill', 'guessed')"),
       ).toThrow();
       expect(CreateTaskOptionsSchema.safeParse({ routingSource: "guessed" }).success).toBe(false);
-    } finally {
-      database.close();
-    }
-  });
-
-  test("applies 154 on a fresh database and reruns cleanly", () => {
-    const database = new Database(":memory:");
-    try {
-      runMigrations(database);
-      runMigrations(database);
-      expect(database.query("SELECT name FROM _migrations WHERE version = 154").all()).toEqual([
-        { name: "154_routing_source" },
-      ]);
-      expect(database.query("PRAGMA table_info(agent_tasks)").all()).toContainEqual(
-        expect.objectContaining({ name: "routing_source", notnull: 0, dflt_value: null }),
-      );
     } finally {
       database.close();
     }

@@ -9,10 +9,11 @@ import {
 import { api } from "../client";
 
 import type { SessionTreeResponse } from "../types";
+import { LIVE_POLL_MS } from "./live-poll";
 import { sessionTreeKey } from "./session-query-keys";
 
-/** The app's poll interval (`app/providers.tsx`). */
-const SESSION_TREE_STALE_MS = 10_000;
+/** Fresh for one poll. */
+const SESSION_TREE_STALE_MS = LIVE_POLL_MS;
 
 /**
  * `placeholderData` for a Mine / All or source switch: the previous view's
@@ -32,7 +33,7 @@ export { SESSION_TREE_KEY } from "./session-query-keys";
  * Every visible session group with its counts, plus the Inbox, Later, Done,
  * and No group counts (`GET /api/session-tree`). The counts are per viewer,
  * so the key holds the picked user and the filter (Mine / All, shown
- * sources). It polls on the app default.
+ * sources). It polls at `LIVE_POLL_MS`.
  */
 export function useSessionTree(options?: { enabled?: boolean }) {
   const { userId } = useCurrentUser();
@@ -48,6 +49,7 @@ export function useSessionTree(options?: { enabled?: boolean }) {
     // Fresh for one poll: a reader that mounts later (the pane header's
     // labels on every session open) reuses the cache instead of refetching.
     staleTime: SESSION_TREE_STALE_MS,
+    refetchInterval: LIVE_POLL_MS,
     placeholderData,
   });
 }

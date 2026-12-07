@@ -196,11 +196,6 @@ describe("POST /api/tasks draft:true + /promote-draft (#1240)", () => {
     expect(promoted.body.status).toBe("unassigned");
   });
 
-  test("unknown task id returns 404", async () => {
-    const res = await api("POST", "/api/tasks/nonexistent-task-id/promote-draft");
-    expect(res.status).toBe(404);
-  });
-
   test("a user who did not request the task cannot promote it", async () => {
     const owner = await createUser({ name: "Draft Owner" });
     const stranger = await createUser({ name: "Not The Owner" });

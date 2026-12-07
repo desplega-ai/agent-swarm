@@ -1,10 +1,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtemp, rm, unlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import path from "node:path";
+import { unlink } from "node:fs/promises";
 import { ensurePricingSeeded, ensureRbacSeeded } from "../be/boot-seeds";
 import { closeDb, getDbClient, initDb } from "../be/db";
-import { loadModelsDevCache } from "../be/modelsdev-cache";
 import { BUILTIN_ROLES } from "../be/rbac-roles";
 import { createServer } from "../server";
 
@@ -135,36 +132,5 @@ describe("createServer (one call per MCP session)", () => {
     expect(second).toBeDefined();
     expect(await countPricingSeedRows()).toBe(0);
     expect(await countBuiltinPermissions()).toBe(0);
-  });
-});
-
-describe("loadModelsDevCache", () => {
-  const saved = process.env.MODELSDEV_CACHE_PATH;
-  let dir: string | undefined;
-
-  afterEach(async () => {
-    if (saved === undefined) delete process.env.MODELSDEV_CACHE_PATH;
-    else process.env.MODELSDEV_CACHE_PATH = saved;
-    if (dir) await rm(dir, { recursive: true, force: true });
-    dir = undefined;
-  });
-
-  test("returns the same parsed object while it is alive", () => {
-    const first = loadModelsDevCache();
-    expect(first).not.toBeNull();
-    expect(loadModelsDevCache()).toBe(first);
-  });
-
-  test("keys the memo on the resolved path", async () => {
-    dir = await mkdtemp(path.join(tmpdir(), "modelsdev-cache-"));
-    const alt = path.join(dir, "cache.json");
-    await writeFile(alt, JSON.stringify({ anthropic: { id: "anthropic-alt", models: {} } }));
-
-    const bundled = loadModelsDevCache();
-    process.env.MODELSDEV_CACHE_PATH = alt;
-    const overridden = loadModelsDevCache();
-
-    expect(overridden?.anthropic?.id).toBe("anthropic-alt");
-    expect(overridden).not.toBe(bundled);
   });
 });

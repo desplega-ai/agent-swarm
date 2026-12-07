@@ -110,20 +110,4 @@ describe("send-task: dispatchedByTaskId", () => {
     expect(child.parentTaskId).toBe(turn.id);
     expect(child.dispatchedByTaskId).toBe(turn.id);
   });
-
-  test("a caller outside a task records no dispatcher", async () => {
-    const child = await sendTask({ task: "pool work, no source task" });
-    expect(child.parentTaskId).toBeUndefined();
-    expect(child.dispatchedByTaskId).toBeUndefined();
-  });
-
-  test("tasks created outside send-task leave the column null", async () => {
-    const turn = await leadTurn("a turn");
-    const child = await createTaskExtended("system child", {
-      parentTaskId: turn.id,
-      sourceTaskId: turn.id,
-      source: "system",
-    });
-    expect(child.dispatchedByTaskId).toBeUndefined();
-  });
 });

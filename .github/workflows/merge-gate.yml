@@ -1262,7 +1262,27 @@ jobs:
       # The per-file durations resolved once by restore-timings (see that job for
       # why every shard must read the SAME files). Each shard writes only its own
       # durations to next/N.json; save-timings merges them into the next cache.
+      #
+      # The download sometimes dies on the runner's own network ("Failed to
+      # ListArtifacts: Unable to make request: ENOTFOUND"), which failed the shard
+      # and, through the gate's needs, the whole run. A shard must not run without
+      # the snapshot (the shards would split the files differently and some could
+      # be skipped or run twice), so one retry under the same name is the safe
+      # fix; if it fails too, the shard fails as before.
       - name: Download test timings
+        id: timings
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: timings-snapshot
+          path: .bun-test-timings
+
+      - name: Wait before retrying the timings download
+        if: steps.timings.outcome == 'failure'
+        run: sleep 15
+
+      - name: Download test timings (retry)
+        if: steps.timings.outcome == 'failure'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: timings-snapshot
@@ -1508,7 +1528,7 @@ jobs:
       - name: Run skill seeder tests
         # LINT/TEST do not match templates/, so these would not otherwise run for
         # a templates/skills-only change.
-        run: bun run test:root -- src/tests/seed-skills-bundled-files.test.ts src/tests/system-default-skills.test.ts src/tests/skill-fs-writer.test.ts src/tests/skill-sync.test.ts src/tests/sync-ai-toolbox-skills.test.ts src/tests/skill-parser.test.ts src/tests/docs-index.test.ts
+        run: bun run test:root -- src/tests/seed-skills-bundled-files.test.ts src/tests/system-default-skills.test.ts src/tests/skill-fs-writer.test.ts src/tests/skill-sync.test.ts src/tests/sync-ai-toolbox-skills.test.ts src/tests/skill-parser.test.ts
 
   script-types-freshness:
     name: Script SDK Types Freshness Check

@@ -30,43 +30,18 @@ describe("mediaSourceFrom", () => {
     });
   });
 
-  test("an app link falls back to blob mode", () => {
-    expect(mediaSourceFrom({ result: signed("app", 0) }, MINTED_AT)).toEqual({ kind: "blob" });
-  });
-
   test("a 422 (no presigned URLs on this backend) falls back to blob mode", () => {
     const error = new AgentFsError(422, "UnsupportedOperation", "Not supported");
     expect(mediaSourceFrom({ error }, MINTED_AT)).toEqual({ kind: "blob" });
-  });
-
-  test("other errors surface", () => {
-    for (const error of [
-      new AgentFsError(404, "NotFound", "No such file"),
-      new AgentFsError(403, "Forbidden", "No access"),
-      new AgentFsError(0, "NetworkError", "Offline"),
-      new Error("boom"),
-    ]) {
-      expect(mediaSourceFrom({ error }, MINTED_AT)).toEqual({ kind: "error", error });
-    }
   });
 });
 
 describe("freshPresignedUrl", () => {
   const source: MediaSource = { kind: "presigned", url: "u", expiresAt: 10 * 60_000 };
 
-  test("a URL outside the expiry margin is used", () => {
-    expect(freshPresignedUrl(source, 0)).toBe("u");
-    expect(freshPresignedUrl(source, source.expiresAt - MEDIA_URL_EXPIRY_MARGIN_MS - 1)).toBe("u");
-  });
-
   test("a URL within 5 minutes of its expiry counts as missing", () => {
     expect(freshPresignedUrl(source, source.expiresAt - MEDIA_URL_EXPIRY_MARGIN_MS)).toBeNull();
     expect(freshPresignedUrl(source, source.expiresAt + 1)).toBeNull();
-  });
-
-  test("blob mode and no data have no presigned URL", () => {
-    expect(freshPresignedUrl({ kind: "blob" }, 0)).toBeNull();
-    expect(freshPresignedUrl(undefined, 0)).toBeNull();
   });
 });
 

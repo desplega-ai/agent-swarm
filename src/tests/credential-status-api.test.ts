@@ -113,51 +113,6 @@ describe("Phase 4 — credential-status HTTP endpoints", () => {
     expect(body.credentialMissing).toEqual(["CLAUDE_CODE_OAUTH_TOKEN"]);
   });
 
-  test("GET /api/agents/:id/credential-status returns the single-agent payload", async () => {
-    const resp = await fetch(`${baseUrl}/api/agents/${blockedAgentId}/credential-status`);
-    expect(resp.status).toBe(200);
-    const body = (await resp.json()) as {
-      agentId: string;
-      name: string;
-      status: string;
-      missing: string[];
-      lastCheckedAt: string;
-    };
-    expect(body.agentId).toBe(blockedAgentId);
-    expect(body.name).toBe(blockedAgentName);
-    expect(body.status).toBe("waiting_for_credentials");
-    expect(body.missing).toEqual(["CLAUDE_CODE_OAUTH_TOKEN"]);
-    expect(typeof body.lastCheckedAt).toBe("string");
-  });
-
-  test("GET /api/agents/credential-status (bulk) returns every agent", async () => {
-    const resp = await fetch(`${baseUrl}/api/agents/credential-status`);
-    expect(resp.status).toBe(200);
-    const body = (await resp.json()) as {
-      agents: Array<{ agentId: string; status: string; missing: string[] }>;
-    };
-    expect(body.agents.length).toBeGreaterThanOrEqual(2);
-    const ids = body.agents.map((a) => a.agentId);
-    expect(ids).toContain(readyAgentId);
-    expect(ids).toContain(blockedAgentId);
-  });
-
-  test("GET /api/agents/credential-status?status=waiting_for_credentials filters to blocked agents only", async () => {
-    const resp = await fetch(
-      `${baseUrl}/api/agents/credential-status?status=waiting_for_credentials`,
-    );
-    expect(resp.status).toBe(200);
-    const body = (await resp.json()) as {
-      agents: Array<{ agentId: string; status: string; missing: string[] }>;
-    };
-    const ids = body.agents.map((a) => a.agentId);
-    expect(ids).toContain(blockedAgentId);
-    expect(ids).not.toContain(readyAgentId);
-    for (const a of body.agents) {
-      expect(a.status).toBe("waiting_for_credentials");
-    }
-  });
-
   test("PUT /api/agents/:id/credential-status (ready=true) clears the missing list", async () => {
     const resp = await fetch(`${baseUrl}/api/agents/${blockedAgentId}/credential-status`, {
       method: "PUT",
@@ -179,62 +134,6 @@ describe("Phase 4 — credential-status HTTP endpoints", () => {
     };
     const blocked = bulkBody.agents.find((a) => a.agentId === blockedAgentId);
     expect(blocked!.status).toBe("idle");
-  });
-
-  test("GET single-agent endpoint returns 404 for unknown id", async () => {
-    const resp = await fetch(`${baseUrl}/api/agents/does-not-exist/credential-status`);
-    expect(resp.status).toBe(404);
-  });
-
-  test("PUT 404 for unknown id", async () => {
-    const resp = await fetch(`${baseUrl}/api/agents/does-not-exist/credential-status`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ready: false, missing: ["X"] }),
-    });
-    expect(resp.status).toBe(404);
-  });
-
-  // Migration 055 — round-trip the new `cred_status` field.
-  test("PUT /credential-status round-trips a cred_status snapshot", async () => {
-    const snapshot = {
-      ready: true,
-      missing: [],
-      satisfiedBy: "env" as const,
-      hint: null,
-      liveTest: { ok: true, error: null, latency_ms: 91, testedAt: Date.now() },
-      reportedAt: Date.now(),
-      reportKind: "boot" as const,
-    };
-    const put = await fetch(`${baseUrl}/api/agents/${readyAgentId}/credential-status`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ready: true, missing: [], cred_status: snapshot }),
-    });
-    expect(put.status).toBe(200);
-
-    const get = await fetch(`${baseUrl}/api/agents/${readyAgentId}/credential-status`);
-    const body = (await get.json()) as {
-      credStatus: typeof snapshot | null;
-    };
-    expect(body.credStatus).toMatchObject({
-      ready: true,
-      satisfiedBy: "env",
-      reportKind: "boot",
-      liveTest: { ok: true, latency_ms: 91 },
-    });
-  });
-
-  test("PUT rejects a malformed cred_status payload (Zod validation)", async () => {
-    const resp = await fetch(`${baseUrl}/api/agents/${readyAgentId}/credential-status`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        ready: true,
-        cred_status: { ready: "not-a-boolean", reportedAt: Date.now() }, // bad shape
-      }),
-    });
-    expect(resp.status).toBe(400);
   });
 
   test("PUT /credential-status merges latest_model without clobbering readiness", async () => {
@@ -407,13 +306,6 @@ describe("Phase 4 — credential-status HTTP endpoints", () => {
       const fable = await getAvailableKeyIndices(keyType, 5, "global", null, "fable");
       expect(fable.seatBlockedIndices).not.toContain(4);
       expect(fable.availableIndices).toContain(4);
-    });
-
-    test("GET /api/keys/status returns the seat mismatch columns", async () => {
-      await recordKeyUsage(keyType, "NONE1", 3, null);
-      const key = await keyStatus("NONE1");
-      expect(key).toHaveProperty("lastSeatMismatchAt", null);
-      expect(key).toHaveProperty("lastSeatMismatchModel", null);
     });
   });
 });

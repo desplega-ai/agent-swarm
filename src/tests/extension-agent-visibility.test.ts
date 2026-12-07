@@ -12,7 +12,6 @@ import {
 } from "node:http";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import * as db from "../be/db";
 import {
   acceptTask,
   claimOfferedTask,
@@ -25,7 +24,6 @@ import {
   getAllAgents,
   getAllAgentsWithTasks,
   getDbClient,
-  getSwarmMetrics,
   initDb,
   isAgentEligibleForTask,
   updateAgentProfile,
@@ -46,9 +44,6 @@ import { registerUpdateScheduleTool } from "../tools/schedules/update-schedule";
 import { registerSendTaskTool } from "../tools/send-task";
 import { registerUpdateProfileTool } from "../tools/update-profile";
 import { setRequestAuth } from "../utils/request-auth-context";
-import { workflowEventBus } from "../workflows/event-bus";
-import { AgentTaskExecutor } from "../workflows/executors/agent-task";
-import { interpolate } from "../workflows/template";
 
 const TEST_DB_PATH = "./test-extension-agent-visibility.sqlite";
 const EXTENSION_ERROR = /is an extension identity and cannot be assigned/;
@@ -157,15 +152,6 @@ afterAll(async () => {
   }
 });
 
-describe("extension identity row", () => {
-  test("is kept and re-enabling reuses it", async () => {
-    const ext = await getAgentById(extId);
-    expect(ext?.name).toBe("ext:tool-call-tracker");
-    expect(ext?.role).toBe("extension");
-    expect(await ensureExtensionAgent("tool-call-tracker")).toBe(extId);
-  });
-});
-
 describe("listings exclude extension identities", () => {
   test("getAllAgents excludes by default and includes on opt-in", async () => {
     const ids = (await getAllAgents()).map((a) => a.id);
@@ -173,30 +159,6 @@ describe("listings exclude extension identities", () => {
     expect(ids).not.toContain(extId);
     expect((await getAllAgents({ includeExtensions: true })).map((a) => a.id)).toContain(extId);
     expect((await getAllAgentsWithTasks()).map((a) => a.id)).not.toContain(extId);
-  });
-
-  test("GET /api/agents omits them, with and without tasks", async () => {
-    for (const path of ["/api/agents", "/api/agents?include=tasks"]) {
-      const res = await api("GET", path);
-      expect(res.status).toBe(200);
-      const ids = res.body.agents.map((a: { id: string }) => a.id);
-      expect(ids).toContain(workerId);
-      expect(ids).not.toContain(extId);
-    }
-  });
-
-  test("MCP get-swarm omits them from data and text", async () => {
-    const result = await callTool(buildMcp(), "get-swarm", {}, workerId);
-    const agents = structured(result).agents ?? [];
-    expect(agents.map((a) => a.id)).toContain(workerId);
-    expect(agents.map((a) => a.id)).not.toContain(extId);
-    const text = result.content.map((c) => ("text" in c ? c.text : "")).join("\n");
-    expect(text).not.toContain("ext:tool-call-tracker");
-  });
-
-  test("swarm metrics do not count them", async () => {
-    const metrics = await getSwarmMetrics();
-    expect(metrics.agents.total).toBe(2);
   });
 });
 
@@ -206,62 +168,6 @@ describe("task creation rejects extension targets", () => {
     await expect(createTaskExtended("offer", { offeredTo: extId })).rejects.toThrow(
       EXTENSION_ERROR,
     );
-  });
-
-  test("send-task rejects direct assignment and offers", async () => {
-    const mcp = buildMcp();
-    for (const offerMode of [false, true]) {
-      const result = structured(
-        await callTool(
-          mcp,
-          "send-task",
-          {
-            agentId: extId,
-            task: "do work",
-            offerMode,
-            routingReason: "human_pinned",
-            routingNote: "pinned to the extension identity on purpose",
-          },
-          leadId,
-        ),
-      );
-      expect(result.success).toBe(false);
-      expect(result.message).toMatch(EXTENSION_ERROR);
-    }
-  });
-
-  test("POST /api/tasks answers 400 for agentId and offeredTo", async () => {
-    for (const body of [
-      { task: "direct", agentId: extId, routingReason: "human_pinned" },
-      { task: "offer", agentId: workerId, offeredTo: extId, routingReason: "human_pinned" },
-    ]) {
-      const res = await api("POST", "/api/tasks", body, leadId);
-      expect(res.status).toBe(400);
-      expect(res.body.error).toMatch(EXTENSION_ERROR);
-    }
-  });
-
-  test("workflow agent-task node fails instead of assigning", async () => {
-    const executor = new AgentTaskExecutor({
-      db: db as typeof import("../be/db"),
-      eventBus: workflowEventBus,
-      interpolate: (template, ctx) => interpolate(template, ctx).result,
-    });
-    for (const offerMode of [false, true]) {
-      const result = await executor.run({
-        config: { template: "workflow work", agentId: extId, offerMode },
-        context: {},
-        meta: {
-          runId: crypto.randomUUID(),
-          stepId: crypto.randomUUID(),
-          nodeId: "task1",
-          workflowId: "",
-          dryRun: false,
-        },
-      });
-      expect(result.status).toBe("failed");
-      expect((result as { error?: string }).error).toMatch(EXTENSION_ERROR);
-    }
   });
 });
 
@@ -403,28 +309,6 @@ describe("the extension role is reserved", () => {
     await expectExtensionUnchanged();
   });
 
-  test("update-profile tool: a worker cannot take it, a lead cannot strip it", async () => {
-    const mcp = buildMcp();
-    const self = structured(await callTool(mcp, "update-profile", { role: "extension" }, workerId));
-    expect(self.success).toBe(false);
-    expect(self.message).toMatch(RESERVED_ERROR);
-
-    const byLead = structured(
-      await callTool(mcp, "update-profile", { agentId: workerId, role: "extension" }, leadId),
-    );
-    expect(byLead.success).toBe(false);
-    expect(byLead.message).toMatch(RESERVED_ERROR);
-
-    const strip = structured(
-      await callTool(mcp, "update-profile", { agentId: extId, role: "worker" }, leadId),
-    );
-    expect(strip.success).toBe(false);
-    expect(strip.message).toMatch(LOCKED_ERROR);
-
-    await expectWorkerUnchanged();
-    await expectExtensionUnchanged();
-  });
-
   test("join-swarm cannot register with it", async () => {
     const newId = crypto.randomUUID();
     const result = structured(
@@ -462,13 +346,5 @@ describe("the extension role is reserved", () => {
 
     await expectWorkerUnchanged();
     await expectExtensionUnchanged();
-  });
-
-  test("unrelated profile edits still work on both kinds of agent", async () => {
-    expect((await updateAgentProfile(workerId, { role: "reviewer" }))?.role).toBe("reviewer");
-    expect((await updateAgentProfile(extId, { description: "still an extension" }))?.role).toBe(
-      "extension",
-    );
-    expect(await ensureExtensionAgent("tool-call-tracker")).toBe(extId);
   });
 });

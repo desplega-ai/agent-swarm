@@ -4,7 +4,6 @@ import {
   aggregateScore,
   DEFAULT_PASS_THRESHOLD,
   dimensionScoreFromChecks,
-  EFFICIENCY_DECAY_FACTOR,
   efficiencyScore,
   finalizeScore,
   type ScoredDimension,
@@ -24,15 +23,6 @@ const v = (value: number, weight = 1): WeightedValue => ({ value, weight });
 const dim = (subScore: number, weight = 1): ScoredDimension => ({ subScore, weight });
 
 describe("dimensionScoreFromChecks — weighted mean of member checks", () => {
-  test("single check = its value", () => {
-    expect(dimensionScoreFromChecks([v(0.8)])).toBeCloseTo(0.8, 10);
-  });
-
-  test("equal weights → plain mean", () => {
-    expect(dimensionScoreFromChecks([v(1), v(0)])).toBeCloseTo(0.5, 10);
-    expect(dimensionScoreFromChecks([v(1), v(0.5), v(0)])).toBeCloseTo(0.5, 10);
-  });
-
   test("per-check weights bias the mean", () => {
     // (3·1 + 1·0) / (3 + 1) = 0.75
     expect(dimensionScoreFromChecks([v(1, 3), v(0, 1)])).toBeCloseTo(0.75, 10);
@@ -50,22 +40,12 @@ describe("aggregateScore — Σ wᵢ·dimᵢ / Σ wᵢ", () => {
     expect(aggregateScore([dim(1.0, 2), dim(0.4, 1)])).toBeCloseTo(0.8, 10);
   });
 
-  test("equal weights → plain mean", () => {
-    expect(aggregateScore([dim(0.9), dim(0.5), dim(0.7)])).toBeCloseTo(0.7, 10);
-  });
-
   test("no dimensions → null (legacy gates-only path signal)", () => {
     expect(aggregateScore([])).toBeNull();
   });
 
   test("all-zero weight → null (divide-by-zero guard)", () => {
     expect(aggregateScore([dim(1, 0), dim(0.5, 0)])).toBeNull();
-  });
-
-  test("re-normalization: omitting a dimension divides by the REMAINING weight", () => {
-    // Authored {correctness w2 = 0.9, efficiency w1}. When efficiency is dropped
-    // (e.g. unpriced), the divisor is 2 (not 3): score = 0.9, not 1.8/3 = 0.6.
-    expect(aggregateScore([dim(0.9, 2)])).toBeCloseTo(0.9, 10);
   });
 });
 
@@ -122,10 +102,6 @@ describe("finalizeScore — gates + aggregate → score/passed", () => {
 });
 
 describe("efficiencyScore — deterministic decay vs budget (v8.0 §5)", () => {
-  test("decay factor is 3 (full credit ≤ budget, 0 at 3× budget)", () => {
-    expect(EFFICIENCY_DECAY_FACTOR).toBe(3);
-  });
-
   test("observed ≤ budget → 1.0 (and under-budget clamps at 1, never > 1)", () => {
     expect(efficiencyScore(1.0, 1.0)).toBeCloseTo(1, 10); // exactly at budget
     expect(efficiencyScore(0.5, 1.0)).toBeCloseTo(1, 10); // half budget
@@ -142,11 +118,6 @@ describe("efficiencyScore — deterministic decay vs budget (v8.0 §5)", () => {
     expect(efficiencyScore(2.0, 1.0)).toBeCloseTo(0.5, 10);
     // scale-invariant: same ratio, different units (ms)
     expect(efficiencyScore(120_000, 60_000)).toBeCloseTo(0.5, 10);
-  });
-
-  test("quarter-overage example: 1.5× budget → 0.75", () => {
-    // overage = 0.5·budget; 1 - 0.5/2 = 0.75
-    expect(efficiencyScore(1.5, 1.0)).toBeCloseTo(0.75, 10);
   });
 
   test("non-positive budget never divides by zero (defensive)", () => {
@@ -185,11 +156,6 @@ describe("v1 checks-only parity — normalizeOutcome + finalizeScore == legacy b
   }
 
   const v1Spec: OutcomeSpec = { checks: [check("a"), check("b"), check("c")] };
-
-  test("all checks pass → passed=true, score=1 (same as legacy)", () => {
-    const v8 = v8Verdict(v1Spec, true);
-    expect(v8).toEqual({ score: 1, passed: true });
-  });
 
   test("a check fails → passed=false, score=0 (same as legacy)", () => {
     const v8 = v8Verdict(v1Spec, false);

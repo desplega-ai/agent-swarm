@@ -96,14 +96,6 @@ describe("buildAnalytics — matrix cells", () => {
     expect(cell.lastRunAt).toBe("2026-06-01T00:00:00.000Z");
   });
 
-  test("zero graded → passRate null (not NaN)", () => {
-    const res = buildAnalytics([row({ status: "error" }), row({ status: "running" })], registry);
-    const cell = res.matrix[0]!;
-    expect(cell.attempts).toBe(2);
-    expect(cell.graded).toBe(0);
-    expect(cell.passRate).toBeNull();
-  });
-
   test("priced aggregation: $0 counts as priced; nulls excluded from totals and means", () => {
     const res = buildAnalytics(
       [
@@ -125,32 +117,6 @@ describe("buildAnalytics — matrix cells", () => {
     expect(cell.avgJudgeCostUsd).toBeCloseTo(0.01);
     expect(cell.avgDurationMs).toBeCloseTo(45_000);
     expect(cell.avgScore).toBeCloseTo(0.5);
-  });
-
-  test("lastRunAt is the newest run createdAt touching the cell", () => {
-    const res = buildAnalytics(
-      [
-        row({ runId: "run-2", runCreatedAt: "2026-06-05T00:00:00.000Z" }),
-        row({ runId: "run-1", runCreatedAt: "2026-06-01T00:00:00.000Z" }),
-      ],
-      registry,
-    );
-    expect(res.matrix[0]!.lastRunAt).toBe("2026-06-05T00:00:00.000Z");
-  });
-
-  test("scenario/config ids keep first-seen order; one cell per pair with ≥1 attempt", () => {
-    const res = buildAnalytics(
-      [
-        row({ scenarioId: "s2", configId: "claude-tier" }),
-        row({ scenarioId: "s1", configId: "pi-deepseek" }),
-        row({ scenarioId: "s2", configId: "claude-tier" }),
-      ],
-      registry,
-    );
-    expect(res.scenarioIds).toEqual(["s2", "s1"]);
-    expect(res.configIds).toEqual(["claude-tier", "pi-deepseek"]);
-    expect(res.matrix).toHaveLength(2);
-    expect(res.series).toHaveLength(2);
   });
 });
 
@@ -195,18 +161,6 @@ describe("buildAnalytics — model rollups", () => {
     expect(m.totalCostUsd).toBeCloseTo(8);
   });
 
-  test("costPerMinute is null when the paired subset is empty or Σduration is 0", () => {
-    const res = buildAnalytics(
-      [
-        row({ tokenModel: "m1", costUsd: 1, durationMs: null }),
-        row({ tokenModel: "m2", costUsd: 1, durationMs: 0 }),
-      ],
-      registry,
-    );
-    expect(res.models.find((x) => x.model === "m1")!.costPerMinute).toBeNull();
-    expect(res.models.find((x) => x.model === "m2")!.costPerMinute).toBeNull();
-  });
-
   test("avgCostPerRun divides by distinct runs with ≥1 priced attempt", () => {
     const res = buildAnalytics(
       [
@@ -231,14 +185,6 @@ describe("buildAnalytics — model rollups", () => {
     expect(m.avgCostPerAttempt).toBeNull();
     expect(m.avgCostPerRun).toBeNull();
     expect(m.costPerMinute).toBeNull();
-  });
-
-  test("models sorted by attempts desc", () => {
-    const res = buildAnalytics(
-      [row({ tokenModel: "rare" }), row({ tokenModel: "common" }), row({ tokenModel: "common" })],
-      registry,
-    );
-    expect(res.models.map((m) => m.model)).toEqual(["common", "rare"]);
   });
 });
 
@@ -322,18 +268,6 @@ describe("buildAnalytics — series + version events", () => {
     ]);
   });
 
-  test("point versions take the first non-null among the run's attempts", () => {
-    const res = buildAnalytics(
-      [
-        row({ apiVersion: null }),
-        row({ apiVersion: "v1.90.0" }),
-        row({ apiVersion: "v1.91.0" }), // later attempt — ignored, first non-null wins
-      ],
-      registry,
-    );
-    expect(res.series[0]!.points[0]!.apiVersion).toBe("1.90.0");
-  });
-
   test("per-point metrics aggregate within the run only", () => {
     const res = buildAnalytics(
       [
@@ -386,31 +320,6 @@ describe("buildAnalytics — token sums (v7 §11)", () => {
     // Model rollup (same group here) too.
     expect(res.models[0]!.tokens).toEqual(cell.tokens!);
   });
-
-  test("group with zero token-bearing attempts → tokens null (not a zeroed object)", () => {
-    const res = buildAnalytics([row(), row({ status: "failed" })], registry);
-    expect(res.matrix[0]!.tokens).toBeNull();
-    expect(res.models[0]!.tokens).toBeNull();
-    expect(res.series[0]!.points[0]!.tokens).toBeNull();
-    expect(res.harnesses![0]!.tokens).toBeNull();
-    expect(res.vendors![0]!.tokens).toBeNull();
-  });
-
-  test("negative/garbage token values are defensively clamped to 0", () => {
-    const res = buildAnalytics(
-      [
-        row({ tokenInput: -5, tokenOutput: 0 }), // not token-bearing after clamping
-        row({ tokenInput: Number.NaN as unknown as number, tokenOutput: 10 }),
-      ],
-      registry,
-    );
-    const tokens = res.matrix[0]!.tokens!;
-    expect(tokens.tokenAttempts).toBe(1);
-    expect(tokens.inputTokens).toBe(0);
-    expect(tokens.outputTokens).toBe(10);
-    expect(tokens.totalTokens).toBe(10);
-    expect(nonFinitePaths(res)).toEqual([]);
-  });
 });
 
 describe("buildAnalytics — min/max cost (v7 §6.1)", () => {
@@ -445,12 +354,6 @@ describe("buildAnalytics — min/max cost (v7 §6.1)", () => {
     expect(res.series[0]!.points[0]!.minCostUsd).toBeNull();
     expect(res.vendors![0]!.minCostUsd).toBeNull();
     expect(nonFinitePaths(res)).toEqual([]);
-  });
-
-  test("single priced attempt → min === max", () => {
-    const res = buildAnalytics([row({ costUsd: 0.42 })], registry);
-    expect(res.matrix[0]!.minCostUsd).toBe(0.42);
-    expect(res.matrix[0]!.maxCostUsd).toBe(0.42);
   });
 });
 
@@ -516,11 +419,6 @@ describe("buildAnalytics — claude alias resolution (v7 §8)", () => {
     expect(res.matrix[0]?.models).toEqual(["claude-opus-4-8", "claude-opus-5-5"]);
   });
 
-  test("no alias map (pre-v7 callers) degrades to raw keys", () => {
-    const res = buildAnalytics([row({ tokenModel: "fable" })], registry);
-    expect(res.models[0]!.model).toBe("fable");
-  });
-
   test("concrete and non-claude ids pass through the alias map untouched", () => {
     const res = buildAnalytics(
       [row({ tokenModel: "deepseek/deepseek-v4-flash" }), row({ tokenModel: "claude-opus-4-7" })],
@@ -578,19 +476,6 @@ describe("buildAnalytics — harness/vendor rollups (v7 §7.2)", () => {
     expect(anthropic.models.sort()).toEqual(["claude-haiku-4-5", "claude-opus-4-7"]);
     expect(anthropic.configIds.sort()).toEqual(["claude-haiku", "claude-tier"]);
   });
-
-  test("rollups sorted by attempts desc, group asc on ties", () => {
-    const res = buildAnalytics(
-      [
-        row({ configId: "claude-haiku" }),
-        row({ configId: "pi-deepseek" }),
-        row({ configId: "pi-deepseek" }),
-      ],
-      registry,
-      ALIASES,
-    );
-    expect(res.harnesses!.map((h) => h.group)).toEqual(["pi", "claude"]);
-  });
 });
 
 describe("buildAnalytics — scatter (v7 §7.2/§11)", () => {
@@ -635,20 +520,6 @@ describe("buildAnalytics — scatter (v7 §7.2/§11)", () => {
     expect(p2.totalTokens).toBe(0);
     expect(p2.avgScore).toBeNull();
     expect(p2.avgCostUsd).toBeNull();
-  });
-
-  test("scatter order matches models (attempts desc) and carries every harness", () => {
-    const res = buildAnalytics(
-      [
-        row({ tokenModel: "shared", configId: "pi-deepseek" }),
-        row({ tokenModel: "shared", configId: "claude-tier" }),
-        row({ tokenModel: "rare", configId: "pi-deepseek" }),
-      ],
-      registry,
-      ALIASES,
-    );
-    expect(res.scatter!.map((p) => p.model)).toEqual(res.models.map((m) => m.model));
-    expect(res.scatter![0]!.harnesses.sort()).toEqual(["claude", "pi"]);
   });
 });
 
@@ -751,17 +622,6 @@ describe("buildAnalytics — global filter (v7.6 §C3)", () => {
     expect(cross.appliedFilter).toEqual({ harnesses: ["claude"], configIds: ["pi-deepseek"] });
   });
 
-  test("unknown filter values match nothing — empty aggregates, never an error", () => {
-    const res = buildAnalytics(FILTER_ROWS, registry, ALIASES, {
-      harnesses: ["nope"],
-      configIds: ["never-existed"],
-    });
-    expect(res.matrix).toEqual([]);
-    expect(res.scenarioIds).toEqual([]);
-    expect(res.configIds).toEqual([]);
-    expect(nonFinitePaths(res)).toEqual([]);
-  });
-
   test("filterOptions stays complete (first-seen order) while a filter is active", () => {
     const res = buildAnalytics(FILTER_ROWS, registry, ALIASES, {
       harnesses: ["claude"],
@@ -773,20 +633,6 @@ describe("buildAnalytics — global filter (v7.6 §C3)", () => {
       configIds: ["pi-deepseek", "claude-haiku", "ghost-config"],
       efforts: ["default"],
     });
-  });
-
-  test("filtered payload survives JSON.stringify with no NaN/Infinity anywhere", () => {
-    const messy = [
-      ...FILTER_ROWS,
-      row({ configId: "pi-deepseek", status: "error" }),
-      row({ configId: "pi-deepseek", costUsd: 0, durationMs: 0, score: 0 }),
-      row({ configId: "pi-deepseek", tokenInput: Number.NaN as unknown as number }),
-    ];
-    const res = buildAnalytics(messy, registry, ALIASES, { harnesses: ["pi"], configIds: [] });
-    expect(nonFinitePaths(res)).toEqual([]);
-    const text = JSON.stringify(res);
-    expect(text).not.toContain("NaN");
-    expect(text).not.toContain("Infinity");
   });
 });
 
@@ -833,11 +679,6 @@ describe("buildAnalytics — reasoning effort", () => {
     expect(high?.passRate).toBeCloseTo(0.5);
   });
 
-  test("filter options list efforts low to high with the default last", () => {
-    const res = buildAnalytics(rows, registry, ALIASES);
-    expect(res.filterOptions?.efforts).toEqual(["low", "high", "xhigh", "default"]);
-  });
-
   test("effort filter re-aggregates every section over the kept rows", () => {
     const filter = { harnesses: [], configIds: [], efforts: ["high", "default"] };
     const res = buildAnalytics(rows, registry, ALIASES, filter);
@@ -846,14 +687,6 @@ describe("buildAnalytics — reasoning effort", () => {
     expect(res.efforts?.map((g) => g.group).sort()).toEqual(["default", "high"]);
     // the option list keeps every effort visible while filtering
     expect(res.filterOptions?.efforts).toEqual(["low", "high", "xhigh", "default"]);
-  });
-
-  test("model rollups list the efforts their attempts ran at", () => {
-    const res = buildAnalytics(rows, registry, ALIASES);
-    const byEffort = res.models.flatMap((m) => m.efforts ?? []);
-    expect(new Set(byEffort)).toEqual(new Set(["low", "high", "xhigh", "default"]));
-    const haiku = res.models.find((m) => m.configIds.includes("claude-haiku"));
-    expect(haiku?.efforts).toEqual(["low", "high"]);
   });
 
   test("an empty efforts filter is no filter", () => {

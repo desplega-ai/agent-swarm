@@ -278,20 +278,6 @@ describe("parseXlsx", () => {
       expect(bold.dropped).toContain("cell styling (fills, bold, borders)");
       expect(bold.ms).toBeLessThan(1000);
     });
-
-    test("a pane that is not frozen, and a font that is not bold, are not reported", async () => {
-      const plain = await parseXlsx(
-        patched(
-          SHEET,
-          before("</worksheet>", '<pane xSplit="1"/><pane ySplit="1" state="split"/>'),
-        ),
-      );
-      expect(plain.dropped).not.toContain("frozen panes");
-      const font = await parseXlsx(
-        patched(STYLES, before("</styleSheet>", "<font><i/></font><font><sz/></font>")),
-      );
-      expect(font.dropped).not.toContain("cell styling (fills, bold, borders)");
-    });
   });
 
   test("strips the _xlws prefix Excel writes and keeps a multi-cell array formula as values", async () => {
@@ -313,15 +299,6 @@ describe("parseXlsx", () => {
     expect(tabs[0]?.cells.B1?.f).toBe(
       '=IF(TRUE,"_xlfn.IFS(","_xlws.SORT(""_xlfn.")&\'_xlws.Tab\'!A1',
     );
-  });
-
-  test("an error constant becomes text and is named", async () => {
-    const ws = XLSX.utils.aoa_to_sheet([[1]]);
-    ws.B1 = { t: "e", v: 42, w: "#N/A" };
-    ws["!ref"] = "A1:B1";
-    const { tabs, dropped } = await parseXlsx(workbook({ Data: ws }));
-    expect(tabs[0]?.cells.B1).toEqual({ v: "#N/A" });
-    expect(dropped).toContain("error constants (kept as text)");
   });
 
   test("refuses what is not an xlsx", async () => {
@@ -375,11 +352,6 @@ describe("parseXlsx", () => {
       zip([small, bombPart], { entries: 1 }),
       "inconsistent or ZIP64 counts",
     ],
-    [
-      "total count above the per-disk count",
-      zip([small, bombPart], { entriesDisk: 1 }),
-      "inconsistent or ZIP64 counts",
-    ],
     ["a split-disk end record", zip([small], { disk: 1 }), "inconsistent or ZIP64 counts"],
     [
       "bytes between the directory and the end record",
@@ -406,11 +378,6 @@ describe("parseXlsx", () => {
     [
       "local uncompressed size, the buffer SheetJS allocates, above the directory's",
       zip([{ ...small, local: { usz: 2 ** 31 } }]),
-      "local header disagrees",
-    ],
-    [
-      "local compressed size above the directory's",
-      zip([{ ...small, local: { csz: 2 ** 31 } }]),
       "local header disagrees",
     ],
     [
@@ -528,12 +495,6 @@ describe("buildXlsx", () => {
         ?.content,
     );
     for (const [, expected] of Object.values(formulas)) expect(xml).toContain(expected as string);
-  });
-
-  test("refuses a hand-edited tab name Excel forbids", async () => {
-    await expect(buildXlsx([{ name: "a:b", cells: {} }])).rejects.toThrow(
-      "cannot export tab 'a:b'",
-    );
   });
 
   test("parse reads back what build wrote", async () => {

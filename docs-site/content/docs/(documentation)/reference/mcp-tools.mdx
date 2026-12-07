@@ -165,7 +165,8 @@ The authenticated user MCP exposes only task content and model controls. It assi
 | `priority` | number | No | Priority 0-100 (default: 50) |
 | `tags` | array | No | Tags for filtering |
 | `taskType` | string | No | Task type classification |
-| `dependsOn` | array | No | Task IDs this depends on |
+| `dependsOn` | array | No | Task IDs this depends on (max 100 unique IDs) |
+| `onDependencyFailed` | string | No | Policy when a dependency fails or is cancelled: `cascade` (default) cascade-fails this task; `hold` leaves it open so reopening and completing the failed dependency can unblock it |
 | `requiredCapabilities` | array | No | Capabilities required for task routing |
 | `leadOnly` | boolean | No | Structured authorization constraint for privileged work. Only Lead agents may be assigned, offered, or claim the task; the platform never infers this from task text. |
 | `parentTaskId` | uuid | No | Parent task for session continuity |
@@ -187,6 +188,18 @@ The authenticated user MCP exposes only task content and model controls. It assi
 | `outputSchema` | object | No | JSON Schema the assignee's final output must satisfy. `store-progress` rejects a completion that doesn't match. Supported keywords: `type`, `required`, `properties`, `enum`, `const`, `items`; every nested schema under `properties`/`items` must itself be a plain object, or `send-task` rejects it at ingress. |
 
 Slack metadata and `requestedByUserId` are auto-inherited from the creator's current task via the `X-Source-Task-Id` header. Slack channel/thread fields inherit as one route: explicit values that conflict with the parent or Slack context key are rejected unless both fields are provided with `overrideSlackContext: true` for an intentional audited handoff.
+
+### create-task-plan
+
+Create 1-50 dependent tasks atomically in one transaction. Either every task is created or none is. The same operation is available over HTTP as `POST /api/tasks/batch`.
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `tasks` | array | Yes | Ordered list of task specs forming a DAG (1-50). Each item takes the `send-task` fields, plus an optional symbolic `key` (unique within the plan) that siblings reference with `dependsOn: [{ key }]`. `dependsOn` also accepts existing task UUIDs. Omit `agentId` on an item to place it in the unassigned pool |
+| `idempotencyKey` | string | No | Plan-level idempotency key (1-255 visible ASCII chars). Re-submitting the same key with the same payload returns the created tasks without duplicates; a different payload fails with a conflict error |
+| `parentTaskId` | uuid | No | Default `parentTaskId` for items that omit one. Falls back to the calling task |
+
+Unknown keys and dependency cycles reject the whole plan. The result maps each plan `key` to its created task ID (`keyMap`).
 
 ### list-model-profiles
 
@@ -231,6 +244,7 @@ Store task progress, or mark a task as completed, failed, or skipped. Use `skipp
 | `persistMemory` | boolean | No | Opt in to task-completion memory persistence for automatic or recurring tasks. Manual tasks persist by default; scheduled, system, heartbeat, monitor, and digest tasks are skipped unless this is `true`. |
 | `chainedTaskId` | uuid | No | With `status: "completed"` only: a live child task you created (`parentTaskId` set to this task) that carries the result forward. No lead follow-up is created for this completion. See [Chained completions](/docs/concepts/task-lifecycle#chained-completions). |
 | `force` | boolean | No | On an already-terminal task, replace only the explicitly supplied `output` and/or `failureReason`. Status, `finishedAt`, completion events, memories, follow-ups, and capacity updates are preserved rather than replayed. |
+| `claimEpoch` | number | No | Claim epoch from task dispatch (or the `X-Task-Claim-Epoch` header). Rejects stale progress or settlement writes from an earlier attempt after the task was reopened. |
 
 Terminal results are first-call-wins. Repeating the same result succeeds as an idempotent no-op; a different result is rejected and reported as discarded unless `force: true` is explicit. Forced corrections still validate `outputSchema` and return `wasForcedOverwrite: true` on success.
 
@@ -601,12 +615,17 @@ costs), count right on both engines.
 
 ### task-action
 
-Manage tasks in the pool: create, claim, release, accept, reject, or move to/from backlog.
+Manage tasks in the pool: create, claim, release, accept, reject, move to/from backlog, or reopen a failed task in place.
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| `action` | string | Yes | `create`, `claim`, `release`, `accept`, `reject`, `to_backlog`, `from_backlog` |
-| `taskId` | uuid | Varies | Required for claim/release/accept/reject |
+| `action` | string | Yes | `create`, `claim`, `release`, `accept`, `reject`, `to_backlog`, `from_backlog`, `reopen`. `reopen` moves a failed non-workflow task back to `pending` or `unassigned`, keeping its ID |
+| `taskId` | uuid | Varies | Required for claim/release/accept/reject/to_backlog/from_backlog/reopen |
+| `reason` | string | No | Optional note for `reject` or `reopen` (recorded in task logs) |
+| `agentId` | string | No | For `reopen`: assign the reopened task to this agent (status becomes `pending`). Mutually exclusive with `unassign` |
+| `unassign` | boolean | No | For `reopen`: clear the assignment and return the task to the unassigned pool. Mutually exclusive with `agentId` |
+| `dependsOn` | array | No | Task IDs the created task depends on (max 100 unique IDs; only used with `create` action) |
+| `onDependencyFailed` | string | No | `cascade` (default) or `hold` (only used with `create` action) |
 | `task` | string | Varies | Required for create |
 | `priority` | number | No | Priority 0-100 |
 | `tags` | array | No | Tags for filtering |
@@ -1359,6 +1378,7 @@ List durable script workflow runs, optionally filtered by status or agent ID.
 |-----------|------|----------|-------------|
 | `status` | string | No | Optional script run status filter |
 | `agentId` | string | No | Optional agent ID filter |
+| `source` | string | No | `workflow` (rows of workflow `swarm-script` steps) or `direct` (every other run) |
 | `limit` | number | No | Maximum runs to return (default: 50) |
 | `offset` | number | No | Pagination offset |
 

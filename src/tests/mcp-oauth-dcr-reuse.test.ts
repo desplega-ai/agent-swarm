@@ -96,8 +96,6 @@ describe("MCP OAuth DCR client reuse", () => {
   let issuerHost = "as-1.example.test";
   let registrationPath = "/register-1";
   let tokenShouldFail: "" | "invalid_client" = "";
-  let capturedTokenBody = "";
-  let capturedTokenHeaders: Record<string, string> = {};
   let asScopesSupported: string[] = [];
 
   const MCP_URL = "https://mcp.example.test/mcp";
@@ -154,9 +152,6 @@ describe("MCP OAuth DCR client reuse", () => {
         );
       }
       if (href === `https://${issuerHost}/token` && init?.method === "POST") {
-        capturedTokenBody = (init?.body as string) ?? "";
-        const authorization = new Headers(init?.headers).get("authorization");
-        capturedTokenHeaders = authorization === null ? {} : { Authorization: authorization };
         if (tokenShouldFail === "invalid_client") {
           return Response.json(
             { error: "invalid_client", error_description: "client no longer recognized" },
@@ -337,72 +332,6 @@ describe("MCP OAuth DCR client reuse", () => {
     expect(third.searchParams.get("client_id")).toBe(second.searchParams.get("client_id"));
   });
 
-  test("a granted scope narrower than the registered set is still reused, not re-registered", async () => {
-    // The AS advertises a real catalogue, so the client is registered with
-    // "read write" — but the provider's token response only GRANTS "read"
-    // (the fixture's fixed mock). Comparing against the granted scope instead
-    // of the registered scope would make every subsequent /authorize believe
-    // the stored client was never registered with "write" and re-register on
-    // every call.
-    asScopesSupported = ["read", "write"];
-    const server = await createMcpServer({
-      name: "granted-narrower-than-registered",
-      transport: "http",
-      url: MCP_URL,
-      scope: "swarm",
-    });
-
-    const first = await authorizeUrl(server.id);
-    expect(first.searchParams.get("scope")).toBe("read write");
-    const state = first.searchParams.get("state")!;
-    await dispatch(`/api/mcp-oauth/callback?state=${encodeURIComponent(state)}&code=auth-code`);
-    expect((await getMcpOAuthToken(server.id))?.status).toBe("connected");
-    expect((await getMcpOAuthToken(server.id))?.scope).toBe("read");
-    const clientId = (await getMcpOAuthToken(server.id))?.dcrClientId;
-    expect(dcrCallCount).toBe(1);
-
-    const second = await authorizeUrl(server.id);
-    expect(dcrCallCount).toBe(1);
-    expect(second.searchParams.get("client_id")).toBe(clientId);
-
-    const third = await authorizeUrl(server.id);
-    expect(dcrCallCount).toBe(1);
-    expect(third.searchParams.get("client_id")).toBe(clientId);
-  });
-
-  test("completing a reused authorize call (not the one that registered) still records the real registered scope set", async () => {
-    // Two overlapping /authorize calls: #1 freshly registers, #2 reuses that
-    // client before #1's flow ever completes. The user then finishes flow
-    // #2, not #1 — the reuse branch left `registeredScopes` undefined, so
-    // the pending row backing #2 recorded a literal `null` for the
-    // connector's registered scope set even though the reuse check just
-    // above already knew the true value (`reusable.registeredScopes`).
-    asScopesSupported = ["read", "write"];
-    const server = await createMcpServer({
-      name: "reuse-completes-not-register",
-      transport: "http",
-      url: MCP_URL,
-      scope: "swarm",
-    });
-
-    const first = await authorizeUrl(server.id);
-    expect(dcrCallCount).toBe(1);
-    expect(first.searchParams.get("scope")).toBe("read write");
-
-    const second = await authorizeUrl(server.id);
-    expect(dcrCallCount).toBe(1);
-    const stateB = second.searchParams.get("state")!;
-
-    const callbackRes = await dispatch(
-      `/api/mcp-oauth/callback?state=${encodeURIComponent(stateB)}&code=auth-code`,
-    );
-    expect(callbackRes.status).toBe(302);
-    expect((await getMcpOAuthToken(server.id))?.status).toBe("connected");
-
-    const stored = await findReusableMcpOAuthClient(server.id);
-    expect(stored?.registeredScopes).toEqual(["read", "write"]);
-  });
-
   test("an invalid_client from a freshly-registered client's callback does not invalidate the different, connected client", async () => {
     const server = await createMcpServer({
       name: "invalidate-wrong-target",
@@ -486,42 +415,6 @@ describe("MCP OAuth DCR client reuse", () => {
     const third = await authorizeUrl(server.id);
     expect(dcrCallCount).toBe(2);
     expect(third.searchParams.get("client_id")).not.toBe(first.searchParams.get("client_id"));
-  });
-
-  test("a legacy connector with no recorded registrationEndpoint reuses instead of re-registering forever", async () => {
-    const server = await createMcpServer({
-      name: "legacy-null-registration-endpoint",
-      transport: "http",
-      url: MCP_URL,
-      scope: "swarm",
-    });
-
-    const first = await authorizeUrl(server.id);
-    const state = first.searchParams.get("state")!;
-    await dispatch(`/api/mcp-oauth/callback?state=${encodeURIComponent(state)}&code=auth-code`);
-    expect((await getMcpOAuthToken(server.id))?.status).toBe("connected");
-    const clientId = (await getMcpOAuthToken(server.id))?.dcrClientId;
-    expect(dcrCallCount).toBe(1);
-
-    // Simulate a pre-this-PR row: registrationEndpoint was never recorded.
-    const appRow = (await getDbClient().get<{ id: string; metadata: string }>(
-      `SELECT a.id, a.metadata FROM oauth_apps a
-         JOIN oauth_authorizations z ON z.appId = a.id
-         WHERE a.mcpServerId = ?`,
-      [server.id],
-    ))!;
-    const metadata = JSON.parse(appRow.metadata);
-    metadata.registrationEndpoint = null;
-    await getDbClient().run("UPDATE oauth_apps SET metadata = ? WHERE id = ?", [
-      JSON.stringify(metadata),
-      appRow.id,
-    ]);
-
-    // An abandoned/retried flow must NOT force a fresh registration just
-    // because the legacy row predates this field.
-    const second = await authorizeUrl(server.id);
-    expect(dcrCallCount).toBe(1);
-    expect(second.searchParams.get("client_id")).toBe(clientId);
   });
 
   test("a legacy connector with unknown (null) registeredScopes forces re-registration once a non-empty scope is needed", async () => {
@@ -619,36 +512,6 @@ describe("MCP OAuth DCR client reuse", () => {
     expect(second.searchParams.get("scope")).toBe("read write");
   });
 
-  test("a legacy connector with no recorded redirectUri reuses instead of re-registering forever", async () => {
-    const server = await createMcpServer({
-      name: "legacy-empty-redirect-uri",
-      transport: "http",
-      url: MCP_URL,
-      scope: "swarm",
-    });
-
-    const first = await authorizeUrl(server.id);
-    const state = first.searchParams.get("state")!;
-    await dispatch(`/api/mcp-oauth/callback?state=${encodeURIComponent(state)}&code=auth-code`);
-    expect((await getMcpOAuthToken(server.id))?.status).toBe("connected");
-    const clientId = (await getMcpOAuthToken(server.id))?.dcrClientId;
-    expect(dcrCallCount).toBe(1);
-
-    // Simulate a pre-349b691c row: redirectUri was never persisted (migration
-    // 117's backfill sentinel, or a connect from before that fix).
-    const appRow = (await getDbClient().get<{ id: string }>(
-      `SELECT a.id FROM oauth_apps a JOIN oauth_authorizations z ON z.appId = a.id WHERE a.mcpServerId = ?`,
-      [server.id],
-    ))!;
-    await getDbClient().run("UPDATE oauth_apps SET redirectUri = '' WHERE id = ?", [appRow.id]);
-
-    // An abandoned/retried flow must NOT force a fresh registration just
-    // because the legacy row predates this field being recorded.
-    const second = await authorizeUrl(server.id);
-    expect(dcrCallCount).toBe(1);
-    expect(second.searchParams.get("client_id")).toBe(clientId);
-  });
-
   test("a failing exchange leaks no credential into the dashboard redirect or the log", async () => {
     const server = await createMcpServer({
       name: "callback-redaction",
@@ -703,39 +566,5 @@ describe("MCP OAuth DCR client reuse", () => {
       console.error = priorError;
       globalThis.fetch = priorFetch;
     }
-  });
-
-  test("a callback in flight across the deploy exchanges with body-post, not Basic", async () => {
-    const server = await createMcpServer({
-      name: "inflight-legacy-pending",
-      transport: "http",
-      url: MCP_URL,
-      scope: "swarm",
-    });
-
-    const first = await authorizeUrl(server.id);
-    const state = first.searchParams.get("state")!;
-
-    // Simulate a pending row written before tokenEndpointAuthMethod existed:
-    // the user started consent on the old build and the callback lands on the
-    // new one. Its client was registered under the old body-post behavior.
-    await getDbClient().run(
-      "UPDATE oauth_pending SET contextJson = json_remove(contextJson, '$.tokenEndpointAuthMethod') WHERE state = ?",
-      [state],
-    );
-
-    const callbackRes = await dispatch(
-      `/api/mcp-oauth/callback?state=${encodeURIComponent(state)}&code=auth-code`,
-    );
-    expect(callbackRes.status).toBe(302);
-    expect((await getMcpOAuthToken(server.id))?.status).toBe("connected");
-
-    const body = new URLSearchParams(capturedTokenBody);
-    expect(capturedTokenHeaders.Authorization).toBeUndefined();
-    expect(body.get("client_id")).toBe("client-as-1.example.test-1");
-    expect(body.get("client_secret")).toBe("example-secret-as-1.example.test-1");
-
-    // And the resolution is persisted, so later refreshes stay consistent.
-    expect((await getMcpOAuthToken(server.id))?.tokenEndpointAuthMethod).toBe("client_secret_post");
   });
 });

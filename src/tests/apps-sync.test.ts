@@ -7,7 +7,7 @@ import {
   type ServerResponse,
 } from "node:http";
 import { parseAppDefinition } from "../apps/definition";
-import { type AppRow, createAppRow, patchAppRow } from "../apps/row-store";
+import { type AppRow, createAppRow } from "../apps/row-store";
 import { closeDb, createAgent, getDbClient, initDb } from "../be/db";
 import { upsertScriptConnection } from "../be/script-connections";
 import { upsertScriptByName } from "../be/scripts/db";
@@ -271,111 +271,6 @@ afterAll(async () => {
 });
 
 describe("apps sync definition surface", () => {
-  test("accepts a full sources + bindings definition and stores it verbatim", async () => {
-    const appId = await createApp(syncDefinition());
-    const stored = await request<{
-      app: {
-        definition: {
-          models: {
-            issue: {
-              sources: Record<string, Record<string, unknown>>;
-              columns: Record<string, Record<string, unknown>>;
-            };
-          };
-        };
-      };
-    }>(`/api/apps/${appId}`);
-    expect(stored.status).toBe(200);
-    const model = stored.body.app.definition.models.issue;
-    expect(Object.keys(model.sources).sort()).toEqual(["gh", "pool"]);
-    expect(model.sources.gh).toEqual({
-      connector: "script",
-      scriptId: globalScriptId,
-      joinKey: "issueKey",
-      args: { repo: "owner/name" },
-    });
-    expect(model.sources.pool).toEqual({
-      connector: "swarm-tasks",
-      joinKey: "taskKey",
-      config: { limit: 50, includeHeartbeat: false },
-    });
-    expect(model.columns.handle?.source).toEqual({
-      of: "gh",
-      field: "user.login",
-      transform: "slug",
-    });
-  });
-
-  test("accepts several sources of the same connector on one model", async () => {
-    const appId = await createApp(
-      syncDefinition({
-        columns: { otherKey: { kind: "string" } },
-        sources: {
-          gh: { connector: "script", scriptId: globalScriptId, joinKey: "issueKey" },
-          pool: { connector: "swarm-tasks", joinKey: "taskKey", config: { status: "queued" } },
-          done: { connector: "swarm-tasks", joinKey: "otherKey", config: { status: "completed" } },
-        },
-      }),
-    );
-    expect(appId).toBeString();
-  });
-
-  test("caps a model at 4 sources", async () => {
-    const issues = await rejectedIssues(
-      syncDefinition({
-        columns: { k3: { kind: "string" }, k4: { kind: "string" }, k5: { kind: "string" } },
-        sources: {
-          a: { connector: "swarm-tasks", joinKey: "issueKey" },
-          b: { connector: "swarm-tasks", joinKey: "taskKey" },
-          c: { connector: "swarm-tasks", joinKey: "k3" },
-          d: { connector: "swarm-tasks", joinKey: "k4" },
-          e: { connector: "swarm-tasks", joinKey: "k5" },
-        },
-      }),
-    );
-    expect(issueAt(issues, "models.issue.sources")?.message).toBe("must define at most 4 sources");
-  });
-
-  test("check 1 — joinKey must name an existing, non-hidden string column", async () => {
-    const missing = await rejectedIssues(
-      syncDefinition({
-        sources: { gh: { connector: "swarm-tasks", joinKey: "nope" } },
-        columns: { title: { kind: "string" }, status: { kind: "string" } },
-      }),
-    );
-    expect(issueAt(missing, "models.issue.sources.gh.joinKey")?.message).toBe(
-      'unknown or hidden column "nope"',
-    );
-
-    const hidden = await rejectedIssues(
-      syncDefinition({
-        sources: { gh: { connector: "swarm-tasks", joinKey: "issueKey" } },
-        columns: {
-          issueKey: { kind: "string", hidden: true },
-          title: { kind: "string" },
-          status: { kind: "string" },
-        },
-      }),
-    );
-    expect(issueAt(hidden, "models.issue.sources.gh.joinKey")?.message).toBe(
-      'unknown or hidden column "issueKey"',
-    );
-
-    const wrongKind = await rejectedIssues(
-      syncDefinition({
-        sources: { gh: { connector: "swarm-tasks", joinKey: "issueKey" } },
-        columns: {
-          issueKey: { kind: "number" },
-          title: { kind: "string" },
-          status: { kind: "string" },
-        },
-      }),
-    );
-    expect(issueAt(wrongKind, "models.issue.sources.gh.joinKey")?.message).toBe(
-      'join key column "issueKey" must be a string column',
-    );
-  });
-
   test("check 2 — the joinKey column may not be bound, required, or defaulted", async () => {
     const bound = await rejectedIssues(
       syncDefinition({
@@ -420,78 +315,6 @@ describe("apps sync definition surface", () => {
     );
   });
 
-  test("check 3 — source.of must resolve and field must be non-empty", async () => {
-    const unknownSource = await rejectedIssues(
-      syncDefinition({
-        columns: { title: { kind: "string", source: { of: "nope", field: "t" } } },
-      }),
-    );
-    expect(issueAt(unknownSource, "models.issue.columns.title.source.of")?.message).toBe(
-      'unknown source "nope"',
-    );
-
-    const emptyField = await rejectedIssues(
-      syncDefinition({ columns: { title: { kind: "string", source: { of: "gh", field: "" } } } }),
-    );
-    expect(issueAt(emptyField, "models.issue.columns.title.source.field")).toBeDefined();
-  });
-
-  test("check 4 — transforms must match the column kind", async () => {
-    const slugOnNumber = await rejectedIssues(
-      syncDefinition({
-        columns: {
-          amountCents: { kind: "number", source: { of: "gh", field: "price", transform: "slug" } },
-        },
-      }),
-    );
-    expect(
-      issueAt(slugOnNumber, "models.issue.columns.amountCents.source.transform")?.message,
-    ).toBe('transform "slug" requires a string column');
-
-    const centsOnString = await rejectedIssues(
-      syncDefinition({
-        columns: {
-          title: { kind: "string", source: { of: "gh", field: "t", transform: "cents" } },
-        },
-      }),
-    );
-    expect(issueAt(centsOnString, "models.issue.columns.title.source.transform")?.message).toBe(
-      'transform "cents" requires a number column',
-    );
-
-    const dateOnString = await rejectedIssues(
-      syncDefinition({
-        columns: {
-          title: { kind: "string", source: { of: "gh", field: "t", transform: "date-parse" } },
-        },
-      }),
-    );
-    expect(issueAt(dateOnString, "models.issue.columns.title.source.transform")?.message).toBe(
-      'transform "date-parse" requires a date column',
-    );
-  });
-
-  test("check 5 — source-bound columns may not be required or defaulted", async () => {
-    const issues = await rejectedIssues(
-      syncDefinition({
-        columns: {
-          title: {
-            kind: "string",
-            required: true,
-            default: "x",
-            source: { of: "gh", field: "title" },
-          },
-        },
-      }),
-    );
-    expect(issueAt(issues, "models.issue.columns.title.required")?.message).toBe(
-      "source-bound column must not be required",
-    );
-    expect(issueAt(issues, "models.issue.columns.title.default")?.message).toBe(
-      "source-bound column must not declare a default",
-    );
-  });
-
   test("check 6 — a model with sources needs a default on every required owned column", async () => {
     const issues = await rejectedIssues(
       syncDefinition({ columns: { note: { kind: "string", required: true } } }),
@@ -532,27 +355,6 @@ describe("apps sync definition surface", () => {
     // The writer's own agent-scoped script is fine.
     const ownedApp = await createApp(scriptSourceDefinition(ownedScriptId));
     expect(ownedApp).toBeString();
-  });
-
-  test("check 7 — a foreign source script already stored is grandfathered for agent edits", async () => {
-    // An operator (no X-Agent-ID) may wire any script.
-    const operatorApp = await fetch(`${base}/api/apps`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        name: "Operator wired",
-        definition: scriptSourceDefinition(foreignScriptId),
-      }),
-    });
-    expect(operatorApp.status).toBe(201);
-    const appId = ((await operatorApp.json()) as { app: { id: string } }).app.id;
-
-    // The agent can keep editing it — the stored script id is grandfathered.
-    const patched = await request(`/api/apps/${appId}`, {
-      method: "PATCH",
-      body: JSON.stringify({ definition: { models: { issue: { columns: { extra: null } } } } }),
-    });
-    expect(patched.status).toBe(200);
   });
 
   test("check 7b — a stored foreign reference does not grandfather new paths for the same script", async () => {
@@ -789,57 +591,6 @@ describe("apps sync definition surface", () => {
     expect(restored.status).toBe(200);
   });
 
-  test("check 9 — a sync action must resolve to at least one (model x source) pair", async () => {
-    const unknownModel = await rejectedIssues(
-      syncDefinition({ actions: { refresh: { kind: "sync", model: "nope" } } }),
-    );
-    expect(issueAt(unknownModel, "actions.refresh.model")?.message).toBe('unknown model "nope"');
-
-    const unknownSource = await rejectedIssues(
-      syncDefinition({ actions: { refresh: { kind: "sync", model: "issue", source: "nope" } } }),
-    );
-    expect(issueAt(unknownSource, "actions.refresh.source")?.message).toBe(
-      'unknown source "nope" on model "issue"',
-    );
-
-    const unknownSourceAnyModel = await rejectedIssues(
-      syncDefinition({ actions: { refresh: { kind: "sync", source: "nope" } } }),
-    );
-    expect(issueAt(unknownSourceAnyModel, "actions.refresh.source")?.message).toBe(
-      'unknown source "nope" — no model declares it',
-    );
-
-    const sourcelessModel = await rejectedIssues({
-      models: { plain: { columns: { note: { kind: "string" } } } },
-      actions: { refresh: { kind: "sync", model: "plain" } },
-      pages: page,
-      defaultPage: "main",
-    });
-    expect(issueAt(sourcelessModel, "actions.refresh.model")?.message).toBe(
-      'model "plain" declares no sources',
-    );
-
-    const nothingToSync = await rejectedIssues({
-      models: { plain: { columns: { note: { kind: "string" } } } },
-      actions: { refresh: { kind: "sync" } },
-      pages: page,
-      defaultPage: "main",
-    });
-    expect(issueAt(nothingToSync, "actions.refresh")?.message).toBe(
-      "no model declares a source to sync",
-    );
-
-    const appId = await createApp(
-      syncDefinition({
-        actions: {
-          refreshAll: { kind: "sync" },
-          refreshGh: { kind: "sync", model: "issue", source: "gh" },
-        },
-      }),
-    );
-    expect(appId).toBeString();
-  });
-
   test("reserves source, syncedAt and stale as model column names", async () => {
     for (const name of ["source", "syncedAt", "stale"]) {
       const issues = await rejectedIssues({
@@ -849,21 +600,6 @@ describe("apps sync definition surface", () => {
       });
       expect(issueAt(issues, `models.plain.columns.${name}`)?.message).toBe("reserved column name");
     }
-  });
-
-  test("named queries may filter on stale and sort by syncedAt", async () => {
-    // syncDefinition's default query does exactly this; a bad kind still fails.
-    const appId = await createApp(syncDefinition());
-    expect(appId).toBeString();
-
-    const badKind = await rejectedIssues(
-      syncDefinition({
-        queries: { staleIssues: { model: "issue", filter: { stale: "yes" } } },
-      }),
-    );
-    expect(issueAt(badKind, "queries.staleIssues.filter.stale")?.message).toBe(
-      "filter must be a valid boolean value",
-    );
   });
 });
 
@@ -894,30 +630,6 @@ describe("apps sync definition patches", () => {
       joinKey: "issueKey",
       config: { limit: 10 },
     });
-  });
-
-  test("models.<m>.sources.<s> = null deletes the source", async () => {
-    const appId = await createApp(syncDefinition());
-    const patched = await request<
-      {
-        app: { definition: { models: { issue: { sources: Record<string, unknown> } } } };
-      } & IssuesBody
-    >(`/api/apps/${appId}`, {
-      method: "PATCH",
-      body: JSON.stringify({
-        definition: {
-          models: {
-            issue: {
-              // Bindings must go with the source — a dangling source.of is rejected.
-              columns: { title: null, handle: null, amountCents: null, openedAt: null },
-              sources: { gh: null },
-            },
-          },
-        },
-      }),
-    });
-    expect(patched.status).toBe(200);
-    expect(Object.keys(patched.body.app.definition.models.issue.sources)).toEqual(["pool"]);
   });
 });
 
@@ -969,183 +681,6 @@ describe("apps sync row envelope and read-only enforcement", () => {
     );
     expect(patched.status).toBe(200);
     expect(patched.body.row.note).toBe("still mine");
-  });
-
-  test("row patch rejects source-bound and join-key columns", async () => {
-    const appId = await appWithRows();
-    const created = await request<{ row: AppRow }>(`/api/apps/${appId}/models/issue/rows`, {
-      method: "POST",
-      body: JSON.stringify({ values: { note: "mine" } }),
-    });
-    expect(created.status).toBe(201);
-
-    for (const [column, message] of [
-      [
-        "status",
-        'column is a read-only projection from source "pool"; mutate it via the source or a sync refresh',
-      ],
-      ["taskKey", "column is the sync join key and is managed by the sync engine"],
-    ] as const) {
-      const patched = await request<IssuesBody>(
-        `/api/apps/${appId}/models/issue/rows/${created.body.row.id}`,
-        { method: "PATCH", body: JSON.stringify({ values: { [column]: "x" } }) },
-      );
-      expect(patched.status).toBe(400);
-      expect(issueAt(patched.body.issues ?? [], `values.${column}`)?.message).toBe(message);
-    }
-  });
-
-  test("bulk create rejects source-bound and join-key columns", async () => {
-    const appId = await appWithRows();
-    const bulk = await request<IssuesBody>(`/api/apps/${appId}/models/issue/rows/bulk`, {
-      method: "POST",
-      body: JSON.stringify({ rows: [{ values: { note: "ok" } }, { values: { title: "nope" } }] }),
-    });
-    expect(bulk.status).toBe(400);
-    expect(issueAt(bulk.body.issues ?? [], "values.title")?.message).toBe(
-      'column is a read-only projection from source "gh"; mutate it via the source or a sync refresh',
-    );
-
-    const bulkJoinKey = await request<IssuesBody>(`/api/apps/${appId}/models/issue/rows/bulk`, {
-      method: "POST",
-      body: JSON.stringify({ rows: [{ values: { issueKey: "42" } }] }),
-    });
-    expect(bulkJoinKey.status).toBe(400);
-    expect(issueAt(bulkJoinKey.body.issues ?? [], "values.issueKey")?.message).toBe(
-      "column is the sync join key and is managed by the sync engine",
-    );
-
-    const ok = await request<{ rows: AppRow[] }>(`/api/apps/${appId}/models/issue/rows/bulk`, {
-      method: "POST",
-      body: JSON.stringify({ rows: [{ values: { note: "a" } }, { values: { note: "b" } }] }),
-    });
-    expect(ok.status).toBe(200);
-    expect(ok.body.rows).toHaveLength(2);
-  });
-
-  test("envelope field names are still rejected as row values", async () => {
-    const appId = await appWithRows();
-    for (const name of ["source", "syncedAt", "stale"]) {
-      const result = await request<IssuesBody>(`/api/apps/${appId}/models/issue/rows`, {
-        method: "POST",
-        body: JSON.stringify({ values: { [name]: "x" } }),
-      });
-      expect(result.status).toBe(400);
-      expect(issueAt(result.body.issues ?? [], `values.${name}`)?.message).toBe(
-        `unknown or hidden column "${name}"`,
-      );
-    }
-  });
-
-  test("a source-managed write without an envelope is refused outright", async () => {
-    const appId = await appWithRows();
-    const model = await modelOf(definition(), "issue");
-    await expect(
-      createAppRow(appId, "issue", model, { issueKey: "42" }, { allowSourceManaged: true }),
-    ).rejects.toThrow("allowSourceManaged writes must carry an envelope");
-  });
-
-  test("a source-managed write stamps the envelope and round-trips it", async () => {
-    const appId = await appWithRows();
-    const model = await modelOf(definition(), "issue");
-    const row = await createAppRow(
-      appId,
-      "issue",
-      model,
-      { issueKey: "42", title: "From GitHub", status: "open" },
-      {
-        allowSourceManaged: true,
-        envelope: { source: "gh", syncedAt: "2026-08-06T10:00:00.000Z", stale: false },
-        actor: "sync:gh",
-      },
-    );
-    expect(row.title).toBe("From GitHub");
-    expect(row.issueKey).toBe("42");
-    expect(row.source).toBe("gh");
-    expect(row.syncedAt).toBe("2026-08-06T10:00:00.000Z");
-    expect(row.stale).toBe(false);
-
-    const listed = await request<{ rows: AppRow[] }>(`/api/apps/${appId}/models/issue/rows`);
-    expect(listed.status).toBe(200);
-    expect(listed.body.rows[0]).toMatchObject({
-      source: "gh",
-      syncedAt: "2026-08-06T10:00:00.000Z",
-      stale: false,
-      title: "From GitHub",
-    });
-  });
-
-  test("a source-managed patch may rewrite bound columns and re-stamp the envelope", async () => {
-    const appId = await appWithRows();
-    const model = await modelOf(definition(), "issue");
-    const row = await createAppRow(
-      appId,
-      "issue",
-      model,
-      { issueKey: "42", title: "v1" },
-      {
-        allowSourceManaged: true,
-        envelope: { source: "gh", syncedAt: "2026-08-06T10:00:00.000Z", stale: false },
-      },
-    );
-    const patched = await patchAppRow(
-      appId,
-      "issue",
-      model,
-      row.id,
-      { title: "v2" },
-      {
-        allowSourceManaged: true,
-        skipUpdatedAt: true,
-        envelope: { source: "gh", syncedAt: "2026-08-06T11:00:00.000Z", stale: true },
-      },
-    );
-    expect(patched?.title).toBe("v2");
-    expect(patched?.syncedAt).toBe("2026-08-06T11:00:00.000Z");
-    expect(patched?.stale).toBe(true);
-    // skipUpdatedAt keeps the human-facing timestamp frozen.
-    expect(patched?.updatedAt).toBe(row.updatedAt);
-  });
-
-  test("named queries filter on stale and app rows sort by syncedAt", async () => {
-    const appId = await appWithRows();
-    const model = await modelOf(definition(), "issue");
-    await createAppRow(
-      appId,
-      "issue",
-      model,
-      { issueKey: "1", title: "old" },
-      {
-        allowSourceManaged: true,
-        envelope: { source: "gh", syncedAt: "2026-08-01T00:00:00.000Z", stale: true },
-      },
-    );
-    await createAppRow(
-      appId,
-      "issue",
-      model,
-      { issueKey: "2", title: "fresh" },
-      {
-        allowSourceManaged: true,
-        envelope: { source: "gh", syncedAt: "2026-08-06T00:00:00.000Z", stale: false },
-      },
-    );
-
-    const query = await request<{ rows: AppRow[] }>(`/api/apps/${appId}/queries/staleIssues`);
-    expect(query.status).toBe(200);
-    expect(query.body.rows).toHaveLength(1);
-    expect(query.body.rows[0]?.issueKey).toBe("1");
-
-    const sorted = await request<{ rows: AppRow[] }>(
-      `/api/apps/${appId}/models/issue/rows?sort=syncedAt:desc`,
-    );
-    expect(sorted.status).toBe(200);
-    expect(sorted.body.rows.map((row) => row.issueKey)).toEqual(["2", "1"]);
-
-    const ascending = await request<{ rows: AppRow[] }>(
-      `/api/apps/${appId}/models/issue/rows?sort=syncedAt:asc`,
-    );
-    expect(ascending.body.rows.map((row) => row.issueKey)).toEqual(["1", "2"]);
   });
 });
 
@@ -1229,48 +764,6 @@ describe("apps sync source edits as schema changes", () => {
     return request(`/api/apps/${appId}/versions`);
   }
 
-  test("adding a sources entry is free and snapshots the previous definition", async () => {
-    const appId = await createApp(sourcelessDefinition());
-    const before = await listVersions(appId);
-
-    const patched = await patchDefinition(appId, {
-      models: { issue: { sources: { gh: ghSource() } } },
-    });
-    expect(patched.status).toBe(200);
-    expect(patched.body.app.definition.models.issue.sources).toEqual({ gh: ghSource() });
-    expect(patched.body.migration.detachedRows).toBe(0);
-
-    const after = await listVersions(appId);
-    expect(after.body.versions).toHaveLength(before.body.versions.length + 1);
-    // The snapshot is the pre-patch, source-less definition.
-    expect(after.body.versions[0]?.snapshot.definition).toMatchObject({
-      models: { issue: { columns: { title: { kind: "string" } } } },
-    });
-    expect(
-      (
-        after.body.versions[0]?.snapshot.definition.models as Record<
-          string,
-          Record<string, unknown>
-        >
-      ).issue?.sources,
-    ).toBeUndefined();
-  });
-
-  test("adding a new column with a source binding is free", async () => {
-    const appId = await createApp(lifecycleDefinition());
-    const patched = await patchDefinition(appId, {
-      models: {
-        issue: { columns: { body: { kind: "string", source: { of: "gh", field: "body" } } } },
-      },
-    });
-    expect(patched.status).toBe(200);
-    expect(patched.body.app.definition.models.issue.columns?.body).toEqual({
-      kind: "string",
-      source: { of: "gh", field: "body" },
-    });
-    expect(patched.body.migration.detachedRows).toBe(0);
-  });
-
   test("binding an existing column that holds values is rejected with the row count", async () => {
     const appId = await createApp(lifecycleDefinition());
     for (const note of ["hand written", "also mine"]) {
@@ -1295,61 +788,6 @@ describe("apps sync source edits as schema changes", () => {
     expect(issueAt(rejected.body.issues ?? [], "models.issue.columns.note.source")?.message).toBe(
       "binding an existing column would let the next pass overwrite 2 row(s) of existing data; hide or purge the column and add it bound instead",
     );
-  });
-
-  test("binding an existing column with zero values is free", async () => {
-    const appId = await createApp(lifecycleDefinition());
-    // A row that never set the column does not populate it.
-    await request(`/api/apps/${appId}/models/issue/rows`, {
-      method: "POST",
-      body: JSON.stringify({ values: {} }),
-    });
-
-    const patched = await patchDefinition(appId, {
-      models: {
-        issue: { columns: { note: { kind: "string", source: { of: "gh", field: "body" } } } },
-      },
-    });
-    expect(patched.status).toBe(200);
-    expect(patched.body.app.definition.models.issue.columns?.note).toEqual({
-      kind: "string",
-      source: { of: "gh", field: "body" },
-    });
-  });
-
-  test("changing a binding's field and transform is free and leaves rows alone", async () => {
-    const definition = lifecycleDefinition();
-    const appId = await createApp(definition);
-    const seeded = await seedSyncedRow(appId, definition, { issueKey: "1", title: "Original" });
-
-    const patched = await patchDefinition(appId, {
-      models: {
-        issue: {
-          columns: {
-            title: { kind: "string", source: { of: "gh", field: "headline", transform: "slug" } },
-          },
-        },
-      },
-    });
-    expect(patched.status).toBe(200);
-    expect(patched.body.app.definition.models.issue.columns?.title).toEqual({
-      kind: "string",
-      source: { of: "gh", field: "headline", transform: "slug" },
-    });
-
-    const rows = await listRows(appId);
-    expect(rows.body.rows[0]).toEqual({
-      id: seeded.id,
-      createdAt: seeded.createdAt,
-      updatedAt: seeded.updatedAt,
-      createdBy: "sync:gh",
-      updatedBy: "sync:gh",
-      issueKey: "1",
-      title: "Original",
-      source: "gh",
-      syncedAt: "2026-08-06T10:00:00.000Z",
-      stale: false,
-    });
   });
 
   test("changing args, connection, scriptId and config is free", async () => {

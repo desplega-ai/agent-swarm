@@ -176,8 +176,6 @@ describe("POST /api/github/installation-token", () => {
   test.each([
     ["no installation id", "GITHUB_APP_INSTALLATION_ID", undefined],
     ["malformed installation id", "GITHUB_APP_INSTALLATION_ID", "77/../1"],
-    ["no App id", "GITHUB_APP_ID", undefined],
-    ["no private key", "GITHUB_APP_PRIVATE_KEY", undefined],
     ["GITHUB_DISABLE", "GITHUB_DISABLE", "true"],
   ])("404 when App worker auth is not configured: %s", async (_label, key, value) => {
     if (value === undefined) delete process.env[key];

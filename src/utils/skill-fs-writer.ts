@@ -32,7 +32,14 @@ export interface SkillFsEntry {
   files: { path: string; content: string; isBinary: boolean }[];
 }
 
-export type SkillHarnessTarget = "claude" | "pi" | "codex" | "opencode" | "agents" | "all";
+export type SkillHarnessTarget =
+  | "claude"
+  | "pi"
+  | "codex"
+  | "opencode"
+  | "antigravity"
+  | "agents"
+  | "all";
 
 /**
  * Marker file written into every swarm-managed skill directory. Cleanup
@@ -42,7 +49,7 @@ export type SkillHarnessTarget = "claude" | "pi" | "codex" | "opencode" | "agent
  * untouched even when the API server shares a HOME with the worker (local
  * dev). See `~/.codex/skills` blast-radius note in PR #555.
  */
-export const SWARM_MARKER_FILE = ".swarm-managed";
+const SWARM_MARKER_FILE = ".swarm-managed";
 
 function reconcileManagedSkillFiles(skillDir: string, currentRelativeFiles: Set<string>): number {
   if (!existsSync(join(skillDir, SWARM_MARKER_FILE))) return 0;
@@ -131,6 +138,9 @@ export function writeSkillsToFilesystem(
   }
   if (harnessType === "opencode" || harnessType === "all") {
     skillDirs.push(join(home, ".opencode", "skills"));
+  }
+  if (harnessType === "antigravity" || harnessType === "all") {
+    skillDirs.push(join(home, ".gemini", "config", "skills"));
   }
   if (harnessType === "agents" || harnessType === "all") {
     skillDirs.push(join(home, ".agents", "skills"));

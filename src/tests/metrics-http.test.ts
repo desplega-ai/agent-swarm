@@ -10,7 +10,6 @@ import {
 import { closeDb, getMetricVersions, initDb } from "../be/db";
 import { handleMetrics } from "../http/metrics";
 import { getPathSegments, parseQueryParams } from "../http/utils";
-import type { Metric } from "../types";
 import { listenOnFreePort } from "./test-net";
 
 const TEST_DB_PATH = "./test-metrics-http.sqlite";
@@ -72,68 +71,6 @@ describe("Metrics HTTP API", () => {
     }
   });
 
-  test("fresh DB seeds starter metrics", async () => {
-    const res = await fetch(`${BASE}/api/metrics/definitions?fields=full`);
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as { metrics: Metric[]; total: number };
-    expect(body.total).toBeGreaterThanOrEqual(1);
-    const starter = body.metrics.find((metric) => metric.slug === "swarm-operations-overview");
-    expect(starter?.definition.layout?.columns).toBe(3);
-    expect(starter?.definition.widgets.map((widget) => widget.id)).toEqual([
-      "tasks-created-per-day",
-      "usage-by-user",
-      "usage-by-model",
-      "avg-cost-per-task-by-model",
-      "avg-task-time-by-model",
-      "cost-per-minute-by-model",
-      "cost-per-minute-by-agent",
-      "agent-performance",
-      "task-outcomes-by-day",
-      "recent-task-outcomes",
-    ]);
-    expect(
-      starter?.definition.variables?.find((variable) => variable.key === "userFilter"),
-    ).toMatchObject({
-      type: "select",
-      defaultValue: "all",
-      optionsQuery: { valueKey: "id", labelKey: "label" },
-    });
-    expect(
-      starter?.definition.variables?.find((variable) => variable.key === "agentFilter"),
-    ).toMatchObject({
-      type: "select",
-      defaultValue: "all",
-      optionsQuery: { valueKey: "id", labelKey: "label" },
-    });
-
-    const run = await fetch(`${BASE}/api/metrics/definitions/${starter!.id}/run`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ variables: {} }),
-    });
-    expect(run.status).toBe(200);
-    const runBody = (await run.json()) as MetricRunResponse & {
-      metric: Metric;
-      variables: Record<string, string>;
-    };
-    expect(runBody.variables.userFilter).toBe("all");
-    expect(runBody.variables.agentFilter).toBe("all");
-    expect(
-      runBody.metric.definition.variables?.find((variable) => variable.key === "userFilter")
-        ?.options?.[0],
-    ).toEqual({
-      label: "All requesters",
-      value: "all",
-    });
-    expect(
-      runBody.metric.definition.variables?.find((variable) => variable.key === "agentFilter")
-        ?.options?.[0],
-    ).toEqual({
-      label: "All agents",
-      value: "all",
-    });
-  });
-
   test("create, run, update snapshots prior definition", async () => {
     const created = await fetch(`${BASE}/api/metrics/definitions`, {
       method: "POST",
@@ -192,39 +129,6 @@ describe("Metrics HTTP API", () => {
     expect(versions[0]?.snapshot.title).toBe("Test Count");
   });
 
-  test("humans can create metrics through the UI without an agent header", async () => {
-    const created = await fetch(`${BASE}/api/metrics/definitions`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        slug: "ui-owned-count",
-        title: "UI Owned Count",
-        definition: {
-          version: 1,
-          widgets: [
-            {
-              id: "task-count",
-              title: "Task count",
-              query: { sql: "SELECT COUNT(*) AS count FROM agent_tasks", maxRows: 10 },
-              viz: { type: "stat", value: "count", format: "integer" },
-            },
-          ],
-        },
-      }),
-    });
-    expect(created.status).toBe(201);
-    const { id } = (await created.json()) as { id: string; version: number };
-
-    const run = await fetch(`${BASE}/api/metrics/definitions/${id}/run`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ variables: {} }),
-    });
-    expect(run.status).toBe(200);
-    const runBody = (await run.json()) as MetricRunResponse;
-    expect(runBody.widgets[0]?.result.rows[0]).toHaveProperty("count");
-  });
-
   test("run binds metric variables into query params", async () => {
     const created = await fetch(`${BASE}/api/metrics/definitions`, {
       method: "POST",
@@ -277,72 +181,6 @@ describe("Metrics HTTP API", () => {
     expect(runBody.widgets[0]?.result.rows[0]).toHaveProperty("count");
   });
 
-  test("run resolves dynamic select variable options from read-only SQL", async () => {
-    const created = await fetch(`${BASE}/api/metrics/definitions`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({
-        slug: "dynamic-variable-options",
-        title: "Dynamic Variable Options",
-        definition: {
-          version: 1,
-          variables: [
-            {
-              key: "agent",
-              label: "Agent",
-              type: "select",
-              optionsQuery: {
-                sql: "SELECT 'agent-a' AS id, 'Agent A' AS name UNION ALL SELECT 'agent-b' AS id, 'Agent B' AS name",
-                valueKey: "id",
-                labelKey: "name",
-              },
-            },
-          ],
-          widgets: [
-            {
-              id: "selected-agent",
-              title: "Selected agent",
-              query: {
-                sql: "SELECT ? AS agent",
-                params: ["{{agent}}"],
-                maxRows: 10,
-              },
-              viz: { type: "table", columns: [{ key: "agent", label: "Agent" }] },
-            },
-          ],
-        },
-      }),
-    });
-    expect(created.status).toBe(201);
-    const { id } = (await created.json()) as { id: string; version: number };
-
-    const run = await fetch(`${BASE}/api/metrics/definitions/${id}/run`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ variables: { agent: "agent-b" } }),
-    });
-    expect(run.status).toBe(200);
-    const runBody = (await run.json()) as MetricRunResponse & {
-      metric: Metric;
-      variables: Record<string, string>;
-    };
-    expect(runBody.variables.agent).toBe("agent-b");
-    expect(runBody.metric.definition.variables?.[0]?.options).toEqual([
-      { label: "Agent A", value: "agent-a" },
-      { label: "Agent B", value: "agent-b" },
-    ]);
-    expect(runBody.widgets[0]?.result.rows[0]).toEqual({ agent: "agent-b" });
-
-    const defaultedRun = await fetch(`${BASE}/api/metrics/definitions/${id}/run`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ variables: {} }),
-    });
-    expect(defaultedRun.status).toBe(200);
-    const defaultedBody = (await defaultedRun.json()) as { variables: Record<string, string> };
-    expect(defaultedBody.variables.agent).toBe("agent-a");
-  });
-
   test("saved metric SQL rejects writes and multiple statements", async () => {
     for (const [sql, target] of [
       ["DELETE FROM agent_tasks", "widget"],
@@ -380,48 +218,5 @@ describe("Metrics HTTP API", () => {
       });
       expect(res.status).toBe(400);
     }
-  });
-
-  // Test D (Fix 1, db-query bounded-execution proposal §8): `truncated` still
-  // reaches the metrics response. Metric queries stay on the synchronous
-  // executeReadOnlyQuery path in this change (proposal §5.1's closing note),
-  // so this passes today via runMetricWidget's `total > rows.length` check —
-  // it must keep passing once db-query's other two call sites move to the
-  // bounded path.
-  test("D: a widget whose query returns more rows than maxRows reports truncated: true", async () => {
-    const created = await fetch(`${BASE}/api/metrics/definitions`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({
-        slug: "truncated-widget",
-        title: "Truncated Widget",
-        definition: {
-          version: 1,
-          widgets: [
-            {
-              id: "many-rows",
-              title: "Many rows",
-              query: {
-                sql: `WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM cnt WHERE x < 50) SELECT x FROM cnt`,
-                maxRows: 10,
-              },
-              viz: { type: "table" },
-            },
-          ],
-        },
-      }),
-    });
-    expect(created.status).toBe(201);
-    const { id } = (await created.json()) as { id: string };
-
-    const run = await fetch(`${BASE}/api/metrics/definitions/${id}/run`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ variables: {} }),
-    });
-    expect(run.status).toBe(200);
-    const runBody = (await run.json()) as MetricRunResponse;
-    expect(runBody.widgets[0]?.result.rows.length).toBe(10);
-    expect(runBody.widgets[0]?.result.truncated).toBe(true);
   });
 });

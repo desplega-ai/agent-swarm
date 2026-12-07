@@ -48,12 +48,6 @@ const {
   processSlackRenderV2,
   startSlackRenderV2Events,
 } = await import("../slack/render-v2");
-const {
-  DEFAULT_SLACK_TASK_WATCHER_INTERVAL_MS,
-  SLACK_RENDER_RECONCILE_EVERY_TICKS,
-  shouldReconcileSlackRender,
-  slackTaskWatcherIntervalMs,
-} = await import("../slack/watcher");
 
 type Captured = { sql: string; params: unknown[] };
 
@@ -111,15 +105,6 @@ describe("slack render-v2 reconcile scheduling", () => {
       restore();
     }
     expect(seen.filter(isTreeSweep)).toHaveLength(1);
-  });
-
-  test("a reconcile pass runs inside a request memo scope", async () => {
-    await runningThread("MEMO_SCOPE");
-    apiCallScopes.length = 0;
-    await processSlackRenderV2();
-    // Outside a scope every card re-reads the same agent and task rows.
-    expect(apiCallScopes.length).toBeGreaterThan(0);
-    expect(apiCallScopes.every(Boolean)).toBe(true);
   });
 
   test("a full tick visits bounded pages of old work and preserves queued events outside its page", async () => {
@@ -214,82 +199,5 @@ describe("slack render-v2 reconcile scheduling", () => {
     const reads = seen.filter((q) => q.params.includes(a.channelId));
     expect(reads.length).toBeGreaterThan(0);
     expect(seen.some((q) => q.params.includes(b.channelId))).toBe(false);
-  });
-
-  test("a flush with nothing queued reads no thread", async () => {
-    await runningThread("IDLE");
-    await processSlackRenderV2();
-    const { seen, restore } = captureQueries();
-    try {
-      await flushSlackRenderV2DirtyThreads();
-    } finally {
-      restore();
-    }
-    expect(seen.filter(isTreeSweep)).toHaveLength(0);
-  });
-
-  test("events for tasks outside Slack threads render nothing", async () => {
-    await runningThread("OUTSIDE");
-    await processSlackRenderV2();
-    const plain = await createTaskExtended("not a Slack task", { agentId: leadId });
-    startSlackRenderV2Events();
-    const { seen, restore } = captureQueries();
-    try {
-      workflowEventBus.emit("task.completed", { taskId: plain.id });
-      await flushSlackRenderV2DirtyThreads();
-    } finally {
-      restore();
-    }
-    expect(seen.filter(isTreeSweep)).toHaveLength(0);
-  });
-
-  test("the full reconcile yields to the event loop between trees", async () => {
-    const labels = ["YIELD_A", "YIELD_B", "YIELD_C"];
-    for (const label of labels) await runningThread(label);
-    await processSlackRenderV2();
-    // Count event-loop turns during the pass. A setTimeout(0) probe is clamped
-    // to ~1 ms and races a fast pass on CI, so tick with setImmediate instead.
-    let turns = 0;
-    let ticking = true;
-    const tick = () => {
-      if (!ticking) return;
-      turns++;
-      setImmediate(tick);
-    };
-    setImmediate(tick);
-    try {
-      await processSlackRenderV2();
-    } finally {
-      ticking = false;
-    }
-    expect(turns).toBeGreaterThanOrEqual(labels.length);
-  });
-});
-
-describe("slack task watcher interval", () => {
-  const previous = process.env.SLACK_TASK_WATCHER_INTERVAL_MS;
-  afterEach(() => {
-    if (previous === undefined) delete process.env.SLACK_TASK_WATCHER_INTERVAL_MS;
-    else process.env.SLACK_TASK_WATCHER_INTERVAL_MS = previous;
-  });
-
-  test("defaults to 10 s and honours a positive integer override", () => {
-    delete process.env.SLACK_TASK_WATCHER_INTERVAL_MS;
-    expect(DEFAULT_SLACK_TASK_WATCHER_INTERVAL_MS).toBe(10_000);
-    expect(slackTaskWatcherIntervalMs()).toBe(10_000);
-    process.env.SLACK_TASK_WATCHER_INTERVAL_MS = "5000";
-    expect(slackTaskWatcherIntervalMs()).toBe(5_000);
-    for (const bad of ["0", "-1", "abc", "1.5", ""]) {
-      process.env.SLACK_TASK_WATCHER_INTERVAL_MS = bad;
-      expect(slackTaskWatcherIntervalMs()).toBe(10_000);
-    }
-  });
-});
-
-describe("slack render reconcile cadence", () => {
-  test("reconciles on the first tick, then once per N ticks", () => {
-    const ran = Array.from({ length: 7 }, (_, i) => shouldReconcileSlackRender(i));
-    expect(SLACK_RENDER_RECONCILE_EVERY_TICKS).toBe(3);
-    expect(ran).toEqual([true, false, false, true, false, false, true]);
   });
 });

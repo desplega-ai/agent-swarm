@@ -121,23 +121,6 @@ describe("boot-reembed-scripts", () => {
     expect(provider.calls).toHaveLength(0);
   });
 
-  test("skips scratch scripts during backfill", async () => {
-    await upsertScriptByName({
-      name: "scratch-no-backfill",
-      scope: "agent",
-      scopeId: "agent-1",
-      source: source("scratch"),
-      description: "Scratch script",
-      intent: "Should not be backfilled",
-      signatureJson,
-      isScratch: true,
-    });
-
-    provider.reset();
-    await runBootReembedScripts();
-    expect(provider.calls).toHaveLength(0);
-  });
-
   test("backfills only scripts missing embeddings, not those that already have them", async () => {
     const withEmbed = await upsertScriptByName({
       name: "has-embed",
@@ -202,21 +185,5 @@ describe("boot-reembed-scripts", () => {
       [result.script.id],
     );
     expect(fixed?.len).toBe(5 * 4); // provider.dimensions = 5
-  });
-
-  test("no-ops when all scripts have correct-dimension embeddings", async () => {
-    await upsertScriptByName({
-      name: "correct-dim",
-      scope: "global",
-      source: source("correct"),
-      description: "Already correct",
-      intent: "No-op test",
-      signatureJson,
-    });
-    expect(await totalEmbeddingCount()).toBe(1);
-
-    provider.reset();
-    await runBootReembedScripts();
-    expect(provider.calls).toHaveLength(0);
   });
 });

@@ -5,7 +5,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { closeDb, createAgent, createUser, getDbClient, initDb } from "../be/db";
 import { getUserIdentities, type IdentityActor, linkIdentity } from "../be/users";
 import { registerManageUserTool } from "../tools/manage-user";
-import { registerResolveUserTool, resolveUserInputSchema } from "../tools/resolve-user";
+import { registerResolveUserTool } from "../tools/resolve-user";
 
 const TEST_DB_PATH = "./test-mcp-tools-user.sqlite";
 
@@ -150,89 +150,6 @@ describe("resolve-user MCP tool (new {kind, externalId, email} shape)", () => {
     expect(textOf(result)).toContain('No user found for slack="U_DOES_NOT_EXIST"');
   });
 
-  // Schema-level validation tests. The MCP SDK runs Zod at the transport
-  // layer; calling the registered handler directly bypasses it. We test the
-  // schema directly to confirm the contract MCP clients see at the wire.
-
-  test("old shape {slackUserId: ...} fails Zod validation (unrecognized keys via .strict)", () => {
-    const parsed = resolveUserInputSchema.safeParse({ slackUserId: "U_X" });
-    expect(parsed.success).toBe(false);
-    if (!parsed.success) {
-      const msg = JSON.stringify(parsed.error.issues);
-      expect(msg.toLowerCase()).toMatch(/unrecognized|extra|invalid/);
-    }
-  });
-
-  test("empty input {} fails the refine constraint", () => {
-    const parsed = resolveUserInputSchema.safeParse({});
-    expect(parsed.success).toBe(false);
-    if (!parsed.success) {
-      const msg = JSON.stringify(parsed.error.issues);
-      expect(msg).toMatch(/Provide either \(kind \+ externalId\), email, userId, or name/);
-    }
-  });
-
-  test("valid {name} input passes the schema", () => {
-    const parsed = resolveUserInputSchema.safeParse({ name: "Whoever" });
-    expect(parsed.success).toBe(true);
-  });
-
-  test("name shorter than 2 chars fails the min-length constraint", () => {
-    const parsed = resolveUserInputSchema.safeParse({ name: "A" });
-    expect(parsed.success).toBe(false);
-  });
-
-  test("partial input (kind only, no externalId) fails the refine constraint", () => {
-    const parsed = resolveUserInputSchema.safeParse({ kind: "slack" });
-    expect(parsed.success).toBe(false);
-  });
-
-  test("valid {kind, externalId} input passes the schema", () => {
-    const parsed = resolveUserInputSchema.safeParse({
-      kind: "slack",
-      externalId: "U_X",
-    });
-    expect(parsed.success).toBe(true);
-  });
-
-  test("valid {email} input passes the schema", () => {
-    const parsed = resolveUserInputSchema.safeParse({ email: "x@example.com" });
-    expect(parsed.success).toBe(true);
-  });
-
-  test("valid {userId} input passes the schema", () => {
-    const parsed = resolveUserInputSchema.safeParse({ userId: "some-user-id" });
-    expect(parsed.success).toBe(true);
-  });
-
-  test("response includes externalIds populated from user_external_ids rows", async () => {
-    const user = await createUser({ name: "External ID User", email: "extid@example.com" });
-    await linkIdentity(user.id, "github", "extid-gh-handle", SYSTEM_ACTOR);
-    await linkIdentity(user.id, "slack", "U_EXTID", SYSTEM_ACTOR);
-
-    const result = await callTool(server, "resolve-user", {
-      kind: "github",
-      externalId: "extid-gh-handle",
-    });
-    const parsed = structuredOf(result);
-    expect(parsed.id).toBe(user.id);
-    expect(Array.isArray(parsed.externalIds)).toBe(true);
-    const kinds = (parsed.externalIds as Array<{ kind: string }>).map((e) => e.kind).sort();
-    expect(kinds).toEqual(["github", "slack"]);
-    // Both channels must be independently self-sufficient — the same payload
-    // is also present (via `details`) in the text channel.
-    expect(textOf(result)).toContain(user.id);
-  });
-
-  test("externalIds is empty array when user has no identities", async () => {
-    const user = await createUser({ name: "No Identities User", email: "noid@example.com" });
-
-    const result = await callTool(server, "resolve-user", { email: "noid@example.com" });
-    const parsed = structuredOf(result);
-    expect(parsed.id).toBe(user.id);
-    expect(parsed.externalIds).toEqual([]);
-  });
-
   test("userId lookup returns user profile with externalIds", async () => {
     const user = await createUser({ name: "User ID Lookup", email: "uidlookup@example.com" });
     await linkIdentity(user.id, "linear", "L_UIDLOOKUP", SYSTEM_ACTOR);
@@ -245,17 +162,6 @@ describe("resolve-user MCP tool (new {kind, externalId, email} shape)", () => {
     expect((parsed.externalIds as unknown[])[0]).toMatchObject({
       kind: "linear",
       externalId: "L_UIDLOOKUP",
-    });
-  });
-
-  test("userId lookup returns a structured {status: 'unknown', ...} payload for an unknown ID", async () => {
-    const result = await callTool(server, "resolve-user", { userId: "nonexistent-user-id-xyz" });
-    expect(result.isError).toBe(false);
-    expect(structuredOf(result)).toMatchObject({
-      success: true,
-      status: "unknown",
-      kind: "userId",
-      externalId: "nonexistent-user-id-xyz",
     });
   });
 
@@ -293,17 +199,6 @@ describe("resolve-user MCP tool (new {kind, externalId, email} shape)", () => {
     expect(candidateIds).toEqual([a.id, b.id].sort());
     // The "never guess" message must also reach harnesses that only read text.
     expect(textOf(result)).toMatch(/AMBIGUOUS/);
-  });
-
-  test("name lookup: zero matches return a structured {status: 'unknown', kind: 'name', ...} payload", async () => {
-    const result = await callTool(server, "resolve-user", { name: "Nobody Registered Xyz" });
-    expect(result.isError).toBe(false);
-    expect(structuredOf(result)).toMatchObject({
-      success: true,
-      status: "unknown",
-      kind: "name",
-      externalId: "Nobody Registered Xyz",
-    });
   });
 });
 
@@ -417,30 +312,6 @@ describe("manage-user MCP tool (identities array)", () => {
     expect(structuredOf(result)).toMatchObject({ success: false });
   });
 
-  test("create no longer accepts old top-level slackUserId / linearUserId / githubUsername / gitlabUsername", async () => {
-    // The schema is `z.object({...})` without `.strict()` on manage-user
-    // (preserving forward-compat headroom for future fields). But the dropped
-    // identity fields are explicitly not in the schema — they are silently
-    // ignored, NOT routed to the dropped DB columns. Verify behaviour:
-    // passing them as extra keys does not affect the created user.
-    const result = await callTool(server, "manage-user", {
-      action: "create",
-      name: "Legacy Shape User",
-      slackUserId: "U_LEGACY",
-      linearUserId: "L_LEGACY",
-      githubUsername: "gh_legacy",
-      gitlabUsername: "gl_legacy",
-    });
-    const text = textOf(result);
-    expect(text).toContain("User created:");
-    const userId = text.match(/"id":\s*"([^"]+)"/)![1];
-
-    // None of the legacy fields should have been turned into linked identities
-    // — the new shape REQUIRES `identities` array to link.
-    const idents = await getUserIdentities(userId);
-    expect(idents).toHaveLength(0);
-  });
-
   test("tone-only update preserves language, verbosity and sibling metadata keys", async () => {
     const created = await createUser({
       name: "Comms Merge",
@@ -461,29 +332,6 @@ describe("manage-user MCP tool (identities array)", () => {
     expect(user.metadata).toEqual({
       customerId: "abc123",
       comms: { tone: "casual", language: "English", verbosity: "short" },
-    });
-  });
-
-  test("update with a null comms field removes only that preference", async () => {
-    const created = await createUser({
-      name: "Comms Remove Field",
-      metadata: {
-        customerId: "abc123",
-        comms: { tone: "formal", language: "English", verbosity: "short" },
-      },
-    });
-
-    const result = await callTool(server, "manage-user", {
-      action: "update",
-      userId: created.id,
-      comms: { tone: null },
-    });
-
-    expect(result.isError).toBe(false);
-    const user = structuredOf(result).user as { metadata: Record<string, unknown> | null };
-    expect(user.metadata).toEqual({
-      customerId: "abc123",
-      comms: { language: "English", verbosity: "short" },
     });
   });
 

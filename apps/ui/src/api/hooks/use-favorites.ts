@@ -73,7 +73,7 @@ function bumpInFlight(queryClient: QueryClient, itemType: FavoriteItemType, delt
 }
 
 /** Mutation options behind `useFavoriteToggle`, exported for tests. */
-export function favoriteToggleOptions(queryClient: QueryClient, itemType: FavoriteItemType) {
+function favoriteToggleOptions(queryClient: QueryClient, itemType: FavoriteItemType) {
   const entityKeys = ENTITY_QUERY_KEYS[itemType];
   return mutationOptions({
     mutationFn: ({ itemId, favorite }: { itemId: string; favorite: boolean }) =>

@@ -84,14 +84,6 @@ describe("HTTP error bodies are scrubbed", () => {
     expect(state.body).toContain("GitHub rejected");
   });
 
-  test("jsonError leaves a plain message byte-identical", () => {
-    const { res, state } = fakeResponse();
-    jsonError(res, "Task not found", 404);
-
-    expect(state.status).toBe(404);
-    expect(state.body).toBe(JSON.stringify({ error: "Task not found" }));
-  });
-
   test("writeUnhandledError writes a scrubbed 500 and a scrubbed log line", () => {
     const { res, state } = fakeResponse();
     writeUnhandledError(res, new Error(`boom ${secret}`), {

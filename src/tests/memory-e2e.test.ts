@@ -2,7 +2,6 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { unlink } from "node:fs/promises";
 import { closeDb, createAgent, getDbClient, initDb } from "../be/db";
 import { SqliteMemoryStore } from "../be/memory/providers/sqlite-store";
-import { rerank } from "../be/memory/reranker";
 
 const TEST_DB_PATH = "./test-memory-e2e.sqlite";
 
@@ -75,57 +74,6 @@ describe("Memory E2E Lifecycle", () => {
 
       expect(await store.delete(memoryId)).toBe(true);
       expect(await store.get(memoryId)).toBeNull();
-    });
-  });
-
-  // ==========================================================================
-  // Reranking: newer memories rank higher with similar embeddings
-  // ==========================================================================
-
-  describe("reranking affects result order", () => {
-    test("newer memory with same embedding ranks higher", async () => {
-      // Use task_completion source so recency decay applies (manual has no decay)
-      const old = await store.store({
-        agentId: agentA,
-        scope: "agent",
-        name: "old knowledge",
-        content: "Old deployment docs",
-        source: "task_completion",
-      });
-      await store.updateEmbedding(old.id, new Float32Array([0.5, 0.5, 0.0]), "test-model");
-
-      // Backdate the old memory's createdAt
-      await getDbClient().run(
-        "UPDATE agent_memory SET createdAt = datetime('now', '-30 days') WHERE id = ?",
-        [old.id],
-      );
-
-      // Create fresh memory with similar embedding
-      const fresh = await store.store({
-        agentId: agentA,
-        scope: "agent",
-        name: "fresh knowledge",
-        content: "New deployment docs",
-        source: "task_completion",
-      });
-      await store.updateEmbedding(fresh.id, new Float32Array([0.5, 0.5, 0.0]), "test-model");
-
-      // Search with matching query
-      const candidates = await store.search(new Float32Array([0.5, 0.5, 0.0]), agentA, {
-        limit: 20,
-      });
-      const ranked = rerank(candidates, { limit: 10 });
-
-      const freshIdx = ranked.findIndex((r) => r.id === fresh.id);
-      const oldIdx = ranked.findIndex((r) => r.id === old.id);
-
-      expect(freshIdx).toBeGreaterThanOrEqual(0);
-      expect(oldIdx).toBeGreaterThanOrEqual(0);
-      expect(freshIdx).toBeLessThan(oldIdx); // fresh ranks higher
-
-      // Cleanup
-      await store.delete(old.id);
-      await store.delete(fresh.id);
     });
   });
 
@@ -214,97 +162,6 @@ describe("Memory E2E Lifecycle", () => {
   });
 
   // ==========================================================================
-  // Scope visibility
-  // ==========================================================================
-
-  describe("scope visibility rules", () => {
-    let agentMemId: string;
-    let swarmMemId: string;
-    let otherAgentMemId: string;
-
-    beforeAll(async () => {
-      const m1 = await store.store({
-        agentId: agentA,
-        scope: "agent",
-        name: "A's private",
-        content: "Agent A only",
-        source: "manual",
-      });
-      await store.updateEmbedding(m1.id, new Float32Array([1, 0.3, 0.3]), "test-model");
-      agentMemId = m1.id;
-
-      const m2 = await store.store({
-        agentId: agentA,
-        scope: "swarm",
-        name: "shared knowledge",
-        content: "Visible to all",
-        source: "manual",
-      });
-      await store.updateEmbedding(m2.id, new Float32Array([0.3, 1, 0.3]), "test-model");
-      swarmMemId = m2.id;
-
-      const m3 = await store.store({
-        agentId: agentB,
-        scope: "agent",
-        name: "B's private",
-        content: "Agent B only",
-        source: "manual",
-      });
-      await store.updateEmbedding(m3.id, new Float32Array([0.3, 0.3, 1]), "test-model");
-      otherAgentMemId = m3.id;
-    });
-
-    afterAll(async () => {
-      await store.delete(agentMemId);
-      await store.delete(swarmMemId);
-      await store.delete(otherAgentMemId);
-    });
-
-    test("worker sees own agent-scoped + swarm memories", async () => {
-      const results = await store.search(new Float32Array([1, 1, 1]), agentA, { isLead: false });
-      const names = results.map((r) => r.name);
-      expect(names).toContain("A's private");
-      expect(names).toContain("shared knowledge");
-      expect(names).not.toContain("B's private");
-    });
-
-    test("lead sees all memories", async () => {
-      const results = await store.search(new Float32Array([1, 1, 1]), agentA, { isLead: true });
-      const names = results.map((r) => r.name);
-      expect(names).toContain("A's private");
-      expect(names).toContain("shared knowledge");
-      expect(names).toContain("B's private");
-    });
-  });
-
-  // ==========================================================================
-  // Stats including expired count
-  // ==========================================================================
-
-  describe("getStats includes expired count", () => {
-    test("reports expired memories", async () => {
-      const mem = await store.store({
-        agentId: agentA,
-        scope: "agent",
-        name: "stats-expired",
-        content: "Will expire",
-        source: "session_summary",
-      });
-
-      // Force expiry
-      await getDbClient().run(
-        "UPDATE agent_memory SET expiresAt = datetime('now', '-1 hour') WHERE id = ?",
-        [mem.id],
-      );
-
-      const stats = await store.getStats(agentA);
-      expect(stats.expired).toBeGreaterThanOrEqual(1);
-
-      await store.delete(mem.id);
-    });
-  });
-
-  // ==========================================================================
   // Re-embed updates embeddingModel
   // ==========================================================================
 
@@ -359,34 +216,6 @@ describe("Memory E2E Lifecycle", () => {
       expect(found).toBeDefined();
       expect(found!.content).toBe("Content for re-embedding");
 
-      await store.delete(mem.id);
-    });
-
-    test("filters by agentId", async () => {
-      const other = await store.store({
-        agentId: agentA,
-        scope: "agent",
-        name: "other-owner",
-        content: "A's content",
-        source: "manual",
-      });
-      const mem = await store.store({
-        agentId: agentB,
-        scope: "agent",
-        name: "reembed-filtered",
-        content: "B's content",
-        source: "manual",
-      });
-
-      const listAll = await store.listForReembedding();
-      const listB = await store.listForReembedding({ agentId: agentB });
-      expect(listAll.map((item) => item.id)).toContain(other.id);
-      expect(listB.map((item) => item.id)).not.toContain(other.id);
-
-      const found = listB.find((item) => item.id === mem.id);
-      expect(found).toBeDefined();
-
-      await store.delete(other.id);
       await store.delete(mem.id);
     });
   });

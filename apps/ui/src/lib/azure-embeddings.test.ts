@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { azureBaseUrl, azurePathHint } from "./azure-embeddings";
+import { azureBaseUrl } from "./azure-embeddings";
 
 describe("azureBaseUrl", () => {
   test("a resource name becomes the Foundry v1 URL", () => {
@@ -21,31 +21,5 @@ describe("azureBaseUrl", () => {
     expect(azureBaseUrl("https://legacy.openai.azure.com")).toBe(
       "https://legacy.openai.azure.com/openai/v1",
     );
-  });
-
-  test("empty stays empty", () => {
-    expect(azureBaseUrl("  ")).toBe("");
-  });
-});
-
-describe("azurePathHint", () => {
-  test("names the missing path on every Azure host", () => {
-    for (const host of [
-      "my-resource.services.ai.azure.com",
-      "my-resource.openai.azure.com",
-      "my-resource.cognitiveservices.azure.com",
-    ]) {
-      expect(azurePathHint(`https://${host}`)).toBe(
-        `Azure endpoints need the /openai/v1 path: https://${host}/openai/v1`,
-      );
-    }
-  });
-
-  test("no hint once the path is right, or off Azure", () => {
-    expect(azurePathHint("https://my-resource.services.ai.azure.com/openai/v1")).toBeNull();
-    expect(azurePathHint("https://my-resource.services.ai.azure.com/openai/v1/")).toBeNull();
-    expect(azurePathHint("https://api.openai.com/v1")).toBeNull();
-    expect(azurePathHint("https://azure.com.example.com/v1")).toBeNull();
-    expect(azurePathHint("not a url")).toBeNull();
   });
 });

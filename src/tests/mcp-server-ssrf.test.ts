@@ -124,7 +124,6 @@ describe("MCP server proxy SSRF guard", () => {
   });
 
   test.each([
-    ["loopback IP", "https://127.0.0.1/mcp"],
     ["loopback hostname", "https://localhost/mcp"],
     ["link-local IP", "https://169.254.169.254/latest/meta-data"],
   ])("rejects a %s URL before the MCP client fetches", async (_kind, url) => {

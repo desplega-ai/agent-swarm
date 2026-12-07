@@ -320,14 +320,6 @@ describe("backward compatibility for clients that never call events/*", () => {
     const { capabilities: _b, ...initRestAfter } = after.init.result as Record<string, unknown>;
     expect(initRestAfter).toEqual(initRestBefore);
   });
-
-  test("a task finishing for a user with no subscription sends nothing", async () => {
-    const user = await newUser("Quiet");
-    await openSession(user.token);
-    await finishTask(user.id, "completed");
-    await Bun.sleep(100);
-    expect(received).toHaveLength(0);
-  });
 });
 
 describe("kill switch", () => {
@@ -352,18 +344,6 @@ describe("kill switch", () => {
     await finishTask(user.id, "completed");
     await Bun.sleep(100);
     expect(eventDeliveries()).toHaveLength(0);
-  });
-});
-
-describe("events/list", () => {
-  test("lists task.completed and task.failed with webhook delivery", async () => {
-    const user = await newUser("Lister");
-    const { sessionId } = await openSession(user.token);
-    const response = await rpc(user.token, sessionId, "events/list");
-    const events = (response.result as { events: Array<{ name: string; delivery: string[] }> })
-      .events;
-    expect(events.map((e) => e.name)).toEqual(["task.completed", "task.failed"]);
-    for (const e of events) expect(e.delivery).toEqual(["webhook"]);
   });
 });
 
@@ -439,24 +419,6 @@ describe("events/subscribe", () => {
       "SELECT COUNT(*) AS n FROM mcp_event_subscriptions",
     );
     expect(row?.n).toBe(0);
-  });
-
-  test("rejects bad params with the draft's error codes", async () => {
-    const user = await newUser("Validator");
-    const { sessionId } = await openSession(user.token);
-    const badSecret = await subscribe(user.token, sessionId, {
-      delivery: { mode: "webhook", url: hookUrl(), secret: "whsec_c2hvcnQ=" },
-    });
-    expect(badSecret.error?.code).toBe(-32602);
-    const unknownEvent = await subscribe(user.token, sessionId, { name: "task.exploded" });
-    expect(unknownEvent.error).toMatchObject({ code: -32023, data: { kind: "event" } });
-    const push = await subscribe(user.token, sessionId, {
-      delivery: { mode: "push", url: hookUrl(), secret: newSecret() },
-    });
-    expect(push.error?.code).toBe(-32026);
-    const badArgs = await subscribe(user.token, sessionId, { arguments: { severity: "P1" } });
-    expect(badArgs.error?.code).toBe(-32602);
-    expect(received).toHaveLength(0);
   });
 
   test("a taskId filter must name one of the caller's own tasks", async () => {

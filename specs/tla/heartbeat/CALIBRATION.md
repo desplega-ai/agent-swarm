@@ -22,6 +22,8 @@ Result: **7 of 7 calibrations found**; the safety ones (C1 to C4, C6, C7) at the
 
 `NoLiveKill` fails on `Heartbeat.cfg` through `AutoAssign → PollStart → ApiCrash → ApiBoot → RebootFail` (6 states): the task was started before boot and its session row is not registered yet, so the reboot sweep fails it. #1669 left this case unchanged on purpose; `FIX_NO_REBOOT` closes it. Since #3867 the runner registers the session at the claim, before prep, so in the code the window shrinks from the whole prep to the registration round trip; the model has no time, so the trace stands.
 
+`OneActive` fails on `Heartbeat.cfg` since #3951 through `ClaimRead → ClaimWrite → ApiCrash → ApiBoot → RebootFail → Reopen → RebootRetry` (8 states): a Lead or the task's creator reopens a task the reboot sweep failed, and the sweep's retry child runs the same work next to it. A reopen after the retry child exists, or of a task the heartbeat failed because it already had an active child, does the same. `reopenTask` does not look at children, and the reboot retry does not re-read its parent's status. `FIX_REOPEN_CHILD` adds both checks.
+
 ## Drift check
 
 | # | Candidate | Model result | Code | Verdict |

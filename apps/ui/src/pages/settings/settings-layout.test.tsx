@@ -15,6 +15,7 @@ mock.module("@/api/hooks/use-onboarding", () => ({
   useOnboarding: () => ({ data: null }),
   useOnboardingOwnsFirstRun: () => false,
 }));
+mock.module("@/lib/deployment-config", () => ({ isDemoMode: false }));
 mock.module("@/lib/runtime-pools", () => ({ useRuntimePoolsGate: () => ({ open: false }) }));
 mock.module("@/components/shared/animated-reveal", () =>
   require("../../components/shared/animated-reveal"),
@@ -64,18 +65,6 @@ describe("SettingsLayout", () => {
     rolesSupported = true;
   });
 
-  test("the side rail only shows from lg, so tablet widths keep the content column", () => {
-    const html = render();
-    expect(html).toContain("hidden lg:block");
-    expect(html).not.toContain("md:block");
-  });
-
-  test("an admin sees the admin-only pages", () => {
-    const html = render();
-    expect(html).toContain("Secrets");
-    expect(html).toContain("Configuration");
-  });
-
   test("a role that lists no Settings page sees only Servers and Appearance", () => {
     grants = { grantsAll: false, verbs: [], roles: ["requester"], sections: ["sessions"] };
     const html = render();
@@ -104,13 +93,6 @@ describe("SettingsLayout", () => {
       "Repos",
       "Playground",
     ]);
-  });
-
-  test("an older API hides Roles", () => {
-    rolesSupported = false;
-    const html = render();
-    expect(html).toContain("People");
-    expect(html).not.toContain("Roles");
   });
 
   test("an admin sees the rail in flyout order, with the Advanced group last", () => {

@@ -37,7 +37,7 @@ export const REVIEW_BATCH_MAX = 50;
 /** Longest note for the lead about a whole batch (the UI's `COMB_NOTE_MAX`). */
 export const REVIEW_NOTE_MAX = 4000;
 /** Most agent-fs reads one batch runs at the same time (they use the bootstrap key). */
-export const REVIEW_BATCH_READ_CONCURRENCY = 5;
+const REVIEW_BATCH_READ_CONCURRENCY = 5;
 
 export const SENT_KV_NAMESPACE = "comb:sent";
 // A claim that never reaches "sent" (the process died mid-send) frees itself.

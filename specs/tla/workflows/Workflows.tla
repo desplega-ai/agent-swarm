@@ -1072,8 +1072,13 @@ TaskFinish(i) ==
                                             !.g = steps[i].tg])
   /\ UNCHANGED <<run, active, execLive, okCount, hbLeft, crashes>>
 
-\* E1 resume.ts:198-228 / 327-342 — pre-checks outside any transaction,
-\* including isStaleTaskEvent (resume.ts:440-444): another task is bound now.
+\* E1 resume.ts:240-272 / 371-388 — pre-checks outside any transaction.
+\* #3955 boundTaskInStatus (resume.ts:484-492): the step's bound task must be
+\* the event's task and already hold the event's status, else the event is
+\* dropped. A detached row (task = "none") now drops it too; before #3955
+\* isStaleTaskEvent dropped it only when another task was bound. TaskFinish
+\* sets the bound row's status before queueing its event, so Bound(i, g)
+\* is the whole check for every modelled event.
 \* CR (#2030): a `workflow.child.finished` event runs resumeFromChildRun
 \* (resume.ts:979-985). Pre-F8: no generation fence, the child outcome must
 \* be terminal, and a failed child fails the step (no retry policy, EF).
@@ -1083,7 +1088,7 @@ E1(t) ==
   /\ LET i == thr[t].sid IN
      SetT(t, [thr[t] EXCEPT !.pc =
                 IF run \notin {"waiting", "running"} \/ steps[i].st # "waiting"
-                   \/ (~ChildRunResume /\ steps[i].tg # thr[t].g)
+                   \/ (~ChildRunResume /\ ~Bound(i, thr[t].g))
                    \/ (ChildRunResume /\ ~FixStepFence /\ steps[i].task \notin {"ok", "fail"}) THEN "eDone"
                 ELSE IF ChildRunResume /\ FixStepFence THEN "eC"
                 ELSE IF steps[i].task = "ok" THEN "e2"

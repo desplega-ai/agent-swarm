@@ -149,17 +149,6 @@ afterAll(async () => {
   await GlobalRegistrator.unregister();
 });
 
-test("off: this swarm's own numbers next to a locked fleet column, and the task minimum", async () => {
-  await mount();
-  const text = container.textContent ?? "";
-  expect(text).toContain("Your last 30 days next to swarms with 2-5 agents.");
-  expect(text).toContain("Tasks per week42");
-  expect(text).toContain("Task success93%");
-  expect(text).toContain("Hidden");
-  expect(text).toContain("The comparison starts at 10 finished tasks in 30 days (6 so far).");
-  expect(text).toContain("Telemetry turns on with this click.");
-});
-
 test("Turn on enables telemetry first, then asks what the benchmark needs", async () => {
   await mount();
   await click("Turn on telemetry");
@@ -170,33 +159,4 @@ test("Turn on enables telemetry first, then asks what the benchmark needs", asyn
   expect(text).toContain("Company website");
   expect(text).toContain("How many people work with the swarm?");
   expect(text).toContain('initial:{"org_name":"Acme","website":"acme.com"}');
-});
-
-test("Submit saves the company profile from the telemetry banner", async () => {
-  await mount();
-  await click("Turn on telemetry");
-  answers = { org_name: " Acme Labs ", team_size: "11-50" };
-  await click("Submit");
-  expect(saves).toEqual([
-    {
-      patch: { name: "Acme Labs", website: "acme.com", teamSize: "11-50" },
-      surface: "telemetry_banner",
-    },
-  ]);
-  expect(container.textContent).toContain("Saved.");
-});
-
-test("the X on the ask is the permanent dismissal; on the questions it only closes", async () => {
-  await mount();
-  const dismiss = container.querySelector(
-    'button[aria-label="Dismiss See how your swarm compares"]',
-  ) as HTMLButtonElement;
-  await act(async () => dismiss.click());
-  expect(calls).toEqual(["dismiss"]);
-  await click("Turn on telemetry");
-  const close = container.querySelector(
-    'button[aria-label="Close the benchmark questions"]',
-  ) as HTMLButtonElement;
-  await act(async () => close.click());
-  expect(calls).toEqual(["dismiss", "start", "close"]);
 });

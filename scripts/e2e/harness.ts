@@ -77,7 +77,7 @@ type HarnessChild = Bun.Subprocess<"ignore", "pipe", "pipe">;
 
 export type ClaudeTransport = "cli" | "sdk";
 
-export function claudeTransportFromEnv(
+function claudeTransportFromEnv(
   env: Record<string, string | undefined> = process.env,
 ): ClaudeTransport {
   const raw = env.E2E_CLAUDE_TRANSPORT?.trim();
@@ -212,6 +212,17 @@ function requireCredential(provider: string): void {
     expect(
       Bun.which(process.env.AMP_BINARY || "amp"),
       "Amp requires a preinstalled amp executable",
+    );
+  } else if (provider === "antigravity") {
+    expect(
+      process.env.ANTIGRAVITY_OAUTH ||
+        process.env.GEMINI_API_KEY ||
+        process.env.AGY_ADC_AUTH === "true",
+      "Antigravity requires ANTIGRAVITY_OAUTH, GEMINI_API_KEY, or AGY_ADC_AUTH=true",
+    );
+    expect(
+      Bun.which(process.env.AGY_BINARY || process.env.ANTIGRAVITY_BINARY || "agy"),
+      "Antigravity requires a preinstalled agy executable",
     );
   } else if (provider === "opencode" || provider === "acp") {
     expect(
@@ -438,9 +449,19 @@ async function runHarnessAttempt(
   let result: HarnessAttempt;
   try {
     expect(
-      ["claude", "codex", "pi", "opencode", "dsh", "cursor", "amp", "grok", "fx", "acp"].includes(
-        provider,
-      ),
+      [
+        "claude",
+        "codex",
+        "pi",
+        "opencode",
+        "dsh",
+        "cursor",
+        "amp",
+        "grok",
+        "fx",
+        "antigravity",
+        "acp",
+      ].includes(provider),
       `Unsupported harness provider: ${provider}`,
     );
     requireCredential(provider);

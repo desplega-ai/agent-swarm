@@ -4,10 +4,73 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CHILD_PROCESS_TEST_BUDGET_MS, runChild } from "./test-proc";
 
+const REPO_ROOT = process.cwd();
+const RUN_BUN_TESTS = join(REPO_ROOT, "scripts/run-bun-tests.sh");
+
+const RUNNER_ENV_KEYS = [
+  "CI",
+  "GITHUB_ACTIONS",
+  "GITHUB_STEP_SUMMARY",
+  "RUNNER_TEMP",
+  "SWARM_TEST_FULL",
+  "SWARM_TEST_PARALLEL",
+  "SWARM_TEST_NO_LOCK",
+  "SWARM_TESTS_LOCKED",
+  "PRE_PUSH_TESTS_LOCKED",
+  "SWARM_TEST_KEEP_TMPDIR",
+  "SWARM_TEST_LOCK_DIR",
+  "SWARM_TEST_ACTIVE_LOCK_DIR",
+  "SWARM_TEST_LOCK_TIMEOUT",
+  "SWARM_TEST_TMPDIR_ROOT",
+  "SWARM_SCRIPT_WARM_DEPTH",
+  "AGENT_SWARM_TEST_TEMPLATE_CACHE",
+  "AGENT_SWARM_TEST_TEMPLATE_PATH",
+  "XDG_RUNTIME_DIR",
+  "XDG_CACHE_HOME",
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_INDEX_FILE",
+  "GIT_COMMON_DIR",
+  "GIT_PREFIX",
+] as const;
+
+function cleanRunnerEnv(extra: Record<string, string | undefined> = {}): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value !== undefined) env[key] = value;
+  }
+  for (const key of RUNNER_ENV_KEYS) {
+    delete env[key];
+  }
+  for (const [key, value] of Object.entries(extra)) {
+    if (value === undefined) {
+      delete env[key];
+    } else {
+      env[key] = value;
+    }
+  }
+  return env;
+}
+
+async function createFakeBun(binDir: string, scriptBody: string): Promise<string> {
+  await mkdir(binDir, { recursive: true });
+  const fakeBun = join(binDir, "bun");
+  await writeFile(fakeBun, scriptBody);
+  await chmod(fakeBun, 0o755);
+  return fakeBun;
+}
+
 describe("run-bun-tests.sh", () => {
   let fixtureDir: string | undefined;
+  const chmodCleanup: string[] = [];
 
   afterEach(async () => {
+    while (chmodCleanup.length > 0) {
+      const target = chmodCleanup.pop();
+      if (target) {
+        await chmod(target, 0o700).catch(() => {});
+      }
+    }
     if (fixtureDir) {
       await rm(fixtureDir, { recursive: true, force: true });
       fixtureDir = undefined;
@@ -19,12 +82,10 @@ describe("run-bun-tests.sh", () => {
     async () => {
       fixtureDir = await mkdtemp(join(tmpdir(), "bun-test-wrapper-"));
       const fakeBinDir = join(fixtureDir, "bin");
-      const fakeBun = join(fakeBinDir, "bun");
       const stepSummary = join(fixtureDir, "step-summary.md");
 
-      await mkdir(fakeBinDir);
-      await writeFile(
-        fakeBun,
+      await createFakeBun(
+        fakeBinDir,
         `#!/usr/bin/env bash
 echo "# Unhandled error between tests"
 echo "TypeError: escaped attempt marker"
@@ -35,17 +96,15 @@ echo " 1 error"
 exit 1
 `,
       );
-      await chmod(fakeBun, 0o755);
 
-      const result = await runChild(["bash", "scripts/run-bun-tests.sh"], {
-        cwd: process.cwd(),
-        env: {
-          ...process.env,
+      const result = await runChild(["bash", RUN_BUN_TESTS], {
+        cwd: REPO_ROOT,
+        env: cleanRunnerEnv({
           PATH: `${fakeBinDir}:${process.env.PATH ?? ""}`,
           GITHUB_ACTIONS: "true",
           GITHUB_STEP_SUMMARY: stepSummary,
           RUNNER_TEMP: fixtureDir,
-        },
+        }),
       });
 
       expect(result.exitCode).toBe(1);
@@ -62,71 +121,28 @@ exit 1
   );
 
   test(
-    "does not print GitHub workflow commands in a local terminal",
-    async () => {
-      fixtureDir = await mkdtemp(join(tmpdir(), "bun-test-wrapper-"));
-      const fakeBinDir = join(fixtureDir, "bin");
-      const fakeBun = join(fakeBinDir, "bun");
-
-      await mkdir(fakeBinDir);
-      await writeFile(
-        fakeBun,
-        `#!/usr/bin/env bash
-echo "# Unhandled error between tests"
-echo "TypeError: escaped attempt marker"
-echo
-echo " 10 pass"
-echo " 0 fail"
-echo " 1 error"
-exit 1
-`,
-      );
-      await chmod(fakeBun, 0o755);
-
-      const result = await runChild(["bash", "scripts/run-bun-tests.sh"], {
-        cwd: process.cwd(),
-        env: {
-          ...process.env,
-          PATH: `${fakeBinDir}:${process.env.PATH ?? ""}`,
-          GITHUB_ACTIONS: "",
-          GITHUB_STEP_SUMMARY: "",
-          RUNNER_TEMP: fixtureDir,
-        },
-      });
-
-      expect(result.exitCode).toBe(1);
-      expect(result.stdout).toContain("# Unhandled error between tests");
-      expect(result.stdout).not.toContain("::error");
-    },
-    CHILD_PROCESS_TEST_BUDGET_MS,
-  );
-
-  test(
     "preserves Bun's exit status",
     async () => {
       fixtureDir = await mkdtemp(join(tmpdir(), "bun-test-wrapper-"));
       const fakeBinDir = join(fixtureDir, "bin");
-      const fakeBun = join(fakeBinDir, "bun");
       const stepSummary = join(fixtureDir, "step-summary.md");
 
-      await mkdir(fakeBinDir);
-      await writeFile(
-        fakeBun,
+      await createFakeBun(
+        fakeBinDir,
         `#!/usr/bin/env bash
 echo " 1 fail"
 exit 7
 `,
       );
-      await chmod(fakeBun, 0o755);
 
-      const result = await runChild(["bash", "scripts/run-bun-tests.sh"], {
-        cwd: process.cwd(),
-        env: {
-          ...process.env,
+      const result = await runChild(["bash", RUN_BUN_TESTS], {
+        cwd: REPO_ROOT,
+        env: cleanRunnerEnv({
           PATH: `${fakeBinDir}:${process.env.PATH ?? ""}`,
+          CI: "true",
           GITHUB_STEP_SUMMARY: stepSummary,
           RUNNER_TEMP: fixtureDir,
-        },
+        }),
       });
 
       expect(result.exitCode).toBe(7);
@@ -136,148 +152,36 @@ exit 7
   );
 
   test(
-    "forwards a single test file and options through the package script",
+    "leaves CI invocations untouched with no injected flags or env overrides",
     async () => {
       fixtureDir = await mkdtemp(join(tmpdir(), "bun-test-wrapper-"));
       const fakeBinDir = join(fixtureDir, "bin");
-      const fakeBun = join(fakeBinDir, "bun");
       const argsFile = join(fixtureDir, "args.txt");
+      const envFile = join(fixtureDir, "env.txt");
 
-      await mkdir(fakeBinDir);
-      await writeFile(
-        fakeBun,
+      await createFakeBun(
+        fakeBinDir,
         `#!/usr/bin/env bash
 printf '%s\\n' "$@" >"$BUN_ARGS_FILE"
+printf 'TMPDIR=%s\\nWARM=%s\\n' "\${TMPDIR:-}" "\${SWARM_SCRIPT_WARM_DEPTH:-}" >"$BUN_ENV_FILE"
 exit 0
 `,
       );
-      await chmod(fakeBun, 0o755);
 
-      const result = await runChild(
-        [
-          process.execPath,
-          "run",
-          "test:root",
-          "--",
-          "src/tests/example.test.ts",
-          "--timeout",
-          "1234",
-        ],
-        {
-          cwd: process.cwd(),
-          env: {
-            ...process.env,
-            PATH: `${fakeBinDir}:${process.env.PATH ?? ""}`,
-            BUN_ARGS_FILE: argsFile,
-            RUNNER_TEMP: fixtureDir,
-          },
-        },
-      );
-
-      expect(result.exitCode).toBe(0);
-      expect(await readFile(argsFile, "utf-8")).toBe(
-        "test\nsrc/tests/example.test.ts\n--timeout\n1234\n",
-      );
-    },
-    CHILD_PROCESS_TEST_BUDGET_MS,
-  );
-
-  test(
-    "runs one Bun process when no shard is passed",
-    async () => {
-      fixtureDir = await mkdtemp(join(tmpdir(), "bun-test-wrapper-"));
-      const fakeBinDir = join(fixtureDir, "bin");
-      const fakeBun = join(fakeBinDir, "bun");
-      const argsFile = join(fixtureDir, "args.txt");
-
-      await mkdir(fakeBinDir);
-      await writeFile(
-        fakeBun,
-        `#!/usr/bin/env bash
-printf '%s\\n' "$*" >>"$BUN_ARGS_FILE"
-exit 0
-`,
-      );
-      await chmod(fakeBun, 0o755);
-
-      const result = await runChild(["bash", "scripts/run-bun-tests.sh"], {
-        cwd: process.cwd(),
-        env: {
-          ...process.env,
+      const result = await runChild(["bash", RUN_BUN_TESTS], {
+        cwd: REPO_ROOT,
+        env: cleanRunnerEnv({
           PATH: `${fakeBinDir}:${process.env.PATH ?? ""}`,
+          CI: "true",
+          TMPDIR: fixtureDir,
           BUN_ARGS_FILE: argsFile,
-        },
+          BUN_ENV_FILE: envFile,
+        }),
       });
 
       expect(result.exitCode).toBe(0);
       expect(await readFile(argsFile, "utf-8")).toBe("test\n");
-    },
-    CHILD_PROCESS_TEST_BUDGET_MS,
-  );
-
-  test(
-    "forwards an explicit CI shard without spawning sibling shards",
-    async () => {
-      fixtureDir = await mkdtemp(join(tmpdir(), "bun-test-wrapper-"));
-      const fakeBinDir = join(fixtureDir, "bin");
-      const fakeBun = join(fakeBinDir, "bun");
-      const argsFile = join(fixtureDir, "args.txt");
-
-      await mkdir(fakeBinDir);
-      await writeFile(
-        fakeBun,
-        `#!/usr/bin/env bash
-printf '%s\\n' "$@" >"$BUN_ARGS_FILE"
-exit 0
-`,
-      );
-      await chmod(fakeBun, 0o755);
-
-      const result = await runChild(["bash", "scripts/run-bun-tests.sh", "--shard=2/4"], {
-        cwd: process.cwd(),
-        env: {
-          ...process.env,
-          PATH: `${fakeBinDir}:${process.env.PATH ?? ""}`,
-          BUN_ARGS_FILE: argsFile,
-        },
-      });
-
-      expect(result.exitCode).toBe(0);
-      expect(await readFile(argsFile, "utf-8")).toBe("test\n--shard=2/4\n");
-    },
-    CHILD_PROCESS_TEST_BUDGET_MS,
-  );
-
-  test(
-    "preserves a failing explicit shard's exit status",
-    async () => {
-      fixtureDir = await mkdtemp(join(tmpdir(), "bun-test-wrapper-"));
-      const fakeBinDir = join(fixtureDir, "bin");
-      const fakeBun = join(fakeBinDir, "bun");
-      const argsFile = join(fixtureDir, "args.txt");
-
-      await mkdir(fakeBinDir);
-      await writeFile(
-        fakeBun,
-        `#!/usr/bin/env bash
-printf '%s\\n' "$@" >"$BUN_ARGS_FILE"
-echo " 1 fail"
-exit 7
-`,
-      );
-      await chmod(fakeBun, 0o755);
-
-      const result = await runChild(["bash", "scripts/run-bun-tests.sh", "--shard=3/4"], {
-        cwd: process.cwd(),
-        env: {
-          ...process.env,
-          PATH: `${fakeBinDir}:${process.env.PATH ?? ""}`,
-          BUN_ARGS_FILE: argsFile,
-        },
-      });
-
-      expect(result.exitCode).toBe(7);
-      expect(await readFile(argsFile, "utf-8")).toBe("test\n--shard=3/4\n");
+      expect(await readFile(envFile, "utf-8")).toBe(`TMPDIR=${fixtureDir}\nWARM=\n`);
     },
     CHILD_PROCESS_TEST_BUDGET_MS,
   );

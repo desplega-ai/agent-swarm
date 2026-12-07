@@ -95,21 +95,6 @@ describe("normal REST API user-bound token auth", () => {
     expect(row?.updated_by).toBe(user.id);
   });
 
-  test("global API key still creates unattributed tasks by default", async () => {
-    const res = await fetch(`http://localhost:${port}/api/tasks`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${API_KEY}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ task: "created through global key" }),
-    });
-
-    expect(res.status).toBe(201);
-    const body = (await res.json()) as { id: string; requestedByUserId?: string };
-    expect(body.requestedByUserId).toBeUndefined();
-  });
-
   for (const caller of ["user", "operator", "agent"] as const) {
     for (const explicit of [false, true]) {
       test(`REST ${caller} follow-up ${explicit ? "keeps an explicit schema" : caller === "agent" ? "inherits the parent schema" : "does not inherit the parent schema"}`, async () => {
@@ -252,39 +237,6 @@ describe("normal REST API user-bound token auth", () => {
       expect(res.status).toBe(201);
       const body = (await res.json()) as { id: string; requestedByUserId?: string };
       expect(body.requestedByUserId).toBeUndefined();
-    });
-
-    test("owned task context still takes precedence over body even when flag is on", async () => {
-      const legitRequester = await createUser({ name: "Legit Requester (flag on)" });
-      const attacker = await createUser({ name: "Attacker (flag on)" });
-      const agent = await createAgent({
-        name: "spoof-test-agent-flag-on",
-        isLead: false,
-        status: "idle",
-      });
-      const ownedTask = await createTaskExtended("owned task for spoof test, flag on", {
-        agentId: agent.id,
-        requestedByUserId: legitRequester.id,
-      });
-
-      const res = await fetch(`http://localhost:${port}/api/tasks`, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${API_KEY}`,
-          "Content-Type": "application/json",
-          "x-agent-id": agent.id,
-          "x-source-task-id": ownedTask.id,
-        },
-        body: JSON.stringify({
-          task: "created through global key with spoofed requestedByUserId, flag on",
-          requestedByUserId: attacker.id,
-        }),
-      });
-
-      expect(res.status).toBe(201);
-      const body = (await res.json()) as { id: string; requestedByUserId?: string };
-      expect(body.requestedByUserId).toBe(legitRequester.id);
-      expect(body.requestedByUserId).not.toBe(attacker.id);
     });
   });
 

@@ -79,7 +79,7 @@ export interface Turn {
   parts: TurnPart[];
 }
 
-export interface SessionTurns {
+interface SessionTurns {
   turns: Turn[];
   /** Tasks with no path to the root, in chain order. */
   rest: AgentTask[];

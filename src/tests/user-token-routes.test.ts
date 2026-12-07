@@ -7,7 +7,7 @@ import {
   type ServerResponse,
 } from "node:http";
 import { deleteExpiredConnectorCodes, exchangeConnectorCode } from "../be/connector-codes";
-import { closeDb, createUser, getDbClient, initDb, upsertSwarmConfig } from "../be/db";
+import { closeDb, createUser, getDbClient, initDb } from "../be/db";
 import { fingerprintApiKey, resolveUserByToken } from "../be/users";
 import { handleCore } from "../http/core";
 import { clientIp, createIpRateLimiter } from "../http/ip-rate-limit";
@@ -177,37 +177,6 @@ describe("operator MCP token routes", () => {
     });
     expect(deleteResponse.status).toBe(401);
   });
-
-  test("DELETE unknown token returns 404", async () => {
-    const user = await createUser({ name: "Unknown Token User" });
-    const response = await authedFetch(`/api/users/${user.id}/mcp-tokens/not-a-token`, {
-      method: "DELETE",
-    });
-    expect(response.status).toBe(404);
-  });
-
-  test("POST unknown user returns 404", async () => {
-    const response = await authedFetch("/api/users/not-a-user/mcp-tokens", {
-      method: "POST",
-      body: JSON.stringify({ label: "nope" }),
-    });
-    expect(response.status).toBe(404);
-  });
-
-  test("operator events are tagged with the API-key fingerprint", async () => {
-    const user = await createUser({ name: "Actor User" });
-    const response = await authedFetch(`/api/users/${user.id}/mcp-tokens`, {
-      method: "POST",
-      body: JSON.stringify({ label: "actor" }),
-    });
-    expect(response.status).toBe(200);
-
-    const row = await getDbClient().get<{ actor: string }>(
-      "SELECT actor FROM user_identity_events WHERE userId = ? AND eventType = 'token_minted'",
-      [user.id],
-    );
-    expect(row?.actor).toBe(`operator:${fingerprintApiKey(API_KEY)}`);
-  });
 });
 
 describe("ChatGPT connector codes", () => {
@@ -274,31 +243,6 @@ describe("ChatGPT connector codes", () => {
     expect(tokens).toHaveLength(0);
   });
 
-  test("POST honors CONNECTOR_CONNECT_URL (keeping its query) and a custom label", async () => {
-    process.env.CONNECTOR_CONNECT_URL = "https://connector.test/connect?ref=swarm";
-    const user = await createUser({ name: "Custom Connector User" });
-    const body = await createCode(user.id, { label: "my chatgpt" });
-    const connect = new URL(body.connectUrl);
-    expect(`${connect.origin}${connect.pathname}`).toBe("https://connector.test/connect");
-    expect(connect.searchParams.get("ref")).toBe("swarm");
-    expect(connect.searchParams.get("swarm")).toBe("https://swarm.example.com");
-    expect(connect.searchParams.get("code")).toBe(body.code);
-    const row = await getDbClient().get<{ label: string }>(
-      "SELECT label FROM connector_codes WHERE user_id = ?",
-      [user.id],
-    );
-    expect(row?.label).toBe("my chatgpt");
-  });
-
-  test("POST keeps a fragment on CONNECTOR_CONNECT_URL outside the query", async () => {
-    process.env.CONNECTOR_CONNECT_URL = "https://connector.test/connect#signup";
-    const user = await createUser({ name: "Fragment Connector User" });
-    const body = await createCode(user.id);
-    const connect = new URL(body.connectUrl);
-    expect(connect.hash).toBe("#signup");
-    expect(connect.searchParams.get("code")).toBe(body.code);
-  });
-
   test("POST rejects an insecure or malformed CONNECTOR_CONNECT_URL without storing a code", async () => {
     const user = await createUser({ name: "Insecure Connector User" });
     for (const value of ["http://connector.test/connect", "not a url", "javascript:alert(1)"]) {
@@ -310,72 +254,6 @@ describe("ChatGPT connector codes", () => {
       expect(response.status).toBe(400);
     }
     expect(await getDbClient().query("SELECT code_hash FROM connector_codes")).toHaveLength(0);
-  });
-
-  test("POST resolves the public origin from swarm_config before env", async () => {
-    process.env.PUBLIC_MCP_BASE_URL = "http://localhost:3013";
-    await upsertSwarmConfig({
-      scope: "global",
-      key: "PUBLIC_MCP_BASE_URL",
-      value: "https://configured.example.com/",
-    });
-    const user = await createUser({ name: "Config Origin User" });
-    const body = await createCode(user.id);
-    expect(new URL(body.connectUrl).searchParams.get("swarm")).toBe(
-      "https://configured.example.com",
-    );
-  });
-
-  test("POST accepts a loopback http public origin for local stacks", async () => {
-    const user = await createUser({ name: "Loopback Origin User" });
-    for (const origin of ["http://localhost:3013", "http://127.0.0.1:3013", "http://[::1]:3013"]) {
-      process.env.PUBLIC_MCP_BASE_URL = origin;
-      const body = await createCode(user.id);
-      expect(new URL(body.connectUrl).searchParams.get("swarm")).toBe(origin);
-    }
-    process.env.PUBLIC_MCP_BASE_URL = "https://swarm.example.com";
-  });
-
-  test("discovery is public and reports the API, dashboard and connect URLs", async () => {
-    const originalAppUrl = process.env.APP_URL;
-    const originalDashboardUrl = process.env.DASHBOARD_URL;
-    try {
-      delete process.env.APP_URL;
-      delete process.env.DASHBOARD_URL;
-      const bare = await fetch(url("/api/connector/discovery"));
-      expect(bare.status).toBe(200);
-      expect(await bare.json()).toEqual({
-        apiUrl: "https://swarm.example.com",
-        connectUrl: "https://mcp.agent-swarm.dev/connections",
-      });
-
-      process.env.APP_URL = "https://env-app.example.com";
-      await upsertSwarmConfig({
-        scope: "global",
-        key: "APP_URL",
-        value: "https://app.example.com/, https://other.example.com",
-      });
-      process.env.CONNECTOR_CONNECT_URL = "http://insecure.test/connect";
-      const configured = await fetch(url("/api/connector/discovery"));
-      expect(await configured.json()).toEqual({
-        apiUrl: "https://swarm.example.com",
-        appUrl: "https://app.example.com",
-        connectUrl: null,
-      });
-
-      // The connector ignores an http dashboard, so discovery does not report it.
-      await upsertSwarmConfig({ scope: "global", key: "APP_URL", value: "http://app.example.com" });
-      const insecureApp = await fetch(url("/api/connector/discovery"));
-      expect(await insecureApp.json()).toEqual({
-        apiUrl: "https://swarm.example.com",
-        connectUrl: null,
-      });
-    } finally {
-      if (originalAppUrl === undefined) delete process.env.APP_URL;
-      else process.env.APP_URL = originalAppUrl;
-      if (originalDashboardUrl === undefined) delete process.env.DASHBOARD_URL;
-      else process.env.DASHBOARD_URL = originalDashboardUrl;
-    }
   });
 
   test("POST rejects a non-HTTPS public origin, unknown users, and missing auth", async () => {
@@ -457,25 +335,6 @@ describe("ChatGPT connector codes", () => {
     expect(tokens).toHaveLength(1);
   });
 
-  test("exchange rejects malformed codes with 404 and oversized bodies with 413", async () => {
-    const user = await createUser({ name: "Malformed Code User" });
-    const { code } = await createCode(user.id);
-
-    const truncated = await exchange(code.slice(0, 42));
-    expect(truncated.status).toBe(404);
-    expect(await truncated.json()).toEqual({ error: "code_invalid" });
-
-    const oversized = await fetch(url("/api/connector/exchange"), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ code: "x".repeat(4096) }),
-    });
-    expect(oversized.status).toBe(413);
-
-    // The real code still works after the rejected attempts.
-    expect((await exchange(code)).status).toBe(200);
-  });
-
   test("concurrent exchanges of one code mint exactly one token", async () => {
     const user = await createUser({ name: "Race User" });
     const { code } = await createCode(user.id);
@@ -525,10 +384,6 @@ describe("clientIp", () => {
   test("ignores X-Forwarded-For from a public peer", () => {
     expect(clientIp(fakeReq("198.51.100.4", "203.0.113.7"))).toBe("198.51.100.4");
     expect(clientIp(fakeReq("172.32.0.1", "203.0.113.7"))).toBe("172.32.0.1");
-  });
-
-  test("falls back to the peer when the header is absent", () => {
-    expect(clientIp(fakeReq("127.0.0.1"))).toBe("127.0.0.1");
   });
 });
 

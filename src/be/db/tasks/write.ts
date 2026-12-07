@@ -241,6 +241,13 @@ export async function assignUnassignedTaskPending(
       } catch {}
       return null;
     }
+    if (
+      task &&
+      task.dependsOn.length > 0 &&
+      !(await dependencies.checkDependencies(taskId)).ready
+    ) {
+      return null;
+    }
   }
 
   const now = new Date().toISOString();
@@ -1213,6 +1220,15 @@ export async function getRecentlyCancelledTasksForAgent(
   const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000).toISOString();
   const rows = await tasksRepo().listRecentlyCancelledTasks(agentId, fiveMinutesAgo, readableBy);
   return rows.map(rowToAgentTask);
+}
+
+/** IDs of `getRecentlyCancelledTasksForAgent`, for callers that need nothing else. */
+export async function getRecentlyCancelledTaskIdsForAgent(
+  agentId: string,
+  readableBy?: { userId: string | null },
+): Promise<string[]> {
+  const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+  return tasksRepo().listRecentlyCancelledTaskIds(agentId, fiveMinutesAgo, readableBy);
 }
 
 export async function deleteTask(id: string): Promise<boolean> {

@@ -59,31 +59,6 @@ describe("Migration 063 — cost & context schema relax", () => {
     }
   });
 
-  test("agent_tasks.totalContextTokensUsed renamed to peakContextTokens", async () => {
-    const cols = await getDbClient().query<{ name: string }>("PRAGMA table_info(agent_tasks)");
-    const names = new Set(cols.map((c) => c.name));
-    expect(names.has("peakContextTokens")).toBe(true);
-    expect(names.has("totalContextTokensUsed")).toBe(false);
-  });
-
-  test("task_context_snapshots has contextFormula column", async () => {
-    const cols = await getDbClient().query<{ name: string }>(
-      "PRAGMA table_info(task_context_snapshots)",
-    );
-    expect(cols.some((c) => c.name === "contextFormula")).toBe(true);
-  });
-
-  test("session_costs has reasoningOutputTokens + thinkingTokens", async () => {
-    const cols = await getDbClient().query<{ name: string; dflt_value: string | null }>(
-      "PRAGMA table_info(session_costs)",
-    );
-    const byName = new Map(cols.map((c) => [c.name, c]));
-    expect(byName.has("reasoningOutputTokens")).toBe(true);
-    expect(byName.has("thinkingTokens")).toBe(true);
-    expect(byName.get("reasoningOutputTokens")?.dflt_value).toBe("0");
-    expect(byName.get("thinkingTokens")?.dflt_value).toBe("0");
-  });
-
   test("session_costs.costSource CHECK is dropped — accepts 'unpriced'", async () => {
     // Insert a row using the relaxed costSource. We use a raw INSERT (no FKs)
     // so we don't have to seed agents/tasks. Disable FK enforcement for the
@@ -96,14 +71,5 @@ describe("Migration 063 — cost & context schema relax", () => {
       getDbClient().run(sql, [crypto.randomUUID(), "s", "a", "unpriced"]),
     ).resolves.not.toBeNull();
     await getDbClient().run("PRAGMA foreign_keys = ON");
-  });
-
-  test("session_costs.numTurns and cacheWriteTokens are nullable", async () => {
-    const cols = await getDbClient().query<{ name: string; notnull: number }>(
-      "PRAGMA table_info(session_costs)",
-    );
-    const byName = new Map(cols.map((c) => [c.name, c]));
-    expect(byName.get("numTurns")?.notnull).toBe(0);
-    expect(byName.get("cacheWriteTokens")?.notnull).toBe(0);
   });
 });

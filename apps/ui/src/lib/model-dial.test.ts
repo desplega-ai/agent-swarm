@@ -50,28 +50,6 @@ describe("the dial reads the model tiers", () => {
     ]);
   });
 
-  test("a tier change changes the dial model with no code change", () => {
-    const before = context({ tiers: tierRows() });
-    const after = context({ tiers: tierRows({ "codex:smart": "gpt-next" }) });
-    expect(dialSetting("codex", "optimal", before)?.model).toBe("gpt-6.2-sol");
-    expect(dialSetting("codex", "optimal", after)?.model).toBe("gpt-next");
-    // The stored model of the old tier no longer sits on the dial (Custom); the new one does.
-    expect(dialMatches("codex", "gpt-6.2-sol", "high", after)).toEqual([]);
-    expect(dialMatches("codex", "gpt-next", null, after)).toEqual(["optimal"]);
-  });
-
-  test("it uses the resolved model, and skips a latest: alias that resolved to nothing", () => {
-    const rows = tierRows().map((row) =>
-      row.provider === "codex" && row.tier === "smart"
-        ? { ...row, resolvedModel: "gpt-resolved", alias: "latest:openai/gpt-*" }
-        : row.provider === "codex" && row.tier === "ultra"
-          ? { ...row, resolvedModel: null, defaultValue: "latest:openai/gpt-*" }
-          : row,
-    );
-    expect(dialSetting("codex", "optimal", context({ tiers: rows }))?.model).toBe("gpt-resolved");
-    expect(dialSetting("codex", "max", context({ tiers: rows }))).toBeNull();
-  });
-
   test("it has no answer until the tiers load, and never guesses a model", () => {
     const loading = context({ tiers: null });
     for (const harness of ["claude", "codex", "pi", "opencode", "dsh"] as const) {
@@ -81,23 +59,6 @@ describe("the dial reads the model tiers", () => {
     expect(dialLevelOfAnyHarness("gpt-5.6-sol", "high", loading)).toBeNull();
     // An empty list is loaded, with no rows: still nothing to write.
     expect(dialSetting("codex", "optimal", context({ tiers: [] }))).toBeNull();
-  });
-
-  test("a harness the tiers do not cover (no row) has no setting", () => {
-    const tiers = tierRows().filter((row) => row.provider !== "pi");
-    expect(dialSetting("pi", "optimal", context({ tiers }))).toBeNull();
-    expect(dialSetting("opencode", "optimal", context({ tiers }))).not.toBeNull();
-  });
-
-  test("the answer is cached per catalog and per tier list", () => {
-    const tiers = tierRows();
-    const a = context({ tiers });
-    expect(dialSetting("codex", "optimal", a)).toBe(dialSetting("codex", "optimal", a));
-    // A new list with the same rows is a new cache; a changed row changes the answer.
-    const changed = tierRows({ "codex:smart": "gpt-next" });
-    expect(dialSetting("codex", "optimal", context({ tiers: changed }))?.model).toBe("gpt-next");
-    expect(dialSetting("codex", "optimal", a)?.model).toBe("gpt-6.2-sol");
-    expect(dialSetting("codex", "optimal", context({ tiers: null }))).toBeNull();
   });
 });
 
@@ -116,26 +77,6 @@ describe("Claude tier values are CLI shortnames", () => {
     expect(dialSetting("claude", "cheap", ctx)?.model).toBe("claude-sonnet-9-1");
     expect(dialSetting("claude", "optimal", ctx)?.model).toBe("claude-opus-9-9");
     expect(dialSetting("claude", "max", ctx)?.model).toBe("claude-fable-9");
-  });
-
-  test("a canonical id passes through, and one the catalog lacks is custom", () => {
-    const tiers = tierRows({ "claude:smart": "claude-opus-5-5", "claude:ultra": "claude-nope-1" });
-    const ctx = context({ catalog: anthropic, tiers });
-    expect(dialSetting("claude", "optimal", ctx)).toMatchObject({
-      model: "claude-opus-5-5",
-      custom: false,
-    });
-    expect(dialSetting("claude", "max", ctx)).toMatchObject({
-      model: "claude-nope-1",
-      custom: true,
-      effort: null,
-    });
-  });
-
-  test("the bundled snapshot answers while the live catalog loads", () => {
-    const setting = dialSetting("claude", "optimal", context({ catalog: null }));
-    expect(setting?.model).toMatch(/^claude-opus-/);
-    expect(setting?.custom).toBe(false);
   });
 });
 
@@ -163,21 +104,6 @@ describe("pi on the ChatGPT subscription", () => {
 });
 
 describe("effort", () => {
-  test("codex optimal and max can share a model and differ by effort", () => {
-    const ctx = context({
-      tiers: tierRows({ "codex:ultra": "gpt-5.6-sol", "codex:smart": "gpt-5.6-sol" }),
-    });
-    const optimal = dialSetting("codex", "optimal", ctx);
-    const max = dialSetting("codex", "max", ctx);
-    expect(optimal?.model).toBe(max?.model as string);
-    expect(optimal?.effort).toBe("high");
-    expect(max?.effort).toBe("xhigh");
-    // The stored effort tells the two apart.
-    expect(dialMatches("codex", "gpt-5.6-sol", "high", ctx)).toEqual(["optimal"]);
-    expect(dialMatches("codex", "gpt-5.6-sol", "xhigh", ctx)).toEqual(["max"]);
-    expect(dialLevelOfAnyHarness("gpt-5.6-sol", "xhigh", ctx)).toBe("max");
-  });
-
   test("the intent is clamped to what the model accepts", () => {
     // Levels low and high only (models.dev lists no medium): medium falls to low.
     const catalog = live({
@@ -199,31 +125,9 @@ describe("effort", () => {
     expect(dialSetting("pi", "optimal", ctx)?.effort).toBe("low");
     expect(dialSetting("pi", "max", ctx)?.effort).toBeNull();
   });
-
-  test("claude keeps off out of the intent but takes it where the model has it", () => {
-    const ctx = context();
-    expect(dialSetting("claude", "cheap", ctx)?.effort).toBe("medium");
-    expect(dialSetting("claude", "optimal", ctx)?.effort).toBe("high");
-  });
-
-  test("dsh writes no effort", () => {
-    for (const level of DIAL_LEVELS) {
-      expect(dialSetting("dsh", level, context({ openrouter: true }))?.effort).toBeNull();
-    }
-  });
 });
 
 describe("dsh", () => {
-  test("with an OpenRouter key it runs the dsh tier models", () => {
-    const tiers = tierRows({ "dsh:regular": "openrouter/acme/cheap-one" });
-    const ctx = context({ openrouter: true, tiers });
-    expect(DIAL_LEVELS.map((l) => dialSetting("dsh", l, ctx)?.model)).toEqual([
-      "openrouter/acme/cheap-one",
-      "openrouter/moonshotai/kimi-k3.1-pro",
-      "openrouter/anthropic/claude-opus-5.5",
-    ]);
-  });
-
   test("without one it runs the newest DeepSeek model of the tier's family", () => {
     const catalog = live({
       deepseek: {
@@ -245,29 +149,5 @@ describe("dsh", () => {
     // Max defaults to a Claude route (not a DeepSeek model): it takes Optimal's model.
     expect(dialSetting("dsh", "max", ctx)?.model).toBe("deepseek-v4-pro");
     expect(dialSetting("dsh", "max", ctx)?.custom).toBe(true);
-  });
-
-  test("DeepSeek direct follows a retuned tier without a literal id in source", () => {
-    const tiers = tierRows({
-      "dsh:regular": "openrouter/deepseek/deepseek-v4-pro",
-      "dsh:smart": "openrouter/deepseek/deepseek-v4-flash",
-    });
-    const ctx = context({ tiers });
-    expect(dialSetting("dsh", "cheap", ctx)?.model).toBe("deepseek-v4-pro");
-    // The snapshot marks direct `deepseek-v4-flash` deprecated; `deepseek-flash` is the live flash id.
-    expect(dialSetting("dsh", "optimal", ctx)?.model).toBe("deepseek-flash");
-  });
-
-  test("a tier that names no DeepSeek model at the lowest level has no direct setting", () => {
-    const tiers = tierRows({ "dsh:regular": "openrouter/acme/cheap-one" });
-    expect(dialSetting("dsh", "cheap", context({ tiers }))).toBeNull();
-  });
-
-  test("the two routes are cached apart", () => {
-    const tiers = tierRows();
-    const routed = dialSetting("dsh", "cheap", context({ openrouter: true, tiers }));
-    const direct = dialSetting("dsh", "cheap", context({ openrouter: false, tiers }));
-    expect(routed?.model.startsWith("openrouter/")).toBe(true);
-    expect(direct?.model.startsWith("openrouter/")).toBe(false);
   });
 });

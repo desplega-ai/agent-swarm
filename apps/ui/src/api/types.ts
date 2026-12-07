@@ -662,6 +662,7 @@ export const PROVIDER_NAMES = [
   "cursor",
   "grok",
   "fx",
+  "antigravity",
 ] as const;
 export type ProviderName = (typeof PROVIDER_NAMES)[number];
 export function isProviderName(value: string | null | undefined): value is ProviderName {
@@ -3008,6 +3009,8 @@ export interface ApprovalQuestion {
   required?: boolean;
   placeholder?: string;
   multiline?: boolean;
+  /** Text questions: the input's native `maxLength`. UI-only, the server schema has no such field. */
+  maxLength?: number;
   options?: Array<{ value: string; label: string; description?: string }>;
   minSelections?: number;
   maxSelections?: number;
@@ -4838,6 +4841,38 @@ export interface CodexAccount {
 export interface CodexAccountsResponse {
   /** Sorted by slot. */
   accounts: CodexAccount[];
+}
+
+// ─── Antigravity Google OAuth (`/api/antigravity-oauth/*`) ──────────────────
+
+export interface AntigravityAuthStartResponse {
+  flowId: string;
+  authorizationUrl: string;
+  expiresAt: string;
+  mode: "cli" | "direct";
+}
+
+export interface AntigravityAuthCompleteResponse {
+  status: "complete" | "failed" | "expired";
+  slot?: number;
+  email?: string | null;
+  error?: string;
+}
+
+export type AntigravityAccountStatus = "ok" | "needs_login" | "unchecked";
+
+export interface AntigravityAccount {
+  slot: number;
+  configKey: string;
+  suffix: string | null;
+  email: string | null;
+  authMethod: "consumer" | "enterprise" | null;
+  tier: string | null;
+  status: AntigravityAccountStatus;
+}
+
+export interface AntigravityAccountsResponse {
+  accounts: AntigravityAccount[];
 }
 
 // ─── Fleet benchmark (`GET /api/fleet-benchmark`) ───────────────────────────

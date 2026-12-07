@@ -1,5 +1,6 @@
 import { lazy, Suspense } from "react";
 import { useSearchParams } from "react-router-dom";
+import { isDemoMode } from "@/lib/deployment-config";
 import { WrappedOverlayLoading } from "./wrapped-overlay-loading";
 
 const WrappedOverlay = lazy(() => import("@/pages/wrapped/overlay"));
@@ -14,7 +15,7 @@ const OWN_PARAMS = ["wrapped", "s", "user", "persona"];
 export function WrappedOverlayHost() {
   const [searchParams, setSearchParams] = useSearchParams();
   const value = searchParams.get("wrapped");
-  if (!value || !/^\d{4}$/.test(value)) return null;
+  if (isDemoMode || !value || !/^\d{4}$/.test(value)) return null;
   const close = () =>
     setSearchParams(
       (prev) => {

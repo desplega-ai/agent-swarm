@@ -266,6 +266,7 @@ describe("amp plugin", () => {
       for (const [name, options] of [
         ["mode", { baseMode: "medium", instructions: "be brief" }],
         ["pin", { baseMode: "medium", instructions: "", pin: "openai/gpt-5-nano" }],
+        ["ultra", { baseMode: "ultra", instructions: "" }],
       ] as const) {
         const path = join(dir, `${name}.ts`);
         await Bun.write(path, buildAmpPlugin(options));
@@ -288,6 +289,16 @@ describe("amp plugin", () => {
           agent: {
             kind: "agent-definition",
             model: "openai/gpt-5-nano",
+            display: { label: "Agent Swarm" },
+          },
+        },
+        {
+          key: "agent-swarm",
+          label: "Agent Swarm",
+          agent: {
+            kind: "agent-definition",
+            // A literal, not AMP_MODE_MODELS.ultra: the runtime pin must track Amp's ultra route.
+            model: "anthropic/claude-fable-5-2",
             display: { label: "Agent Swarm" },
           },
         },

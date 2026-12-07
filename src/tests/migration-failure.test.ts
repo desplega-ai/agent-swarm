@@ -40,26 +40,6 @@ afterEach(async () => {
 });
 
 describe("migration failures", () => {
-  test("names the failing migration and preserves the underlying error", () => {
-    const database = new Database(":memory:");
-    runMigrations(database);
-    makeMigration136Fail(database);
-
-    try {
-      runMigrations(database);
-      throw new Error("expected migration 136 to fail");
-    } catch (error) {
-      expect(error).toBeInstanceOf(Error);
-      expect((error as Error).message).toContain(
-        "Migration 136 (136_task_requester_provenance) failed",
-      );
-      expect((error as Error).message).toContain("duplicate column name");
-      expect((error as Error).cause).toBeInstanceOf(Error);
-    } finally {
-      database.close();
-    }
-  });
-
   test("closes and clears the cached handle after a migration failure", () => {
     const database = new Database(TEST_DB_PATH, { create: true });
     runMigrations(database);

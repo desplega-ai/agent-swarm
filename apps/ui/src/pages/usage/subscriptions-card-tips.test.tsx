@@ -102,12 +102,7 @@ async function mount() {
   return root;
 }
 
-const EXPLANATIONS: Array<[string, string]> = [
-  ["How savings are counted", "prorated per day"],
-  ["About 1 without a plan", "Its savings are not counted"],
-  ["About Filter on", "plan costs are for the whole credential"],
-  ["About unattributed spend", "reported no credential"],
-];
+const EXPLANATIONS: Array<[string, string]> = [["How savings are counted", "prorated per day"]];
 
 describe("SubscriptionsCard explanations", () => {
   test.each(

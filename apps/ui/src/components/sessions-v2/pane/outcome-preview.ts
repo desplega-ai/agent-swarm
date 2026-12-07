@@ -80,10 +80,7 @@ function leadingJsonFields(text: string): Record<string, unknown> | null {
 }
 
 /** What the preview line reads. */
-export type PreviewSource = Pick<
-  AgentTask,
-  "status" | "output" | "failureReason" | "progress" | "task"
->;
+type PreviewSource = Pick<AgentTask, "status" | "output" | "failureReason" | "progress" | "task">;
 
 /** The preview reads at most this much of a text: one line never needs more. */
 const PREVIEW_INPUT = 2048;

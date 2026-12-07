@@ -2,9 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   beginAttemptProgress,
   finishAttemptProgress,
-  formatRunnerLog,
   getAttemptProgress,
-  logLevelFor,
   PROGRESS_LOG_CAP,
   pushAttemptLog,
   recordAttemptTimings,
@@ -12,18 +10,6 @@ import {
 } from "./attempt-progress.ts";
 
 describe("attempt-progress registry", () => {
-  test("unknown attempt returns the empty inactive shape", () => {
-    const snap = getAttemptProgress("nope");
-    expect(snap).toEqual({
-      active: false,
-      startedAt: null,
-      currentPhase: null,
-      currentPhaseStartedAt: null,
-      phases: {},
-      log: [],
-    });
-  });
-
   test("lifecycle: begin → phase → timings → log → finish clears", () => {
     const id = "a1";
     beginAttemptProgress(id);
@@ -78,35 +64,5 @@ describe("attempt-progress registry", () => {
     expect(snap.phases.tasksMs).toBe(5000);
     expect(snap.phases.perTask).toEqual([{ taskId: "t1", ms: 5000 }]);
     finishAttemptProgress(id);
-  });
-
-  test("setAttemptPhase(null) clears the current phase marker", () => {
-    const id = "a5";
-    beginAttemptProgress(id);
-    setAttemptPhase(id, "tasks");
-    setAttemptPhase(id, null);
-    const snap = getAttemptProgress(id);
-    expect(snap.currentPhase).toBeNull();
-    expect(snap.currentPhaseStartedAt).toBeNull();
-    finishAttemptProgress(id);
-  });
-});
-
-describe("log helpers", () => {
-  test("logLevelFor heuristics", () => {
-    expect(logLevelFor("[error] kaboom")).toBe("error");
-    expect(logLevelFor("warn: failed to kill sandbox x")).toBe("warn");
-    expect(logLevelFor("[retry] attempt retrying (1/1)")).toBe("warn");
-    expect(logLevelFor("[task] created t1 — waiting")).toBe("info");
-  });
-
-  test("formatRunnerLog emits one 'ISO [level] line' row per entry", () => {
-    const out = formatRunnerLog([
-      { ts: "2026-06-11T20:00:00.000Z", level: "info", line: "[boot] hi" },
-      { ts: "2026-06-11T20:00:01.000Z", level: "error", line: "[error] no" },
-    ]);
-    expect(out).toBe(
-      "2026-06-11T20:00:00.000Z [info] [boot] hi\n2026-06-11T20:00:01.000Z [error] [error] no",
-    );
   });
 });

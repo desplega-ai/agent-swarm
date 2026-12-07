@@ -80,6 +80,7 @@
         "task-action",
         "store-progress",
         "send-task",
+        "create-task-plan",
         "cancel-task",
         "defer-task",
         "steer-task",
@@ -311,6 +312,10 @@
       "description": "Health endpoint and the operator-key gate: no key and a wrong key are 401, the right key passes",
       "scenarios": ["health", "auth"]
     },
+    "http-edge-chatter": {
+      "description": "Worker chatter at the HTTP edge: JSON bodies over 1 KiB are gzipped for a gzip client and smaller ones are not, CORS preflights are cacheable, and the cancelled-task poll can return IDs only",
+      "scenarios": ["http-edge-chatter"]
+    },
     "app-engine": {
       "description": "app definition write, rows, queries, actions, swarm-tasks sync, versions, lossy migration, rollback, delete, bundle export and import",
       "scenarios": [
@@ -393,13 +398,15 @@
       "scenarios": ["script-credential-bindings"]
     },
     "credential-pool": {
-      "description": "Worker key telemetry (usage, rate limit, auth bench, validation, windows) feeding the available/status read side and its pace ranking, pool-key config routes and Codex accounts.",
+      "description": "Worker key telemetry (usage, rate limit, auth bench, validation, windows) feeding the available/status read side and its pace ranking, pool-key config routes and Codex/Antigravity accounts.",
       "scenarios": [
         "platform-keys",
         "platform-key-pace",
         "key-window-usage",
         "platform-pool-keys",
-        "platform-codex-accounts"
+        "platform-codex-accounts",
+        "platform-antigravity-accounts",
+        "antigravity-emulate-oauth"
       ]
     },
     "extension-lead-gating": {
@@ -605,6 +612,14 @@
     "script-tool-usage": {
       "description": "The seeded tool-usage script counts tool_use lines from session_logs, filters by the task owner's agent, and binds every argument as a SQL parameter.",
       "scenarios": ["script-tool-usage"]
+    },
+    "script-procmem-mine": {
+      "description": "The seeded procmem-mine script clusters completed tasks by the tool calls in their session logs (Postgres; SQLite returns ok false and an empty top), and the seeded dreaming workflow runs it between the report merge and the Lead synthesis, handing the top clusters to synthesis. Steps keep their logged order across iterations. An upgrade replaces the hand-promoted prototype, so synthesis reads an explicit ok.",
+      "scenarios": ["script-procmem-mine", "upgrade-procmem-mine"]
+    },
+    "schedule-health": {
+      "description": "The seeded schedule-health script counts agent-task schedule runs from agent_tasks and script schedule runs from the scheduler's script_runs rows (manual runs left out), and fails with an incomplete-report error when the db-query row cap cuts a result.",
+      "scenarios": ["script-schedule-health"]
     },
     "script-input-handling": {
       "description": "The quickjs bundler accepts only stdlib, swarm-sdk and zod imports (other imports fail the build), and the seeded memory-eval script validates its stored history and escapes it inside the dashboard script.",
@@ -822,6 +837,14 @@
       "description": "Every terminal write records why the task ended in statusKind (agent, error, cascade, runner, user, graceful_shutdown), and status filters still match every kind",
       "scenarios": ["core-task-status-kind"]
     },
+    "task-reopen-and-hold": {
+      "description": "onDependencyFailed hold keeps dependents waiting when a prerequisite fails, while reopening a failed task in place logs history, nudges workers, and unblocks held dependents on completion",
+      "scenarios": ["core-task-reopen-and-hold"]
+    },
+    "task-dependencies": {
+      "description": "Unmet dependsOn blocks pool auto-claim and routing, creation rejects unknown/cyclic/failed/cancelled prerequisites, SQL readyOnly paginates accurately, reviewing offers accept/reject, and skipped prerequisites satisfy readiness",
+      "scenarios": ["core-task-dependencies"]
+    },
     "task-terminal-fence": {
       "description": "A session whose task was superseded is refused send-task and slack-reply, and keeps store-progress and read-only tools",
       "scenarios": ["core-terminal-task-fence"]
@@ -857,6 +880,10 @@
     "task-create-idempotency": {
       "description": "POST /api/tasks with an Idempotency-Key: a retry and a three-way race on one key return one task, a different body under the key is a 409, unkeyed creates stay separate, a malformed key is a 400",
       "scenarios": ["task-create-idempotency"]
+    },
+    "task-batch-dag-plan": {
+      "description": "Atomic batch DAG task creation (POST /api/tasks/batch and create-task-plan MCP tool): strict unknown-key refusal, cycle/duplicate/unknown-ref/failed-dep refusal, all-or-nothing atomicity, topological resolution of symbolic keys, plan-level idempotency replay and 409 conflict, and DAG execution order",
+      "scenarios": ["task-batch-dag-plan"]
     },
     "task-lifecycle-http": {
       "description": "Register a worker, assign a task, poll it, store progress, finish it, filter and search it over HTTP with the DB row checked",
@@ -899,8 +926,8 @@
       "scenarios": ["platform-users-access"]
     },
     "workflow-approvals": {
-      "description": "Approval requests over REST and MCP, quorum policies, request-human-input, cancel-approval-request, workflow approval cards, inline Slack approval buttons",
-      "scenarios": ["workflow-approvals", "slack-approval-buttons"]
+      "description": "Approval requests over REST and MCP, quorum policies, request-human-input, cancel-approval-request, workflow approval cards, inline Slack and Telegram approval buttons",
+      "scenarios": ["workflow-approvals", "slack-approval-buttons", "telegram-approval-buttons"]
     },
     "workflow-definitions": {
       "description": "Workflow CRUD, versions, PATCH and node PATCH, trigger validation, executor types, and the config.read.secrets gate on env and secret inputs over HTTP and MCP",

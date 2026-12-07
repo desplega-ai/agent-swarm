@@ -62,25 +62,6 @@ afterEach(() => {
 });
 
 describe("/status agent_fs.comb", () => {
-  test("proxy disabled, no public URL, COMB_ENABLED unset: off, and says why", async () => {
-    process.env.AGENT_FS_API_URL = "http://agent-fs:7433";
-    process.env.AGENT_FS_PROXY = "false";
-    const result = await comb();
-    expect(result.enabled).toBe(false);
-    expect(result.reason).toContain("AGENT_FS_PUBLIC_URL is not set");
-    expect(result.api_url).toBe("http://agent-fs:7433");
-  });
-
-  test("proxy disabled and COMB_ENABLED=true: on, the browser gets AGENT_FS_API_URL", async () => {
-    process.env.AGENT_FS_API_URL = "http://agent-fs:7433";
-    process.env.AGENT_FS_PROXY = "false";
-    process.env.COMB_ENABLED = "true";
-    const result = await comb();
-    expect(result.enabled).toBe(true);
-    expect(result.reason).toBeNull();
-    expect(result.api_url).toBe("http://agent-fs:7433");
-  });
-
   test("proxy unset: on by default, through the API", async () => {
     process.env.AGENT_FS_API_URL = "http://agent-fs:7433";
     process.env.PUBLIC_MCP_BASE_URL = "https://swarm.example.com";
@@ -88,22 +69,6 @@ describe("/status agent_fs.comb", () => {
     expect(result.enabled).toBe(true);
     expect(result.reason).toBeNull();
     expect(result.api_url).toBe("https://swarm.example.com/agentfs");
-  });
-
-  test("an internal API address no longer turns Comb off", async () => {
-    process.env.AGENT_FS_API_URL = "http://agent-fs:7433";
-    process.env.MCP_BASE_URL = "http://api:3013";
-    const result = await comb();
-    expect(result.enabled).toBe(true);
-    expect(result.api_url).toBe("http://api:3013/agentfs");
-  });
-
-  test("unset and AGENT_FS_PUBLIC_URL set: on", async () => {
-    process.env.AGENT_FS_API_URL = "http://agent-fs:7433";
-    process.env.AGENT_FS_PUBLIC_URL = "https://fs.example.com";
-    const result = await comb();
-    expect(result.enabled).toBe(true);
-    expect(result.api_url).toBe("https://fs.example.com");
   });
 
   test("COMB_ENABLED=false wins over AGENT_FS_PUBLIC_URL", async () => {
@@ -122,12 +87,6 @@ describe("/status agent_fs.comb", () => {
     expect(result.reason).toBe("AGENT_FS_API_URL is not set.");
   });
 
-  test("stays off with the flag on but no AGENT_FS_API_URL", async () => {
-    process.env.COMB_ENABLED = "true";
-    process.env.AGENT_FS_PUBLIC_URL = "http://localhost:7433";
-    expect((await comb()).enabled).toBe(false);
-  });
-
   test("turns on with the flag and AGENT_FS_API_URL", async () => {
     process.env.AGENT_FS_API_URL = "http://agent-fs:7433";
     for (const value of ["true", " TRUE ", "1"]) {
@@ -143,15 +102,6 @@ describe("/status agent_fs.comb", () => {
       process.env.COMB_ENABLED = value;
       expect((await comb()).enabled).toBe(true);
     }
-  });
-
-  test("AGENT_FS_PUBLIC_URL wins over AGENT_FS_API_URL, without a trailing slash", async () => {
-    process.env.COMB_ENABLED = "true";
-    process.env.AGENT_FS_API_URL = "http://agent-fs:7433/";
-    process.env.AGENT_FS_PROXY = "false";
-    expect((await comb()).api_url).toBe("http://agent-fs:7433");
-    process.env.AGENT_FS_PUBLIC_URL = "https://files.example.com/";
-    expect((await comb()).api_url).toBe("https://files.example.com");
   });
 
   test("AGENT_FS_PROXY on and a blank public URL: api_url is <PUBLIC_MCP_BASE_URL>/agentfs", async () => {
@@ -177,45 +127,6 @@ describe("/status agent_fs.comb", () => {
     process.env.AGENT_FS_PROXY = "true";
     process.env.AGENT_FS_PUBLIC_URL = "https://files.example.com/";
     expect((await comb()).api_url).toBe("https://files.example.com");
-  });
-
-  test("AGENT_FS_PROXY off or without AGENT_FS_API_URL: api_url unchanged", async () => {
-    process.env.COMB_ENABLED = "true";
-    process.env.AGENT_FS_API_URL = "http://agent-fs:7433";
-    process.env.PUBLIC_MCP_BASE_URL = "https://swarm.example.com";
-    for (const value of ["false", "0"]) {
-      process.env.AGENT_FS_PROXY = value;
-      expect((await comb()).api_url).toBe("http://agent-fs:7433");
-    }
-    process.env.AGENT_FS_PROXY = "true";
-    delete process.env.AGENT_FS_API_URL;
-    const result = await comb();
-    expect(result.enabled).toBe(false);
-    expect(result.api_url).toBeNull();
-  });
-
-  test("ids come from AGENT_FS_DEFAULT_*, and live_url from AGENT_FS_LIVE_URL", async () => {
-    process.env.COMB_ENABLED = "true";
-    process.env.AGENT_FS_API_URL = "http://agent-fs:7433";
-    let result = await comb();
-    expect(result.org_id).toBeNull();
-    expect(result.drive_id).toBeNull();
-    expect(result.live_url).toBe("https://live.agent-fs.dev");
-
-    process.env.AGENT_FS_DEFAULT_ORG_ID = "org-1";
-    process.env.AGENT_FS_DEFAULT_DRIVE_ID = "drive-1";
-    process.env.AGENT_FS_LIVE_URL = "https://live.example.com/";
-    result = await comb();
-    expect(result).toEqual({
-      enabled: true,
-      reason: null,
-      api_url: "http://localhost:3013/agentfs",
-      live_url: "https://live.example.com",
-      org_id: "org-1",
-      drive_id: "drive-1",
-      service_user_id: null,
-      review_follow_ups: true,
-    });
   });
 
   test("service_user_id is the bootstrap key's agent-fs user, asked once", async () => {

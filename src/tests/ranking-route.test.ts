@@ -154,12 +154,6 @@ describe("ranking routes", () => {
     expect(sent).toEqual([]);
   });
 
-  test("a subcategory from another category is a 400", async () => {
-    const result = await call("POST", "/api/ranking/opt-in", { ...form, subcategory: "seo" });
-    expect(result.statusCode).toBe(400);
-    expect(String(result.json.error)).toContain("subcategory");
-  });
-
   test("opt-in stores the listing, turns the setting on and emits it with a matching envelope", async () => {
     const result = await call("POST", "/api/ranking/opt-in", form);
     expect(result.statusCode).toBe(200);

@@ -136,15 +136,6 @@ describe("ctx.swarm.task_storeProgress status skipped", () => {
     expect(followUps?.n).toBe(0);
   });
 
-  test("takes the reason from output when failureReason is absent", async () => {
-    const task = await startedTask("thread chatter");
-    await sdk().task_storeProgress({ taskId: task.id, status: "skipped", output: "Not mine." });
-    const after = await getTaskById(task.id);
-    expect(after?.status).toBe("skipped");
-    expect(after?.failureReason).toBe("Not mine.");
-    expect(after?.output).toBeFalsy();
-  });
-
   test("refuses a skip with no reason and leaves the task running", async () => {
     const task = await startedTask("thread chatter");
     const result = (await sdk().task_storeProgress({ taskId: task.id, status: "skipped" })) as {

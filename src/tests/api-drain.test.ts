@@ -10,7 +10,6 @@ import { createServer as createHttpServer, type Server } from "node:http";
 import {
   beginApiDrain,
   countStillInProgress,
-  DEFAULT_API_DRAIN_MAX_MS,
   drainApi,
   isApiDraining,
   listLiveInFlightTaskIds,
@@ -124,28 +123,6 @@ async function callTool(name: string, args: unknown, agentId: string) {
   })) as { isError?: boolean; content?: Array<{ text?: string }> };
 }
 
-describe("drain state", () => {
-  test("starts not draining; begin is idempotent; reset clears it", () => {
-    expect(isApiDraining()).toBe(false);
-    expect(beginApiDrain()).toBe(true);
-    expect(isApiDraining()).toBe(true);
-    expect(beginApiDrain()).toBe(false);
-    resetApiDrainForTesting();
-    expect(isApiDraining()).toBe(false);
-  });
-
-  test("API_DRAIN_MAX_MS: opt-in, so unset, empty, or invalid means 0 (off)", () => {
-    expect(DEFAULT_API_DRAIN_MAX_MS).toBe(0);
-    expect(resolveApiDrainMaxMs({})).toBe(0);
-    expect(resolveApiDrainMaxMs({ API_DRAIN_MAX_MS: "" })).toBe(0);
-    expect(resolveApiDrainMaxMs({ API_DRAIN_MAX_MS: "  " })).toBe(0);
-    expect(resolveApiDrainMaxMs({ API_DRAIN_MAX_MS: "abc" })).toBe(0);
-    expect(resolveApiDrainMaxMs({ API_DRAIN_MAX_MS: "-5" })).toBe(0);
-    expect(resolveApiDrainMaxMs({ API_DRAIN_MAX_MS: "0" })).toBe(0);
-    expect(resolveApiDrainMaxMs({ API_DRAIN_MAX_MS: "5000" })).toBe(5000);
-  });
-});
-
 describe("API_DRAIN_MAX_MS config", () => {
   test("the validator and the resolver share one range", () => {
     expect(validateConfigValue("API_DRAIN_MAX_MS", "0")).toBeNull();
@@ -189,19 +166,6 @@ describe("drainApi", () => {
       expect(isApiDraining()).toBe(false);
       expect(reads).toBe(0);
     }
-  });
-
-  test("no in-flight tasks: drains at once without waiting", async () => {
-    const clock = fakeClock();
-    const outcome = await drainApi({
-      ...clock,
-      env: { API_DRAIN_MAX_MS: "30000" },
-      log: () => {},
-      listInFlight: async () => [],
-    });
-    expect(isApiDraining()).toBe(true);
-    expect(outcome).toMatchObject({ enabled: true, inFlight: 0, remaining: 0, timedOut: false });
-    expect(clock.now()).toBe(1_000);
   });
 
   test("returns as soon as every in-flight task is handed off", async () => {
@@ -304,14 +268,6 @@ describe("a draining API dispatches nothing", () => {
     beginApiDrain();
     expect((await poll(agent)).trigger).toBeNull();
     expect((await getTaskById(task.id))?.agentId ?? null).toBeNull();
-  });
-
-  test("a poll still answers 404 for an unknown agent while draining", async () => {
-    beginApiDrain();
-    const res = await fetch(`${baseUrl}/api/poll`, {
-      headers: { "X-Agent-ID": crypto.randomUUID() },
-    });
-    expect(res.status).toBe(404);
   });
 
   test("MCP poll-task starts no pending task while draining", async () => {

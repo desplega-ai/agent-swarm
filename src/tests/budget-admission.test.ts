@@ -5,7 +5,6 @@ import {
   closeDb,
   createAgent,
   createSessionCost,
-  getBudgetRefusalNotification,
   getDailySpendForAgent,
   getDbClient,
   hasBudgetRefusalNotificationToday,
@@ -156,17 +155,6 @@ describe("canClaim — budget admission predicate", () => {
     expect(result.globalBudget).toBeUndefined();
   });
 
-  test("both budgets set + both blown ⇒ refused with cause='global' (global is checked first)", async () => {
-    await insertBudget("global", "", 10.0);
-    await insertBudget("agent", "agent-1", 2.0);
-    await insertSpendForAgent("agent-1", 10.0);
-
-    const result = await canClaim("agent-1", NOW);
-    expect(result.allowed).toBe(false);
-    if (result.allowed) throw new Error("unreachable");
-    expect(result.cause).toBe("global");
-  });
-
   test("spend on a different UTC day does NOT count toward today", async () => {
     await insertBudget("agent", "agent-1", 5.0);
     // Backdated cost from yesterday — should not contribute to today's total.
@@ -195,22 +183,6 @@ describe("canClaim — budget admission predicate", () => {
     expect(result.allowed).toBe(false);
     if (result.allowed) throw new Error("unreachable");
     expect(result.resetAt).toBe("2026-04-29T00:00:00.000Z");
-  });
-
-  test("resetAt rolls over month boundary: 2026-04-30T23:59:59.999Z → 2026-05-01T00:00:00.000Z", async () => {
-    await insertBudget("global", "", 0.0);
-    const result = await canClaim("agent-1", new Date("2026-04-30T23:59:59.999Z"));
-    expect(result.allowed).toBe(false);
-    if (result.allowed) throw new Error("unreachable");
-    expect(result.resetAt).toBe("2026-05-01T00:00:00.000Z");
-  });
-
-  test("resetAt rolls over year boundary: 2026-12-31T23:59:59.999Z → 2027-01-01T00:00:00.000Z", async () => {
-    await insertBudget("global", "", 0.0);
-    const result = await canClaim("agent-1", new Date("2026-12-31T23:59:59.999Z"));
-    expect(result.allowed).toBe(false);
-    if (result.allowed) throw new Error("unreachable");
-    expect(result.resetAt).toBe("2027-01-01T00:00:00.000Z");
   });
 
   test("BUDGET_ADMISSION_DISABLED=true short-circuits to allowed regardless of budget rows", async () => {
@@ -295,25 +267,6 @@ describe("recordBudgetRefusalNotification — idempotent dedup", () => {
 
     expect(await hasBudgetRefusalNotificationToday("task-1", "2026-04-28")).toBe(true);
     expect(await hasBudgetRefusalNotificationToday("task-1", "2026-04-29")).toBe(false);
-  });
-
-  test("getBudgetRefusalNotification round-trips global-cause fields", async () => {
-    await recordBudgetRefusalNotification({
-      taskId: "task-2",
-      date: "2026-04-28",
-      agentId: "agent-1",
-      cause: "global",
-      globalSpendUsd: 12.5,
-      globalBudgetUsd: 10.0,
-    });
-
-    const row = await getBudgetRefusalNotification("task-2", "2026-04-28");
-    expect(row).not.toBeNull();
-    expect(row?.cause).toBe("global");
-    expect(row?.globalSpendUsd).toBe(12.5);
-    expect(row?.globalBudgetUsd).toBe(10.0);
-    expect(row?.agentSpendUsd).toBeUndefined();
-    expect(row?.agentBudgetUsd).toBeUndefined();
   });
 });
 

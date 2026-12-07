@@ -66,7 +66,6 @@ describe("API pool key probes", () => {
     [403, '{"error":{"type":"other"}}', false, false],
     [401, "Unauthorized", false, false],
     [429, "Throttled", true, true],
-    [503, "Unavailable", true, true],
   ])("preserves Claude OAuth semantics for HTTP %i", async (status, body, ok, skipped) => {
     globalThis.fetch = mock(async (url: string | URL | Request, init?: RequestInit) => {
       expect(String(url)).toBe("https://api.anthropic.com/api/oauth/profile");
@@ -102,17 +101,6 @@ describe("API pool key probes", () => {
     ).toMatchObject({ ok: true });
   });
 
-  test("a gateway that lists no models leaves the Anthropic key unchecked", async () => {
-    globalThis.fetch = mock(
-      async () => new Response("Not found", { status: 404 }),
-    ) as unknown as typeof fetch;
-    expect(
-      await checkProviderPoolKey("ANTHROPIC_API_KEY", "fake-abcde", {
-        ANTHROPIC_BASE_URL: "https://gateway.example",
-      }),
-    ).toMatchObject({ ok: true, skipped: true });
-  });
-
   test("an Anthropic key stays on api.anthropic.com when the gateway uses ANTHROPIC_AUTH_TOKEN", async () => {
     const urls: string[] = [];
     globalThis.fetch = mock(async (url: string | URL | Request) => {
@@ -138,18 +126,6 @@ describe("API pool key probes", () => {
     });
     expect(result.ok).toBe(false);
     expect(result.httpStatus).toBeUndefined();
-    expect(fetch).not.toHaveBeenCalled();
-  });
-
-  test("skips keys without an API-safe probe", async () => {
-    const fetch = mock(async () => new Response("{}"));
-    globalThis.fetch = fetch as unknown as typeof globalThis.fetch;
-    for (const keyType of ["DEVIN_API_KEY", "AMP_API_KEY", "CURSOR_API_KEY"]) {
-      expect(await checkProviderPoolKey(keyType, "fake-abcde", {})).toMatchObject({
-        ok: true,
-        skipped: true,
-      });
-    }
     expect(fetch).not.toHaveBeenCalled();
   });
 

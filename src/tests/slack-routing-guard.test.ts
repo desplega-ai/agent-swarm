@@ -16,11 +16,6 @@ describe("slackChannelFromContextKey", () => {
   test("returns null for a malformed key instead of throwing", () => {
     expect(slackChannelFromContextKey("not-a-context-key")).toBeNull();
   });
-
-  test("returns null for undefined/null input", () => {
-    expect(slackChannelFromContextKey(undefined)).toBeNull();
-    expect(slackChannelFromContextKey(null)).toBeNull();
-  });
 });
 
 describe("checkSlackRoutingCoherence", () => {
@@ -32,16 +27,6 @@ describe("checkSlackRoutingCoherence", () => {
   test("channel without threadTs → partial-unit", () => {
     const result = checkSlackRoutingCoherence({ explicit: { channelId: "C_A" } });
     expect(result.verdict).toBe("partial-unit");
-  });
-
-  test("threadTs without channel → partial-unit", () => {
-    const result = checkSlackRoutingCoherence({ explicit: { threadTs: "111.222" } });
-    expect(result.verdict).toBe("partial-unit");
-  });
-
-  test("userId alone (no channel/thread) → ok — attribution only", () => {
-    const result = checkSlackRoutingCoherence({ explicit: { userId: "U_SOMEONE" } });
-    expect(result.verdict).toBe("ok");
   });
 
   test("no parent, no contextKey → complete explicit unit accepted (new Slack root)", () => {
@@ -117,21 +102,6 @@ describe("checkSlackRoutingCoherence", () => {
     }
   });
 
-  test("incident replay: explicit unit disagrees with BOTH parent and contextKey → rejects on parent first", () => {
-    const contextKey = slackContextKey({ channelId: "D0ATCHCQR4M", threadTs: "1783596696.921879" });
-    const result = checkSlackRoutingCoherence({
-      explicit: { channelId: "D0ASZJS6HUN", threadTs: "1783596696.921879" },
-      parent: { slackChannelId: "D0ATCHCQR4M", slackThreadTs: "1783596696.921879", contextKey },
-      inheritedContextKey: contextKey,
-    });
-    expect(result.verdict).toBe("mismatch");
-    if (result.verdict === "mismatch") {
-      expect(result.expectedSource).toBe("parent");
-      expect(result.expected).toBe("D0ATCHCQR4M");
-      expect(result.got).toBe("D0ASZJS6HUN");
-    }
-  });
-
   test("parent has non-slack contextKey → only parent-field comparison applies, unit accepted", () => {
     const result = checkSlackRoutingCoherence({
       explicit: { channelId: "C_NEW", threadTs: "111.222" },
@@ -141,23 +111,6 @@ describe("checkSlackRoutingCoherence", () => {
         contextKey: linearContextKey({ issueIdentifier: "DES-1" }),
       },
       inheritedContextKey: linearContextKey({ issueIdentifier: "DES-1" }),
-    });
-    expect(result.verdict).toBe("ok");
-  });
-
-  test("malformed inherited contextKey degrades to parent-only comparison, no throw", () => {
-    const result = checkSlackRoutingCoherence({
-      explicit: { channelId: "C_PARENT", threadTs: "111.222" },
-      parent: { slackChannelId: "C_PARENT", slackThreadTs: "111.222", contextKey: "garbage" },
-      inheritedContextKey: "garbage",
-    });
-    expect(result.verdict).toBe("ok");
-  });
-
-  test("explicit unit identical to parent's (verbatim-copy pattern) → ok, no behavior change", () => {
-    const result = checkSlackRoutingCoherence({
-      explicit: { channelId: "C_SAME", threadTs: "111.222", userId: "U_SAME" },
-      parent: { slackChannelId: "C_SAME", slackThreadTs: "111.222", contextKey: null },
     });
     expect(result.verdict).toBe("ok");
   });

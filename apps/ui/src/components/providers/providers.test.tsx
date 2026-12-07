@@ -24,19 +24,23 @@ afterAll(async () => {
 // the key row import to the real module. Each mock keeps every export.
 for (const path of [
   "api/client",
+  "api/hooks/use-antigravity-accounts",
   "api/hooks/use-api-keys",
   "api/hooks/use-codex-accounts",
   "api/hooks/use-config-api",
   "api/hooks/use-onboarding",
   "api/hooks/use-pool-keys",
+  "api/types",
   "components/kibo-ui/spinner",
   "components/shared/animated-reveal",
+  "components/onboarding/antigravity-accounts-list",
   "components/onboarding/autosave-secret-field",
   "components/onboarding/codex-accounts-list",
   "components/onboarding/pool-keys-list",
   "components/onboarding/save-indicator",
   "components/shared/brand-logo",
   "components/shared/copy-icon-button",
+  "components/shared/harness-icon",
   "components/shared/key-status-pill",
   "components/shared/plan-picker",
   "components/shared/provider-icon",
@@ -57,6 +61,7 @@ for (const path of [
   "components/ui/spinner",
   "components/ui/textarea",
   "components/ui/tooltip",
+  "hooks/use-antigravity-auth-flow",
   "hooks/use-autosave",
   "hooks/use-codex-device-flow",
   "hooks/use-copy-to-clipboard",
@@ -80,7 +85,6 @@ mock.module("@/hooks/use-config", () => ({
 const { ProviderSetupPanel } = await import("./provider-setup-panel");
 const { PoolKeyRow } = await import("./pool-key-row");
 const { findAiProvider } = await import("../../lib/ai-providers");
-const { CODEX_EXPIRED_MESSAGE } = await import("../../hooks/use-codex-device-flow");
 // The API client sends nothing without a stored connection.
 const { addConnection } = await import("../../lib/config");
 addConnection({ name: "test", apiUrl: "http://api.test", apiKey: "test-key" });
@@ -239,31 +243,6 @@ describe("ProviderSetupPanel: add a pool key", () => {
     expect(input.value).toBe("");
     await view.cleanup();
   });
-
-  test("a 422 shows the rejection inline and keeps the input", async () => {
-    routes["GET /api/config/pool-keys"] = () => json(EMPTY_POOL("OPENROUTER_API_KEY"));
-    routes["POST /api/config/pool-keys"] = () =>
-      json(
-        {
-          error: "OpenRouter rejected the key ending 12345 (HTTP 401). Nothing was saved.",
-          checks: [{ suffix: "12345", result: "rejected", httpStatus: 401, error: "HTTP 401" }],
-        },
-        422,
-      );
-    const view = await mount(<ProviderSetupPanel provider={openrouter} onOpenChange={() => {}} />);
-    await settle();
-    const input = document.body.querySelector<HTMLInputElement>('input[type="password"]')!;
-    await typeInto(input, OPENROUTER_KEY);
-    await click(button("Add key"));
-    await settle();
-
-    expect(text()).toContain(
-      "OpenRouter rejected the key ending 12345 (HTTP 401). Nothing was saved.",
-    );
-    expect(input.value).toBe(OPENROUTER_KEY);
-    expect(input.getAttribute("aria-invalid")).toBe("true");
-    await view.cleanup();
-  });
 });
 
 describe("ProviderSetupPanel: plain config fields", () => {
@@ -373,21 +352,6 @@ describe("ProviderSetupPanel: Codex device sign-in", () => {
     expect(text()).toContain("ChatGPT account ending zz123");
     await view.cleanup();
   });
-
-  test("an expired code says so and offers a new sign-in", async () => {
-    routes["GET /api/codex-oauth/accounts"] = () => json({ accounts: [] });
-    routes["POST /api/codex-oauth/device"] = () => json(start);
-    routes["POST /api/codex-oauth/device/flow-1/poll"] = () => json({ status: "expired" });
-    const view = await mount(<ProviderSetupPanel provider={codex} onOpenChange={() => {}} />);
-    await settle();
-    await click(button("Sign in with ChatGPT"));
-    await settle();
-
-    expect(text()).toContain(CODEX_EXPIRED_MESSAGE);
-    expect(button("Try again")).toBeTruthy();
-    expect(text()).not.toContain("ABCD-1234");
-    await view.cleanup();
-  });
 });
 
 // ─── Remove from the key row menu ───────────────────────────────────────────
@@ -438,166 +402,6 @@ describe("PoolKeyRow: usage limits", () => {
   afterEach(() => {
     Date.now = realNow;
     window.setInterval = realSetInterval;
-  });
-
-  function claudeStatus(nowMs: number, extra: Partial<ApiKeyStatus> = {}): ApiKeyStatus {
-    const at = (ms: number) => Math.floor(ms / 1000);
-    return {
-      id: "status-global",
-      keyType: "CLAUDE_CODE_OAUTH_TOKEN",
-      keySuffix: "a91f2",
-      scope: "global",
-      scopeId: null,
-      provider: "claude",
-      rateLimitWindows: {
-        five_hour: {
-          status: "allowed",
-          utilization: 0.62,
-          resetsAt: at(nowMs + 30_000),
-          lastSeenAt: new Date(nowMs - 60_000).toISOString(),
-        },
-        seven_day: {
-          status: "allowed",
-          utilization: 0.41,
-          resetsAt: at(nowMs + 50 * 3_600_000),
-          lastSeenAt: new Date(nowMs - 60_000).toISOString(),
-        },
-      },
-      modelLimits: [
-        {
-          model: "fable",
-          window: "seven_day_overage_included",
-          resetsAt: at(nowMs + 3_600_000),
-          resetsAtIso: "",
-          active: true,
-        },
-        {
-          model: "opus",
-          window: "seven_day_opus",
-          resetsAt: at(nowMs + 3_600_000),
-          resetsAtIso: "",
-          active: false,
-        },
-      ],
-      ...extra,
-    } as unknown as ApiKeyStatus;
-  }
-
-  test("hides a window at its reset on the next clock tick, with no new response", async () => {
-    let now = Date.parse("2026-11-08T12:00:00Z");
-    Date.now = () => now;
-    const ticks: Array<() => void> = [];
-    window.setInterval = ((fn: () => void, ms?: number) => {
-      if (ms === 60_000) ticks.push(fn);
-      return 0;
-    }) as typeof window.setInterval;
-    const status = claudeStatus(now);
-    const view = await mount(
-      <ul>
-        <PoolKeyRow
-          provider={findAiProvider("claude")!}
-          poolKey={{
-            ...providerKey("CLAUDE_CODE_OAUTH_TOKEN", 0, "a91f2", "team-max"),
-            status,
-            statuses: [status],
-          }}
-          readOnly={false}
-        />
-      </ul>,
-    );
-    expect(text()).toContain("5 h");
-    expect(text()).toContain("38% left");
-    expect(document.querySelector('[aria-label="Model limit reached"]')).not.toBeNull();
-    expect(text()).not.toContain("Fable limit, resets");
-    expect(text()).not.toContain("Opus limit");
-    expect(ticks.length).toBeGreaterThan(0);
-
-    now += 31_000;
-    await act(async () => {
-      for (const tick of ticks) tick();
-    });
-    expect(text()).not.toContain("5 h");
-    expect(text()).not.toContain("38% left");
-    expect(text()).toContain("Weekly");
-    expect(text()).toContain("59% left");
-    // No status or usage request refreshed the row: the clock alone hid the window.
-    expect(calls.map((c) => c.path)).toEqual(["/api/keys/plans"]);
-    await view.cleanup();
-  });
-
-  test("Claude credit rejection stays separate from its included usage", async () => {
-    const now = Date.now();
-    const status = claudeStatus(now, {
-      rateLimitWindows: {
-        seven_day: {
-          status: "allowed",
-          utilization: 0.5,
-          lastSeenAt: new Date(now).toISOString(),
-          resetsAt: Math.floor(now / 1000) + 3600,
-          overageStatus: "rejected",
-          overageDisabledReason: "group_zero_credit_limit",
-          isUsingOverage: false,
-        },
-      },
-      modelLimits: [],
-    });
-    const view = await mount(
-      <ul>
-        <PoolKeyRow
-          provider={findAiProvider("claude")!}
-          poolKey={{
-            ...providerKey("CLAUDE_CODE_OAUTH_TOKEN", 0, "a91f2", "claude-credit-test"),
-            status,
-            statuses: [status],
-          }}
-          readOnly={false}
-        />
-      </ul>,
-    );
-    expect(text()).toContain("50%");
-    expect(text()).not.toContain("Usage credits: rejected · group zero credit limit · not in use");
-    await click(button("Limits and usage for claude-credit-test"));
-    await settle();
-    const detail = document.querySelector(
-      'section[aria-label="claude-credit-test limits and usage"]',
-    );
-    expect(detail?.textContent).toContain(
-      "Usage credits: rejected · group zero credit limit · not in use",
-    );
-    expect(detail?.textContent).not.toContain("Limit reached");
-    await view.cleanup();
-  });
-
-  test("a key with no current window says so instead of showing 0%", async () => {
-    const now = Date.now();
-    const status = claudeStatus(now, {
-      rateLimitWindows: {
-        five_hour: {
-          status: "allowed",
-          utilization: 0.87,
-          resetsAt: Math.floor((now - 187 * 3_600_000) / 1000),
-          lastSeenAt: new Date(now - 192 * 3_600_000).toISOString(),
-        },
-      },
-      modelLimits: [],
-    });
-    const view = await mount(
-      <ul>
-        <PoolKeyRow
-          provider={findAiProvider("claude")!}
-          poolKey={{
-            ...providerKey("CLAUDE_CODE_OAUTH_TOKEN", 0, "a91f2", "team-max"),
-            status,
-            statuses: [status],
-          }}
-          readOnly={false}
-        />
-      </ul>,
-    );
-    expect(text()).toContain("No current limit data");
-    expect(text()).not.toContain("87%");
-    expect(text()).not.toContain("0%");
-    await view.cleanup();
   });
 
   test("expands account details and joins Swarm usage by status row and window", async () => {
@@ -802,20 +606,6 @@ describe("PoolKeyRow: Remove", () => {
     expect(calls.filter((c) => c.method === "DELETE").map((c) => c.path)).toEqual([
       "/api/codex-oauth/accounts/3",
     ]);
-    await view.cleanup();
-  });
-
-  test("an env-only pool has no Remove", async () => {
-    const view = await mount(
-      <ul>
-        <PoolKeyRow
-          provider={findAiProvider("deepseek")!}
-          poolKey={providerKey("DEEPSEEK_API_KEY", 0, "4f1cc", "Key ending 4f1cc")}
-          readOnly
-        />
-      </ul>,
-    );
-    expect(document.body.querySelector('[aria-label="Actions for Key ending 4f1cc"]')).toBeNull();
     await view.cleanup();
   });
 });

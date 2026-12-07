@@ -8,7 +8,7 @@ import {
 import { modelTierLabel } from "./model-tiers";
 
 /** Labels for `agent_tasks.modelSource`, the layer that chose the model the task ran on. */
-export const MODEL_SOURCE_LABELS: Record<ModelSource, string> = {
+const MODEL_SOURCE_LABELS: Record<ModelSource, string> = {
   model: "Task model",
   "worker-env": "Worker env override",
   "tier-config": "Tier config",

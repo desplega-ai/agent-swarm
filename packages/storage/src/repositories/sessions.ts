@@ -733,7 +733,8 @@ export interface SessionsRepository {
   hasReadSession(rules: SessionTreeRules, spec: SessionSummarySpec): Promise<boolean>;
   /**
    * One page of the session list: the summary rows paged first, then each page
-   * root's `agent_tasks` row (`r.*`) with the summary columns as `__chainCount`,
+   * root's `agent_tasks` row (`r.*`, or with `slim` the task list's slim columns
+   * and `task` cut to its preview bytes) with the summary columns as `__chainCount`,
    * `__lastActivityAt`, `__latestStatus`, `__readState`, `__snoozeUntil`,
    * `__needsYou` and `__threadRoots`. Order: with `snoozeFirst`, snooze time
    * ascending (no snooze first); then last activity, root creation and root id,
@@ -742,7 +743,7 @@ export interface SessionsRepository {
   listSessionPage<T>(
     rules: SessionTreeRules,
     spec: SessionSummarySpec,
-    page: { snoozeFirst: boolean; limit: number; offset: number },
+    page: { snoozeFirst: boolean; limit: number; offset: number; slim?: boolean },
   ): Promise<T[]>;
   /**
    * Chain tasks of the roots with requester name and output preview, newest
@@ -1360,7 +1361,7 @@ export abstract class BaseSessionsRepository implements SessionsRepository {
   listSessionPage<T>(
     rules: SessionTreeRules,
     spec: SessionSummarySpec,
-    page: { snoozeFirst: boolean; limit: number; offset: number },
+    page: { snoozeFirst: boolean; limit: number; offset: number; slim?: boolean },
   ): Promise<T[]> {
     const order = (alias: string) => {
       const a = sqlIdent(alias);
@@ -1368,7 +1369,8 @@ export abstract class BaseSessionsRepository implements SessionsRepository {
         ${a}."lastActivityAt" DESC, ${a}."rootCreatedAt" DESC, ${a}.root_id DESC`;
     };
     // Page first on the summaries, then read agent_tasks for the page roots only.
-    return this.db.query<T>(sql`SELECT r.*, a."chainCount" AS "__chainCount",
+    const root = page.slim ? this.slimRootColumns() : sql`r.*`;
+    return this.db.query<T>(sql`SELECT ${root}, a."chainCount" AS "__chainCount",
         a."lastActivityAt" AS "__lastActivityAt", a."latestStatus" AS "__latestStatus",
         a."readState" AS "__readState", a."snoozeUntil" AS "__snoozeUntil",
         a."needsYou" AS "__needsYou", ${this.sessionThreadRootsSql(rules)} AS "__threadRoots"
@@ -1377,6 +1379,9 @@ export abstract class BaseSessionsRepository implements SessionsRepository {
       ${this.sessionPageJoin()} agent_tasks r ON r.id = a.root_id
       ORDER BY ${order("a")}`);
   }
+
+  /** The task list's slim columns on the root alias `r` (the `task` cut is per engine). */
+  protected abstract slimRootColumns(): SqlQuery;
 
   /** The join from the page to its roots (SQLite pins the loop order with CROSS JOIN). */
   protected sessionPageJoin(): SqlQuery {

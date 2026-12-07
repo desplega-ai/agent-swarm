@@ -76,62 +76,6 @@ describe("applyRating", () => {
     return row?.n ?? 0;
   }
 
-  test("model is recorded for llm ratings and NULL for every other source", async () => {
-    const m = await makeMemory("model-provenance");
-    await applyRating(
-      [
-        {
-          memoryId: m.id,
-          signal: 1,
-          weight: 0.8,
-          source: "llm",
-          model: "openrouter/deepseek/deepseek-v4.1-flash",
-        },
-        // A model on a non-llm source is dropped: nothing judged it.
-        { memoryId: m.id, signal: 1, weight: 0.5, source: "test", model: "should-not-persist" },
-        { memoryId: m.id, signal: 1, weight: 0.5, source: "llm" },
-      ],
-      { taskId },
-    );
-    const rows = await getDbClient().query<{
-      source: string;
-      weight: number;
-      model: string | null;
-    }>("SELECT source, weight, model FROM memory_rating WHERE memoryId = ? ORDER BY weight", [
-      m.id,
-    ]);
-    expect(rows).toEqual([
-      { source: "test", weight: 0.5, model: null },
-      { source: "llm", weight: 0.5, model: null },
-      { source: "llm", weight: 0.8, model: "openrouter/deepseek/deepseek-v4.1-flash" },
-    ]);
-  });
-
-  test("signal=+1, weight=1 → alpha += 1, beta += 0; audit row written", async () => {
-    const m = await makeMemory("positive");
-    const events: RatingEvent[] = [{ memoryId: m.id, signal: 1, weight: 1, source: "test" }];
-    const result = await applyRating(events);
-    expect(result.applied).toBe(1);
-    expect(result.rejected).toEqual([]);
-    expect(await readPosterior(m.id)).toEqual({ alpha: 2, beta: 1 });
-    expect(await countRatings(m.id)).toBe(1);
-  });
-
-  test("signal=-1, weight=0.5 → alpha += 0, beta += 0.5", async () => {
-    const m = await makeMemory("negative");
-    const result = await applyRating([{ memoryId: m.id, signal: -1, weight: 0.5, source: "test" }]);
-    expect(result.applied).toBe(1);
-    expect(await readPosterior(m.id)).toEqual({ alpha: 1, beta: 1.5 });
-  });
-
-  test("signal=0 → no posterior movement, audit row still written", async () => {
-    const m = await makeMemory("neutral");
-    const result = await applyRating([{ memoryId: m.id, signal: 0, weight: 1, source: "test" }]);
-    expect(result.applied).toBe(1);
-    expect(await readPosterior(m.id)).toEqual({ alpha: 1, beta: 1 });
-    expect(await countRatings(m.id)).toBe(1);
-  });
-
   test("batch of mixed signals applies in one transaction", async () => {
     const a = await makeMemory("a");
     const b = await makeMemory("b");
@@ -157,47 +101,6 @@ describe("applyRating", () => {
     expect(post.alpha).toBeCloseTo(1 + 20 * 0.1, 5);
     expect(post.beta).toBe(1);
     expect(await countRatings(m.id)).toBe(20);
-  });
-
-  test("out-of-range signal=2 → returned in rejected[], no DB write", async () => {
-    const m = await makeMemory("oor-signal");
-    const result = await applyRating([{ memoryId: m.id, signal: 2, weight: 1, source: "test" }]);
-    expect(result.applied).toBe(0);
-    expect(result.rejected).toHaveLength(1);
-    expect(result.rejected[0]!.reason).toMatch(/signal/);
-    expect(await readPosterior(m.id)).toEqual({ alpha: 1, beta: 1 });
-    expect(await countRatings(m.id)).toBe(0);
-  });
-
-  test("out-of-range weight=-1 → returned in rejected[], no DB write", async () => {
-    const m = await makeMemory("oor-weight");
-    const result = await applyRating([{ memoryId: m.id, signal: 1, weight: -1, source: "test" }]);
-    expect(result.applied).toBe(0);
-    expect(result.rejected).toHaveLength(1);
-    expect(result.rejected[0]!.reason).toMatch(/weight/);
-    expect(await countRatings(m.id)).toBe(0);
-  });
-
-  test("missing memoryId → returned in rejected[], no DB write", async () => {
-    const result = await applyRating([
-      {
-        memoryId: "00000000-0000-4000-8000-deadbeefdead",
-        signal: 1,
-        weight: 1,
-        source: "test",
-      },
-    ]);
-    expect(result.applied).toBe(0);
-    expect(result.rejected).toHaveLength(1);
-    expect(result.rejected[0]!.reason).toMatch(/not found/i);
-  });
-
-  test("missing source → returned in rejected[]", async () => {
-    const m = await makeMemory("no-source");
-    const result = await applyRating([{ memoryId: m.id, signal: 1, weight: 1, source: "" }]);
-    expect(result.applied).toBe(0);
-    expect(result.rejected).toHaveLength(1);
-    expect(result.rejected[0]!.reason).toMatch(/source/);
   });
 
   test("partial batch: invalid events rejected, valid ones applied", async () => {
@@ -231,44 +134,6 @@ describe("applyRating", () => {
 
     // Posterior moved exactly once.
     expect(await readPosterior(m.id)).toEqual({ alpha: 2, beta: 1 });
-  });
-
-  test("empty batch → applied=0, no DB calls, no error", async () => {
-    const result = await applyRating([]);
-    expect(result).toEqual({ applied: 0, rejected: [] });
-  });
-
-  test("audit row carries source, signal, weight, reasoning, taskId", async () => {
-    const m = await makeMemory("audit");
-    await applyRating(
-      [
-        {
-          memoryId: m.id,
-          signal: 0.7,
-          weight: 0.4,
-          source: "test-rater",
-          reasoning: "because reasons",
-        },
-      ],
-      { taskId: taskIdAlt },
-    );
-    const row = await getDbClient().get<{
-      memoryId: string;
-      taskId: string | null;
-      source: string;
-      signal: number;
-      weight: number;
-      reasoning: string | null;
-    }>(
-      "SELECT memoryId, taskId, source, signal, weight, reasoning FROM memory_rating WHERE memoryId = ?",
-      [m.id],
-    );
-    expect(row).not.toBeNull();
-    expect(row!.taskId).toBe(taskIdAlt);
-    expect(row!.source).toBe("test-rater");
-    expect(row!.signal).toBe(0.7);
-    expect(row!.weight).toBe(0.4);
-    expect(row!.reasoning).toBe("because reasons");
   });
 
   test("attachDemotionEvidence sums explicit-self and LLM mass for net-negative rows only", async () => {

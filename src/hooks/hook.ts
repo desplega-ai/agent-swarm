@@ -28,6 +28,7 @@ import {
   readIdentityBaselines,
   warnProfileFileTooLarge,
 } from "../commands/profile-sync";
+import { ACTIVITY_THROTTLE_MS, HEARTBEAT_THROTTLE_MS } from "../providers/swarm-events-shared";
 import type { Agent } from "../types";
 import { getApiKey } from "../utils/api-key";
 import { getMcpBaseUrl, MAX_PROFILE_FILE_LENGTH } from "../utils/constants";
@@ -44,6 +45,7 @@ import {
 } from "../utils/profile-paths";
 import { scrubSecrets } from "../utils/secret-scrubber";
 import { contextBoundNoteThreshold, injectClaimedContextBoundNote } from "./context-bound-note";
+import { claimHookThrottle } from "./hook-throttle";
 import {
   canonicalArgs,
   canonicalToolName,
@@ -1363,10 +1365,14 @@ export async function handleHook(): Promise<void> {
           durationMs: 0,
         });
       }
-      // Active session heartbeat (workers only, fire-and-forget)
+      // Active session heartbeat (workers only, fire-and-forget). Throttled like
+      // the provider adapters: one call per task per 5 s, not one per tool.
       if (agentInfo && !agentInfo.isLead) {
         const heartbeatTaskFile = await readTaskFile();
-        if (heartbeatTaskFile?.taskId) {
+        if (
+          heartbeatTaskFile?.taskId &&
+          (await claimHookThrottle(`heartbeat-${heartbeatTaskFile.taskId}`, HEARTBEAT_THROTTLE_MS))
+        ) {
           void fetch(`${getBaseUrl()}/api/active-sessions/heartbeat/${heartbeatTaskFile.taskId}`, {
             method: "PUT",
             headers: mcpConfig!.headers,
@@ -1374,8 +1380,11 @@ export async function handleHook(): Promise<void> {
         }
       }
 
-      // Update agent last activity timestamp (fire-and-forget)
-      if (agentInfo) {
+      // Update agent last activity timestamp (fire-and-forget, 5 s throttle)
+      if (
+        agentInfo &&
+        (await claimHookThrottle(`activity-${agentInfo.id}`, ACTIVITY_THROTTLE_MS))
+      ) {
         void fetch(`${getBaseUrl()}/api/agents/${agentInfo.id}/activity`, {
           method: "PUT",
           headers: mcpConfig!.headers,

@@ -64,7 +64,7 @@ export function readFollowUpGateConfig(env: NodeJS.ProcessEnv = process.env): Fo
 }
 
 /** Pure decision on whether a follow-up's worker task may be verified. */
-export function classifyFollowUpGate(input: {
+function classifyFollowUpGate(input: {
   task: Pick<AgentTask, "scheduleId" | "followUpConfig">;
   status: "completed" | "failed";
   config: FollowUpGateConfig;

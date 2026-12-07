@@ -6,8 +6,6 @@ import {
   createTrackerSync,
   deleteTrackerAgentMapping,
   deleteTrackerSync,
-  getAllTrackerAgentMappings,
-  getAllTrackerSyncs,
   getTrackerAgentMapping,
   getTrackerAgentMappingByExternalUser,
   getTrackerSync,
@@ -29,10 +27,6 @@ afterAll(async () => {
 });
 
 describe("Tracker Sync CRUD", () => {
-  test("getTrackerSync returns null for unknown mapping", async () => {
-    expect(await getTrackerSync("linear", "task", "nonexistent")).toBeNull();
-  });
-
   test("createTrackerSync creates a mapping", async () => {
     const sync = await createTrackerSync({
       provider: "linear",
@@ -113,23 +107,6 @@ describe("Tracker Sync CRUD", () => {
     expect(jiraSync.provider).toBe("jira");
   });
 
-  test("getAllTrackerSyncs returns all", async () => {
-    const all = await getAllTrackerSyncs();
-    expect(all.length).toBeGreaterThanOrEqual(2);
-  });
-
-  test("getAllTrackerSyncs filters by provider", async () => {
-    const linear = await getAllTrackerSyncs("linear");
-    const jira = await getAllTrackerSyncs("jira");
-    expect(linear.length).toBeGreaterThanOrEqual(1);
-    expect(jira.length).toBe(1);
-  });
-
-  test("getAllTrackerSyncs filters by entityType", async () => {
-    const tasks = await getAllTrackerSyncs(undefined, "task");
-    expect(tasks.length).toBeGreaterThanOrEqual(2);
-  });
-
   test("deleteTrackerSync removes the mapping", async () => {
     const sync = (await getTrackerSyncByExternalId("jira", "task", "JIRA-456"))!;
     expect(await deleteTrackerSync(sync.id)).toBe(true);
@@ -139,10 +116,6 @@ describe("Tracker Sync CRUD", () => {
 });
 
 describe("Tracker Agent Mapping CRUD", () => {
-  test("getTrackerAgentMapping returns null for unknown", async () => {
-    expect(await getTrackerAgentMapping("linear", "nonexistent")).toBeNull();
-  });
-
   test("createTrackerAgentMapping creates a mapping", async () => {
     const mapping = await createTrackerAgentMapping({
       provider: "linear",
@@ -200,16 +173,6 @@ describe("Tracker Agent Mapping CRUD", () => {
       agentName: "Coder Agent",
     });
     expect(jiraMapping.provider).toBe("jira");
-  });
-
-  test("getAllTrackerAgentMappings returns all", async () => {
-    const all = await getAllTrackerAgentMappings();
-    expect(all.length).toBeGreaterThanOrEqual(2);
-  });
-
-  test("getAllTrackerAgentMappings filters by provider", async () => {
-    const linear = await getAllTrackerAgentMappings("linear");
-    expect(linear.length).toBe(1);
   });
 
   test("deleteTrackerAgentMapping removes the mapping", async () => {

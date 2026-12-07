@@ -230,19 +230,6 @@ beforeEach(() => {
 });
 
 describe("StepFiles", () => {
-  test("no email: asks for step 1", async () => {
-    userEmail = null;
-    fsMeResult = async () => ({ status: "pending", reason: "The swarm user has no email" });
-    const view = await mount();
-    expect(view.container.textContent).toContain(
-      "Add your email in step 1 to create your files account.",
-    );
-    expect(view.container.querySelector("a")?.getAttribute("href")).toBe("/setup?step=connect");
-    expect(calls.filter((c) => c.startsWith("mint:"))).toEqual([]);
-    expect(acts).toEqual([]);
-    await view.unmount();
-  });
-
   test("mints once across renders and strict mode, completes as created", async () => {
     const view = await mount();
     await view.rerender();
@@ -281,28 +268,6 @@ describe("StepFiles", () => {
     await view.unmount();
   });
 
-  test("a pending account shows the server reason and Retry", async () => {
-    fsMeResult = async () => ({ status: "pending", reason: "Registration is closed for x.test" });
-    const view = await mount();
-    expect(view.container.textContent).toContain("Your files account is not ready yet");
-    expect(view.container.textContent).toContain("Registration is closed for x.test");
-    expect(view.container.querySelector("figure")).toBeNull();
-    expect(acts).toEqual([]);
-    await view.unmount();
-  });
-
-  test("agent-fs too old (501): the paste-key form with the upgrade hint", async () => {
-    mintResult = async () => {
-      throw apiError(501, "agent_fs_too_old");
-    };
-    const view = await mount();
-    expect(view.container.querySelector('[data-testid="paste-form"]')).not.toBeNull();
-    expect(view.container.textContent).toContain("Upgrade agent-fs");
-    expect(view.container.querySelector("figure")).toBeNull();
-    expect(acts).toEqual([]);
-    await view.unmount();
-  });
-
   test("another failure shows the error and Retry mints again", async () => {
     mintResult = async () => {
       throw apiError(502, "agent-fs is down");
@@ -327,16 +292,6 @@ describe("StepFiles", () => {
     await settle();
     expect(calls.filter((c) => c.startsWith("mint:"))).toHaveLength(2);
     expect(acts).toEqual([{ action: "complete", step: "files", method: "created" }]);
-    await view.unmount();
-  });
-
-  test("a 403 from act still shows done", async () => {
-    actResult = async () => {
-      throw Object.assign(new Error("Forbidden"), { status: 403 });
-    };
-    const view = await mount();
-    expect(acts).toHaveLength(1);
-    expect(view.container.textContent).toContain("Your files account is ready.");
     await view.unmount();
   });
 

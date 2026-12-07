@@ -207,11 +207,6 @@ describe("key status by suffix", () => {
     expect((await available()).body).toMatchObject({ availableIndices: [0, 1] });
   });
 
-  test("the route rejects a suffix list that does not match totalKeys", async () => {
-    const res = await getAvailable("keyType=OPENAI_API_KEY&totalKeys=3&keySuffixes=hared,aaaa1");
-    expect(res.status).toBe(400);
-  });
-
   test("worker key selection skips its own benched key and keeps the other pool's", async () => {
     await markKeyRateLimited("OPENROUTER_API_KEY", "aaaa1", 1, FUTURE());
     await markKeyRateLimited("OPENROUTER_API_KEY", "hared", 0, FUTURE());

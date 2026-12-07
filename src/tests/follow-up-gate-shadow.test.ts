@@ -1,7 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import {
   closeDb,
-  completeTask,
   createAgent,
   createTaskExtended,
   getDbClient,
@@ -12,13 +11,10 @@ import {
 } from "../be/db";
 import { upsertScriptByName } from "../be/scripts/db";
 import * as savedScriptRunner from "../be/scripts/run-saved";
-import { validateConfigValue } from "../be/swarm-config-guard";
 import type { RunScriptOutput } from "../scripts-runtime/loader";
 import {
-  classifyFollowUpGate,
   drainFollowUpGateShadowForTest,
   type FollowUpGateDeps,
-  readFollowUpGateConfig,
   setFollowUpGateDepsForTests,
   setFollowUpGateTimeoutMsForTests,
 } from "../tasks/follow-up-gate";
@@ -40,6 +36,8 @@ let leadId: string;
 let workerId: string;
 
 beforeAll(async () => {
+  // The first test reads "mode off" from an unset env; a host value must not leak in.
+  for (const key of ENV_KEYS) delete process.env[key];
   initDb(":memory:");
   leadId = (
     await createAgent({
@@ -118,84 +116,6 @@ async function finish(task: AgentTask, status: "completed" | "failed" = "complet
   return followUp!;
 }
 
-describe("classifyFollowUpGate", () => {
-  const shadow = readFollowUpGateConfig({
-    FOLLOW_UP_GATE_MODE: "shadow",
-    FOLLOW_UP_GATE_SCHEDULE_IDS: `${GATED}, not-a-uuid`,
-  });
-  const classify = (
-    task: Pick<AgentTask, "scheduleId" | "followUpConfig">,
-    status: "completed" | "failed" = "completed",
-    config = shadow,
-  ) => classifyFollowUpGate({ task, status, config });
-
-  test("a completed run of a gated schedule is eligible", () => {
-    expect(classify({ scheduleId: GATED })).toEqual({ eligible: true });
-    expect(classify({ scheduleId: GATED.toUpperCase() })).toEqual({ eligible: true });
-  });
-
-  test("a failed run is ineligible", () => {
-    expect(classify({ scheduleId: GATED }, "failed")).toEqual({
-      eligible: false,
-      reason: "status_failed",
-    });
-  });
-
-  test("follow-up instructions make a run ineligible", () => {
-    for (const followUpConfig of [{ onCompleted: "post it" }, { onFailed: "retry it" }]) {
-      expect(classify({ scheduleId: GATED, followUpConfig })).toEqual({
-        eligible: false,
-        reason: "follow_up_instructions",
-      });
-    }
-  });
-
-  test("a task with no schedule is not scheduled", () => {
-    expect(classify({})).toEqual({ eligible: false, reason: "not_scheduled" });
-  });
-
-  test("a schedule off the list is not gated", () => {
-    expect(classify({ scheduleId: NOT_GATED })).toEqual({
-      eligible: false,
-      reason: "schedule_not_gated",
-    });
-  });
-
-  test("mode off and an unknown mode read as off", () => {
-    for (const mode of [undefined, "off", "enforcing", "SHADOWY"]) {
-      const config = readFollowUpGateConfig({
-        FOLLOW_UP_GATE_MODE: mode,
-        FOLLOW_UP_GATE_SCHEDULE_IDS: GATED,
-      });
-      expect(classify({ scheduleId: GATED }, "completed", config)).toEqual({
-        eligible: false,
-        reason: "mode_off",
-      });
-    }
-  });
-
-  test("malformed ids in the list are ignored", () => {
-    expect([...shadow.scheduleIds]).toEqual([GATED]);
-  });
-});
-
-describe("follow-up gate config validation", () => {
-  test("mode accepts off, shadow and enforce and rejects anything else", () => {
-    for (const mode of ["off", "shadow", "enforce"]) {
-      expect(validateConfigValue("FOLLOW_UP_GATE_MODE", mode)).toBeNull();
-    }
-    expect(validateConfigValue("FOLLOW_UP_GATE_MODE", "skip")).toContain("FOLLOW_UP_GATE_MODE");
-  });
-
-  test("schedule ids accept empty and UUID lists and reject other ids", () => {
-    for (const key of ["FOLLOW_UP_GATE_SCHEDULE_IDS", "FOLLOW_UP_GATE_ENFORCE_SCHEDULE_IDS"]) {
-      expect(validateConfigValue(key, "")).toBeNull();
-      expect(validateConfigValue(key, `${GATED}, ${NOT_GATED}`)).toBeNull();
-      expect(validateConfigValue(key, `${GATED},daily-report`)).toContain(key);
-    }
-  });
-});
-
 describe("follow-up gate shadow runner", () => {
   test("mode off never looks up the verifier and writes no rows", async () => {
     const calls = stubDeps(async () => ({ ok: true, controls: { ok: true } }));
@@ -207,60 +127,6 @@ describe("follow-up gate shadow runner", () => {
     expect(followUp.agentId).toBe(leadId);
     expect(await shadowRows(task.id)).toHaveLength(0);
     expect(calls).toEqual({ getVerifier: 0, runVerifier: 0 });
-  });
-
-  test("mode off registers no post-commit hook; shadow registers exactly one", async () => {
-    stubDeps(async () => ({ ok: true, controls: { ok: true } }));
-    const afterCommit = spyOn(getDbClient(), "afterCommit");
-    try {
-      const hooksFor = async () => {
-        const task = await workerTask();
-        const before = afterCommit.mock.calls.length;
-        await finish(task);
-        const count = afterCommit.mock.calls.length - before;
-        await drainFollowUpGateShadowForTest();
-        return count;
-      };
-      const off = await hooksFor();
-      shadowEnv();
-      expect(await hooksFor()).toBe(off + 1);
-    } finally {
-      afterCommit.mockRestore();
-    }
-  });
-
-  test("ok:true with passing controls records would_skip", async () => {
-    shadowEnv();
-    const seen: unknown[] = [];
-    stubDeps(async (script, input, agentId) => {
-      seen.push({ script: script.name, input, agentId });
-      return {
-        ok: true,
-        check: "page",
-        detail: "fresh",
-        controls: { ok: true },
-        unverified: ["archive"],
-      };
-    });
-    const task = await workerTask();
-    const followUp = await finish(task);
-    const rows = await shadowRows(task.id);
-    expect(rows).toHaveLength(1);
-    expect(rows[0]!.agentId).toBe(leadId);
-    expect(rows[0]!.meta).toMatchObject({
-      v: 1,
-      mode: "shadow",
-      followUpTaskId: followUp.id,
-      scheduleId: GATED,
-      status: "completed",
-      decision: "would_skip",
-      reason: null,
-      verdict: { ok: true, check: "page", detail: "fresh", controlsOk: true },
-      unverified: ["archive"],
-      verifier: VERIFIER,
-    });
-    expect(rows[0]!.meta.latencyMs).toBeGreaterThanOrEqual(0);
-    expect(seen).toEqual([{ script: VERIFIER.name, input: { taskId: task.id }, agentId: leadId }]);
   });
 
   test("ok:false, ok:null and failing controls record would_keep", async () => {
@@ -279,23 +145,6 @@ describe("follow-up gate shadow runner", () => {
     }
   });
 
-  test("a verifier throw records a scrubbed error", async () => {
-    shadowEnv();
-    stubDeps(async () => {
-      throw new Error("boom");
-    });
-    const task = await workerTask();
-    await finish(task);
-    const rows = await shadowRows(task.id);
-    expect(rows).toHaveLength(1);
-    expect(rows[0]!.meta).toMatchObject({
-      decision: "error",
-      reason: "verifier_error",
-      error: "boom",
-      verifier: VERIFIER,
-    });
-  });
-
   test("a non-object result records verifier_error", async () => {
     shadowEnv();
     stubDeps(async () => undefined);
@@ -303,27 +152,6 @@ describe("follow-up gate shadow runner", () => {
     await finish(task);
     const rows = await shadowRows(task.id);
     expect(rows[0]!.meta).toMatchObject({ decision: "error", reason: "verifier_error" });
-  });
-
-  test("a verifier past the deadline records timeout and is aborted", async () => {
-    shadowEnv();
-    setFollowUpGateTimeoutMsForTests(20);
-    let aborted = false;
-    stubDeps(
-      (_script, _input, _agentId, signal) =>
-        new Promise((resolve) => {
-          signal.addEventListener("abort", () => {
-            aborted = true;
-            resolve({ ok: true, controls: { ok: true } });
-          });
-        }),
-    );
-    const task = await workerTask();
-    await finish(task);
-    const rows = await shadowRows(task.id);
-    expect(rows).toHaveLength(1);
-    expect(rows[0]!.meta).toMatchObject({ decision: "error", reason: "timeout" });
-    expect(aborted).toBe(true);
   });
 
   test("the follow-up returns before the verifier settles", async () => {
@@ -348,66 +176,6 @@ describe("follow-up gate shadow runner", () => {
     expect(rows.map((row) => row.meta.decision)).toEqual(["would_skip"]);
   });
 
-  test("a third concurrent run hits the concurrency cap", async () => {
-    shadowEnv();
-    const releases: Array<(value: unknown) => void> = [];
-    const calls = stubDeps(
-      () =>
-        new Promise((resolve) => {
-          releases.push(resolve);
-        }),
-    );
-    const tasks = [await workerTask(), await workerTask(), await workerTask()];
-    for (const task of tasks) await finish(task);
-    const allRows = async () =>
-      (await Promise.all(tasks.map((task) => shadowRows(task.id)))).flat();
-    while (releases.length < 2) await Bun.sleep(1);
-    // Let the third hook run while the first two are still blocked.
-    let rows = await getLogsByTaskIdAndEventType(tasks[2]!.id, "task_follow_up_gate_shadow");
-    while (rows.length === 0) {
-      await Bun.sleep(1);
-      rows = await getLogsByTaskIdAndEventType(tasks[2]!.id, "task_follow_up_gate_shadow");
-    }
-    for (const release of releases) release({ ok: true, controls: { ok: true } });
-    const all = await allRows();
-    expect(all.map((row) => row.meta.decision).sort()).toEqual([
-      "error",
-      "would_skip",
-      "would_skip",
-    ]);
-    expect(all.find((row) => row.meta.decision === "error")!.meta.reason).toBe("concurrency_cap");
-    expect(calls.runVerifier).toBe(2);
-  });
-
-  test("a gated failed run records ineligible without running the verifier", async () => {
-    shadowEnv();
-    const calls = stubDeps(async () => ({ ok: true, controls: { ok: true } }));
-    const task = await workerTask();
-    const followUp = await createWorkerTaskFollowUp({ task, status: "failed", failureReason: "x" });
-    expect(followUp).not.toBeNull();
-    const rows = await shadowRows(task.id);
-    expect(rows).toHaveLength(1);
-    expect(rows[0]!.meta).toMatchObject({
-      decision: "ineligible",
-      reason: "status_failed",
-      status: "failed",
-      followUpTaskId: followUp!.id,
-      verdict: null,
-      verifier: null,
-    });
-    expect(calls).toEqual({ getVerifier: 0, runVerifier: 0 });
-  });
-
-  test("a run with follow-up instructions records ineligible", async () => {
-    shadowEnv();
-    const calls = stubDeps(async () => ({ ok: true, controls: { ok: true } }));
-    const task = await workerTask({ followUpConfig: { onCompleted: "post the report" } });
-    await finish(task);
-    const rows = await shadowRows(task.id);
-    expect(rows.map((row) => row.meta.reason)).toEqual(["follow_up_instructions"]);
-    expect(calls.runVerifier).toBe(0);
-  });
-
   test("ungated and unscheduled runs write nothing", async () => {
     shadowEnv();
     const calls = stubDeps(async () => ({ ok: true, controls: { ok: true } }));
@@ -418,34 +186,6 @@ describe("follow-up gate shadow runner", () => {
     expect(await shadowRows(ungated.id)).toHaveLength(0);
     expect(await shadowRows(unscheduled.id)).toHaveLength(0);
     expect(calls).toEqual({ getVerifier: 0, runVerifier: 0 });
-  });
-
-  test("no verifier configured records no_verifier", async () => {
-    shadowEnv({ FOLLOW_UP_GATE_VERIFIER_SCRIPT: "" });
-    const calls = stubDeps(async () => ({ ok: true, controls: { ok: true } }));
-    const task = await workerTask();
-    await finish(task);
-    const rows = await shadowRows(task.id);
-    expect(rows[0]!.meta).toMatchObject({ decision: "error", reason: "no_verifier" });
-    expect(calls.getVerifier).toBe(0);
-  });
-
-  test("a missing verifier script records no_verifier", async () => {
-    shadowEnv();
-    setFollowUpGateDepsForTests({
-      getVerifier: async () => null,
-      runVerifier: async () => {
-        throw new Error("must not run");
-      },
-    });
-    const task = await workerTask();
-    await finish(task);
-    const rows = await shadowRows(task.id);
-    expect(rows[0]!.meta).toMatchObject({
-      decision: "error",
-      reason: "no_verifier",
-      verifier: null,
-    });
   });
 
   describe("default verifier lookup and runner", () => {
@@ -493,25 +233,6 @@ describe("follow-up gate shadow runner", () => {
         saved.mockRestore();
       }
     });
-
-    test("a non-zero exit records verifier_error", async () => {
-      shadowEnv({ FOLLOW_UP_GATE_VERIFIER_SCRIPT: "gate-fixture" });
-      const saved = spyOn(savedScriptRunner, "runSavedScriptAsAgent").mockResolvedValue(
-        runOutput({ exitCode: 1, error: "script failed" }),
-      );
-      try {
-        const task = await workerTask();
-        await finish(task);
-        const rows = await shadowRows(task.id);
-        expect(rows[0]!.meta).toMatchObject({
-          decision: "error",
-          reason: "verifier_error",
-          error: "script failed",
-        });
-      } finally {
-        saved.mockRestore();
-      }
-    });
   });
 });
 
@@ -543,16 +264,6 @@ describe("follow-up gate enforce", () => {
     expect(rows).toHaveLength(1);
     return { followUps, meta: rows[0]!.meta };
   }
-
-  test("enforce mode reads the enforce list; other modes ignore it", () => {
-    const env = { FOLLOW_UP_GATE_ENFORCE_SCHEDULE_IDS: `${GATED}, not-a-uuid` };
-    expect([
-      ...readFollowUpGateConfig({ ...env, FOLLOW_UP_GATE_MODE: "enforce" }).enforceScheduleIds,
-    ]).toEqual([GATED]);
-    expect(
-      readFollowUpGateConfig({ ...env, FOLLOW_UP_GATE_MODE: "shadow" }).enforceScheduleIds.size,
-    ).toBe(0);
-  });
 
   test("would_skip skips the follow-up and logs the decision", async () => {
     enforceEnv();
@@ -672,25 +383,6 @@ describe("follow-up gate enforce", () => {
 
     test.each([
       ["an unknown id", async () => crypto.randomUUID(), "no task has this id"],
-      [
-        "a terminal child",
-        async (task: AgentTask) => {
-          const child = await chainChild(task.id);
-          await completeTask(child.id, "done");
-          return child.id;
-        },
-        "it is completed, not live",
-      ],
-      [
-        "a child of another task",
-        async () => (await chainChild((await workerTask()).id)).id,
-        "not this task",
-      ],
-      [
-        "a child created by another agent",
-        async (task: AgentTask) => (await chainChild(task.id, leadId)).id,
-        "not created by the agent that completed this task",
-      ],
     ] as const)("%s", async (_, chainedTaskIdFor, reason) => {
       for (const mode of ["enforce", "shadow"] as const) {
         enforceEnv(

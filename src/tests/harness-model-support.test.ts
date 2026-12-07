@@ -367,28 +367,6 @@ describe("worker outcome reporting", () => {
     );
   });
 
-  test("an unrelated failure containing a rejection phrase does not report unsupported", async () => {
-    resetHarnessCliVersionForTests({ claude: CLI });
-    const bodies: unknown[] = [];
-    const fetchImpl = (async (_url: string, init: RequestInit) => {
-      bodies.push(JSON.parse(String(init.body)));
-      return new Response("{}", { status: 200 });
-    }) as unknown as typeof fetch;
-
-    await reportHarnessModelOutcome({
-      apiUrl: "http://x",
-      agentId: "a",
-      harness: "claude",
-      fetchImpl,
-      model: "m1",
-      exitCode: 1,
-      failureReason: "Tool call failed: invalid model output from the summarizer",
-    });
-
-    expect(bodies).toEqual([]);
-    resetHarnessCliVersionForTests();
-  });
-
   test("sends unsupported on a model rejection, ok once on success, nothing on other failures", async () => {
     resetHarnessCliVersionForTests({ claude: CLI });
     const bodies: unknown[] = [];

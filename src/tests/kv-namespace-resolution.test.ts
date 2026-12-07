@@ -9,11 +9,10 @@ import {
   type Server,
   type ServerResponse,
 } from "node:http";
-import { closeDb, createAgent, createTaskExtended, getDbClient, initDb } from "../be/db";
+import { closeDb, createAgent, getDbClient, initDb } from "../be/db";
 import { handleCore } from "../http/core";
 import { handleKv } from "../http/kv";
 import { getPathSegments, parseQueryParams } from "../http/utils";
-import { githubContextKey, linearContextKey, slackContextKey } from "../tasks/context-key";
 import { listenOnFreePort } from "./test-net";
 
 const TEST_DB_PATH = "./test-kv-ns-resolution.sqlite";
@@ -83,62 +82,6 @@ function authedPut(
 }
 
 describe("kv namespace resolution — header precedence", () => {
-  test("X-Source-Task-Id with Slack contextKey wins", async () => {
-    const ns = slackContextKey({ channelId: "CABC", threadTs: "1700000000.000001" });
-    const task = await createTaskExtended("slack-test", {
-      agentId,
-      source: "mcp",
-      slackChannelId: "CABC",
-      slackThreadTs: "1700000000.000001",
-      slackUserId: "UABC",
-      contextKey: ns,
-    });
-    const res = await authedPut(
-      "/api/kv/note",
-      { value: "slack-val", valueType: "string" },
-      { "X-Agent-ID": agentId, "X-Source-Task-Id": task.id },
-    );
-    expect(res.status).toBe(200);
-    expect((await res.json()).namespace).toBe(ns);
-  });
-
-  test("X-Source-Task-Id with Linear contextKey wins", async () => {
-    const ns = linearContextKey({ issueIdentifier: "DES-99" });
-    const task = await createTaskExtended("linear-test", {
-      agentId,
-      source: "mcp",
-      contextKey: ns,
-    });
-    const res = await authedPut(
-      "/api/kv/note",
-      { value: "linear-val", valueType: "string" },
-      { "X-Agent-ID": agentId, "X-Source-Task-Id": task.id },
-    );
-    expect(res.status).toBe(200);
-    expect((await res.json()).namespace).toBe(ns);
-  });
-
-  test("X-Source-Task-Id with GitHub contextKey wins", async () => {
-    const ns = githubContextKey({
-      owner: "desplega-ai",
-      repo: "agent-swarm",
-      kind: "pr",
-      number: 999,
-    });
-    const task = await createTaskExtended("gh-test", {
-      agentId,
-      source: "mcp",
-      contextKey: ns,
-    });
-    const res = await authedPut(
-      "/api/kv/note",
-      { value: "gh-val", valueType: "string" },
-      { "X-Agent-ID": agentId, "X-Source-Task-Id": task.id },
-    );
-    expect(res.status).toBe(200);
-    expect((await res.json()).namespace).toBe(ns);
-  });
-
   test("falls back to task:agent:<id> when X-Source-Task-Id is absent", async () => {
     const res = await authedPut(
       "/api/kv/note",

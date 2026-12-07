@@ -28,10 +28,13 @@ import {
   updateTaskClaudeSessionId,
 } from "@/be/db";
 import { modelGroupRefError, modelProfileRefError, taskProfileError } from "@/be/db/model-profiles";
+import { reopenTask } from "@/be/db/tasks/reopen";
 import { explicitModelErrorForAgent } from "@/be/model-validation";
 import { touchRuntimeInstance } from "@/be/multi-runtime";
 import { getStorage } from "@/be/storage";
 import { applyPreTaskCreate } from "@/extensions/apply-task-create";
+import { can } from "@/rbac";
+import { TaskDependencyValidationError } from "@/tasks/errors";
 import { assertOwnsTask, ownerCtx, type ToolCtx } from "@/tools/task-tool-ctx";
 import {
   createToolRegistrar,
@@ -50,6 +53,7 @@ import {
   ModelTierSchema,
   ReasoningEffortSchema,
   splitLegacyModelAlias,
+  TaskDependencyFailurePolicySchema,
 } from "@/types";
 import { isMultiRuntimeEnabled } from "@/utils/multi-runtime";
 import { looseAgentTaskOutputSchema } from "./get-task-details";
@@ -62,11 +66,12 @@ export const TaskActionSchema = z.enum([
   "reject",
   "to_backlog",
   "from_backlog",
+  "reopen",
 ]);
 
-export const taskActionInputSchema = z.object({
+const taskActionInputSchema = z.object({
   action: TaskActionSchema.describe(
-    "The action to perform: 'create' creates an unassigned task, 'claim' takes a task from pool, 'release' returns task to pool, 'accept' accepts offered task, 'reject' declines offered task, 'to_backlog' moves task to backlog, 'from_backlog' moves task from backlog to pool.",
+    "The action to perform: 'create' creates an unassigned task, 'claim' takes a task from pool, 'release' returns task to pool, 'accept' accepts offered task, 'reject' declines offered task, 'to_backlog' moves task to backlog, 'from_backlog' moves task from backlog to pool, 'reopen' transitions a failed non-workflow task back to pending or unassigned in place.",
   ),
   // For 'create' action:
   task: z.string().min(1).optional().describe("Task description (required for 'create')."),
@@ -79,11 +84,42 @@ export const taskActionInputSchema = z.object({
     .optional()
     .describe("Tags for filtering (e.g., ['urgent', 'frontend'])."),
   priority: z.number().int().min(0).max(100).optional().describe("Priority 0-100, default 50."),
-  dependsOn: z.array(z.uuid()).optional().describe("Task IDs this task depends on."),
-  // For claim/release/accept/reject actions:
-  taskId: z.uuid().optional().describe("Task ID (required for claim/release/accept/reject)."),
-  // For 'reject' action:
-  reason: z.string().optional().describe("Reason for rejection (optional for 'reject')."),
+  dependsOn: z
+    .array(z.uuid())
+    .max(1000)
+    .refine((arr) => new Set(arr).size <= 100, {
+      message: "Task cannot declare more than 100 unique dependencies.",
+    })
+    .optional()
+    .describe("Task IDs this task depends on (max 100 unique IDs)."),
+  onDependencyFailed: TaskDependencyFailurePolicySchema.optional().describe(
+    "Policy when a task in dependsOn fails or is cancelled ('cascade' default or 'hold'). Only used with 'create' action.",
+  ),
+  // For claim/release/accept/reject/reopen actions:
+  taskId: z
+    .uuid()
+    .optional()
+    .describe("Task ID (required for claim/release/accept/reject/to_backlog/from_backlog/reopen)."),
+  // For 'reject' or 'reopen' actions:
+  reason: z
+    .string()
+    .optional()
+    .describe("Optional note for 'reject' or 'reopen' (recorded in task logs)."),
+  // For 'reopen' action:
+  unassign: z
+    .boolean()
+    .optional()
+    .describe(
+      "For 'reopen' action: clear agent assignment and return the task to the unassigned pool. Mutually exclusive with agentId.",
+    ),
+  agentId: z
+    .string()
+    .trim()
+    .min(1)
+    .optional()
+    .describe(
+      "For 'reopen' action: explicitly assign the reopened task to this agent (status becomes pending). Mutually exclusive with unassign.",
+    ),
   // For 'create' action:
   dir: z
     .string()
@@ -232,8 +268,11 @@ export async function taskActionHandler(
     tags,
     priority,
     dependsOn,
+    onDependencyFailed,
     taskId,
     reason,
+    unassign,
+    agentId: targetAgentId,
     dir,
     model,
     requiredCapabilities,
@@ -242,7 +281,7 @@ export async function taskActionHandler(
   const normalizedModel = splitLegacyModelAlias({ model, modelTier: input.modelTier });
 
   if (ctx.kind === "user") {
-    if (action !== "to_backlog" && action !== "from_backlog") {
+    if (action !== "to_backlog" && action !== "from_backlog" && action !== "reopen") {
       return agentOnlyActionResult();
     }
 
@@ -259,6 +298,22 @@ export async function taskActionHandler(
 
         const ownershipError = assertOwnsTask(ctx, existingTask, "task.action.own");
         if (ownershipError) return ownershipError;
+
+        if (action === "reopen") {
+          const reopened = await reopenTask(taskId, {
+            reason,
+            unassign,
+            agentId: targetAgentId,
+          });
+          if (!reopened.ok) {
+            return { success: false, message: reopened.message };
+          }
+          return {
+            success: true,
+            message: `Reopened task "${taskId}" (status: ${reopened.task.status}).`,
+            task: reopened.task,
+          };
+        }
 
         if (action === "to_backlog") {
           if (existingTask.status !== "unassigned") {
@@ -349,6 +404,7 @@ export async function taskActionHandler(
         tags,
         priority,
         dependsOn,
+        onDependencyFailed,
         dir,
         model: normalizedModel.model,
         modelTier: normalizedModel.modelTier,
@@ -511,7 +567,7 @@ export async function taskActionHandler(
         if (!existingTask) {
           return { success: false, message: `Task "${taskId}" not found.` };
         }
-        if (existingTask.status !== "offered") {
+        if (existingTask.status !== "offered" && existingTask.status !== "reviewing") {
           return { success: false, message: `Task "${taskId}" is not offered.` };
         }
         if (existingTask.offeredTo !== agentId) {
@@ -607,7 +663,7 @@ export async function taskActionHandler(
         if (!existingTask) {
           return { success: false, message: `Task "${taskId}" not found.` };
         }
-        if (existingTask.status !== "offered") {
+        if (existingTask.status !== "offered" && existingTask.status !== "reviewing") {
           return { success: false, message: `Task "${taskId}" is not offered.` };
         }
         if (existingTask.offeredTo !== agentId) {
@@ -674,11 +730,57 @@ export async function taskActionHandler(
         };
       }
 
+      case "reopen": {
+        if (!taskId) {
+          return { success: false, message: "Task ID is required for 'reopen' action." };
+        }
+        const callerAgent = await getAgentById(agentId);
+        if (!callerAgent) {
+          return { success: false, message: "Caller agent not found." };
+        }
+        const existingTask = await getTaskById(taskId);
+        if (!existingTask) {
+          return { success: false, message: `Task "${taskId}" not found.` };
+        }
+        const decision = can({
+          principal: { kind: "agent", agentId: callerAgent.id, isLead: callerAgent.isLead },
+          verb: "task.reopen.any",
+          resource: {
+            kind: "task",
+            taskId: existingTask.id,
+            creatorAgentId: existingTask.creatorAgentId,
+          },
+          source: "mcp",
+        });
+        if (!decision.allow) {
+          return {
+            success: false,
+            message: "Only the lead or task creator can reopen tasks.",
+          };
+        }
+        const reopened = await reopenTask(taskId, {
+          reason,
+          unassign,
+          agentId: targetAgentId,
+        });
+        if (!reopened.ok) {
+          return { success: false, message: reopened.message };
+        }
+        return {
+          success: true,
+          message: `Reopened task "${taskId}" (status: ${reopened.task.status}).`,
+          task: reopened.task,
+        };
+      }
+
       default:
         return { success: false, message: `Unknown action: ${action}` };
     }
   });
   const result = await transacted.catch((error: unknown): TaskActionResult => {
+    if (error instanceof TaskDependencyValidationError) {
+      return { success: false, message: error.message };
+    }
     // A create whose profile or group was deleted between taskProfileError and the insert.
     if (modelGroupRefError(error)) {
       return { success: false, message: `Unknown model group "${input.modelGroup}".` };
@@ -712,7 +814,7 @@ export const registerTaskActionTool = (server: McpServer) => {
       title: "Task Pool Actions",
       annotations: { destructiveHint: false },
       description:
-        "Perform task pool operations: create unassigned tasks, claim/release tasks from pool, accept/reject offered tasks.",
+        "Perform task pool operations: create unassigned tasks, claim/release tasks from pool, accept/reject offered tasks, move tasks to/from backlog, or reopen failed tasks in place.",
       inputSchema: taskActionInputSchema,
       outputSchema: taskActionOutputSchema,
     },

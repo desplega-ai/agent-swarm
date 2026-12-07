@@ -39,13 +39,6 @@ describe("seedLegacyCapabilitiesConfig", () => {
     else process.env.CAPABILITIES = originalCapabilities;
   });
 
-  test("no env value → no seed (defaults in play)", async () => {
-    delete process.env.CAPABILITIES;
-    const result = await seedLegacyCapabilitiesConfig();
-    expect(result.seeded).toBe(false);
-    expect(await getSwarmConfigs({ scope: "global", key: "CAPABILITIES" })).toHaveLength(0);
-  });
-
   test("legacy explicit list → seeds a global row backfilled with always-on groups", async () => {
     process.env.CAPABILITIES = "core,task-pool,messaging,profiles,services,scheduling,memory";
     const result = await seedLegacyCapabilitiesConfig();

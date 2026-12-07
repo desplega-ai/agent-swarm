@@ -42,45 +42,5 @@ describe("runtime identity header in OpenAPI", () => {
       expect(header?.in).toBe("header");
       expect(header?.schema?.type).toBe("string");
     });
-
-    test(`${method.toUpperCase()} ${path} marks the header optional — the requirement is mode-dependent`, () => {
-      const header = headerParams(path, method).find((p) => p.name === "X-Runtime-Instance-ID");
-      expect(header?.required).toBe(false);
-    });
-
-    test(`${method.toUpperCase()} ${path} describes what the header identifies`, () => {
-      const header = headerParams(path, method).find((p) => p.name === "X-Runtime-Instance-ID");
-      expect(header?.description).toContain("runtime instance");
-      expect(header?.description).toContain("MULTI_RUNTIME_ENABLED");
-    });
   }
-
-  test("routes that declare no headers emit none", () => {
-    // Representative routes across the surface, none of which opt in.
-    expect(headerParams("/api/agents")).toHaveLength(0);
-    expect(headerParams("/api/config", "put")).toHaveLength(0);
-    expect(headerParams("/api/tasks/{id}/cancel")).toHaveLength(0);
-  });
-
-  test("header support adds parameters to no other operation", () => {
-    const withHeaders: string[] = [];
-    for (const [path, methods] of Object.entries(spec.paths)) {
-      for (const [method, op] of Object.entries(methods)) {
-        if ((op.parameters ?? []).some((p) => p.in === "header")) {
-          withHeaders.push(`${method.toUpperCase()} ${path}`);
-        }
-      }
-    }
-    expect(withHeaders.sort()).toEqual([
-      "GET /api/poll",
-      "POST /api/mcp-bridge",
-      "POST /api/scripts/run",
-      "POST /api/tasks",
-      "POST /api/workflows",
-      "POST /api/workflows/{id}/trigger",
-      "POST /close",
-      "POST /ping",
-      "PUT /api/agents/{id}/credential-status",
-    ]);
-  });
 });

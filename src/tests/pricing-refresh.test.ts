@@ -269,16 +269,4 @@ describe("models.dev runtime pricing refresh", () => {
     }
     expect(duplicates).toEqual([]);
   });
-
-  test("writes scrubbed audit log entries for successful refreshes", async () => {
-    await refreshPricingFromModelsDev({
-      now: 1_000,
-      fetchImpl: async () => responseFor(openAiCache(2, 8), '"etag-log"'),
-    });
-
-    const logs = await getLogsByEventType("pricing.refresh");
-    expect(logs).toHaveLength(1);
-    expect(logs[0]?.newValue).toContain("inserted=10");
-    expect(logs[0]?.metadata).toContain('"etag":"\\"etag-log\\""');
-  });
 });

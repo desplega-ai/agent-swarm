@@ -29,7 +29,7 @@ export interface SseParser {
 /** The largest event the parser holds (its data lines plus the unfinished line), in characters. */
 export const SSE_MAX_PENDING = 1024 * 1024;
 
-export class SseOverflowError extends Error {
+class SseOverflowError extends Error {
   constructor() {
     super(`An event-stream event is larger than ${SSE_MAX_PENDING} characters`);
     this.name = "SseOverflowError";

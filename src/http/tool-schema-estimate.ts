@@ -6,7 +6,7 @@ import type { RequestCompositionToolLoading } from "@/types";
 import type { McpSessionOptions } from "./mcp";
 
 /** One entry of an MCP `tools/list` response, as the harness receives it. */
-export type ListedTool = {
+type ListedTool = {
   name: string;
   description?: string;
   inputSchema: unknown;

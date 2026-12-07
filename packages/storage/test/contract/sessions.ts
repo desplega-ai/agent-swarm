@@ -732,6 +732,26 @@ export function sessionsContract(engine: ContractEngine): void {
         : undefined,
     });
 
+    test("session page: slim reads the list columns with the task cut to its preview bytes", async () => {
+      await insertRoot("p1", "shared/other/", { task: "x".repeat(5000) });
+      await storage.executor.run(
+        sql`UPDATE agent_tasks SET output = 'out', progress = 'prog' WHERE id = 'p1'`,
+      );
+      const page = { snoozeFirst: false, limit: 10, offset: 0 };
+      const [full] = await repo.listSessionPage<Record<string, unknown>>(RULES, summary(null), page);
+      const [slim] = await repo.listSessionPage<Record<string, unknown>>(RULES, summary(null), {
+        ...page,
+        slim: true,
+      });
+      expect(full).toMatchObject({ id: "p1", output: "out", progress: "prog", __chainCount: 1 });
+      expect(full!.task).toBe("x".repeat(5000));
+      expect(slim).toMatchObject({ id: "p1", progress: "prog", __chainCount: 1, __threadRoots: 0 });
+      expect(slim).not.toHaveProperty("output");
+      const task = slim!.task as Uint8Array;
+      expect(task.length).toBeLessThan(5000);
+      expect(new TextDecoder().decode(task)).toBe("x".repeat(task.length));
+    });
+
     test("session tree: summaries, counts, thread roots, read state and triage upsert", async () => {
       await storage.executor.run(sql`INSERT INTO users (id, name) VALUES ('u1', 'U'), ('u2', 'V')`);
       await insertRoot("r1", "shared/slack/c1/thread:1.2/", { requestedByUserId: "u1" });

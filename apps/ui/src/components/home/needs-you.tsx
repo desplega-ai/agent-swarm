@@ -85,7 +85,7 @@ const TONE: Record<RowTone, { tile: string; icon: string; chip: string }> = {
  * Unread sessions of the last days that ended (done, not failed) and are not
  * listed above: results waiting for a look. Newest first.
  */
-export function sessionsToReview(
+function sessionsToReview(
   unread: SessionListItem[],
   listed: SessionListItem[],
   now: number,

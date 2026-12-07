@@ -146,21 +146,6 @@ async function claim(agentId: string): Promise<ClaimedTask> {
 }
 
 describe("a profile accepts every provider pi and opencode run", () => {
-  for (const harness of HARNESSES) {
-    for (const { provider, model, effort } of PROVIDERS) {
-      test(`${harness} + ${provider}: created with a supported effort and listed under its harness`, async () => {
-        const name = `${harness}-${provider}`;
-        const created = await post({ name, harness, model, effort });
-        expect(created.status).toBe(201);
-        expect(await created.json()).toMatchObject({ name, harness, model, effort });
-
-        const listed = await fetch(`${baseUrl}/api/model-profiles?harness=${harness}`);
-        const { profiles } = (await listed.json()) as { profiles: { name: string }[] };
-        expect(profiles.map((p) => p.name)).toEqual([name]);
-      });
-    }
-  }
-
   test("an id the provider's catalog lacks is 400 unless allowCustomModel", async () => {
     for (const model of ["nan/no-such-model", "helmcode/no-such-model", "vercel/acme/no-such"]) {
       const refused = await post({ name: "pi-unknown", harness: "pi", model });

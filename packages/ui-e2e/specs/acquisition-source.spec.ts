@@ -94,6 +94,132 @@ test.describe("how did you hear about us", () => {
     await clean.assertClean();
   });
 
+  test("the Home card's Other takes optional Where? text, then stores and posts both", async ({
+    page,
+    api,
+    clean,
+  }) => {
+    const posts = await stubFeedback(page);
+    await page.goto("/");
+    const card = page.getByRole("region", { name: "One quick question" });
+    await card.getByRole("radio", { name: "Other" }).click();
+    // Other waits for Send, so the text box is still there.
+    const where = card.getByLabel("Where? (optional)");
+    await expect(where).toHaveAttribute("maxlength", "120");
+    await where.fill("A friend's Discord");
+    await card.getByRole("button", { name: "Send" }).click();
+    await expect(card).toBeHidden();
+
+    const { configs } = await api.get<{ configs: ConfigRow[] }>("/api/config?scope=global");
+    expect(configs.find((row) => row.key === "SWARM_ORG_ACQUISITION_SOURCE")?.value).toBe("other");
+    expect(configs.find((row) => row.key === "SWARM_ORG_ACQUISITION_DETAIL")?.value).toBe(
+      "A friend's Discord",
+    );
+    await expect
+      .poll(() => posts.at(-1)?.message)
+      .toBe("[acquisition] source=other surface=home_card\nA friend's Discord");
+    await clean.assertClean();
+  });
+
+  test("a failed Where? write keeps the Home card, and Send again stores both and posts once", async ({
+    page,
+    api,
+  }) => {
+    const posts = await stubFeedback(page);
+    let detailDown = true;
+    await page.route(
+      (url) => url.pathname === "/api/config",
+      async (route) => {
+        const request = route.request();
+        if (
+          detailDown &&
+          request.method() === "PUT" &&
+          request.postDataJSON()?.key === "SWARM_ORG_ACQUISITION_DETAIL"
+        ) {
+          await route.fulfill({ status: 503, json: { error: "e2e: detail write down" } });
+          return;
+        }
+        await route.fallback();
+      },
+    );
+    await page.goto("/");
+    const card = page.getByRole("region", { name: "One quick question" });
+    await card.getByRole("radio", { name: "Other" }).click();
+    const where = card.getByLabel("Where? (optional)");
+    await where.fill("A friend's Discord");
+    const failed = page.waitForResponse(
+      (response) => response.status() === 503 && new URL(response.url()).pathname === "/api/config",
+    );
+    await card.getByRole("button", { name: "Send" }).click();
+    await failed;
+
+    // Nothing is stored or posted, and the typed text waits for a retry.
+    await expect(card.getByRole("button", { name: "Send" })).toBeEnabled();
+    await expect(where).toHaveValue("A friend's Discord");
+    let { configs } = await api.get<{ configs: ConfigRow[] }>("/api/config?scope=global");
+    expect(configs.some((row) => row.key.startsWith("SWARM_ORG_ACQUISITION_"))).toBe(false);
+    expect(posts).toEqual([]);
+
+    detailDown = false;
+    await card.getByRole("button", { name: "Send" }).click();
+    await expect(card).toBeHidden();
+    ({ configs } = await api.get<{ configs: ConfigRow[] }>("/api/config?scope=global"));
+    expect(configs.find((row) => row.key === "SWARM_ORG_ACQUISITION_SOURCE")?.value).toBe("other");
+    expect(configs.find((row) => row.key === "SWARM_ORG_ACQUISITION_DETAIL")?.value).toBe(
+      "A friend's Discord",
+    );
+    await expect.poll(() => posts.length).toBe(1);
+    expect(posts[0]?.message).toBe(
+      "[acquisition] source=other surface=home_card\nA friend's Discord",
+    );
+    // No clean.assertClean(): the stubbed 503 is the point of this test.
+  });
+
+  test("the feedback popup stops a paste at 120 characters in Where? and at 150 in the colleague text", async ({
+    page,
+    swarm,
+    clean,
+  }) => {
+    const posts = await stubFeedback(page);
+    // The fixture stores a fresh dismissal to keep the popup shut; this test wants it open.
+    await page.addInitScript(() => {
+      for (const key of Object.keys(localStorage)) {
+        if (key.startsWith("swarm:feedback-popup:")) localStorage.removeItem(key);
+      }
+    });
+    // A completed workflow run is one of the popup's triggers.
+    await page.route(`${swarm.apiUrl}/status`, async (route) => {
+      const response = await route.fetch();
+      const body = await response.json();
+      body.instance = { ...(body.instance ?? {}), workflow_runs_completed: 1 };
+      await route.fulfill({ response, json: body });
+    });
+    await page.goto("/");
+    const popup = page.locator("[data-feedback-popup]");
+    await popup.getByRole("button", { name: "9 out of 10" }).click();
+    await popup.getByRole("radio", { name: "Other" }).last().click();
+    // insertText is a paste's input path: the browser applies maxlength to it.
+    const where = popup.getByRole("textbox", { name: "Where?" });
+    await where.focus();
+    await page.keyboard.insertText("x".repeat(121));
+    await expect(where).toHaveValue("x".repeat(120));
+    const colleague = popup.getByRole("textbox", { name: "What would you tell a colleague?" });
+    await colleague.focus();
+    await page.keyboard.insertText("y".repeat(151));
+    await expect(colleague).toHaveValue("y".repeat(150));
+    await expect(popup.getByText("150/150")).toBeVisible();
+    await popup.getByRole("button", { name: "Submit" }).click();
+    await expect
+      .poll(() => posts.map((post) => post.message))
+      .toEqual(
+        expect.arrayContaining([
+          `[acquisition] source=other surface=feedback\n${"x".repeat(120)}`,
+          "y".repeat(150),
+        ]),
+      );
+    await clean.assertClean();
+  });
+
   test("the setup step stores Other with its text and posts both", async ({ page, api, clean }) => {
     const posts = await stubFeedback(page);
     const releaseUsers = await holdRequests(page, "GET", "/api/users");

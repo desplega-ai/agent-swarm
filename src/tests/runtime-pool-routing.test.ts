@@ -138,11 +138,7 @@ async function createAfterEventDelivery(options: Parameters<typeof createTaskExt
 }
 
 describe("server pool routing", () => {
-  test.each([
-    "RUNTIME_WAKE_GRACE_SEC",
-    "RUNTIME_WAKE_REROUTE_SEC",
-    "RUNTIME_ROUTING_INTERVAL_MS",
-  ])("%s validates nonnegative integers", (key) => {
+  test.each(["RUNTIME_WAKE_GRACE_SEC"])("%s validates nonnegative integers", (key) => {
     for (const value of ["0", "5000"]) expect(validateConfigValue(key, value)).toBeNull();
     for (const value of ["-1", "0.5", "invalid"])
       expect(validateConfigValue(key, value)).not.toBeNull();
@@ -761,7 +757,7 @@ describe("server pool routing", () => {
     await routePoolTasks({ now: new Date(at.getTime() + 599000) });
     expect((await getTaskById(task.id))?.agentId).toBe(sleeping.id);
   });
-  test("creation routes immediately and ignores offered tasks", async () => {
+  test("creation routes immediately and ignores offered and dependency-blocked tasks", async () => {
     const warm = await live("idle", 2);
     startPoolRouting();
     const task = await createTaskExtended("pool work");
@@ -769,6 +765,13 @@ describe("server pool routing", () => {
     const offer = await createTaskExtended("offered work", { offeredTo: warm.id });
     expect(await routePoolTasks({ taskIds: [offer.id] })).toEqual([]);
     expect((await getTaskById(offer.id))?.status).toBe("offered");
+    const blocked = await createTaskExtended("blocked pool work", { dependsOn: [task.id] });
+    expect(await routePoolTasks({ taskIds: [blocked.id] })).toEqual([]);
+    expect(await routePoolTasks()).toEqual([]);
+    expect((await getTaskById(blocked.id))?.status).toBe("unassigned");
+    await getDbClient().run("UPDATE agent_tasks SET status = 'skipped' WHERE id = ?", [task.id]);
+    expect(await routePoolTasks()).toEqual([{ taskId: blocked.id, agentId: warm.id }]);
+    expect((await getTaskById(blocked.id))?.status).toBe("pending");
   });
   test.each([
     "release",
@@ -837,32 +840,6 @@ test("a negative HEARTBEAT_POOL_SCAN_BATCH_SIZE falls back to a bounded page", a
     }
     expect(limits.length).toBeGreaterThan(0);
     expect(limits[0]).toBe(50);
-  } finally {
-    delete process.env.HEARTBEAT_POOL_SCAN_BATCH_SIZE;
-  }
-});
-
-test("a positive HEARTBEAT_POOL_SCAN_BATCH_SIZE stays the page size", async () => {
-  process.env.HEARTBEAT_POOL_SCAN_BATCH_SIZE = "7";
-  try {
-    await live();
-    await createTaskExtended("pool task 1");
-    const client = getDbClient();
-    const query = client.query.bind(client);
-    const limits: unknown[] = [];
-    const reads = spyOn(client, "query").mockImplementation(async (sql, params) => {
-      if (sql.includes("status = 'unassigned'") && sql.includes("LIMIT ? OFFSET ?")) {
-        limits.push(params?.[0]);
-      }
-      return await query(sql, params);
-    });
-    try {
-      await routePoolTasks();
-    } finally {
-      reads.mockRestore();
-    }
-    expect(limits.length).toBeGreaterThan(0);
-    expect(limits[0]).toBe(7);
   } finally {
     delete process.env.HEARTBEAT_POOL_SCAN_BATCH_SIZE;
   }

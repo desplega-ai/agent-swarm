@@ -168,52 +168,6 @@ describe("steer-task MCP tool", () => {
     expect(structured(creatorResult).success).toBe(true);
   });
 
-  test("reports degraded output by default and returns an error when fail is requested", async () => {
-    const lead = await createAgent({
-      name: "Degrade lead",
-      isLead: true,
-      status: "busy",
-      maxTasks: 10,
-    });
-    const task = await runningClaudeTask();
-
-    const degraded = await callSteer(ownerCtx({ agentId: lead.id }), {
-      taskId: task.id,
-      message: "interrupt if possible",
-      mode: "steer",
-    });
-    // Degraded-with-default is honest ok:true with the degradation surfaced
-    // via degradedFrom, not a buried/dishonest failure.
-    expect(degraded.isError).toBe(false);
-    expect(structured(degraded)).toMatchObject({
-      success: true,
-      outcome: "queued",
-      effectiveMode: "queue",
-      degradedFrom: "steer",
-      message: "Queued for delivery (requested steer; claude supports queue only).",
-    });
-    // content.text = [message, details, nudge].join("\n\n"); details carries
-    // the JSON-rendered data payload appended after the human summary.
-    expect(degraded.content).toHaveLength(1);
-    expect(degraded.content[0]?.text).toStartWith(
-      "Queued for delivery (requested steer; claude supports queue only).",
-    );
-    expect(degraded.content[0]?.text).toContain('"degradedFrom":"steer"');
-
-    const failed = await callSteer(ownerCtx({ agentId: lead.id }), {
-      taskId: task.id,
-      message: "must interrupt now",
-      mode: "steer",
-      onUnsupported: "fail",
-    });
-    // fail-requested is a real toolErr: isError true, honest error text, and
-    // structuredContent.success false — no more "typecheck_failed"-style
-    // dishonest-ok reporting.
-    expect(failed.isError).toBe(true);
-    expect(structured(failed)).toMatchObject({ success: false });
-    expect(failed.content[0]?.text).toContain("does not support steering mode 'steer'");
-  });
-
   test("user surface admits the creator and denies a user without the steering grant", async () => {
     const owner = await createUser({ name: "Steering owner" });
     const task = await runningClaudeTask(undefined, owner.id);

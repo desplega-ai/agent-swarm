@@ -349,12 +349,13 @@ export function legacySessionSummaryQuery(opts: SessionFilters = {}): SqlFragmen
 
 /** One page of the session list: root rows with their summary columns (see the repository). */
 export function listSessionPageRows<T>(
-  opts: SessionFilters & { triage?: string; limit?: number; offset?: number },
+  opts: SessionFilters & { triage?: string; limit?: number; offset?: number; slim?: boolean },
 ): Promise<T[]> {
   return sessionsRepo().listSessionPage<T>(treeRules(), summarySpec(opts), {
     snoozeFirst: opts.triage === "later",
     limit: opts.limit ?? 25,
     offset: opts.offset ?? 0,
+    slim: opts.slim,
   });
 }
 

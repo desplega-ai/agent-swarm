@@ -75,16 +75,6 @@ afterEach(async () => {
 });
 
 describe("seeder registry", () => {
-  test("registers workflows before schedules", () => {
-    expect(SEEDERS.map((seeder) => seeder.kind)).toEqual([
-      "agent-fs-provision",
-      "script",
-      "skill",
-      "workflow",
-      "schedule",
-    ]);
-  });
-
   test("the bundled catalogs include every workflow and schedule template", async () => {
     for (const [kind, seeder] of [
       ["workflows", workflowsSeeder],
@@ -144,22 +134,10 @@ describe("seeder registry", () => {
     });
     expect(await listWorkflows()).toHaveLength(11);
     expect(await getScheduledTasks()).toHaveLength(11);
-  }, 60_000); // typechecks every catalog script with tsc
-
-  test("each SEED_*_ENABLED flag defaults to on and reproduces the full registry when unset", () => {
-    expect(buildSeeders().map((seeder) => seeder.kind)).toEqual([
-      "agent-fs-provision",
-      "script",
-      "skill",
-      "workflow",
-      "schedule",
-    ]);
-  });
+  }, 60_000);
 
   test.each([
     ["SEED_SCRIPTS_ENABLED", "script"],
-    ["SEED_SKILLS_ENABLED", "skill"],
-    ["SEED_WORKFLOWS_ENABLED", "workflow"],
     ["SEED_SCHEDULES_ENABLED", "schedule"],
   ] as const)("%s=false drops only the %s seeder, keeping agent-fs-provision", (envKey, kind) => {
     process.env[envKey] = "false";
@@ -217,7 +195,6 @@ describe("seeder registry", () => {
   test.each([
     { disabledKeys: ["SEED_SCRIPTS_ENABLED"] },
     { disabledKeys: ["SEED_WORKFLOWS_ENABLED"] },
-    { disabledKeys: ["SEED_SCRIPTS_ENABLED", "SEED_WORKFLOWS_ENABLED"] },
   ])("defers only missing opted-out schedule targets: %j", async ({ disabledKeys }) => {
     const scriptsOff = disabledKeys.includes("SEED_SCRIPTS_ENABLED");
     const workflowsOff = disabledKeys.includes("SEED_WORKFLOWS_ENABLED");

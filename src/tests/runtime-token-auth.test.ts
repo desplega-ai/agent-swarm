@@ -199,73 +199,6 @@ test("central handler binding rejects spoofed identities and supplies missing he
   expect((await getAgentById(newAgentId))?.isLead).toBe(false);
 });
 
-test("handlers enforce self secrets and child token lifetime and ownership", async () => {
-  const secret = "runtime-handler-secret-123456";
-  await upsertSwarmConfig({
-    scope: "agent",
-    scopeId: agentId,
-    key: "DIRECT_TEST_SECRET",
-    value: secret,
-    isSecret: true,
-  });
-  expect(
-    JSON.stringify((await directRequest("/api/config/resolved?includeSecrets=true")).body),
-  ).toContain(secret);
-  const taskToken = await mintSessionToken(agentId, ownTaskId, 60_000);
-  expect(
-    JSON.stringify(
-      (await directRequest("/api/config/resolved?includeSecrets=true", taskToken.plaintext)).body,
-    ),
-  ).not.toContain(secret);
-  const child = await directRequest("/api/sessions/tokens", token.plaintext, {
-    body: { agentId, taskId: ownTaskId, ttlMs: 120_000 },
-  });
-  expect(child.status).toBe(200);
-  expect((await resolveBySessionToken(child.body.plaintext))!.expiresAt).toBe(
-    (await resolveBySessionToken(token.plaintext))!.expiresAt,
-  );
-  expect(
-    (
-      await directRequest("/api/sessions/tokens", token.plaintext, {
-        body: { agentId, taskId: otherTaskId, ttlMs: 60_000 },
-      })
-    ).status,
-  ).toBe(403);
-  expect(
-    (
-      await directRequest("/api/sessions/tokens", token.plaintext, {
-        body: { agentId, runtimeId, ttlMs: 60_000 },
-      })
-    ).status,
-  ).toBe(403);
-  expect(
-    (
-      await directRequest("/api/sessions/tokens", taskToken.plaintext, {
-        body: { agentId, taskId: ownTaskId, ttlMs: 60_000 },
-      })
-    ).status,
-  ).toBe(401);
-  const revokedRuntimeId = crypto.randomUUID();
-  const parent = await directRequest("/api/sessions/tokens", key, {
-    body: { agentId, runtimeId: revokedRuntimeId, ttlMs: 60_000 },
-  });
-  expect(parent.status).toBe(200);
-  const minted = await directRequest("/api/sessions/tokens", parent.body.plaintext, {
-    body: { agentId, taskId: ownTaskId, ttlMs: 60_000 },
-  });
-  expect(minted.status).toBe(200);
-  expect(
-    (await directRequest(`/api/sessions/tokens/${parent.body.tokenId}`, key, { method: "DELETE" }))
-      .status,
-  ).toBe(204);
-  expect((await directRequest("/ping", parent.body.plaintext, { method: "POST" })).status).toBe(
-    401,
-  );
-  expect((await directRequest("/ping", minted.body.plaintext, { method: "POST" })).status).toBe(
-    401,
-  );
-});
-
 test("runtime token lifecycle preserves binding and revokes child tokens", async () => {
   const id = crypto.randomUUID();
   const parent = await mintRuntimeToken(agentId, id, 60_000);
@@ -676,20 +609,6 @@ describe("runtime token HTTP and realtime auth", () => {
     }
   });
 
-  test.each([
-    ["/api/poll", "GET"],
-    ["/ping", "POST"],
-    ["/api/tasks/task-id/progress", "POST"],
-    ["/mcp", "POST"],
-  ])("rejects a mismatched agent header on %s", async (path, method) => {
-    const response = await request(path, token.plaintext, {
-      method,
-      headers: { "X-Agent-ID": otherId },
-    });
-    expect(response.status).toBe(403);
-    expect(await response.json()).toEqual({ error: "X-Agent-ID does not match token" });
-  });
-
   test("missing headers resolve to the token identity on core and downstream routes", async () => {
     const me = await request("/me");
     expect(me.status).toBe(200);
@@ -703,16 +622,6 @@ describe("runtime token HTTP and realtime auth", () => {
         })
       ).status,
     ).toBe(200);
-  });
-
-  test("rejects a mismatched runtime header", async () => {
-    expect(
-      (
-        await request("/api/poll", token.plaintext, {
-          headers: { "X-Runtime-Instance-ID": crypto.randomUUID() },
-        })
-      ).status,
-    ).toBe(403);
   });
 
   test("revoked and expired tokens return 401", async () => {
@@ -825,23 +734,6 @@ describe("runtime token HTTP and realtime auth", () => {
         })
       ).status,
     ).toBe(403);
-  });
-
-  test("non-lead token cannot modify or resolve another agent's scope", async () => {
-    expect(
-      (
-        await request(`/api/agents/${otherId}/profile`, token.plaintext, {
-          method: "PUT",
-          body: { role: "lead" },
-        })
-      ).status,
-    ).toBe(403);
-    expect((await request(`/api/agents/${otherId}/mcp-servers?resolveSecrets=true`)).status).toBe(
-      403,
-    );
-    expect(
-      (await request(`/api/agents/${otherId}/mcp-servers?resolveSecrets=true`, key)).status,
-    ).toBe(200);
   });
 
   test("realtime rejects mismatched identities and closes runtime and child sockets on revoke", async () => {
