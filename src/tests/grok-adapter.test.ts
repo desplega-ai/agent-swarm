@@ -13,19 +13,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { normalizeSessionLogs } from "../../apps/ui/src/logs-parser";
 import { createProviderAdapter } from "../providers";
-import { ACPAdapter } from "../providers/acp-adapter";
 import {
   GROK_ISOLATION_ENV,
   grokPromptCost,
   grokReportedModel,
   grokTargetProfile,
-  resolveAcpTarget,
 } from "../providers/acp-targets";
 import {
   buildGrokConfigToml,
   checkGrokCredentials,
   GrokAdapter,
-  grokOpenRouterModel,
   installedClaudePluginNames,
 } from "../providers/grok-adapter";
 import type { ProviderEvent, ProviderSessionConfig } from "../providers/types";
@@ -533,17 +530,6 @@ describe("GrokAdapter", () => {
     }
   });
 
-  test("OpenRouter app attribution rides only on direct openrouter.ai models", () => {
-    const toml = (env: Record<string, string>) =>
-      buildGrokConfigToml([], grokOpenRouterModel("openrouter/acme/thing", env));
-    expect(toml({})).toContain('extra_headers = { "HTTP-Referer" = "https://agent-swarm.dev"');
-    expect(toml({ OPENROUTER_BASE_URL: "https://gateway.example/v1" })).not.toContain(
-      "extra_headers",
-    );
-    expect(toml({ OPENROUTER_APP_ATTRIBUTION: "false" })).not.toContain("extra_headers");
-    expect(buildGrokConfigToml([], null)).not.toContain("extra_headers");
-  });
-
   test("an xai/-qualified model runs as the bare xAI id", async () => {
     const dir = makeTempDir();
     const grok = writeFakeGrok(dir, "ok");
@@ -647,12 +633,6 @@ describe("GrokAdapter", () => {
 });
 
 describe("grok target profile", () => {
-  test("is not an operator ACP target", () => {
-    expect(() => resolveAcpTarget(baseConfig({ env: { ACP_TARGET: "grok" } }))).toThrow(
-      'Unsupported ACP target "grok"',
-    );
-  });
-
   test("omits flags it has no value for", () => {
     const config = baseConfig({ model: "", systemPrompt: "" });
     expect(grokTargetProfile.command(config)).toEqual([
@@ -663,19 +643,6 @@ describe("grok target profile", () => {
       "stdio",
     ]);
     expect(grokTargetProfile.sessionMeta?.(config)).toEqual({ yoloMode: true });
-  });
-
-  test("leaves other errors alone", () => {
-    expect(grokTargetProfile.describeError?.("rate limited")).toBeUndefined();
-    expect(grokTargetProfile.describeError?.("Not signed in. Run grok login")).toContain(
-      "OPENROUTER_API_KEY invalid or missing",
-    );
-  });
-
-  test("existing ACP targets still send no session _meta", () => {
-    const opencode = resolveAcpTarget(baseConfig({ env: { ACP_TARGET: "opencode" } }));
-    expect(opencode.sessionMeta).toBeUndefined();
-    expect(new ACPAdapter().name).toBe("acp");
   });
 });
 

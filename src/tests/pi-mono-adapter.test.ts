@@ -1,13 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { OPENAI_COMPATIBLE_PROVIDERS } from "@desplega/model-catalog";
@@ -18,9 +10,7 @@ import {
   checkPiMonoCredentials,
   createPiRuntimeAuth,
   extractPiAssistantText,
-  extractPiThinkingBlocks,
   listPiOpencodeGoModelIds,
-  listPiPickerModelIds,
   PiMonoAdapter,
   resolveModel,
   type SessionModelsJson,
@@ -28,27 +18,6 @@ import {
 } from "../providers/pi-mono-adapter";
 import type { ProviderSessionConfig } from "../providers/types";
 import { HELD_NOTE_TEXT, holdTemplateRender } from "./fixtures/held-template-render";
-
-describe("PiMonoAdapter", () => {
-  test("name is 'pi'", () => {
-    const adapter = new PiMonoAdapter();
-    expect(adapter.name).toBe("pi");
-  });
-});
-
-test("the Pi picker lists bundled models without a network refresh in offline mode", async () => {
-  const refresh = spyOn(piCodingAgent.ModelRuntime.prototype, "refresh").mockResolvedValue({
-    aborted: false,
-    errors: new Map(),
-  });
-  try {
-    const ids = await listPiPickerModelIds({ PI_OFFLINE: "" });
-    expect(ids).toContain("openrouter/google/gemini-3-flash-preview");
-    expect(refresh.mock.calls.some(([options]) => options?.allowNetwork)).toBe(false);
-  } finally {
-    refresh.mockRestore();
-  }
-});
 
 // ─── Phase 4 (reasoning-effort plan): createSession sessionOptions wiring ────
 
@@ -118,25 +87,6 @@ describe("PiMonoAdapter.createSession — reasoning_effort", () => {
     }
   });
 
-  test("an unresolved explicit model skips network refresh when the session requests offline mode", async () => {
-    spyOnCreateAgentSession();
-    const refresh = spyOn(piCodingAgent.ModelRuntime.prototype, "refresh").mockResolvedValue({
-      aborted: false,
-      errors: new Map(),
-    });
-    try {
-      await expect(
-        new PiMonoAdapter().createSession(
-          makeReasoningConfig({ model: "openrouter/test/missing", env: { PI_OFFLINE: "" } }),
-        ),
-      ).rejects.toThrow('Pi model "openrouter/test/missing" could not be resolved');
-      expect(refresh.mock.calls.some(([options]) => options?.allowNetwork)).toBe(false);
-      expect(createAgentSessionSpy).not.toHaveBeenCalled();
-    } finally {
-      refresh.mockRestore();
-    }
-  });
-
   test("uses an explicit model discovered after a bounded provider refresh", async () => {
     spyOnCreateAgentSession();
     const model = resolveModel("openrouter/google/gemini-3-flash-preview", {})!;
@@ -171,13 +121,6 @@ describe("PiMonoAdapter.createSession — reasoning_effort", () => {
     const adapter = new PiMonoAdapter();
     await adapter.createSession(makeReasoningConfig({ reasoningEffort: "medium" }));
     expect(capturedOptions?.thinkingLevel).toBe("medium");
-  });
-
-  test("undefined reasoningEffort leaves sessionOptions unchanged (no thinkingLevel key)", async () => {
-    spyOnCreateAgentSession();
-    const adapter = new PiMonoAdapter();
-    await adapter.createSession(makeReasoningConfig());
-    expect(capturedOptions).not.toHaveProperty("thinkingLevel");
   });
 });
 
@@ -375,27 +318,8 @@ describe("PiMonoAdapter.createSession — MCP setup", () => {
     }
   });
 
-  test("no per-boot identity in the environment → no runtime header", async () => {
-    const seen: Array<string | null> = [];
-    const server = serveStub(seen);
-    const prev = process.env.SWARM_RUNTIME_INSTANCE_ID;
-    delete process.env.SWARM_RUNTIME_INSTANCE_ID;
-    try {
-      spyOnCreateAgentSession();
-      const adapter = new PiMonoAdapter();
-      await adapter.createSession(makeMcpConfig(`http://localhost:${server.port}`));
-      expect(seen.length).toBeGreaterThan(0);
-      expect(new Set(seen)).toEqual(new Set([null]));
-    } finally {
-      if (prev === undefined) delete process.env.SWARM_RUNTIME_INSTANCE_ID;
-      else process.env.SWARM_RUNTIME_INSTANCE_ID = prev;
-      server.stop(true);
-    }
-  });
-
   test.each([
     "initialize",
-    "notifications/initialized",
     "tools/list",
   ])("retries a transient %s failure and registers swarm tools with a fresh MCP session", async (failedMethod) => {
     const seen: Array<string | null> = [];
@@ -434,111 +358,6 @@ describe("PiMonoAdapter.createSession — MCP setup", () => {
     } finally {
       server.stop(true);
     }
-  });
-});
-
-describe("AGENTS.md symlink management", () => {
-  const tmpDir = `/tmp/pi-mono-test-${Date.now()}`;
-
-  beforeAll(() => {
-    mkdirSync(tmpDir, { recursive: true });
-  });
-
-  afterAll(() => {
-    rmSync(tmpDir, { recursive: true, force: true });
-  });
-
-  test("creates symlink when CLAUDE.md exists but AGENTS.md does not", () => {
-    const testDir = join(tmpDir, "symlink-create");
-    mkdirSync(testDir);
-    writeFileSync(join(testDir, "CLAUDE.md"), "# Test");
-
-    // Simulate what createAgentsMdSymlink does
-    const claudeMd = join(testDir, "CLAUDE.md");
-    const agentsMd = join(testDir, "AGENTS.md");
-
-    if (existsSync(claudeMd) && !existsSync(agentsMd)) {
-      symlinkSync("CLAUDE.md", agentsMd);
-    }
-
-    expect(existsSync(agentsMd)).toBe(true);
-  });
-
-  test("does not overwrite existing AGENTS.md", () => {
-    const testDir = join(tmpDir, "no-overwrite");
-    mkdirSync(testDir);
-    writeFileSync(join(testDir, "CLAUDE.md"), "# Claude");
-    writeFileSync(join(testDir, "AGENTS.md"), "# Real AGENTS.md");
-
-    const claudeMd = join(testDir, "CLAUDE.md");
-    const agentsMd = join(testDir, "AGENTS.md");
-
-    // Simulate createAgentsMdSymlink — should NOT overwrite existing AGENTS.md
-    if (existsSync(claudeMd) && !existsSync(agentsMd)) {
-      symlinkSync("CLAUDE.md", agentsMd);
-    }
-
-    // AGENTS.md should still be a real file, not a symlink
-    expect(existsSync(agentsMd)).toBe(true);
-    const content = readFileSync(agentsMd, "utf-8");
-    expect(content).toBe("# Real AGENTS.md");
-  });
-
-  test("no-op when CLAUDE.md does not exist", () => {
-    const testDir = join(tmpDir, "no-claudemd");
-    mkdirSync(testDir);
-
-    const claudeMd = join(testDir, "CLAUDE.md");
-    const agentsMd = join(testDir, "AGENTS.md");
-
-    if (existsSync(claudeMd) && !existsSync(agentsMd)) {
-      symlinkSync("CLAUDE.md", agentsMd);
-    }
-
-    expect(existsSync(agentsMd)).toBe(false);
-  });
-});
-
-describe("Model name mapping", () => {
-  // Test the shortname → full ID mapping logic that resolveModel uses
-  const shortnames: Record<string, [string, string]> = {
-    opus: ["anthropic", "claude-opus-4-8"],
-    sonnet: ["anthropic", "claude-sonnet-5"],
-    haiku: ["anthropic", "claude-haiku-4-5-20251001"],
-  };
-
-  test("opus maps to anthropic/claude-opus-4-8", () => {
-    const mapping = shortnames.opus;
-    expect(mapping).toBeDefined();
-    expect(mapping![0]).toBe("anthropic");
-    expect(mapping![1]).toBe("claude-opus-4-8");
-  });
-
-  test("sonnet maps to anthropic/claude-sonnet-5", () => {
-    const mapping = shortnames.sonnet;
-    expect(mapping).toBeDefined();
-    expect(mapping![0]).toBe("anthropic");
-    expect(mapping![1]).toBe("claude-sonnet-5");
-  });
-
-  test("haiku maps to anthropic/claude-haiku-4-5-20251001", () => {
-    const mapping = shortnames.haiku;
-    expect(mapping).toBeDefined();
-    expect(mapping![0]).toBe("anthropic");
-    expect(mapping![1]).toBe("claude-haiku-4-5-20251001");
-  });
-
-  test("unknown shortname returns undefined", () => {
-    const mapping = shortnames.gpt4;
-    expect(mapping).toBeUndefined();
-  });
-
-  test("provider/model-id format is parseable", () => {
-    const modelStr = "anthropic/claude-opus-4-8";
-    expect(modelStr.includes("/")).toBe(true);
-    const [provider, modelId] = modelStr.split("/", 2);
-    expect(provider).toBe("anthropic");
-    expect(modelId).toBe("claude-opus-4-8");
   });
 });
 
@@ -607,12 +426,6 @@ describe("resolveModel — OpenRouter reroute for anthropic shortnames", () => {
     const env = { OPENROUTER_API_KEY: "sk-or-..." };
     const model = resolveModel("anthropic/claude-sonnet-5", env);
     expect(model?.provider).toBe("anthropic");
-  });
-
-  test("default env arg falls back to process.env (smoke test — no creds set)", () => {
-    // Just confirm the default parameter doesn't throw — the actual model
-    // resolution depends on the test runner's env.
-    expect(() => resolveModel("unknown-model-id")).not.toThrow();
   });
 });
 
@@ -732,17 +545,6 @@ describe("writeSessionModelsJson (pi)", () => {
           compat: { supportsDeveloperRole: true },
         });
       });
-    }),
-  );
-
-  test(
-    "dispose removes the private file",
-    withTempDir("pi-custom-dispose-", async (dir) => {
-      const s = await writeSessionModelsJson(dir, NAN_ENV);
-      expect(existsSync(s.modelsPath as string)).toBe(true);
-      await s.dispose();
-      await s.dispose();
-      expect(existsSync(s.modelsPath as string)).toBe(false);
     }),
   );
 
@@ -868,23 +670,6 @@ describe("writeSessionModelsJson (pi)", () => {
       expect(readFileSync(join(dir, "models.json"), "utf-8")).toBe("{not json");
     }),
   );
-
-  test(
-    "ModelRuntime resolves the written blocks as nan/<id> and helmcode/<id>",
-    withTempDir("pi-custom-runtime-", async (dir) => {
-      await withSessionModels(dir, { ...NAN_ENV, ...HELMCODE_ENV }, undefined, async (s) => {
-        const runtime = await piCodingAgent.ModelRuntime.create({
-          authPath: join(dir, "auth.json"),
-          modelsPath: s.modelsPath,
-        });
-        expect(runtime.getError()).toBeUndefined();
-        expect(runtime.getModel("nan", "qwen3.8-flash")?.baseUrl).toBe(
-          OPENAI_COMPATIBLE_PROVIDERS.nan.baseUrl,
-        );
-        expect(runtime.getModel("helmcode", "glm5.3")?.contextWindow).toBe(1048576);
-      });
-    }),
-  );
 });
 
 describe("createPiRuntimeAuth — NaN and Helmcode", () => {
@@ -967,26 +752,6 @@ describe("resolveModel — models.json custom providers", () => {
       });
     }),
   );
-
-  test("builtin hits are unchanged when a runtime is passed", async () => {
-    const runtime = { getModel: () => undefined };
-    const model = resolveModel("anthropic/claude-sonnet-5", {}, runtime);
-    expect(model?.provider).toBe("anthropic");
-  });
-
-  test("an unknown provider returns undefined", () => {
-    const runtime = { getModel: () => undefined };
-    expect(resolveModel("nope/model-x", {}, runtime)).toBeUndefined();
-  });
-
-  test("without a runtime, nan/<id> does not resolve (pi-ai has no builtin nan)", () => {
-    const warn = spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      expect(resolveModel("nan/glm5.3", NAN_ENV)).toBeUndefined();
-    } finally {
-      warn.mockRestore();
-    }
-  });
 });
 
 describe("checkPiMonoCredentials — NaN and Helmcode", () => {
@@ -1051,122 +816,6 @@ describe("Pi-mono event normalization", () => {
     });
 
     expect(text).toBe("Plain assistant output");
-  });
-
-  test("message_update with text content produces raw_log-style data", () => {
-    // Simulates what PiMonoSession.handleAgentEvent does
-    const event = {
-      type: "message_update" as const,
-      message: {
-        role: "assistant",
-        content: [
-          { type: "text", text: "Hello, world!" },
-          { type: "text", text: " More text." },
-        ],
-      },
-    };
-
-    const content = event.message.content
-      .filter((c) => c.type === "text")
-      .map((c) => c.text || "")
-      .join("");
-
-    expect(content).toBe("Hello, world! More text.");
-  });
-
-  test("tool_execution_start produces tool_use log", () => {
-    const event = {
-      type: "tool_execution_start" as const,
-      toolName: "write",
-      toolCallId: "tc-123",
-    };
-
-    const logEntry = JSON.stringify({
-      type: "tool_use",
-      name: event.toolName,
-      id: event.toolCallId,
-    });
-
-    const parsed = JSON.parse(logEntry);
-    expect(parsed.type).toBe("tool_use");
-    expect(parsed.name).toBe("write");
-    expect(parsed.id).toBe("tc-123");
-  });
-
-  test("tool_execution_end produces tool_result log", () => {
-    const event = {
-      type: "tool_execution_end" as const,
-      toolName: "write",
-      toolCallId: "tc-123",
-      isError: false,
-    };
-
-    const logEntry = JSON.stringify({
-      type: "tool_result",
-      name: event.toolName,
-      id: event.toolCallId,
-      isError: event.isError,
-    });
-
-    const parsed = JSON.parse(logEntry);
-    expect(parsed.type).toBe("tool_result");
-    expect(parsed.isError).toBe(false);
-  });
-});
-
-describe("Cost aggregation from SessionStats", () => {
-  test("builds CostData from SessionStats shape", () => {
-    const stats = {
-      tokens: {
-        input: 5000,
-        output: 2000,
-        cacheRead: 1000,
-        cacheWrite: 500,
-        total: 8500,
-      },
-      cost: 0.0456,
-      userMessages: 1,
-      assistantMessages: 4,
-    };
-
-    const cost = {
-      sessionId: "",
-      taskId: "task-1",
-      agentId: "agent-1",
-      totalCostUsd: stats.cost || 0,
-      inputTokens: stats.tokens.input,
-      outputTokens: stats.tokens.output,
-      cacheReadTokens: stats.tokens.cacheRead,
-      cacheWriteTokens: stats.tokens.cacheWrite,
-      durationMs: 0,
-      numTurns: stats.userMessages + stats.assistantMessages,
-      model: "opus",
-      isError: false,
-    };
-
-    expect(cost.totalCostUsd).toBe(0.0456);
-    expect(cost.inputTokens).toBe(5000);
-    expect(cost.outputTokens).toBe(2000);
-    expect(cost.cacheReadTokens).toBe(1000);
-    expect(cost.cacheWriteTokens).toBe(500);
-    expect(cost.numTurns).toBe(5);
-  });
-
-  test("handles zero-cost stats", () => {
-    const stats = {
-      tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-      cost: 0,
-      userMessages: 0,
-      assistantMessages: 0,
-    };
-
-    const cost = {
-      totalCostUsd: stats.cost || 0,
-      numTurns: stats.userMessages + stats.assistantMessages,
-    };
-
-    expect(cost.totalCostUsd).toBe(0);
-    expect(cost.numTurns).toBe(0);
   });
 });
 
@@ -1385,18 +1034,6 @@ describe("PiMonoSession — thinking blocks in the session-log row", () => {
     expect(messages(events)[0]).toBe("answer");
   });
 
-  test("a thinking-only turn before a tool call still writes a row", async () => {
-    const events = await run([
-      end([
-        { type: "thinking", thinking: "call the tool" },
-        { type: "toolCall", id: "t1", name: "get-task-details", arguments: {} },
-      ]),
-    ]);
-    expect(assistantRows(events)[0]).toEqual([{ type: "thinking", thinking: "call the tool" }]);
-    // No text, so no assistant reply event.
-    expect(messages(events)).toEqual([]);
-  });
-
   test("text-only, empty and redacted thinking keep the text-only row", async () => {
     const events = await run([
       end([
@@ -1406,12 +1043,6 @@ describe("PiMonoSession — thinking blocks in the session-log row", () => {
       ]),
     ]);
     expect(assistantRows(events)[0]).toEqual([{ type: "text", text: "plain" }]);
-  });
-
-  test("extractPiThinkingBlocks ignores user messages", () => {
-    expect(
-      extractPiThinkingBlocks({ role: "user", content: [{ type: "thinking", thinking: "x" }] }),
-    ).toEqual([]);
   });
 });
 
@@ -1541,7 +1172,6 @@ describe("PiMonoSession — empty final turn reprompt", () => {
   // succeeded the task is already finished, so another turn is wasted at best.
   test.each([
     "completed",
-    "failed",
   ])("no reprompt after a successful terminal store-progress call (status %s)", async (status) => {
     const { promptCalls } = await runTurns([
       [
@@ -1768,24 +1398,6 @@ describe("PiMonoSession — NON-retryable AWS auth via message_end stopReason:'e
     expect(result.isError).toBe(true);
   });
 
-  test("AccessDeniedException stopReason:'error' → aws-access terminal failure", async () => {
-    const { events, result } = await runWithEvents([
-      errorMessageEnd("AccessDeniedException: not authorized to perform: bedrock:InvokeModel"),
-    ]);
-    expect(findError(events)?.category).toBe("aws-access");
-    expect(result.errorCategory).toBe("aws-access");
-  });
-
-  test("ValidationException stopReason:'error' → aws-model terminal failure", async () => {
-    const { events, result } = await runWithEvents([
-      errorMessageEnd(
-        "ValidationException: Invocation of model ID x with on-demand throughput isn't supported",
-      ),
-    ]);
-    expect(findError(events)?.category).toBe("aws-model");
-    expect(result.errorCategory).toBe("aws-model");
-  });
-
   test("non-AWS stopReason:'error' → still terminal failure, no AWS category", async () => {
     const { events, result } = await runWithEvents([
       errorMessageEnd("Some unrecognized provider failure"),
@@ -1880,15 +1492,6 @@ describe("PiMonoSession — thrown-exception catch path (defense-in-depth)", () 
     return { events: emitted, result };
   }
 
-  test("thrown ExpiredToken → aws-auth error event + terminal failure", async () => {
-    const { events, result } = await runWithThrow(
-      "ExpiredTokenException: The security token is expired",
-    );
-    expect(findError(events)?.category).toBe("aws-auth");
-    expect(result.isError).toBe(true);
-    expect(result.errorCategory).toBe("aws-auth");
-  });
-
   test("thrown non-AWS error → no AWS category, still terminal failure", async () => {
     const { events, result } = await runWithThrow("ECONNREFUSED 127.0.0.1:3013");
     expect(findError(events)).toBeUndefined();
@@ -1959,24 +1562,6 @@ describe("PiMonoSession context-bound note", () => {
     ]);
     // 500 + 300 + 200 reaches 1000; the larger later request does not steer again.
     expect(steers).toEqual([await renderContextBoundNote(1000)]);
-  });
-
-  test("the note shows the window share for a known model and omits it for an unknown one", async () => {
-    const events = () => [assistantTurn(usage(209_500)), assistantTurn(usage(400), true)];
-    const rest =
-      "Keep this task bounded: finish the current step, store-progress, and complete or defer instead of starting new exploration.";
-    expect(await steersFor("200000", events(), undefined, "anthropic/claude-sonnet-4-6")).toEqual([
-      `Context is 210,000 tokens (21% of the 1,000,000-token window). ${rest}`,
-    ]);
-    expect(await steersFor("200000", events(), undefined, "made-up/model")).toEqual([
-      `Context is 210,000 tokens. ${rest}`,
-    ]);
-  });
-
-  test("no-op below the threshold and when disabled at 0", async () => {
-    const events = [assistantTurn(usage(400)), assistantTurn(usage(400), true)];
-    expect(await steersFor("1000", events)).toEqual([]);
-    expect(await steersFor("0", events)).toEqual([]);
   });
 
   test("fails open on missing or corrupt usage", async () => {

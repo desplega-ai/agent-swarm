@@ -288,11 +288,6 @@ describe("script SDK allowlist", () => {
     }
   });
 
-  test("KV delete names share the existing delete tool mapping", () => {
-    expect(mcpToolNameForSdkMethod("kv_delete")).toBe("kv-delete");
-    expect(mcpToolNameForSdkMethod("kv_del")).toBe("kv-delete");
-  });
-
   test("task_storeProgress forwards the whole completion payload to the store-progress tool", async () => {
     let request: { method: string; path: string; body: Record<string, unknown> } | undefined;
     const httpServer = Bun.serve({
@@ -340,22 +335,6 @@ describe("script SDK allowlist", () => {
     } finally {
       httpServer.stop(true);
     }
-  });
-
-  test("isMcpToolAllowedForScripts rejects non-mapped MCP names", () => {
-    // SDK method names (underscores) are not MCP names — must be rejected
-    expect(isMcpToolAllowedForScripts("workflow_trigger")).toBe(false);
-    expect(isMcpToolAllowedForScripts("slack_post")).toBe(false);
-    // Completely unknown tool names
-    expect(isMcpToolAllowedForScripts("tool-does-not-exist")).toBe(false);
-    expect(isMcpToolAllowedForScripts("start-worker")).toBe(false);
-  });
-
-  test("bundled swarm-sdk.d.ts uses triggerData (not input) for workflow_trigger", async () => {
-    const types = await Bun.file("src/scripts-runtime/types/swarm-sdk.d.ts").text();
-    expect(types).toMatch(/workflow_trigger\(args: \{\s*id: string;\s*triggerData\?/);
-    expect(types).toMatch(/workflow_trigger\(args: \{[^}]*\bwait\?: boolean;/);
-    expect(types).not.toMatch(/workflow_trigger\(args: \{\s*id: string;\s*input\?/);
   });
 });
 

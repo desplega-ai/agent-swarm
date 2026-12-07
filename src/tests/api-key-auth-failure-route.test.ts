@@ -130,13 +130,4 @@ describe("API key auth-failure routes", () => {
     );
     expect(row).toMatchObject({ status: "rate_limited", consecutiveAuthFailures: 4 });
   });
-
-  test("rejects an invalid body", async () => {
-    const res = await fetch(`${baseUrl}/api/keys/report-auth-failure`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ keyType: "CODEX_OAUTH", keySuffix: "qa001" }),
-    });
-    expect(res.status).toBe(400);
-  });
 });

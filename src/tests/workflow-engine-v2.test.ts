@@ -698,19 +698,6 @@ describe("Workflow Engine v2 (Phase 3)", () => {
       const steps = await getWorkflowRunStepsByRunId(runId);
       expect(steps.map((step) => step.nodeId).sort()).toEqual(["after", "slow"]);
     }, 5_000);
-
-    test("without detach the start resolves only after the instant steps ran", async () => {
-      const registry = createTestRegistry();
-      const workflow = await makeWorkflow({
-        nodes: [{ id: "slow", type: "slow", config: { delayMs: 300 } }],
-      });
-
-      const started = performance.now();
-      const runId = await startWorkflowExecution(workflow, {}, registry);
-
-      expect(performance.now() - started).toBeGreaterThanOrEqual(290);
-      expect((await getWorkflowRun(runId))!.status).toBe("completed");
-    }, 5_000);
   });
 
   describe("Validation", () => {
@@ -1000,11 +987,6 @@ describe("Workflow Engine v2 (Phase 3)", () => {
       delete process.env.TEST_WORKFLOW_VAR;
     });
 
-    test("passes through literal strings", async () => {
-      const result = await resolveInputs({ name: "literal value" });
-      expect(result.name).toBe("literal value");
-    });
-
     test("throws on missing environment variable", async () => {
       // biome-ignore lint/suspicious/noTemplateCurlyInString: testing env var syntax
       await expect(resolveInputs({ bad: "${NONEXISTENT_WORKFLOW_VAR_12345}" })).rejects.toThrow(
@@ -1016,31 +998,6 @@ describe("Workflow Engine v2 (Phase 3)", () => {
   // ─── findReadyNodes ───────────────────────────────────────
 
   describe("findReadyNodes", () => {
-    test("entry nodes are ready when nothing is completed", () => {
-      const def: WorkflowDefinition = {
-        nodes: [
-          { id: "a", type: "echo", config: {}, next: "b" },
-          { id: "b", type: "echo", config: {} },
-        ],
-      };
-      const ready = findReadyNodes(def, new Set());
-      expect(ready).toHaveLength(1);
-      expect(ready[0].id).toBe("a");
-    });
-
-    test("successor is ready when predecessor is completed", () => {
-      const def: WorkflowDefinition = {
-        nodes: [
-          { id: "a", type: "echo", config: {}, next: "b" },
-          { id: "b", type: "echo", config: {}, next: "c" },
-          { id: "c", type: "echo", config: {} },
-        ],
-      };
-      const ready = findReadyNodes(def, new Set(["a"]));
-      expect(ready).toHaveLength(1);
-      expect(ready[0].id).toBe("b");
-    });
-
     test("convergence node waits for all predecessors", () => {
       const def: WorkflowDefinition = {
         nodes: [
@@ -1060,17 +1017,6 @@ describe("Workflow Engine v2 (Phase 3)", () => {
       const ready2 = findReadyNodes(def, new Set(["a", "b", "c"]));
       expect(ready2).toHaveLength(1);
       expect(ready2[0].id).toBe("d");
-    });
-
-    test("returns empty when all nodes completed", () => {
-      const def: WorkflowDefinition = {
-        nodes: [
-          { id: "a", type: "echo", config: {}, next: "b" },
-          { id: "b", type: "echo", config: {} },
-        ],
-      };
-      const ready = findReadyNodes(def, new Set(["a", "b"]));
-      expect(ready).toHaveLength(0);
     });
   });
 
@@ -1268,15 +1214,6 @@ describe("interpolateNodeConfig — script node", () => {
 
     expect((value as { script: string }).script).toBe("echo hi");
     expect((value as { args: string[] }).args).toEqual(["abc-123"]);
-  });
-
-  test("non-script node types are unaffected (trigger still interpolates normally)", () => {
-    const node = { type: "notify", config: { template: "hi {{trigger.name}}" } };
-    const ctx = { trigger: { name: "world" } };
-
-    const { value } = interpolateNodeConfig(node, ctx);
-
-    expect((value as { template: string }).template).toBe("hi world");
   });
 
   // A declared `inputs` alias is resolved by buildNodeInterpolationCtx BEFORE

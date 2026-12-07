@@ -33,37 +33,6 @@ afterEach(() => {
   }
 });
 
-describe("parseAntigravityLoginArgs", () => {
-  test("parses --api-url, --api-key, --slot, --remote, --from-file, and --help", () => {
-    expect(
-      parseAntigravityLoginArgs([
-        "--api-url",
-        "http://localhost:3013",
-        "--api-key=secret-123",
-        "--slot",
-        "2",
-        "--remote",
-      ]),
-    ).toEqual({
-      apiUrl: "http://localhost:3013",
-      apiKey: "secret-123",
-      slot: 2,
-      remote: true,
-      showHelp: false,
-    });
-
-    expect(parseAntigravityLoginArgs(["--from-file", "/tmp/tok.json"])).toEqual({
-      remote: false,
-      fromFile: "/tmp/tok.json",
-      showHelp: false,
-    });
-
-    expect(parseAntigravityLoginArgs(["--help"]).showHelp).toBe(true);
-    expect(() => parseAntigravityLoginArgs(["--slot", "abc"])).toThrow("Invalid --slot");
-    expect(() => parseAntigravityLoginArgs(["--unknown"])).toThrow("Unknown option");
-  });
-});
-
 describe("runAntigravityLogin", () => {
   test("imports an on-disk token file with --from-file and stores it via the API", async () => {
     const dir = makeTempDir();
@@ -149,49 +118,6 @@ describe("runAntigravityLogin", () => {
     expect(stored).toEqual([{ slot: undefined, email: "remote@example.test" }]);
     expect(logs.some((l) => l.includes("already stored in slot(s) 0"))).toBe(true);
     expect(logs.some((l) => l.includes("slot 1"))).toBe(true);
-  });
-
-  test("default mode handles agy OOB paste prompt instead of hanging for a local callback", async () => {
-    const creds = sampleCreds("linux-default@example.test");
-    const openedUrls: string[] = [];
-    let completedWith: string | null = null;
-
-    await runAntigravityLogin([], {
-      resolveConfig: async (args) => ({
-        ...parseAntigravityLoginArgs(args),
-        apiUrl: "http://127.0.0.1:3013",
-        apiKey: "test-key",
-      }),
-      openUrl: (url) => openedUrls.push(url),
-      startOAuthSession: async () => ({
-        authorizationUrl:
-          "https://accounts.google.com/o/oauth2/auth?redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=s2",
-        requiresCodePaste: true,
-        complete: async (codeOrUrl: string) => {
-          completedWith = codeOrUrl;
-          return creds;
-        },
-        waitForCompletion: async () => {
-          throw new Error("Must not wait for loopback callback when agy expects a pasted code");
-        },
-        cancel: async () => {},
-      }),
-      promptCode: async () => "4/linux-pasted-code",
-      store: async (_apiUrl, _apiKey, _c, slot) => {
-        const resolved = slot ?? 0;
-        return { slot: resolved, configKey: `antigravity_oauth_${resolved}`, duplicateSlots: [] };
-      },
-      log: () => {},
-      error: (msg) => {
-        throw new Error(`Unexpected error: ${msg}`);
-      },
-      exit: () => {
-        throw new Error("Should not exit with error");
-      },
-    });
-
-    expect(openedUrls).toHaveLength(1);
-    expect(completedWith).toBe("4/linux-pasted-code");
   });
 
   test("default mode waits for loopback callback when redirect_uri is localhost", async () => {

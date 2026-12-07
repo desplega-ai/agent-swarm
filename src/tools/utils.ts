@@ -273,9 +273,9 @@ export const swarmToolEnvelopeShape = {
 export const swarmToolOutputSchema = <S extends z.ZodRawShape>(dataShape?: S) =>
   z.looseObject({ ...swarmToolEnvelopeShape, ...(dataShape ?? ({} as S)) });
 
-export const SCRIPT_AUTHORING_NUDGE =
+const SCRIPT_AUTHORING_NUDGE =
   "Scripts must `export default async function (args, ctx)` — args FIRST, ctx second; run script-query-types (no name) for the full ctx/SDK type surface, and see the `swarm-scripts` skill for authoring patterns.";
-export const SCRIPT_RUN_TIMEOUT_NUDGE =
+const SCRIPT_RUN_TIMEOUT_NUDGE =
   "This one-off script timed out; use `launch-script-run` with bounded journaled steps for a durable run instead.";
 export const WORKFLOW_LONG_SCRIPT_TIMEOUT_NUDGE =
   "This workflow keeps a script node blocking for over two minutes; use `launch-script-run` with bounded journaled steps for durable one-off work instead.";

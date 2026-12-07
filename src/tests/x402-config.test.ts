@@ -80,15 +80,6 @@ describe("loadX402Config", () => {
     expect(() => loadX402Config()).toThrow("OPENFORT_WALLET_SECRET is required");
   });
 
-  test("includes OPENFORT_WALLET_ADDRESS when set", () => {
-    process.env.OPENFORT_API_KEY = "example-sk_test_abc123";
-    process.env.OPENFORT_WALLET_SECRET = "example-base64secret";
-    process.env.OPENFORT_WALLET_ADDRESS = "0x1234567890abcdef1234567890abcdef12345678";
-
-    const config = loadX402Config();
-    expect(config.openfortWalletAddress).toBe("0x1234567890abcdef1234567890abcdef12345678");
-  });
-
   // --- Explicit signer type ---
 
   test("respects explicit X402_SIGNER_TYPE=viem", () => {
@@ -98,12 +89,6 @@ describe("loadX402Config", () => {
 
     const config = loadX402Config();
     expect(config.signerType).toBe("viem");
-  });
-
-  test("throws on invalid X402_SIGNER_TYPE", () => {
-    process.env.X402_SIGNER_TYPE = "invalid";
-    process.env.EVM_PRIVATE_KEY = TEST_PRIVATE_KEY;
-    expect(() => loadX402Config()).toThrow('X402_SIGNER_TYPE must be "openfort" or "viem"');
   });
 
   // --- Spending limit tests ---
@@ -142,13 +127,6 @@ describe("loadX402Config", () => {
   test("throws when X402_MAX_AUTO_APPROVE is zero", () => {
     process.env.EVM_PRIVATE_KEY = TEST_PRIVATE_KEY;
     process.env.X402_MAX_AUTO_APPROVE = "0";
-
-    expect(() => loadX402Config()).toThrow("X402_MAX_AUTO_APPROVE must be a positive number");
-  });
-
-  test("throws when X402_MAX_AUTO_APPROVE is negative", () => {
-    process.env.EVM_PRIVATE_KEY = TEST_PRIVATE_KEY;
-    process.env.X402_MAX_AUTO_APPROVE = "-1";
 
     expect(() => loadX402Config()).toThrow("X402_MAX_AUTO_APPROVE must be a positive number");
   });

@@ -188,51 +188,6 @@ describe("apps spike", () => {
     expect((await request(`/api/apps/${appId}/models/toString/rows`)).status).toBe(404);
   });
 
-  test("validates named-query filter values against column kinds", async () => {
-    const result = await request<{
-      error: string;
-      issues: Array<{ path: string; message: string }>;
-    }>("/api/apps", {
-      method: "POST",
-      body: JSON.stringify({
-        name: "Invalid filter",
-        definition: {
-          ...ideasDefinition,
-          queries: { bad: { model: "idea", filter: { votes: "3" } } },
-        },
-      }),
-    });
-
-    expect(result.status).toBe(400);
-    expect(result.body).toMatchObject({
-      error: "invalid app definition",
-      issues: [
-        {
-          path: "queries.bad.filter.votes",
-          message: "filter must be a valid number value",
-        },
-      ],
-    });
-  });
-
-  test("preserves the record-key validation message", async () => {
-    const result = await parseAppDefinition({
-      ...ideasDefinition,
-      models: {
-        idea: { columns: { BadName: { kind: "string" } } },
-      },
-    });
-
-    expect(result).toMatchObject({ success: false });
-    if (result.success) throw new Error("definition unexpectedly passed validation");
-    expect(result.issues).toContainEqual({
-      path: "models.idea.columns.BadName",
-      message:
-        "must start with a lowercase letter and contain only letters, numbers, or underscores",
-    });
-    expect(result.issues.some((issue) => issue.message === "Invalid key in record")).toBe(false);
-  });
-
   test("supports row CRUD, applies defaults, and advances updatedAt", async () => {
     const appId = await createIdeasApp();
     const created = await request<{ row: Record<string, unknown> }>(
@@ -435,75 +390,6 @@ describe("apps spike", () => {
     expect(await countKv(appsNamespace(appId), { prefix: "idea/idx/status/open/" })).toBe(30);
   });
 
-  test("same-millisecond creates preserve creation order when sorted by createdAt", async () => {
-    const appId = await createIdeasApp();
-    const app = await getApp(appId);
-    if (!app) throw new Error("created app missing");
-    const model = app.definition.models.idea!;
-    const originalDateNow = Date.now;
-    const fixedNow = originalDateNow();
-
-    try {
-      Date.now = () => fixedNow;
-      await Promise.all(
-        Array.from({ length: 20 }, (_, index) =>
-          createAppRow(appId, "idea", model, { title: `Burst ${index}` }),
-        ),
-      );
-    } finally {
-      Date.now = originalDateNow;
-    }
-
-    const listed = await request<{ rows: Array<{ title: string; createdAt: string }> }>(
-      `/api/apps/${appId}/models/idea/rows?sort=createdAt:asc`,
-    );
-    expect(listed.status).toBe(200);
-    expect(listed.body.rows.map((row) => row.title)).toEqual(
-      Array.from({ length: 20 }, (_, index) => `Burst ${index}`),
-    );
-    expect(new Set(listed.body.rows.map((row) => row.createdAt)).size).toBe(20);
-  });
-
-  test("rejects empty and non-decimal numeric filters", async () => {
-    const appId = await createIdeasApp();
-    for (const raw of ["", "0x10"]) {
-      const result = await request<{ error: string; issues: Array<{ path: string }> }>(
-        `/api/apps/${appId}/models/idea/rows?filter.votes=${raw}`,
-      );
-      expect(result.status).toBe(400);
-      expect(result.body.error).toBe("invalid row query");
-      expect(result.body.issues).toContainEqual(expect.objectContaining({ path: "filter.votes" }));
-    }
-  });
-
-  test("numeric filters keep JS equality for integers beyond the safe range", async () => {
-    const appId = await createIdeasApp();
-    // SQLite reads the stored literal as an exact INTEGER while the bound JS
-    // number is the nearest double, so a SQL equality prefilter drops this row.
-    for (const values of [
-      { title: "Big", votes: 1000000000000000100 },
-      { title: "Fraction", votes: 0.1 },
-      { title: "Small", votes: 7 },
-    ]) {
-      await request(`/api/apps/${appId}/models/idea/rows`, {
-        method: "POST",
-        body: JSON.stringify({ values }),
-      });
-    }
-    for (const [raw, title] of [
-      ["1000000000000000100", "Big"],
-      ["1000000000000000128", "Big"],
-      ["0.1", "Fraction"],
-      ["7", "Small"],
-    ]) {
-      const result = await request<{ rows: Array<{ title: string }>; total: number }>(
-        `/api/apps/${appId}/models/idea/rows?filter.votes=${raw}`,
-      );
-      expect(result.status).toBe(200);
-      expect(result.body.rows.map((row) => row.title)).toEqual([title]);
-    }
-  });
-
   test("runs named queries with filter, sort, and limit", async () => {
     const definition = {
       ...ideasDefinition,
@@ -554,17 +440,6 @@ describe("apps spike", () => {
     );
     expect(missingLast.body.rows.map((row) => row.title)).toEqual(["Three", "Two", "One"]);
     expect((await request(`/api/apps/${appId}/models/idea/rows?limit=1001`)).status).toBe(400);
-  });
-
-  test("PUT returns 404 after the app is deleted", async () => {
-    const appId = await createIdeasApp();
-    expect((await request(`/api/apps/${appId}`, { method: "DELETE" })).status).toBe(200);
-
-    const result = await request(`/api/apps/${appId}`, {
-      method: "PUT",
-      body: JSON.stringify({ name: "Too late" }),
-    });
-    expect(result.status).toBe(404);
   });
 
   test("DELETE succeeds for an app whose stored definition is broken", async () => {

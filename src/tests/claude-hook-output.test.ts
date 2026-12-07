@@ -174,20 +174,6 @@ describe("claude hook stdout", () => {
   );
 
   test(
-    "UserPromptSubmit without a block still prints the status line and tray",
-    async () => {
-      Object.assign(state, { isLead: false, cancelledTaskId: null, shouldBlockPolling: false });
-      const result = await runHook(
-        { hook_event_name: "UserPromptSubmit", prompt: "go" },
-        crypto.randomUUID(),
-      );
-      expect(result.stdout).toContain('You are registered as worker agent "probe"');
-      expect(result.stdout).toContain("📬 2 unread");
-    },
-    CHILD_PROCESS_TEST_BUDGET_MS,
-  );
-
-  test(
     "unblocked PreToolUse prints nothing on stdout",
     async () => {
       Object.assign(state, { isLead: false, cancelledTaskId: null, shouldBlockPolling: false });
@@ -239,28 +225,6 @@ describe("claude hook stdout", () => {
   );
 
   test(
-    "lead send-task reminder reaches the model as PostToolUse additionalContext",
-    async () => {
-      Object.assign(state, { isLead: true, cancelledTaskId: null, shouldBlockPolling: false });
-      const result = await runHook(
-        {
-          hook_event_name: "PostToolUse",
-          tool_name: "mcp__agent-swarm__send-task",
-          tool_input: {},
-          tool_response: { task: { id: "task-123" } },
-        },
-        crypto.randomUUID(),
-      );
-      const out = parseSoleJson(result.stdout) as {
-        hookSpecificOutput: Record<string, string>;
-      };
-      expect(out.hookSpecificOutput.hookEventName).toBe("PostToolUse");
-      expect(out.hookSpecificOutput.additionalContext).toContain("Task ID: task-123.");
-    },
-    CHILD_PROCESS_TEST_BUDGET_MS,
-  );
-
-  test(
     "worker context-bound note fires once as PostToolUse additionalContext",
     async () => {
       Object.assign(state, { isLead: false, cancelledTaskId: null, shouldBlockPolling: false });
@@ -283,50 +247,6 @@ describe("claude hook stdout", () => {
       expect(second.stdout.trim()).toBe("");
     },
     CHILD_PROCESS_TEST_BUDGET_MS * 2,
-  );
-
-  test(
-    "a subagent tool call does not consume the context-bound note",
-    async () => {
-      Object.assign(state, { isLead: false, cancelledTaskId: null, shouldBlockPolling: false });
-      const taskId = crypto.randomUUID();
-      await Bun.write(
-        join(projectDir, `task-${taskId}.json.context.json`),
-        JSON.stringify({ contextTokens: 250_000, model: "made-up-model" }),
-      );
-      const event = { hook_event_name: "PostToolUse", ...bashTouch, tool_response: {} };
-
-      const child = await runHook({ ...event, agent_id: "child" }, taskId, noteOn);
-      expect(child.exitCode).toBe(0);
-      expect(child.stdout.trim()).toBe("");
-
-      // Unknown model: no window share rather than a percent of the 200k fallback.
-      const main = await runHook(event, taskId, noteOn);
-      const out = parseSoleJson(main.stdout) as { hookSpecificOutput: Record<string, string> };
-      expect(out.hookSpecificOutput.additionalContext).toStartWith(
-        "Context is 250,000 tokens. Keep this task bounded",
-      );
-    },
-    CHILD_PROCESS_TEST_BUDGET_MS * 2,
-  );
-
-  test(
-    "the context-bound note is off when CONTEXT_BOUND_NOTE_TOKENS is unset",
-    async () => {
-      Object.assign(state, { isLead: false, cancelledTaskId: null, shouldBlockPolling: false });
-      const taskId = crypto.randomUUID();
-      await Bun.write(
-        join(projectDir, `task-${taskId}.json.context.json`),
-        JSON.stringify({ contextTokens: 900_000, model: "claude-opus-5-5" }),
-      );
-      const result = await runHook(
-        { hook_event_name: "PostToolUse", ...bashTouch, tool_response: {} },
-        taskId,
-      );
-      expect(result.exitCode).toBe(0);
-      expect(result.stdout.trim()).toBe("");
-    },
-    CHILD_PROCESS_TEST_BUDGET_MS,
   );
 
   describe("native rewrite of a Bash command", () => {

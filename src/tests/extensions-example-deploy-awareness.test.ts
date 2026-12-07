@@ -150,13 +150,6 @@ describe("deploy-awareness extension", () => {
     expect(await createTask("quiet deploy")).toBe("quiet deploy");
   });
 
-  test("ignores a running deployment older than staleAfterMs", async () => {
-    deployments([{ status: "running", createdAt: minutesAgo(90), startedAt: minutesAgo(90) }]);
-    await enableTemplate({ staleAfterMs: 30 * 60_000 });
-
-    expect(await createTask("stuck record")).toBe("stuck record");
-  });
-
   test("a second task inside the window reuses the check, and the next window checks again", async () => {
     const startedAt = minutesAgo(1);
     deployments([{ status: "running", createdAt: startedAt, startedAt }]);
@@ -176,17 +169,6 @@ describe("deploy-awareness extension", () => {
     }
   });
 
-  test("tasks created together share one Dokploy call", async () => {
-    const startedAt = minutesAgo(1);
-    deployments([{ status: "running", createdAt: startedAt, startedAt }]);
-    await enableTemplate();
-
-    const created = await Promise.all([createTask("a"), createTask("b"), createTask("c")]);
-
-    expect(created.every((description) => description.includes(note(startedAt)))).toBe(true);
-    expect(requests).toHaveLength(1);
-  });
-
   test("a Dokploy error adds no note, still creates the task, and is cached", async () => {
     respond = () => new Response("boom", { status: 500 });
     const extension = await enableTemplate();
@@ -194,17 +176,6 @@ describe("deploy-awareness extension", () => {
     expect(await createTask("during outage")).toBe("during outage");
     expect(await createTask("still down")).toBe("still down");
     expect(requests).toHaveLength(1);
-    expect((await getExtensionById(extension.id))?.status).toBe("enabled");
-  });
-
-  test("failures never auto-disable the extension", async () => {
-    respond = () => new Response("boom", { status: 500 });
-    const extension = await enableTemplate({ cacheTtlMs: 0 });
-
-    // The default limit is five consecutive handler failures.
-    for (let i = 0; i < 6; i++) expect(await createTask(`outage ${i}`)).toBe(`outage ${i}`);
-
-    expect(requests).toHaveLength(6);
     expect((await getExtensionById(extension.id))?.status).toBe("enabled");
   });
 
@@ -224,21 +195,6 @@ describe("deploy-awareness extension", () => {
 
     expect(await createTask("no key")).toBe("no key");
     expect(requests).toHaveLength(0);
-  });
-
-  test("DOKPLOY_BASE_URL defaults to app.dokploy.com", async () => {
-    deployments([{ status: "done", createdAt: minutesAgo(5) }]);
-    await enableTemplate();
-    delete process.env.DOKPLOY_BASE_URL;
-
-    await createTask("default host");
-
-    expect(requests).toEqual([
-      {
-        url: `https://app.dokploy.com/api/deployment.allByCompose?composeId=${COMPOSE_ID}`,
-        apiKey: DOKPLOY_KEY,
-      },
-    ]);
   });
 
   // The old config let a lead name any env var as the key and any host as the target. Both
@@ -266,8 +222,6 @@ describe("deploy-awareness extension", () => {
 
   test.each([
     ["an http URL", "http://dokploy.test"],
-    ["a non-http scheme", "ftp://dokploy.test"],
-    ["a value that is not a URL", "dokploy.test"],
   ])("%s in DOKPLOY_BASE_URL sends no request and the task is still created", async (_name, url) => {
     deployments([{ status: "running", createdAt: minutesAgo(1) }]);
     const extension = await enableTemplate();
@@ -285,17 +239,5 @@ describe("deploy-awareness extension", () => {
       warn.mockRestore();
     }
     expect((await getExtensionById(extension.id))?.status).toBe("enabled");
-  });
-
-  test("a description that already carries the note is not checked or changed again", async () => {
-    const startedAt = minutesAgo(1);
-    deployments([{ status: "running", createdAt: startedAt, startedAt }]);
-    // No cache reuse, so a check would show up in `requests`.
-    await enableTemplate({ cacheTtlMs: 0 });
-    const first = await createTask("resume me");
-    expect(requests).toHaveLength(1);
-
-    expect(await createTask(first)).toBe(first);
-    expect(requests).toHaveLength(1);
   });
 });

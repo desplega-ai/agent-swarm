@@ -72,7 +72,7 @@ export interface GrokCustomModel {
 }
 
 /** `openrouter/<vendor>/<id>` -> a `[model."openrouter/<vendor>/<id>"]` block on OpenRouter. */
-export function grokOpenRouterModel(
+function grokOpenRouterModel(
   model: string,
   env: Record<string, string | undefined>,
 ): GrokCustomModel | null {

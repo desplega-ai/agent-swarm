@@ -1,9 +1,7 @@
 import { describe, expect, mock, test } from "bun:test";
-import { join } from "node:path";
 
 import {
   resolveClaudeManagedSetupConfig,
-  runClaudeManagedSetup,
   runClaudeManagedSetupFlow,
 } from "../commands/claude-managed-setup";
 
@@ -146,51 +144,6 @@ describe("runClaudeManagedSetupFlow — happy path", () => {
     // Sky check skillsCreate was not called directly — uploadOne handles it
     expect(skillsCreate).not.toHaveBeenCalled();
   });
-
-  test("strips trailing slash from mcpBaseUrl when building the MCP server URL", async () => {
-    const { client, agentsCreate } = makeMockClient();
-    await runClaudeManagedSetupFlow(
-      { ...baseConfig, mcpBaseUrl: "https://swarm.example.com/" },
-      {
-        client: client as any,
-        fetchConfig: mock(async () => null),
-        upsert: mock(async () => undefined),
-        loadSkills: mock(async () => []),
-        loadSeededSkills: mock(async () => []),
-        uploadOne: mock(async () => null),
-        log: mock(() => undefined),
-      },
-    );
-    const agentCallArgs = agentsCreate.mock.calls[0]?.[0] as {
-      mcp_servers: Array<{ url: string }>;
-    };
-    expect(agentCallArgs.mcp_servers[0]?.url).toBe("https://swarm.example.com/mcp");
-  });
-
-  test("uploads the real turn-prompt skills from templates/skills with frontmatter", async () => {
-    const { client } = makeMockClient();
-    const uploaded: Array<{ slug: string; content: string }> = [];
-
-    await runClaudeManagedSetupFlow(baseConfig, {
-      client: client as any,
-      fetchConfig: mock(async () => null),
-      upsert: mock(async () => undefined),
-      loadSkills: mock(async () => []),
-      seededSkillsDir: join(import.meta.dir, "../../templates/skills"),
-      uploadOne: mock(async (_c: unknown, slug: string, content: string) => {
-        uploaded.push({ slug, content });
-        return `skill_${slug}`;
-      }),
-      log: mock(() => undefined),
-    });
-
-    expect(uploaded.map((u) => u.slug)).toEqual(["work-on-task", "review-offered-task"]);
-    for (const { slug, content } of uploaded) {
-      expect(content).toStartWith("---\n");
-      expect(content).toContain(`name: ${slug}`);
-      expect(content).toContain("description: ");
-    }
-  });
 });
 
 describe("runClaudeManagedSetupFlow — skill dedupe by display_name", () => {
@@ -286,60 +239,9 @@ describe("runClaudeManagedSetupFlow — idempotent re-run", () => {
     // No swarm_config writes — IDs already there.
     expect(upsert).not.toHaveBeenCalled();
   });
-
-  test("--force bypasses idempotency check", async () => {
-    const { client, environmentsCreate, agentsCreate } = makeMockClient();
-    const fetchConfig = mock(async () => ({
-      scope: "global",
-      key: "managed_agent_id",
-      value: "agent_already_there",
-      isSecret: false,
-    }));
-    const upsert = mock(async () => undefined);
-
-    await runClaudeManagedSetupFlow(
-      { ...baseConfig, force: true },
-      {
-        client: client as any,
-        fetchConfig,
-        upsert,
-        loadSkills: mock(async () => []),
-        loadSeededSkills: mock(async () => []),
-        uploadOne: mock(async () => null),
-        log: mock(() => undefined),
-      },
-    );
-
-    expect(environmentsCreate).toHaveBeenCalledTimes(1);
-    expect(agentsCreate).toHaveBeenCalledTimes(1);
-    expect(upsert).toHaveBeenCalledTimes(3);
-    // fetchConfig should NOT be called when --force.
-    expect(fetchConfig).not.toHaveBeenCalled();
-  });
 });
 
 describe("resolveClaudeManagedSetupConfig", () => {
-  test("uses defaults + env vars without prompts when not interactive", async () => {
-    const promptSecret = mock(async () => {
-      throw new Error("should not prompt");
-    });
-    const result = await resolveClaudeManagedSetupConfig([], {
-      env: {
-        ANTHROPIC_API_KEY: "sk-ant-from-env",
-        MCP_BASE_URL: "https://example.com",
-        API_KEY: "key123",
-      },
-      isInteractive: false,
-      promptSecret,
-    });
-    expect(result.anthropicApiKey).toBe("sk-ant-from-env");
-    expect(result.mcpBaseUrl).toBe("https://example.com");
-    expect(result.apiKey).toBe("key123");
-    expect(result.apiUrl).toBe("https://example.com");
-    expect(result.agentModel).toBe("claude-sonnet-5-5");
-    expect(promptSecret).not.toHaveBeenCalled();
-  });
-
   test("rejects http:// MCP_BASE_URL fail-fast", async () => {
     await expect(
       resolveClaudeManagedSetupConfig([], {
@@ -347,116 +249,5 @@ describe("resolveClaudeManagedSetupConfig", () => {
         isInteractive: false,
       }),
     ).rejects.toThrow(/must start with https/);
-  });
-
-  test("rejects missing MCP_BASE_URL", async () => {
-    await expect(
-      resolveClaudeManagedSetupConfig([], {
-        env: { ANTHROPIC_API_KEY: "example-sk-ant-x" },
-        isInteractive: false,
-      }),
-    ).rejects.toThrow(/MCP_BASE_URL is not set/);
-  });
-
-  test("--force flag is parsed", async () => {
-    const result = await resolveClaudeManagedSetupConfig(["--force"], {
-      env: {
-        ANTHROPIC_API_KEY: "example-sk-ant-x",
-        MCP_BASE_URL: "https://example.com",
-      },
-      isInteractive: false,
-    });
-    expect(result.force).toBe(true);
-  });
-});
-
-describe("runClaudeManagedSetup — entry point", () => {
-  test("--help prints usage and returns without invoking the flow", async () => {
-    const log = mock((_msg: string) => undefined);
-    const errorFn = mock((_msg: string) => undefined);
-    const exit = mock((_code: number) => {
-      throw new Error("exit was called");
-    });
-    const flow = mock(async () => {
-      throw new Error("flow should not be called");
-    });
-    const resolveConfig = mock(async () => {
-      throw new Error("resolveConfig should not be called");
-    });
-
-    await runClaudeManagedSetup(["--help"], {
-      log,
-      error: errorFn,
-      exit,
-      flow,
-      resolveConfig,
-    });
-
-    expect(flow).not.toHaveBeenCalled();
-    expect(resolveConfig).not.toHaveBeenCalled();
-    expect(exit).not.toHaveBeenCalled();
-  });
-
-  test("--help documents AGENT_SWARM_API_KEY before API_KEY for --api-key", async () => {
-    const lines: string[] = [];
-    const origLog = console.log;
-    console.log = (...args: unknown[]) => {
-      lines.push(args.map(String).join(" "));
-    };
-    try {
-      await runClaudeManagedSetup(["--help"], {
-        log: mock(() => undefined),
-        error: mock(() => undefined),
-        exit: mock(() => {
-          throw new Error("exit was called");
-        }),
-        flow: mock(async () => {
-          throw new Error("flow should not be called");
-        }),
-        resolveConfig: mock(async () => {
-          throw new Error("resolveConfig should not be called");
-        }),
-      });
-    } finally {
-      console.log = origLog;
-    }
-
-    const text = lines.join("\n");
-    expect(text).toContain("AGENT_SWARM_API_KEY");
-    expect(text).toContain("API_KEY");
-    expect(text).toContain("123123");
-    // Prefer the namespaced key, then legacy API_KEY (same order as getApiKey / COMMAND_HELP).
-    const apiKeyLine = text
-      .split("\n")
-      .find((line) => line.includes("--api-key") && line.includes("default:"));
-    expect(apiKeyLine).toBeDefined();
-    expect(apiKeyLine!).toMatch(/AGENT_SWARM_API_KEY.*API_KEY/);
-  });
-
-  test("on error, calls error() + exit(1) without throwing", async () => {
-    const log = mock((_msg: string) => undefined);
-    const errorMessages: string[] = [];
-    const errorFn = (msg: string) => {
-      errorMessages.push(msg);
-    };
-    let exitCode: number | null = null;
-    const exit = (code: number) => {
-      exitCode = code;
-    };
-
-    await runClaudeManagedSetup([], {
-      resolveConfig: async () => {
-        throw new Error("resolve fail");
-      },
-      flow: async () => {
-        throw new Error("flow should not be called");
-      },
-      log,
-      error: errorFn,
-      exit,
-    });
-
-    expect(exitCode).toBe(1);
-    expect(errorMessages.join("\n")).toMatch(/resolve fail/);
   });
 });

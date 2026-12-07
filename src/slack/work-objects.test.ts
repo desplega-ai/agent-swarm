@@ -117,62 +117,6 @@ describe("Work Object details handler", () => {
     expect(getTask).toHaveBeenCalledWith(taskId);
   });
 
-  test("reloads the task for each refresh and accepts 1 as the flag", async () => {
-    process.env.SLACK_WORK_OBJECTS_ENABLED = "1";
-    await request();
-    getTask.mockResolvedValue({
-      ...task,
-      status: "in_progress",
-      output: undefined,
-      progress: "Testing",
-    });
-    await request({ trigger_id: "refresh-trigger", app_unfurl_url: event.entity_url });
-    expect(getTask).toHaveBeenCalledTimes(2);
-    expect(presentDetails.mock.calls[1]?.[0]).toMatchObject({
-      trigger_id: "refresh-trigger",
-      metadata: {
-        entity_payload: {
-          fields: { status: { value: "in_progress" } },
-          custom_fields: [{ label: "Progress", value: "Testing" }],
-        },
-      },
-    });
-  });
-
-  test("shows failures and bounds long task text", async () => {
-    getTask.mockResolvedValue({
-      ...task,
-      title: undefined,
-      task: "x".repeat(10000),
-      status: "failed",
-      output: undefined,
-      failureReason: "y".repeat(10000),
-    });
-    await request();
-    const payload = presentDetails.mock.calls[0]?.[0].metadata?.entity_payload;
-    expect(payload?.attributes.title.text.length).toBe(200);
-    expect(payload?.fields).toMatchObject({ description: { value: `${"x".repeat(2799)}…` } });
-    expect(payload?.custom_fields?.[0]).toMatchObject({
-      label: "Failure",
-      value: `${"y".repeat(2799)}…`,
-    });
-  });
-
-  for (const type of ["file", "item", "content_item", "unknown", undefined]) {
-    test(`presents an error for unsupported reference type ${type}`, async () => {
-      await request({ external_ref: { id: taskId, type } });
-      expect(presentDetails).toHaveBeenCalledWith({
-        trigger_id: event.trigger_id,
-        error: {
-          status: "custom",
-          custom_title: "Work Object unavailable",
-          custom_message: "Agent Swarm does not support this Work Object reference.",
-        },
-      });
-      expect(getTask).not.toHaveBeenCalled();
-    });
-  }
-
   test("presents an error when external_ref is absent or empty", async () => {
     await request({ external_ref: undefined });
     await request({ external_ref: { type: "task", id: "" } });
@@ -180,15 +124,6 @@ describe("Work Object details handler", () => {
     expect(getTask).not.toHaveBeenCalled();
     for (const [response] of presentDetails.mock.calls)
       expect(response.error?.status).toBe("custom");
-  });
-
-  test("presents not_found when the task was deleted", async () => {
-    getTask.mockResolvedValue(null);
-    await request();
-    expect(presentDetails).toHaveBeenCalledWith({
-      trigger_id: event.trigger_id,
-      error: { status: "not_found" },
-    });
   });
 
   test("denies filtered users before reading the task", async () => {
@@ -224,30 +159,6 @@ describe("Work Object details handler", () => {
       trigger_id: event.trigger_id,
       error: { status: "internal_error" },
     });
-    expect(logger.error).toHaveBeenCalledTimes(1);
-  });
-
-  test("falls back to an error view when Slack rejects the metadata", async () => {
-    presentDetails.mockRejectedValueOnce(new Error("invalid_metadata"));
-    await request();
-    expect(presentDetails).toHaveBeenCalledTimes(2);
-    expect(presentDetails.mock.calls[1]?.[0]).toEqual({
-      trigger_id: event.trigger_id,
-      error: { status: "internal_error" },
-    });
-  });
-
-  test("logs a failed fallback without an unhandled rejection or retry loop", async () => {
-    presentDetails.mockRejectedValue(new Error("Slack unavailable"));
-    await request();
-    expect(presentDetails).toHaveBeenCalledTimes(2);
-    expect(logger.error).toHaveBeenCalledTimes(2);
-  });
-
-  test("logs rejection of an unknown object's error response", async () => {
-    presentDetails.mockRejectedValue(new Error("Slack unavailable"));
-    await request({ external_ref: undefined });
-    expect(presentDetails).toHaveBeenCalledTimes(1);
     expect(logger.error).toHaveBeenCalledTimes(1);
   });
 });

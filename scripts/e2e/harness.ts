@@ -235,7 +235,7 @@ function requireCredential(provider: string): void {
   }
 }
 
-export function codexOAuthAuthJson(raw = process.env.CODEX_OAUTH!): string {
+function codexOAuthAuthJson(raw = process.env.CODEX_OAUTH!): string {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);

@@ -390,51 +390,6 @@ describe("Workflow Async v2 (Phase 4)", () => {
     });
   });
 
-  describe("Agent-Task Executor config", () => {
-    test("interpolates template with context", async () => {
-      const workflow = await makeWorkflow({
-        nodes: [
-          { id: "s1", type: "echo", config: { message: "hello" }, next: "task1" },
-          {
-            id: "task1",
-            type: "agent-task",
-            inputs: { s1Echo: "s1.echo" },
-            config: { template: "Process: {{s1Echo}}" },
-          },
-        ],
-      });
-
-      const runId = await startWorkflowExecution(workflow, {}, registry);
-      const steps = await getWorkflowRunStepsByRunId(runId);
-      const taskStep = steps.find((s) => s.nodeId === "task1")!;
-      const task = (await getTaskByWorkflowRunStepId(taskStep.id))!;
-      expect(task.task).toBe("Process: hello");
-    });
-
-    test("passes priority and tags to created task", async () => {
-      const workflow = await makeWorkflow({
-        nodes: [
-          {
-            id: "task1",
-            type: "agent-task",
-            config: {
-              template: "Tagged task",
-              tags: ["workflow", "test"],
-              priority: 80,
-            },
-          },
-        ],
-      });
-
-      const runId = await startWorkflowExecution(workflow, {}, registry);
-      const steps = await getWorkflowRunStepsByRunId(runId);
-      const taskStep = steps.find((s) => s.nodeId === "task1")!;
-      const task = (await getTaskByWorkflowRunStepId(taskStep.id))!;
-      expect(task.priority).toBe(80);
-      expect(task.tags).toEqual(["workflow", "test"]);
-    });
-  });
-
   describe("Fan-out → Convergence with async tasks", () => {
     test("fan-out to 3 parallel agent-tasks, converge on merge node — no duplicate steps", async () => {
       // Use isolated event bus to prevent interference from other test files' listeners

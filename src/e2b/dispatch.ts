@@ -528,7 +528,7 @@ export async function waitForHttpOk(url: string, timeoutMs: number): Promise<voi
   throw new Error(`Timed out waiting for ${url}${lastError ? ` (${lastError})` : ""}`);
 }
 
-export function buildTemplateArgs(opts: BuildTemplateOptions): string[] {
+function buildTemplateArgs(opts: BuildTemplateOptions): string[] {
   const args = [
     "template",
     "create",

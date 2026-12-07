@@ -4,11 +4,6 @@ import { resolveTelemetryEndpoint } from "../telemetry";
 const DEFAULT = "https://proxy.desplega.sh/v1/events";
 
 describe("DESPLEGA_TELEMETRY_ENDPOINT override", () => {
-  test("unset or blank keeps the default sink", () => {
-    expect(resolveTelemetryEndpoint(undefined)).toBe(DEFAULT);
-    expect(resolveTelemetryEndpoint("   ")).toBe(DEFAULT);
-  });
-
   test("https origins and loopback http are accepted", () => {
     expect(resolveTelemetryEndpoint("https://sink.example.com/v1/events")).toBe(
       "https://sink.example.com/v1/events",

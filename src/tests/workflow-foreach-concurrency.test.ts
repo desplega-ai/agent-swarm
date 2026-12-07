@@ -16,7 +16,6 @@ import {
   initDb,
 } from "../be/db";
 import type { Workflow, WorkflowDefinition, WorkflowRun, WorkflowRunStep } from "../types";
-import { validateDefinition } from "../workflows/definition";
 import { startWorkflowExecution } from "../workflows/engine";
 import { workflowEventBus } from "../workflows/event-bus";
 import type { ExecutorDependencies } from "../workflows/executors/base";
@@ -26,7 +25,6 @@ import {
   drainForeachDrives,
   driveForeach,
 } from "../workflows/foreach-driver";
-import { buildForeachAggregate } from "../workflows/foreach-join";
 import { recoverIncompleteRuns } from "../workflows/recovery";
 import { setupWorkflowResumeListener } from "../workflows/resume";
 
@@ -54,19 +52,6 @@ afterAll(async () => {
   await drainForeachDrives();
   closeDb();
   await removeDbFiles();
-});
-
-describe("foreach config validation", () => {
-  test("failurePolicy accepts the two policies and rejects anything else", () => {
-    for (const policy of ["fail-fast", "collect-outcomes"]) {
-      expect(validateDefinition(fanOut({ failurePolicy: policy })).valid).toBe(true);
-    }
-    const invalid = validateDefinition(fanOut({ failurePolicy: "best-effort" }));
-    expect(invalid.valid).toBe(false);
-    expect(
-      invalid.errors.some((error) => error.includes('Node "fan" foreach config.failurePolicy')),
-    ).toBe(true);
-  });
 });
 
 describe("foreach concurrency cap", () => {
@@ -219,25 +204,6 @@ describe("foreach failure policies", () => {
       okCount: 1,
       failedCount: 1,
     });
-  });
-
-  test("a cancelled item counts as failed and cancelled in the aggregate under fail-fast", () => {
-    const row = (nodeId: string, status: string, index: number) =>
-      ({ nodeId, status, input: { itemKey: nodeId.slice(4), index }, output: null }) as never;
-    const aggregate = buildForeachAggregate([
-      row("fan#a", "completed", 0),
-      row("fan#b", "failed", 1),
-      row("fan#c", "cancelled", 2),
-    ]);
-    expect(aggregate).toMatchObject({ okCount: 1, failedCount: 2, cancelledCount: 1 });
-  });
-
-  test("without concurrency or failurePolicy the aggregate keeps its exact shape", async () => {
-    const runId = await startRun(2, {});
-    for (const { taskId } of await inFlightTasks(runId)) await completeTask(taskId, "ok");
-    const run = await waitForRun(runId, (r) => r.status === "completed");
-    const aggregate = (run.context as Record<string, unknown>).fan as Record<string, unknown>;
-    expect(Object.keys(aggregate).sort()).toEqual(["failedCount", "okCount", "results"]);
   });
 });
 

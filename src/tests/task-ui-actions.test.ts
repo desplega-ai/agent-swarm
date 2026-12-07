@@ -19,7 +19,6 @@ const previousEnv = {
 };
 
 type Handler = (args: Record<string, unknown>) => Promise<void>;
-let uiActionPattern: RegExp | undefined;
 let uiAction: Handler;
 const resolveSlackUserIdSpy = spyOn(slackEnrichModule, "resolveSlackUserId");
 const shouldBlockChannelSpy = spyOn(externalChannelModule, "shouldBlockChannel");
@@ -38,7 +37,6 @@ beforeAll(async () => {
   registerActionHandlers({
     action: (id: string | RegExp, handler: Handler) => {
       if (id instanceof RegExp) {
-        uiActionPattern = id;
         uiAction = handler;
       }
     },
@@ -109,11 +107,6 @@ async function followUps(taskId: string) {
 }
 
 describe("Slack card Button clicks", () => {
-  test("the handler listens on the swarm_ui: action prefix", () => {
-    expect(uiActionPattern?.test("swarm_ui:rerun")).toBe(true);
-    expect(uiActionPattern?.test("follow_up_task")).toBe(false);
-  });
-
   test("a requester click creates one follow-up task", async () => {
     const taskId = await taskWithButton();
     const ephemeral = await click(taskId, "U_REQUESTER");

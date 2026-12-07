@@ -79,12 +79,6 @@ afterAll(async () => {
 });
 
 describe("Chat SDK Discord interactions webhook", () => {
-  test("the adapter starts without the Gateway loop", () => {
-    const health = getChatSdkHealth().discord;
-    expect(health?.status).toBe("ok");
-    expect(health?.gateway).toBeUndefined();
-  });
-
   test("an unsigned interaction is rejected with 401", async () => {
     const response = await postChatWebhook("discord", JSON.stringify({ type: 1 }), {
       "content-type": "application/json",

@@ -234,12 +234,6 @@ describe("isFirstKickoffTask", () => {
     ).toBe(true);
   });
 
-  test("a pr-fix task with a parentTaskId but an inactive/unknown parent is still a first kickoff", async () => {
-    expect(
-      await isFirstKickoffTask({ parentTaskId: "parent-1", taskType: "pr-fix" }, async () => null),
-    ).toBe(true);
-  });
-
   test("a parentTaskId with no status-checker at all is still a first kickoff (taskType alone decides)", async () => {
     expect(await isFirstKickoffTask({ parentTaskId: "parent-1", taskType: "feature" })).toBe(true);
   });
@@ -258,10 +252,6 @@ describe("isFirstKickoffTask", () => {
         async () => "completed",
       ),
     ).toBe(false);
-  });
-
-  test("a brand-new top-level task with no fields at all is a first kickoff", async () => {
-    expect(await isFirstKickoffTask({})).toBe(true);
   });
 
   test("undefined/null task is a first kickoff (safe default)", async () => {

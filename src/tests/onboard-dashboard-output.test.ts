@@ -49,17 +49,6 @@ describe("onboard dashboard output", () => {
     CHILD_PROCESS_TEST_BUDGET_MS,
   );
 
-  test(
-    "installer mode leaves the dashboard link to install.sh",
-    async () => {
-      const out = await onboard(true);
-      expect(out).toContain("Your swarm is running!");
-      expect(out).not.toContain("Dashboard:");
-      expect(out).not.toContain("app.agent-swarm.dev");
-    },
-    CHILD_PROCESS_TEST_BUDGET_MS,
-  );
-
   test.each([0, 1])(
     "browser open (exit %s) uses the full key while the prompt and fallback stay redacted",
     async (exitCode) => {

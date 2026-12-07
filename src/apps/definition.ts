@@ -47,7 +47,7 @@ export const DEFAULT_JSON_COLUMN_MAX_BYTES = 256 * 1024;
  * falls back to the default, and the config API rejects writes outside the
  * same `APPS_JSON_COLUMN_MAX_BYTES_BOUNDS`.
  */
-export function jsonColumnMaxBytes(env: NodeJS.ProcessEnv = process.env): number {
+function jsonColumnMaxBytes(env: NodeJS.ProcessEnv = process.env): number {
   return boundedIntegerKnob(
     env.APPS_JSON_COLUMN_MAX_BYTES,
     DEFAULT_JSON_COLUMN_MAX_BYTES,

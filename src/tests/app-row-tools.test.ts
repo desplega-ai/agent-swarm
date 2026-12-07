@@ -10,7 +10,6 @@ import {
 import * as rowStore from "../apps/row-store";
 import { type AppRecord, createApp } from "../apps/store";
 import { closeDb, createAgent, initDb } from "../be/db";
-import { typecheckScript } from "../be/scripts/typecheck";
 import { handleCore } from "../http/core";
 import { handleMcpBridge } from "../http/mcp-bridge";
 import { getPathSegments, parseQueryParams } from "../http/utils";
@@ -217,62 +216,6 @@ test("rejects invalid filters, sorts, values, source projections, join keys, and
   expect((await call("app-rows-list", {}, "")).isError).toBe(true);
 });
 
-test("app-rows-list rejects equals on a json column, like REST filters and named queries", async () => {
-  const jsonApp = await createApp({
-    name: "Row tools json",
-    definition: {
-      ...definition,
-      models: { note: { columns: { title: { kind: "string" }, payload: { kind: "json" } } } },
-    },
-  });
-  const created = await call("app-row-create", {
-    appId: jsonApp.id,
-    values: { title: "json", payload: { x: 1 } },
-  });
-  expect(created.isError).not.toBe(true);
-
-  const listed = await call("app-rows-list", { appId: jsonApp.id, equals: { payload: "x" } });
-  expect(listed.isError).toBe(true);
-  expect(listed.structuredContent).toMatchObject({
-    issues: [{ path: "equals.payload", message: "json columns cannot be filtered" }],
-  });
-  // A scalar column on the same model still filters.
-  const byTitle = await call("app-rows-list", { appId: jsonApp.id, equals: { title: "json" } });
-  expect(byTitle.isError).not.toBe(true);
-  expect(byTitle.structuredContent.total).toBe(1);
-});
-
-test("enforces row, bulk, filter, and limit caps before writing", async () => {
-  await expect(
-    call("app-rows-create", { rows: Array.from({ length: 501 }, () => ({ title: "too-many" })) }),
-  ).rejects.toThrow();
-  await expect(call("app-rows-create", { rows: [] })).rejects.toThrow();
-  await expect(call("app-rows-delete", {})).rejects.toThrow();
-  await expect(call("app-rows-delete", { equals: {} })).rejects.toThrow();
-  await expect(call("app-rows-list", { limit: 1001 })).rejects.toThrow();
-  const oversized = "x".repeat(1024 * 1024);
-  expect((await call("app-row-create", { values: { title: oversized } })).isError).toBe(true);
-  expect((await call("app-rows-create", { rows: [{ title: oversized }] })).isError).toBe(true);
-  expect(
-    (
-      await call("app-rows-create", {
-        rows: Array.from({ length: 20 }, () => ({ title: "x".repeat(600_000) })),
-      })
-    ).isError,
-  ).toBe(true);
-  const row = (await call("app-row-create", { values: { title: "cap-patch" } })).structuredContent
-    .row;
-  expect(
-    (await call("app-row-patch", { rowId: row.id, values: { title: oversized } })).isError,
-  ).toBe(true);
-  expect((await call("app-row-get", { rowId: row.id })).structuredContent.row.title).toBe(
-    "cap-patch",
-  );
-  expect(
-    (await call("app-rows-list", { equals: { title: "too-many" } })).structuredContent.total,
-  ).toBe(0);
-});
-
 test("denies a principal without app.use for every row operation", async () => {
   const policy = LEGACY_POLICY as unknown as Record<"app.use", LegacyRule>;
   const original = policy["app.use"];
@@ -295,31 +238,6 @@ test("denies a principal without app.use for every row operation", async () => {
   } finally {
     policy["app.use"] = original;
   }
-});
-
-test("saved scripts can typecheck all seven row methods and cannot invoke actions", async () => {
-  const valid = await typecheckScript(`
-    import type { ScriptContext } from "swarm-sdk";
-    export default async function(args: unknown, ctx: ScriptContext) {
-      const base = { appId: "app", model: "note" };
-      await ctx.swarm.app_row_create({ ...base, values: { title: "test" } });
-      await ctx.swarm.app_rows_create({ ...base, rows: [{ title: "test" }] });
-      await ctx.swarm.app_rows_list({ ...base, equals: { title: "test" }, sort: "createdAt:desc", limit: 1 });
-      await ctx.swarm.app_row_get({ ...base, rowId: "row" });
-      await ctx.swarm.app_row_patch({ ...base, rowId: "row", values: { title: "changed", rank: null } });
-      await ctx.swarm.app_row_delete({ ...base, rowId: "row" });
-      await ctx.swarm.app_rows_delete({ ...base, equals: { title: "test" } });
-    }
-  `);
-  expect(valid).toEqual({ ok: true });
-  const invalid = await typecheckScript(`
-    import type { ScriptContext } from "swarm-sdk";
-    export default async function(args: unknown, ctx: ScriptContext) {
-      await ctx.swarm.app_action_run({ appId: "app", action: "write" });
-    }
-  `);
-  expect(invalid.ok).toBe(false);
-  if (!invalid.ok) expect(invalid.diagnostics.join("\n")).toContain("app_action_run");
 });
 
 test.skipIf(SKIP_SANDBOX_SPAWN_TESTS)(

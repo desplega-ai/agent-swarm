@@ -133,7 +133,7 @@ function currentVersions(text: string, pattern: RegExp): string[] {
  * pin that does not match, before or after the rewrite; returns one summary
  * line per pin.
  */
-export async function applyPins(version: string, root = "."): Promise<string[]> {
+async function applyPins(version: string, root = "."): Promise<string[]> {
   const rendered: string[] = [];
   for (const pin of PINS) {
     const file = Bun.file(`${root}/${pin.path}`);
