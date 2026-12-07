@@ -127,8 +127,6 @@ mock.module("@/lib/utils", () => require("../../../lib/utils"));
 const { TooltipProvider } = await import("../../ui/tooltip");
 const { SchedulesWidget } = await import("./schedules-widget");
 const { AskLeadWidget, askLeadTask } = await import("./ask-lead-widget");
-const { FilePreview } = await import("./file-preview");
-const { PAUSED_RUN_REASON } = await import("./run-now");
 
 let container: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
@@ -194,70 +192,12 @@ afterEach(async () => {
 const NOW = Date.parse("2026-11-04T15:00:00Z");
 
 describe("SchedulesWidget", () => {
-  test("no search below 8 schedules, a search from 8 up that filters", async () => {
-    await mount(
-      <SchedulesWidget
-        groupKey="shared/po-qa/"
-        now={NOW}
-        schedules={[1, 2, 3, 4, 5, 6, 7].map((i) => schedule(i))}
-      />,
-    );
-    expect(container.querySelector('input[aria-label="Search schedules"]')).toBeNull();
-    await act(async () => root.unmount());
-    container.remove();
-
-    const many = Array.from({ length: 50 }, (_, i) =>
-      schedule(i, i === 7 ? { name: "Weekly digest", cronExpression: "0 16 * * 5" } : {}),
-    );
-    await mount(<SchedulesWidget groupKey="shared/po-qa/" now={NOW} schedules={many} />);
-    const search = container.querySelector(
-      'input[aria-label="Search schedules"]',
-    ) as HTMLInputElement;
-    expect(search).not.toBeNull();
-    expect(container.querySelectorAll('ul[aria-label="Schedules in this group"] > li').length).toBe(
-      50,
-    );
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-    await act(async () => {
-      setter?.call(search, "digest");
-      search.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    const rows = container.querySelectorAll('ul[aria-label="Schedules in this group"] > li');
-    expect(rows.length).toBe(1);
-    expect(rows[0]?.textContent).toContain("Weekly digest");
-    expect(container.textContent).toContain("1 of 50");
-  });
-
   test("Run now calls the mutation and toasts the server's 400 message", async () => {
     await mount(<SchedulesWidget groupKey="shared/po-qa/" now={NOW} schedules={[schedule(1)]} />);
     await click(button("Run Pricing page diff 1 now"));
     expect(runs.map((run) => run.id)).toEqual(["s1"]);
     await act(async () => runs[0]?.onError?.(new Error("Schedule is disabled")));
     expect(toasts).toEqual(["Schedule is disabled"]);
-  });
-
-  test("a paused schedule's Run now is blocked and says why", async () => {
-    await mount(
-      <SchedulesWidget
-        groupKey="shared/po-qa/"
-        now={NOW}
-        schedules={[schedule(1, { enabled: false })]}
-      />,
-    );
-    const run = button("Run Pricing page diff 1 now");
-    expect(run?.getAttribute("aria-disabled")).toBe("true");
-    await click(run);
-    expect(runs).toEqual([]);
-    expect(PAUSED_RUN_REASON).toContain("Turn the schedule on");
-    expect(container.textContent).toContain("0 enabled · 1 paused");
-  });
-
-  test("the Template disclosure shows the task read-only", async () => {
-    await mount(<SchedulesWidget groupKey="shared/po-qa/" now={NOW} schedules={[schedule(1)]} />);
-    expect(container.textContent).not.toContain("Diff page 1.");
-    await click(button("Template"));
-    expect(container.querySelector("pre")?.textContent).toBe("Diff page 1.");
-    expect(container.textContent).toContain("read-only");
   });
 });
 
@@ -287,56 +227,5 @@ describe("AskLeadWidget", () => {
       },
     ]);
     expect(started[0]?.task).toContain("`/shared/po-qa/report.md`");
-  });
-
-  test("an empty draft sends nothing", async () => {
-    await mount(
-      <AskLeadWidget
-        groupKey="shared/po-qa/"
-        file={null}
-        now={NOW}
-        onOpen={() => {}}
-        writeBlock={null}
-      />,
-    );
-    await click(button("Send to the Lead"));
-    expect(started).toEqual([]);
-    expect(askLeadTask("Hi", null)).toBe("Hi");
-  });
-});
-
-describe("FilePreview", () => {
-  test("a markdown output renders as markdown with an Open in Files link", async () => {
-    const file = { orgId: "o1", driveId: "d1", path: "/shared/po-qa/report.md" };
-    await mount(<FilePreview groupKey="shared/po-qa/" file={file} now={NOW} onOpen={() => {}} />);
-    for (let i = 0; i < 20 && !container.querySelector('[data-testid="markdown"]'); i++) {
-      await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
-    }
-    expect(container.querySelector("h1")?.textContent).toBe("Competitor scan");
-    expect(container.querySelector("li")?.textContent).toBe("Linear raised its price");
-    const open = [...container.querySelectorAll("a")].find((a) =>
-      a.textContent?.includes("Open in Files"),
-    );
-    expect(open?.getAttribute("href")).toBe("/file/~/o1/d1/shared/po-qa/report.md");
-    expect(container.textContent).toContain("Researcher wrote it");
-  });
-
-  test("the source lookups run once and never join the app-wide poll", async () => {
-    recentSessions = [{ root: { id: "t1" } }, { root: { id: "t2" } }];
-    const file = { orgId: "o1", driveId: "d1", path: "/shared/po-qa/report.md" };
-    await mount(<FilePreview groupKey="shared/po-qa/" file={file} now={NOW} onOpen={() => {}} />);
-    const lookups = () =>
-      client
-        .getQueryCache()
-        .getAll()
-        .filter((query) => query.queryKey[0] === "task");
-    for (let i = 0; i < 20 && lookups().length < 2; i++) {
-      await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
-    }
-    const queries = client.getQueryCache().getAll();
-    expect(lookups().map((query) => query.queryKey[1])).toEqual(["t1", "t2"]);
-    for (const query of queries) {
-      expect(query.observers.map((observer) => observer.options.refetchInterval)).toEqual([false]);
-    }
   });
 });

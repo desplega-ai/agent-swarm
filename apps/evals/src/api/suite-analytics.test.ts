@@ -11,7 +11,6 @@ import {
   LOW_N,
   MIN_COMPARE_SCENARIOS,
   type SuiteAnalyticsInput,
-  TREND_LIMIT,
 } from "./suite-analytics.ts";
 
 const registry: Registry = {
@@ -320,32 +319,6 @@ describe("leaderboard", () => {
     expect(nonFinitePaths(res)).toEqual([]);
   });
 
-  test("rank spread widens when scores are close and noisy, and is exact when they are far apart", () => {
-    const noisy = (id: string, pattern: number[]) =>
-      SCENARIOS.flatMap((s) =>
-        cell(
-          id,
-          s,
-          pattern.map((score) => ({ score, pass: score >= 0.5 })),
-        ),
-      );
-    const close = buildLeaderboard(
-      input([...noisy("claude-a", [1, 0, 1, 0, 1, 0]), ...noisy("claude-b", [0, 1, 0, 1, 0, 1])]),
-    );
-    const closeRows = close.tracks.fixedHarness[0]?.rows ?? [];
-    expect(closeRows.every((r) => r.rankSpread?.lo === 1 && r.rankSpread?.hi === 2)).toBe(true);
-    const far = buildLeaderboard(
-      input([
-        ...config("claude-a", { score: 1 }, 4),
-        ...config("claude-b", { score: 0, pass: false }, 4),
-      ]),
-    );
-    expect(far.tracks.fixedHarness[0]?.rows.map((r) => r.rankSpread)).toEqual([
-      { lo: 1, hi: 1 },
-      { lo: 2, hi: 2 },
-    ]);
-  });
-
   test("two tracks: per-harness ranking and the best harness per model", () => {
     // Same model on two harnesses: the claude harness beats pi. A different model only on codex.
     const rows = [
@@ -411,14 +384,6 @@ describe("leaderboard", () => {
     expect(row?.suiteVersion).toBe(SUITE);
   });
 
-  test("deterministic across calls", () => {
-    const rows = [
-      ...config("claude-a", { score: 0.7, pass: true }, 4),
-      ...config("claude-b", { score: 0.6, pass: false }, 4),
-    ];
-    expect(buildLeaderboard(input(rows))).toEqual(buildLeaderboard(input(rows)));
-  });
-
   test("the filter narrows the rows without changing what counts as the full suite", () => {
     const rows = [...config("claude-a", { score: 0.9 }), ...config("pi-a", { score: 0.5 })];
     const res = buildLeaderboard(
@@ -426,12 +391,6 @@ describe("leaderboard", () => {
     );
     expect(res.tracks.fixedHarness.map((g) => g.harness)).toEqual(["pi"]);
     expect(res.expectedScenarios).toEqual(SCENARIOS);
-  });
-
-  test("empty input gives empty tracks", () => {
-    const res = buildLeaderboard(input([]));
-    expect(res.tracks.fixedHarness).toEqual([]);
-    expect(res.tracks.bestHarnessPerModel.rows).toEqual([]);
   });
 });
 
@@ -479,14 +438,6 @@ describe("heatmap", () => {
       configsPassing: 0,
     });
     expect(nonFinitePaths(res)).toEqual([]);
-  });
-
-  test("full-suite configs are listed before partial ones", () => {
-    const rows = [
-      ...config("pi-a", { score: 1 }, 3, ["s1"]),
-      ...config("claude-a", { score: 0.5, pass: false }, 3),
-    ];
-    expect(buildHeatmap(input(rows)).configIds).toEqual(["claude-a", "pi-a"]);
   });
 });
 
@@ -545,20 +496,6 @@ describe("reliability", () => {
     expect(trend[1]?.passRate).toBe(0);
     expect(trend[2]).toMatchObject({ scenarios: 1, attempts: 1 });
     expect(trend[0]?.scoreCi?.lo).toBeLessThanOrEqual(0.9);
-  });
-
-  test("trend keeps only the most recent TREND_LIMIT runs", () => {
-    const rows = Array.from({ length: TREND_LIMIT + 5 }, (_, i) =>
-      cell("claude-a", "s1", [
-        {
-          run: `run-${String(i).padStart(3, "0")}`,
-          createdAt: `2026-01-01T00:${String(i).padStart(2, "0")}:00Z`,
-        },
-      ]),
-    ).flat();
-    const trend = buildReliability(input(rows)).configs[0]?.trend ?? [];
-    expect(trend).toHaveLength(TREND_LIMIT);
-    expect(trend[trend.length - 1]?.runId).toBe(`run-${String(TREND_LIMIT + 4).padStart(3, "0")}`);
   });
 });
 

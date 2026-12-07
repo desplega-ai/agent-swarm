@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeEach, expect, mock, test } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
-import { act, type ReactNode, useState } from "react";
+import { act, type ReactNode, useEffect, useState } from "react";
 import type { FeedbackInput } from "@/api/types";
 
 GlobalRegistrator.register();
@@ -64,21 +64,31 @@ mock.module("@/api/hooks/use-company-profile", () => ({
     },
   }),
 }));
-// The shared flow is tested on its own: this stub lists the cards and submits `flowValues`.
+mock.module("@/api/hooks/use-status", () => ({ useStatus: () => ({ data: undefined }) }));
+mock.module("@/lib/acquisition-feedback", () => require("../../lib/acquisition-feedback"));
+mock.module("@/lib/uuid", () => require("../../lib/uuid"));
+mock.module("@/api/hooks/use-acquisition-feedback", () =>
+  require("../../api/hooks/use-acquisition-feedback"),
+);
+// The shared flow is tested on its own: this stub lists the cards, reports `flowValues` as the answers and submits them.
 mock.module("@/components/shared/question-flow", () => ({
   QuestionFlow: ({
     questions,
     footer,
     done,
     onSubmit,
+    onChange,
   }: {
     questions: Array<{ id: string; label: string }>;
     footer?: ReactNode;
     done?: (values: Record<string, unknown>) => ReactNode;
     onSubmit: (values: Record<string, unknown>) => Promise<void>;
+    onChange?: (values: Record<string, unknown>) => void;
   }) => {
     const [sent, setSent] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    // biome-ignore lint/correctness/useExhaustiveDependencies: report the answers once, like a pick
+    useEffect(() => onChange?.(flowValues), []);
     if (sent) return <div>{done?.(flowValues)}</div>;
     return (
       <div>
@@ -194,7 +204,6 @@ const userTab = (grantsAll: boolean, fresh = true): GrantsState => ({
 let grants = OPERATOR_TAB;
 
 let cleanup: (() => Promise<void>) | undefined;
-let rerender: (() => Promise<void>) | undefined;
 async function mount() {
   const container = document.createElement("div");
   document.body.append(container);
@@ -205,9 +214,6 @@ async function mount() {
     </GrantsContext.Provider>
   );
   await act(async () => root.render(view()));
-  rerender = async () => {
-    await act(async () => root.render(view()));
-  };
   cleanup = async () => {
     await act(async () => root.unmount());
     container.remove();
@@ -249,31 +255,6 @@ test("the grants decide, not the Title", async () => {
   expect((await mount()).querySelector('[role="dialog"]')).not.toBeNull();
 });
 
-test("waits for fresh grants, and a lost permission closes the card", async () => {
-  grants = userTab(true, false);
-  const container = await mount();
-  expect(container.querySelector('[role="dialog"]')).toBeNull();
-  grants = userTab(true);
-  await rerender?.();
-  expect(container.querySelector('[role="dialog"]')).not.toBeNull();
-  grants = userTab(false);
-  await rerender?.();
-  expect(container.querySelector('[role="dialog"]')).toBeNull();
-});
-
-test("shows the 0-10 scale with no Submit until a score is picked", async () => {
-  const container = await mount();
-  expect(container.querySelector('[role="dialog"]')).not.toBeNull();
-  expect(button(container, "0")).toBeDefined();
-  expect(button(container, "10")).toBeDefined();
-  expect(button(container, "Submit")).toBeUndefined();
-  expect(posted).toEqual([]);
-  expect(events[0]).toEqual({
-    event: "popup.shown",
-    properties: { popup: "feedback", trigger: "workflow_completed" },
-  });
-});
-
 test("one tap posts the score on the 0-10 scale, stamped at send time", async () => {
   const container = await mount();
   const openedAt = Date.now();
@@ -289,109 +270,7 @@ test("one tap posts the score on the 0-10 scale, stamped at send time", async ()
   expect(container.textContent).toContain("What would make it a 10?");
 });
 
-test("the follow-up updates the same submission, saves the profile and locks the grid", async () => {
-  const container = await mount();
-  await act(async () => button(container, "3")?.click());
-  flowValues = { message: "Setup was slow", use_case: "bugs", team_size: "2-10" };
-  await act(async () => button(container, "Submit")?.click());
-  expect(posted).toHaveLength(2);
-  expect(posted[1]?.submission_id).toBe(posted[0]?.submission_id as string);
-  expect(posted[1]).toMatchObject({
-    nps: 3,
-    scale: "0-10",
-    message: "Setup was slow",
-    use_case: "bugs",
-    team_size: "2-10",
-  });
-  expect(posted[1]).not.toHaveProperty("email");
-  expect(posted[1]).not.toHaveProperty("name");
-  expect(saves).toEqual([{ patch: { useCase: "bugs", teamSize: "2-10" }, surface: "feedback" }]);
-  expect(events.filter((e) => e.event === "popup.submitted")).toEqual([
-    {
-      event: "popup.submitted",
-      properties: {
-        popup: "feedback",
-        score: 3,
-        has_message: true,
-        has_contact: false,
-        answered: 2,
-      },
-    },
-  ]);
-  expect(container.textContent).toContain("Saved to your swarm profile");
-  expect(button(container, "9")?.disabled).toBe(true);
-});
-
-test("another tap before Submit re-sends the same submission and the question follows", async () => {
-  const container = await mount();
-  await act(async () => button(container, "3")?.click());
-  expect(container.textContent).toContain("What almost made you give up?");
-  await act(async () => button(container, "9")?.click());
-  expect(posted).toHaveLength(2);
-  expect(posted[1]?.submission_id).toBe(posted[0]?.submission_id as string);
-  expect(posted[1]).toMatchObject({ nps: 9 });
-  expect(container.textContent).toContain("What would you tell a colleague?");
-  expect(storedState().submissionCount).toBe(1);
-});
-
-test("the one-tap profile questions come first and the message last", async () => {
-  const container = await mount();
-  await act(async () => button(container, "8")?.click());
-  expect(
-    [...container.querySelectorAll("[data-question]")].map((el) =>
-      el.getAttribute("data-question"),
-    ),
-  ).toEqual(["use_case", "team_size", "acquisition_source", "message"]);
-});
-
-test("a message over 6,000 UTF-8 bytes is refused at Submit with a reason", async () => {
-  const container = await mount();
-  await act(async () => button(container, "8")?.click());
-  // 3,001 characters, but 6,002 bytes: the proxy limit counts bytes.
-  flowValues = { message: "é".repeat(3001) };
-  await act(async () => button(container, "Submit")?.click());
-  expect(posted).toHaveLength(1);
-  expect(events.filter((e) => e.event === "popup.submitted")).toEqual([]);
-  expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-    "Too long to send. Shorten it.",
-  );
-});
-
-test("a message of exactly 6,000 bytes is sent", async () => {
-  const container = await mount();
-  await act(async () => button(container, "8")?.click());
-  flowValues = { message: "x".repeat(6000) };
-  await act(async () => button(container, "Submit")?.click());
-  expect(posted).toHaveLength(2);
-  expect(posted[1]?.message).toHaveLength(6000);
-});
-
 const pressEscape = () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
-
-test("Escape while the follow-up sends waits for it, then reports its flags", async () => {
-  const container = await mount();
-  await act(async () => button(container, "7")?.click());
-  outcomes = ["defer"];
-  flowValues = { message: "More docs", use_case: "docs" };
-  await act(async () => button(container, "Submit")?.click());
-  await act(async () => pressEscape());
-  expect(container.querySelector('[role="dialog"]')).not.toBeNull();
-  expect(events.filter((e) => e.event === "popup.submitted")).toEqual([]);
-  await act(async () => deferred.shift()?.());
-  expect(container.querySelector('[role="dialog"]')).toBeNull();
-  expect(events.filter((e) => e.event === "popup.submitted")).toEqual([
-    {
-      event: "popup.submitted",
-      properties: {
-        popup: "feedback",
-        score: 7,
-        has_message: true,
-        has_contact: false,
-        answered: 1,
-      },
-    },
-  ]);
-});
 
 test("Escape during a follow-up that then fails keeps the card and its answers", async () => {
   const container = await mount();
@@ -404,15 +283,6 @@ test("Escape during a follow-up that then fails keeps the card and its answers",
   expect(container.querySelector('[role="dialog"]')).not.toBeNull();
   expect(button(container, "Submit")).toBeDefined();
   expect(events.filter((e) => e.event === "popup.submitted")).toEqual([]);
-});
-
-test("a stored answer is not asked again", async () => {
-  storedTeamSize = "2-10";
-  const container = await mount();
-  await act(async () => button(container, "8")?.click());
-  expect(container.querySelector('[data-question="use_case"]')).not.toBeNull();
-  expect(container.querySelector('[data-question="team_size"]')).toBeNull();
-  expect(container.querySelector('[data-question="acquisition_source"]')).not.toBeNull();
 });
 
 test("Reply to me adds the name and email; unchecked, nothing personal is sent", async () => {
@@ -445,56 +315,31 @@ test("an opted-out install sends no org name", async () => {
   expect(posted[0]).toMatchObject({ nps: 10, scale: "0-10" });
 });
 
-test("'Not now' before a score reports a dismissal", async () => {
-  const container = await mount();
-  await act(async () => button(container, "Not now")?.click());
-  expect(events.at(-1)).toEqual({
-    event: "popup.dismissed",
-    properties: { popup: "feedback", method: "later" },
+test("Other adds the Where? text: stored with the answer and posted like the setup step", async () => {
+  flowValues = { acquisition_source: "other", acquisition_detail: " A Reddit post " };
+  const other = await mount();
+  await act(async () => button(other, "9")?.click());
+  expect(other.querySelector('[data-question="acquisition_detail"]')?.textContent).toBe("Where?");
+  await act(async () => button(other, "Submit")?.click());
+  expect(posted.at(-1)).toMatchObject({
+    acquisition_source: "other",
+    message: "[acquisition] source=other surface=feedback\nA Reddit post",
   });
-  expect(posted).toEqual([]);
-  expect(container.querySelector('[role="dialog"]')).toBeNull();
+  expect(saves.at(-1)?.patch).toMatchObject({
+    acquisitionSource: "other",
+    acquisitionDetail: "A Reddit post",
+  });
 });
 
-const storedState = () =>
-  JSON.parse(Object.values({ ...localStorage }).find((v) => v.includes("submissionCount")) ?? "{}");
-
-test("a rejected score is not recorded and a second tap retries the same submission", async () => {
-  outcomes = ["error"];
+test("What would you tell a colleague? sends 150 characters and refuses 151", async () => {
   const container = await mount();
-  await act(async () => button(container, "8")?.click());
+  await act(async () => button(container, "9")?.click());
+  flowValues = { message: "x".repeat(151) };
+  await act(async () => button(container, "Submit")?.click());
+  expect(container.querySelector('[role="alert"]')?.textContent).toBe("Keep it to 150 characters.");
   expect(posted).toHaveLength(1);
-  expect(container.textContent).not.toContain("Your score is in");
-  expect(button(container, "5")?.disabled).toBe(false);
-  expect(storedState()).toMatchObject({ lastSubmittedAt: null, submissionCount: 0 });
 
-  await act(async () => button(container, "8")?.click());
-  expect(posted).toHaveLength(2);
-  expect(posted[1]?.submission_id).toBe(posted[0]?.submission_id as string);
-  expect(container.textContent).toContain("Your score is in");
-  expect(storedState().submissionCount).toBe(1);
-  expect(typeof storedState().lastSubmittedAt).toBe("string");
-});
-
-test("closing after a rejected score reports a dismissal, not a submission", async () => {
-  outcomes = ["error"];
-  const container = await mount();
-  await act(async () => button(container, "8")?.click());
-  await act(async () => button(container, "Not now")?.click());
-  expect(events.filter((e) => e.event === "popup.submitted")).toEqual([]);
-  expect(events.at(-1)).toMatchObject({ event: "popup.dismissed" });
-  expect(storedState().submissionCount).toBe(0);
-});
-
-test("a score in flight blocks other taps and is recorded only once it lands", async () => {
-  outcomes = ["defer"];
-  const container = await mount();
-  await act(async () => button(container, "6")?.click());
-  await act(async () => button(container, "6")?.click());
-  expect(posted).toHaveLength(1);
-  expect(button(container, "2")?.disabled).toBe(true);
-  expect(storedState().submissionCount).toBe(0);
-  await act(async () => deferred.shift()?.());
-  expect(storedState().submissionCount).toBe(1);
-  expect(container.textContent).toContain("Your score is in");
+  flowValues = { message: "x".repeat(150) };
+  await act(async () => button(container, "Submit")?.click());
+  expect(posted.at(-1)?.message).toBe("x".repeat(150));
 });

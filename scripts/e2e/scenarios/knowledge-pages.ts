@@ -351,6 +351,22 @@ export const knowledgePages: Scenario = {
       expectStatus(response, [403], "get another agent's page");
       response = await ctx.api("GET", `/api/pages/${crypto.randomUUID()}`);
       expectStatus(response, [404], "get an unknown page");
+      response = await ctx.api("GET", `/api/pages/${pub.id}/meta`, { agentId: owner });
+      expectStatus(response, [200], "get a page's metadata as its owner");
+      const meta = asRecord(response.json);
+      expect(
+        meta.id === pub.id &&
+          meta.title === `Public page ${ctx.nonce}` &&
+          meta.updatedAt === fullPage.updatedAt &&
+          meta.app_url === fullPage.app_url &&
+          !("body" in meta) &&
+          !("passwordHash" in meta),
+        `page metadata carries the list row, no body: ${JSON.stringify(meta).slice(0, 300)}`,
+      );
+      response = await ctx.api("GET", `/api/pages/${pub.id}/meta`, { agentId: other });
+      expectStatus(response, [403], "get another agent's page metadata");
+      response = await ctx.api("GET", `/api/pages/${crypto.randomUUID()}/meta`);
+      expectStatus(response, [404], "get an unknown page's metadata");
 
       response = await ctx.api(
         "GET",

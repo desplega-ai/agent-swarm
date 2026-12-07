@@ -14,7 +14,6 @@ import { loadRegistry } from "../registry.ts";
 import {
   buildRunRegression,
   buildRunSummaryText,
-  isScheduledPreset,
   onRunFinished,
   RERUN_MAX_METERED_USD,
   type RunCompletionDeps,
@@ -477,14 +476,6 @@ describe("buildRunSummaryText", () => {
 });
 
 describe("helpers", () => {
-  test("isScheduledPreset", () => {
-    expect(isScheduledPreset("nightly-canary")).toBe(true);
-    expect(isScheduledPreset("weekly-matrix")).toBe(true);
-    expect(isScheduledPreset("frontier")).toBe(false);
-    expect(isScheduledPreset(null)).toBe(false);
-    expect(isScheduledPreset(undefined)).toBe(false);
-  });
-
   test("slackWebhookPoster posts {text} as JSON and throws on a non-2xx answer", async () => {
     expect(slackWebhookPoster(undefined)).toBeNull();
     expect(slackWebhookPoster("")).toBeNull();

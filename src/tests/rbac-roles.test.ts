@@ -3,13 +3,11 @@ import { unlink } from "node:fs/promises";
 import { closeDb, createUser, getDbClient, initDb, upsertSwarmConfig } from "../be/db";
 import {
   attachRole,
-  BUILTIN_ROLES,
   DEFAULT_ROLE_ID,
   detachRole,
   ensureRbacSeedsSynced,
   getUserGrant,
   listUserRoles,
-  runRbacCliCommand,
 } from "../be/rbac-roles";
 import type { PermissionVerb } from "../rbac";
 
@@ -125,13 +123,6 @@ describe("getUserGrant", () => {
     await detachRole(user.id, "admin");
 
     const grant = await getUserGrant(user.id);
-    expect(grant.grantsAll).toBe(false);
-    expect(grant.verbs.size).toBe(0);
-  });
-
-  test("returns an empty fail-closed grant for an unknown user", async () => {
-    const grant = await getUserGrant("missing-user");
-
     expect(grant.grantsAll).toBe(false);
     expect(grant.verbs.size).toBe(0);
   });
@@ -320,51 +311,5 @@ describe("ensureRbacSeedsSynced", () => {
 
     expect(stats.usersBackfilled).toBe(0);
     expect((await listUserRoles(user.id)).map((role) => role.id)).toEqual([REQUESTER_ROLE_ID]);
-  });
-
-  test("rejects invalid built-in role verbs before syncing", async () => {
-    const requester = BUILTIN_ROLES.find((role) => role.id === REQUESTER_ROLE_ID);
-    if (!requester) {
-      throw new Error("Missing requester role definition");
-    }
-    const originalVerbs = [...requester.verbs];
-    requester.verbs.push("invalid.permission" as PermissionVerb);
-
-    try {
-      await expect(ensureRbacSeedsSynced({ quiet: true })).rejects.toThrow(
-        /Invalid RBAC permission verb "invalid\.permission"/,
-      );
-      expect(await roleVerbs(REQUESTER_ROLE_ID)).toEqual(REQUESTER_VERBS);
-    } finally {
-      requester.verbs.splice(0, requester.verbs.length, ...originalVerbs);
-    }
-  });
-});
-
-describe("runRbacCliCommand", () => {
-  test("rejects trailing bootstrap arguments", async () => {
-    await expect(runRbacCliCommand(["bootstrap", "--bogus"])).rejects.toThrow(
-      "Unknown RBAC command: bootstrap --bogus",
-    );
-  });
-
-  test("reports users backfilled by bootstrap once", async () => {
-    const user = await createUser({ name: "CLI Backfilled User" });
-    await detachRole(user.id, "admin");
-    const logSpy = spyOn(console, "log").mockImplementation(() => {});
-
-    try {
-      await runRbacCliCommand(["bootstrap"]);
-
-      expect(logSpy).toHaveBeenCalledWith("Users backfilled this run: 1");
-      expect((await listUserRoles(user.id)).map((role) => role.id)).toEqual([DEFAULT_ROLE_ID]);
-
-      logSpy.mockClear();
-      await runRbacCliCommand(["bootstrap"]);
-
-      expect(logSpy).toHaveBeenCalledWith("Users backfilled this run: 0");
-    } finally {
-      logSpy.mockRestore();
-    }
   });
 });

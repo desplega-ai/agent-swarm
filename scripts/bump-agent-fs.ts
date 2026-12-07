@@ -167,7 +167,7 @@ export async function applyPins(version: string, root = "."): Promise<string[]> 
  * Throw unless bun.lock resolves the just-bash adapter to `version`. Run after
  * `bun install` so a lockfile that did not follow package.json fails loudly.
  */
-export function assertLockfilePinned(lockText: string, version: string): void {
+function assertLockfilePinned(lockText: string, version: string): void {
   const resolved = [
     ...lockText.matchAll(
       new RegExp(`"${escapeRegExp(AGENT_FS_ADAPTER_NPM_PACKAGE)}@([^"]+)"`, "g"),

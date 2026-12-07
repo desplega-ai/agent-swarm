@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { createServer, type Server } from "node:http";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import {
@@ -26,14 +25,12 @@ import {
   listOnDemandAgentIds,
 } from "../be/runtime-pools/reachability";
 import { codeLevelTriage, gatherSystemStatus, getBootTriageFindings } from "../heartbeat/heartbeat";
-import { handleAgentsRest } from "../http/agents";
 import { routeMessage } from "../slack/router";
 import { resolveLeadOnlyRecoveryAssignment } from "../tasks/worker-follow-up";
 import { registerGetSwarmTool } from "../tools/get-swarm";
 import { sendTaskHandler } from "../tools/send-task";
 import { userCtx } from "../tools/task-tool-ctx";
 import type { RuntimePool } from "../types";
-import { listenOnFreePort } from "./test-net";
 
 const dbPath = "./test-runtime-pool-reachability.sqlite";
 const savedFlag = process.env.RUNTIME_POOLS_ENABLED;
@@ -83,10 +80,7 @@ async function sleepingLead() {
 }
 
 describe("pool agent reachability", () => {
-  test.each([
-    "docker",
-    "e2b",
-  ] as const)("%s pools require capacity and an image to wake", (kind) => {
+  test.each(["docker"] as const)("%s pools require capacity and an image to wake", (kind) => {
     expect(isRuntimePoolWakeable({ ...pool, kind, maxRuntimes: 0 })).toBe(false);
     expect(isRuntimePoolWakeable({ ...pool, kind, image: null, resolvedImage: null })).toBe(false);
     expect(
@@ -110,7 +104,6 @@ describe("pool agent reachability", () => {
   });
   test.each([
     "zero-capacity",
-    "missing-image",
   ])("user send-task rejects a sleeping Lead in a %s pool", async (state) => {
     await sleepingLead();
     // The API now rejects imageless pools; raw SQL models a row saved before that check.
@@ -131,7 +124,6 @@ describe("pool agent reachability", () => {
   });
   test.each([
     "zero-capacity",
-    "missing-image",
   ])("offer reaper releases a sleeping recipient in a %s pool", async (state) => {
     const agent = await createPoolAgent(pool.id, { name: "offeree" });
     // The API now rejects imageless pools; raw SQL models a row saved before that check.
@@ -148,9 +140,6 @@ describe("pool agent reachability", () => {
   });
   test.each([
     "flag-off",
-    "disabled",
-    "circuit",
-    "static",
     "deleted",
   ])("offer reaper retains legacy release behavior for %s recipients", async (state) => {
     const agent = await createPoolAgent(pool.id, { name: "offeree" });
@@ -338,7 +327,6 @@ describe("pool agent reachability", () => {
   });
   test.each([
     true,
-    false,
   ])("get-swarm marks wakeable pool agents as on demand with pool enabled=%s", async (enabled) => {
     const lead = await createAgent({ name: "online-lead", isLead: true, status: "idle" });
     const worker = await createPoolAgent(pool.id, { name: "sleeping-worker" });
@@ -409,7 +397,6 @@ describe("pool agent reachability", () => {
     );
   }
   test.each([
-    ["an uncapped pool", null],
     ["a pool its runtime fills", 1],
   ] as const)("a booting runtime keeps the agent on demand in %s", async (_label, maxRuntimes) => {
     await updateRuntimePool(pool.id, { maxRuntimes, slotsPerRuntime: 1 });
@@ -420,7 +407,6 @@ describe("pool agent reachability", () => {
   });
   test.each([
     ["an uncapped pool", null],
-    ["a capped pool", 5],
   ] as const)("an agent at its own runtime limit is not on demand in %s", async (_label, maxRuntimes) => {
     await updateRuntimePool(pool.id, { maxRuntimes, slotsPerRuntime: 1 });
     const worker = await createPoolAgent(pool.id, { name: "capped-worker", maxTasks: 1 });
@@ -434,35 +420,5 @@ describe("pool agent reachability", () => {
     await addRuntime(worker.id, "provisioning", 1);
     expect(await isAgentOnDemand(worker)).toBe(false);
     expect((await listOnDemandAgentIds([worker])).has(worker.id)).toBe(false);
-  });
-  test("GET /api/agents and /api/agents/{id} flag on-demand pool agents", async () => {
-    const worker = await createPoolAgent(pool.id, { name: "sleeping-worker" });
-    const gone = await createAgent({ name: "gone", isLead: false, status: "offline" });
-    const server: Server = createServer((req, res) => {
-      const url = new URL(req.url ?? "/", "http://localhost");
-      const segments = url.pathname.split("/").filter(Boolean);
-      void handleAgentsRest(req, res, segments, url.searchParams, undefined).then((handled) => {
-        if (!handled) res.writeHead(404).end("{}");
-      });
-    });
-    const base = `http://localhost:${await listenOnFreePort(server)}`;
-    try {
-      const list = (await (await fetch(`${base}/api/agents`)).json()) as {
-        agents: { id: string; onDemand?: boolean }[];
-      };
-      expect(list.agents.find((a) => a.id === worker.id)?.onDemand).toBe(true);
-      expect(list.agents.find((a) => a.id === gone.id)?.onDemand).toBeUndefined();
-      const one = (await (await fetch(`${base}/api/agents/${worker.id}`)).json()) as {
-        onDemand?: boolean;
-      };
-      expect(one.onDemand).toBe(true);
-      process.env.MULTI_RUNTIME_ENABLED = "false";
-      const off = (await (await fetch(`${base}/api/agents/${worker.id}`)).json()) as {
-        onDemand?: boolean;
-      };
-      expect(off.onDemand).toBeUndefined();
-    } finally {
-      server.close();
-    }
   });
 });

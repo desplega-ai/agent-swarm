@@ -10,7 +10,7 @@ export const NIGHT_HOURS = 7;
  * The bar of each axis, in the unit of its measure (0 to 100). At or past the
  * bar the swarm gets pole A. `max` is where the meter reaches its end.
  */
-export const TYPE_BARS = {
+const TYPE_BARS = {
   /** Share of tasks started between 00:00 and 07:00. A steady 24-hour swarm sits near 29%. */
   night: { bar: 20, max: 45 },
   /** Share of Slack threads with one person. */
@@ -65,7 +65,7 @@ const POLES: Record<TypeAxisKey, TypeAxis["poles"]> = {
 };
 
 /** Every code has a short, kind name. Order: Night/Day, Solo/Crew, Talk/Auto, One/Many. */
-export const TYPE_NAMES: Record<string, string> = {
+const TYPE_NAMES: Record<string, string> = {
   NSTO: "The Midnight Duet",
   NSTM: "The Night Explorer",
   NSAO: "The Night Machine",
@@ -85,7 +85,7 @@ export const TYPE_NAMES: Record<string, string> = {
 };
 
 /** One short, kind line per code: what living in that swarm is like. */
-export const TYPE_LINES: Record<string, string> = {
+const TYPE_LINES: Record<string, string> = {
   NSTO: "One person, one model, deep talks after dark.",
   NSTM: "Late nights, solo chats, a new model for every idea.",
   NSAO: "Runs itself all night on one trusty model.",
@@ -107,7 +107,7 @@ export const TYPE_LINES: Record<string, string> = {
 const clamp01 = (n: number) => Math.max(0, Math.min(1, n));
 
 /** The meter position: the bar sits in the middle, each side scales to its own range. */
-export function meterPosition(value: number, bar: number, max: number): number {
+function meterPosition(value: number, bar: number, max: number): number {
   if (value >= bar) return 0.5 - 0.5 * clamp01(max > bar ? (value - bar) / (max - bar) : 1);
   return 0.5 + 0.5 * clamp01(bar > 0 ? (bar - value) / bar : 1);
 }

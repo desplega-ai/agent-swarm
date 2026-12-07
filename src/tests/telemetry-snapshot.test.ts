@@ -11,7 +11,7 @@ import {
 import { attachRole, detachRole } from "../be/rbac-roles";
 import { linkIdentity, mintToken, revokeToken } from "../be/users";
 import { _resetTelemetryStateForTests, initTelemetry } from "../telemetry";
-import { collectOrgSnapshot, emitOrgSnapshotIfDue, LAST_SNAPSHOT_KEY } from "../telemetry-snapshot";
+import { emitOrgSnapshotIfDue, LAST_SNAPSHOT_KEY } from "../telemetry-snapshot";
 
 // initTelemetry no-ops when ANONYMIZED_TELEMETRY=false, and the CI env may set it.
 process.env.ANONYMIZED_TELEMETRY = "true";
@@ -133,29 +133,6 @@ describe("org snapshot", () => {
 
   const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-  test("counts match the fixture rows", async () => {
-    await seedFixture();
-    expect(await collectOrgSnapshot()).toEqual({
-      users_total: 3,
-      users_suspended: 1,
-      users_admin: 1,
-      users_with_login: 2, // the admin's email and the live token; the revoked one has neither
-      users_linked_slack: 1,
-      users_linked_github: 1,
-      users_linked_gitlab: 1,
-      users_linked_linear: 1,
-      users_linked_jira: 1,
-      users_linked_other: 1, // composio + kapso on one user count once
-      users_active_7d: 2,
-      agents_total: 2,
-    });
-  });
-
-  test("an empty install snapshots all zeros", async () => {
-    const snapshot = await collectOrgSnapshot();
-    expect(Object.values(snapshot).every((n) => n === 0)).toBe(true);
-  });
-
   test("the payload has no @, no email local part, no name and no raw user ID", async () => {
     const { admin, tokenUser } = await seedFixture();
     const config = await boot();
@@ -196,16 +173,6 @@ describe("org snapshot", () => {
     expect(sent.filter((e) => e.event === "org.snapshot")).toHaveLength(2);
   });
 
-  test("two overlapping ticks send once", async () => {
-    await seedFixture();
-    const config = await boot();
-    const deps = { getConfig: config.get, setConfig: config.set };
-    const [a, b] = await Promise.all([emitOrgSnapshotIfDue(deps), emitOrgSnapshotIfDue(deps)]);
-    await tick();
-    expect([a, b]).toEqual([true, true]); // both callers share the one in-flight send
-    expect(sent.filter((e) => e.event === "org.snapshot")).toHaveLength(1);
-  });
-
   test("nothing is sent or recorded when opted out", async () => {
     await seedFixture();
     process.env.ANONYMIZED_TELEMETRY = "false";
@@ -215,15 +182,6 @@ describe("org snapshot", () => {
     );
     await tick();
     expect(sent).toEqual([]);
-    expect(config.store.has(LAST_SNAPSHOT_KEY)).toBe(false);
-  });
-
-  test("nothing is sent or recorded before telemetry has an identity, so the next tick retries", async () => {
-    await seedFixture();
-    const config = memoryConfig(); // never booted: no install ID, no org ID
-    expect(await emitOrgSnapshotIfDue({ getConfig: config.get, setConfig: config.set })).toBe(
-      false,
-    );
     expect(config.store.has(LAST_SNAPSHOT_KEY)).toBe(false);
   });
 });

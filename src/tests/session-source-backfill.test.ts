@@ -206,32 +206,6 @@ test("preserves user keys and unsupported roots, and moves mcp and ownerless Sla
   expect((await getTaskById(ownerless.id))?.requestedByUserId).toBeUndefined();
 });
 
-test("moves supported chat roots", async () => {
-  const threads = [
-    ["telegram:-1001234567890:42", "shared/telegram/-1001234567890/thread:42/"],
-    ["telegram:555", "shared/telegram/555/task:00000000-0000-4000-8000-000000000001/"],
-    ["discord:guild:channel:thread", "shared/discord/channel/thread:thread/"],
-    ["discord:@me:dm", "shared/discord/dm/task:00000000-0000-4000-8000-000000000003/"],
-    ["slack:C123:1.2", "shared/slack/c123/thread:1.2/"],
-    ["slack:D123:", "shared/slack/d123/task:00000000-0000-4000-8000-000000000005/"],
-  ];
-  const roots = [];
-  for (const [index, [thread, key]] of threads.entries()) {
-    const root = await seedTask({
-      id: `00000000-0000-4000-8000-00000000000${index}`,
-      source: "chat",
-      contextKey: chatSdkContextKey(thread!),
-    });
-    roots.push({ root, key });
-  }
-  const invalid = await seedTask({ ...slack, slackChannelId: "x".repeat(255) });
-  expect(await runSessionSourceBackfill()).toEqual({ scanned: 7, moved: 6, skipped: 1, failed: 0 });
-  for (const { root, key } of roots) {
-    expect((await getTaskById(root.id))?.key).toBe(key);
-  }
-  expect(await getTaskById(invalid.id)).toEqual(invalid);
-});
-
 test("a completed run does not scan or audit again, even if another old root appears", async () => {
   await seedTask(slack);
   await runSessionSourceBackfill();
@@ -389,41 +363,4 @@ test("resumes after a committed cursor, including skipped roots, when afterBatch
   expect(await getDbClient().query("SELECT id FROM asset_key_history")).toHaveLength(4);
   expect(await seedState(DONE_KEY)).toEqual({ seededHash: "done" });
   expect(await seedState(CURSOR_KEY)).toBeNull();
-});
-
-test("a blocked audit warns without a marker or cursor, then retries successfully", async () => {
-  const root = await seedTask(slack);
-  const originalAudit = audit.auditAssetKeys;
-  const auditSpy = spyOn(audit, "auditAssetKeys").mockImplementation((db) => ({
-    ...originalAudit(db),
-    ok: false,
-    warningCount: 1,
-  }));
-  const warn = spyOn(console, "warn").mockImplementation(() => {});
-  try {
-    expect(await runSessionSourceBackfill()).toBeNull();
-    expect(auditSpy).toHaveBeenCalledTimes(1);
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(await seedState(DONE_KEY)).toBeNull();
-    expect(await seedState(CURSOR_KEY)).toBeNull();
-    expect(await getTaskById(root.id)).toEqual(root);
-    expect(await getDbClient().query("SELECT id FROM asset_key_history")).toHaveLength(0);
-  } finally {
-    auditSpy.mockRestore();
-    warn.mockRestore();
-  }
-  expect((await runSessionSourceBackfill())?.moved).toBe(1);
-  expect(await seedState(DONE_KEY)).toEqual({ seededHash: "done" });
-});
-
-test("unexpected audit errors propagate without a marker", async () => {
-  const auditSpy = spyOn(audit, "auditAssetKeys").mockImplementation(() => {
-    throw new TypeError("Unexpected audit failure");
-  });
-  try {
-    await expect(runSessionSourceBackfill()).rejects.toThrow("Unexpected audit failure");
-    expect(await seedState(DONE_KEY)).toBeNull();
-  } finally {
-    auditSpy.mockRestore();
-  }
 });

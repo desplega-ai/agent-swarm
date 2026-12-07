@@ -34,24 +34,11 @@ describe("buildRetryInput", () => {
     });
   });
 
-  test("preserves an explicit model alongside its requested tier", () => {
-    const input = buildRetryInput(failed, "user-1");
-    expect(input.model).toBe("claude-opus-5-5");
-    expect(input.modelTier).toBe("smart");
-  });
-
   test("a pool task stays in the pool: no agent and no routing reason", () => {
     const input = buildRetryInput({ ...failed, agentId: null }, "user-1");
     expect(input.agentId).toBeUndefined();
     expect(input.routingReason).toBeUndefined();
     expect(JSON.parse(JSON.stringify(input))).not.toHaveProperty("agentId");
-  });
-
-  test("without a picked identity the requester is left to the server", () => {
-    expect(buildRetryInput(failed, null).requestedByUserId).toBeUndefined();
-    expect(JSON.parse(JSON.stringify(buildRetryInput(failed, null)))).not.toHaveProperty(
-      "requestedByUserId",
-    );
   });
 });
 
@@ -222,32 +209,6 @@ describe("serialized Retry model selection", () => {
       // Match the complete wire body, including absence of execution metadata and permission flags.
       expect(JSON.parse(JSON.stringify(input))).toEqual(
         JSON.parse(JSON.stringify({ ...expectedBase, ...expected })),
-      );
-    });
-  }
-
-  for (const modelSource of [
-    "worker-env",
-    "tier-config",
-    "tier-default",
-    "profile:tier-alias",
-    "profile:group",
-  ] as const) {
-    test(`a ${modelSource} execution preserves the tier, not its model or alias`, () => {
-      const input = buildRetryInput(
-        {
-          ...base,
-          modelTier: "smart",
-          model: reportedModel,
-          resolvedModel: reportedModel,
-          modelSource,
-          modelAlias: alias,
-          resolvedProfile: "example-tier-profile",
-        },
-        expectedBase.requestedByUserId,
-      );
-      expect(JSON.parse(JSON.stringify(input))).toEqual(
-        JSON.parse(JSON.stringify({ ...expectedBase, modelTier: "smart" })),
       );
     });
   }

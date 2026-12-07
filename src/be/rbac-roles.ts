@@ -1,7 +1,7 @@
 import type { RoleRow, RoleSummaryRow, Storage } from "@desplega/storage";
 import type { PermissionVerb } from "../rbac";
 import { isRbacEnabled, PermissionVerbSchema } from "../rbac";
-import { type AreaId, deriveLevels, type Level } from "../rbac/permission-areas";
+import { type AreaId, deriveLevels, isAreaPage, type Level } from "../rbac/permission-areas";
 import {
   DASHBOARD_SECTION_IDS,
   type DashboardSectionId,
@@ -397,11 +397,17 @@ export async function listUserRoles(userId: string): Promise<UserRole[]> {
   return rows.map(roleRowToUserRole);
 }
 
+/**
+ * The pages a stored role lists. A page that no area owns any more (Debug) is
+ * dropped, so a role saved with it loses it without a migration.
+ */
 function parseRoleSections(stored: string | null): DashboardSectionId[] {
   if (stored === null) return [];
   try {
     const parsed: unknown = JSON.parse(stored);
-    return Array.isArray(parsed) ? parsed.filter(isSectionId) : [];
+    return Array.isArray(parsed)
+      ? parsed.filter((page): page is DashboardSectionId => isSectionId(page) && isAreaPage(page))
+      : [];
   } catch {
     return [];
   }

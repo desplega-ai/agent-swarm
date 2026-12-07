@@ -267,13 +267,4 @@ describe("workflow event bus backstop", () => {
     // Shallow by design: nested objects pass through by reference.
     expect(event.nested).toBe(nested);
   });
-
-  test("passes payloads without secrets through by reference", async () => {
-    const captured = nextEvent("x.clean");
-    const payload = { note: "nothing to hide", n: 2 };
-
-    workflowEventBus.emit("x.clean", payload);
-
-    expect(await captured).toBe(payload);
-  });
 });

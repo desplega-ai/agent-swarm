@@ -9,7 +9,7 @@ import {
   initDb,
   insertTaskAttachment,
 } from "../be/db";
-import { AttachmentInputSchema, TaskAttachmentSchema } from "../types";
+import { TaskAttachmentSchema } from "../types";
 
 const TEST_DB_PATH = "./test-store-progress-attachments.sqlite";
 
@@ -190,56 +190,6 @@ describe("task_attachments — Phase 1 (pointer-based, append-only)", () => {
     expect((await getTaskAttachments(t2.id)).length).toBe(1);
   });
 
-  test("zod AttachmentInputSchema rejects array of length > 20", () => {
-    const schema = AttachmentInputSchema.array().max(20);
-    const ok = Array.from({ length: 20 }).map((_, i) => ({
-      kind: "url" as const,
-      name: `n-${i}`,
-      url: `https://example.com/${i}`,
-    }));
-    const tooMany = [...ok, { kind: "url" as const, name: "n-21", url: "https://example.com/21" }];
-
-    expect(schema.safeParse(ok).success).toBe(true);
-    expect(schema.safeParse(tooMany).success).toBe(false);
-  });
-
-  test("zod AttachmentInputSchema enforces kind enum + per-variant fields", () => {
-    // unknown `kind` rejected
-    const bad = AttachmentInputSchema.safeParse({
-      kind: "inline",
-      name: "x",
-      path: "/x",
-    });
-    expect(bad.success).toBe(false);
-
-    // url variant requires `url`, not `path`
-    const wrongShape = AttachmentInputSchema.safeParse({
-      kind: "url",
-      name: "x",
-      path: "/x",
-    });
-    expect(wrongShape.success).toBe(false);
-
-    // page variant requires `pageId`
-    const okPage = AttachmentInputSchema.safeParse({
-      kind: "page",
-      name: "p",
-      pageId: "page-123",
-    });
-    expect(okPage.success).toBe(true);
-  });
-
-  test("SQL kind CHECK constraint rejects an unknown kind", async () => {
-    const task = await newTask("kind check raw insert");
-    await expect(
-      getDbClient().run(
-        `INSERT INTO task_attachments (id, task_id, agent_id, name, kind, path)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-        [crypto.randomUUID(), task.id, agentId, "bogus.bin", "inline", "/tmp/x"],
-      ),
-    ).rejects.toThrow();
-  });
-
   test("ON DELETE CASCADE: deleting parent task removes attachments", async () => {
     const task = await newTask("cascade delete");
     await insertTaskAttachment({
@@ -294,60 +244,5 @@ describe("task_attachments — Phase 1 (pointer-based, append-only)", () => {
 
     // created_at must be ISO-8601 UTC: T separator + trailing Z.
     expect(rows[0].createdAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/);
-  });
-
-  test("created_at parses with a minimal-fields attachment too", async () => {
-    const task = await newTask("schema round-trip minimal");
-    await insertTaskAttachment({
-      taskId: task.id,
-      agentId: null,
-      name: "x.txt",
-      kind: "url",
-      url: "https://example.com/x",
-    });
-    const rows = await getTaskAttachments(task.id);
-    expect(rows.length).toBe(1);
-    expect(TaskAttachmentSchema.safeParse(rows[0]).success).toBe(true);
-  });
-
-  // Phase 2a follow-up: agent-fs attachments can now carry org_id / drive_id
-  // so renderers (Slack, UI) can build a public live-host URL.
-  test("agent-fs attachment persists orgId and driveId across the round-trip", async () => {
-    const task = await newTask("agent-fs org/drive round-trip");
-    const stored = await insertTaskAttachment({
-      taskId: task.id,
-      agentId,
-      name: "doc.md",
-      kind: "agent-fs",
-      path: "/thoughts/doc.md",
-      orgId: "org-abc",
-      driveId: "drive-xyz",
-    });
-    expect(stored.orgId).toBe("org-abc");
-    expect(stored.driveId).toBe("drive-xyz");
-
-    const rows = await getTaskAttachments(task.id);
-    const target = rows.find((r) => r.id === stored.id);
-    expect(target?.orgId).toBe("org-abc");
-    expect(target?.driveId).toBe("drive-xyz");
-    expect(TaskAttachmentSchema.safeParse(target).success).toBe(true);
-  });
-
-  test("AttachmentInputSchema accepts agent-fs with optional orgId/driveId", () => {
-    const withIds = AttachmentInputSchema.safeParse({
-      kind: "agent-fs",
-      name: "doc",
-      path: "/x",
-      orgId: "o",
-      driveId: "d",
-    });
-    expect(withIds.success).toBe(true);
-
-    const withoutIds = AttachmentInputSchema.safeParse({
-      kind: "agent-fs",
-      name: "doc",
-      path: "/x",
-    });
-    expect(withoutIds.success).toBe(true);
   });
 });

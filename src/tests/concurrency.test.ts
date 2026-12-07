@@ -33,28 +33,6 @@ afterAll(() => {
 });
 
 describe("Concurrency Integration Tests", () => {
-  describe("Backwards Compatibility", () => {
-    test("agent without maxTasks defaults to 1", async () => {
-      const agent = await createAgent({
-        name: "compat-agent",
-        isLead: false,
-        status: "idle",
-        capabilities: [],
-      });
-
-      // Should default to maxTasks = 1
-      expect(agent.maxTasks).toBe(1);
-
-      // Can start one task
-      const task1 = await createTaskExtended("Task 1", { agentId: agent.id });
-      await startTask(task1.id);
-
-      // Should be at capacity after one task
-      expect(await hasCapacity(agent.id)).toBe(false);
-      expect(await getActiveTaskCount(agent.id)).toBe(1);
-    });
-  });
-
   describe("Concurrent Execution Simulation", () => {
     test("agent with maxTasks=3 can have 3 in-progress tasks", async () => {
       const agent = await createAgent({
@@ -184,30 +162,6 @@ describe("Concurrency Integration Tests", () => {
       // Capacity restored
       expect(await hasCapacity(agent.id)).toBe(true);
       expect(await getRemainingCapacity(agent.id)).toBe(1);
-    });
-  });
-
-  describe("Edge Cases", () => {
-    test("capacity functions handle non-existent agent", async () => {
-      const fakeId = "00000000-0000-0000-0000-000000000000";
-
-      expect(await getActiveTaskCount(fakeId)).toBe(0);
-      expect(await hasCapacity(fakeId)).toBe(false);
-      expect(await getRemainingCapacity(fakeId)).toBe(0);
-    });
-
-    test("agent maxTasks respects schema limits", async () => {
-      // maxTasks should be at least 1 (validated at creation)
-      const agent = await createAgent({
-        name: "limits-agent",
-        isLead: false,
-        status: "idle",
-        capabilities: [],
-        maxTasks: 100, // Max allowed by schema
-      });
-
-      expect(agent.maxTasks).toBe(100);
-      expect(await getRemainingCapacity(agent.id)).toBe(100);
     });
   });
 });

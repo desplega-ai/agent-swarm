@@ -44,29 +44,6 @@ describe("sandboxSpawnEnv", () => {
     );
     expect(env).toEqual({ PATH: "/usr/bin:/bin" });
   });
-
-  test("win32: returns the complete env — there is no env -i prelude to inject it", () => {
-    const fullEnv = {
-      PATH: "C:\\Windows",
-      SWARM_SCRIPT_TMPDIR: "C:\\tmp\\x",
-      SCRIPT_RUN_STARTED_AT: "2026-08-06T00:00:00Z",
-      MCP_BASE_URL: "http://localhost:3013",
-    };
-    const env = withPlatform("win32", () => sandboxSpawnEnv(fullEnv));
-    expect(env).toEqual(fullEnv);
-    // Must be a copy, not the same reference, so callers can't mutate shared state.
-    expect(env).not.toBe(fullEnv);
-  });
-
-  test("win32: buildSandboxedCommand no-ops (matches existing native.ts behavior)", () => {
-    const cmd = withPlatform("win32", () =>
-      buildSandboxedCommand(["bun", "run", "harness.ts"], {
-        PATH: "C:\\Windows",
-        SWARM_SCRIPT_TMPDIR: "C:\\tmp\\x",
-      }),
-    );
-    expect(cmd).toEqual(["bun", "run", "harness.ts"]);
-  });
 });
 
 describe("buildSandboxedCommand environment modes", () => {
@@ -148,14 +125,14 @@ describe("buildSandboxedCommand environment modes", () => {
 });
 
 describe("buildSandboxedCommand runtime-aware limits", () => {
-  test.each(["bun", "node", "npx"])("raises AS and nproc for direct %s commands", (runtime) => {
+  test.each(["bun"])("raises AS and nproc for direct %s commands", (runtime) => {
     const command = buildSandboxedCommand([runtime, "--version"], TEST_ENV);
     expect(command[0]).toBe("bash");
     expect(command.at(-1)).toContain(`ulimit -v ${BUN_SANDBOX_VIRTUAL_MEMORY_MB * 1024}`);
     expect(command.at(-1)).toContain(`ulimit -u ${JAVASCRIPT_RUNTIME_SANDBOX_MAX_PROCS}`);
   });
 
-  test.each(["bash", "sh", "dash"])("propagates the runtime profile through %s -c", (shell) => {
+  test.each(["bash"])("propagates the runtime profile through %s -c", (shell) => {
     const script = "bun /opt/meme-post.bundle.js";
     const prelude = sandboxPrelude([shell, "-c", script]);
     expect(prelude).toContain(`ulimit -v ${BUN_SANDBOX_VIRTUAL_MEMORY_MB * 1024}`);

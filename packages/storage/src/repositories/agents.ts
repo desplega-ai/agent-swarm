@@ -236,7 +236,11 @@ export interface AgentsRepository {
   touchAgentUpdatedAt(id: string): Promise<string | null>;
   /** Returns the new count, or null for an unknown agent. */
   incrementEmptyPollCount(id: string): Promise<number | null>;
-  resetEmptyPollCount(id: string): Promise<void>;
+  /**
+   * With `touchedSince`, a row already at 0 whose `lastUpdatedAt` is at or
+   * after it is left alone (no write).
+   */
+  resetEmptyPollCount(id: string, touchedSince?: string): Promise<void>;
   deleteAgent(id: string): Promise<number>;
   /** Rows of other tables that refuse deleting the agent. */
   countDeleteBlockers(
@@ -406,6 +410,8 @@ export interface AgentsRepository {
   listAgentNames(): Promise<(string | null)[]>;
   /** The earliest agent `createdAt`, or null with no agent. */
   firstAgentCreatedAt(): Promise<string | null>;
+  /** `id` and `name` of the agents among `ids`. Ordered by id. */
+  listAgentNamesByIds(ids: readonly string[]): Promise<{ id: string; name: string }[]>;
   /** `isLead`, `provider`, `harness_provider` of the agents among `ids`. Ordered by id. */
   listSteeringFieldsByIds(
     ids: readonly string[],
@@ -612,9 +618,12 @@ export abstract class BaseAgentsRepository implements AgentsRepository {
     return row ? row.emptyPollCount : null;
   }
 
-  async resetEmptyPollCount(id: string): Promise<void> {
+  async resetEmptyPollCount(id: string, touchedSince?: string): Promise<void> {
+    const changes = touchedSince
+      ? sql` AND ("emptyPollCount" IS DISTINCT FROM 0 OR "lastUpdatedAt" < ${touchedSince})`
+      : EMPTY;
     await this.db.run(sql`
-      UPDATE agents SET "emptyPollCount" = 0, "lastUpdatedAt" = ${nowIso} WHERE id = ${id}`);
+      UPDATE agents SET "emptyPollCount" = 0, "lastUpdatedAt" = ${nowIso} WHERE id = ${id}${changes}`);
   }
 
   async deleteAgent(id: string): Promise<number> {
@@ -1023,6 +1032,13 @@ export abstract class BaseAgentsRepository implements AgentsRepository {
       sql`SELECT MIN("createdAt") AS first FROM agents`,
     );
     return row?.first ?? null;
+  }
+
+  async listAgentNamesByIds(ids: readonly string[]): Promise<{ id: string; name: string }[]> {
+    if (ids.length === 0) return [];
+    return this.db.query<{ id: string; name: string }>(
+      sql`SELECT id, name FROM agents WHERE id IN (${sqlList(ids)}) ORDER BY id`,
+    );
   }
 
   async listSteeringFieldsByIds(

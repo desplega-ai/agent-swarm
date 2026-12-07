@@ -695,12 +695,39 @@ export async function pollAndDispatchSteering(
   await Promise.all(dispatches);
 }
 
+/** Start `read` on the first call; every later call shares that promise. Exported for tests. */
+export function sharedRead<T>(read: () => Promise<T>): () => Promise<T> {
+  let pending: Promise<T> | undefined;
+  return () => {
+    pending ??= read();
+    return pending;
+  };
+}
+
+/**
+ * Pending steering for every task this worker holds, in one call. The runner
+ * loop shares one read across its active tasks instead of one call per task.
+ */
+export async function fetchAgentPendingSteering(
+  config: ApiConfig,
+  fetchImpl: typeof fetch = fetch,
+): Promise<SteeringMessage[]> {
+  const response = await fetchImpl(`${config.apiUrl}/api/steering-messages`, {
+    headers: { Authorization: `Bearer ${config.apiKey}`, "X-Agent-ID": config.agentId },
+  });
+  if (!response.ok) {
+    throw new Error(`Steering poll failed (HTTP ${response.status})`);
+  }
+  return ((await response.json()) as { messages?: SteeringMessage[] }).messages ?? [];
+}
+
 async function pollAndStartSteeringDispatches(
   config: ApiConfig,
   taskId: string,
   session: ProviderSession,
   state: SteeringDispatchState,
   fetchImpl: typeof fetch,
+  pendingForTask?: (taskId: string) => Promise<SteeringMessage[]>,
 ): Promise<Array<Promise<void>>> {
   if (!isSteeringEnabled()) return [];
   // Harness-side delivery (codex hooks): the hook polls pending rows and
@@ -710,22 +737,23 @@ async function pollAndStartSteeringDispatches(
   // promotes anything the hook never delivered.
   if (session.steeringDeliveredExternally) return [];
 
-  const headers = {
-    Authorization: `Bearer ${config.apiKey}`,
-    "X-Agent-ID": config.agentId,
-  };
-  const response = await fetchImpl(
-    `${config.apiUrl}/api/steering-messages?taskId=${encodeURIComponent(taskId)}`,
-    { headers },
-  );
-  if (!response.ok) {
-    throw new Error(`Steering poll failed (HTTP ${response.status})`);
+  let messages: SteeringMessage[];
+  if (pendingForTask) {
+    messages = await pendingForTask(taskId);
+  } else {
+    const response = await fetchImpl(
+      `${config.apiUrl}/api/steering-messages?taskId=${encodeURIComponent(taskId)}`,
+      { headers: { Authorization: `Bearer ${config.apiKey}`, "X-Agent-ID": config.agentId } },
+    );
+    if (!response.ok) {
+      throw new Error(`Steering poll failed (HTTP ${response.status})`);
+    }
+    messages = ((await response.json()) as { messages?: SteeringMessage[] }).messages ?? [];
   }
 
-  const data = (await response.json()) as { messages?: SteeringMessage[] };
   const prepared: Array<{ message: SteeringMessage; key: string; text?: string }> = [];
   try {
-    for (const message of data.messages ?? []) {
+    for (const message of messages) {
       if (message.status !== "pending") continue;
       const key = steeringDispatchKey(taskId, message.id);
       if (state.inFlightMessageIds.has(key)) continue;
@@ -823,10 +851,11 @@ export function scheduleSteeringDispatch(
   state: SteeringDispatchState,
   onError: (error: unknown) => void,
   fetchImpl: typeof fetch = fetch,
+  pendingForTask?: (taskId: string) => Promise<SteeringMessage[]>,
 ): boolean {
   if (state.pollingTaskIds.has(taskId)) return false;
   state.pollingTaskIds.add(taskId);
-  void pollAndStartSteeringDispatches(config, taskId, session, state, fetchImpl)
+  void pollAndStartSteeringDispatches(config, taskId, session, state, fetchImpl, pendingForTask)
     .then((dispatches) => {
       for (const dispatch of dispatches) void dispatch.catch(onError);
     })
@@ -4061,6 +4090,8 @@ export interface PollOptions {
   harnessProvider?: ProviderName;
   /** Told, on every answered poll, whether the API is draining. */
   onApiDrainSignal?: (draining: boolean) => void;
+  /** Told, on every answered poll, the agent's current harnessProvider in the DB. */
+  onHarnessProviderSignal?: (provider: string) => void;
 }
 
 /**
@@ -4560,13 +4591,18 @@ async function pollForTriggerOnce(opts: PollOptions): Promise<Trigger | null> {
 
       const draining = isApiDrainingResponse(response);
       opts.onApiDrainSignal?.(draining);
+      const serverHarness = response.headers.get("X-Agent-Harness-Provider")?.trim();
+      if (serverHarness) opts.onHarnessProviderSignal?.(serverHarness);
 
       const data = (await response.json()) as { trigger: Trigger | null };
       if (data.trigger) {
         return data.trigger;
       }
-      // A draining API dispatches nothing: end the window so the loop can hand off.
+      // A draining API or a server-side harness flip ends the poll window so the loop acts now.
       if (draining) return null;
+      if (serverHarness && opts.harnessProvider && serverHarness !== opts.harnessProvider) {
+        return null;
+      }
     } catch (error) {
       console.warn(scrubSecrets(`[runner] Poll request error: ${error}`));
       opts.onPollFailure?.();
@@ -4769,7 +4805,7 @@ async function fetchRelevantMemories(
  * Pi with PI_TOOL_DEFERRAL keeps the core set plus preloaded tools. The server
  * cannot see either fact, so the worker reports it.
  */
-export function requestToolLoading(
+function requestToolLoading(
   provider: string,
   traits: { hasMcp?: boolean; hasToolSearch?: boolean },
 ): RequestCompositionToolLoading {
@@ -6495,22 +6531,27 @@ export async function reconcileActiveTasks(
   await Promise.all(Array.from(state.activeTasks, ([taskId, task]) => reconcileOne(taskId, task)));
 }
 
-/** Fetch whether the server holds a task as cancelled. Throws on network failure. */
-async function fetchTaskCancelled(
+/**
+ * IDs of this agent's tasks cancelled in the last 5 minutes, in one call for all
+ * active tasks. A task cancelled earlier is still caught by the periodic status
+ * reconcile. Empty on an HTTP error; throws on network failure. Exported for tests.
+ */
+export async function fetchAgentCancelledTaskIds(
   apiUrl: string,
   apiKey: string,
   agentId: string,
-  taskId: string,
-): Promise<boolean> {
-  const resp = await fetch(`${apiUrl}/cancelled-tasks?taskId=${encodeURIComponent(taskId)}`, {
+  fetchImpl: typeof fetch = fetch,
+): Promise<Set<string>> {
+  // `fields=id` trims each row to its ID; a server that predates it sends full rows.
+  const resp = await fetchImpl(`${apiUrl}/cancelled-tasks?fields=id`, {
     headers: {
       Authorization: `Bearer ${apiKey}`,
       "X-Agent-ID": agentId,
     },
   });
-  if (!resp.ok) return false;
-  const data = (await resp.json()) as { cancelled: Array<{ id: string }> };
-  return data.cancelled?.some((t) => t.id === taskId) ?? false;
+  if (!resp.ok) return new Set();
+  const data = (await resp.json()) as { cancelled?: Array<{ id: string }> };
+  return new Set(data.cancelled?.map((t) => t.id));
 }
 
 /** Check for completed processes and remove them from active tasks. Exported for tests. */
@@ -8506,10 +8547,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
     // the current `adapter` binding and pick up the swap. `basePrompt` is
     // rebuilt because traits (and therefore prompt content) may differ across
     // providers.
-    if (
-      deliveryChecks.config &&
-      (deliveryChecks.push || Date.now() - lastHarnessReconcileAt > HARNESS_RECONCILE_INTERVAL_MS)
-    ) {
+    const reconcileSwarmConfig = async (allowPeriodicReregister: boolean): Promise<void> => {
       lastHarnessReconcileAt = Date.now();
       try {
         const {
@@ -8530,7 +8568,8 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
         );
         if (
           agentVisibleChanged ||
-          Date.now() - lastServerCapsRefreshAt > SERVER_CAPS_REFRESH_INTERVAL_MS
+          (allowPeriodicReregister &&
+            Date.now() - lastServerCapsRefreshAt > SERVER_CAPS_REFRESH_INTERVAL_MS)
         ) {
           // Re-register so the agents row + dashboard reflect the live
           // harness_provider / maxTasks, and to resync serverCapabilities
@@ -8541,6 +8580,13 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
       } catch (err) {
         console.warn(`[${role}] [harness] Reconcile fetch failed (non-fatal): ${err}`);
       }
+    };
+
+    if (
+      deliveryChecks.config &&
+      (deliveryChecks.push || Date.now() - lastHarnessReconcileAt > HARNESS_RECONCILE_INTERVAL_MS)
+    ) {
+      await reconcileSwarmConfig(true);
     }
 
     // Recheck provider changes, blocked credentials, and Bedrock enumeration.
@@ -8586,9 +8632,11 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
     // cancellation abort must keep working when steering dispatch is off
     // (STEERING_ENABLED=false).
     if (state.activeTasks.size > 0) {
+      // One agent-wide read per iteration, made only if some task checks.
+      const cancelledIds = sharedRead(() => fetchAgentCancelledTaskIds(apiUrl, apiKey, agentId));
       await reconcileActiveTasks(state, role, {
         cancelledSignaled,
-        isCancelled: (taskId) => fetchTaskCancelled(apiUrl, apiKey, agentId, taskId),
+        isCancelled: async (taskId) => (await cancelledIds()).has(taskId),
         fetchStatus: (taskId) => fetchTaskStatus(apiUrl, apiKey, taskId),
         intervalMs: taskReconcileIntervalMs,
         terminalGraceMs: terminalTaskGraceMs,
@@ -8599,15 +8647,27 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
     // Deliver pending steering to live provider sessions and report the actual outcome.
     if (steeringDispatchState && state.activeTasks.size > 0) {
       const dispatchState = steeringDispatchState;
+      // One agent-wide read per iteration, made only if some task dispatches.
+      const agentSteering = sharedRead(() => fetchAgentPendingSteering(apiConfig));
+      const pendingForTask = async (taskId: string) =>
+        (await agentSteering()).filter((message) => message.taskId === taskId);
       for (const [taskId, task] of state.activeTasks) {
         pushDelivery.dispatchSteering(deliveryChecks, taskId, () =>
-          scheduleSteeringDispatch(apiConfig, taskId, task.session, dispatchState, (error) => {
-            console.warn(
-              `[${role}] Steering dispatch failed for task ${taskId.slice(0, 8)} (non-fatal): ${scrubSecrets(
-                (error as Error).message,
-              )}`,
-            );
-          }),
+          scheduleSteeringDispatch(
+            apiConfig,
+            taskId,
+            task.session,
+            dispatchState,
+            (error) => {
+              console.warn(
+                `[${role}] Steering dispatch failed for task ${taskId.slice(0, 8)} (non-fatal): ${scrubSecrets(
+                  (error as Error).message,
+                )}`,
+              );
+            },
+            fetch,
+            pendingForTask,
+          ),
         );
       }
     }
@@ -8654,6 +8714,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
       // Use shorter timeout if tasks are running (to check completion more often)
       const effectiveTimeout = heldTaskCount(state) > 0 ? 5000 : PollTimeoutMs;
 
+      let serverHarnessProvider: string | null = null;
       const { trigger, failed } = await pushDelivery.poll(schedule.singlePoll, (onPollFailure) =>
         pollForTrigger({
           apiUrl,
@@ -8667,8 +8728,17 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
           onPollFailure,
           harnessProvider: state.harnessProvider,
           onApiDrainSignal: (draining) => applyApiDrainSignal(state, role, draining),
+          onHarnessProviderSignal: (provider) => {
+            serverHarnessProvider = provider;
+          },
         }),
       );
+
+      if (serverHarnessProvider && serverHarnessProvider !== state.harnessProvider) {
+        await reconcileSwarmConfig(false);
+      }
+      const harnessStillMismatched =
+        Boolean(serverHarnessProvider) && serverHarnessProvider !== state.harnessProvider;
 
       if (trigger) {
         // Phase 4 — server refused to admit a claim because the agent or
@@ -8694,6 +8764,19 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
             `[${role}] budget_refused — backing off ${backoffMs}ms: ${scrubSecrets(refusalPayload)}`,
           );
           await Bun.sleep(backoffMs);
+          continue;
+        }
+
+        // If config reconciliation failed (for example /api/config/resolved returned 503)
+        // and the local harness still disagrees with the poll's X-Agent-Harness-Provider,
+        // do not register an active session or spawn the stale adapter. Orphan recovery
+        // requeues the unstarted claim once the worker reconciles onto the new provider.
+        if (harnessStillMismatched) {
+          console.warn(
+            `[${role}] Not starting trigger ${trigger.taskId?.slice(0, 8) ?? trigger.type}: poll harness "${serverHarnessProvider}" does not match local harness "${state.harnessProvider}" after config reconcile; orphan recovery requeues it`,
+          );
+          pushDelivery.wakeWork();
+          await pushDelivery.waitForSchedule(schedule, true, PollIntervalMs);
           continue;
         }
 
@@ -9231,6 +9314,9 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
             `[${role}] Preparing task ${(trigger.taskId ?? "untracked").slice(0, 8)} in background (${state.preparingTasks?.size}/${prepConcurrency} prep slots)`,
           );
         }
+      } else if (harnessStillMismatched) {
+        pushDelivery.wakeWork();
+        await pushDelivery.waitForSchedule(schedule, true, PollIntervalMs);
       } else if (schedule.singlePoll) {
         await pushDelivery.waitForSchedule(schedule, failed, PollIntervalMs);
       }

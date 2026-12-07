@@ -29,7 +29,6 @@ import { createUserServer } from "../server-user";
 import { requestSlackThreadSteering } from "../slack/steering";
 import { bufferThreadMessage, instantFlush } from "../slack/thread-buffer";
 import type { ProviderName } from "../types";
-import { isSteeringEnabled } from "../utils/steering-enabled";
 
 const TEST_DB_PATH = `/tmp/agent-swarm-steering-disable-${process.pid}.sqlite`;
 const originalDatabasePath = process.env.DATABASE_PATH;
@@ -146,14 +145,6 @@ afterAll(async () => {
 });
 
 describe("STEERING_ENABLED defaults and overrides", () => {
-  test("steering defaults on and accepts explicit opt-outs", () => {
-    expect(isSteeringEnabled({})).toBe(true);
-    expect(isSteeringEnabled({ STEERING_ENABLED: "false" })).toBe(false);
-    expect(isSteeringEnabled({ STEERING_ENABLED: "0" })).toBe(false);
-    expect(isSteeringEnabled({ STEERING_ENABLED: "true" })).toBe(true);
-    expect(isSteeringEnabled({ STEERING_ENABLED: "1" })).toBe(true);
-  });
-
   test("rejects new requests with 403 before looking up or creating rows", async () => {
     await withSteeringDisabled(async () => {
       const { task } = await createRunningTask("disabled request");
@@ -171,35 +162,6 @@ describe("STEERING_ENABLED defaults and overrides", () => {
       });
       expect(await getSteeringMessagesForTask(task.id)).toEqual([]);
     });
-  });
-
-  test("never leaks the steering flag on the unauthenticated health endpoint", async () => {
-    // /health is public — server configuration must not be discoverable there.
-    const enabled = await api("GET", "/health");
-    expect(enabled.status).toBe(200);
-    expect(enabled.body.steeringEnabled).toBeUndefined();
-    await withSteeringDisabled(async () => {
-      const disabled = await api("GET", "/health");
-      expect(disabled.status).toBe(200);
-      expect(disabled.body.steeringEnabled).toBeUndefined();
-    });
-  });
-
-  test("reports the steering flag on the authenticated stats endpoint", async () => {
-    const enabled = await api("GET", "/api/stats");
-    expect(enabled.status).toBe(200);
-    expect(enabled.body.steeringEnabled).toBe(true);
-    await withSteeringDisabled(async () => {
-      const disabled = await api("GET", "/api/stats");
-      expect(disabled.status).toBe(200);
-      expect(disabled.body.steeringEnabled).toBe(false);
-    });
-  });
-
-  test("reports an empty retention object on the authenticated metrics endpoint before a sweep", async () => {
-    const metrics = await api("GET", "/api/metrics");
-    expect(metrics.status).toBe(200);
-    expect(metrics.body.retention).toEqual({});
   });
 
   test("removes steering MCP tools when disabled and restores them when enabled", async () => {

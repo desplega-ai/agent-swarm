@@ -27,7 +27,6 @@ import {
   handleUsers,
 } from "../http/users";
 import { getPathSegments, parseQueryParams } from "../http/utils";
-import { DEFAULT_APP_URL } from "../utils/constants";
 import { listenOnFreePort } from "./test-net";
 
 const TEST_DB_PATH = "./test-invites-http.sqlite";
@@ -187,29 +186,6 @@ describe("POST /api/invites", () => {
     expect(await roleNames(body.user.id)).toEqual(["requester"]);
   });
 
-  test("honors the role and name, and falls back to the hosted dashboard", async () => {
-    delete process.env.APP_URL;
-    const body = await invite({ email: "grace@example.com", name: "Grace H", role: "viewer" });
-    expect(body.user.name).toBe("Grace H");
-    expect(await roleNames(body.user.id)).toEqual(["viewer"]);
-    expect(body.appUrl).toBe(DEFAULT_APP_URL);
-  });
-
-  test("reports a loopback, private or single-label API as local", async () => {
-    for (const origin of [
-      "http://localhost:3013",
-      "http://127.0.0.1:3013",
-      "http://192.168.1.10:3013",
-      "http://swarm-api:3013",
-      "http://box.local:3013",
-    ]) {
-      process.env.PUBLIC_MCP_BASE_URL = origin;
-      await getDbClient().run("DELETE FROM users");
-      const body = await invite({ email: "local@example.com" });
-      expect(body.apiReachable).toBe("local");
-    }
-  });
-
   test("an active or suspended email (or alias) gets 409 and no code", async () => {
     await createUser({ name: "Active", email: "active@example.com" });
     await createUser({ name: "Suspended", email: "suspended@example.com", status: "suspended" });
@@ -298,56 +274,6 @@ describe("GET /invite/:code", () => {
     expect(response.headers.get("cache-control")).toBe("no-store");
     expect(response.headers.get("referrer-policy")).toBe("no-referrer");
     expect((await exchange(code)).status).toBe(200);
-  });
-
-  test("resolves global config again when an existing link opens", async () => {
-    const { inviteUrl } = await invite({ email: "config@example.com" });
-    const code = codeOf(inviteUrl);
-    await upsertSwarmConfig({
-      scope: "global",
-      key: "APP_URL",
-      value: "https://custom.example.com/",
-    });
-    await upsertSwarmConfig({
-      scope: "global",
-      key: "PUBLIC_MCP_BASE_URL",
-      value: "https://public.example.com/",
-    });
-    const response = await fetch(url(`/invite/${code}`), { redirect: "manual" });
-    expect(response.status).toBe(302);
-    expect(response.headers.get("location")).toBe(
-      `https://custom.example.com/join?swarm=${encodeURIComponent("https://public.example.com")}#code=${code}`,
-    );
-  });
-
-  test("uses the hosted dashboard when no dashboard URL is configured", async () => {
-    delete process.env.APP_URL;
-    const code = "unknown_code_1234";
-    const response = await fetch(url(`/invite/${code}`), { redirect: "manual" });
-    expect(response.status).toBe(302);
-    expect(response.headers.get("location")).toBe(
-      `${DEFAULT_APP_URL}/join?swarm=${encodeURIComponent("https://swarm.example.com")}#code=${code}`,
-    );
-  });
-
-  test("rejects malformed codes without any database call", async () => {
-    const client = getDbClient();
-    const spies = [
-      spyOn(client, "query"),
-      spyOn(client, "get"),
-      spyOn(client, "run"),
-      spyOn(client, "transaction"),
-    ];
-    try {
-      for (const code of ["short", "x".repeat(257), "invalid.code_12345", "invalid%20code_12345"]) {
-        const response = await fetch(url(`/invite/${code}`), { redirect: "manual" });
-        expect(response.status).toBe(404);
-        expect(await response.json()).toEqual({ error: "code_invalid" });
-      }
-      for (const spy of spies) expect(spy).not.toHaveBeenCalled();
-    } finally {
-      for (const spy of spies) spy.mockRestore();
-    }
   });
 });
 

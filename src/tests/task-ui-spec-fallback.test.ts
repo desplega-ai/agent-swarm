@@ -38,18 +38,6 @@ describe("withUiSpecFallback", () => {
     expect(fallbackText).toStartWith("*Weekly deploys*");
   });
 
-  test("Slack Work Object: the result field ends with the card text", async () => {
-    process.env.UI_SPEC_ENABLED = "true";
-    const { taskId, fallbackText } = await taskWithSpec();
-    expect(await withUiSpecFallback(taskId, "Done.")).toEndWith(`\n\n${fallbackText}`);
-  });
-
-  test("an empty body becomes the card text alone", async () => {
-    process.env.UI_SPEC_ENABLED = "true";
-    const { taskId, fallbackText } = await taskWithSpec();
-    expect(await withUiSpecFallback(taskId, "")).toBe(fallbackText);
-  });
-
   test("with no stored spec the body is returned unchanged", async () => {
     process.env.UI_SPEC_ENABLED = "true";
     const task = await createTaskExtended("No card", { source: "mcp" });

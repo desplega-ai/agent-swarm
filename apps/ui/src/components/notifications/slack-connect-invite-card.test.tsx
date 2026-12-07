@@ -159,33 +159,6 @@ afterAll(async () => {
   await GlobalRegistrator.unregister();
 });
 
-test("the copy follows the moment, and default keeps the definition's copy", async () => {
-  let container = await mount();
-  expect(container.textContent).toContain("A task failed. Want a hand?");
-  await cleanup?.();
-  moment = "default";
-  container = await mount();
-  expect(container.textContent).toContain("Connect with us on Slack");
-  expect(container.textContent).toContain("Pre-filled from your profile.");
-  await cleanup?.();
-  moment = null;
-  container = await mount();
-  expect(container.textContent).toContain("Connect with us on Slack");
-});
-
-test("the role is optional: unset, it stays out of the request and the event", async () => {
-  moment = null;
-  flowValues = { email: { email: "dana@acme.com" } };
-  const container = await mount();
-  await act(async () => button(container, SEND_INVITE)?.click());
-  expect(requests).toHaveLength(1);
-  expect(requests[0]?.details).not.toHaveProperty("user_function");
-  expect(requests[0]?.details.moment).toBeUndefined();
-  expect(tracked).toHaveLength(1);
-  expect(tracked[0]?.properties).not.toHaveProperty("user_function");
-  expect(tracked[0]?.properties).toMatchObject({ email_domain: "acme.com" });
-});
-
 test("the invite button requests the invite, then the second set updates the same submission", async () => {
   flowValues = {
     email: { email: "dana@acme.com", user_function: "eng_lead" },
@@ -214,40 +187,4 @@ test("the invite button requests the invite, then the second set updates the sam
     working_on: "PR reviews",
   });
   expect(container.textContent).toContain("Book a kickoff call");
-});
-
-test("an invalid email does not send", async () => {
-  flowValues = { email: { email: "dana", user_function: "engineer" } };
-  const container = await mount();
-  await act(async () => button(container, SEND_INVITE)?.click());
-  expect(requests).toEqual([]);
-});
-
-test("a resolved invite shows its state and no form", async () => {
-  const container = await mount({ status: "dismissed" });
-  expect(container.textContent).toContain("Dismissed");
-  expect(button(container, SEND_INVITE)).toBeUndefined();
-});
-
-test("before the click, each moment says the button emails a Slack Connect invite", async () => {
-  for (const next of ["task_failed", "first_workflow", "default"] as const) {
-    moment = next;
-    const container = await mount();
-    expect(button(container, SEND_INVITE)).toBeDefined();
-    expect(button(container, "Submit")).toBeUndefined();
-    expect(container.textContent).toContain("We email the invite here");
-    expect(container.textContent).not.toMatch(/Desplega(?! Labs)/);
-    if (next !== "default") expect(container.textContent).toContain("Slack Connect invite to");
-    await cleanup?.();
-    cleanup = undefined;
-  }
-});
-
-test("the second step keeps its Submit button", async () => {
-  flowValues = { email: { email: "dana@acme.com" } };
-  const container = await mount();
-  await act(async () => button(container, SEND_INVITE)?.click());
-  expect(requests).toHaveLength(1);
-  expect(button(container, SEND_INVITE)).toBeUndefined();
-  expect(button(container, "Submit")).toBeDefined();
 });

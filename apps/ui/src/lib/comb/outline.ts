@@ -141,7 +141,7 @@ const ENTITIES: Record<string, string> = {
  * and images keep their label, emphasis marks, HTML tags, and backslash
  * escapes go.
  */
-export function plainHeadingText(raw: string): string {
+function plainHeadingText(raw: string): string {
   // Escaped characters and code spans are literal: park them in private-use
   // characters so the rules below cannot touch them.
   const parked: string[] = [];

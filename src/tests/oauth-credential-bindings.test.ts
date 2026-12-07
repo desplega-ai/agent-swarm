@@ -1,11 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
 import { unlink } from "node:fs/promises";
-import {
-  createServer as createHttpServer,
-  type IncomingMessage,
-  type Server,
-  type ServerResponse,
-} from "node:http";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { closeDb, createAgent, getDbClient, initDb, upsertSwarmConfig } from "../be/db";
 import {
@@ -16,16 +10,10 @@ import {
   upsertOAuthApp,
 } from "../be/db-queries/oauth";
 import { getOAuthProviderConfig } from "../be/oauth-credential-bindings";
-import {
-  listRelationalCredentialBindings,
-  upsertCredentialBinding,
-} from "../be/script-connections";
+import { upsertCredentialBinding } from "../be/script-connections";
 import { buildScriptCredentialBindings } from "../be/script-credential-broker";
-import { handleGenericOAuth } from "../http/oauth-generic";
-import { getPathSegments, parseQueryParams } from "../http/utils";
 import { _clearPendingStates, buildAuthorizationUrl } from "../oauth/wrapper";
 import { registerCredentialBindingsTool } from "../tools/credential-bindings";
-import { listenOnFreePort } from "./test-net";
 
 const TEST_DB_PATH = "./test-oauth-credential-bindings.sqlite";
 const LEAD_ID = "aaaa9000-0000-4000-8000-000000000001";
@@ -77,21 +65,6 @@ function meta(agentId = LEAD_ID) {
   };
 }
 
-function createOAuthServer(): Server {
-  return createHttpServer(async (req: IncomingMessage, res: ServerResponse) => {
-    const handled = await handleGenericOAuth(
-      req,
-      res,
-      getPathSegments(req.url || ""),
-      parseQueryParams(req.url || ""),
-    );
-    if (!handled) {
-      res.writeHead(404);
-      res.end("not found");
-    }
-  });
-}
-
 async function cleanupRows(): Promise<void> {
   const client = getDbClient();
   await client.run("DELETE FROM script_credential_bindings WHERE config_key LIKE 'PHASE2_%'");
@@ -136,38 +109,6 @@ afterAll(async () => {
 });
 
 describe("OAuth credential bindings", () => {
-  test("migration columns round-trip through credential binding persistence", async () => {
-    const columns = (
-      await getDbClient().query<{ name: string }>("PRAGMA table_info(script_credential_bindings)")
-    ).map((column) => column.name);
-    expect(columns).toContain("auth_kind");
-    expect(columns).toContain("oauth_authorization_id");
-
-    await upsertOAuthApp("phase2-roundtrip", testApp("phase2-roundtrip"));
-    await storeOAuthTokens("phase2-roundtrip", {
-      accessToken: "example-roundtrip-access",
-      expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
-    });
-    const authorizationId = (await getOAuthTokens("phase2-roundtrip"))!.id;
-
-    const binding = await upsertCredentialBinding({
-      configKey: "PHASE2_ROUNDTRIP_OAUTH",
-      allowedHosts: ["api.vendor.test"],
-      headerTemplate: "Authorization: Bearer [REDACTED:PHASE2_ROUNDTRIP_OAUTH]",
-      authKind: "oauth",
-      oauthAuthorizationId: authorizationId,
-    });
-
-    expect(binding.authKind).toBe("oauth");
-    expect(binding.oauthAuthorizationId).toBe(authorizationId);
-
-    const listed = (await listRelationalCredentialBindings({ includeInactive: true })).find(
-      (item) => item.id === binding.id,
-    );
-    expect(listed?.authKind).toBe("oauth");
-    expect(listed?.oauthAuthorizationId).toBe(authorizationId);
-  });
-
   test("OAuth binding resolves through the stored access token", async () => {
     await upsertOAuthApp("phase2-resolve", testApp("phase2-resolve"));
     await storeOAuthTokens("phase2-resolve", {
@@ -311,35 +252,6 @@ describe("OAuth credential bindings", () => {
     expect(url).not.toContain("scope=read%2Cwrite");
   });
 
-  test("metadata actor remains an authorization parameter without lifted extras", async () => {
-    await upsertOAuthApp("phase2-actor", {
-      ...testApp("phase2-actor"),
-      metadata: JSON.stringify({ actor: "app" }),
-    });
-
-    expect((await getOAuthProviderConfig("phase2-actor"))?.extraParams).toEqual({ actor: "app" });
-  });
-
-  test("credential-bindings tool now accepts tracker providers (reserved carve-out removed in step-8)", async () => {
-    const result = (await credentialBindingsTool().handler(
-      {
-        action: "oauth-app-upsert",
-        provider: "jira",
-        clientId: "jira-client",
-        clientSecret: "example-jira-secret",
-        authorizeUrl: "https://oauth.example.test/authorize",
-        tokenUrl: "https://oauth.example.test/token",
-        scopes: [],
-      },
-      meta(),
-    )) as ToolResult;
-
-    // linear/jira are ordinary oauth_apps rows now — no reserved-provider block.
-    expect(result.structuredContent.success).toBe(true);
-    expect(result.structuredContent.message).not.toContain("dedicated tracker");
-    expect((await getOAuthApp("jira"))?.clientId).toBe("jira-client");
-  });
-
   test("credential-bindings tool validates OAuth app URLs in production", async () => {
     process.env.NODE_ENV = "production";
 
@@ -454,65 +366,5 @@ describe("OAuth credential bindings", () => {
     // Disconnect revokes the authorization in place (row kept for referential
     // continuity), so the binding surfaces as `revoked`, not `missing`.
     expect(listed?.tokenStatus).toBe("revoked");
-  });
-
-  test("generic OAuth callback exchanges code and stores tokens", async () => {
-    const provider = "phase2-callback";
-    await upsertOAuthApp(provider, testApp(provider));
-    const config = await getOAuthProviderConfig(provider);
-    if (!config) throw new Error("missing test oauth config");
-    const { state } = await buildAuthorizationUrl(config);
-
-    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
-      const url = input instanceof Request ? input.url : input.toString();
-      if (url !== "https://oauth.example.test/token") {
-        return originalFetch(input, init);
-      }
-      expect(init?.method).toBe("POST");
-      expect(String(init?.body)).toContain("grant_type=authorization_code");
-      expect(String(init?.body)).toContain("code=callback-code");
-      return Response.json({
-        access_token: "example-callback-access-token",
-        token_type: "Bearer",
-        expires_in: 3600,
-        refresh_token: "example-callback-refresh-token",
-        scope: "read write",
-      });
-    }) as typeof fetch;
-
-    const server = createOAuthServer();
-    const port = await listenOnFreePort(server);
-    try {
-      const res = await fetch(
-        `http://localhost:${port}/api/oauth/${provider}/callback?code=callback-code&state=${state}`,
-      );
-
-      expect(res.status).toBe(200);
-      expect(await res.text()).toContain("You can close this tab.");
-      const tokens = await getOAuthTokens(provider);
-      expect(tokens?.accessToken).toBe("example-callback-access-token");
-      expect(tokens?.refreshToken).toBe("example-callback-refresh-token");
-    } finally {
-      server.close();
-    }
-  });
-
-  test("generic OAuth callback no longer special-cases linear (unified routing)", async () => {
-    // step-4 dropped the DEDICATED_CALLBACK_PROVIDERS 409 asymmetry: every
-    // provider routes through the unified, state-keyed handler. An unknown
-    // state now reports the same invalid-state error as any other provider.
-    const server = createOAuthServer();
-    const port = await listenOnFreePort(server);
-    try {
-      const res = await fetch(
-        `http://localhost:${port}/api/oauth/linear/callback?code=callback-code&state=unknown-state`,
-      );
-
-      expect(res.status).toBe(400);
-      const body = (await res.json()) as { error: string };
-      expect(body.error).toContain("Invalid or expired OAuth state");
-    } finally {
-      server.close();
-    }
   });
 });

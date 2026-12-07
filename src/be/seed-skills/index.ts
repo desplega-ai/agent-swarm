@@ -515,7 +515,7 @@ async function syncSeededSkillFiles(skillId: string, files: SeedSkillFile[]): Pr
  * keep reading instructions for a removed feature. `artifacts` documented the
  * PM2 + localtunnel serving path, removed together with PM2.
  */
-export const RETIRED_SEED_SKILLS: readonly string[] = [
+const RETIRED_SEED_SKILLS: readonly string[] = [
   "artifacts",
   // Dropped upstream in ai-toolbox v3.3.0 (desplega plugin); wts-expert left with the wts plugin.
   "design-docs",

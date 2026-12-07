@@ -716,7 +716,9 @@ export type WrappedAccess =
   /** The caller's role may not run db-query. */
   | "denied"
   /** db-query is off on this install (PostgreSQL without a query role) or the API is too old. */
-  | "unavailable";
+  | "unavailable"
+  /** Demo build (`VITE_DEMO_MODE=true`): Swarm Wrapped is turned off. */
+  | "disabled";
 
 export interface WrappedQuery<T> {
   data: T | undefined;

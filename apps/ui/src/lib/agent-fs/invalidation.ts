@@ -2,6 +2,7 @@
 // the rules are testable without React. `useAgentFsLive` applies them.
 
 import type { QueryKey } from "@tanstack/react-query";
+import { LIVE_POLL_MS } from "../../api/hooks/live-poll";
 import { commentCombPath } from "../comb/comments";
 import { ancestorFolders } from "../comb/paths";
 import { agentFsKey } from "./query";
@@ -22,8 +23,8 @@ export interface LiveKeyContext {
  */
 export const LIVE_QUERY_KINDS: readonly string[] = ["stat", "ls", "comments", "recent"];
 
-/** The dashboard's default poll (`app/providers.tsx`). */
-export const COMB_POLL_MS = 10_000;
+/** The poll of a drive query while its stream is not live. */
+const COMB_POLL_MS = LIVE_POLL_MS;
 
 /**
  * `refetchInterval` for a drive query of `kind` (the key part after the

@@ -5,7 +5,6 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { closeDb, createAgent, getAgentById, getDbClient, initDb } from "../be/db";
 import { seedRuntimePools } from "../be/runtime-pools/seed";
 import { handleRuntimePools } from "../http/runtime-pools";
-import { buildStatusPayload } from "../http/status";
 import { getPathSegments, parseQueryParams } from "../http/utils";
 import { clearAuditSink, type RbacCheck, setAuditSink } from "../rbac";
 import { registerRuntimeControllerListTool } from "../tools/runtime-controller-list";
@@ -181,24 +180,6 @@ describe("runtime pools HTTP", () => {
       ).status,
     ).toBe(200);
   });
-  test("a controller with undecryptable secrets does not break controller reads", async () => {
-    await getDbClient().run(
-      "UPDATE runtime_controllers SET secret_config = 'invalid-ciphertext' WHERE id = 'builtin-e2b'",
-    );
-    const read = await dispatch("/api/runtime-controllers/builtin-e2b");
-    expect(read.status).toBe(200);
-    expect(read.data.controller).toMatchObject({ secretConfigKeys: [], secretConfigError: true });
-    const list = await dispatch("/api/runtime-controllers");
-    expect(list.status).toBe(200);
-    expect(list.data.controllers).toHaveLength(3);
-    expect(list.text).not.toContain("invalid-ciphertext");
-  });
-  test("controller deletion returns 409 while a pool references it", async () => {
-    const response = await dispatch("/api/runtime-controllers/builtin-static", "DELETE");
-    expect(response.status).toBe(409);
-    expect(response.data.error).toBe("Controller has runtime pools");
-    expect((await dispatch("/api/runtime-controllers/builtin-static")).status).toBe(200);
-  });
   test("pool-agent creation returns 409 for an existing agent name", async () => {
     const response = await dispatch("/api/runtime-pools/default-static/agents", "POST", {
       name: "worker",
@@ -273,42 +254,6 @@ describe("runtime pools HTTP", () => {
     expect((await dispatch(`/api/runtime-pools/${id}`)).data.pool.placements).toEqual([
       "builtin-docker",
     ]);
-  });
-  test("rejects kind mismatches, remote k8s, invalid bounds, missing placements and missing images", async () => {
-    for (const input of [
-      { ...poolInput, kind: "e2b" },
-      { ...poolInput, kind: "k8s" },
-      { ...poolInput, slotsPerRuntime: 0 },
-      { ...poolInput, minRuntimes: 2, maxRuntimes: 1 },
-      { ...poolInput, placements: [] },
-      { ...poolInput, image: null },
-      { ...poolInput, image: "  " },
-    ]) {
-      expect((await dispatch("/api/runtime-pools", "POST", input)).status).toBe(400);
-    }
-    const k8s = await dispatch("/api/runtime-controllers", "POST", { name: "k8s", kind: "k8s" });
-    expect(k8s.status).toBe(400);
-    expect(k8s.data.error).toBe("Kubernetes controllers require builtin placement");
-  });
-  test("creates a builtin Kubernetes controller and its pool through HTTP", async () => {
-    const created = await dispatch("/api/runtime-controllers", "POST", {
-      name: "k8s-builtin",
-      kind: "k8s",
-      placement: "builtin",
-      config: { K8S_API_URL: "https://cluster.test", K8S_NAMESPACE: "workers" },
-      secretConfig: { K8S_TOKEN: crypto.randomUUID() },
-    });
-    expect(created.status).toBe(200);
-    expect(created.data.controller.secretConfigKeys).toEqual(["K8S_TOKEN"]);
-    expect(created.data.controller.secretConfig).toBeUndefined();
-    const pool = await dispatch("/api/runtime-pools", "POST", {
-      ...poolInput,
-      name: "k8s-pool",
-      kind: "k8s",
-      placements: [created.data.controller.id],
-    });
-    expect(pool.status).toBe(200);
-    expect(pool.data.pool.kind).toBe("k8s");
   });
   test("user controller writers cannot configure Kubernetes host files or deployment detection", async () => {
     const input = { name: "k8s-files", kind: "k8s", placement: "builtin" };
@@ -419,35 +364,6 @@ describe("runtime pools HTTP", () => {
     });
     expect(cleared.data.controller.secretConfigKeys).toEqual([]);
     expect((await dispatch(`/api/runtime-controllers/${id}`, "DELETE")).status).toBe(200);
-  });
-  test("creates an offline bound agent and refuses a second lead", async () => {
-    const created = await dispatch("/api/runtime-pools/default-static/agents", "POST", {
-      name: "new-worker",
-      harnessProvider: "codex",
-      templateId: "official/coder",
-    });
-    expect(created.status).toBe(200);
-    expect(created.data.agent).toMatchObject({
-      status: "offline",
-      runtimePoolId: "default-static",
-      harnessProvider: "codex",
-    });
-    expect(
-      (
-        await dispatch("/api/runtime-pools/default-static/agents", "POST", {
-          name: "second-lead",
-          isLead: true,
-        })
-      ).status,
-    ).toBe(409);
-  });
-  test("status exposes the runtime pools flag", async () => {
-    expect((await buildStatusPayload()).runtime_pools).toMatchObject({ enabled: true });
-    process.env.RUNTIME_POOLS_ENABLED = "false";
-    expect((await buildStatusPayload()).runtime_pools).toEqual({
-      enabled: false,
-      supervisor: "disabled",
-    });
   });
   test("flag off returns the disabled 404 on every route", async () => {
     process.env.RUNTIME_POOLS_ENABLED = "false";

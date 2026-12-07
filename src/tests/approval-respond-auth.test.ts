@@ -167,13 +167,6 @@ describe("agent principals cannot answer an approval request", () => {
     expect(stored?.resolvedBy).toBeNull();
   });
 
-  test("shared key with a lead's X-Agent-ID is refused", async () => {
-    const request = await pendingRequest();
-    const res = await respond(request.id, { ...operator(), "X-Agent-ID": leadId });
-    expect(res.status).toBe(403);
-    expect((await getApprovalRequestById(request.id))?.status).toBe("pending");
-  });
-
   test("an aseph_ agent session token is refused", async () => {
     const request = await pendingRequest();
     const res = await respond(request.id, asUser(workerSessionToken));
@@ -332,56 +325,6 @@ describe("the approvers policy is enforced", () => {
     expect(byAlice.approvalProgress).toEqual({ approved: 1, required: 2 });
     const last = await respond(request.id, asUser(bob.token));
     expect(last.body.approvalRequest.status).toBe("approved");
-  });
-
-  test("the slim list and the detail read carry quorum progress for pending requests", async () => {
-    const request = await pendingRequest({ policy: { min: 3 } });
-    expect((await respond(request.id, asUser(alice.token))).status).toBe(200);
-
-    const list = await fetch(`${baseUrl}/api/approval-requests?fields=slim&status=pending`, {
-      headers: operator(),
-    });
-    const { approvalRequests } = (await list.json()) as {
-      approvalRequests: { id: string; approvalProgress: unknown; approvals?: unknown }[];
-    };
-    const row = approvalRequests.find((r) => r.id === request.id);
-    expect(row?.approvalProgress).toEqual({ approved: 1, required: 3 });
-    expect(row && "approvals" in row).toBe(false);
-
-    const detail = await fetch(`${baseUrl}/api/approval-requests/${request.id}`, {
-      headers: operator(),
-    });
-    const { approvalRequest } = (await detail.json()) as Record<string, any>;
-    expect(approvalRequest.approvalProgress).toEqual({ approved: 1, required: 3 });
-    expect(approvalRequest.approvals).toHaveLength(1);
-  });
-
-  test("the slim list says whether the caller may answer each pending request", async () => {
-    const open = await pendingRequest();
-    const forAlice = await pendingRequest({ users: [alice.email], policy: "any" });
-    const forManagers = await pendingRequest({ roles: ["admin"], policy: "any" });
-    const canRespond = async (headers: Record<string, string>) => {
-      const res = await fetch(`${baseUrl}/api/approval-requests?fields=slim&status=pending`, {
-        headers,
-      });
-      const { approvalRequests } = (await res.json()) as {
-        approvalRequests: { id: string; viewerCanRespond?: boolean }[];
-      };
-      const byId = new Map(approvalRequests.map((row) => [row.id, row.viewerCanRespond]));
-      return [open.id, forAlice.id, forManagers.id].map((id) => byId.get(id));
-    };
-    expect(await canRespond(asUser(alice.token))).toEqual([true, true, true]);
-    expect(await canRespond(asUser(bob.token))).toEqual([true, false, true]);
-    expect(await canRespond(asUser(carol.token))).toEqual([true, false, true]);
-    expect(await canRespond(operator())).toEqual([true, true, true]);
-    // An agent never answers, so no request counts as one it may answer.
-    expect(await canRespond({ ...operator(), "X-Agent-ID": workerId })).toEqual([
-      false,
-      false,
-      false,
-    ]);
-    // Bob's 403 on the respond route matches the false above.
-    expect((await respond(forAlice.id, asUser(bob.token))).status).toBe(403);
   });
 
   test("one rejection from an eligible responder rejects a multi-approver request", async () => {

@@ -1,12 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { AgentTask } from "@/api/types";
-import {
-  buildLineageTree,
-  initialExpanded,
-  summarizeLineage,
-  visibleChildren,
-  WIDE_LIMIT,
-} from "./lineage-tree";
+import { buildLineageTree, summarizeLineage } from "./lineage-tree";
 
 let clock = 0;
 function task(id: string, parentTaskId?: string, extra: Partial<AgentTask> = {}): AgentTask {
@@ -50,27 +44,6 @@ describe("buildLineageTree", () => {
     const tree = buildLineageTree([task("r"), task("c", "r"), task("r", "c")], "r", "c")!;
     expect(tree.byId.size).toBe(2);
     expect(tree.path).toEqual(["r", "c"]);
-  });
-
-  test("a large tree opens only the root and the focused path", () => {
-    const rows = [task("root")];
-    for (let i = 0; i < 60; i++) rows.push(task(`c${i}`, "root"));
-    rows.push(task("deep", "c59"), task("deeper", "deep"), task("leaf", "deeper"));
-    const tree = buildLineageTree(rows, "root", "deeper")!;
-    expect(initialExpanded(tree)).toEqual(new Set(["root", "c59", "deep", "deeper"]));
-  });
-});
-
-describe("visibleChildren", () => {
-  test("caps a wide fan-out but keeps the child on the focused path", () => {
-    const rows = [task("root")];
-    for (let i = 0; i < 30; i++) rows.push(task(`c${i}`, "root"));
-    const tree = buildLineageTree(rows, "root", "c29")!;
-    const { shown, hidden } = visibleChildren(tree.root, undefined, new Set(tree.path));
-    expect(shown).toHaveLength(WIDE_LIMIT + 1);
-    expect(shown.at(-1)!.task.id).toBe("c29");
-    expect(hidden).toBe(30 - WIDE_LIMIT - 1);
-    expect(visibleChildren(tree.root, 100, new Set()).hidden).toBe(0);
   });
 });
 

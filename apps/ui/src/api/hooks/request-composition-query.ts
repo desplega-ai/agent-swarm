@@ -3,12 +3,12 @@ import { withinAllUsersScope } from "../../lib/all-users-scope";
 import type { CompositionManifest } from "../../lib/request-composition";
 
 /** A known session has no manifest yet: its worker manifest is due. */
-export const COMPOSITION_MISSING_POLL_MS = 15_000;
+const COMPOSITION_MISSING_POLL_MS = 15_000;
 /**
  * Every session has a manifest. A harness hook can still post a later seq
  * (after its first call, or when the tool set changes), so keep a slow poll.
  */
-export const COMPOSITION_LIVE_POLL_MS = 60_000;
+const COMPOSITION_LIVE_POLL_MS = 60_000;
 
 export interface RequestCompositionQueryInput {
   enabled: boolean;
@@ -16,7 +16,7 @@ export interface RequestCompositionQueryInput {
   live: boolean;
 }
 
-export function compositionPollMs(
+function compositionPollMs(
   manifests: CompositionManifest[] | undefined,
   sessionIds: string[],
   live: boolean,

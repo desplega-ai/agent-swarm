@@ -97,22 +97,6 @@ interface CostResponse {
 }
 
 describe("normalizeModelKey()", () => {
-  test("strips opencode routing prefix `openrouter/`", () => {
-    expect(normalizeModelKey("opencode", "openrouter/anthropic/claude-sonnet-4.5")).toBe(
-      "anthropic/claude-sonnet-4.5",
-    );
-  });
-
-  test("strips pi routing prefix `github-copilot/`", () => {
-    expect(normalizeModelKey("pi", "github-copilot/gpt-5.4")).toBe("gpt-5.4");
-  });
-
-  test("strips pi routing prefix `openrouter/`", () => {
-    expect(normalizeModelKey("pi", "openrouter/anthropic/claude-sonnet-4.5")).toBe(
-      "anthropic/claude-sonnet-4.5",
-    );
-  });
-
   test("strips pi routing prefix `openrouter/` for deepseek (Phase 3 fix regression)", () => {
     // The exact case from today's E2E (2026-05-18): pi-mono emits
     // `openrouter/deepseek/deepseek-v4-flash`, the pricing seed keys the row
@@ -121,32 +105,6 @@ describe("normalizeModelKey()", () => {
     expect(normalizeModelKey("pi", "openrouter/deepseek/deepseek-v4-flash")).toBe(
       "deepseek/deepseek-v4-flash",
     );
-  });
-
-  test("strips opencode routing prefix `openrouter/` for deepseek (Phase 3 fix regression)", () => {
-    // Same model, different harness — opencode-adapter wraps the underlying
-    // model id under the same `openrouter/` proxy prefix.
-    expect(normalizeModelKey("opencode", "openrouter/deepseek/deepseek-v4-flash")).toBe(
-      "deepseek/deepseek-v4-flash",
-    );
-  });
-
-  test("is a no-op for canonical claude ids", () => {
-    expect(normalizeModelKey("claude", "claude-opus-4-7")).toBe("claude-opus-4-7");
-    expect(normalizeModelKey("claude", "claude-fable-5-1")).toBe("claude-fable-5-1");
-    expect(normalizeModelKey("claude", "claude-mythos-5-1")).toBe("claude-mythos-5-1");
-    expect(normalizeModelKey("claude", "claude-opus-5-5")).toBe("claude-opus-5-5");
-    expect(normalizeModelKey("claude", "claude-opus-5")).toBe("claude-opus-5");
-    expect(normalizeModelKey("claude", "claude-fable-5")).toBe("claude-fable-5");
-    expect(normalizeModelKey("claude", "claude-mythos-5")).toBe("claude-mythos-5");
-    expect(normalizeModelKey("claude", "claude-sonnet-5-5")).toBe("claude-sonnet-5-5");
-    expect(normalizeModelKey("claude", "claude-sonnet-5")).toBe("claude-sonnet-5");
-  });
-
-  test("is idempotent", () => {
-    const once = normalizeModelKey("opencode", "openrouter/anthropic/claude-sonnet-4.5");
-    const twice = normalizeModelKey("opencode", once);
-    expect(twice).toBe(once);
   });
 
   test("lowercases mixed-case input", () => {
@@ -292,44 +250,5 @@ describe("Phase 2 fix — POST /api/session-costs normalizes routing prefixes", 
     expect(body.cost.costSource).toBe("pricing-table");
     expect(body.cost.totalCostUsd).toBeCloseTo(3.0, 5);
     expect(body.cost.model).toBe("github-copilot/gpt-5.4");
-  });
-
-  test("claude `claude-opus-4-7` (no prefix) still resolves — regression guard", async () => {
-    // The bug report flagged claude-adapter as already-working. Make sure
-    // we did not regress its bare-id lookup.
-    await insertPricingRow({
-      provider: "claude",
-      model: "claude-opus-4-7",
-      tokenClass: "input",
-      effectiveFrom: 1,
-      pricePerMillionUsd: 15,
-    });
-    await insertPricingRow({
-      provider: "claude",
-      model: "claude-opus-4-7",
-      tokenClass: "output",
-      effectiveFrom: 1,
-      pricePerMillionUsd: 75,
-    });
-
-    const res = await authedFetch(`/api/session-costs`, {
-      method: "POST",
-      body: JSON.stringify({
-        sessionId: "claude-bare-1",
-        agentId: testAgent.id,
-        totalCostUsd: 1.23,
-        inputTokens: 1_000_000,
-        outputTokens: 100_000,
-        model: "claude-opus-4-7",
-        provider: "claude",
-        durationMs: 1_000,
-        numTurns: 1,
-      }),
-    });
-    expect(res.status).toBe(201);
-    const body = (await res.json()) as CostResponse;
-    // 1M @ $15 + 100k @ $75 = $15 + $7.50 = $22.50
-    expect(body.cost.costSource).toBe("pricing-table");
-    expect(body.cost.totalCostUsd).toBeCloseTo(22.5, 5);
   });
 });

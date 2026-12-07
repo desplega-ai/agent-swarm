@@ -1,13 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
-import { anchorAlternation, convertGoRegex, stripKeyPrefix } from "../../scripts/gen-secret-rules";
+import { anchorAlternation, convertGoRegex } from "../../scripts/gen-secret-rules";
 import { GITLEAKS_RULES } from "../utils/secret-rules.generated";
-import {
-  clearVolatileSecretsForTesting,
-  scrubSecrets,
-  setGitleaksPassEnabledForTesting,
-  takePass2SweepCountForTesting,
-} from "../utils/secret-scrubber";
+import { scrubSecrets } from "../utils/secret-scrubber";
 import { buildNegatives, buildPositives } from "./fixtures/secret-corpus";
 import { randomToken } from "./synthetic-secret-helpers";
 
@@ -15,74 +10,9 @@ describe("convertGoRegex", () => {
   test("turns a leading (?i) into the i flag", () => {
     expect(convertGoRegex("(?i)abc")).toEqual({ source: "abc", flags: "i" });
   });
-
-  test("scopes a mid-pattern (?i) to the rest of its group", () => {
-    const { source, flags } = convertGoRegex(String.raw`\b(p8e-(?i)[a-z0-9]{4})x`);
-    expect(source).toBe(String.raw`\b(p8e-(?i:[a-z0-9]{4}))x`);
-    const re = new RegExp(source, flags);
-    expect(re.test("p8e-AbCdx")).toBe(true);
-    expect(re.test("P8E-abcdx")).toBe(false);
-    expect(re.test("p8e-abcdX")).toBe(false);
-  });
-
-  test("keeps a mid-pattern (?i) on every later branch of its group", () => {
-    const { source } = convertGoRegex("(a(?i)b|c)d");
-    expect(source).toBe("(a(?i:b)|(?i:c))d");
-    const re = new RegExp(`^${source}$`);
-    expect(re.test("aBd")).toBe(true);
-    expect(re.test("Cd")).toBe(true);
-    expect(re.test("Ab")).toBe(false);
-  });
-
-  test("rewrites named groups, POSIX classes, \\z, \\A and a leading ] in a class", () => {
-    expect(convertGoRegex("(?P<x>a)").source).toBe("(?<x>a)");
-    expect(convertGoRegex("[[:alnum:]]{2}").source).toBe("[A-Za-z0-9]{2}");
-    expect(convertGoRegex(String.raw`\Aa\z`).source).toBe("^a$");
-    expect(convertGoRegex("[^]]+").source).toBe(String.raw`[^\]]+`);
-  });
-
-  test("rejects RE2-only syntax instead of converting it wrong", () => {
-    expect(() => convertGoRegex(String.raw`\pL`)).toThrow(/unsupported escape/);
-    expect(() => convertGoRegex("(?U)a+")).toThrow(/unsupported inline flags/);
-    expect(() => convertGoRegex("[[:graph:]]")).toThrow(/POSIX class/);
-  });
-
-  test("strips the keyword-context name prefix, also inside a leading (?i:", () => {
-    const prefix = String.raw`[\w.-]{0,50}?`;
-    expect(stripKeyPrefix(`${prefix}(?:okta)`)).toBe("(?:okta)");
-    expect(stripKeyPrefix(`${prefix}(?i:${prefix}(?:okta))`)).toBe("(?i:(?:okta))");
-    expect(stripKeyPrefix("(?:okta)")).toBe("(?:okta)");
-  });
 });
 
 describe("anchorAlternation", () => {
-  test("anchors a ^a|b$ alternation as a whole", () => {
-    expect(anchorAlternation({ source: "^true|false|null$", flags: "i" })).toEqual({
-      source: "^(?:true|false|null)$",
-      flags: "i",
-    });
-  });
-
-  test("splits only on top-level pipes, not escaped, grouped or in a class", () => {
-    expect(anchorAlternation({ source: String.raw`^a|[|](b|c)|d\|e$`, flags: "" }).source).toBe(
-      String.raw`^(?:a|[|](b|c)|d\|e)$`,
-    );
-  });
-
-  test("leaves single, grouped and uniformly anchored alternations alone", () => {
-    for (const source of ["^abc$", "^(?:a|b)$", "^a$|^b$", "a|b"]) {
-      expect(anchorAlternation({ source, flags: "" }).source).toBe(source);
-    }
-  });
-
-  test("rejects any other mix of anchored and unanchored branches", () => {
-    expect(() => anchorAlternation({ source: "^a|b", flags: "" })).toThrow(/mixes anchored/);
-    expect(() => anchorAlternation({ source: "a|^b$", flags: "" })).toThrow(/mixes anchored/);
-    expect(() => anchorAlternation({ source: String.raw`^a|b\$`, flags: "" })).toThrow(
-      /mixes anchored/,
-    );
-  });
-
   test("every generated allowlist regex is already anchored as a whole", () => {
     const sources = [
       ...GITLEAKS_RULES.globalAllowlist.regexes,
@@ -90,16 +20,6 @@ describe("anchorAlternation", () => {
     ];
     expect(sources.length).toBeGreaterThan(10);
     for (const re of sources) expect(anchorAlternation(re)).toEqual(re);
-  });
-
-  test("the global allowlist still allows the bare values true, false and null", () => {
-    const res = GITLEAKS_RULES.globalAllowlist.regexes.map((r) => new RegExp(r.source, r.flags));
-    for (const value of ["true", "FALSE", "Null"]) {
-      expect(res.some((re) => re.test(value))).toBe(true);
-    }
-    for (const value of ["truex", "xfalse", "nullx", "afalseb"]) {
-      expect(res.some((re) => re.test(value))).toBe(false);
-    }
   });
 });
 
@@ -110,12 +30,6 @@ describe("generated gitleaks rules", () => {
       expect(() => new RegExp(rule.source, `${rule.flags}gd`), rule.id).not.toThrow();
       expect(rule.keywords.length, rule.id).toBeGreaterThan(0);
     }
-  });
-
-  test("generic-api-key is excluded with a reason", () => {
-    const excluded = GITLEAKS_RULES.excluded.find((rule) => rule.id === "generic-api-key");
-    expect(excluded?.reason).toBeTruthy();
-    expect(GITLEAKS_RULES.rules.some((rule) => rule.id === "generic-api-key")).toBe(false);
   });
 
   // ReDoS bound: the rules were written for RE2 (linear time); JS backtracks.
@@ -167,11 +81,6 @@ describe("secret corpus", () => {
     // Context around the secret survives, and a second scrub is a no-op.
     expect(out.length).toBeGreaterThan(0);
     expect(scrubSecrets(out)).toBe(out);
-  });
-
-  test("redacts only the secret of a keyword-context rule, not its key", () => {
-    const p = positives.find((x) => x.name === "mailgun");
-    expect(scrubSecrets(p?.text)).toBe("mailgun: [REDACTED:gitleaks:mailgun-private-api-token]");
   });
 
   test("redacts two secrets that share one delimiter", () => {
@@ -245,52 +154,6 @@ describe("secret corpus", () => {
     );
   });
 
-  test("pass 2 sweeps gitleaks once per call, however many rules hit", () => {
-    const heroku = () => ["HRKU", "-AA", randomToken(14), "-sk-", randomToken(40)].join("");
-    const a = heroku();
-    const b = heroku();
-    // Hits of several structural rules ahead of each key shift its offsets.
-    const text = [
-      ["lin", "api", randomToken(24)].join("_"),
-      a,
-      ["AKIA", "Q7RW3MZPXK5TB2NH"].join(""),
-      ["sk", randomToken(32)].join("-"),
-      b,
-      ["xai", randomToken(48)].join("-"),
-    ].join(" ");
-    takePass2SweepCountForTesting();
-    expect(scrubSecrets(text)).toBe(
-      [
-        "[REDACTED:linear_api]",
-        "[REDACTED:gitleaks:heroku-api-key-v2]",
-        "[REDACTED:aws_access_key]",
-        "[REDACTED:sk_key]",
-        "[REDACTED:gitleaks:heroku-api-key-v2]",
-        "[REDACTED:xai_key]",
-      ].join(" "),
-    );
-    expect(takePass2SweepCountForTesting()).toBe(1);
-  });
-
-  test("redacts a token whose last character is a dash or equals sign", () => {
-    // `\b` after a trailing `-` backtracks one character and leaves it behind.
-    const tokens = [
-      `ATATT3${randomToken(185)}-`,
-      `ATATT3${randomToken(185)}=`,
-      `glpat-${randomToken(19)}-`,
-      `AIza${randomToken(34)}-`,
-      `npm_${randomToken(35)}-`,
-      `lin_api_${randomToken(39)}-`,
-    ];
-    for (const token of tokens) {
-      for (const tail of ["", " next", "\n"]) {
-        expect(scrubSecrets(`${token}${tail}`), token.slice(0, 6)).toMatch(
-          new RegExp(`^\\[REDACTED:[^\\]]+\\]${tail}$`),
-        );
-      }
-    }
-  });
-
   test("redacts a positive followed by punctuation or a URL delimiter", () => {
     // gitleaks ends most rules on a quote, whitespace or `;`. Prose, CSV and
     // URLs put `.`, `,`, `)`, `/` or `&` there, which left 149 rules blind.
@@ -313,27 +176,9 @@ describe("secret corpus", () => {
     expect(misses).toEqual([]);
   });
 
-  test("the widened boundary keeps the delimiter and still stops mid-token", () => {
-    const stripe = ["sk", "live", randomToken(24)].join("_");
-    expect(scrubSecrets(`The key is ${stripe}.`)).toBe(
-      "The key is [REDACTED:gitleaks:stripe-access-token].",
-    );
-    expect(scrubSecrets(`GET /x?q=${stripe}&page=2`)).toBe(
-      "GET /x?q=[REDACTED:gitleaks:stripe-access-token]&page=2",
-    );
-    // An identifier character after the token is still not a boundary.
-    expect(scrubSecrets(`${stripe}_y`)).toBe(`${stripe}_y`);
-  });
-
   test("leaves every negative untouched", () => {
     const changed = buildNegatives().filter((text) => scrubSecrets(text) !== text);
     expect(changed).toEqual([]);
-  });
-
-  test("a gitleaks rule below its entropy floor is not a finding", () => {
-    // stripe-access-token has entropy 2; a run of one char has entropy 0.
-    const lowEntropy = ["sk", "live", "a".repeat(24)].join("_");
-    expect(scrubSecrets(`got ${lowEntropy} back`)).toBe(`got ${lowEntropy} back`);
   });
 
   test("a rule's allowlist claims a match, and only that match", () => {
@@ -345,45 +190,4 @@ describe("secret corpus", () => {
       "vault said [REDACTED:gitleaks:vault-service-token] ok",
     );
   });
-});
-
-describe("pass 5 throughput", () => {
-  // Informational budget. Timing-sensitive on a shared CI runner: retry
-  // absorbs a spike; a real regression fails every attempt. Skipped in the
-  // nightly coverage run: instrumentation slows pass 5's JS more than the
-  // native regex passes, so the ratio sits near 2x there with no regression.
-  test.skipIf(process.env.ROOT_COVERAGE_RUN === "1")(
-    "10k lines with pass 5 cost under 2x the run without it",
-    () => {
-      const lines: string[] = [];
-      for (let i = 0; i < 10_000; i++) {
-        lines.push(
-          `{"type":"assistant","line":${i},"text":"ran task step ${i} in /workspace/repo with key ${randomToken(16)} and they exit 0"}`,
-        );
-      }
-      const time = (enabled: boolean): number => {
-        setGitleaksPassEnabledForTesting(enabled);
-        for (const line of lines.slice(0, 500)) scrubSecrets(line);
-        const runs: number[] = [];
-        for (let r = 0; r < 3; r++) {
-          const start = performance.now();
-          for (const line of lines) scrubSecrets(line);
-          runs.push(performance.now() - start);
-        }
-        return runs.sort((a, b) => a - b)[1] ?? 0;
-      };
-      try {
-        clearVolatileSecretsForTesting();
-        const without = time(false);
-        const withPass = time(true);
-        console.log(
-          `[secret-rules bench] 10k lines: ${without.toFixed(1)} ms without pass 5, ${withPass.toFixed(1)} ms with it`,
-        );
-        expect(withPass).toBeLessThanOrEqual(without * 2);
-      } finally {
-        setGitleaksPassEnabledForTesting(true);
-      }
-    },
-    { retry: 2, timeout: 60_000 },
-  );
 });

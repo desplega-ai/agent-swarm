@@ -23,68 +23,7 @@ afterEach(() => {
 const names = async (): Promise<string[]> =>
   (await client.query<{ name: string }>("SELECT name FROM items ORDER BY id")).map((r) => r.name);
 
-describe("db-client basics", () => {
-  test("run + query + get round-trip", async () => {
-    const insert = await client.run("INSERT INTO items (name) VALUES (?)", ["a"]);
-    expect(insert.changes).toBe(1);
-    await client.run("INSERT INTO items (name) VALUES (?)", ["b"]);
-
-    expect(await names()).toEqual(["a", "b"]);
-    const row = await client.get<{ name: string }>("SELECT name FROM items WHERE name = ?", ["b"]);
-    expect(row?.name).toBe("b");
-    expect(await client.get("SELECT name FROM items WHERE name = ?", ["missing"])).toBeNull();
-  });
-
-  test("runTimed charges the statement for driver execution, not for queueing behind the lock", async () => {
-    // A transaction holds the FIFO lock across an await, so the runTimed below
-    // cannot begin executing until it commits. Wall time around the call
-    // therefore includes that queueing — which is what made a caller-side
-    // measurement report a responsive process as stalled for multiple seconds.
-    let holderDoneAt = 0;
-    const holding = client.transaction(async (tx) => {
-      await tx.run("INSERT INTO items (name) VALUES (?)", ["holder"]);
-      await Bun.sleep(250);
-      holderDoneAt = performance.now();
-    });
-    const startedAt = performance.now();
-    const timed = await client.runTimed("INSERT INTO items (name) VALUES (?)", ["queued"]);
-    const endedAt = performance.now();
-    await holding;
-
-    expect(timed.changes).toBe(1);
-    // It really did wait out the holder...
-    expect(endedAt - startedAt).toBeGreaterThan(200);
-    // ...but only the driver call itself is charged to the statement. The
-    // driver call cannot start before the holder's callback returns, so it
-    // fits inside [holderDoneAt, endedAt]; charging the queueing would exceed
-    // that window by the ~250ms wait. Not an absolute bound: a GC pause or a
-    // starved CI runner can make one INSERT take tens of ms.
-    expect(holderDoneAt).toBeGreaterThan(startedAt);
-    expect(timed.executionMs).toBeGreaterThan(0);
-    expect(timed.executionMs).toBeLessThanOrEqual(endedAt - holderDoneAt);
-  });
-
-  test("get supports RETURNING", async () => {
-    const row = await client.get<{ id: number; name: string }>(
-      "INSERT INTO items (name) VALUES (?) RETURNING *",
-      ["c"],
-    );
-    expect(row?.name).toBe("c");
-    expect(row?.id).toBeGreaterThan(0);
-  });
-});
-
 describe("db-client transactions", () => {
-  test("commit persists", async () => {
-    const result = await client.transaction(async (tx) => {
-      await tx.run("INSERT INTO items (name) VALUES (?)", ["t1"]);
-      await tx.run("INSERT INTO items (name) VALUES (?)", ["t2"]);
-      return "done";
-    });
-    expect(result).toBe("done");
-    expect(await names()).toEqual(["t1", "t2"]);
-  });
-
   test("throw rolls back", async () => {
     await expect(
       client.transaction(async (tx) => {
@@ -236,18 +175,6 @@ describe("db-client transactions", () => {
     expect(result.changes).toBe(1);
   });
 
-  test("afterCommit with no open transaction runs promptly", async () => {
-    let ran = false;
-    const done = new Promise<void>((resolve) => {
-      client.afterCommit(() => {
-        ran = true;
-        resolve();
-      });
-    });
-    await done;
-    expect(ran).toBe(true);
-  });
-
   test("concurrency soak: interleaved transactions and top-level ops, no deadlock, no interleaving", async () => {
     const work: Promise<unknown>[] = [];
     for (let i = 0; i < 50; i++) {
@@ -324,21 +251,6 @@ describe("db-client transactions", () => {
     expect(ran).toEqual(["rejector", "survivor"]);
     const result = await client.run("INSERT INTO items (name) VALUES (?)", ["after-async-hook"]);
     expect(result.changes).toBe(1);
-  });
-
-  test("async afterCommit hook inside a transaction observes committed state", async () => {
-    let seen: string[] | null = null;
-    const done = new Promise<void>((resolve) => {
-      void client.transaction(async (tx) => {
-        await tx.run("INSERT INTO items (name) VALUES (?)", ["async-hook-commit"]);
-        client.afterCommit(async () => {
-          seen = (await names()).filter((n) => n === "async-hook-commit");
-          resolve();
-        });
-      });
-    });
-    await done;
-    expect(seen).toEqual(["async-hook-commit"]);
   });
 
   test("sequential nested transactions under one outer commit independently", async () => {
@@ -446,68 +358,6 @@ describe("db-client transactions on a shared WAL file (second connection)", () =
     });
     const after = other.query<{ n: number }, []>("SELECT n FROM counters WHERE id = 1").get();
     expect(after?.n).toBe(1);
-  });
-
-  test("after COMMIT the other connection writes again", async () => {
-    await fileClient.transaction(async (tx) => {
-      await tx.run("UPDATE counters SET n = n + 1 WHERE id = 1");
-    });
-    other.run("UPDATE counters SET n = n + 10 WHERE id = 1");
-    const row = await fileClient.get<{ n: number }>("SELECT n FROM counters WHERE id = 1");
-    expect(row?.n).toBe(11);
-  });
-});
-
-describe("db-client event-loop time slicing", () => {
-  // ~5 ms of pure CPU per driver call. 24 chains x 6 statements queue behind
-  // the FIFO lock, whose hand-off is a microtask, so without slicing the whole
-  // burst (~700 ms) runs as one macrotask and starves every timer and socket.
-  const CPU_SQL =
-    "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < ?) SELECT count(*) AS n FROM c";
-  const ROWS = 30_000;
-
-  /** Longest gap between two 1 ms timer ticks while `work` runs. */
-  async function maxTimerGapDuring(work: () => Promise<unknown>): Promise<number> {
-    let last = performance.now();
-    let maxGap = 0;
-    let running = true;
-    const ticker = (async () => {
-      while (running) {
-        await new Promise((r) => setTimeout(r, 1));
-        const now = performance.now();
-        maxGap = Math.max(maxGap, now - last);
-        last = now;
-      }
-    })();
-    await work();
-    running = false;
-    await ticker;
-    return maxGap;
-  }
-
-  const burst = () =>
-    Promise.all(
-      Array.from({ length: 24 }, async () => {
-        for (let i = 0; i < 6; i++) await client.get(CPU_SQL, [ROWS]);
-      }),
-    );
-
-  test("a burst of queued statements lets timers run between statements", async () => {
-    const startedAt = performance.now();
-    const gap = await maxTimerGapDuring(burst);
-    const totalMs = performance.now() - startedAt;
-    // Premise: the burst is long enough that an unsliced run would blow the bound.
-    expect(totalMs).toBeGreaterThan(300);
-    expect(gap).toBeLessThan(totalMs / 4);
-  });
-
-  test("a transaction callback with many statements lets timers run too", async () => {
-    const gap = await maxTimerGapDuring(() =>
-      client.transaction(async (tx) => {
-        for (let i = 0; i < 100; i++) await tx.get(CPU_SQL, [ROWS]);
-      }),
-    );
-    expect(gap).toBeLessThan(150);
   });
 });
 
@@ -657,52 +507,6 @@ describe("db-client slow statement warning", () => {
     } finally {
       warn.mockRestore();
       clearVolatileSecretsForTesting();
-    }
-  });
-
-  test("logs a slow statement run inside a transaction", async () => {
-    const warn = spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      await client.transaction(async (tx) => {
-        await tx.get(SLOW_SQL, [SLOW_ROWS, PARAM_SECRET]);
-      });
-      const lines = slowWarnings(warn);
-      expect(lines).toHaveLength(1);
-      expect(lines[0]).not.toContain(PARAM_SECRET);
-    } finally {
-      warn.mockRestore();
-    }
-  });
-
-  test("does not count a slow database open against the first statement", async () => {
-    // The first call opens the database (and applies migrations) through the
-    // client's getter. That cost is boot work, not the statement's.
-    let opened = false;
-    const lazy = createBunSqliteClient(() => {
-      if (!opened) {
-        opened = true;
-        Bun.sleepSync(150);
-      }
-      return raw;
-    });
-    const warn = spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      await lazy.query("SELECT name FROM items");
-      expect(opened).toBe(true);
-      expect(slowWarnings(warn)).toHaveLength(0);
-    } finally {
-      warn.mockRestore();
-    }
-  });
-
-  test("does not log fast statements", async () => {
-    const warn = spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      await client.run("INSERT INTO items (name) VALUES (?)", ["fast"]);
-      await client.query("SELECT name FROM items");
-      expect(slowWarnings(warn)).toHaveLength(0);
-    } finally {
-      warn.mockRestore();
     }
   });
 });

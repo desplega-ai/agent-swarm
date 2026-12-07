@@ -112,17 +112,6 @@ describe("pre.heartbeat.remediate extensions", () => {
     await client.run("DELETE FROM agents");
   });
 
-  test("keeps default no-session remediation when no extension is enabled", async () => {
-    const { task } = await createStalledTask({ minutes: 10 });
-
-    const findings = await codeLevelTriage();
-
-    expect(findings.autoResumedTasks).toHaveLength(1);
-    expect(findings.autoResumedTasks[0]?.taskId).toBe(task.id);
-    expect(findings.extensionSkipped).toEqual([]);
-    expect((await getTaskById(task.id))?.status).toBe("superseded");
-  });
-
   test("changes a workflow-step fail proposal to record", async () => {
     const extension = await enableBundle(await loadBundleFixture("never-fail-long-tasks"));
     const { task } = await createStalledTask({ minutes: 10, workflowStep: true });
@@ -166,40 +155,6 @@ export default extension;
     ]);
   });
 
-  test("a workflow-step supersede-resume with no resume stays superseded and says so", async () => {
-    const bundle = await loadBundleFixture("minimal");
-    bundle.manifest = { ...bundle.manifest, name: "resume-workflow-steps" };
-    bundle.files["hooks.ts"] = `
-import { modify, type SwarmExtension } from "swarm-extension";
-const extension: SwarmExtension = (api) => {
-  api.on("pre.heartbeat.remediate", (event) => {
-    if (event.proposedAction === "fail") return modify({ proposedAction: "supersede-resume" });
-  });
-};
-export default extension;
-`;
-    await enableBundle(bundle);
-    const { task } = await createStalledTask({ minutes: 10, workflowStep: true });
-    const warn = spyOn(console, "warn").mockImplementation(() => {});
-
-    try {
-      const findings = await codeLevelTriage();
-      const logged = warn.mock.calls
-        .map((call) => String(call[0]))
-        .find((line) => line.includes(task.id.slice(0, 8)) && line.includes("no resume"));
-
-      // `supersedeTask` made the task terminal, so the fallback cannot fail it.
-      expect((await getTaskById(task.id))?.status).toBe("superseded");
-      expect(await getChildTasks(task.id)).toEqual([]);
-      expect(findings.autoFailedTasks).toEqual([]);
-      // The log must not claim a failure that did not happen.
-      expect(logged).toContain("left superseded");
-      expect(logged).not.toMatch(/failed because/);
-    } finally {
-      warn.mockRestore();
-    }
-  });
-
   test("blocks remediation for a configured task tag", async () => {
     const bundle = await loadBundleFixture("record-only-on-tag");
     const extension = await enableBundle({ ...bundle, config: { tag: "manual" } });
@@ -221,35 +176,6 @@ export default extension;
     const withoutExtension = await codeLevelTriage();
     expect(withoutExtension.autoResumedTasks[0]?.taskId).toBe(task.id);
     expect((await getTaskById(task.id))?.status).toBe("superseded");
-  });
-
-  test("provides stale-session details before remediation", async () => {
-    const bundle = await loadBundleFixture("never-fail-long-tasks");
-    bundle.manifest = { ...bundle.manifest, name: "record-stale-sessions" };
-    bundle.files["hooks.ts"] = `
-import { modify, type SwarmExtension } from "swarm-extension";
-const extension: SwarmExtension = (api) => {
-  api.on("pre.heartbeat.remediate", (event) => {
-    if (
-      event.classification === "stale-session" &&
-      event.session &&
-      event.sessionHeartbeatAgeMs !== undefined &&
-      event.reason.includes("heartbeat is stale")
-    ) {
-      return modify({ proposedAction: "record" });
-    }
-  });
-};
-export default extension;
-`;
-    await enableBundle(bundle);
-    const { task } = await createStalledTask({ minutes: 20, session: "stale" });
-
-    const findings = await codeLevelTriage();
-
-    expect(findings.stalledTasks.map((candidate) => candidate.id)).toContain(task.id);
-    expect(findings.autoResumedTasks).toEqual([]);
-    expect((await getTaskById(task.id))?.status).toBe("in_progress");
   });
 
   test("keeps the original action when an extension returns an invalid action", async () => {

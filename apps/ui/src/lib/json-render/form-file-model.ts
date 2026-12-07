@@ -60,7 +60,7 @@ export function filePaths(value: unknown): string[] {
 }
 
 /** `$form.<name>`: the path, or an array of paths with `multiple`. */
-export function fileFieldValue(field: FormField, paths: readonly string[]): unknown {
+function fileFieldValue(field: FormField, paths: readonly string[]): unknown {
   if (field.multiple === true) return paths.length > 0 ? [...paths] : undefined;
   return paths[0];
 }

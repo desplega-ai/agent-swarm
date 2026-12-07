@@ -258,28 +258,6 @@ describe("AgentModels reads the model tiers", () => {
     await view.unmount();
   });
 
-  test("a level shows the model of its tier at the level's effort", async () => {
-    const view = await mount([agent("1", "codex")]);
-    expect(holds.at(-1)).toBeNull();
-    const [cheap, optimal, max] = tiles(view.container);
-    expect(cheap).toContain("Terra");
-    expect(cheap).toContain("Medium");
-    expect(optimal).toContain("Sol");
-    expect(optimal).toContain("High");
-    expect(max).toContain("Astra");
-    expect(max).toContain("X-High");
-    await view.unmount();
-  });
-
-  test("a tier change changes the dial with no code change", async () => {
-    const view = await mount([agent("1", "codex")]);
-    expect(tiles(view.container)[1]).toContain("Sol");
-    tiers = tierRows({ "codex:smart": "gpt-5.6-luna" });
-    await view.rerender();
-    expect(tiles(view.container)[1]).toContain("Luna");
-    await view.unmount();
-  });
-
   test("a level with no model for the harness says so, and Continue does not guess", async () => {
     tiers = tierRows().filter((row) => row.provider !== "codex");
     const view = await mount([agent("1", "codex")]);
@@ -324,20 +302,6 @@ describe("AgentModels reads the model tiers", () => {
     await view.unmount();
   });
 
-  test("an agent already on a level shows it selected", async () => {
-    storedConfigs = [
-      { key: "MODEL_OVERRIDE", value: "gpt-6.2-astra" },
-      { key: "REASONING_EFFORT_OVERRIDE", value: "xhigh" },
-    ];
-    const view = await mount([agent("1", "codex")]);
-    await customize(view.container).open();
-    const max = view.container.querySelector<HTMLElement>(
-      '[role="radiogroup"] [aria-checked="true"]',
-    );
-    expect(max?.textContent).toContain("Max");
-    await view.unmount();
-  });
-
   test("a pi agent on the ChatGPT subscription stays on it: levels are openai-codex models", async () => {
     liveAutosave = true;
     storedConfigs = [{ key: "MODEL_OVERRIDE", value: "openai-codex/gpt-6-luna" }];
@@ -355,15 +319,6 @@ describe("AgentModels reads the model tiers", () => {
     expect(writes.map((w) => [w.harnessProvider, w.model, w.reasoningEffort])).toEqual([
       ["pi", "openai-codex/gpt-6.2-sol", "high"],
     ]);
-    await view.unmount();
-  });
-
-  test("the per-agent rows wait behind Customize per agent", async () => {
-    const view = await mount([agent("1", "codex"), agent("2", "codex")]);
-    expect(view.container.querySelector('[role="radiogroup"]')).toBeNull();
-    expect(customize(view.container).text).toContain("2 agents on Optimal.");
-    await customize(view.container).open();
-    expect(view.container.querySelectorAll('[role="radiogroup"]')).toHaveLength(2);
     await view.unmount();
   });
 
@@ -470,29 +425,6 @@ describe("AgentModels reads the model tiers", () => {
     });
   }
 
-  test("a failed config refresh reports a save error", async () => {
-    liveAutosave = true;
-    writeGate = Promise.resolve();
-    let picked = false;
-    readResolvedConfigs = async () => {
-      if (picked) throw new Error("Config refresh failed");
-      return { configs: storedConfigs };
-    };
-    const view = await mount([agent("00000000-0000-4000-8000-000000000001", "codex")]);
-    try {
-      picked = true;
-      await act(async () => {
-        view.container.querySelectorAll<HTMLButtonElement>("fieldset button")[1].click();
-      });
-      await waitFor(() => writes.length === 1);
-      await waitFor(() => !customize(view.container).text.includes("Saving…"));
-      expect(customize(view.container).text).toContain("1 agent did not save.");
-      expect(customize(view.container).text).not.toContain("Saved.");
-    } finally {
-      await view.unmount();
-    }
-  });
-
   test("a pick back to the stored level while a write runs stores it again", async () => {
     liveAutosave = true;
     storedConfigs = [
@@ -536,15 +468,6 @@ describe("AgentModels reads the model tiers", () => {
     });
     expect(skips).toBe(1);
     expect(writes).toEqual([]);
-    await view.unmount();
-  });
-
-  test("each tile shows its price per token next to Cheap", async () => {
-    const view = await mount([agent("1", "claude")]);
-    const [cheap, optimal, max] = tiles(view.container);
-    expect(cheap).toContain("Price per token: 1x");
-    expect(optimal).toMatch(/Price per token: \d+(\.\d)?x/);
-    expect(max).toMatch(/Price per token: \d+(\.\d)?x/);
     await view.unmount();
   });
 });

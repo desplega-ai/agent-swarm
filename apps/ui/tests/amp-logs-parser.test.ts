@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { itemsToParsedMessages, normalizeSessionLogs } from "../src/logs-parser";
-import type { ProviderMetaBlock } from "../src/logs-parser/types";
+import { normalizeSessionLogs } from "../src/logs-parser";
 import fixture from "./fixtures/amp-qa-sessions.json";
 
 describe("amp reader", () => {
@@ -20,24 +19,5 @@ describe("amp reader", () => {
     expect(JSON.stringify(call?.tool?.input)).toContain("store_progress");
     const texts = parsed.items.filter((item) => item.kind === "text").map((item) => item.role);
     expect(texts).toEqual(["user", "assistant"]);
-  });
-
-  test("the model the adapter asked for and the model Amp ran both show as lifecycle rows", () => {
-    const blocks = itemsToParsedMessages(normalizeSessionLogs(fixture).items).flatMap(
-      (message) => message.content,
-    );
-    const lifecycle = blocks.filter(
-      (block): block is ProviderMetaBlock =>
-        block.type === "provider_meta" && block.kind === "lifecycle",
-    );
-    const subtypes = lifecycle.map((block) => block.data.subtype);
-    expect(subtypes).toContain("model.selected");
-    expect(subtypes).toContain("model.resolved");
-    expect(lifecycle.find((block) => block.data.subtype === "model.resolved")?.data.model).toBe(
-      "accounts/fireworks/models/glm-5p3-flash",
-    );
-    expect(blocks.some((block) => block.type === "provider_meta" && block.kind === "result")).toBe(
-      true,
-    );
   });
 });

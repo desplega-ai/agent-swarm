@@ -37,13 +37,13 @@ import { clampWidth, ResizeHandle } from "./resize-handle";
 export type PanelSize = "sm" | "md" | "lg" | "xl";
 
 /** Default pane width per Drawer `size`, in px. */
-export const SPLIT_DEFAULT_WIDTH: Record<PanelSize, number> = {
+const SPLIT_DEFAULT_WIDTH: Record<PanelSize, number> = {
   sm: 360,
   md: 480,
   lg: 640,
   xl: 800,
 };
-export const SPLIT_MIN_WIDTH = 280;
+const SPLIT_MIN_WIDTH = 280;
 /** The canvas keeps at least this share of the region. */
 const SPLIT_MAX_SHARE = 0.7;
 
@@ -168,7 +168,7 @@ function writeWidth(key: string, width: number | null): void {
   }
 }
 
-export function splitWidthKey(storageKey: string, param: string): string {
+function splitWidthKey(storageKey: string, param: string): string {
   return `${storageKey}:${param}`;
 }
 

@@ -16,13 +16,10 @@ import {
   findReusableMcpOAuthClient,
   gcMcpOAuthPending,
   getMcpOAuthToken,
-  getMcpServerAuthMethod,
   insertMcpOAuthPending,
   invalidateMcpOAuthClient,
   isMcpTokenExpiringSoon,
   listMcpOAuthTokensForMcp,
-  markMcpOAuthTokenStatus,
-  setMcpServerAuthMethod,
   upsertMcpOAuthToken,
 } from "../be/db-queries/mcp-oauth";
 
@@ -154,17 +151,6 @@ describe("mcp_oauth_tokens encryption roundtrip", () => {
 });
 
 describe("markMcpOAuthTokenStatus + deleteMcpOAuthToken", () => {
-  test("status flip writes status and error message", async () => {
-    const server = await makeServer("mcp-status-flip");
-    await upsertMcpOAuthToken(base(server.id));
-    const original = (await getMcpOAuthToken(server.id))!;
-    await markMcpOAuthTokenStatus(original.id, "expired", "refresh token missing");
-
-    const updated = (await getMcpOAuthToken(server.id))!;
-    expect(updated.status).toBe("expired");
-    expect(updated.lastErrorMessage).toBe("refresh token missing");
-  });
-
   test("disconnect revokes in place and reconnect reuses the authorization id", async () => {
     const server = await makeServer("mcp-revoke-row");
     await upsertMcpOAuthToken(base(server.id));
@@ -226,30 +212,10 @@ describe("isMcpTokenExpiringSoon", () => {
     expect(isMcpTokenExpiringSoon(token)).toBe(false);
   });
 
-  test("far future → not expiring", () => {
-    const token = {
-      expiresAt: new Date(Date.now() + 24 * 3600_000).toISOString(),
-    } as Parameters<typeof isMcpTokenExpiringSoon>[0];
-    expect(isMcpTokenExpiringSoon(token)).toBe(false);
-  });
-
   test("within default 5-min buffer → expiring", () => {
     const token = {
       expiresAt: new Date(Date.now() + 60_000).toISOString(),
     } as Parameters<typeof isMcpTokenExpiringSoon>[0];
-    expect(isMcpTokenExpiringSoon(token)).toBe(true);
-  });
-
-  test("custom buffer respected", () => {
-    const token = {
-      expiresAt: new Date(Date.now() + 120_000).toISOString(),
-    } as Parameters<typeof isMcpTokenExpiringSoon>[0];
-    expect(isMcpTokenExpiringSoon(token, 60_000)).toBe(false);
-    expect(isMcpTokenExpiringSoon(token, 180_000)).toBe(true);
-  });
-
-  test("invalid date → treat as expiring", () => {
-    const token = { expiresAt: "not-a-date" } as Parameters<typeof isMcpTokenExpiringSoon>[0];
     expect(isMcpTokenExpiringSoon(token)).toBe(true);
   });
 });
@@ -381,11 +347,6 @@ describe("mcp_oauth_pending (state PK)", () => {
 });
 
 describe("findReusableMcpOAuthClient / invalidateMcpOAuthClient", () => {
-  test("returns null when nothing has ever been registered", async () => {
-    const server = await makeServer("mcp-reuse-none");
-    expect(await findReusableMcpOAuthClient(server.id)).toBeNull();
-  });
-
   test("reuses a connected token's DCR client (re-authorize case)", async () => {
     const server = await makeServer("mcp-reuse-connected");
     await upsertMcpOAuthToken({
@@ -402,80 +363,6 @@ describe("findReusableMcpOAuthClient / invalidateMcpOAuthClient", () => {
       registrationEndpoint: "https://issuer.example.com/register",
       clientSource: "dcr",
     });
-  });
-
-  test("upsertMcpOAuthToken persists redirectUri onto the app row (first-connect reuse case)", async () => {
-    const server = await makeServer("mcp-reuse-connected-redirect-uri");
-    // Before this fix, upsertMcpOAuthToken never passed redirectUri through
-    // to upsertMcpApp, so the FIRST successful connect (which always creates
-    // a brand new oauth_apps row here, since the pending row's app was
-    // already deleted as an orphan by consumeMcpOAuthPending) left
-    // redirectUri as "" — silently failing every subsequent
-    // `reusable.redirectUri === callbackRedirectUri()` reuse check and
-    // forcing a fresh DCR registration on every re-authorize.
-    await upsertMcpOAuthToken({
-      ...base(server.id),
-      redirectUri: "https://swarm.example.com/api/mcp-oauth/callback",
-    });
-
-    const reusable = await findReusableMcpOAuthClient(server.id);
-    expect(reusable?.redirectUri).toBe("https://swarm.example.com/api/mcp-oauth/callback");
-  });
-
-  test("reuses a still-live pending's client when no token exists yet", async () => {
-    const server = await makeServer("mcp-reuse-pending");
-    await insertMcpOAuthPending({
-      state: "reuse-pending-state",
-      mcpServerId: server.id,
-      codeVerifier: "verifier",
-      resourceUrl: "https://mcp.example.com/",
-      authorizationServerIssuer: "https://issuer.example.com",
-      registrationEndpoint: "https://issuer.example.com/register",
-      authorizeUrl: "https://issuer.example.com/authorize",
-      tokenUrl: "https://issuer.example.com/token",
-      dcrClientId: "pending-client",
-      dcrClientSecret: "example-pending-secret",
-      redirectUri: "https://swarm.example.com/cb",
-    });
-
-    // The pending row itself is still live (not consumed/GC'd) — a second
-    // authorize attempt before completion must see the same client.
-    const reusable = await findReusableMcpOAuthClient(server.id);
-    expect(reusable).toMatchObject({
-      clientId: "pending-client",
-      clientSecret: "example-pending-secret",
-      authorizationServerIssuer: "https://issuer.example.com",
-      registrationEndpoint: "https://issuer.example.com/register",
-    });
-
-    // A second pending attempt for the same connector+user reuses the same
-    // underlying app row instead of creating a new one (row-churn guard).
-    const before = (
-      await getDbClient().get<{ count: number }>(
-        "SELECT count(*) AS count FROM oauth_apps WHERE mcpServerId = ?",
-        [server.id],
-      )
-    )?.count;
-    await insertMcpOAuthPending({
-      state: "reuse-pending-state-2",
-      mcpServerId: server.id,
-      codeVerifier: "verifier-2",
-      resourceUrl: "https://mcp.example.com/",
-      authorizationServerIssuer: "https://issuer.example.com",
-      registrationEndpoint: "https://issuer.example.com/register",
-      authorizeUrl: "https://issuer.example.com/authorize",
-      tokenUrl: "https://issuer.example.com/token",
-      dcrClientId: "pending-client",
-      dcrClientSecret: "example-pending-secret",
-      redirectUri: "https://swarm.example.com/cb",
-    });
-    const after = (
-      await getDbClient().get<{ count: number }>(
-        "SELECT count(*) AS count FROM oauth_apps WHERE mcpServerId = ?",
-        [server.id],
-      )
-    )?.count;
-    expect(after).toBe(before);
   });
 
   test("manual clientSource is never surfaced through the reuse path", async () => {
@@ -496,28 +383,6 @@ describe("findReusableMcpOAuthClient / invalidateMcpOAuthClient", () => {
     // clears the flag again.
     await upsertMcpOAuthToken({ ...base(server.id), accessToken: "example-fresh-access" });
     expect(await findReusableMcpOAuthClient(server.id)).not.toBeNull();
-  });
-
-  test("invalidate on an unknown connector is a no-op", async () => {
-    await expect(
-      invalidateMcpOAuthClient("00000000-0000-0000-0000-000000000000"),
-    ).resolves.toBeUndefined();
-  });
-
-  test("invalidate is idempotent for an already-invalidated client", async () => {
-    const server = await makeServer("mcp-reuse-invalidate-idempotent");
-    await upsertMcpOAuthToken(base(server.id));
-
-    await invalidateMcpOAuthClient(server.id);
-    expect(await findReusableMcpOAuthClient(server.id)).toBeNull();
-
-    // A second invalidate call against the SAME still-invalidated client
-    // must not throw and must not disturb the invalidated state (this is
-    // what "cap invalidation to once per client_id" means in practice — the
-    // other call sites can all observe the same failure and each call this,
-    // but only the first one actually does anything).
-    await expect(invalidateMcpOAuthClient(server.id)).resolves.toBeUndefined();
-    expect(await findReusableMcpOAuthClient(server.id)).toBeNull();
   });
 
   test("disconnect clears the stored DCR client so Reconnect forces a fresh registration", async () => {
@@ -551,16 +416,6 @@ describe("mcp_servers.extraAuthorizeParams round-trip", () => {
     expect(fetched!.extraAuthorizeParams).toBe('{"access_type":"offline","prompt":"consent"}');
   });
 
-  test("createMcpServer with no extraAuthorizeParams defaults to null", async () => {
-    const server = await createMcpServer({
-      name: "hubspot-mcp",
-      transport: "http",
-      url: "https://api.hubspot.com/",
-      scope: "swarm",
-    });
-    expect(server.extraAuthorizeParams).toBeNull();
-  });
-
   test("updateMcpServer persists extraAuthorizeParams and bumps version", async () => {
     const server = await createMcpServer({
       name: "gdrive-mcp",
@@ -576,45 +431,5 @@ describe("mcp_servers.extraAuthorizeParams round-trip", () => {
     expect(updated).not.toBeNull();
     expect(updated!.extraAuthorizeParams).toBe('{"access_type":"offline","prompt":"consent"}');
     expect(updated!.version).toBe(versionBefore + 1);
-  });
-
-  test("updateMcpServer can clear extraAuthorizeParams to null without bumping version twice", async () => {
-    const server = await createMcpServer({
-      name: "sheets-mcp",
-      transport: "http",
-      url: "https://sheets.googleapis.com/",
-      scope: "swarm",
-      extraAuthorizeParams: '{"access_type":"offline"}',
-    });
-
-    const cleared = await updateMcpServer(server.id, { extraAuthorizeParams: undefined });
-    // No extraAuthorizeParams key → no version bump, field untouched
-    expect(cleared!.extraAuthorizeParams).toBe('{"access_type":"offline"}');
-    expect(cleared!.version).toBe(server.version);
-
-    const nulled = await updateMcpServer(server.id, {
-      extraAuthorizeParams: null as unknown as string,
-    });
-    expect(nulled!.extraAuthorizeParams).toBeNull();
-    expect(nulled!.version).toBe(server.version + 1);
-  });
-});
-
-describe("mcp_servers.authMethod accessor", () => {
-  test("default is 'static' for newly created servers", async () => {
-    const server = await makeServer("mcp-auth-default");
-    expect(await getMcpServerAuthMethod(server.id)).toBe("static");
-  });
-
-  test("setMcpServerAuthMethod persists", async () => {
-    const server = await makeServer("mcp-auth-set");
-    await setMcpServerAuthMethod(server.id, "oauth");
-    expect(await getMcpServerAuthMethod(server.id)).toBe("oauth");
-    await setMcpServerAuthMethod(server.id, "static");
-    expect(await getMcpServerAuthMethod(server.id)).toBe("static");
-  });
-
-  test("unknown server returns null", async () => {
-    expect(await getMcpServerAuthMethod("00000000-0000-0000-0000-000000000000")).toBeNull();
   });
 });

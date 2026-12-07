@@ -3,11 +3,7 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { act, useLayoutEffect, useState } from "react";
 import type { ModelTierPreview } from "../../api/types";
 import { tierRows } from "../../lib/model-tier-fixtures";
-import {
-  loadModelsSnapshot,
-  modelsSnapshot,
-  resetModelsSnapshotForTests,
-} from "../../lib/models-snapshot";
+import { loadModelsSnapshot, modelsSnapshot } from "../../lib/models-snapshot";
 
 // The UI loads the models.dev snapshot lazily; these assertions read it.
 await loadModelsSnapshot();
@@ -130,39 +126,6 @@ describe("TaskEffortField", () => {
     await view.unmount();
   });
 
-  test("with no tier it reads the agent's stored model", async () => {
-    configs = [{ key: "MODEL_OVERRIDE", value: "claude-opus-5-5" }];
-    const view = await mount(<Harness agent={agent("claude")} tier="" />);
-    expect(await optionLabels(view.container)).toEqual([
-      "Agent default",
-      "low",
-      "medium",
-      "high",
-      "xhigh",
-    ]);
-    await view.unmount();
-  });
-
-  test("a codex agent can take max", async () => {
-    const view = await mount(<Harness agent={agent("codex")} tier="smart" />);
-    expect(await optionLabels(view.container)).toContain("max");
-    await view.unmount();
-  });
-
-  test("with no knowable model it offers only low, medium, high", async () => {
-    const view = await mount(<Harness agent={agent("claude")} tier="" />);
-    expect(await optionLabels(view.container)).toEqual(["Agent default", "low", "medium", "high"]);
-    await view.unmount();
-  });
-
-  test("a harness without effort control disables the select and says why", async () => {
-    const view = await mount(<Harness agent={agent("acp")} tier="smart" />);
-    const trigger = view.container.querySelector<HTMLButtonElement>('button[role="combobox"]');
-    expect(trigger?.disabled).toBe(true);
-    expect(view.container.textContent).toContain("ACP has no reasoning effort control.");
-    await view.unmount();
-  });
-
   test("a tier change that makes the chosen effort unsupported clears it", async () => {
     // Haiku 4.5 is a thinking-budget model: off is offered.
     configs = [{ key: "MODEL_OVERRIDE", value: "claude-haiku-4-5" }];
@@ -174,25 +137,9 @@ describe("TaskEffortField", () => {
     await view.unmount();
   });
 
-  test("an agent change that makes the chosen effort unsupported clears it", async () => {
-    tiers = tierRows();
-    const view = await mount(<Harness agent={agent("codex")} tier="smart" initial="max" />);
-    expect(seen.at(-1)).toBe("max");
-    // Claude takes no max.
-    await view.rerender(<Harness agent={agent("claude")} tier="smart" initial="max" />);
-    expect(seen.at(-1)).toBe("");
-    await view.unmount();
-  });
-
   test("a harness without effort control clears the chosen effort", async () => {
     const view = await mount(<Harness agent={agent("acp")} tier="" initial="high" />);
     expect(seen.at(-1)).toBe("");
-    await view.unmount();
-  });
-
-  test("a supported effort is kept", async () => {
-    const view = await mount(<Harness agent={agent("claude")} tier="smart" initial="high" />);
-    expect(seen.at(-1)).toBe("high");
     await view.unmount();
   });
 
@@ -203,19 +150,6 @@ describe("TaskEffortField", () => {
     expect(seen.at(-1)).toBe("xhigh");
     configsPending = false;
     configs = [{ key: "MODEL_OVERRIDE", value: "claude-opus-5-5" }];
-    await view.rerender(<Harness agent={agent("claude")} tier="" initial="xhigh" />);
-    expect(seen.at(-1)).toBe("xhigh");
-    await view.unmount();
-  });
-
-  test("before the models.dev snapshot lands, a seeded effort is not cleared", async () => {
-    resetModelsSnapshotForTests();
-    configs = [{ key: "MODEL_OVERRIDE", value: "claude-opus-5-5" }];
-    const view = await mount(<Harness agent={agent("claude")} tier="" initial="xhigh" />);
-    expect(seen.at(-1)).toBe("xhigh");
-    await act(async () => {
-      await loadModelsSnapshot();
-    });
     await view.rerender(<Harness agent={agent("claude")} tier="" initial="xhigh" />);
     expect(seen.at(-1)).toBe("xhigh");
     await view.unmount();

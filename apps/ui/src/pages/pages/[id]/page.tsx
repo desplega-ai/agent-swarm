@@ -49,6 +49,7 @@ import {
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { api } from "@/api/client";
+import { LIVE_POLL_MS } from "@/api/hooks/live-poll";
 import { useFavoriteToggle } from "@/api/hooks/use-favorites";
 import { useFeatureGate } from "@/api/hooks/use-feature-gate";
 import { usePage } from "@/api/hooks/use-pages";
@@ -610,7 +611,8 @@ export default function ArtifactPage() {
     apiOrigin: new URL(getAbsoluteApiUrl()).origin,
     iframeRef,
   });
-  const { data: pageRow } = usePage(pageId);
+  // Polled: auto reload and the update toast compare its revision with the shown one.
+  const { data: pageRow } = usePage(pageId, { refetchInterval: LIVE_POLL_MS });
   const [autoReload] = useLocalToggle("entity-auto-reload", false);
   const pageRevision = useMemo(() => pageRow && pageContentRevision(pageRow), [pageRow]);
   // Set when auto reload applied the displayed revision, read by the frame reload.

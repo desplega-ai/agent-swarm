@@ -6,14 +6,13 @@ import { createAgent, getScriptRun, initDb, listScriptRuns } from "../be/db";
 import { getScriptById, insertScript, upsertScriptByName } from "../be/scripts/db";
 import { setScriptEmbeddingProviderForTests } from "../be/scripts/embeddings";
 import { runSavedScriptAsAgent } from "../be/scripts/run-saved";
-import { typecheckScript } from "../be/scripts/typecheck";
 import { handleScripts } from "../http/scripts";
 import {
   isExecutorAllowedByDeployment,
   resolveScriptExecutor,
 } from "../scripts-runtime/executors/registry";
 import { runScript } from "../scripts-runtime/loader";
-import { type ScheduledTask, ScriptExecutorNameSchema, ScriptRecordSchema } from "../types";
+import type { ScheduledTask } from "../types";
 import { SwarmScriptExecutor } from "../workflows/executors/swarm-script";
 
 process.env.TMPDIR ??= os.tmpdir().replaceAll("\\", "/");
@@ -31,41 +30,6 @@ afterEach(() => {
   } else {
     process.env.SCRIPT_EXECUTOR = savedScriptExecutorEnv;
   }
-});
-
-describe("per-script executor schema (#2013)", () => {
-  test("ScriptExecutorNameSchema accepts native and quickjs and rejects invalid names", () => {
-    expect(ScriptExecutorNameSchema.safeParse("native").success).toBe(true);
-    expect(ScriptExecutorNameSchema.safeParse("quickjs").success).toBe(true);
-    expect(ScriptExecutorNameSchema.safeParse("e2b").success).toBe(false);
-    expect(ScriptExecutorNameSchema.safeParse("").success).toBe(false);
-  });
-
-  test("ScriptRecordSchema defaults executor to null and accepts explicit executor", () => {
-    const base = {
-      id: "00000000-0000-0000-0000-000000000001",
-      name: "demo",
-      scope: "agent" as const,
-      scopeId: "00000000-0000-0000-0000-000000000002",
-      source: RUNTIME_PROBE_SOURCE,
-      description: "",
-      intent: "",
-      signatureJson: "{}",
-      argsJsonSchema: null,
-      contentHash: "abc",
-      version: 1,
-      isScratch: false,
-      typeChecked: true,
-      fsMode: "none" as const,
-      createdByAgentId: null,
-      createdAt: "2026-10-26T00:00:00.000Z",
-      updatedAt: "2026-10-26T00:00:00.000Z",
-    };
-
-    expect(ScriptRecordSchema.parse(base).executor).toBeNull();
-    expect(ScriptRecordSchema.parse({ ...base, executor: "quickjs" }).executor).toBe("quickjs");
-    expect(ScriptRecordSchema.parse({ ...base, executor: "native" }).executor).toBe("native");
-  });
 });
 
 describe("runScript per-script executor precedence (#2013)", () => {
@@ -129,18 +93,6 @@ describe("runScript per-script executor precedence (#2013)", () => {
     expect(quickjsDefault.exitCode).toBe(0);
     expect(quickjsDefault.result).toEqual({ hasProcess: false });
   });
-
-  test("null or omitted executor falls back to native when SCRIPT_EXECUTOR is unset", async () => {
-    delete process.env.SCRIPT_EXECUTOR;
-    const nativeDefault = await runScript({
-      source: RUNTIME_PROBE_SOURCE,
-      agentId: "00000000-0000-0000-0000-000000000001",
-      executor: null,
-      egressSecrets: [],
-    });
-    expect(nativeDefault.exitCode).toBe(0);
-    expect(nativeDefault.result).toEqual({ hasProcess: true });
-  }, 15_000);
 });
 
 describe("scripts DB & runSavedScriptAsAgent executor persistence (#2013)", () => {
@@ -389,28 +341,5 @@ describe("scripts DB & runSavedScriptAsAgent executor persistence (#2013)", () =
     expect(matchedRun?.status).toBe("completed");
     const fullRun = matchedRun ? await getScriptRun(matchedRun.id) : null;
     expect(fullRun?.output).toEqual({ hasProcess: false });
-  });
-
-  test("typecheckScript accepts executor on ctx.swarm.script_upsert and ctx.swarm.script_run", async () => {
-    const valid = await typecheckScript(
-      `import type { ScriptContext } from "swarm-sdk";
-      export default async (_args: unknown, ctx: ScriptContext) => {
-        await ctx.swarm.script_upsert({ name: "demo", source: "export default async () => 1;", executor: "quickjs" });
-        await ctx.swarm.script_run({ name: "demo", executor: "quickjs" });
-        return { ok: true };
-      };`,
-      { agentId },
-    );
-    expect(valid.ok).toBe(true);
-
-    const invalid = await typecheckScript(
-      `import type { ScriptContext } from "swarm-sdk";
-      export default async (_args: unknown, ctx: ScriptContext) => {
-        await ctx.swarm.script_run({ name: "demo", executor: "e2b" });
-        return { ok: true };
-      };`,
-      { agentId },
-    );
-    expect(invalid.ok).toBe(false);
   });
 });

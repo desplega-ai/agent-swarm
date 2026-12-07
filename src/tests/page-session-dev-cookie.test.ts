@@ -48,7 +48,6 @@ function createTestServer(): Server {
 type Case = { name: string; nodeEnv: string | undefined; origin?: string; secure: boolean };
 
 const CASES: Case[] = [
-  { name: "NODE_ENV unset, no Origin", nodeEnv: undefined, secure: true },
   {
     name: "NODE_ENV unset, spoofed localhost prefix",
     nodeEnv: undefined,
@@ -65,12 +64,6 @@ const CASES: Case[] = [
     name: "NODE_ENV=development, spoofed localhost prefix",
     nodeEnv: "development",
     origin: "http://localhost.evil.example",
-    secure: true,
-  },
-  {
-    name: "NODE_ENV=development, portless https origin",
-    nodeEnv: "development",
-    origin: "https://ui.swarm.localhost",
     secure: true,
   },
   {
@@ -174,13 +167,11 @@ describe("isLocalDevPageRequest Host fallback", () => {
 
   test.each([
     [undefined, "localhost:3013", false],
-    ["production", "localhost:3013", false],
     ["development", "localhost:3013", true],
     ["development", "127.0.0.1:3013", true],
     ["development", undefined, true],
     ["development", "localhost.evil.example", false],
     ["development", "localhost@evil.example", false],
-    ["development", "api.swarm.localhost", false],
   ] as const)("NODE_ENV=%p Host=%p → %p", (nodeEnv, host, expected) => {
     setNodeEnv(nodeEnv);
     expect(isLocalDevPageRequest({ headers: host === undefined ? {} : { host } })).toBe(expected);

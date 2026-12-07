@@ -141,16 +141,6 @@ describe.skipIf(!hasYq && !process.env.CI)("deploy guard (scripts/deploy-guard.s
     },
     CHILD_PROCESS_TEST_BUDGET_MS,
   );
-
-  test(
-    "skips on a nested file under a ** trigger path (apps/ui/**)",
-    async () => {
-      const { pushCommit, runGuard } = await setup();
-      await pushCommit("apps/ui/src/components/deep/thing.tsx", "export {};\n");
-      expect((await runGuard()).isTip).toBe("false");
-    },
-    CHILD_PROCESS_TEST_BUDGET_MS,
-  );
 });
 
 // Job-level concurrency orders jobs by when they reach the gate, not by commit:

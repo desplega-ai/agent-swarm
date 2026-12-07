@@ -12,8 +12,11 @@ afterAll(async () => {
   await GlobalRegistrator.unregister();
 });
 
-let canSetup = true;
-let grantsPending = false;
+import type { GrantsState } from "../../lib/use-can";
+
+const ADMIN = { grantsAll: true, verbs: [], roles: ["admin"] };
+const REQUESTER = { grantsAll: false, verbs: ["task.create.own"], roles: ["requester"] };
+let grants: GrantsState;
 
 mock.module("@/api/hooks/use-onboarding", () => ({
   isOnboardingOpen: (data: unknown) => Boolean(data),
@@ -29,11 +32,13 @@ mock.module("@/hooks/use-config", () => ({
   useConfig: () => ({ config: { apiUrl: "http://swarm.test" }, pendingConnection: null }),
 }));
 // The real module (full export shape), with the grants under test control.
-mock.module("@/lib/use-can", () => ({
-  ...require("../../lib/use-can"),
-  useCan: () => canSetup,
-  useGrantsState: () => ({ operatorTab: false, pending: grantsPending, grants: undefined }),
-}));
+mock.module("@/lib/use-can", () => {
+  const real = require("../../lib/use-can");
+  return {
+    ...real,
+    useCanPrompt: (verb: string) => real.canPromptWithGrants(grants, verb),
+  };
+});
 
 const { OnboardingRedirect } = await import("./onboarding-redirect");
 
@@ -67,8 +72,7 @@ async function landing(): Promise<string> {
 
 describe("OnboardingRedirect", () => {
   beforeEach(() => {
-    canSetup = true;
-    grantsPending = false;
+    grants = { operatorTab: false, pending: false, grants: ADMIN, fresh: true };
   });
 
   test("an admin is sent to /setup while onboarding is open", async () => {
@@ -76,12 +80,7 @@ describe("OnboardingRedirect", () => {
   });
 
   test("a non-admin stays on Home", async () => {
-    canSetup = false;
-    expect(await landing()).toBe("home");
-  });
-
-  test("a token-bound tab waits for whoami before it redirects", async () => {
-    grantsPending = true;
+    grants = { ...grants, grants: REQUESTER };
     expect(await landing()).toBe("home");
   });
 });

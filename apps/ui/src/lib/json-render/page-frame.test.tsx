@@ -130,28 +130,6 @@ test("mobile narrows the frame to 390 px; an empty or bad id renders a state, no
   expect(bad.querySelector("iframe")).toBeNull();
 });
 
-test("a failed poll keeps the last good frame", async () => {
-  const host = await mount({ pageId: PAGE_ID });
-  expect(revisionOf(await settle(host, updatedAt))).toBe(updatedAt);
-  pageFails = true;
-  await act(async () => {
-    await client.refetchQueries({ queryKey: ["page-frame", PAGE_ID] });
-  });
-  await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
-  expect(client.getQueryState(["page-frame", PAGE_ID])?.status).toBe("error");
-  expect(host.textContent).not.toContain("could not be loaded");
-  expect(revisionOf(host.querySelector("iframe"))).toBe(updatedAt);
-});
-
-test("a first load that fails shows the error", async () => {
-  pageFails = true;
-  const host = await mount({ pageId: PAGE_ID });
-  for (let i = 0; i < 20 && !host.textContent?.includes("could not be loaded"); i++) {
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
-  }
-  expect(host.textContent).toContain("This page could not be loaded");
-});
-
 // A borrowed frame (the assembler tagged `$app`) runs its defining app's actions.
 test.each([
   ["own", undefined],

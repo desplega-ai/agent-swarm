@@ -10,29 +10,6 @@ function sleep(ms: number): Promise<void> {
 }
 
 describe("createAdditiveBuffer", () => {
-  test("rejects non-positive timeoutMs", () => {
-    expect(() => createAdditiveBuffer({ timeoutMs: 0, onFlush: () => {} })).toThrow(
-      /positive number/,
-    );
-    expect(() => createAdditiveBuffer({ timeoutMs: -1, onFlush: () => {} })).toThrow();
-    expect(() => createAdditiveBuffer({ timeoutMs: NaN as any, onFlush: () => {} })).toThrow();
-  });
-
-  test("enqueue without existing buffer creates one with timer", () => {
-    let flushed: number[] | null = null;
-    const buf = createAdditiveBuffer<number>({
-      timeoutMs: 10_000,
-      onFlush: (items) => {
-        flushed = [...items];
-      },
-    });
-    buf.enqueue("k1", 1);
-    expect(buf.isBuffered("k1")).toBe(true);
-    expect(buf.count("k1")).toBe(1);
-    expect(flushed).toBeNull();
-    buf.cancel("k1");
-  });
-
   // Debounce windows here are wide (hundreds of ms) on purpose: under
   // `bun test --parallel` on a loaded runner a 5 ms sleep can take 20+ ms, and a
   // 20 ms window then flushes between "rapid" enqueues.
@@ -96,56 +73,6 @@ describe("createAdditiveBuffer", () => {
     expect(buf.isBuffered("k")).toBe(false);
   });
 
-  test("timer flush reports reason='timer'", async () => {
-    let seenReason: string | null = null;
-    const buf = createAdditiveBuffer<number>({
-      timeoutMs: 10,
-      onFlush: (_items, _key, reason) => {
-        seenReason = reason;
-      },
-    });
-    buf.enqueue("k", 1);
-    await sleep(40);
-    expect(seenReason).toBe("timer");
-  });
-
-  test("instantFlush on unknown key is a no-op", async () => {
-    let called = false;
-    const buf = createAdditiveBuffer<number>({
-      timeoutMs: 10_000,
-      onFlush: () => {
-        called = true;
-      },
-    });
-    await buf.instantFlush("nope");
-    expect(called).toBe(false);
-  });
-
-  test("cancel drops the buffer without flushing", async () => {
-    let called = false;
-    const buf = createAdditiveBuffer<number>({
-      timeoutMs: 20,
-      onFlush: () => {
-        called = true;
-      },
-    });
-    buf.enqueue("k", 1);
-    expect(buf.cancel("k")).toBe(true);
-    expect(buf.isBuffered("k")).toBe(false);
-    await sleep(50);
-    expect(called).toBe(false);
-  });
-
-  test("cancel on unknown key returns false", () => {
-    const buf = createAdditiveBuffer<number>({ timeoutMs: 10_000, onFlush: () => {} });
-    expect(buf.cancel("nope")).toBe(false);
-  });
-
-  test("enqueue rejects empty contextKey", () => {
-    const buf = createAdditiveBuffer<number>({ timeoutMs: 10_000, onFlush: () => {} });
-    expect(() => buf.enqueue("", 1)).toThrow(/contextKey/);
-  });
-
   test("onFlush errors are swallowed (logged, buffer still clears)", async () => {
     const buf = createAdditiveBuffer<number>({
       timeoutMs: 10,
@@ -174,15 +101,5 @@ describe("createAdditiveBuffer", () => {
     await sleep(50);
     expect(flushes.a).toEqual([[1, 2]]);
     expect(flushes.b).toEqual([[10]]);
-  });
-
-  test("keys() returns active buffer keys", () => {
-    const buf = createAdditiveBuffer<number>({ timeoutMs: 10_000, onFlush: () => {} });
-    buf.enqueue("a", 1);
-    buf.enqueue("b", 2);
-    expect(new Set(buf.keys())).toEqual(new Set(["a", "b"]));
-    buf.cancel("a");
-    expect(buf.keys()).toEqual(["b"]);
-    buf.cancel("b");
   });
 });

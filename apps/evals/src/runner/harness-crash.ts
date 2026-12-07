@@ -27,7 +27,7 @@ export interface HarnessCrashSignature {
   retryable: boolean;
 }
 
-export const HARNESS_CRASH_SIGNATURES: HarnessCrashSignature[] = [
+const HARNESS_CRASH_SIGNATURES: HarnessCrashSignature[] = [
   // OpenRouter / OpenAI: "This endpoint's maximum context length is N tokens. However, you requested ..."
   {
     kind: "context-overflow",

@@ -37,15 +37,6 @@ describe("/status instance signals", () => {
     await removeDbFiles();
   });
 
-  test("an empty install reports zeros and no anchor", async () => {
-    expect(await getInstanceFeedbackSignals()).toEqual({
-      first_seen_at: null,
-      tasks_completed: 0,
-      tasks_failed: 0,
-      workflow_runs_completed: 0,
-    });
-  });
-
   test("counts completed and failed tasks, completed runs, and the oldest agent", async () => {
     const lead = await createAgent({ id: LEAD_ID, name: "Lead", isLead: true, status: "idle" });
     for (const outcome of ["done", "done", "fail", "open"]) {

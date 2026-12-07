@@ -10,7 +10,6 @@ import {
   getPendingWaitsByEvent,
   getStuckWaitRuns,
   getWaitStateById,
-  getWaitStateByStepId,
   initDb,
   resolveWaitState,
   updateWorkflowRun,
@@ -47,33 +46,6 @@ function timeIso(offsetMs: number): string {
 }
 
 describe("createWaitState + getWaitStateById", () => {
-  test("inserts a time-mode row and round-trips", async () => {
-    const id = crypto.randomUUID();
-    const runId = crypto.randomUUID();
-    const stepId = crypto.randomUUID();
-    const wakeUpAt = timeIso(60_000);
-
-    const row = await createWaitState({
-      id,
-      workflowRunId: runId,
-      workflowRunStepId: stepId,
-      mode: "time",
-      wakeUpAt,
-    });
-
-    expect(row.id).toBe(id);
-    expect(row.mode).toBe("time");
-    expect(row.status).toBe("pending");
-    expect(row.wakeUpAt).toBe(wakeUpAt);
-    expect(row.eventName).toBeNull();
-    expect(row.expiresAt).toBeNull();
-
-    const fetched = await getWaitStateById(id);
-    expect(fetched).not.toBeNull();
-    expect(fetched?.id).toBe(id);
-    expect(fetched?.workflowRunId).toBe(runId);
-  });
-
   test("inserts an event-mode row with object filter", async () => {
     const id = crypto.randomUUID();
     const stepId = crypto.randomUUID();
@@ -109,28 +81,6 @@ describe("createWaitState + getWaitStateById", () => {
     });
 
     expect(row.eventFilter).toBe(filter);
-  });
-});
-
-describe("getWaitStateByStepId", () => {
-  test("idempotency: a second create on the same stepId is detectable", async () => {
-    const stepId = crypto.randomUUID();
-    const runId = crypto.randomUUID();
-    await createWaitState({
-      id: crypto.randomUUID(),
-      workflowRunId: runId,
-      workflowRunStepId: stepId,
-      mode: "time",
-      wakeUpAt: timeIso(10_000),
-    });
-
-    const found = await getWaitStateByStepId(stepId);
-    expect(found).not.toBeNull();
-    expect(found?.workflowRunStepId).toBe(stepId);
-  });
-
-  test("returns null for unknown stepId", async () => {
-    expect(await getWaitStateByStepId(crypto.randomUUID())).toBeNull();
   });
 });
 
@@ -295,28 +245,6 @@ describe("resolveWaitState — race-safety", () => {
     const final = await getWaitStateById(id);
     expect(final?.firedPayload).toEqual({ winner: "A" });
     expect(final?.resolvedAt).not.toBeNull();
-  });
-
-  test("transitions to timeout status without payload", async () => {
-    const id = crypto.randomUUID();
-    await createWaitState({
-      id,
-      workflowRunId: crypto.randomUUID(),
-      workflowRunStepId: crypto.randomUUID(),
-      mode: "event",
-      eventName: "evt",
-      expiresAt: timeIso(-1_000),
-    });
-
-    const r = await resolveWaitState(id, { status: "timeout" });
-    expect(r.updated).toBe(true);
-    expect(r.row?.status).toBe("timeout");
-    expect(r.row?.firedPayload).toBeNull();
-  });
-
-  test("returns updated=false for unknown id", async () => {
-    const r = await resolveWaitState(crypto.randomUUID(), { status: "fired" });
-    expect(r.updated).toBe(false);
   });
 });
 

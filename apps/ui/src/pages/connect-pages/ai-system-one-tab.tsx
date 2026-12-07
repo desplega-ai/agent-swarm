@@ -83,7 +83,7 @@ export function systemOneHostRows(
 }
 
 /** The host a node without `provider` uses: the stored row, else the server fallback. */
-export function systemOneDefault(
+function systemOneDefault(
   configs: SwarmConfig[],
   capability: SystemOneCapability,
 ): { id: string; stored: boolean } {

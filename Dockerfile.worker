@@ -741,10 +741,10 @@ RUN case "$TARGETARCH" in \
 # release tarball verified against SHA-512 from the official updater manifest.
 # Bump AGY_VERSION, AGY_BUILD, both SHA-512 pins and AGY_PINNED_VERSION in
 # src/providers/antigravity-adapter.ts together.
-ARG AGY_VERSION=1.5.24
-ARG AGY_BUILD=5270640559783936
-ARG AGY_SHA512_AMD64=00366289579d1e30e65a8b98ffff59ede938f3c2faf0b216701e2c78f0e9b71406026a93fced86aec98746e52f4c509cf7f5a2a96831d0441de1f34da1e20fe4
-ARG AGY_SHA512_ARM64=5349ccec3d7bafc36cbdd06237a190717c24df57288cbcc26636fec4b9d2f366ff7337cc1c64c50e028ad251de2a48e1b83baaa0682fba7921e5e3149936186c
+ARG AGY_VERSION=1.5.25
+ARG AGY_BUILD=4542227695927296
+ARG AGY_SHA512_AMD64=b14aeb6be86ba4111ed327e18c6b7b624bb17d34dbf9d72b9e3abb77af7caf1108a45fe6f480764f1e95adeb684bc4112642bc0ce4d5a7637a6eef74edf85e0a
+ARG AGY_SHA512_ARM64=dc0b974affde9623b159eec34d72fd48f0d220538a7fa60c68ff78615e65b732a3e02069f0c46c3c7d25493a19f9a6da6fe60dd71d35dc3eb1dc5718b747d446
 RUN case "$TARGETARCH" in \
       amd64) agy_dir=linux-x64; agy_file=cli_linux_x64.tar.gz; agy_sha512="$AGY_SHA512_AMD64" ;; \
       arm64) agy_dir=linux-arm; agy_file=cli_linux_arm64.tar.gz; agy_sha512="$AGY_SHA512_ARM64" ;; \
@@ -880,8 +880,8 @@ RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
 
 # Qwen Code (Apache-2.0), the `qwen` ACP target (`qwen --acp`). Its own prefix
 # keeps the ~120 MB bundle out of the shared global-deps layer. Lifecycle
-# scripts are not needed for ACP (verified on 0.29.4), so none run as root.
-ARG QWEN_CODE_VERSION=0.29.4
+# scripts are not needed for ACP (verified on 0.29.5), so none run as root.
+ARG QWEN_CODE_VERSION=0.29.5
 RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
       --prefix /opt/qwen-code --ignore-scripts --no-audit --no-fund \
       "@qwen-code/qwen-code@${QWEN_CODE_VERSION}" \
@@ -895,9 +895,9 @@ RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
 # "disabled". Bump AMP_VERSION, both SHA-512 pins and AMP_PACKAGE in
 # src/providers/amp-adapter.ts together. The vendor licence is proprietary
 # (https://ampcode.com/terms): confirm it before publishing this image.
-ARG AMP_VERSION=0.0.1796529644-g648c0c
-ARG AMP_SHA512_AMD64=225920f4f06bba33472162c6286a294acfd2e40a59434b236e06baebc7faeae1185c22c47f389a338f4ed6fac97fce435e90d46ae72fa01c7c471baa0816ef48
-ARG AMP_SHA512_ARM64=72418061d70f14e00fba8f193b9fdcaaf95e1167734c06b06435f4355cbc918b4d25960d704ccd94709802b8e2e25b0db4d1ed1a3af61286ae21cfac89732997
+ARG AMP_VERSION=0.0.1796616041-g6c715d
+ARG AMP_SHA512_AMD64=87f3e61192476f6a564af54518fb8b05b4359a98bfd911357b473449a9fc47e64a4cc21102bb759ce62d7574c99d529d4b1f40c84062e512b2d84f7ffbfea606
+ARG AMP_SHA512_ARM64=68ef80d0837c0a90d41c83f77fcd232be4f7db184b0e5319f5eff242c5a457e51186a1141632f3de3df57386eaee1f475d21e497ea1d0ab4b9bddbe7c8a8d6f8
 RUN case "$TARGETARCH" in \
       amd64) amp_platform=linux-x64; amp_sha512="$AMP_SHA512_AMD64" ;; \
       arm64) amp_platform=linux-arm64; amp_sha512="$AMP_SHA512_ARM64" ;; \

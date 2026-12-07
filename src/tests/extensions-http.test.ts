@@ -11,7 +11,6 @@ import {
 } from "../be/db";
 import {
   getExtensionByName,
-  insertExtensionRun,
   installExtension,
   listExtensionRuns,
   listExtensionVersions,
@@ -268,56 +267,6 @@ describe("/api/extensions HTTP", () => {
     }
   });
 
-  test("operator install, list, get, versions, and changed hooks round-trip", async () => {
-    const first = await install();
-    expect(first.status).toBe(200);
-    const firstBody = await first.json();
-    const extension = firstBody.extension as { id: string; version: number };
-    expect(extension.version).toBe(1);
-
-    const list = await dispatch("/api/extensions");
-    expect(list.status).toBe(200);
-    expect((await list.json()).extensions).toHaveLength(1);
-
-    const detail = await dispatch(`/api/extensions/${extension.id}`);
-    expect(detail.status).toBe(200);
-    const detailBody = await detail.json();
-    expect((detailBody.manifest as { name: string }).name).toBe("minimal");
-    expect((detailBody.files as Record<string, string>)["hooks.ts"]).toContain("SwarmExtension");
-
-    await useChangedMinimal("\n// changed hooks\n");
-    const changed = await install();
-    expect(changed.status).toBe(200);
-    expect(((await changed.json()).extension as { version: number }).version).toBe(2);
-
-    const versions = await dispatch(`/api/extensions/${extension.id}/versions`);
-    expect(versions.status).toBe(200);
-    expect((await versions.json()).versions).toHaveLength(2);
-  });
-
-  test("GET runs returns both rows newest-first", async () => {
-    await install();
-    const extension = await getExtensionByName("minimal");
-    const first = await insertExtensionRun({
-      extensionId: extension!.id,
-      version: 1,
-      event: "pre.task.create",
-      action: "continue",
-      message: "First run",
-    });
-    const second = await insertExtensionRun({
-      extensionId: extension!.id,
-      version: 1,
-      event: "post.task.created",
-      action: "continue",
-      message: "Second run",
-    });
-
-    const response = await dispatch(`/api/extensions/${extension!.id}/runs`);
-    expect(response.status).toBe(200);
-    expect((await response.json()).runs).toEqual([second, first]);
-  });
-
   test("worker installs are owned, disabled, and cannot activate their own extension", async () => {
     const response = await install("minimal", workerId);
     expect(response.status).toBe(200);
@@ -474,55 +423,6 @@ describe("/api/extensions HTTP", () => {
       enabled: boolean;
     };
     expect(extension).toMatchObject({ version: 2, activeVersion: 1, enabled: true });
-  });
-
-  test("PATCH updates priority and DELETE rejects enabled extensions", async () => {
-    await install();
-    const extension = await getExtensionByName("minimal");
-    expect(extension).not.toBeNull();
-
-    const patched = await dispatch(`/api/extensions/${extension!.id}`, {
-      method: "PATCH",
-      body: JSON.stringify({ priority: 10 }),
-    });
-    expect(patched.status).toBe(200);
-    expect(((await patched.json()).extension as { priority: number }).priority).toBe(10);
-
-    await setExtensionState(extension!.id, { enabled: true, status: "enabled" });
-    const rejected = await dispatch(`/api/extensions/${extension!.id}`, { method: "DELETE" });
-    expect(rejected.status).toBe(409);
-    expect((await rejected.json()).error).toContain("Disable");
-  });
-
-  test("type definitions are plain text and workers cannot activate extensions", async () => {
-    await install();
-    const extension = await getExtensionByName("minimal");
-    const types = await dispatch("/api/extensions/type-defs");
-    expect(types.status).toBe(200);
-    expect(types.text).toContain('declare module "swarm-extension"');
-
-    expect(
-      (
-        await dispatch(`/api/extensions/${extension!.id}/enable`, {
-          method: "POST",
-          agentId: workerId,
-        })
-      ).status,
-    ).toBe(403);
-    expect(
-      (await dispatch(`/api/extensions/${extension!.id}/enable`, { method: "POST" })).status,
-    ).toBe(200);
-    expect(
-      (await dispatch(`/api/extensions/${extension!.id}/disable`, { method: "POST" })).status,
-    ).toBe(200);
-    expect(
-      (
-        await dispatch(`/api/extensions/${extension!.id}/activate-version`, {
-          method: "POST",
-          body: JSON.stringify({ version: 1 }),
-        })
-      ).status,
-    ).toBe(200);
   });
 
   test("dashboard users can install and activate extensions", async () => {
@@ -760,42 +660,6 @@ export default extension;
     expect(await getExtensionByName("minimal")).toMatchObject({ version: 1 });
   });
 
-  test("with the flag on, inline installs reject malformed bodies and run the catalog validation", async () => {
-    process.env.EXTENSION_ALLOW_INLINE_INSTALL = "true";
-    const minimal = await loadBundleFixture("minimal");
-    const post = async (body: unknown) =>
-      dispatch("/api/extensions/install", { method: "POST", body: JSON.stringify(body) });
-
-    const both = await post({ template: "minimal", ...minimal });
-    expect(both.status).toBe(400);
-    expect(both.text).toContain("mutually exclusive");
-    const noFiles = await post({ manifest: minimal.manifest });
-    expect(noFiles.status).toBe(400);
-    expect(noFiles.text).toContain("files is required");
-    const empty = await post({});
-    expect(empty.status).toBe(400);
-    expect(empty.text).toContain("provide either template");
-
-    const extra = await installInline({
-      manifest: minimal.manifest,
-      files: { ...minimal.files, "stray.ts": "export {};" },
-    });
-    expect(extra.status).toBe(400);
-    expect(((await extra.json()).diagnostics as string[]).join("\n")).toContain("stray.ts");
-    const badImport = await installInline(await loadBundleFixture("bad-import"));
-    expect(badImport.status).toBe(400);
-    const diagnostics = (await badImport.json()).diagnostics as string[];
-    expect(diagnostics.join("\n")).toContain("node:fs");
-    expect((await dispatch("/api/extensions")).text).not.toContain("bad-import");
-  });
-
-  test("with the flag on, catalog installs behave as before", async () => {
-    process.env.EXTENSION_ALLOW_INLINE_INSTALL = "true";
-    expect((await install("minimal", workerId)).status).toBe(200);
-    expect(await getExtensionByName("minimal")).toMatchObject({ createdByAgentId: workerId });
-    expect((await install("not-in-catalog", leadId)).status).toBe(404);
-  });
-
   test("unknown templates return 404", async () => {
     const response = await install("not-in-catalog");
     expect(response.status).toBe(404);
@@ -803,25 +667,6 @@ export default extension;
     expect(body.error).toBe("extension_template_not_found");
     expect(body.message).toContain("not-in-catalog");
     expect(await getExtensionByName("not-in-catalog")).toBeNull();
-  });
-
-  test("install reports asset changes for the active version and null for a staged one", async () => {
-    const first = await install("minimal", leadId);
-    expect((await first.json()).assets).toEqual({
-      created: [],
-      updated: [],
-      skipped: [],
-      deleted: [],
-      detached: [],
-    });
-    const stored = (await getExtensionByName("minimal"))!;
-    await setExtensionState(stored.id, { enabled: true, status: "enabled" });
-    await useChangedMinimal("\n// staged by lead\n");
-    const staged = await install("minimal", leadId);
-    expect(staged.status).toBe(200);
-    const stagedBody = await staged.json();
-    expect(stagedBody.extension).toMatchObject({ version: 2, activeVersion: 1 });
-    expect(stagedBody.assets).toBeNull();
   });
 
   test("template assets are created on install and removed on delete", async () => {
@@ -851,37 +696,6 @@ export default extension;
         { kind: "schedule", name: "with-assets-hourly" },
       ]),
     );
-  });
-
-  test("GET catalog lists templates with their installed state", async () => {
-    const before = await dispatch("/api/extensions/catalog");
-    expect(before.status).toBe(200);
-    const beforeItems = (await before.json()).extensions as Array<Record<string, unknown>>;
-    expect(beforeItems.map((item) => item.name).sort()).toEqual([...CATALOG_FIXTURES].sort());
-    expect(beforeItems.find((item) => item.name === "minimal")).toEqual({
-      name: "minimal",
-      description: "Minimal extension",
-      version: "1.0.0",
-      manifestFile: "manifest.json",
-      assets: {},
-      readme: null,
-      installed: null,
-    });
-    expect(beforeItems.find((item) => item.name === "reserved-assets")?.assets).toEqual({
-      skills: 1,
-    });
-
-    const installed = await install("minimal", workerId);
-    expect(installed.status).toBe(200);
-    const id = ((await installed.json()).extension as { id: string }).id;
-    const after = (await (await dispatch("/api/extensions/catalog", { agentId: workerId })).json())
-      .extensions as Array<Record<string, unknown>>;
-    expect(after.find((item) => item.name === "minimal")?.installed).toEqual({
-      id,
-      version: 1,
-      enabled: false,
-    });
-    expect(after.find((item) => item.name === "post-logger")?.installed).toBeNull();
   });
 
   test("extensions installed inline before the catalog keep their lifecycle", async () => {

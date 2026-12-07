@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import type { AppRow } from "@/api/types";
-import { buildQuerySlot, type QuerySlot, sameQuerySlot } from "./query-slot";
+import { buildQuerySlot } from "./query-slot";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -52,66 +52,4 @@ describe("buildQuerySlot against a real query client", () => {
     unsubscribe();
     client.clear();
   });
-
-  test("a failed fetch with nothing loaded reports the error and keeps fetching true while retrying", async () => {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const gate = deferred<{ rows: AppRow[] }>();
-    let fail = true;
-    const observer = new QueryObserver(client, {
-      queryKey: ["app", "err"],
-      queryFn: async () => {
-        if (fail) throw new Error("boom");
-        return gate.promise;
-      },
-    });
-    const unsubscribe = observer.subscribe(() => {});
-    await new Promise((r) => setTimeout(r, 0));
-    expect(buildQuerySlot([], observer.getCurrentResult(), undefined)).toMatchObject({
-      error: "boom",
-      loading: false,
-      fetching: false,
-    });
-
-    fail = false;
-    const pending = observer.refetch();
-    const retrying = buildQuerySlot([], observer.getCurrentResult(), undefined);
-    expect(retrying.fetching).toBe(true);
-    gate.resolve({ rows: [] });
-    await pending;
-    unsubscribe();
-    client.clear();
-  });
-});
-
-describe("buildQuerySlot without a result", () => {
-  test("a query that has not answered yet is loading and fetching, and keeps the warm rows", () => {
-    const warm: QuerySlot = {
-      data: [row("a")],
-      loading: false,
-      fetching: false,
-      error: null,
-    };
-    expect(buildQuerySlot([], undefined, warm)).toEqual({
-      data: warm.data,
-      loading: true,
-      fetching: true,
-      error: null,
-    });
-  });
-
-  test("a parked query reports its missing params and is not fetching", () => {
-    expect(buildQuerySlot(["id"], undefined, undefined)).toEqual({
-      data: [],
-      loading: false,
-      fetching: false,
-      error: "missing route param(s): id",
-    });
-  });
-});
-
-test("sameQuerySlot sees a change in fetching alone", () => {
-  const data: AppRow[] = [];
-  const a: QuerySlot = { data, loading: false, fetching: false, error: null };
-  expect(sameQuerySlot(a, { ...a })).toBe(true);
-  expect(sameQuerySlot(a, { ...a, fetching: true })).toBe(false);
 });

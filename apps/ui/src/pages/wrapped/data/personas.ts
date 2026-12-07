@@ -52,7 +52,7 @@ export const SLACK_WHISPERER_FULL_PCT = 100;
 // to the full value. A habit the whole team shares lifts nobody.
 
 /** A rule counts only this far above the team. */
-export const MIN_LIFT = 0.25;
+const MIN_LIFT = 0.25;
 /** The second rule names a modifier ("The Night-Shift Conductor") only this far above the team. */
 export const MODIFIER_MIN_LIFT = 0.5;
 /** Below this many asks from the rest of the team, there is no team to compare with. */
@@ -87,7 +87,7 @@ export const COACH_FULL_PER_ASK = 0.2;
 export const COACH_MIN_MESSAGES = 20;
 
 /** Shares of direct asks, 0 to 100. The channel shares cover all asks, the kind shares the hand-typed ones. */
-export interface MixShares {
+interface MixShares {
   slack: number;
   ticket: number;
   inbox: number;
@@ -184,7 +184,7 @@ export function personaMix(
 }
 
 /** The rest of the team: each signal over the others' asks, so a big asker counts more. */
-export interface TeamSignals {
+interface TeamSignals {
   /** Tasks per direct ask. */
   fanOut: number;
   /** Agents reached by a typical ask's person. */

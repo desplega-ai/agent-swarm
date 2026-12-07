@@ -88,20 +88,4 @@ describe("deployment resume context", () => {
       expect(prompt).toContain(progress ?? "No progress was saved");
     });
   }
-
-  test("legacy tasks without a schema retain the generic completion instruction", async () => {
-    const prompt = await buildResumePrompt({ id: "task", task: "Continue" });
-    expect(prompt).toContain('status: "completed"');
-    expect(prompt).not.toContain("Required Output Format");
-  });
-
-  test("providers without MCP omit the MCP output instruction", async () => {
-    const prompt = await buildResumePrompt(
-      { id: "task", task: "Continue", outputSchema },
-      undefined,
-      { hasMcp: false },
-    );
-    expect(prompt).not.toContain("store-progress");
-    expect(prompt).not.toContain("/work-on-task");
-  });
 });

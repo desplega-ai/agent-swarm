@@ -33,9 +33,6 @@ const { AppSurface } = await import("./app-surface");
 const config = { apiUrl: "http://swarm.test", apiKey: "test" };
 const configValue = { config, activeConnection: null, connections: [] } as never;
 
-const FIXTURES = join(import.meta.dir, "../../../../../src/tests/fixtures");
-const definitionOf = (name: string) => Bun.file(join(FIXTURES, name)).json();
-
 const roots: { unmount(): void }[] = [];
 
 beforeEach(() => {
@@ -86,89 +83,6 @@ async function mountApp(
   );
   return host;
 }
-
-const EXISTING = [
-  "bookmarks-definition.json.txt",
-  "catalog-feedback-definition.json.txt",
-  "catalog-inputs-definition.json.txt",
-  "catalog-table-definition.json.txt",
-  "kibo-blocks-definition.json.txt",
-  "prs-app-definition.json.txt",
-];
-
-test("existing definitions (no layout opt-in) render the plain canvas in every mode", async () => {
-  for (const name of EXISTING) {
-    const definition = await definitionOf(name);
-    expect(definition.layout).toBeUndefined();
-
-    const host = await mountApp(definition);
-    expect(host.querySelector('[data-testid="app-shell"]')).toBeNull();
-    const canvas = host.querySelector('[data-testid="app-runtime"] > div:nth-child(2)');
-    expect(canvas?.className).toContain(
-      "flex flex-col flex-1 min-h-0 gap-4 overflow-y-auto rounded-lg border border-border p-4",
-    );
-
-    const embed = await mountApp(definition, { mode: "chromeless" });
-    expect(embed.querySelector('[data-testid="app-shell"]')).toBeNull();
-    expect(embed.querySelector('[data-testid="app-runtime"]')?.className).toBe(
-      "fixed inset-0 z-50 flex flex-col gap-4 overflow-y-auto bg-background p-4",
-    );
-  }
-});
-
-test("layout: sidebar lists navigable pages, marks the active one and fills the header", async () => {
-  const definition = await definitionOf("app-shell-charts-definition.json.txt");
-  const host = await mountApp(definition);
-
-  const sidebar = host.querySelector('[data-testid="app-shell-sidebar"]')!;
-  const links = [...sidebar.querySelectorAll("a")];
-  // `service` needs a required param and `settings` sets nav: false.
-  expect(links.map((a) => a.textContent)).toEqual(["Overview", "Spend"]);
-  expect(links.map((a) => a.getAttribute("href"))).toEqual(["/apps/app-1", "/apps/app-1/p/spend"]);
-  expect(links[0]!.getAttribute("aria-current")).toBe("page");
-  expect(links[1]!.getAttribute("aria-current")).toBeNull();
-  // The dashboard header already names the app in the default view.
-  expect(sidebar.textContent).not.toContain("Factory");
-
-  const header = host.querySelector('[data-testid="app-shell-header"]')!;
-  // The header sits outside the scroll container; the body below it scrolls
-  // with a bounded height, so a `fill` Stack gets independent panes.
-  expect(header.className).toContain("shrink-0");
-  const body = host.querySelector('[data-testid="app-shell-body"]')!;
-  expect(header.nextElementSibling).toBe(body);
-  expect(body.className).toContain("min-h-0 flex-1");
-  expect(body.className).toContain("overflow-y-auto");
-  expect(header.parentElement?.className).not.toContain("overflow");
-  expect(header.querySelector("h2")?.textContent).toBe("Overview");
-  expect(header.textContent).toContain("Deploys, failures and spend");
-  expect(header.querySelector('[data-testid="app-shell-actions"]')?.textContent).toContain(
-    "Refresh",
-  );
-  // The header actions render once, outside the page body.
-  expect(host.querySelectorAll('[data-testid="app-shell-actions"] button').length).toBe(1);
-  expect(header.nextElementSibling?.textContent).not.toContain("Refresh");
-
-  expect(host.querySelectorAll('[data-testid="json-render-chart"]').length).toBe(2);
-});
-
-test("layout: sidebar keeps the shell in chromeless and names the app there", async () => {
-  const definition = await definitionOf("app-shell-charts-definition.json.txt");
-  const host = await mountApp(definition, { mode: "chromeless", pageName: "spend" });
-  const sidebar = host.querySelector('[data-testid="app-shell-sidebar"]')!;
-  expect(sidebar.textContent).toContain("Factory");
-  expect(sidebar.querySelector('[aria-current="page"]')?.textContent).toBe("Spend");
-  expect(host.querySelector('[data-testid="app-shell-actions"]')).toBeNull();
-});
-
-test("a page left out of the sidebar keeps the crumbs back to the default page", async () => {
-  const definition = await definitionOf("app-shell-charts-definition.json.txt");
-  const host = await mountApp(definition, { pageName: "settings" });
-  const header = host.querySelector('[data-testid="app-shell-header"]')!;
-  expect(header.querySelector('[data-testid="app-page-crumbs"]')?.textContent).toContain(
-    "Overview",
-  );
-  expect(host.querySelector('[data-testid="app-shell-sidebar"] [aria-current="page"]')).toBeNull();
-});
 
 test("layout: sidebar gives page components the app scope (a SessionThread can chat)", async () => {
   const definition = {

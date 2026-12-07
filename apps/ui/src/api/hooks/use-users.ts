@@ -21,11 +21,22 @@ import type {
   UserIdentity,
 } from "../types";
 
-export function useUsers(opts?: { recentEvents?: number; enabled?: boolean }) {
+/** The one poll of the user directory, run by `CurrentUserProvider`: people change rarely. */
+export const USERS_POLL_MS = 60_000;
+
+/**
+ * The user directory. No poll of its own: every reader shares the cache that
+ * `CurrentUserProvider` polls, so N readers never mean N timers.
+ */
+export function useUsers(opts?: {
+  recentEvents?: number;
+  enabled?: boolean;
+  refetchInterval?: number;
+}) {
   return useQuery({
     queryKey: ["users", { recentEvents: opts?.recentEvents ?? null }],
     queryFn: () => api.listUsers({ recentEvents: opts?.recentEvents }),
-    refetchInterval: 5000,
+    refetchInterval: opts?.refetchInterval ?? false,
     // DES-771: token-bound tabs resolve identity from /api/whoami and never
     // need the full user directory — callers disable the poll entirely.
     enabled: opts?.enabled ?? true,

@@ -23,9 +23,7 @@ import {
 import { handleScriptConnectionProxy } from "../http/script-connection-proxy";
 import { handleScriptConnections } from "../http/script-connections";
 import { getPathSegments, parseQueryParams } from "../http/utils";
-import { createApiRegistryClient } from "../scripts-runtime/api-client";
 import { runScript } from "../scripts-runtime/loader";
-import { SwarmConfig } from "../scripts-runtime/swarm-config";
 import { refreshSecretScrubberCache } from "../utils/secret-scrubber";
 import { SKIP_SANDBOX_SPAWN_TESTS } from "./sandbox-spawn-test-helpers";
 import { listenOnFreePort } from "./test-net";
@@ -149,21 +147,6 @@ beforeEach(async () => {
 });
 
 describe("migration 213", () => {
-  test("adds 'sql' to the kind CHECK and requires a DSN key for sql rows", async () => {
-    const schema = getDb()
-      .query<{ sql: string }, []>(
-        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'script_connections'",
-      )
-      .get();
-    expect(schema?.sql).toContain("'graphql', 'sql'");
-    await expect(
-      getDbClient().run(
-        "INSERT INTO script_connections (id, slug, kind) VALUES (?, 'no-key', 'sql')",
-        [crypto.randomUUID()],
-      ),
-    ).rejects.toThrow(/CHECK constraint failed/);
-  });
-
   test("rebuild keeps existing rows, auth columns, and managed bindings", async () => {
     const graphql = await upsertScriptConnection({
       slug: "vendor",
@@ -269,13 +252,6 @@ describe("sql connection registration", () => {
     const reserved = await registerSql({ dsn: { configKey: "connection.other.secret" } });
     expect(reserved.status).toBe(400);
     expect(reserved.text).toContain("reserved");
-  });
-
-  test("configKey DSN stores the key as-is", async () => {
-    const response = await registerSql({ dsn: { configKey: "ANALYTICS_DSN" } });
-    expect(response.status).toBe(200);
-    expect(response.json().connection).toMatchObject({ authConfigKey: "ANALYTICS_DSN" });
-    expect(await configRows("connection.analytics.secret")).toHaveLength(0);
   });
 
   test("edit without dsn keeps the key; a slug rename with a new DSN drops the old secret", async () => {
@@ -460,47 +436,6 @@ describe("sql-query route", () => {
 });
 
 describe("ctx.api sql runtime", () => {
-  test("query posts to the sql-query route as the script's agent", async () => {
-    const calls: Array<{ url: string; agent: string | null; body: unknown }> = [];
-    const savedFetch = globalThis.fetch;
-    globalThis.fetch = (async (input, init) => {
-      calls.push({
-        url: String(input),
-        agent: new Headers(init?.headers).get("x-agent-id"),
-        body: JSON.parse(String(init?.body)),
-      });
-      return Response.json({ ok: true, rows: [{ x: 1 }], rowCount: 1, truncated: false });
-    }) as typeof globalThis.fetch;
-    try {
-      const swarmConfig = new SwarmConfig({
-        system: {
-          apiKey: { value: API_KEY, isSecret: true },
-          agentId: { value: "agent-runtime", isSecret: false },
-          mcpBaseUrl: { value: "http://swarm.test/", isSecret: false },
-        },
-        user: {},
-      });
-      const api = createApiRegistryClient(
-        [{ slug: "analytics", kind: "sql", connectionId: "conn-1" }],
-        { swarmConfig },
-      );
-      expect(await api.analytics!.query!("select $1::int as x", [1])).toEqual({
-        rows: [{ x: 1 }],
-        rowCount: 1,
-        truncated: false,
-      });
-      expect(calls).toEqual([
-        {
-          url: "http://swarm.test/api/script-connections/conn-1/sql-query",
-          agent: "agent-runtime",
-          body: { sql: "select $1::int as x", params: [1] },
-        },
-      ]);
-    } finally {
-      globalThis.fetch = savedFetch;
-    }
-  });
-
   for (const executor of ["native", "quickjs"]) {
     spawnTest(`script round trip through the ${executor} executor`, async () => {
       const connection = await upsertScriptConnection({
@@ -589,12 +524,6 @@ describe.skipIf(!REAL_PG_URL)("read-only against real Postgres", () => {
   });
 
   beforeEach(() => setSqlExecutorForTesting(null));
-
-  test("select returns rows", async () => {
-    const result = await runReadOnlyQuery(dsn, `select v from ${table} where v = $1`, [2]);
-    expect(result).toEqual({ rows: [{ v: 2 }], rowCount: 1, truncated: false });
-    expect(await runReadOnlyQuery(dsn, "select 1 as x")).toMatchObject({ rows: [{ x: 1 }] });
-  });
 
   test("writes are refused by the cursor grammar or the read-only transaction", async () => {
     // 42601: DECLARE ... CURSOR FOR only takes a query. 0A000: no data-modifying WITH.

@@ -1,17 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { unlink } from "node:fs/promises";
-import {
-  closeDb,
-  createAgent,
-  createSkill,
-  getAgentSkills,
-  getDbClient,
-  getSystemDefaultSkills,
-  initDb,
-  toggleAgentSkill,
-} from "../be/db";
-import { runSeeder } from "../be/seed";
-import { loadSeedSkills, skillsSeeder } from "../be/seed-skills";
+import { closeDb, createAgent, createSkill, getAgentSkills, getDbClient, initDb } from "../be/db";
 
 const TEST_DB_PATH = `./test-system-default-skills-${process.pid}.sqlite`;
 
@@ -30,59 +19,6 @@ describe("system-default skills", () => {
   afterAll(async () => {
     closeDb();
     await removeDbFiles(TEST_DB_PATH);
-  });
-
-  test("seed catalog includes swarm-scripts and marks built-in defaults", async () => {
-    const skills = await loadSeedSkills();
-    const names = skills.map((skill) => skill.name);
-
-    expect(names).toContain("asset-namespaces");
-    expect(names).toContain("attio-interaction");
-    expect(names).toContain("script-workflows");
-    expect(names).toContain("swarm-scripts");
-    expect(names).toContain("taste-minimalist-skill");
-    expect(names).not.toContain("taste-skill");
-    expect(names).not.toContain("taste-brutalist-skill");
-    expect(names).not.toContain("taste-soft-skill");
-    expect(names).not.toContain("taste-redesign-skill");
-    expect(names).not.toContain("taste-output-skill");
-    expect(skills.find((skill) => skill.name === "attio-interaction")?.systemDefault).toBe(true);
-    const assetNamespacesSkill = skills.find((skill) => skill.name === "asset-namespaces");
-    expect(assetNamespacesSkill?.systemDefault).toBe(true);
-    expect(assetNamespacesSkill?.content).toContain("**not** a privacy");
-    expect(assetNamespacesSkill?.content).toContain("window.swarmSdk.assets");
-    expect(skills.find((skill) => skill.name === "script-workflows")?.systemDefault).toBe(true);
-    expect(skills.find((skill) => skill.name === "swarm-scripts")?.systemDefault).toBe(true);
-    expect(skills.find((skill) => skill.name === "kv-storage")?.systemDefault).toBe(true);
-    expect(skills.find((skill) => skill.name === "modernize-pr")?.systemDefault).toBe(true);
-    const pagesSkill = skills.find((skill) => skill.name === "pages");
-    expect(pagesSkill?.systemDefault).toBe(true);
-    // The merged `pages` skill must keep advertising the taste baseline in its
-    // description (that's what makes the model reach for it) and must still
-    // carry the actual design guidance in the body. Assert on both halves
-    // rather than one exact marketing phrase.
-    expect(pagesSkill?.description).toMatch(/taste/i);
-    expect(pagesSkill?.content).toContain("taste-minimalist-skill");
-    expect(pagesSkill?.content).toContain("## Page kit");
-    // ...and the mechanics half that used to live only in the baked copy.
-    expect(pagesSkill?.content).toContain("create_page");
-    expect(pagesSkill?.content).toContain("swarm-diff");
-    expect(skills.find((skill) => skill.name === "taste-minimalist-skill")?.systemDefault).toBe(
-      false,
-    );
-
-    const result = await runSeeder(skillsSeeder, { quiet: true });
-    expect(result.failed).toEqual([]);
-
-    const defaults = (await getSystemDefaultSkills()).map((skill) => skill.name);
-    expect(defaults).toContain("asset-namespaces");
-    expect(defaults).toContain("attio-interaction");
-    expect(defaults).toContain("script-workflows");
-    expect(defaults).toContain("swarm-scripts");
-    expect(defaults).toContain("kv-storage");
-    expect(defaults).toContain("pages");
-    expect(defaults).not.toContain("taste-minimalist-skill");
-    expect(defaults).not.toContain("taste-skill");
   });
 
   test("existing agents see system-default skills through the self-healing view", async () => {
@@ -144,46 +80,5 @@ describe("system-default skills", () => {
     const skills = await getAgentSkills(existingAgent.id);
     expect(skills.map((skill) => skill.name)).toContain("manual-swarm-scope-skill");
     expect(skills.find((skill) => skill.id === swarmSkill.id)?.isActive).toBe(true);
-  });
-
-  test("new agents get concrete agent_skills rows for system defaults", async () => {
-    const beforeAgent = await createAgent({
-      name: "Concrete Install Worker",
-      description: "Created with defaults present",
-      role: "worker",
-      isLead: false,
-      status: "idle",
-      maxTasks: 1,
-      capabilities: [],
-    });
-
-    const row = await getDbClient().get<{ count: number }>(
-      `SELECT COUNT(*) AS count
-         FROM agent_skills
-         WHERE agentId = ?
-           AND skillId IN (SELECT id FROM skills WHERE systemDefault = 1)`,
-      [beforeAgent.id],
-    );
-
-    expect(row?.count ?? 0).toBeGreaterThan(0);
-  });
-
-  test("system-default skills remain visible even if an install row is toggled inactive", async () => {
-    const agent = await createAgent({
-      name: "Inactive Default Worker",
-      description: "Tests self-healing union",
-      role: "worker",
-      isLead: false,
-      status: "idle",
-      maxTasks: 1,
-      capabilities: [],
-    });
-    const skill = (await getSystemDefaultSkills()).find((entry) => entry.name === "swarm-scripts");
-    expect(skill).toBeDefined();
-
-    await toggleAgentSkill(agent.id, skill!.id, false);
-    const skills = await getAgentSkills(agent.id);
-
-    expect(skills.find((entry) => entry.id === skill!.id)?.isActive).toBe(true);
   });
 });

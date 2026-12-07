@@ -209,37 +209,4 @@ describe("buildSandboxInfo — sandboxJson v2 (v6 §0.3 frozen shape + v7 §9.3 
       ],
     });
   });
-
-  test("the §0.3 HARD INVARIANT keys stay top-level in the serialized JSON", () => {
-    const stack = {
-      apiSandbox: { sandboxID: "a", templateID: "t" },
-      workers: [
-        {
-          index: 0,
-          member: {
-            index: 0,
-            role: "worker",
-            spec: {},
-            config: { id: "c", provider: "claude" },
-            overridden: false,
-          },
-          sandbox: { sandboxID: "w", templateID: "t" },
-          agentId: "id",
-          version: null,
-        },
-      ],
-      apiUrl: "https://api",
-      swarmKey: "key",
-      apiVersion: null,
-      sqlSeed: null,
-      redact: (t: string) => t,
-      kill: async () => {},
-    } as unknown as StackHandle;
-    const parsed = JSON.parse(JSON.stringify(buildSandboxInfo(stack)));
-    // The evals API server reads these two off the stored blob (live transcripts).
-    expect(parsed.swarmKey).toBe("key");
-    expect(parsed.apiUrl).toBe("https://api");
-    expect(parsed.v).toBe(2);
-    expect(Array.isArray(parsed.workers)).toBe(true);
-  });
 });

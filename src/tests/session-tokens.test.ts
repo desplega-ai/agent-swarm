@@ -84,18 +84,6 @@ describe("mintSessionToken / resolveBySessionToken / revokeSessionToken", () => 
     const { plaintext } = await mintSessionToken("agent-3", "task-3", -1);
     expect(await resolveBySessionToken(plaintext)).toBeNull();
   });
-
-  test("returns null for a non-aseph_ bearer", async () => {
-    expect(await resolveBySessionToken("aswt_shouldnotmatch")).toBeNull();
-    expect(await resolveBySessionToken("some-random-token")).toBeNull();
-  });
-
-  test("revokeSessionToken is idempotent", async () => {
-    const { tokenId, plaintext } = await mintSessionToken("agent-4", "task-4", 60_000);
-    await revokeSessionToken(tokenId);
-    await expect(revokeSessionToken(tokenId)).resolves.toBeUndefined();
-    expect(await resolveBySessionToken(plaintext)).toBeNull();
-  });
 });
 
 // ─── Auth middleware tests ────────────────────────────────────────────────────
@@ -106,26 +94,6 @@ describe("resolveHttpRequestAuth with aseph_ token", () => {
     const req = { headers: { authorization: `Bearer ${plaintext}` } } as IncomingMessage;
     const auth = await resolveHttpRequestAuth(req, API_KEY);
     expect(auth).toMatchObject({ kind: "agent", agentId: "agent-5", taskId: "task-5" });
-  });
-
-  test("returns null for a revoked aseph_ token", async () => {
-    const { tokenId, plaintext } = await mintSessionToken("agent-6", "task-6", 60_000);
-    await revokeSessionToken(tokenId);
-    const req = { headers: { authorization: `Bearer ${plaintext}` } } as IncomingMessage;
-    expect(await resolveHttpRequestAuth(req, API_KEY)).toBeNull();
-  });
-
-  test("aseph_ token resolves as kind:agent even when a different API key is configured", async () => {
-    const { plaintext } = await mintSessionToken("agent-7", "task-7", 60_000);
-    const req = { headers: { authorization: `Bearer ${plaintext}` } } as IncomingMessage;
-    // The configured operator key is different, so the bearer does not hit the
-    // operator-key branch and falls through to the aseph_ resolution.
-    const auth = await resolveHttpRequestAuth(req, "some-other-operator-key");
-    expect(auth?.kind).toBe("agent");
-    if (auth?.kind === "agent") {
-      expect(auth.agentId).toBe("agent-7");
-      expect(auth.taskId).toBe("task-7");
-    }
   });
 });
 

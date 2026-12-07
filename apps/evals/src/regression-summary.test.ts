@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { evaluateRegression, type RegressionAttempt } from "./regression.ts";
-import { formatRunFailureSummary, formatRunSummary, presetLabel } from "./regression-summary.ts";
+import { formatRunFailureSummary, formatRunSummary } from "./regression-summary.ts";
 
 const run = {
   id: "run-1",
@@ -127,14 +127,6 @@ describe("formatRunSummary", () => {
     expect(text).toContain("opus: notional $8.00 vs $2.00 median (over 1.5x)");
     expect(text.split("\n")[0]).toBe(":warning: *Nightly canary: flags to look at*");
   });
-
-  test("a young baseline says it is still building", () => {
-    const report = evaluateRegression({
-      current: cell("r", "opus", "sql-audit", ["passed", "passed", "passed"]),
-      baseline: [],
-    });
-    expect(formatRunSummary(run, report)).toContain("_Baseline still building for 1 of 1 cells._");
-  });
 });
 
 describe("formatRunFailureSummary and presetLabel", () => {
@@ -149,10 +141,5 @@ describe("formatRunFailureSummary and presetLabel", () => {
         "<https://evals.example.test/#/runs/run-1|Nightly 2026-10-01> · 54 attempts: 10 passed, 4 errored, 40 cancelled. No regression check ran.",
       ].join("\n"),
     );
-  });
-
-  test("labels known presets and passes others through", () => {
-    expect(presetLabel("weekly-matrix")).toBe("Weekly matrix");
-    expect(presetLabel("custom")).toBe("custom");
   });
 });

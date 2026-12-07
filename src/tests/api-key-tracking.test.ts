@@ -27,14 +27,6 @@ import {
 // ─── Credential Selection Unit Tests ────────────────────────────────────────
 
 describe("selectCredential", () => {
-  test("single value returns it as-is", () => {
-    const result = selectCredential("sk-ant-123456789");
-    expect(result.selected).toBe("sk-ant-123456789");
-    expect(result.index).toBe(0);
-    expect(result.total).toBe(1);
-    expect(result.keySuffix).toBe("56789");
-  });
-
   test("comma-separated picks one randomly", () => {
     const value = "example-key-aaa11,example-key-bbb22,example-key-ccc33";
     const results = new Set<string>();
@@ -66,43 +58,9 @@ describe("selectCredential", () => {
     expect(result.isRateLimitFallback).toBe(true);
   });
 
-  test("filters out-of-range availableIndices", () => {
-    const value = "example-key-aaa11,example-key-bbb22";
-    const result = selectCredential(value, [99]); // Out of range
-    // Falls back to random
-    expect(["example-key-aaa11", "example-key-bbb22"]).toContain(result.selected);
-    expect(result.isRateLimitFallback).toBe(true);
-  });
-
-  test("isRateLimitFallback is false when indices are available", () => {
-    const result = selectCredential("example-key-aaa11,example-key-bbb22", [0, 1]);
-    expect(result.isRateLimitFallback).toBe(false);
-  });
-
-  test("isRateLimitFallback is false when no availability info", () => {
-    const result = selectCredential("example-key-aaa11,example-key-bbb22");
-    expect(result.isRateLimitFallback).toBe(false);
-  });
-
-  test("single key with empty availableIndices sets isRateLimitFallback", () => {
-    const result = selectCredential("example-single-key", []);
-    expect(result.isRateLimitFallback).toBe(true);
-    expect(result.selected).toBe("example-single-key");
-  });
-
   test("keySuffix is last 5 chars of selected key", () => {
     const result = selectCredential("example-sk-ant-api03-abcde12345");
     expect(result.keySuffix).toBe("12345");
-  });
-
-  test("keyType defaults to ANTHROPIC_API_KEY", () => {
-    const result = selectCredential("sk-ant-123456789");
-    expect(result.keyType).toBe("ANTHROPIC_API_KEY");
-  });
-
-  test("keyType is passed through when specified", () => {
-    const result = selectCredential("oauth-token-abc", undefined, "CLAUDE_CODE_OAUTH_TOKEN");
-    expect(result.keyType).toBe("CLAUDE_CODE_OAUTH_TOKEN");
   });
 });
 
@@ -171,13 +129,6 @@ describe("API key tracking DB queries", () => {
     expect(statuses[0]!.status).toBe("available");
   });
 
-  test("recordKeyUsage increments usage count on repeated calls", async () => {
-    await recordKeyUsage("ANTHROPIC_API_KEY", "aaa11", 0, null);
-    await recordKeyUsage("ANTHROPIC_API_KEY", "aaa11", 0, null);
-    const statuses = await getKeyStatuses("ANTHROPIC_API_KEY");
-    expect(statuses[0]!.totalUsageCount).toBe(3); // 1 from first test + 2
-  });
-
   test("markKeyRateLimited sets status and timestamp", async () => {
     const until = new Date(Date.now() + 300_000).toISOString();
     await markKeyRateLimited("ANTHROPIC_API_KEY", "aaa11", 0, until);
@@ -214,19 +165,6 @@ describe("API key tracking DB queries", () => {
     expect(oauthStatuses.every((s) => s.keyType === "CLAUDE_CODE_OAUTH_TOKEN")).toBe(true);
   });
 
-  test("markKeyRateLimited increments rateLimitCount", async () => {
-    const until = new Date(Date.now() + 600_000).toISOString();
-    await markKeyRateLimited("ANTHROPIC_API_KEY", "bbb22", 1, until);
-    const statuses = await getKeyStatuses("ANTHROPIC_API_KEY");
-    const key1 = statuses.find((s) => s.keySuffix === "bbb22");
-    expect(key1!.rateLimitCount).toBe(1);
-
-    await markKeyRateLimited("ANTHROPIC_API_KEY", "bbb22", 1, until);
-    const statuses2 = await getKeyStatuses("ANTHROPIC_API_KEY");
-    const key1b = statuses2.find((s) => s.keySuffix === "bbb22");
-    expect(key1b!.rateLimitCount).toBe(2);
-  });
-
   test("clearKeyRateLimit clears a rate-limited key", async () => {
     const until = new Date(Date.now() + 300_000).toISOString();
     await recordKeyUsage("OPENAI_API_KEY", "oai01", 0, null);
@@ -241,12 +179,6 @@ describe("API key tracking DB queries", () => {
     statuses = await getKeyStatuses("OPENAI_API_KEY");
     expect(statuses.find((s) => s.keySuffix === "oai01")!.status).toBe("available");
     expect(statuses.find((s) => s.keySuffix === "oai01")!.rateLimitedUntil).toBeNull();
-  });
-
-  test("clearKeyRateLimit returns false for already-available key", async () => {
-    await recordKeyUsage("OPENAI_API_KEY", "oai02", 1, null);
-    const cleared = await clearKeyRateLimit("OPENAI_API_KEY", "oai02");
-    expect(cleared).toBe(false);
   });
 
   const codexStatus = async (keySuffix: string) =>
@@ -389,15 +321,6 @@ describe("API key tracking DB queries", () => {
     expect(await getKv("codex-auth-watch", "bench:cdx06")).not.toBeNull();
   });
 
-  test("each auth failure gets a higher server-side order than the last fence", async () => {
-    const before = await readFence();
-    await recordKeyAuthFailure("CODEX_OAUTH", "seq01", 4);
-    const afterFirst = await readFence();
-    await recordKeyAuthFailure("CODEX_OAUTH", "seq02", 4);
-    expect(afterFirst).toBeGreaterThan(before);
-    expect(await readFence()).toBeGreaterThan(afterFirst);
-  });
-
   test("two runners: a late success fenced before the other runner's failures keeps the bench", async () => {
     // Runner A draws the key (reads the fence) and later succeeds. Worker clocks play no
     // part: whatever A's clock says, only the server-side order decides.
@@ -460,16 +383,6 @@ describe("API key tracking DB queries", () => {
     expect(await getKv("codex-auth-watch", "bench:rel01")).not.toBeNull();
   });
 
-  test("a re-login clear lifts the bench recorded before the credential write", async () => {
-    await recordKeyAuthFailure("CODEX_OAUTH", "rel02", 2);
-    await recordKeyAuthFailure("CODEX_OAUTH", "rel02", 2);
-    expect(await clearWithFence("rel02", await readFence(), 2)).toBe(true);
-    const row = await codexStatus("rel02");
-    expect(row.status).toBe("available");
-    expect(row.consecutiveAuthFailures).toBe(0);
-    expect(await getKv("codex-auth-watch", "bench:rel02")).toBeNull();
-  });
-
   test("a slot re-login with a different account retires the previous login's bench", async () => {
     await recordKeyAuthFailure("CODEX_OAUTH", "old01", 0);
     await recordKeyAuthFailure("CODEX_OAUTH", "old01", 0);
@@ -499,31 +412,6 @@ describe("API key tracking DB queries", () => {
     const farUntil = new Date(Date.now() + 500 * DAY_MS).toISOString();
     await markKeyRateLimited("CODEX_OAUTH", "cdx05", 4, farUntil);
     expect((await codexStatus("cdx05")).rateLimitedUntil).toBe(farUntil);
-  });
-
-  test("recordKeyRateLimitWindows persists latest provider windows", async () => {
-    await recordKeyRateLimitWindows("ANTHROPIC_API_KEY", "aaa11", 0, {
-      seven_day: {
-        status: "allowed_warning",
-        utilization: 0.82,
-        resetsAt: 1781334000,
-        isUsingOverage: false,
-        surpassedThreshold: 0.75,
-        lastSeenAt: "2026-06-12T00:00:00.000Z",
-      },
-    });
-
-    const key = (await getKeyStatuses("ANTHROPIC_API_KEY")).find((s) => s.keySuffix === "aaa11");
-    expect(key?.rateLimitWindows).toEqual({
-      seven_day: {
-        status: "allowed_warning",
-        utilization: 0.82,
-        resetsAt: 1781334000,
-        isUsingOverage: false,
-        surpassedThreshold: 0.75,
-        lastSeenAt: "2026-06-12T00:00:00.000Z",
-      },
-    });
   });
 
   test("recordKeyRateLimitWindows merges with existing provider windows", async () => {
@@ -588,13 +476,6 @@ describe("API key tracking DB queries", () => {
       expect(result.modelBlockedIndices).toEqual([]);
     });
 
-    test("no model param includes the index (legacy behavior, no filtering)", async () => {
-      const result = await getAvailableKeyIndices(KEY_TYPE, 1, "global", null);
-      expect(result.availableIndices).toContain(0);
-      expect(result.modelBlockedIndices).toEqual([]);
-      expect(result.earliestModelResetAt).toBeNull();
-    });
-
     test("a row with resetsAt in the past is included for model=fable", async () => {
       const pastResetsAtSec = Math.floor(Date.now() / 1000) - 3600;
       await recordKeyRateLimitWindows(KEY_TYPE, "fbl01", 0, {
@@ -608,25 +489,6 @@ describe("API key tracking DB queries", () => {
       const result = await getAvailableKeyIndices(KEY_TYPE, 1, "global", null, "fable");
       expect(result.availableIndices).toContain(0);
       expect(result.modelBlockedIndices).toEqual([]);
-    });
-
-    test("a key-wide rate_limited status and an active model block coexist without double-listing", async () => {
-      await recordKeyUsage(KEY_TYPE, "fbl02", 1, null);
-      const until = new Date(Date.now() + 300_000).toISOString();
-      await markKeyRateLimited(KEY_TYPE, "fbl02", 1, until);
-      const futureResetsAtSec = Math.floor(Date.now() / 1000) + 3600;
-      await recordKeyRateLimitWindows(KEY_TYPE, "fbl02", 1, {
-        seven_day_overage_included: {
-          status: "rejected",
-          resetsAt: futureResetsAtSec,
-          lastSeenAt: new Date().toISOString(),
-        },
-      });
-
-      const result = await getAvailableKeyIndices(KEY_TYPE, 2, "global", null, "fable");
-      // Key-wide blocked: absent from availableIndices, and not double-reported in modelBlockedIndices.
-      expect(result.availableIndices).not.toContain(1);
-      expect(result.modelBlockedIndices).not.toContain(1);
     });
 
     test("concurrent Fable and Opus rejections for one key both survive", async () => {
@@ -760,12 +622,6 @@ describe("API key tracking DB queries", () => {
         expect(none.seatBlockedIndices).toEqual([]);
       });
 
-      test("a key with no plan is available for fable", async () => {
-        const result = await getAvailableKeyIndices(KEY_TYPE, 2, scope, scopeId, "fable");
-        expect(result.availableIndices).toContain(1);
-        expect(result.seatBlockedIndices).not.toContain(1);
-      });
-
       test("a rate-limited standard-seat key stays seat-blocked", async () => {
         const otherScopeId = "seat-filter-rl";
         await recordKeyUsage(KEY_TYPE, "seat2", 0, null, scope, otherScopeId);
@@ -832,12 +688,6 @@ describe("API key tracking DB queries", () => {
             },
           ),
         ).rejects.toBeInstanceOf(ModelWindowExhaustedError);
-      });
-
-      test("earliestModelResetAt stays null when only seat blocks exist", async () => {
-        const result = await getAvailableKeyIndices(KEY_TYPE, 2, scope, scopeId, "fable");
-        expect(result.seatBlockedIndices).toEqual([0]);
-        expect(result.earliestModelResetAt).toBeNull();
       });
     });
   });

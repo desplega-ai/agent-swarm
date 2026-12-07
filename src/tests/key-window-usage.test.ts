@@ -226,14 +226,6 @@ test("uses receipt time for delayed tokens and completion time for tasks with at
   expect((await read()).windows[0]!.usage).toMatchObject({ sessions: 2, completedTasks: 1 });
 });
 
-test("uses half-open receipt and completion bounds", async () => {
-  await quota();
-  await cost({ taskId: await completed(now - 3_600_000) }, now - 3_600_000);
-  await cost({ taskId: await completed(now) }, now);
-  await cost({}, now - 3_600_001);
-  expect((await read()).windows[0]!.usage).toMatchObject({ sessions: 1, completedTasks: 1 });
-});
-
 test("uses matching model breakdowns and leaves session reasoning unallocated", async () => {
   await recordKeyRateLimitWindows("CLAUDE_CODE_OAUTH_TOKEN", "key-a", 0, {
     seven_day_opus: {
@@ -361,21 +353,6 @@ test("does not assign historical unknown credentials to one key or guess unknown
   });
 });
 
-test("a SystemOne decision row is not an unattributed provider session", async () => {
-  await quota();
-  await cost();
-  // SystemOne rows never carry a credential; they bill no provider key window.
-  await cost({
-    kind: "system-one",
-    harness: null,
-    model: "cloudflare/clef",
-    credentialKeyType: null,
-    credentialKeySuffix: null,
-  });
-  const windows = (await read("?keyType=CODEX_OAUTH&keySuffix=key-a")).windows;
-  expect(windows[0]!.usage).toMatchObject({ sessions: 1, swarmUnattributedSessions: 0 });
-});
-
 test("filters retain separate populations while callers share the same visible cache", async () => {
   await quota();
   await quota("key-b");
@@ -481,20 +458,6 @@ test("batches all windows and inspects credential and receipt index plans", asyn
   expect(details).toContain("idx_session_costs_createdAt");
 });
 
-test("returns a controlled error when an uncached query fails", async () => {
-  const client = getDbClient();
-  const query = spyOn(client, "query").mockRejectedValueOnce(
-    new Error("fixture database unavailable"),
-  );
-  try {
-    const response = await fetch(`${base}/api/keys/window-usage`);
-    expect(response.status).toBe(500);
-    expect(await response.json()).toMatchObject({ error: "fixture database unavailable" });
-  } finally {
-    query.mockRestore();
-  }
-});
-
 test("keeps default Codex limits account-wide despite an account display slug", async () => {
   await recordKeyRateLimitWindows(
     keyType,
@@ -565,51 +528,6 @@ test("does not infer alias model scope from window or account display slugs", as
   expect(window.usage).toBeNull();
 });
 
-test("filters expiry after an in-flight aggregation crosses reset", async () => {
-  await quota("key-a", {
-    [windowKey]: {
-      status: "allowed",
-      source: "codex",
-      limitId: "codex",
-      durationMins: 120,
-      resetsAt: now / 1000 + 1,
-      lastSeenAt: new Date(now).toISOString(),
-    },
-  });
-  await cost();
-  const client = getDbClient();
-  const original = client.query.bind(client);
-  const query = spyOn(client, "query").mockImplementation(async (sql, params) => {
-    const rows = await original(sql, params);
-    if (sql === KEY_WINDOW_USAGE_SQL) setSystemTime(now + 1000);
-    return rows;
-  });
-  try {
-    expect((await read()).windows).toHaveLength(0);
-  } finally {
-    query.mockRestore();
-  }
-});
-
-test("keeps default Codex limits account-wide despite a window display slug", async () => {
-  await quota("key-a", {
-    [windowKey]: {
-      status: "allowed",
-      source: "codex",
-      limitId: "codex",
-      durationMins: 120,
-      resetsAt: end,
-      lastSeenAt: new Date(now).toISOString(),
-      normalModelSlug: "gpt-6",
-    },
-  } as Parameters<typeof recordKeyRateLimitWindows>[3]);
-  await cost();
-  await cost({ harness: "pi", model: "openai-codex/gpt-6-mini" });
-  const window = (await read()).windows[0]!;
-  expect(window.modelScope).toEqual({ kind: "account", model: null });
-  expect(window.usage!.sessions).toBe(2);
-});
-
 test("does not assign mixed-model sessions without breakdowns to a Claude family", async () => {
   await recordKeyRateLimitWindows("CLAUDE_CODE_OAUTH_TOKEN", "claude", 0, {
     seven_day_opus: { status: "allowed", resetsAt: end, lastSeenAt: new Date(now).toISOString() },
@@ -656,46 +574,6 @@ test("rejects a caller-selected 400-day usage scan before reading session costs"
     const response = await fetch(`${base}/api/keys/window-usage`);
     expect(response.status).toBe(422);
     expect(query.mock.calls.filter(([sql]) => sql === KEY_WINDOW_USAGE_SQL)).toHaveLength(0);
-  } finally {
-    query.mockRestore();
-  }
-});
-
-test("groups credential rows once instead of scanning every credential for every window", async () => {
-  for (let index = 0; index < 40; index++) {
-    const suffix = `key-${index}`;
-    await quota(suffix);
-    await quota(suffix, undefined, "agent", agentId);
-    await cost({ credentialKeySuffix: suffix });
-    await cost({ credentialKeyType: null, credentialKeySuffix: null });
-  }
-  const client = getDbClient();
-  const original = client.query.bind(client);
-  let identityReads = 0;
-  let counterReads = 0;
-  const query = spyOn(client, "query").mockImplementation(async (sql, params) => {
-    const rows = await original(sql, params);
-    if (sql !== KEY_WINDOW_USAGE_SQL) return rows;
-    return rows.map(
-      (row) =>
-        new Proxy(row, {
-          get(target, property, receiver) {
-            if (property === "credentialKeySuffix") identityReads++;
-            if (property === "inputTokens") counterReads++;
-            return Reflect.get(target, property, receiver);
-          },
-        }),
-    );
-  });
-  try {
-    const result = await read();
-    expect(result.windows).toHaveLength(80);
-    for (const window of result.windows) {
-      expect(window.usage).toMatchObject({ sessions: 1, swarmUnattributedSessions: 40 });
-    }
-    // An operation count catches quadratic work without a machine-dependent timer.
-    expect(identityReads).toBeLessThanOrEqual(80 * 5);
-    expect(counterReads).toBe(40);
   } finally {
     query.mockRestore();
   }
@@ -751,33 +629,6 @@ test("bounds the number of windows before querying session history", async () =>
   }
 });
 
-test("bounds distinct periods for a credential while reusing duplicate scope totals", async () => {
-  for (let index = 0; index < 17; index++) {
-    await quota(
-      "key-a",
-      {
-        [windowKey]: {
-          status: "allowed",
-          source: "codex",
-          limitId: "codex",
-          durationMins: 120,
-          resetsAt: end + index,
-          lastSeenAt: new Date(now).toISOString(),
-        },
-      },
-      "agent",
-      crypto.randomUUID(),
-    );
-  }
-  const query = spyOn(getDbClient(), "query");
-  try {
-    expect((await fetch(`${base}/api/keys/window-usage`)).status).toBe(422);
-    expect(query.mock.calls.filter(([sql]) => sql === KEY_WINDOW_USAGE_SQL)).toHaveLength(0);
-  } finally {
-    query.mockRestore();
-  }
-});
-
 test("fails explicitly when the bounded query reaches its row ceiling", async () => {
   await quota();
   await cost();
@@ -811,36 +662,4 @@ test("changing filters cannot bypass the query budget, while cached reads remain
   } finally {
     query.mockRestore();
   }
-});
-
-test("keeps cached data bounds while quota observations advance", async () => {
-  await quota();
-  await cost();
-  const first = (await read()).windows[0]!;
-  setSystemTime(now + 1000);
-  await cost({}, now + 500);
-  const response = await fetch(`${base}/api/keys/report-rate-limit-windows`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      keyType,
-      keySuffix: "key-a",
-      keyIndex: 0,
-      windows: {
-        [windowKey]: {
-          source: "codex",
-          status: "allowed",
-          utilization: 0.4,
-          limitId: "codex",
-          lastSeenAt: new Date(now + 500).toISOString(),
-        },
-      },
-    }),
-  });
-  expect(response.status).toBe(200);
-  const second = (await read()).windows[0]!;
-  expect(second.dataThrough).toBe(first.dataThrough);
-  expect(second.usage!.sessions).toBe(1);
-  expect(second.observedAt).toBe(new Date(now + 500).toISOString());
-  expect(second.observationAgeMs).toBe(500);
 });

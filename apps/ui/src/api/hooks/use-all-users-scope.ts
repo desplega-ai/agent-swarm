@@ -15,10 +15,10 @@ import { useCallback } from "react";
 import { useConfig } from "@/hooks/use-config";
 import {
   ALL_USERS_SCOPE_MIN_VERSION,
-  allUsersScopeIdentity,
   setAllUsersScope,
   useStoredAllUsersScope,
 } from "@/lib/all-users-scope";
+import { allUsersWhoamiQueryKey } from "../access-rejection";
 import { api } from "../client";
 import { useFeatureGate } from "./use-feature-gate";
 
@@ -35,8 +35,9 @@ export function useAllUsersScope(): AllUsersScope {
   const { supported } = useFeatureGate(ALL_USERS_SCOPE_MIN_VERSION);
   const whoami = useQuery({
     // Keyed by the full identity: two tokens can share their last characters.
-    queryKey: ["whoami", "session-read-all", config.apiUrl, allUsersScopeIdentity(config)],
-    queryFn: () => api.whoami(),
+    // The request uses the connection the key names.
+    queryKey: allUsersWhoamiQueryKey(config),
+    queryFn: () => api.whoami({ apiUrl: config.apiUrl, apiKey: config.apiKey }),
     enabled: supported,
     // A role change shows up on focus, at most once a minute.
     staleTime: 60_000,

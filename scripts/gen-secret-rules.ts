@@ -264,7 +264,7 @@ const KEY_PREFIX = String.raw`[\w.-]{0,50}?`;
  * pays up to 50 steps for it at every input position: ~8 s per rule on a
  * 100 KB keyword run, vs RE2's linear scan.
  */
-export function stripKeyPrefix(source: string): string {
+function stripKeyPrefix(source: string): string {
   let out = source;
   if (out.startsWith(KEY_PREFIX)) out = out.slice(KEY_PREFIX.length);
   if (out.startsWith(`(?i:${KEY_PREFIX}`)) out = `(?i:${out.slice(4 + KEY_PREFIX.length)}`;

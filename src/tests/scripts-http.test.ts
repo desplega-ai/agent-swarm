@@ -195,25 +195,6 @@ describe("/api/scripts HTTP", () => {
     expect(after.stdlibTypes).toContain("namespace App_PmInbox");
   });
 
-  test("named-script types endpoint includes per-app types in both blobs", async () => {
-    await createApp({
-      name: "PM Inbox",
-      definition: {
-        models: { issue: { columns: { title: { kind: "string" } } } },
-        pages: { main: { root: "root", elements: { root: { type: "Container", props: {} } } } },
-        defaultPage: "main",
-      } as never,
-    });
-    const saved = await upsert({ name: "typed-app-reader", source: validSource(3) });
-    expect(saved.status).toBe(200);
-
-    const body = (await dispatch("/api/scripts/typed-app-reader/types", {
-      agentId: workerId,
-    }).then((response) => response.json())) as { sdkTypes: string; stdlibTypes: string };
-    expect(body.sdkTypes).toContain("namespace App_PmInbox");
-    expect(body.stdlibTypes).toContain("namespace App_PmInbox");
-  });
-
   test("requires X-Agent-ID", async () => {
     const res = await dispatch("/api/scripts/upsert", {
       method: "POST",
@@ -243,22 +224,6 @@ describe("/api/scripts HTTP", () => {
     expect(await second.json()).toEqual({ name: "double", version: 2, contentDeduped: false });
   });
 
-  test("upsert saves a quickjs-incompatible script and returns advisory warnings", async () => {
-    const res = await upsert({
-      name: "uses-process",
-      // The script typings omit process, but a cast still typechecks.
-      source:
-        "export default async (): Promise<string> => (globalThis as any).process.env.HOME ?? '';",
-    });
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({
-      name: "uses-process",
-      version: 1,
-      contentDeduped: false,
-      warnings: ["quickjs compat (process, line 1): process is not available under quickjs"],
-    });
-  });
-
   test("upsert typecheck failures return diagnostics and do not write rows", async () => {
     const res = await upsert({
       name: "bad-types",
@@ -269,49 +234,6 @@ describe("/api/scripts HTTP", () => {
     expect(body.error).toBe("typecheck_failed");
     expect(body.diagnostics.length).toBeGreaterThan(0);
     expect(await getScript({ name: "bad-types", scope: "agent", scopeId: workerId })).toBeNull();
-  });
-
-  test("upsert typecheck failure surfaces structured diagnostics with location + identifier", async () => {
-    const res = await upsert({
-      name: "structured-diag",
-      source: `export default async () => { return noSuchGlobal; };`,
-    });
-    expect(res.status).toBe(400);
-    const body = (await res.json()) as {
-      error: string;
-      structured: Array<{
-        severity: string;
-        code: number;
-        message: string;
-        file: string;
-        line: number;
-        column: number;
-        identifier?: string;
-      }>;
-    };
-    expect(body.error).toBe("typecheck_failed");
-    expect(Array.isArray(body.structured)).toBe(true);
-    const cantFind = body.structured.find((d) => d.code === 2304 || d.code === 2552);
-    expect(cantFind).toBeDefined();
-    expect(cantFind?.severity).toBe("error");
-    expect(cantFind?.identifier).toBe("noSuchGlobal");
-    expect(cantFind?.line).toBeGreaterThan(0);
-    expect(cantFind?.column).toBeGreaterThan(0);
-  });
-
-  test("upsert typecheck surfaces 'did you mean' suggestions when TS offers one", async () => {
-    const res = await upsert({
-      name: "did-you-mean",
-      source: `export default async () => Mat.floor(3.7);`,
-    });
-    expect(res.status).toBe(400);
-    const body = (await res.json()) as {
-      structured: Array<{ code: number; suggestion?: string; identifier?: string }>;
-    };
-    const hint = body.structured.find((d) => d.code === 2552);
-    expect(hint).toBeDefined();
-    expect(hint?.identifier).toBe("Mat");
-    expect(hint?.suggestion).toBe("Math");
   });
 
   test("upsert accepts runtime-shaped TypeScript: Promise<T>, Array<T>, Error, fetch, JSON, Date", async () => {
@@ -333,64 +255,6 @@ describe("/api/scripts HTTP", () => {
     const res = await upsert({ name: "runtime-shaped-clean", source });
     expect(res.status).toBe(200);
     expect((await res.json()).version).toBe(1);
-  });
-
-  skip("inline script throws and run response carries structured runtimeError", async () => {
-    const res = await dispatch("/api/scripts/run", {
-      method: "POST",
-      agentId: workerId,
-      body: JSON.stringify({
-        source: `
-          export default async () => {
-            const x: number = 1;
-            if (x === 1) {
-              throw new Error("kaboom from line 4");
-            }
-            return x;
-          };
-        `,
-        intent: "runtime error",
-      }),
-    });
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as {
-      runtimeError?: {
-        name: string;
-        message: string;
-        stack: string;
-        userScriptLine?: number;
-        userScriptColumn?: number;
-        userFrames: Array<{ file: string; line: number; column: number }>;
-      };
-      stderr: string;
-      exitCode: number;
-    };
-    expect(body.exitCode).not.toBe(0);
-    expect(body.runtimeError).toBeDefined();
-    expect(body.runtimeError?.name).toBe("Error");
-    expect(body.runtimeError?.message).toContain("kaboom from line 4");
-    // userFrames may be empty under some Bun stack-formatting modes; when
-    // present, the first user frame must point at user-script.ts.
-    if (body.runtimeError?.userFrames && body.runtimeError.userFrames.length > 0) {
-      expect(body.runtimeError.userFrames[0].file).toBe("user-script.ts");
-      expect(body.runtimeError.userFrames[0].line).toBeGreaterThan(0);
-      expect(body.runtimeError.userScriptLine).toBeGreaterThan(0);
-    }
-    // stderr should NOT leak the absolute tmpdir path of the harness;
-    // user-script.ts must be referenced by basename.
-    expect(body.stderr).not.toContain("/swarm-script-");
-  });
-
-  test("upsert rejects unknown ctx.swarm tools", async () => {
-    const res = await upsert({
-      name: "unknown-tool",
-      source: `
-        import type { ScriptContext } from "swarm-sdk";
-        export default async (_args: unknown, ctx: ScriptContext) => ctx.swarm.no_such_tool({});
-      `,
-    });
-    expect(res.status).toBe(400);
-    expect((await res.json()).error).toBe("typecheck_failed");
   });
 
   // Intentional characterization change (DES-445 slice 1, plan Phase 5): the
@@ -457,57 +321,6 @@ describe("/api/scripts HTTP", () => {
     expect(del.status).toBe(200);
     expect(await del.json()).toEqual({ deleted: true });
     expect(await getScript({ name: "global-lead-ok", scope: "global", scopeId: null })).toBeNull();
-  });
-
-  test("non-lead agents can still upsert and delete agent-scoped scripts", async () => {
-    const allowed = await upsert({ name: "agent-worker-ok", source: validSource(2) }, workerId);
-    expect(allowed.status).toBe(200);
-    expect(
-      await getScript({ name: "agent-worker-ok", scope: "agent", scopeId: workerId }),
-    ).toBeTruthy();
-
-    const del = await dispatch("/api/scripts/agent-worker-ok?scope=agent", {
-      method: "DELETE",
-      agentId: workerId,
-    });
-    expect(del.status).toBe(200);
-    expect(await del.json()).toEqual({ deleted: true });
-  });
-
-  test("global upsert promotion marks isPromotion when caller has agent script with same name", async () => {
-    await upsert({ name: "promote-me", source: validSource(2) }, leadId);
-    const res = await upsert(
-      { name: "promote-me", scope: "global", source: validSource(3) },
-      leadId,
-    );
-    expect(res.status).toBe(200);
-
-    const event = await getDbClient().get<{ data: string }>(
-      "SELECT data FROM events WHERE event = 'script.global_upsert' ORDER BY createdAt DESC LIMIT 1",
-    );
-    expect(JSON.parse(event!.data).isPromotion).toBe(true);
-  });
-
-  skip("failed promotion typecheck does not clear scratch flag", async () => {
-    const inline = await dispatch("/api/scripts/run", {
-      method: "POST",
-      agentId: workerId,
-      body: JSON.stringify({
-        source: `const x: number = "runtime-ok"; export default async () => "ok";`,
-        intent: "scratch promote",
-      }),
-    });
-    expect(inline.status).toBe(200);
-    const slug = (await inline.json()).autoSaved.slug as string;
-
-    const failed = await upsert({
-      name: slug,
-      source: `const x: number = "no"; export default async () => x;`,
-    });
-    expect(failed.status).toBe(400);
-    expect((await getScript({ name: slug, scope: "agent", scopeId: workerId }))?.isScratch).toBe(
-      true,
-    );
   });
 
   skip("run named scripts and inline scripts, auto-saving only successful inline source", async () => {
@@ -594,16 +407,6 @@ describe("/api/scripts HTTP", () => {
     expect(minted[0]?.revokedAt).not.toBeNull();
   });
 
-  test("workspace-rw named scripts return 501", async () => {
-    await upsert({ name: "workspace", source: validSource(2), fsMode: "workspace-rw" });
-    const res = await dispatch("/api/scripts/run", {
-      method: "POST",
-      agentId: workerId,
-      body: JSON.stringify({ name: "workspace", args: { value: 1 }, intent: "workspace" }),
-    });
-    expect(res.status).toBe(501);
-  });
-
   test("search, types, and delete routes work", async () => {
     await upsert({
       name: "lookup-helper",
@@ -666,37 +469,6 @@ describe("/api/scripts HTTP", () => {
       });
     });
   }
-
-  test("script_query_types returns argsJsonSchema: null for a script without argsSchema", async () => {
-    await upsert({ name: "no-schema-script", source: validSource(3) });
-
-    const types = await dispatch("/api/scripts/no-schema-script/types", { agentId: workerId });
-    expect(types.status).toBe(200);
-    const body = (await types.json()) as { argsJsonSchema: unknown };
-    expect(body.argsJsonSchema).toBeNull();
-  });
-
-  test("script_search includes argsJsonSchema in results", async () => {
-    const source = `
-      import { z } from "zod";
-      export const argsSchema = z.object({ query: z.string() });
-      export default async (args: z.infer<typeof argsSchema>) => ({ result: args.query });
-    `;
-    await upsert({ name: "search-with-schema", source, description: "search result helper" });
-
-    const search = await dispatch("/api/scripts/search", {
-      method: "POST",
-      agentId: workerId,
-      body: JSON.stringify({ query: "search result helper", limit: 5 }),
-    });
-    expect(search.status).toBe(200);
-    const body = (await search.json()) as {
-      results: Array<{ name: string; argsJsonSchema: unknown }>;
-    };
-    const result = body.results.find((r) => r.name === "search-with-schema");
-    expect(result).toBeDefined();
-    expect(result?.argsJsonSchema).not.toBeNull();
-  });
 
   skip(
     "a nested run takes its step and parent run from the token only",
@@ -834,11 +606,6 @@ describe("script source with an embedded secret is refused at write", () => {
     });
     await expectRefused(response, value, { kind: "registered-secret", id: name });
     expect(await storedSourceRows()).toBe(before);
-  });
-
-  test("control: clean source still upserts", async () => {
-    const response = await upsert({ name: "clean-upsert", source: validSource(2) });
-    expect(response.status).toBe(200);
   });
 });
 

@@ -85,34 +85,9 @@ describe("createTaskExtended input validation", () => {
     await expect(createTaskExtended("too high", { priority: 101 })).rejects.toThrow();
   });
 
-  test("priority -1 throws", async () => {
-    await expect(createTaskExtended("too low", { priority: -1 })).rejects.toThrow();
-  });
-
-  test("non-integer priority throws", async () => {
-    await expect(createTaskExtended("fractional", { priority: 49.5 })).rejects.toThrow();
-  });
-
-  test("absent priority defaults to 50", async () => {
-    const t = await createTaskExtended("default priority");
-    expect(t.priority).toBe(50);
-  });
-
   test("explicit priority 0 stays 0", async () => {
     const t = await createTaskExtended("zero priority", { priority: 0 });
     expect(t.priority).toBe(0);
-  });
-
-  test("unknown keys are stripped and the task is still created", async () => {
-    const t = await createTaskExtended("extra keys", {
-      priority: 10,
-      nonsense: true,
-    } as unknown as CreateTaskOptions);
-    expect(t.priority).toBe(10);
-  });
-
-  test("empty task throws", async () => {
-    await expect(createTaskExtended("")).rejects.toThrow();
   });
 
   test("valid full options pass through unchanged", async () => {

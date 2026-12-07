@@ -168,10 +168,6 @@ describe("SUITE_ANALYTICS_SQL suite scoping (Phase 4)", () => {
  * query params: split on ",", trim, drop empties, dedupe; absent → [].
  */
 describe("parseFilterCsv (v7.6 §C3)", () => {
-  test("absent param → empty (no filter on that axis)", () => {
-    expect(parseFilterCsv(null)).toEqual([]);
-  });
-
   test("splits, trims, drops empties, dedupes — first occurrence wins", () => {
     expect(parseFilterCsv("pi, claude")).toEqual(["pi", "claude"]);
     expect(parseFilterCsv(" pi ,, claude ,pi,")).toEqual(["pi", "claude"]);

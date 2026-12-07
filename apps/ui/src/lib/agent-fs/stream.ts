@@ -31,7 +31,7 @@ export interface FileChangedEvent {
 }
 
 /** A comment changed. `path` is stored as the writer sent it, with or without "/". */
-export interface CommentChangedEvent {
+interface CommentChangedEvent {
   type: "comment.changed";
   driveId: string;
   path: string;
@@ -54,9 +54,9 @@ export type DriveEvent = DriveReadyEvent | FileChangedEvent | CommentChangedEven
 export type DriveStreamState = "connecting" | "live" | "retrying" | "stopped";
 
 export const STREAM_BACKOFF_BASE_MS = 1000;
-export const STREAM_BACKOFF_CAP_MS = 30_000;
+const STREAM_BACKOFF_CAP_MS = 30_000;
 /** A connection that stays up this long resets the backoff. */
-export const STREAM_HEALTHY_MS = 60_000;
+const STREAM_HEALTHY_MS = 60_000;
 /** No byte for this long (not even a ping): the connection is dead. */
 export const STREAM_DEAD_MS = 60_000;
 
@@ -65,7 +65,7 @@ export const STREAM_DEAD_MS = 60_000;
  * 30 s, then a random point in the upper half of that step, so many tabs do
  * not reconnect at the same moment. `random` is in [0, 1).
  */
-export function backoffDelay(attempt: number, random: number): number {
+function backoffDelay(attempt: number, random: number): number {
   const step = Math.min(STREAM_BACKOFF_BASE_MS * 2 ** attempt, STREAM_BACKOFF_CAP_MS);
   return step / 2 + (step / 2) * random;
 }

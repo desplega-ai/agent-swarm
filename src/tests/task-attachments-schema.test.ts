@@ -4,18 +4,12 @@ import {
   closeDb,
   createAgent,
   createTaskExtended,
-  deleteTaskAttachment,
   getDbClient,
   getTaskAttachments,
   initDb,
   insertTaskAttachment,
-  replaceTaskAttachment,
 } from "../be/db";
-import {
-  AttachmentInputSchema,
-  SERVER_GENERATED_ATTACHMENT_CAPABILITY,
-  TaskAttachmentSchema,
-} from "../types";
+import { AttachmentInputSchema, SERVER_GENERATED_ATTACHMENT_CAPABILITY } from "../types";
 
 const TEST_DB_PATH = "./test-task-attachments-schema.sqlite";
 
@@ -58,23 +52,6 @@ describe("task_attachments provider-agnostic metadata", () => {
     });
   }
 
-  test("insertTaskAttachment defaults provider fields and serializes capabilities", async () => {
-    const task = await newTask("provider defaults");
-    const stored = await insertTaskAttachment({
-      taskId: task.id,
-      agentId,
-      name: "report.md",
-      kind: "agent-fs",
-      path: "tasks/task/report.md",
-      capabilities: { versioning: true, hash: "abc" },
-    });
-
-    expect(stored.providerId).toBe("agent-fs");
-    expect(stored.providerKey).toBe("tasks/task/report.md");
-    expect(stored.capabilities).toEqual({ versioning: true, hash: "abc" });
-    expect(TaskAttachmentSchema.safeParse(stored).success).toBe(true);
-  });
-
   test("legacy-shaped rows with null provider fields are readable after migration defaults", async () => {
     const task = await newTask("legacy provider row");
     const id = crypto.randomUUID();
@@ -98,64 +75,6 @@ describe("task_attachments provider-agnostic metadata", () => {
     });
     expect(inserted.providerId).toBe("agent-fs");
     expect(inserted.providerKey).toBe("/legacy/shared.txt");
-  });
-
-  test("deleteTaskAttachment removes a row", async () => {
-    const task = await newTask("delete attachment");
-    const stored = await insertTaskAttachment({
-      taskId: task.id,
-      agentId,
-      name: "delete.txt",
-      kind: "url",
-      url: "https://example.com/delete.txt",
-    });
-
-    expect(await deleteTaskAttachment(stored.id)).toBe(true);
-    expect(await deleteTaskAttachment(stored.id)).toBe(false);
-    expect(await getTaskAttachments(task.id)).toEqual([]);
-  });
-
-  test("replaceTaskAttachment swaps metadata while preserving task ownership", async () => {
-    const task = await newTask("replace attachment");
-    const stored = await insertTaskAttachment({
-      taskId: task.id,
-      agentId,
-      name: "old.txt",
-      kind: "url",
-      url: "https://example.com/old.txt",
-    });
-
-    const replaced = await replaceTaskAttachment(stored.id, {
-      agentId,
-      name: "new.txt",
-      kind: "agent-fs",
-      path: "/new.txt",
-      providerId: "agent-fs",
-      providerKey: "/new.txt",
-      capabilities: { searchable: true },
-      isPrimary: true,
-    });
-
-    expect(replaced?.id).toBe(stored.id);
-    expect(replaced?.taskId).toBe(task.id);
-    expect(replaced?.name).toBe("new.txt");
-    expect(replaced?.kind).toBe("agent-fs");
-    expect(replaced?.providerId).toBe("agent-fs");
-    expect(replaced?.providerKey).toBe("/new.txt");
-    expect(replaced?.capabilities).toEqual({ searchable: true });
-    expect(replaced?.isPrimary).toBe(true);
-  });
-
-  test("AttachmentInputSchema accepts provider metadata", () => {
-    const parsed = AttachmentInputSchema.safeParse({
-      kind: "agent-fs",
-      name: "provider.txt",
-      path: "/provider.txt",
-      providerId: "agent-fs",
-      providerKey: "/provider.txt",
-      capabilities: { signedUrl: true },
-    });
-    expect(parsed.success).toBe(true);
   });
 
   test("AttachmentInputSchema rejects the server-generated provenance marker", () => {

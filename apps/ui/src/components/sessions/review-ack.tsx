@@ -16,7 +16,7 @@
 import { Ban, Check, SkipForward, X } from "lucide-react";
 import { type ReactNode, useCallback, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { useAgent } from "@/api/hooks/use-agents";
+import { useAgentSummary } from "@/api/hooks/use-agents";
 import type { AgentTask } from "@/api/types";
 import { AgentAvatar } from "@/components/shared/agent-avatar";
 import { TERMINAL_STATUSES } from "@/lib/task-activity";
@@ -60,7 +60,7 @@ export function ReviewAck({ reviews, className }: { reviews: AgentTask[]; classN
     },
     [setSearchParams, lastReview.id],
   );
-  const { data: agent } = useAgent(lastReview.agentId ?? "");
+  const agent = useAgentSummary(lastReview.agentId ?? "");
   const reviewerName =
     agent?.name ?? (lastReview.agentId ? `${lastReview.agentId.slice(0, 8)}…` : "agent");
   const finishedAt = lastReview.lastUpdatedAt ?? lastReview.createdAt;

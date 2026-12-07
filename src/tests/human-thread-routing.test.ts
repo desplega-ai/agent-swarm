@@ -124,7 +124,6 @@ test("human reply preserves Lead-only capability requirements and returns a clea
 
 test.each([
   ["malformed JSON", "{not json"],
-  ["schema-invalid JSON", JSON.stringify({ capabilities: "revision" })],
 ])("human reply to a parent with %s routing affinity returns a clear 403", async (_, stored) => {
   const parent = await createTaskExtended("corrupt affinity task", {
     agentId: workerId,

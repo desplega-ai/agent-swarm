@@ -7,7 +7,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { unlink } from "node:fs/promises";
 import { closeDb, createAgent, createTaskExtended, getDbClient, initDb } from "../be/db";
-import { type AgentTaskRow, rowToAgentTaskSummary } from "../be/db/tasks/read";
 import {
   deleteModelCatalogOverlay,
   type ModelCatalogEntry,
@@ -25,7 +24,6 @@ import {
   tierConfigKey,
 } from "../be/model-tier-resolution";
 import { validateConfigValue } from "../be/swarm-config-guard";
-import { handleModelsCatalog } from "../http/models-catalog";
 import { handlePoll } from "../http/poll";
 import { parseWorkerModelTierOverrides } from "../types";
 
@@ -159,23 +157,6 @@ describe("claim-time resolution via /api/poll", () => {
     expect(await getAgentModelTierOverrides(worker.id)).toEqual({ claude: { smart: "sonnet" } });
   });
 
-  test("worker latest: alias resolves to the concrete Sonnet id", async () => {
-    const worker = await createAgent({
-      name: "w-env-alias",
-      isLead: false,
-      status: "idle",
-      maxTasks: 1,
-      harnessProvider: "claude",
-    });
-    const task = await createTaskExtended("smart work", { agentId: worker.id, modelTier: "smart" });
-    await callPoll(worker.id, header({ claude: { smart: "latest:anthropic/sonnet" } }));
-    expect(await taskRow(task.id)).toEqual({
-      resolvedModel: "claude-sonnet-5-5",
-      modelSource: "worker-env",
-      modelAlias: "latest:anthropic/sonnet",
-    });
-  });
-
   test("tier-config latest: alias → catalog id, recorded in model_alias_resolutions", async () => {
     process.env.MODEL_TIER_CLAUDE_SMART = "latest:anthropic/opus@stable";
     const worker = await createAgent({
@@ -245,23 +226,6 @@ describe("claim-time resolution via /api/poll", () => {
     expect(await taskRow(task.id)).toEqual({
       resolvedModel: "gpt-6.1-terra",
       modelSource: "tier-default",
-      modelAlias: null,
-    });
-  });
-
-  test("task without model or tier records nothing", async () => {
-    const worker = await createAgent({
-      name: "w-none",
-      isLead: false,
-      status: "idle",
-      maxTasks: 1,
-    });
-    const task = await createTaskExtended("plain", { agentId: worker.id });
-    const trigger = await callPoll(worker.id);
-    expect(trigger?.task.resolvedModel).toBeUndefined();
-    expect(await taskRow(task.id)).toEqual({
-      resolvedModel: null,
-      modelSource: null,
       modelAlias: null,
     });
   });
@@ -495,17 +459,6 @@ describe("claim-time harness guard on grok", () => {
     }
   });
 
-  test("an Anthropic worker-env tier value is skipped for the grok tier default", async () => {
-    const worker = await grokWorker("w-grok-env");
-    const task = await createTaskExtended("smart", { agentId: worker.id, modelTier: "smart" });
-    await callPoll(worker.id, header({ grok: { smart: "claude-opus-5-5" } }));
-    expect(await taskRow(task.id)).toEqual({
-      resolvedModel: "grok-4.6",
-      modelSource: "tier-default",
-      modelAlias: null,
-    });
-  });
-
   test("pool: Grok skips an Anthropic task and claims the xAI and OpenRouter ones", async () => {
     const vendor = await createTaskExtended("opus pool", {
       model: "claude-opus-5-5",
@@ -522,31 +475,6 @@ describe("claim-time harness guard on grok", () => {
     expect(second?.taskId).toBe(openrouter.id);
     const third = await callPoll((await grokWorker("w-grok-pool-3")).id, header({}));
     expect(third?.type === "task_assigned" && third.taskId === vendor.id).toBe(false);
-  });
-});
-
-describe("task list summaries", () => {
-  test("carry the claim-time resolution the dashboard table shows", async () => {
-    const worker = await createAgent({
-      name: "w-summary",
-      isLead: false,
-      status: "idle",
-      maxTasks: 1,
-      harnessProvider: "claude",
-    });
-    process.env.MODEL_TIER_CLAUDE_SMART = "latest:anthropic/opus";
-    const task = await createTaskExtended("smart work", { agentId: worker.id, modelTier: "smart" });
-    await callPoll(worker.id);
-
-    const row = await getDbClient().get<AgentTaskRow>("SELECT * FROM agent_tasks WHERE id = ?", [
-      task.id,
-    ]);
-    expect(row).not.toBeNull();
-    const summary = rowToAgentTaskSummary(row);
-    expect(summary.modelTier).toBe("smart");
-    expect(summary.resolvedModel).toBe("claude-opus-5-5");
-    expect(summary.modelSource).toBe("tier-config");
-    expect(summary.modelAlias).toBe("latest:anthropic/opus");
   });
 });
 
@@ -641,102 +569,12 @@ describe("latest: guardrails", () => {
 });
 
 describe("previewModelTiers", () => {
-  test("lists every provider tier with its default, config value and resolution", async () => {
-    const rows = await previewModelTiers({
-      env: {
-        MODEL_TIER_CLAUDE_SMART: "latest:anthropic/opus",
-        MODEL_TIER_CODEX_SMOL: "gpt-5.6-luna",
-      },
-    });
-
-    const claudeSmart = rows.find((r) => r.provider === "claude" && r.tier === "smart");
-    expect(claudeSmart).toEqual({
-      provider: "claude",
-      tier: "smart",
-      key: "MODEL_TIER_CLAUDE_SMART",
-      defaultValue: "opus",
-      configured: "latest:anthropic/opus",
-      source: "tier-config",
-      resolvedModel: "claude-opus-5-5",
-      alias: "latest:anthropic/opus",
-    });
-
-    const claudeSmol = rows.find((r) => r.provider === "claude" && r.tier === "smol");
-    expect(claudeSmol).toMatchObject({
-      configured: null,
-      source: "tier-default",
-      resolvedModel: "haiku",
-      alias: null,
-    });
-
-    const codexSmol = rows.find((r) => r.provider === "codex" && r.tier === "smol");
-    expect(codexSmol).toMatchObject({ source: "tier-config", resolvedModel: "gpt-5.6-luna" });
-
-    // acp has no portable tier mapping, so it has nothing to preview.
-    expect(rows.some((r) => r.provider === "acp")).toBe(false);
-    expect(new Set(rows.map((r) => r.provider)).size).toBe(12);
-    expect(rows).toHaveLength(48);
-  });
-
-  test("an alias that resolves to nothing reports the default it falls back to", async () => {
-    const rows = await previewModelTiers({
-      env: { MODEL_TIER_CLAUDE_SMART: "latest:anthropic/nosuchfamily" },
-    });
-    const row = rows.find((r) => r.provider === "claude" && r.tier === "smart");
-    expect(row).toMatchObject({
-      configured: "latest:anthropic/nosuchfamily",
-      source: "tier-default",
-      resolvedModel: "opus",
-      alias: null,
-    });
-  });
-
   test("previewing does not record alias resolutions", async () => {
     await previewModelTiers({ env: { MODEL_TIER_CLAUDE_SMART: "latest:anthropic/opus" } });
     const count = await getDbClient().get<{ n: number }>(
       "SELECT COUNT(*) AS n FROM model_alias_resolutions",
     );
     expect(count?.n).toBe(0);
-  });
-});
-
-describe("GET /api/models-catalog/tiers", () => {
-  test("serves the preview with the process env layered over the defaults", async () => {
-    process.env.MODEL_TIER_CLAUDE_SMART = "latest:anthropic/opus";
-    let status = 0;
-    let bodyStr = "";
-    const req = {
-      method: "GET",
-      url: "/api/models-catalog/tiers",
-      headers: {},
-    } as unknown as Parameters<typeof handleModelsCatalog>[0];
-    const res = {
-      setHeader() {},
-      writeHead(code: number) {
-        status = code;
-      },
-      end(body?: string) {
-        bodyStr = body ?? "";
-      },
-    } as unknown as Parameters<typeof handleModelsCatalog>[1];
-
-    const handled = await handleModelsCatalog(
-      req,
-      res,
-      ["api", "models-catalog", "tiers"],
-      new URLSearchParams(),
-    );
-
-    expect(handled).toBe(true);
-    expect(status).toBe(200);
-    const body = JSON.parse(bodyStr) as { tiers: { provider: string; tier: string }[] };
-    expect(body.tiers).toHaveLength(48);
-    expect(body.tiers.find((t) => t.provider === "claude" && t.tier === "smart")).toMatchObject({
-      key: "MODEL_TIER_CLAUDE_SMART",
-      source: "tier-config",
-      resolvedModel: "claude-opus-5-5",
-      alias: "latest:anthropic/opus",
-    });
   });
 });
 

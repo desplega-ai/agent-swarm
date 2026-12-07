@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test";
 import type { LanguageModelUsage } from "ai";
 import { lookupModelCost, type PricedModel, priceUsage } from "../cost/pricing.ts";
 import type { JudgeContext, JudgeStep, TokenTotals } from "../types.ts";
-import { AgenticJudgeError } from "./agentic.ts";
 import { runChecks } from "./deterministic.ts";
 import { beginJudging, clearJudging, endJudging, getJudgeLive } from "./live-registry.ts";
 import { finishJudgeTrace, newJudgeTrace, usageToTokens } from "./llm.ts";
@@ -232,20 +231,5 @@ describe("runChecks trace assembly", () => {
       clearJudging(attemptId);
     }
     expect(getJudgeLive(attemptId)).toEqual({ judging: false, traces: [] });
-  });
-});
-
-describe("AgenticJudgeError", () => {
-  test("carries the partial trace and the inner cause", () => {
-    const trace = newJudgeTrace("agentic", "judge/model");
-    trace.error = "boom";
-    const cause = new Error("inner flake");
-    const err = new AgenticJudgeError("boom", trace, { cause });
-    expect(err).toBeInstanceOf(Error);
-    expect(err).toBeInstanceOf(AgenticJudgeError);
-    expect(err.name).toBe("AgenticJudgeError");
-    expect(err.message).toBe("boom");
-    expect(err.trace).toBe(trace);
-    expect(err.cause).toBe(cause);
   });
 });

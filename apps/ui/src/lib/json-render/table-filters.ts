@@ -220,7 +220,7 @@ export interface FacetOption {
  * its counts; a value no row carries shows 0. Selected values the data no
  * longer has stay in the list too, so the user can still untick them.
  */
-export function facetOptions(
+function facetOptions(
   rows: readonly Record<string, unknown>[],
   column: FilterColumn,
   read: CellReader,

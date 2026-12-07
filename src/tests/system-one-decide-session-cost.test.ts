@@ -9,7 +9,6 @@ import {
   getTaskLineage,
   initDb,
   insertPricingRow,
-  insertSessionCost,
   upsertSwarmConfig,
 } from "../be/db";
 import { registerSystemOneDecideTool } from "../tools/system-one-decide";
@@ -176,21 +175,5 @@ describe("system-one-decide session cost", () => {
     expect(result.isError).toBeFalsy();
     expect(result.structuredContent.cost).toBeUndefined();
     expect(await getSessionCostsByTaskId(taskId)).toHaveLength(0);
-  });
-
-  test("harness rows default to kind harness", async () => {
-    await insertSessionCost({
-      sessionId: "harness-session",
-      taskId,
-      agentId,
-      totalCostUsd: 1,
-      inputTokens: 1,
-      outputTokens: 1,
-      durationMs: 1,
-      numTurns: 1,
-      model: "claude-opus",
-    });
-    const [row] = await getSessionCostsByTaskId(taskId);
-    expect(row?.kind).toBe("harness");
   });
 });

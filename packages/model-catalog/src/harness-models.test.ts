@@ -350,4 +350,22 @@ describe("antigravity model support", () => {
       "does not run on the antigravity harness",
     );
   });
+
+  test("rejects Antigravity-native Gemini models (bare and effort-suffixed) on codex, claude, grok, and fx", () => {
+    expect(harnessModelMismatch("gemini-4-neon-high", "antigravity", catalog)).toBeNull();
+    for (const harness of ["codex", "claude", "grok", "fx"]) {
+      for (const model of [
+        "gemini-4-neon",
+        "gemini-4-neon-high",
+        "gemini-4-carbon-xhigh",
+        "gemini-pro-orchestrator-neon",
+      ]) {
+        expect(harnessModelMismatch(model, harness, catalog)).toContain(
+          `does not run on the ${harness} harness`,
+        );
+      }
+    }
+    // Hosted Claude models still pass on the native Claude harness.
+    expect(harnessModelMismatch("claude-opus-5-5", "claude", catalog)).toBeNull();
+  });
 });

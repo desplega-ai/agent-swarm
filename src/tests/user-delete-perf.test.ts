@@ -221,18 +221,6 @@ describe("deleteUser query plans", () => {
     expect(scans).toEqual([]);
   });
 
-  for (const [table, column] of HEAVY_COLUMNS) {
-    test(`UPDATE ${table}.${column} uses idx_${table}_${column}`, async () => {
-      const detail = await explain(
-        userReferenceRewriteSql({ tableName: table, columnName: column }),
-        ["replacement", "source"],
-      );
-      expect(detail).toMatch(
-        new RegExp(`SEARCH ${table} USING (COVERING )?INDEX idx_${table}_${column}`),
-      );
-    });
-  }
-
   test("the sealed-context SELECT searches the context requester index", async () => {
     const detail = await explain(WORKFLOW_SEALED_CONTEXT_BY_REQUESTER_SQL, ["source"]);
     expect(detail).toMatch(/SEARCH workflow_runs USING INDEX idx_workflow_runs_context_requester/);

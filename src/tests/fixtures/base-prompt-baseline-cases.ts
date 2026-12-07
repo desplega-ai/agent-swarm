@@ -14,7 +14,7 @@ const localTraits: ProviderTraits = { hasMcp: true, hasLocalEnvironment: true };
 const managedTraits: ProviderTraits = { hasMcp: true, hasLocalEnvironment: false };
 const remoteTraits: ProviderTraits = { hasMcp: false, hasLocalEnvironment: false };
 
-export const BASELINE_SKILLS = [
+const BASELINE_SKILLS = [
   { name: "alpha", description: "does alpha" },
   { name: "beta", description: "does beta things" },
 ];

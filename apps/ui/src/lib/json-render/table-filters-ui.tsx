@@ -204,7 +204,7 @@ function TextPanel({
 }
 
 /** One column's filter controls; the header popover and the phone sheet both render this. */
-export function ColumnFilterPanel(props: {
+function ColumnFilterPanel(props: {
   target: ColumnFilterTarget;
   store: FilterStore;
   autoFocus?: boolean;

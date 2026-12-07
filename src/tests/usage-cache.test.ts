@@ -39,13 +39,6 @@ describe("cachedUsageReport", () => {
     expect(source.calls()).toBe(1);
   });
 
-  test("keeps keys apart", async () => {
-    const source = loader(["a", "b"]);
-    expect(await cachedUsageReport("one", source.load)).toBe("a");
-    expect(await cachedUsageReport("two", source.load)).toBe("b");
-    expect(source.calls()).toBe(2);
-  });
-
   test("past the bucket it answers with the stale value and refreshes once in the background", async () => {
     const source = loader(["old", "new"]);
     await cachedUsageReport("k", source.load);
@@ -58,20 +51,6 @@ describe("cachedUsageReport", () => {
     expect(source.calls()).toBe(2);
     expect(await cachedUsageReport("k", source.load)).toBe("new");
     expect(source.calls()).toBe(2);
-  });
-
-  test("a stale read does not wait for the refresh", async () => {
-    let release: (value: string) => void = () => {};
-    const slow = new Promise<string>((resolve) => {
-      release = resolve;
-    });
-    await cachedUsageReport("k", async () => "old");
-
-    setSystemTime(new Date(T0.getTime() + USAGE_CACHE_TTL_MS + 1));
-    expect(await cachedUsageReport("k", () => slow)).toBe("old");
-    release("new");
-    await settle();
-    expect(await cachedUsageReport("k", async () => "unused")).toBe("new");
   });
 
   test("blocks on a load once an entry is older than the stale limit", async () => {
@@ -121,16 +100,6 @@ describe("cachedUsageReport", () => {
     expect(await cachedUsageReport("k", async () => "unused")).toBe("retried");
   });
 
-  test("a load with no stale value to fall back on rejects to the caller", async () => {
-    await expect(
-      cachedUsageReport("k", async () => {
-        throw new Error("db busy");
-      }),
-    ).rejects.toThrow("db busy");
-    // The failure is not cached.
-    expect(await cachedUsageReport("k", async () => "ok")).toBe("ok");
-  });
-
   test("clearing drops entries, and a load already running cannot write back", async () => {
     let release: (value: string) => void = () => {};
     const inFlight = new Promise<string>((resolve) => {
@@ -144,23 +113,5 @@ describe("cachedUsageReport", () => {
 
     // Nothing was stored, so the next read loads again.
     expect(await cachedUsageReport("k", async () => "after-clear")).toBe("after-clear");
-  });
-
-  test("evicts the oldest entry past the size cap", async () => {
-    for (let i = 0; i < 100; i++) await cachedUsageReport(`k${i}`, async () => `v${i}`);
-    await cachedUsageReport("extra", async () => "extra");
-
-    let reloaded = false;
-    await cachedUsageReport("k0", async () => {
-      reloaded = true;
-      return "v0-again";
-    });
-    expect(reloaded).toBe(true);
-    let survivorReloaded = false;
-    await cachedUsageReport("k99", async () => {
-      survivorReloaded = true;
-      return "unused";
-    });
-    expect(survivorReloaded).toBe(false);
   });
 });

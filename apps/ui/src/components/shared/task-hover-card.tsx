@@ -1,7 +1,7 @@
 import { ArrowRight } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { useAgent } from "@/api/hooks/use-agents";
+import { useAgentSummary } from "@/api/hooks/use-agents";
 import { useModelsCatalog } from "@/api/hooks/use-models-catalog";
 import { useTask } from "@/api/hooks/use-tasks";
 import { useUsers } from "@/api/hooks/use-users";
@@ -240,7 +240,7 @@ function CardBody({
 }) {
   // The avatar reads the same queries, and the list already loaded the users,
   // so the names cost no extra request.
-  const { data: agent } = useAgent(task.agentId ?? "");
+  const agent = useAgentSummary(task.agentId ?? "");
   const { data: users } = useUsers();
   const { data: modelsCatalog } = useModelsCatalog();
 

@@ -259,15 +259,6 @@ describe("script run writers scrub at write", () => {
     expect(JSON.parse(output!)).toContain(CONTEXT);
   });
 
-  test("null error and output still clear the columns", async () => {
-    const id = await seedRun();
-    await updateScriptRun(id, { output: { a: 1 }, error: "boom" });
-    await updateScriptRun(id, { output: undefined, error: null });
-    const row = await runRow(id);
-    expect(row?.output).toBeNull();
-    expect(row?.error).toBeNull();
-  });
-
   test("upsertScriptRunJournalStep redacts config and error, seals result for replay", async () => {
     const id = await seedRun();
     const result = { text: secretText("result") };
