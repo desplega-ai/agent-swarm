@@ -234,10 +234,13 @@ export async function latestUnsavedChangeAt(
     commonDirs.set(common!, true);
     paths.add(top!);
   };
+  const extraBares: string[] = [];
   for (const dir of extraDirs) {
     if (!(await exists(dir))) continue;
     const repo = await git(dir, repoArgs);
     if (repo.ok) addCheckout(repo.stdout);
+    // A bare repo has no toplevel: read it below as one, so its linked checkouts count.
+    else if (/must be run in a work tree/.test(repo.stderr)) extraBares.push(dir);
     // A dir git cannot read for another reason than holding no repo counts at its newest file.
     else if (!/not a git repository \(or any/.test(repo.stderr)) {
       times.push(await newestCtimeUnder(dir));
@@ -252,7 +255,7 @@ export async function latestUnsavedChangeAt(
     // One git cannot read as itself (HEAD gone, its repo moved or gone) still holds files.
     else times.push(await newestCtimeUnder(dir));
   }
-  for (const dir of bares) {
+  for (const dir of [...bares, ...extraBares]) {
     const repo = await git(dir, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
     if (!repo.ok) times.push(await newestCtimeUnder(dir));
     else if (!commonDirs.has(repo.stdout)) commonDirs.set(repo.stdout, false);

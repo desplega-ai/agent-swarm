@@ -349,6 +349,9 @@ describe("latestUnsavedChangeAt", () => {
     await writeFile(join(bareLinked, "new.ts"), "x\n");
     expect(await latestUnsavedChangeAt([root])).toBeGreaterThanOrEqual(before);
     expect(await latestUnsavedChangeAt([], [bareLinked])).toBeGreaterThanOrEqual(before);
+    // The task dir is the bare repo itself, outside the scan roots: its linked checkout's edit counts.
+    const newAt = (await stat(join(bareLinked, "new.ts"))).ctimeMs;
+    expect(await latestUnsavedChangeAt([], [bare])).toBe(newAt);
 
     await rm(join(bareLinked, "new.ts"));
     expect(await latestUnsavedChangeAt([root])).toBeNull();
