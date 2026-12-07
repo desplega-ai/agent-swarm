@@ -50,11 +50,53 @@ export type SerializeStart = <T>(fn: () => Promise<T>) => Promise<T>;
  * startup run at a time: harnesses write shared files when a session starts
  * (fx `settings.json`, the Codex pool's `auth.json`).
  */
+/**
+ * Record the highest claim epoch observed for `taskId` on this runner.
+ * Lifecycle-pinned by `preparingTaskCounts` and `activeTasks` (pruned via
+ * `pruneTaskClaimEpochIfIdle` once every prep and active run for `taskId` exits),
+ * so an older paused prep can never lose its fence regardless of how many other
+ * tasks complete in the meantime.
+ */
+export function recordTaskClaimEpoch(
+  state: { latestTaskEpochs?: Map<string, number> },
+  taskId: string | undefined,
+  claimEpoch: number | undefined,
+): void {
+  if (!taskId || claimEpoch === undefined) return;
+  state.latestTaskEpochs ??= new Map();
+  const prev = state.latestTaskEpochs.get(taskId);
+  if (prev !== undefined && claimEpoch <= prev) return;
+  state.latestTaskEpochs.set(taskId, claimEpoch);
+}
+
+/**
+ * Remove `latestTaskEpochs[taskId]` once no prep or active run for `taskId`
+ * remains on this runner.
+ */
+export function pruneTaskClaimEpochIfIdle(
+  state: {
+    activeTasks?: Map<string, unknown>;
+    preparingTasks?: Map<string, unknown>;
+    preparingTaskCounts?: Map<string, number>;
+    latestTaskEpochs?: Map<string, number>;
+  },
+  taskId: string | undefined,
+): void {
+  if (!taskId || !state.latestTaskEpochs) return;
+  if (state.activeTasks?.has(taskId)) return;
+  if ((state.preparingTaskCounts?.get(taskId) ?? 0) > 0) return;
+  if (state.preparingTasks?.has(taskId)) return;
+  state.latestTaskEpochs.delete(taskId);
+}
+
 export async function dispatchPrep<C>(opts: {
   state: {
+    activeTasks?: Map<string, unknown>;
     prepConcurrency?: number;
     preparingTasks?: Map<string, Promise<void>>;
     preparingTaskEpochs?: Map<string, number>;
+    preparingTaskCounts?: Map<string, number>;
+    latestTaskEpochs?: Map<string, number>;
   };
   locks: KeyedQueue;
   taskId?: string;
@@ -70,20 +112,54 @@ export async function dispatchPrep<C>(opts: {
   const { state, locks } = opts;
   const claimed = await opts.claim();
   if (claimed === null) return;
+  recordTaskClaimEpoch(state, opts.taskId, opts.claimEpoch);
   const start: SerializeStart = (fn) => locks("provider-start", fn);
-  if ((state.prepConcurrency ?? 1) <= 1) return opts.run(claimed, start);
+  const trackPrepCount = (): (() => void) => {
+    if (!opts.taskId) return () => {};
+    state.preparingTaskCounts ??= new Map();
+    state.preparingTaskCounts.set(
+      opts.taskId,
+      (state.preparingTaskCounts.get(opts.taskId) ?? 0) + 1,
+    );
+    return () => {
+      const next = (state.preparingTaskCounts?.get(opts.taskId!) ?? 1) - 1;
+      if (next <= 0) {
+        state.preparingTaskCounts?.delete(opts.taskId!);
+      } else {
+        state.preparingTaskCounts?.set(opts.taskId!, next);
+      }
+      pruneTaskClaimEpochIfIdle(state, opts.taskId);
+    };
+  };
+  const releasePrepCount = trackPrepCount();
+  if ((state.prepConcurrency ?? 1) <= 1) {
+    try {
+      return await opts.run(claimed, start);
+    } finally {
+      releasePrepCount();
+    }
+  }
   const key = opts.taskId ?? `${UNTRACKED_PREP_KEY}${crypto.randomUUID()}`;
   const prep = locks(opts.parentTaskId && `parent:${opts.parentTaskId}`, () =>
     opts.run(claimed, start),
   )
     .catch((err) => opts.fail(claimed, err))
     .finally(() => {
-      state.preparingTasks?.delete(key);
-      state.preparingTaskEpochs?.delete(key);
+      if (state.preparingTasks?.get(key) === prep) {
+        state.preparingTasks.delete(key);
+        state.preparingTaskEpochs?.delete(key);
+      }
+      releasePrepCount();
       opts.settled(key);
     });
-  if (opts.taskId && opts.claimEpoch !== undefined) {
-    state.preparingTaskEpochs?.set(opts.taskId, opts.claimEpoch);
+  const existingPrepEpoch = opts.taskId ? state.preparingTaskEpochs?.get(opts.taskId) : undefined;
+  const isNewerOrEqualPrep =
+    existingPrepEpoch === undefined ||
+    (opts.claimEpoch !== undefined && opts.claimEpoch >= existingPrepEpoch);
+  if (isNewerOrEqualPrep) {
+    if (opts.taskId && opts.claimEpoch !== undefined) {
+      state.preparingTaskEpochs?.set(opts.taskId, opts.claimEpoch);
+    }
+    state.preparingTasks?.set(key, prep);
   }
-  state.preparingTasks?.set(key, prep);
 }

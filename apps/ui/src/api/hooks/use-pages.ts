@@ -40,10 +40,24 @@ export function useAllPages(filters?: Pick<PagesFilters, "agentId">) {
  * breadcrumbs + the detail-page sidebar where we want the title without
  * minting a page-session cookie.
  */
-export function usePage(id: string | undefined) {
+export function usePage(id: string | undefined, options?: { refetchInterval?: number }) {
   return useQuery({
     queryKey: ["page", id],
     queryFn: () => api.getPage(id ?? ""),
+    enabled: !!id,
+    staleTime: 30_000,
+    refetchInterval: options?.refetchInterval ?? false,
+  });
+}
+
+/**
+ * A page's title, slug and timestamps without its body (`getPageMeta`), for
+ * views that name a page: favorites, breadcrumbs, tabs. A body can be MBs.
+ */
+export function usePageMeta(id: string | undefined) {
+  return useQuery({
+    queryKey: ["page-meta", id],
+    queryFn: () => api.getPageMeta(id ?? ""),
     enabled: !!id,
     staleTime: 30_000,
   });

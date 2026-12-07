@@ -5,7 +5,7 @@
 //
 // Relative imports only: `bun:test` runs this from the repo root.
 
-export const PREVIEW_MIN_WIDTH = 360;
+const PREVIEW_MIN_WIDTH = 360;
 export const PREVIEW_DEFAULT_WIDTH = 480;
 /** The panel never takes more than this share of the window. */
 export const PREVIEW_MAX_VIEWPORT_FRACTION = 0.7;

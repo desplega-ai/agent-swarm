@@ -87,7 +87,7 @@ mock.module("@/components/shared/question-flow", () => ({
   ),
 }));
 
-const { FleetReportForm, FleetUnlockFlow } = await import("./fleet-benchmark-forms");
+const { FleetReportForm } = await import("./fleet-benchmark-forms");
 
 let container: HTMLDivElement;
 let cleanup: (() => Promise<void>) | undefined;
@@ -100,10 +100,6 @@ async function mount(node: ReactNode) {
     await act(async () => root.unmount());
     container.remove();
   };
-}
-async function click(label: string) {
-  const button = [...container.querySelectorAll("button")].find((b) => b.textContent === label);
-  await act(async () => button?.click());
 }
 
 beforeEach(() => {
@@ -119,37 +115,6 @@ afterEach(async () => {
 });
 afterAll(async () => {
   await GlobalRegistrator.unregister();
-});
-
-test("unlock asks only for what is missing, pre-filling the website from the email domain", async () => {
-  profile = { ...profile, teamSize: "2-10" };
-  await mount(<FleetUnlockFlow onCancel={() => {}} />);
-  expect(container.textContent).toContain("asked:website,use_case");
-  expect(container.textContent).toContain('initial:{"website":"acme.com"}');
-});
-
-test("unlock saves from the benchmark, then reports which fields it asked", async () => {
-  await mount(<FleetUnlockFlow onCancel={() => {}} />);
-  answers = { team_size: "11-50", use_case: "bugs" };
-  await click("Submit");
-  expect(saves).toEqual([
-    {
-      patch: { website: "acme.com", teamSize: "11-50", useCase: "bugs" },
-      surface: "fleet_benchmark",
-    },
-  ]);
-  expect(tracked).toEqual([
-    {
-      event: "fleet_benchmark.unlocked",
-      properties: { fields: ["website", "team_size", "use_case"] },
-    },
-  ]);
-});
-
-test("with nothing missing (stale card data), unlock confirms all three", async () => {
-  profile = { website: "acme.com", teamSize: "2-10", useCase: "review", suggestedWebsite: null };
-  await mount(<FleetUnlockFlow onCancel={() => {}} />);
-  expect(container.textContent).toContain("asked:website,team_size,use_case");
 });
 
 test("the report sends nothing until the unchecked box is ticked", async () => {

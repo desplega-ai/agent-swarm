@@ -17,11 +17,11 @@ export const PRESENCE_VERSION = 1;
 export const PRESENCE_ROOM = "default";
 
 /** A pointer that has not moved for this long hides. */
-export const POINTER_IDLE_MS = 3_000;
+const POINTER_IDLE_MS = 3_000;
 /** A selection hides when its peer sent nothing for this long (a live tab repeats it). */
-export const SELECTION_TTL_MS = 15_000;
+const SELECTION_TTL_MS = 15_000;
 /** A peer that sent nothing for this long is gone. */
-export const PEER_TTL_MS = 60_000;
+const PEER_TTL_MS = 60_000;
 /** A live tab publishes at least this often, so its selection and avatar stay. */
 export const HEARTBEAT_MS = 10_000;
 
@@ -111,7 +111,7 @@ export function writeShowCursors(storage: DraftStorage | null, apiUrl: string, s
 }
 
 /** The server refuses presence over 8 KiB. Comb stays well under it. */
-export const PRESENCE_MAX_BYTES = 7_000;
+const PRESENCE_MAX_BYTES = 7_000;
 
 function byteSize(value: unknown): number {
   return new TextEncoder().encode(JSON.stringify(value)).length;

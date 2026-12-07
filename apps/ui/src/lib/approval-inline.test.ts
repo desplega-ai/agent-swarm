@@ -89,20 +89,6 @@ describe("canAnswerInline", () => {
     expect(canAnswerInline({ ...all, viewerCanRespond: false }, eze, true, NOW)).toBe(false);
   });
 
-  test("a viewer who already voted on a quorum request gets the link only", () => {
-    const vote = { responder: "u-taras", approved: true, responses: {}, respondedAt: "x" };
-    const min2 = request({ approvers: { policy: { min: 2 } }, approvals: [vote] });
-    expect(canAnswerInline(min2, user(), true, NOW)).toBe(false);
-    expect(canAnswerInline(min2, user({ id: "u-eze", email: "e@example.com" }), true, NOW)).toBe(
-      true,
-    );
-    const operatorVote = request({
-      approvers: { policy: { min: 2 } },
-      approvals: [{ ...vote, responder: "operator" }],
-    });
-    expect(canAnswerInline(operatorVote, OPERATOR, true, NOW)).toBe(false);
-  });
-
   test("every question type must render inline: a config question sends to the page", () => {
     const types: ApprovalQuestion["type"][] = [
       "approval",

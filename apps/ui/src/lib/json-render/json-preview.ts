@@ -5,7 +5,7 @@
  */
 
 /** Longest `JSON.stringify` preview a cell, field or template piece shows. */
-export const JSON_PREVIEW_MAX_CHARS = 120;
+const JSON_PREVIEW_MAX_CHARS = 120;
 
 /** `text` cut to `max` characters, with an ellipsis when it was longer. */
 export function truncateText(text: string, max: number): string {

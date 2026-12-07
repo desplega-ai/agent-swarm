@@ -6,6 +6,7 @@ import {
   createTaskExtended,
   getAgentById,
   getChildTasks,
+  getDbClient,
   getTaskById,
   initDb,
   startTask,
@@ -150,7 +151,7 @@ describe("request-scoped task and agent memo", () => {
     expect(reads.agents()).toBe(2);
   });
 
-  test("Slack thread tree render: one agent read per agent instead of one per node", async () => {
+  test("Slack thread tree render: one statement for every agent label, in or out of a scope", async () => {
     const root = await newTask();
     for (let i = 0; i < 10; i++) {
       await createTaskExtended(`child ${i}`, {
@@ -162,14 +163,31 @@ describe("request-scoped task and agent memo", () => {
     }
     const tasks = [(await getTaskById(root))!, ...(await getChildTasks(root))];
     const now = new Date();
-    reads = countReads();
-    const unscoped = await renderThreadTree(tasks, new Map(), now);
-    const before = reads.agents();
-    reads.restore();
-    reads = countReads();
-    const scoped = await withRequestMemo(() => renderThreadTree(tasks, new Map(), now));
-    expect(scoped).toBe(unscoped);
-    expect(before).toBe(11);
-    expect(reads.agents()).toBe(1);
+    const render = async (scoped: boolean) => {
+      const client = getDbClient();
+      const spies = [spyOn(client, "query"), spyOn(client, "get"), spyOn(client, "run")];
+      reads = countReads();
+      try {
+        const text = await (scoped
+          ? withRequestMemo(() => renderThreadTree(tasks, new Map(), now))
+          : renderThreadTree(tasks, new Map(), now));
+        return {
+          text,
+          statements: spies.reduce((n, spy) => n + spy.mock.calls.length, 0),
+          agentRows: reads.agents(),
+        };
+      } finally {
+        for (const spy of spies) spy.mockRestore();
+        reads.restore();
+        reads = undefined;
+      }
+    };
+    const unscoped = await render(false);
+    const scoped = await render(true);
+    expect(scoped.text).toBe(unscoped.text);
+    // 11 nodes: the labels used to read the full agent row once per node (11 statements).
+    expect(unscoped.text.match(/Memo worker/g)).toHaveLength(11);
+    expect(unscoped).toMatchObject({ statements: 1, agentRows: 0 });
+    expect(scoped).toMatchObject({ statements: 1, agentRows: 0 });
   });
 });

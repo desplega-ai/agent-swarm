@@ -23,6 +23,7 @@ import type {
   SteerResult,
   TaskWithLogs,
 } from "../types";
+import { LIVE_POLL_MS } from "./live-poll";
 import {
   type RequestCompositionQueryInput,
   requestCompositionQuery,
@@ -60,7 +61,7 @@ export interface UseTasksOptions {
    * flashes their whole view back to its loading state.
    */
   keepPreviousData?: boolean;
-  /** Override the QueryClient's global poll interval (ms). */
+  /** Poll interval in ms. Defaults to `LIVE_POLL_MS`. */
   refetchInterval?: number;
 }
 
@@ -72,7 +73,7 @@ export function useTasks(filters?: TaskFilters, opts?: UseTasksOptions) {
     queryFn: () => api.fetchTasks(filters),
     select: (data) => ({ tasks: data.tasks, total: data.total }),
     ...(opts?.keepPreviousData ? { placeholderData: keepPrevious } : {}),
-    ...(opts?.refetchInterval !== undefined ? { refetchInterval: opts.refetchInterval } : {}),
+    refetchInterval: opts?.refetchInterval ?? LIVE_POLL_MS,
   });
 }
 
@@ -84,12 +85,14 @@ export function useTask(
     queryKey: ["task", id],
     queryFn: () => api.fetchTask(id),
     enabled: !!id,
-    // Only set `refetchInterval` when a caller explicitly opts in. Passing
-    // `refetchInterval: undefined` here would clobber the QueryClient's global
-    // 10s default (object-spread merge keeps the present-but-undefined key),
-    // freezing task status/output until window refocus. Omitting the key lets
-    // the default apply, while an explicit `false`/number still overrides.
-    ...(opts?.refetchInterval !== undefined ? { refetchInterval: opts.refetchInterval } : {}),
+    // A 403 (not shared) or 404 does not change on a retry. Other errors keep
+    // the dashboard's two retries.
+    retry: (failureCount, error) =>
+      (error as { status?: number } | null)?.status !== 403 &&
+      (error as { status?: number } | null)?.status !== 404 &&
+      failureCount < 2,
+    // Live task status and output; an explicit `false` or number overrides.
+    refetchInterval: opts?.refetchInterval ?? LIVE_POLL_MS,
   });
 }
 

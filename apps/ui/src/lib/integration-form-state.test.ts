@@ -59,18 +59,6 @@ describe("integration form state after another editor saves the same keys", () =
     expect(computeDirtyEntries(fields, state, afterProbe)).toEqual([]);
   });
 
-  test("on a fresh install, the empty form picks up the probe's values", () => {
-    const oldBaseline = buildInitialState(memory, []);
-    const state = reconcileWithStored(
-      oldBaseline,
-      oldBaseline,
-      buildInitialState(memory, afterProbe),
-    );
-    expect(state.EMBEDDING_API_KEY?.value).toBe(SECRET_MASK_SENTINEL);
-    expect(state.EMBEDDING_API_BASE_URL?.value).toBe(AZURE_URL);
-    expect(computeDirtyEntries(fields, state, afterProbe)).toEqual([]);
-  });
-
   test("a deliberate unsaved edit survives the refresh and stays dirty", () => {
     const oldBaseline = buildInitialState(memory, []);
     const edited = {

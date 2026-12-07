@@ -14,6 +14,7 @@ import type { Seeder, SeederResult, SeederRunOptions } from "./types";
  *   - upstream pristine, src moved -> update
  *   - upstream pristine, src same  -> no-op
  *   - upstream user-modified       -> preserve (never overwrite)
+ *   - upstream in item.adoptHashes -> update (a known earlier copy)
  */
 export async function runSeeder(seeder: Seeder, opts?: SeederRunOptions): Promise<SeederResult> {
   const result: SeederResult = {
@@ -58,7 +59,10 @@ export async function runSeeder(seeder: Seeder, opts?: SeederRunOptions): Promis
       // With no recorded state (first run after this framework landed, or a
       // pre-existing entity) the live copy already differs from source here, so
       // we conservatively assume a user authored it and must not clobber it.
-      const pristine = state ? upstream === state.seededHash : false;
+      // A known earlier copy listed in `adoptHashes` counts as pristine too.
+      const pristine =
+        (state ? upstream === state.seededHash : false) ||
+        (item.adoptHashes?.includes(upstream) ?? false);
 
       if (!pristine && !seeder.overwriteUserModified) {
         // A user changed the upstream copy since our last seed — preserve it.

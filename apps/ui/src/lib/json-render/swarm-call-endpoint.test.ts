@@ -13,7 +13,11 @@ for (const file of new Bun.Glob("**/*.{ts,tsx}").scanSync(SRC)) {
 // Dummy connection: an API URL with no explicit port or path.
 let apiUrl = "https://api.example.test";
 const API_KEY = "dummy-bearer";
-mock.module("@/lib/config", () => ({ getConfig: () => ({ apiUrl, apiKey: API_KEY }) }));
+// Keep every export: the API client imports more than `getConfig`.
+mock.module("@/lib/config", () => ({
+  ...require("../config"),
+  getConfig: () => ({ apiUrl, apiKey: API_KEY }),
+}));
 
 const { createSwarmActionHandlers } = await import("./swarm-actions");
 

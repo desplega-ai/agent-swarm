@@ -368,6 +368,7 @@ export {
   getAgentById,
   getAgentDailyTaskCounts,
   getAgentHarnessProviders,
+  getAgentNamesByIds,
   getAgentStatusCounts,
   getAllAgents,
   getLeadAgent,
@@ -527,6 +528,7 @@ export {
   getOrphanedInProgressTasksForAgent,
   getPausedTasksForAgent,
   getPendingTaskForAgent,
+  getRecentlyCancelledTaskIdsForAgent,
   getRecentlyCancelledTasksForAgent,
   markWorkflowStepTaskSuperseded,
   overwriteTerminalTaskResultText,
@@ -5725,9 +5727,16 @@ export async function insertActiveSession(session: {
   return row;
 }
 
-/** With `agentId`, deletes only that agent's rows. */
-export async function deleteActiveSession(taskId: string, agentId?: string): Promise<boolean> {
-  return (await getStorage().repos.agents.deleteActiveSessionByTask(taskId, agentId)) > 0;
+/** With `agentId`, deletes only that agent's rows. With `runnerSessionId`, deletes only that attempt's row. */
+export async function deleteActiveSession(
+  taskId: string,
+  agentId?: string,
+  runnerSessionId?: string,
+): Promise<boolean> {
+  return (
+    (await getStorage().repos.agents.deleteActiveSessionByTask(taskId, agentId, runnerSessionId)) >
+    0
+  );
 }
 
 /** With `agentId`, deletes only that agent's row. */

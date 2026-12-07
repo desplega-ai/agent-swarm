@@ -91,7 +91,7 @@ function pickMimeType(): string | undefined {
 }
 
 /** `recording-2026-10-21-143005.webm`, from the recorder's container type. */
-export function recordingFileName(mimeType: string, now = new Date()): string {
+function recordingFileName(mimeType: string, now = new Date()): string {
   const pad = (n: number) => String(n).padStart(2, "0");
   const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
   return `recording-${stamp}.${RECORDING_EXTENSIONS[mimeType] ?? "webm"}`;

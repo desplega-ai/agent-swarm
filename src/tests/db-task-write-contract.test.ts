@@ -271,6 +271,7 @@ value:getAgentHarnessProviders
 value:getAgentMailInboxMapping
 value:getAgentMailInboxMappingsByAgent
 value:getAgentMcpServers
+value:getAgentNamesByIds
 value:getAgentSkills
 value:getAgentStatusCounts
 value:getAgentWithTasks
@@ -388,6 +389,7 @@ value:getRecentBudgetRefusalNotifications
 value:getRecentCompletedCount
 value:getRecentFailedCount
 value:getRecentFailedTasks
+value:getRecentlyCancelledTaskIdsForAgent
 value:getRecentlyCancelledTasksForAgent
 value:getRecentlyFinishedWorkerTasks
 value:getRemainingCapacity
@@ -676,6 +678,7 @@ value:failTask
 value:getOrphanedInProgressTasksForAgent
 value:getPausedTasksForAgent
 value:getPendingTaskForAgent
+value:getRecentlyCancelledTaskIdsForAgent
 value:getRecentlyCancelledTasksForAgent
 value:markWorkflowStepTaskSuperseded
 value:overwriteTerminalTaskResultText

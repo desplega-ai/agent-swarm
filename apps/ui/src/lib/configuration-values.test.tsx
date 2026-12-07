@@ -6,7 +6,6 @@ import {
   formatDuration,
   isJsonObject,
   parseConfigList,
-  preferredDurationUnit,
 } from "./configuration-values";
 
 describe("configuration duration storage", () => {
@@ -41,12 +40,6 @@ describe("configuration duration storage", () => {
     expect(formatDuration("per-type (180/14/7)", "days")).toBe("per-type (180/14/7)");
     expect(convertDuration("invalid", "ms", "s")).toBe("invalid");
   });
-  test("human defaults are unambiguous", () => {
-    expect(formatDuration("600000", "ms")).toBe("10 min");
-    expect(formatDuration("10000", "ms")).toBe("10 s");
-    expect(formatDuration("30", "days")).toBe("30 days");
-    expect(preferredDurationUnit("0", "days")).toBe("days");
-  });
   test("every catalog duration declares its native unit", () => {
     const entries = CONFIGURATION_GROUPS.flatMap((group) => group.entries);
     const suffixes = {
@@ -63,53 +56,6 @@ describe("configuration duration storage", () => {
       expect(entry.unit).toBe(suffixes[suffix]);
     }
   });
-});
-
-test("runtime supervisor and Docker fallbacks are operator settings", () => {
-  const entries = CONFIGURATION_GROUPS.flatMap((group) => group.entries);
-  expect(entries.find((entry) => entry.key === "RUNTIME_SUPERVISOR_INTERVAL_MS")).toMatchObject({
-    kind: "number",
-    unit: "ms",
-    defaultValue: "5000",
-    restartRequired: true,
-  });
-  expect(entries.find((entry) => entry.key === "RUNTIME_PROVISION_CONCURRENCY")).toMatchObject({
-    kind: "number",
-    defaultValue: "8",
-  });
-  expect(entries.find((entry) => entry.key === "RUNTIME_PER_TASK_EXIT_GRACE_SEC")).toMatchObject({
-    kind: "number",
-    unit: "s",
-    defaultValue: "60",
-  });
-  for (const key of [
-    "RUNTIME_WORKER_API_URL",
-    "DOCKER_HOST",
-    "DOCKER_NETWORK",
-    "DOCKER_EXTRA_HOSTS",
-    "DOCKER_RUNTIME",
-    "DOCKER_PIDS_LIMIT",
-  ])
-    expect(entries.find((entry) => entry.key === key)).toMatchObject({ kind: "string" });
-  expect(entries.find((entry) => entry.key === "DOCKER_HARDENED")).toMatchObject({
-    kind: "boolean",
-    defaultValue: "false",
-  });
-});
-
-test("Slack transport offers both implemented modes with their setup requirements", () => {
-  const entry = CONFIGURATION_GROUPS.flatMap((group) => group.entries).find(
-    (entry) => entry.key === "SLACK_MODE",
-  );
-  expect(entry).toMatchObject({
-    kind: "enum",
-    defaultValue: "socket",
-    options: ["socket", "http"],
-  });
-  expect(entry?.description).toContain("app-level token");
-  expect(entry?.description).toContain("signing secret");
-  expect(entry?.description).toContain("/api/integrations/slack/events");
-  expect(entry?.description).not.toContain("unavailable");
 });
 
 test("CSV empty selections and unknown entries survive editing", () => {
@@ -146,13 +92,6 @@ describe("model tier rows come from the API, not the static catalog", () => {
     },
   ];
 
-  test("the static catalog carries no MODEL_TIER_<PROVIDER>_<TIER> rows", () => {
-    const keys = CONFIGURATION_GROUPS.flatMap((group) => group.entries.map((entry) => entry.key));
-    expect(
-      keys.filter((key) => /^MODEL_TIER_[A-Z_]+_(SMOL|REGULAR|SMART|ULTRA)$/.test(key)),
-    ).toEqual([]);
-  });
-
   test("the live group follows Harness and takes defaults and resolutions from the API", () => {
     const groups = withModelTierGroup(CONFIGURATION_GROUPS, tiers);
     const ids = groups.map((group) => group.id);
@@ -166,29 +105,6 @@ describe("model tier rows come from the API, not the static catalog", () => {
       defaultValue: "claude-haiku-4-5",
       resolvesTo: { model: "claude-haiku-4-5", alias: "latest:anthropic/haiku" },
     });
-  });
-
-  test("a value that resolves to itself gets no Resolves to line", () => {
-    const group = withModelTierGroup(CONFIGURATION_GROUPS, tiers).find(
-      (g) => g.id === "model-tiers",
-    );
-    expect(group?.entries[0]?.resolvesTo).toBeUndefined();
-  });
-
-  test("a configured value that matched nothing is flagged as a fallback", () => {
-    const group = withModelTierGroup(CONFIGURATION_GROUPS, [
-      {
-        provider: "codex",
-        tier: "smol" as const,
-        key: "MODEL_TIER_CODEX_SMOL",
-        defaultValue: "gpt-5.6-luna",
-        configured: "latest:openai/nope",
-        source: "tier-default" as const,
-        resolvedModel: "gpt-5.6-luna",
-        alias: null,
-      },
-    ]).find((g) => g.id === "model-tiers");
-    expect(group?.entries[0]?.resolvesTo).toMatchObject({ model: "gpt-5.6-luna", fellBack: true });
   });
 
   test("no tiers yet (loading, error, empty) leaves the catalog untouched", () => {

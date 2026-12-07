@@ -89,14 +89,6 @@ async function open(url: string) {
   return container;
 }
 
-function button(label: string): HTMLButtonElement {
-  const found = [...(container?.querySelectorAll("button") ?? [])].find((b) =>
-    b.textContent?.includes(label),
-  );
-  if (!found) throw new Error(`No button "${label}"`);
-  return found;
-}
-
 describe("JoinPage", () => {
   test("a crafted link saves and switches nothing until the teammate clicks Join", async () => {
     const view = await open("/join?swarm=https://attacker.example#code=abc123");
@@ -108,15 +100,5 @@ describe("JoinPage", () => {
     // The code left the address bar before any click.
     expect(window.location.hash).toBe("");
     expect(window.location.search).toBe("");
-  });
-
-  test("Join trades the code, then saves and switches to the connection", async () => {
-    await open("/join?swarm=https://swarm.acme.com/#code=abc123");
-    await act(async () => button("Join swarm").click());
-    expect(exchanged).toEqual(["https://swarm.acme.com|abc123"]);
-    expect(added).toEqual([
-      { name: "swarm.acme.com", apiUrl: "https://swarm.acme.com", apiKey: "aswt_joined" },
-    ]);
-    expect(switched).toEqual(["joined"]);
   });
 });

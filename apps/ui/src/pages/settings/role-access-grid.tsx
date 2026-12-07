@@ -17,6 +17,11 @@ import { cn } from "@/lib/utils";
 
 const LEVEL_LABEL: Record<RbacLevel, string> = { none: "None", view: "View", manage: "Manage" };
 
+/** What a level grants that its label does not say, per area id. */
+const AREA_HELP: Record<string, string> = {
+  approvals: "Manage can also cancel any approval request.",
+};
+
 /** One area: its level, and its pages when it has more than one. */
 function AreaRow({
   area,
@@ -36,6 +41,7 @@ function AreaRow({
   const open = tunable && (expanded || noPage);
   const shown = area.pages.filter((page) => access.sections.includes(page)).length;
   const id = `role-area-${area.id}`;
+  const help = AREA_HELP[area.id];
 
   return (
     <li className="space-y-2 py-2.5 first:pt-0 last:pb-0">
@@ -93,6 +99,7 @@ function AreaRow({
           ))}
         </fieldset>
       </AnimatedReveal>
+      {help ? <p className="text-xs text-muted-foreground">{help}</p> : null}
       {noPage ? (
         <p className="text-xs text-status-error-strong">Keep at least one page, or set None.</p>
       ) : null}

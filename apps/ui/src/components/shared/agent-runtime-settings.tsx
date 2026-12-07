@@ -147,9 +147,7 @@ function configuredValue(
   return configs?.find((config) => config.key === key)?.value ?? "";
 }
 
-export function configuredAcpCommand(
-  configs: { key: string; value: string }[] | undefined,
-): string {
+function configuredAcpCommand(configs: { key: string; value: string }[] | undefined): string {
   return configuredValue(configs, "ACP_TARGET_COMMAND") || configuredValue(configs, "ACP_COMMAND");
 }
 

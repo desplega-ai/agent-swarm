@@ -2057,6 +2057,1017 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/approval-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List approval requests with optional filters
+         * @description Returns full approval requests by default. Pass `fields=slim` for the list-view shape: `questions`, `approvers`, `responses`, `resolutionReason` and `notificationChannels` are dropped and `questionCount` is added, plus `viewerCanRespond` on pending rows. Fetch one request in full via `GET /api/approval-requests/{id}`.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    status?: string;
+                    workflowRunId?: string;
+                    limit?: number | null;
+                    fields?: "full" | "slim";
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description List of approval requests */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            approvalRequests: {
+                                id: string;
+                                title: string;
+                                questions: {
+                                    id: string;
+                                    /** @enum {string} */
+                                    type: "approval" | "text" | "single-select" | "multi-select" | "boolean" | "config";
+                                    label: string;
+                                    required?: boolean;
+                                    description?: string;
+                                    placeholder?: string;
+                                    multiline?: boolean;
+                                    options?: {
+                                        value: string;
+                                        label: string;
+                                        description?: string;
+                                    }[];
+                                    minSelections?: number;
+                                    maxSelections?: number;
+                                    /** @description Select questions only: also offer "Other" with a free-text answer, stored as the typed string (one extra entry in a multi-select array) */
+                                    allowOther?: boolean;
+                                    defaultValue?: boolean;
+                                    /** @description Config question settings. Answers are written to swarm_config and replaced by a result that never holds a secret value. */
+                                    config?: {
+                                        /** @description The swarm config key to set, e.g. BITBUCKET_TOKEN */
+                                        key: string;
+                                        /**
+                                         * @description Config scope the value is written to
+                                         * @enum {string}
+                                         */
+                                        scope: "global" | "agent" | "repo";
+                                        /** @description Agent or repo id for agent/repo scope. From request-human-input, agent scope defaults to the calling agent; pass it explicitly when asking on behalf of another agent. */
+                                        scopeId?: string;
+                                        /** @description Store encrypted and never show the value (default true). An existing secret row always stays secret. */
+                                        isSecret?: boolean;
+                                        /**
+                                         * Format: uri
+                                         * @description Link shown next to the field, e.g. where to create the token
+                                         */
+                                        helpUrl?: string;
+                                        /** @description Allowed values for a non-secret key, rendered as a choice */
+                                        options?: {
+                                            value: string;
+                                            label: string;
+                                            description?: string;
+                                        }[];
+                                        /** @description Prefilled value for a non-secret key */
+                                        defaultValue?: string;
+                                    };
+                                }[];
+                                workflowRunId: string | null;
+                                workflowRunStepId: string | null;
+                                sourceTaskId: string | null;
+                                approvers: {
+                                    users?: string[];
+                                    /** @description RBAC role names. Users also need approval.respond. */
+                                    roles?: string[];
+                                    policy: "any" | "all" | {
+                                        min: number;
+                                    };
+                                };
+                                /** @enum {string} */
+                                status: "pending" | "approved" | "rejected" | "timeout" | "cancelled";
+                                responses: {
+                                    [key: string]: unknown;
+                                } | null;
+                                /** @description Every accepted answer, in order. A request with an `all` or `{ min: N }` policy stays pending until enough approve. */
+                                approvals: {
+                                    /** @description Who answered, from the credential: a user id, or `operator` for the shared key. */
+                                    responder: string;
+                                    approved: boolean;
+                                    responses: {
+                                        [key: string]: unknown;
+                                    };
+                                    /** @description The `respondedBy` the client sent. Unverified; display only. */
+                                    claimedRespondedBy?: string;
+                                    respondedAt: string;
+                                    /** @description Set when the answer came from a chat button: the channel and the platform user. */
+                                    via?: {
+                                        channel: string;
+                                        platformUserId: string;
+                                    };
+                                }[] | null;
+                                /** @description Quorum progress while the request is pending; null once it is resolved. */
+                                approvalProgress: {
+                                    /** @description Approvals that count toward the policy so far. */
+                                    approved: number;
+                                    /** @description Approvals the policy needs before the request resolves. */
+                                    required: number;
+                                } | null;
+                                /** @description Whether the caller is eligible to answer a pending request. */
+                                viewerCanRespond?: boolean;
+                                /** @description Who resolved the request, from the credential: a user id, `operator` for the shared key, or an agent id for a cancellation. */
+                                resolvedBy: string | null;
+                                resolvedAt: string | null;
+                                resolutionReason: string | null;
+                                timeoutSeconds: number | null;
+                                expiresAt: string | null;
+                                notificationChannels: {
+                                    /** @enum {string} */
+                                    channel: "slack" | "email" | "telegram";
+                                    target: string;
+                                    messageTs?: string;
+                                    /** @description Telegram: the Chat SDK thread the card was posted in. */
+                                    threadId?: string;
+                                    /** @description Telegram: the card's message id. */
+                                    messageId?: string;
+                                }[] | null;
+                                createdBy?: string;
+                                createdAt: string;
+                                updatedAt: string;
+                                /** @description Live state of each config question's key, by question id. Read at request time and never stored. `value` appears only for non-secret keys. */
+                                configState?: {
+                                    [key: string]: {
+                                        exists: boolean;
+                                        isSecret: boolean;
+                                        updatedAt: string | null;
+                                        /** @description Current value; present only for non-secret rows */
+                                        value?: string;
+                                    };
+                                };
+                            }[] | {
+                                id: string;
+                                title: string;
+                                workflowRunId: string | null;
+                                workflowRunStepId: string | null;
+                                sourceTaskId: string | null;
+                                /** @enum {string} */
+                                status: "pending" | "approved" | "rejected" | "timeout" | "cancelled";
+                                /** @description Quorum progress while the request is pending; null once it is resolved. */
+                                approvalProgress: {
+                                    /** @description Approvals that count toward the policy so far. */
+                                    approved: number;
+                                    /** @description Approvals the policy needs before the request resolves. */
+                                    required: number;
+                                } | null;
+                                /** @description Who resolved the request, from the credential: a user id, `operator` for the shared key, or an agent id for a cancellation. */
+                                resolvedBy: string | null;
+                                resolvedAt: string | null;
+                                timeoutSeconds: number | null;
+                                expiresAt: string | null;
+                                createdBy?: string;
+                                createdAt: string;
+                                updatedAt: string;
+                                questionCount: number;
+                                /** @description Pending rows only: whether the caller may answer, by the same rule as the respond route (a listed user or role, or no users and roles listed). */
+                                viewerCanRespond?: boolean;
+                            }[];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Create a new approval request */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        title: string;
+                        /** @description A request with a `config` question needs `approvers.policy: "any"`. The answer is written to swarm_config; the request stores only `{ key, scope, scopeId, isSecret, status, updatedAt }` (plus `value` for non-secret keys). */
+                        questions: {
+                            id: string;
+                            /** @enum {string} */
+                            type: "approval" | "text" | "single-select" | "multi-select" | "boolean" | "config";
+                            label?: string;
+                            /** @default true */
+                            required?: boolean;
+                            description?: string;
+                            placeholder?: string;
+                            multiline?: boolean;
+                            options?: {
+                                value: string;
+                                label: string;
+                                description?: string;
+                            }[];
+                            minSelections?: number;
+                            maxSelections?: number;
+                            /** @description Select questions only: also offer "Other" with a free-text answer, stored as the typed string (one extra entry in a multi-select array) */
+                            allowOther?: boolean;
+                            defaultValue?: boolean;
+                            /** @description Config question settings. Answers are written to swarm_config and replaced by a result that never holds a secret value. */
+                            config?: {
+                                /** @description The swarm config key to set, e.g. BITBUCKET_TOKEN */
+                                key: string;
+                                /**
+                                 * @description Config scope the value is written to
+                                 * @enum {string}
+                                 */
+                                scope: "global" | "agent" | "repo";
+                                /** @description Agent or repo id for agent/repo scope. From request-human-input, agent scope defaults to the calling agent; pass it explicitly when asking on behalf of another agent. */
+                                scopeId?: string;
+                                /** @description Store encrypted and never show the value (default true). An existing secret row always stays secret. */
+                                isSecret?: boolean;
+                                /**
+                                 * Format: uri
+                                 * @description Link shown next to the field, e.g. where to create the token
+                                 */
+                                helpUrl?: string;
+                                /** @description Allowed values for a non-secret key, rendered as a choice */
+                                options?: {
+                                    value: string;
+                                    label: string;
+                                    description?: string;
+                                }[];
+                                /** @description Prefilled value for a non-secret key */
+                                defaultValue?: string;
+                            };
+                        }[];
+                        approvers: {
+                            users?: string[];
+                            roles?: string[];
+                            policy: "any" | "all" | {
+                                min: number;
+                            };
+                        };
+                        /** Format: uuid */
+                        workflowRunId?: string;
+                        /** Format: uuid */
+                        workflowRunStepId?: string;
+                        /** Format: uuid */
+                        sourceTaskId?: string;
+                        /** @description Seconds until the request expires. After that the request becomes 'timeout' and you get a hitl-follow-up task. A request with no timeout is cancelled after APPROVAL_REQUEST_AUTO_CANCELLATION_DAYS days (default 7). */
+                        timeoutSeconds?: number;
+                        /** @description Where to announce the request. A Slack target (channel or user ID) gets a card with the title, the questions and a link to the dashboard page that answers it. Slack targets need a lead agent caller (403 otherwise). Email is not supported yet and is skipped. */
+                        notifications?: {
+                            /** @enum {string} */
+                            channel: "slack" | "email" | "telegram";
+                            target: string;
+                        }[];
+                    };
+                };
+            };
+            responses: {
+                /** @description Approval request created */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            approvalRequest: {
+                                id: string;
+                                title: string;
+                                questions: {
+                                    id: string;
+                                    /** @enum {string} */
+                                    type: "approval" | "text" | "single-select" | "multi-select" | "boolean" | "config";
+                                    label: string;
+                                    required?: boolean;
+                                    description?: string;
+                                    placeholder?: string;
+                                    multiline?: boolean;
+                                    options?: {
+                                        value: string;
+                                        label: string;
+                                        description?: string;
+                                    }[];
+                                    minSelections?: number;
+                                    maxSelections?: number;
+                                    /** @description Select questions only: also offer "Other" with a free-text answer, stored as the typed string (one extra entry in a multi-select array) */
+                                    allowOther?: boolean;
+                                    defaultValue?: boolean;
+                                    /** @description Config question settings. Answers are written to swarm_config and replaced by a result that never holds a secret value. */
+                                    config?: {
+                                        /** @description The swarm config key to set, e.g. BITBUCKET_TOKEN */
+                                        key: string;
+                                        /**
+                                         * @description Config scope the value is written to
+                                         * @enum {string}
+                                         */
+                                        scope: "global" | "agent" | "repo";
+                                        /** @description Agent or repo id for agent/repo scope. From request-human-input, agent scope defaults to the calling agent; pass it explicitly when asking on behalf of another agent. */
+                                        scopeId?: string;
+                                        /** @description Store encrypted and never show the value (default true). An existing secret row always stays secret. */
+                                        isSecret?: boolean;
+                                        /**
+                                         * Format: uri
+                                         * @description Link shown next to the field, e.g. where to create the token
+                                         */
+                                        helpUrl?: string;
+                                        /** @description Allowed values for a non-secret key, rendered as a choice */
+                                        options?: {
+                                            value: string;
+                                            label: string;
+                                            description?: string;
+                                        }[];
+                                        /** @description Prefilled value for a non-secret key */
+                                        defaultValue?: string;
+                                    };
+                                }[];
+                                workflowRunId: string | null;
+                                workflowRunStepId: string | null;
+                                sourceTaskId: string | null;
+                                approvers: {
+                                    users?: string[];
+                                    /** @description RBAC role names. Users also need approval.respond. */
+                                    roles?: string[];
+                                    policy: "any" | "all" | {
+                                        min: number;
+                                    };
+                                };
+                                /** @enum {string} */
+                                status: "pending" | "approved" | "rejected" | "timeout" | "cancelled";
+                                responses: {
+                                    [key: string]: unknown;
+                                } | null;
+                                /** @description Every accepted answer, in order. A request with an `all` or `{ min: N }` policy stays pending until enough approve. */
+                                approvals: {
+                                    /** @description Who answered, from the credential: a user id, or `operator` for the shared key. */
+                                    responder: string;
+                                    approved: boolean;
+                                    responses: {
+                                        [key: string]: unknown;
+                                    };
+                                    /** @description The `respondedBy` the client sent. Unverified; display only. */
+                                    claimedRespondedBy?: string;
+                                    respondedAt: string;
+                                    /** @description Set when the answer came from a chat button: the channel and the platform user. */
+                                    via?: {
+                                        channel: string;
+                                        platformUserId: string;
+                                    };
+                                }[] | null;
+                                /** @description Quorum progress while the request is pending; null once it is resolved. */
+                                approvalProgress: {
+                                    /** @description Approvals that count toward the policy so far. */
+                                    approved: number;
+                                    /** @description Approvals the policy needs before the request resolves. */
+                                    required: number;
+                                } | null;
+                                /** @description Whether the caller is eligible to answer a pending request. */
+                                viewerCanRespond?: boolean;
+                                /** @description Who resolved the request, from the credential: a user id, `operator` for the shared key, or an agent id for a cancellation. */
+                                resolvedBy: string | null;
+                                resolvedAt: string | null;
+                                resolutionReason: string | null;
+                                timeoutSeconds: number | null;
+                                expiresAt: string | null;
+                                notificationChannels: {
+                                    /** @enum {string} */
+                                    channel: "slack" | "email" | "telegram";
+                                    target: string;
+                                    messageTs?: string;
+                                    /** @description Telegram: the Chat SDK thread the card was posted in. */
+                                    threadId?: string;
+                                    /** @description Telegram: the card's message id. */
+                                    messageId?: string;
+                                }[] | null;
+                                createdBy?: string;
+                                createdAt: string;
+                                updatedAt: string;
+                                /** @description Live state of each config question's key, by question id. Read at request time and never stored. `value` appears only for non-secret keys. */
+                                configState?: {
+                                    [key: string]: {
+                                        exists: boolean;
+                                        isSecret: boolean;
+                                        updatedAt: string | null;
+                                        /** @description Current value; present only for non-secret rows */
+                                        value?: string;
+                                    };
+                                };
+                            };
+                            /** @description Listed roles that cannot respond. */
+                            warnings?: string[];
+                        };
+                    };
+                };
+                /** @description Validation error */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Slack notifications require a lead agent */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/approval-requests/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get approval request details
+         * @description Includes `configState` when the request has `config` questions: the live state of each target key, read now.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Approval request details */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            approvalRequest: {
+                                id: string;
+                                title: string;
+                                questions: {
+                                    id: string;
+                                    /** @enum {string} */
+                                    type: "approval" | "text" | "single-select" | "multi-select" | "boolean" | "config";
+                                    label: string;
+                                    required?: boolean;
+                                    description?: string;
+                                    placeholder?: string;
+                                    multiline?: boolean;
+                                    options?: {
+                                        value: string;
+                                        label: string;
+                                        description?: string;
+                                    }[];
+                                    minSelections?: number;
+                                    maxSelections?: number;
+                                    /** @description Select questions only: also offer "Other" with a free-text answer, stored as the typed string (one extra entry in a multi-select array) */
+                                    allowOther?: boolean;
+                                    defaultValue?: boolean;
+                                    /** @description Config question settings. Answers are written to swarm_config and replaced by a result that never holds a secret value. */
+                                    config?: {
+                                        /** @description The swarm config key to set, e.g. BITBUCKET_TOKEN */
+                                        key: string;
+                                        /**
+                                         * @description Config scope the value is written to
+                                         * @enum {string}
+                                         */
+                                        scope: "global" | "agent" | "repo";
+                                        /** @description Agent or repo id for agent/repo scope. From request-human-input, agent scope defaults to the calling agent; pass it explicitly when asking on behalf of another agent. */
+                                        scopeId?: string;
+                                        /** @description Store encrypted and never show the value (default true). An existing secret row always stays secret. */
+                                        isSecret?: boolean;
+                                        /**
+                                         * Format: uri
+                                         * @description Link shown next to the field, e.g. where to create the token
+                                         */
+                                        helpUrl?: string;
+                                        /** @description Allowed values for a non-secret key, rendered as a choice */
+                                        options?: {
+                                            value: string;
+                                            label: string;
+                                            description?: string;
+                                        }[];
+                                        /** @description Prefilled value for a non-secret key */
+                                        defaultValue?: string;
+                                    };
+                                }[];
+                                workflowRunId: string | null;
+                                workflowRunStepId: string | null;
+                                sourceTaskId: string | null;
+                                approvers: {
+                                    users?: string[];
+                                    /** @description RBAC role names. Users also need approval.respond. */
+                                    roles?: string[];
+                                    policy: "any" | "all" | {
+                                        min: number;
+                                    };
+                                };
+                                /** @enum {string} */
+                                status: "pending" | "approved" | "rejected" | "timeout" | "cancelled";
+                                responses: {
+                                    [key: string]: unknown;
+                                } | null;
+                                /** @description Every accepted answer, in order. A request with an `all` or `{ min: N }` policy stays pending until enough approve. */
+                                approvals: {
+                                    /** @description Who answered, from the credential: a user id, or `operator` for the shared key. */
+                                    responder: string;
+                                    approved: boolean;
+                                    responses: {
+                                        [key: string]: unknown;
+                                    };
+                                    /** @description The `respondedBy` the client sent. Unverified; display only. */
+                                    claimedRespondedBy?: string;
+                                    respondedAt: string;
+                                    /** @description Set when the answer came from a chat button: the channel and the platform user. */
+                                    via?: {
+                                        channel: string;
+                                        platformUserId: string;
+                                    };
+                                }[] | null;
+                                /** @description Quorum progress while the request is pending; null once it is resolved. */
+                                approvalProgress: {
+                                    /** @description Approvals that count toward the policy so far. */
+                                    approved: number;
+                                    /** @description Approvals the policy needs before the request resolves. */
+                                    required: number;
+                                } | null;
+                                /** @description Whether the caller is eligible to answer a pending request. */
+                                viewerCanRespond?: boolean;
+                                /** @description Who resolved the request, from the credential: a user id, `operator` for the shared key, or an agent id for a cancellation. */
+                                resolvedBy: string | null;
+                                resolvedAt: string | null;
+                                resolutionReason: string | null;
+                                timeoutSeconds: number | null;
+                                expiresAt: string | null;
+                                notificationChannels: {
+                                    /** @enum {string} */
+                                    channel: "slack" | "email" | "telegram";
+                                    target: string;
+                                    messageTs?: string;
+                                    /** @description Telegram: the Chat SDK thread the card was posted in. */
+                                    threadId?: string;
+                                    /** @description Telegram: the card's message id. */
+                                    messageId?: string;
+                                }[] | null;
+                                createdBy?: string;
+                                createdAt: string;
+                                updatedAt: string;
+                                /** @description Live state of each config question's key, by question id. Read at request time and never stored. `value` appears only for non-secret keys. */
+                                configState?: {
+                                    [key: string]: {
+                                        exists: boolean;
+                                        isSecret: boolean;
+                                        updatedAt: string | null;
+                                        /** @description Current value; present only for non-secret rows */
+                                        value?: string;
+                                    };
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/approval-requests/{id}/respond": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Submit a response to an approval request
+         * @description Only a person may answer: a user token, a page session signed for a user, or the shared key with no agent identity (recorded as `operator`). The responder is taken from the credential. When the request lists `approvers.users` or `approvers.roles`, a user must match a listed user or RBAC role and hold the approval.respond permission. A rejection resolves the request at once; approvals resolve it when the `any`, `all` or `{ min: N }` policy is met, and until then it stays pending with the answer recorded in `approvals`. A `config` question takes `{ action: "set", value }`, `{ action: "keep" }` (key must exist) or `{ action: "skip" }` (optional questions only); `set` also needs the config write permission. The value is written only when the request is approved, and the stored answer is the result, never a secret value.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        responses: {
+                            [key: string]: unknown;
+                        };
+                        /** @description Unverified display name. Stored as `claimedRespondedBy` on the answer; never used as the responder. */
+                        respondedBy?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Response recorded. `status` stays `pending` while the policy needs more approvals. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            approvalRequest: {
+                                id: string;
+                                title: string;
+                                questions: {
+                                    id: string;
+                                    /** @enum {string} */
+                                    type: "approval" | "text" | "single-select" | "multi-select" | "boolean" | "config";
+                                    label: string;
+                                    required?: boolean;
+                                    description?: string;
+                                    placeholder?: string;
+                                    multiline?: boolean;
+                                    options?: {
+                                        value: string;
+                                        label: string;
+                                        description?: string;
+                                    }[];
+                                    minSelections?: number;
+                                    maxSelections?: number;
+                                    /** @description Select questions only: also offer "Other" with a free-text answer, stored as the typed string (one extra entry in a multi-select array) */
+                                    allowOther?: boolean;
+                                    defaultValue?: boolean;
+                                    /** @description Config question settings. Answers are written to swarm_config and replaced by a result that never holds a secret value. */
+                                    config?: {
+                                        /** @description The swarm config key to set, e.g. BITBUCKET_TOKEN */
+                                        key: string;
+                                        /**
+                                         * @description Config scope the value is written to
+                                         * @enum {string}
+                                         */
+                                        scope: "global" | "agent" | "repo";
+                                        /** @description Agent or repo id for agent/repo scope. From request-human-input, agent scope defaults to the calling agent; pass it explicitly when asking on behalf of another agent. */
+                                        scopeId?: string;
+                                        /** @description Store encrypted and never show the value (default true). An existing secret row always stays secret. */
+                                        isSecret?: boolean;
+                                        /**
+                                         * Format: uri
+                                         * @description Link shown next to the field, e.g. where to create the token
+                                         */
+                                        helpUrl?: string;
+                                        /** @description Allowed values for a non-secret key, rendered as a choice */
+                                        options?: {
+                                            value: string;
+                                            label: string;
+                                            description?: string;
+                                        }[];
+                                        /** @description Prefilled value for a non-secret key */
+                                        defaultValue?: string;
+                                    };
+                                }[];
+                                workflowRunId: string | null;
+                                workflowRunStepId: string | null;
+                                sourceTaskId: string | null;
+                                approvers: {
+                                    users?: string[];
+                                    /** @description RBAC role names. Users also need approval.respond. */
+                                    roles?: string[];
+                                    policy: "any" | "all" | {
+                                        min: number;
+                                    };
+                                };
+                                /** @enum {string} */
+                                status: "pending" | "approved" | "rejected" | "timeout" | "cancelled";
+                                responses: {
+                                    [key: string]: unknown;
+                                } | null;
+                                /** @description Every accepted answer, in order. A request with an `all` or `{ min: N }` policy stays pending until enough approve. */
+                                approvals: {
+                                    /** @description Who answered, from the credential: a user id, or `operator` for the shared key. */
+                                    responder: string;
+                                    approved: boolean;
+                                    responses: {
+                                        [key: string]: unknown;
+                                    };
+                                    /** @description The `respondedBy` the client sent. Unverified; display only. */
+                                    claimedRespondedBy?: string;
+                                    respondedAt: string;
+                                    /** @description Set when the answer came from a chat button: the channel and the platform user. */
+                                    via?: {
+                                        channel: string;
+                                        platformUserId: string;
+                                    };
+                                }[] | null;
+                                /** @description Quorum progress while the request is pending; null once it is resolved. */
+                                approvalProgress: {
+                                    /** @description Approvals that count toward the policy so far. */
+                                    approved: number;
+                                    /** @description Approvals the policy needs before the request resolves. */
+                                    required: number;
+                                } | null;
+                                /** @description Whether the caller is eligible to answer a pending request. */
+                                viewerCanRespond?: boolean;
+                                /** @description Who resolved the request, from the credential: a user id, `operator` for the shared key, or an agent id for a cancellation. */
+                                resolvedBy: string | null;
+                                resolvedAt: string | null;
+                                resolutionReason: string | null;
+                                timeoutSeconds: number | null;
+                                expiresAt: string | null;
+                                notificationChannels: {
+                                    /** @enum {string} */
+                                    channel: "slack" | "email" | "telegram";
+                                    target: string;
+                                    messageTs?: string;
+                                    /** @description Telegram: the Chat SDK thread the card was posted in. */
+                                    threadId?: string;
+                                    /** @description Telegram: the card's message id. */
+                                    messageId?: string;
+                                }[] | null;
+                                createdBy?: string;
+                                createdAt: string;
+                                updatedAt: string;
+                                /** @description Live state of each config question's key, by question id. Read at request time and never stored. `value` appears only for non-secret keys. */
+                                configState?: {
+                                    [key: string]: {
+                                        exists: boolean;
+                                        isSecret: boolean;
+                                        updatedAt: string | null;
+                                        /** @description Current value; present only for non-secret rows */
+                                        value?: string;
+                                    };
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Validation error */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Caller is an agent, or is not one of the request's approvers */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Already resolved, or this responder already answered */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/approval-requests/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel a pending approval request */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        reason?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Request cancelled, or already cancelled. A request that gates a running or waiting workflow run cancels that run too. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            approvalRequest: {
+                                id: string;
+                                title: string;
+                                questions: {
+                                    id: string;
+                                    /** @enum {string} */
+                                    type: "approval" | "text" | "single-select" | "multi-select" | "boolean" | "config";
+                                    label: string;
+                                    required?: boolean;
+                                    description?: string;
+                                    placeholder?: string;
+                                    multiline?: boolean;
+                                    options?: {
+                                        value: string;
+                                        label: string;
+                                        description?: string;
+                                    }[];
+                                    minSelections?: number;
+                                    maxSelections?: number;
+                                    /** @description Select questions only: also offer "Other" with a free-text answer, stored as the typed string (one extra entry in a multi-select array) */
+                                    allowOther?: boolean;
+                                    defaultValue?: boolean;
+                                    /** @description Config question settings. Answers are written to swarm_config and replaced by a result that never holds a secret value. */
+                                    config?: {
+                                        /** @description The swarm config key to set, e.g. BITBUCKET_TOKEN */
+                                        key: string;
+                                        /**
+                                         * @description Config scope the value is written to
+                                         * @enum {string}
+                                         */
+                                        scope: "global" | "agent" | "repo";
+                                        /** @description Agent or repo id for agent/repo scope. From request-human-input, agent scope defaults to the calling agent; pass it explicitly when asking on behalf of another agent. */
+                                        scopeId?: string;
+                                        /** @description Store encrypted and never show the value (default true). An existing secret row always stays secret. */
+                                        isSecret?: boolean;
+                                        /**
+                                         * Format: uri
+                                         * @description Link shown next to the field, e.g. where to create the token
+                                         */
+                                        helpUrl?: string;
+                                        /** @description Allowed values for a non-secret key, rendered as a choice */
+                                        options?: {
+                                            value: string;
+                                            label: string;
+                                            description?: string;
+                                        }[];
+                                        /** @description Prefilled value for a non-secret key */
+                                        defaultValue?: string;
+                                    };
+                                }[];
+                                workflowRunId: string | null;
+                                workflowRunStepId: string | null;
+                                sourceTaskId: string | null;
+                                approvers: {
+                                    users?: string[];
+                                    /** @description RBAC role names. Users also need approval.respond. */
+                                    roles?: string[];
+                                    policy: "any" | "all" | {
+                                        min: number;
+                                    };
+                                };
+                                /** @enum {string} */
+                                status: "pending" | "approved" | "rejected" | "timeout" | "cancelled";
+                                responses: {
+                                    [key: string]: unknown;
+                                } | null;
+                                /** @description Every accepted answer, in order. A request with an `all` or `{ min: N }` policy stays pending until enough approve. */
+                                approvals: {
+                                    /** @description Who answered, from the credential: a user id, or `operator` for the shared key. */
+                                    responder: string;
+                                    approved: boolean;
+                                    responses: {
+                                        [key: string]: unknown;
+                                    };
+                                    /** @description The `respondedBy` the client sent. Unverified; display only. */
+                                    claimedRespondedBy?: string;
+                                    respondedAt: string;
+                                    /** @description Set when the answer came from a chat button: the channel and the platform user. */
+                                    via?: {
+                                        channel: string;
+                                        platformUserId: string;
+                                    };
+                                }[] | null;
+                                /** @description Quorum progress while the request is pending; null once it is resolved. */
+                                approvalProgress: {
+                                    /** @description Approvals that count toward the policy so far. */
+                                    approved: number;
+                                    /** @description Approvals the policy needs before the request resolves. */
+                                    required: number;
+                                } | null;
+                                /** @description Whether the caller is eligible to answer a pending request. */
+                                viewerCanRespond?: boolean;
+                                /** @description Who resolved the request, from the credential: a user id, `operator` for the shared key, or an agent id for a cancellation. */
+                                resolvedBy: string | null;
+                                resolvedAt: string | null;
+                                resolutionReason: string | null;
+                                timeoutSeconds: number | null;
+                                expiresAt: string | null;
+                                notificationChannels: {
+                                    /** @enum {string} */
+                                    channel: "slack" | "email" | "telegram";
+                                    target: string;
+                                    messageTs?: string;
+                                    /** @description Telegram: the Chat SDK thread the card was posted in. */
+                                    threadId?: string;
+                                    /** @description Telegram: the card's message id. */
+                                    messageId?: string;
+                                }[] | null;
+                                createdBy?: string;
+                                createdAt: string;
+                                updatedAt: string;
+                                /** @description Live state of each config question's key, by question id. Read at request time and never stored. `value` appears only for non-secret keys. */
+                                configState?: {
+                                    [key: string]: {
+                                        exists: boolean;
+                                        isSecret: boolean;
+                                        updatedAt: string | null;
+                                        /** @description Current value; present only for non-secret rows */
+                                        value?: string;
+                                    };
+                                };
+                            };
+                            alreadyCancelled: boolean;
+                            runCancelled: boolean;
+                        };
+                    };
+                };
+                /** @description Caller may not cancel this request */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Already resolved with approved, rejected, or timeout, or its expiresAt passed */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/db-query": {
         parameters: {
             query?: never;
@@ -3118,7 +4129,10 @@ export interface paths {
         /** Delete active session by task ID */
         delete: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Optional runner session ID guard so a finishing prior attempt cannot delete a newer reopened attempt's active session. */
+                    runnerSessionId?: string;
+                };
                 header?: never;
                 path: {
                     taskId: string;
@@ -4836,997 +5850,6 @@ export interface paths {
         };
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/approval-requests": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List approval requests with optional filters
-         * @description Returns full approval requests by default. Pass `fields=slim` for the list-view shape: `questions`, `approvers`, `responses`, `resolutionReason` and `notificationChannels` are dropped and `questionCount` is added, plus `viewerCanRespond` on pending rows. Fetch one request in full via `GET /api/approval-requests/{id}`.
-         */
-        get: {
-            parameters: {
-                query?: {
-                    status?: string;
-                    workflowRunId?: string;
-                    limit?: number | null;
-                    fields?: "full" | "slim";
-                };
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description List of approval requests */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            approvalRequests: {
-                                id: string;
-                                title: string;
-                                questions: {
-                                    id: string;
-                                    /** @enum {string} */
-                                    type: "approval" | "text" | "single-select" | "multi-select" | "boolean" | "config";
-                                    label: string;
-                                    required?: boolean;
-                                    description?: string;
-                                    placeholder?: string;
-                                    multiline?: boolean;
-                                    options?: {
-                                        value: string;
-                                        label: string;
-                                        description?: string;
-                                    }[];
-                                    minSelections?: number;
-                                    maxSelections?: number;
-                                    /** @description Select questions only: also offer "Other" with a free-text answer, stored as the typed string (one extra entry in a multi-select array) */
-                                    allowOther?: boolean;
-                                    defaultValue?: boolean;
-                                    /** @description Config question settings. Answers are written to swarm_config and replaced by a result that never holds a secret value. */
-                                    config?: {
-                                        /** @description The swarm config key to set, e.g. BITBUCKET_TOKEN */
-                                        key: string;
-                                        /**
-                                         * @description Config scope the value is written to
-                                         * @enum {string}
-                                         */
-                                        scope: "global" | "agent" | "repo";
-                                        /** @description Agent or repo id for agent/repo scope. From request-human-input, agent scope defaults to the calling agent; pass it explicitly when asking on behalf of another agent. */
-                                        scopeId?: string;
-                                        /** @description Store encrypted and never show the value (default true). An existing secret row always stays secret. */
-                                        isSecret?: boolean;
-                                        /**
-                                         * Format: uri
-                                         * @description Link shown next to the field, e.g. where to create the token
-                                         */
-                                        helpUrl?: string;
-                                        /** @description Allowed values for a non-secret key, rendered as a choice */
-                                        options?: {
-                                            value: string;
-                                            label: string;
-                                            description?: string;
-                                        }[];
-                                        /** @description Prefilled value for a non-secret key */
-                                        defaultValue?: string;
-                                    };
-                                }[];
-                                workflowRunId: string | null;
-                                workflowRunStepId: string | null;
-                                sourceTaskId: string | null;
-                                approvers: {
-                                    users?: string[];
-                                    /** @description RBAC role names. Users also need approval.respond. */
-                                    roles?: string[];
-                                    policy: "any" | "all" | {
-                                        min: number;
-                                    };
-                                };
-                                /** @enum {string} */
-                                status: "pending" | "approved" | "rejected" | "timeout" | "cancelled";
-                                responses: {
-                                    [key: string]: unknown;
-                                } | null;
-                                /** @description Every accepted answer, in order. A request with an `all` or `{ min: N }` policy stays pending until enough approve. */
-                                approvals: {
-                                    /** @description Who answered, from the credential: a user id, or `operator` for the shared key. */
-                                    responder: string;
-                                    approved: boolean;
-                                    responses: {
-                                        [key: string]: unknown;
-                                    };
-                                    /** @description The `respondedBy` the client sent. Unverified; display only. */
-                                    claimedRespondedBy?: string;
-                                    respondedAt: string;
-                                    /** @description Set when the answer came from a chat button: the channel and the platform user. */
-                                    via?: {
-                                        channel: string;
-                                        platformUserId: string;
-                                    };
-                                }[] | null;
-                                /** @description Quorum progress while the request is pending; null once it is resolved. */
-                                approvalProgress: {
-                                    /** @description Approvals that count toward the policy so far. */
-                                    approved: number;
-                                    /** @description Approvals the policy needs before the request resolves. */
-                                    required: number;
-                                } | null;
-                                /** @description Whether the caller is eligible to answer a pending request. */
-                                viewerCanRespond?: boolean;
-                                /** @description Who resolved the request, from the credential: a user id, `operator` for the shared key, or an agent id for a cancellation. */
-                                resolvedBy: string | null;
-                                resolvedAt: string | null;
-                                resolutionReason: string | null;
-                                timeoutSeconds: number | null;
-                                expiresAt: string | null;
-                                notificationChannels: {
-                                    /** @enum {string} */
-                                    channel: "slack" | "email";
-                                    target: string;
-                                    messageTs?: string;
-                                }[] | null;
-                                createdBy?: string;
-                                createdAt: string;
-                                updatedAt: string;
-                                /** @description Live state of each config question's key, by question id. Read at request time and never stored. `value` appears only for non-secret keys. */
-                                configState?: {
-                                    [key: string]: {
-                                        exists: boolean;
-                                        isSecret: boolean;
-                                        updatedAt: string | null;
-                                        /** @description Current value; present only for non-secret rows */
-                                        value?: string;
-                                    };
-                                };
-                            }[] | {
-                                id: string;
-                                title: string;
-                                workflowRunId: string | null;
-                                workflowRunStepId: string | null;
-                                sourceTaskId: string | null;
-                                /** @enum {string} */
-                                status: "pending" | "approved" | "rejected" | "timeout" | "cancelled";
-                                /** @description Quorum progress while the request is pending; null once it is resolved. */
-                                approvalProgress: {
-                                    /** @description Approvals that count toward the policy so far. */
-                                    approved: number;
-                                    /** @description Approvals the policy needs before the request resolves. */
-                                    required: number;
-                                } | null;
-                                /** @description Who resolved the request, from the credential: a user id, `operator` for the shared key, or an agent id for a cancellation. */
-                                resolvedBy: string | null;
-                                resolvedAt: string | null;
-                                timeoutSeconds: number | null;
-                                expiresAt: string | null;
-                                createdBy?: string;
-                                createdAt: string;
-                                updatedAt: string;
-                                questionCount: number;
-                                /** @description Pending rows only: whether the caller may answer, by the same rule as the respond route (a listed user or role, or no users and roles listed). */
-                                viewerCanRespond?: boolean;
-                            }[];
-                        };
-                    };
-                };
-            };
-        };
-        put?: never;
-        /** Create a new approval request */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: {
-                content: {
-                    "application/json": {
-                        title: string;
-                        /** @description A request with a `config` question needs `approvers.policy: "any"`. The answer is written to swarm_config; the request stores only `{ key, scope, scopeId, isSecret, status, updatedAt }` (plus `value` for non-secret keys). */
-                        questions: {
-                            id: string;
-                            /** @enum {string} */
-                            type: "approval" | "text" | "single-select" | "multi-select" | "boolean" | "config";
-                            label?: string;
-                            /** @default true */
-                            required?: boolean;
-                            description?: string;
-                            placeholder?: string;
-                            multiline?: boolean;
-                            options?: {
-                                value: string;
-                                label: string;
-                                description?: string;
-                            }[];
-                            minSelections?: number;
-                            maxSelections?: number;
-                            /** @description Select questions only: also offer "Other" with a free-text answer, stored as the typed string (one extra entry in a multi-select array) */
-                            allowOther?: boolean;
-                            defaultValue?: boolean;
-                            /** @description Config question settings. Answers are written to swarm_config and replaced by a result that never holds a secret value. */
-                            config?: {
-                                /** @description The swarm config key to set, e.g. BITBUCKET_TOKEN */
-                                key: string;
-                                /**
-                                 * @description Config scope the value is written to
-                                 * @enum {string}
-                                 */
-                                scope: "global" | "agent" | "repo";
-                                /** @description Agent or repo id for agent/repo scope. From request-human-input, agent scope defaults to the calling agent; pass it explicitly when asking on behalf of another agent. */
-                                scopeId?: string;
-                                /** @description Store encrypted and never show the value (default true). An existing secret row always stays secret. */
-                                isSecret?: boolean;
-                                /**
-                                 * Format: uri
-                                 * @description Link shown next to the field, e.g. where to create the token
-                                 */
-                                helpUrl?: string;
-                                /** @description Allowed values for a non-secret key, rendered as a choice */
-                                options?: {
-                                    value: string;
-                                    label: string;
-                                    description?: string;
-                                }[];
-                                /** @description Prefilled value for a non-secret key */
-                                defaultValue?: string;
-                            };
-                        }[];
-                        approvers: {
-                            users?: string[];
-                            roles?: string[];
-                            policy: "any" | "all" | {
-                                min: number;
-                            };
-                        };
-                        /** Format: uuid */
-                        workflowRunId?: string;
-                        /** Format: uuid */
-                        workflowRunStepId?: string;
-                        /** Format: uuid */
-                        sourceTaskId?: string;
-                        /** @description Seconds until the request expires. After that the request becomes 'timeout' and you get a hitl-follow-up task. A request with no timeout is cancelled after APPROVAL_REQUEST_AUTO_CANCELLATION_DAYS days (default 7). */
-                        timeoutSeconds?: number;
-                        /** @description Where to announce the request. A Slack target (channel or user ID) gets a card with the title, the questions and a link to the dashboard page that answers it. Slack targets need a lead agent caller (403 otherwise). Email is not supported yet and is skipped. */
-                        notifications?: {
-                            /** @enum {string} */
-                            channel: "slack" | "email";
-                            target: string;
-                        }[];
-                    };
-                };
-            };
-            responses: {
-                /** @description Approval request created */
-                201: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            approvalRequest: {
-                                id: string;
-                                title: string;
-                                questions: {
-                                    id: string;
-                                    /** @enum {string} */
-                                    type: "approval" | "text" | "single-select" | "multi-select" | "boolean" | "config";
-                                    label: string;
-                                    required?: boolean;
-                                    description?: string;
-                                    placeholder?: string;
-                                    multiline?: boolean;
-                                    options?: {
-                                        value: string;
-                                        label: string;
-                                        description?: string;
-                                    }[];
-                                    minSelections?: number;
-                                    maxSelections?: number;
-                                    /** @description Select questions only: also offer "Other" with a free-text answer, stored as the typed string (one extra entry in a multi-select array) */
-                                    allowOther?: boolean;
-                                    defaultValue?: boolean;
-                                    /** @description Config question settings. Answers are written to swarm_config and replaced by a result that never holds a secret value. */
-                                    config?: {
-                                        /** @description The swarm config key to set, e.g. BITBUCKET_TOKEN */
-                                        key: string;
-                                        /**
-                                         * @description Config scope the value is written to
-                                         * @enum {string}
-                                         */
-                                        scope: "global" | "agent" | "repo";
-                                        /** @description Agent or repo id for agent/repo scope. From request-human-input, agent scope defaults to the calling agent; pass it explicitly when asking on behalf of another agent. */
-                                        scopeId?: string;
-                                        /** @description Store encrypted and never show the value (default true). An existing secret row always stays secret. */
-                                        isSecret?: boolean;
-                                        /**
-                                         * Format: uri
-                                         * @description Link shown next to the field, e.g. where to create the token
-                                         */
-                                        helpUrl?: string;
-                                        /** @description Allowed values for a non-secret key, rendered as a choice */
-                                        options?: {
-                                            value: string;
-                                            label: string;
-                                            description?: string;
-                                        }[];
-                                        /** @description Prefilled value for a non-secret key */
-                                        defaultValue?: string;
-                                    };
-                                }[];
-                                workflowRunId: string | null;
-                                workflowRunStepId: string | null;
-                                sourceTaskId: string | null;
-                                approvers: {
-                                    users?: string[];
-                                    /** @description RBAC role names. Users also need approval.respond. */
-                                    roles?: string[];
-                                    policy: "any" | "all" | {
-                                        min: number;
-                                    };
-                                };
-                                /** @enum {string} */
-                                status: "pending" | "approved" | "rejected" | "timeout" | "cancelled";
-                                responses: {
-                                    [key: string]: unknown;
-                                } | null;
-                                /** @description Every accepted answer, in order. A request with an `all` or `{ min: N }` policy stays pending until enough approve. */
-                                approvals: {
-                                    /** @description Who answered, from the credential: a user id, or `operator` for the shared key. */
-                                    responder: string;
-                                    approved: boolean;
-                                    responses: {
-                                        [key: string]: unknown;
-                                    };
-                                    /** @description The `respondedBy` the client sent. Unverified; display only. */
-                                    claimedRespondedBy?: string;
-                                    respondedAt: string;
-                                    /** @description Set when the answer came from a chat button: the channel and the platform user. */
-                                    via?: {
-                                        channel: string;
-                                        platformUserId: string;
-                                    };
-                                }[] | null;
-                                /** @description Quorum progress while the request is pending; null once it is resolved. */
-                                approvalProgress: {
-                                    /** @description Approvals that count toward the policy so far. */
-                                    approved: number;
-                                    /** @description Approvals the policy needs before the request resolves. */
-                                    required: number;
-                                } | null;
-                                /** @description Whether the caller is eligible to answer a pending request. */
-                                viewerCanRespond?: boolean;
-                                /** @description Who resolved the request, from the credential: a user id, `operator` for the shared key, or an agent id for a cancellation. */
-                                resolvedBy: string | null;
-                                resolvedAt: string | null;
-                                resolutionReason: string | null;
-                                timeoutSeconds: number | null;
-                                expiresAt: string | null;
-                                notificationChannels: {
-                                    /** @enum {string} */
-                                    channel: "slack" | "email";
-                                    target: string;
-                                    messageTs?: string;
-                                }[] | null;
-                                createdBy?: string;
-                                createdAt: string;
-                                updatedAt: string;
-                                /** @description Live state of each config question's key, by question id. Read at request time and never stored. `value` appears only for non-secret keys. */
-                                configState?: {
-                                    [key: string]: {
-                                        exists: boolean;
-                                        isSecret: boolean;
-                                        updatedAt: string | null;
-                                        /** @description Current value; present only for non-secret rows */
-                                        value?: string;
-                                    };
-                                };
-                            };
-                            /** @description Listed roles that cannot respond. */
-                            warnings?: string[];
-                        };
-                    };
-                };
-                /** @description Validation error */
-                400: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-                /** @description Slack notifications require a lead agent */
-                403: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/approval-requests/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get approval request details
-         * @description Includes `configState` when the request has `config` questions: the live state of each target key, read now.
-         */
-        get: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    id: string;
-                };
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Approval request details */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            approvalRequest: {
-                                id: string;
-                                title: string;
-                                questions: {
-                                    id: string;
-                                    /** @enum {string} */
-                                    type: "approval" | "text" | "single-select" | "multi-select" | "boolean" | "config";
-                                    label: string;
-                                    required?: boolean;
-                                    description?: string;
-                                    placeholder?: string;
-                                    multiline?: boolean;
-                                    options?: {
-                                        value: string;
-                                        label: string;
-                                        description?: string;
-                                    }[];
-                                    minSelections?: number;
-                                    maxSelections?: number;
-                                    /** @description Select questions only: also offer "Other" with a free-text answer, stored as the typed string (one extra entry in a multi-select array) */
-                                    allowOther?: boolean;
-                                    defaultValue?: boolean;
-                                    /** @description Config question settings. Answers are written to swarm_config and replaced by a result that never holds a secret value. */
-                                    config?: {
-                                        /** @description The swarm config key to set, e.g. BITBUCKET_TOKEN */
-                                        key: string;
-                                        /**
-                                         * @description Config scope the value is written to
-                                         * @enum {string}
-                                         */
-                                        scope: "global" | "agent" | "repo";
-                                        /** @description Agent or repo id for agent/repo scope. From request-human-input, agent scope defaults to the calling agent; pass it explicitly when asking on behalf of another agent. */
-                                        scopeId?: string;
-                                        /** @description Store encrypted and never show the value (default true). An existing secret row always stays secret. */
-                                        isSecret?: boolean;
-                                        /**
-                                         * Format: uri
-                                         * @description Link shown next to the field, e.g. where to create the token
-                                         */
-                                        helpUrl?: string;
-                                        /** @description Allowed values for a non-secret key, rendered as a choice */
-                                        options?: {
-                                            value: string;
-                                            label: string;
-                                            description?: string;
-                                        }[];
-                                        /** @description Prefilled value for a non-secret key */
-                                        defaultValue?: string;
-                                    };
-                                }[];
-                                workflowRunId: string | null;
-                                workflowRunStepId: string | null;
-                                sourceTaskId: string | null;
-                                approvers: {
-                                    users?: string[];
-                                    /** @description RBAC role names. Users also need approval.respond. */
-                                    roles?: string[];
-                                    policy: "any" | "all" | {
-                                        min: number;
-                                    };
-                                };
-                                /** @enum {string} */
-                                status: "pending" | "approved" | "rejected" | "timeout" | "cancelled";
-                                responses: {
-                                    [key: string]: unknown;
-                                } | null;
-                                /** @description Every accepted answer, in order. A request with an `all` or `{ min: N }` policy stays pending until enough approve. */
-                                approvals: {
-                                    /** @description Who answered, from the credential: a user id, or `operator` for the shared key. */
-                                    responder: string;
-                                    approved: boolean;
-                                    responses: {
-                                        [key: string]: unknown;
-                                    };
-                                    /** @description The `respondedBy` the client sent. Unverified; display only. */
-                                    claimedRespondedBy?: string;
-                                    respondedAt: string;
-                                    /** @description Set when the answer came from a chat button: the channel and the platform user. */
-                                    via?: {
-                                        channel: string;
-                                        platformUserId: string;
-                                    };
-                                }[] | null;
-                                /** @description Quorum progress while the request is pending; null once it is resolved. */
-                                approvalProgress: {
-                                    /** @description Approvals that count toward the policy so far. */
-                                    approved: number;
-                                    /** @description Approvals the policy needs before the request resolves. */
-                                    required: number;
-                                } | null;
-                                /** @description Whether the caller is eligible to answer a pending request. */
-                                viewerCanRespond?: boolean;
-                                /** @description Who resolved the request, from the credential: a user id, `operator` for the shared key, or an agent id for a cancellation. */
-                                resolvedBy: string | null;
-                                resolvedAt: string | null;
-                                resolutionReason: string | null;
-                                timeoutSeconds: number | null;
-                                expiresAt: string | null;
-                                notificationChannels: {
-                                    /** @enum {string} */
-                                    channel: "slack" | "email";
-                                    target: string;
-                                    messageTs?: string;
-                                }[] | null;
-                                createdBy?: string;
-                                createdAt: string;
-                                updatedAt: string;
-                                /** @description Live state of each config question's key, by question id. Read at request time and never stored. `value` appears only for non-secret keys. */
-                                configState?: {
-                                    [key: string]: {
-                                        exists: boolean;
-                                        isSecret: boolean;
-                                        updatedAt: string | null;
-                                        /** @description Current value; present only for non-secret rows */
-                                        value?: string;
-                                    };
-                                };
-                            };
-                        };
-                    };
-                };
-                /** @description Not found */
-                404: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-            };
-        };
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/approval-requests/{id}/respond": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Submit a response to an approval request
-         * @description Only a person may answer: a user token, a page session signed for a user, or the shared key with no agent identity (recorded as `operator`). The responder is taken from the credential. When the request lists `approvers.users` or `approvers.roles`, a user must match a listed user or RBAC role and hold the approval.respond permission. A rejection resolves the request at once; approvals resolve it when the `any`, `all` or `{ min: N }` policy is met, and until then it stays pending with the answer recorded in `approvals`. A `config` question takes `{ action: "set", value }`, `{ action: "keep" }` (key must exist) or `{ action: "skip" }` (optional questions only); `set` also needs the config write permission. The value is written only when the request is approved, and the stored answer is the result, never a secret value.
-         */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    id: string;
-                };
-                cookie?: never;
-            };
-            requestBody?: {
-                content: {
-                    "application/json": {
-                        responses: {
-                            [key: string]: unknown;
-                        };
-                        /** @description Unverified display name. Stored as `claimedRespondedBy` on the answer; never used as the responder. */
-                        respondedBy?: string;
-                    };
-                };
-            };
-            responses: {
-                /** @description Response recorded. `status` stays `pending` while the policy needs more approvals. */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            approvalRequest: {
-                                id: string;
-                                title: string;
-                                questions: {
-                                    id: string;
-                                    /** @enum {string} */
-                                    type: "approval" | "text" | "single-select" | "multi-select" | "boolean" | "config";
-                                    label: string;
-                                    required?: boolean;
-                                    description?: string;
-                                    placeholder?: string;
-                                    multiline?: boolean;
-                                    options?: {
-                                        value: string;
-                                        label: string;
-                                        description?: string;
-                                    }[];
-                                    minSelections?: number;
-                                    maxSelections?: number;
-                                    /** @description Select questions only: also offer "Other" with a free-text answer, stored as the typed string (one extra entry in a multi-select array) */
-                                    allowOther?: boolean;
-                                    defaultValue?: boolean;
-                                    /** @description Config question settings. Answers are written to swarm_config and replaced by a result that never holds a secret value. */
-                                    config?: {
-                                        /** @description The swarm config key to set, e.g. BITBUCKET_TOKEN */
-                                        key: string;
-                                        /**
-                                         * @description Config scope the value is written to
-                                         * @enum {string}
-                                         */
-                                        scope: "global" | "agent" | "repo";
-                                        /** @description Agent or repo id for agent/repo scope. From request-human-input, agent scope defaults to the calling agent; pass it explicitly when asking on behalf of another agent. */
-                                        scopeId?: string;
-                                        /** @description Store encrypted and never show the value (default true). An existing secret row always stays secret. */
-                                        isSecret?: boolean;
-                                        /**
-                                         * Format: uri
-                                         * @description Link shown next to the field, e.g. where to create the token
-                                         */
-                                        helpUrl?: string;
-                                        /** @description Allowed values for a non-secret key, rendered as a choice */
-                                        options?: {
-                                            value: string;
-                                            label: string;
-                                            description?: string;
-                                        }[];
-                                        /** @description Prefilled value for a non-secret key */
-                                        defaultValue?: string;
-                                    };
-                                }[];
-                                workflowRunId: string | null;
-                                workflowRunStepId: string | null;
-                                sourceTaskId: string | null;
-                                approvers: {
-                                    users?: string[];
-                                    /** @description RBAC role names. Users also need approval.respond. */
-                                    roles?: string[];
-                                    policy: "any" | "all" | {
-                                        min: number;
-                                    };
-                                };
-                                /** @enum {string} */
-                                status: "pending" | "approved" | "rejected" | "timeout" | "cancelled";
-                                responses: {
-                                    [key: string]: unknown;
-                                } | null;
-                                /** @description Every accepted answer, in order. A request with an `all` or `{ min: N }` policy stays pending until enough approve. */
-                                approvals: {
-                                    /** @description Who answered, from the credential: a user id, or `operator` for the shared key. */
-                                    responder: string;
-                                    approved: boolean;
-                                    responses: {
-                                        [key: string]: unknown;
-                                    };
-                                    /** @description The `respondedBy` the client sent. Unverified; display only. */
-                                    claimedRespondedBy?: string;
-                                    respondedAt: string;
-                                    /** @description Set when the answer came from a chat button: the channel and the platform user. */
-                                    via?: {
-                                        channel: string;
-                                        platformUserId: string;
-                                    };
-                                }[] | null;
-                                /** @description Quorum progress while the request is pending; null once it is resolved. */
-                                approvalProgress: {
-                                    /** @description Approvals that count toward the policy so far. */
-                                    approved: number;
-                                    /** @description Approvals the policy needs before the request resolves. */
-                                    required: number;
-                                } | null;
-                                /** @description Whether the caller is eligible to answer a pending request. */
-                                viewerCanRespond?: boolean;
-                                /** @description Who resolved the request, from the credential: a user id, `operator` for the shared key, or an agent id for a cancellation. */
-                                resolvedBy: string | null;
-                                resolvedAt: string | null;
-                                resolutionReason: string | null;
-                                timeoutSeconds: number | null;
-                                expiresAt: string | null;
-                                notificationChannels: {
-                                    /** @enum {string} */
-                                    channel: "slack" | "email";
-                                    target: string;
-                                    messageTs?: string;
-                                }[] | null;
-                                createdBy?: string;
-                                createdAt: string;
-                                updatedAt: string;
-                                /** @description Live state of each config question's key, by question id. Read at request time and never stored. `value` appears only for non-secret keys. */
-                                configState?: {
-                                    [key: string]: {
-                                        exists: boolean;
-                                        isSecret: boolean;
-                                        updatedAt: string | null;
-                                        /** @description Current value; present only for non-secret rows */
-                                        value?: string;
-                                    };
-                                };
-                            };
-                        };
-                    };
-                };
-                /** @description Validation error */
-                400: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-                /** @description Caller is an agent, or is not one of the request's approvers */
-                403: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-                /** @description Not found */
-                404: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-                /** @description Already resolved, or this responder already answered */
-                409: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/approval-requests/{id}/cancel": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Cancel a pending approval request */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    id: string;
-                };
-                cookie?: never;
-            };
-            requestBody?: {
-                content: {
-                    "application/json": {
-                        reason?: string;
-                    };
-                };
-            };
-            responses: {
-                /** @description Request cancelled, or already cancelled. A request that gates a running or waiting workflow run cancels that run too. */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            approvalRequest: {
-                                id: string;
-                                title: string;
-                                questions: {
-                                    id: string;
-                                    /** @enum {string} */
-                                    type: "approval" | "text" | "single-select" | "multi-select" | "boolean" | "config";
-                                    label: string;
-                                    required?: boolean;
-                                    description?: string;
-                                    placeholder?: string;
-                                    multiline?: boolean;
-                                    options?: {
-                                        value: string;
-                                        label: string;
-                                        description?: string;
-                                    }[];
-                                    minSelections?: number;
-                                    maxSelections?: number;
-                                    /** @description Select questions only: also offer "Other" with a free-text answer, stored as the typed string (one extra entry in a multi-select array) */
-                                    allowOther?: boolean;
-                                    defaultValue?: boolean;
-                                    /** @description Config question settings. Answers are written to swarm_config and replaced by a result that never holds a secret value. */
-                                    config?: {
-                                        /** @description The swarm config key to set, e.g. BITBUCKET_TOKEN */
-                                        key: string;
-                                        /**
-                                         * @description Config scope the value is written to
-                                         * @enum {string}
-                                         */
-                                        scope: "global" | "agent" | "repo";
-                                        /** @description Agent or repo id for agent/repo scope. From request-human-input, agent scope defaults to the calling agent; pass it explicitly when asking on behalf of another agent. */
-                                        scopeId?: string;
-                                        /** @description Store encrypted and never show the value (default true). An existing secret row always stays secret. */
-                                        isSecret?: boolean;
-                                        /**
-                                         * Format: uri
-                                         * @description Link shown next to the field, e.g. where to create the token
-                                         */
-                                        helpUrl?: string;
-                                        /** @description Allowed values for a non-secret key, rendered as a choice */
-                                        options?: {
-                                            value: string;
-                                            label: string;
-                                            description?: string;
-                                        }[];
-                                        /** @description Prefilled value for a non-secret key */
-                                        defaultValue?: string;
-                                    };
-                                }[];
-                                workflowRunId: string | null;
-                                workflowRunStepId: string | null;
-                                sourceTaskId: string | null;
-                                approvers: {
-                                    users?: string[];
-                                    /** @description RBAC role names. Users also need approval.respond. */
-                                    roles?: string[];
-                                    policy: "any" | "all" | {
-                                        min: number;
-                                    };
-                                };
-                                /** @enum {string} */
-                                status: "pending" | "approved" | "rejected" | "timeout" | "cancelled";
-                                responses: {
-                                    [key: string]: unknown;
-                                } | null;
-                                /** @description Every accepted answer, in order. A request with an `all` or `{ min: N }` policy stays pending until enough approve. */
-                                approvals: {
-                                    /** @description Who answered, from the credential: a user id, or `operator` for the shared key. */
-                                    responder: string;
-                                    approved: boolean;
-                                    responses: {
-                                        [key: string]: unknown;
-                                    };
-                                    /** @description The `respondedBy` the client sent. Unverified; display only. */
-                                    claimedRespondedBy?: string;
-                                    respondedAt: string;
-                                    /** @description Set when the answer came from a chat button: the channel and the platform user. */
-                                    via?: {
-                                        channel: string;
-                                        platformUserId: string;
-                                    };
-                                }[] | null;
-                                /** @description Quorum progress while the request is pending; null once it is resolved. */
-                                approvalProgress: {
-                                    /** @description Approvals that count toward the policy so far. */
-                                    approved: number;
-                                    /** @description Approvals the policy needs before the request resolves. */
-                                    required: number;
-                                } | null;
-                                /** @description Whether the caller is eligible to answer a pending request. */
-                                viewerCanRespond?: boolean;
-                                /** @description Who resolved the request, from the credential: a user id, `operator` for the shared key, or an agent id for a cancellation. */
-                                resolvedBy: string | null;
-                                resolvedAt: string | null;
-                                resolutionReason: string | null;
-                                timeoutSeconds: number | null;
-                                expiresAt: string | null;
-                                notificationChannels: {
-                                    /** @enum {string} */
-                                    channel: "slack" | "email";
-                                    target: string;
-                                    messageTs?: string;
-                                }[] | null;
-                                createdBy?: string;
-                                createdAt: string;
-                                updatedAt: string;
-                                /** @description Live state of each config question's key, by question id. Read at request time and never stored. `value` appears only for non-secret keys. */
-                                configState?: {
-                                    [key: string]: {
-                                        exists: boolean;
-                                        isSecret: boolean;
-                                        updatedAt: string | null;
-                                        /** @description Current value; present only for non-secret rows */
-                                        value?: string;
-                                    };
-                                };
-                            };
-                            alreadyCancelled: boolean;
-                            runCancelled: boolean;
-                        };
-                    };
-                };
-                /** @description Caller may not cancel this request */
-                403: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-                /** @description Not found */
-                404: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-                /** @description Already resolved with approved, rejected, or timeout, or its expiresAt passed */
-                409: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-            };
-        };
         delete?: never;
         options?: never;
         head?: never;
@@ -14234,7 +14257,7 @@ export interface paths {
         put?: never;
         /**
          * Create a model group
-         * @description A group is an ordered list of model profiles that may span harnesses. Every member must be an existing profile, listed once. The name may not be a model profile's (groups and profiles share one name space; 409). Lead, operator or dashboard user.
+         * @description A group is an ordered list of model profiles that may span harnesses. Every member must be an existing profile, listed once. The name may not be a model profile's (groups and profiles share one name space; 409). Lead, operator or admin user.
          */
         post: {
             parameters: {
@@ -14381,7 +14404,7 @@ export interface paths {
         post?: never;
         /**
          * Delete a model group
-         * @description Refused (409) for a shipped tier group (`smol`, `regular`, `smart`, `ultra`; edit it instead, it would come back at the next boot), and while a schedule names the group or a task holds it (unfinished, or superseded and still owed its resume). Lead, operator or dashboard user.
+         * @description Refused (409) for a shipped tier group (`smol`, `regular`, `smart`, `ultra`; edit it instead, it would come back at the next boot), and while a schedule names the group or a task holds it (unfinished, or superseded and still owed its resume). Lead, operator or admin user.
          */
         delete: {
             parameters: {
@@ -14439,7 +14462,7 @@ export interface paths {
         head?: never;
         /**
          * Update a model group
-         * @description Changes the description (`null` clears it). The name is fixed; reorder or replace members with `PUT /api/model-groups/{name}/members`. Lead, operator or dashboard user.
+         * @description Changes the description (`null` clears it). The name is fixed; reorder or replace members with `PUT /api/model-groups/{name}/members`. Lead, operator or admin user.
          */
         patch: {
             parameters: {
@@ -14528,7 +14551,7 @@ export interface paths {
         get?: never;
         /**
          * Replace a model group's members
-         * @description Replaces the whole ordered member list in one transaction; send the full list to reorder. Every member must be an existing profile, listed once. Lead, operator or dashboard user.
+         * @description Replaces the whole ordered member list in one transaction; send the full list to reorder. Every member must be an existing profile, listed once. Lead, operator or admin user.
          */
         put: {
             parameters: {
@@ -18183,6 +18206,11 @@ export interface paths {
                                 /** @description Symbolic key of another task in this same plan. */
                                 key: string;
                             })[];
+                            /**
+                             * @description Policy when a dependency in dependsOn fails or is cancelled: 'cascade' (default) cascade-fails this task; 'hold' leaves this task open so reopening and completing the failed dependency can unblock it.
+                             * @enum {string}
+                             */
+                            onDependencyFailed?: "cascade" | "hold";
                             /** @description Explicit agent ID to assign or offer this task to. Omit to create an unassigned pool task. */
                             agentId?: string;
                             /**
@@ -20441,6 +20469,81 @@ export interface paths {
                 };
             };
         };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/pages/{id}/meta": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a page's metadata by ID
+         * @description The `/api/pages` list row of one page: title, slug, key, timestamps and share URLs, WITHOUT the `body`, `passwordHash` and design fields. For views that show a page's name, not the page.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Page list row */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            id: string;
+                            /** @description Non-unique asset directory namespace (for example shared/ or personal/<user-id>/drafts/). Runtime write boundaries normalize and validate the canonical form. */
+                            key: string;
+                            agentId: string;
+                            slug: string;
+                            title: string;
+                            description?: string;
+                            /** @enum {string} */
+                            contentType: "text/html" | "application/json" | "image/svg+xml";
+                            /** @enum {string} */
+                            authMode: "public" | "authed" | "password";
+                            passwordHash?: string;
+                            body?: string;
+                            needsCredentials?: string[];
+                            theme?: string | null;
+                            themeTokens?: components["schemas"]["PageThemeTokens"] | null;
+                            designVersion?: number;
+                            /** @default 0 */
+                            viewCount: number;
+                            createdAt: string;
+                            updatedAt: string;
+                            favorite: boolean;
+                            api_url: string;
+                            app_url: string;
+                        };
+                    };
+                };
+                /** @description Page not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;

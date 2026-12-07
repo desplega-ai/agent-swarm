@@ -361,21 +361,32 @@ describe("pass 5 throughput", () => {
           `{"type":"assistant","line":${i},"text":"ran task step ${i} in /workspace/repo with key ${randomToken(16)} and they exit 0"}`,
         );
       }
-      const time = (enabled: boolean): number => {
+      const once = (enabled: boolean): number => {
         setGitleaksPassEnabledForTesting(enabled);
-        for (const line of lines.slice(0, 500)) scrubSecrets(line);
-        const runs: number[] = [];
-        for (let r = 0; r < 3; r++) {
-          const start = performance.now();
-          for (const line of lines) scrubSecrets(line);
-          runs.push(performance.now() - start);
+        const start = performance.now();
+        for (const line of lines) scrubSecrets(line);
+        return performance.now() - start;
+      };
+      // Alternate the two modes and keep each one's fastest run. Timing one mode
+      // to completion and then the other lets a CPU-steal burst or a JIT warm-up
+      // land on a single side; the baseline is only ~100 ms, so that alone moves
+      // the ratio past 2x. Interleaved minimums see the same quiet windows.
+      const time = (): { without: number; withPass: number } => {
+        for (const enabled of [false, true]) {
+          setGitleaksPassEnabledForTesting(enabled);
+          for (const line of lines.slice(0, 500)) scrubSecrets(line);
         }
-        return runs.sort((a, b) => a - b)[1] ?? 0;
+        let without = Number.POSITIVE_INFINITY;
+        let withPass = Number.POSITIVE_INFINITY;
+        for (let r = 0; r < 7; r++) {
+          without = Math.min(without, once(false));
+          withPass = Math.min(withPass, once(true));
+        }
+        return { without, withPass };
       };
       try {
         clearVolatileSecretsForTesting();
-        const without = time(false);
-        const withPass = time(true);
+        const { without, withPass } = time();
         console.log(
           `[secret-rules bench] 10k lines: ${without.toFixed(1)} ms without pass 5, ${withPass.toFixed(1)} ms with it`,
         );

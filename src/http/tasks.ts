@@ -1679,6 +1679,7 @@ export async function handleTasks(
             tags: item.tags || undefined,
             priority: item.priority,
             dependsOn: externalItemDeps,
+            onDependencyFailed: item.onDependencyFailed,
             dir: item.dir || undefined,
             vcsRepo,
             parentTaskId: effectiveParentTaskId,

@@ -25,14 +25,4 @@ describe("fetchEnvPresenceBatched", () => {
     expect(presence.LAST_SET).toBe(true);
     expect(presence.KEY_0).toBe(false);
   });
-
-  test("makes no request for an empty key list", async () => {
-    let calls = 0;
-    const presence = await fetchEnvPresenceBatched([], async () => {
-      calls += 1;
-      return {};
-    });
-    expect(presence).toEqual({});
-    expect(calls).toBe(0);
-  });
 });

@@ -7,7 +7,7 @@ import { useConfig } from "@/hooks/use-config";
 import { deriveStorageKey } from "@/hooks/use-dismissible-card-key";
 import { markPromptShownThisLoad, useOtherDialogOpen } from "@/hooks/use-other-dialog-open";
 import { optionValue, SWARM_ORG_TEAM_SIZE, TEAM_SIZES, type TeamSize } from "@/lib/company-profile";
-import { useIsAdmin } from "@/lib/use-can";
+import { useCanPrompt } from "@/lib/use-can";
 import { InviteDialog, type InviteDialogIntro } from "@/pages/people/invite-dialog";
 
 const LINK_NOTE = "They get their own access. No email is sent: you send the link.";
@@ -93,7 +93,8 @@ function rememberOffer(key: string) {
 export function FirstTaskInvitePrompt() {
   const { config } = useConfig();
   const { userId } = useCurrentUser();
-  const isAdmin = useIsAdmin();
+  // Inviting needs a fresh answer that grants role management (admins only).
+  const isAdmin = useCanPrompt("user.role.manage");
   const supported = useInvitesSupport();
   // The raw config rows, as the setup invite card reads them: `/setup` has no StatusProvider.
   const { data: configs } = useConfigs({ scope: "global" });

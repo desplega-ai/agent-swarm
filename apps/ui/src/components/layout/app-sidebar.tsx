@@ -317,7 +317,9 @@ function useNavGates() {
     isHidden: (item: NavItem) =>
       isGated(item) || !navRequirementMet(item.requires, status.data?.agent_fs?.comb),
     isFlyoutHidden: (entry: FlyoutEntry) =>
-      isGated(entry) || (entry.requires === "runtime-pools" && !runtimePools.open),
+      isGated(entry) ||
+      (entry.requires === "runtime-pools" && !runtimePools.open) ||
+      (entry.path === "/settings/fun-stuff" && isDemoMode),
     pending:
       (version.currentVersion === null && !version.isError) ||
       status.isLoading ||

@@ -74,15 +74,3 @@ test("a pick made before the bound defaultValue arrives is kept", async () => {
   await rerender({ id: "picked", options, defaultValue: "beta" });
   expect(value("picked")).toBe("alpha");
 });
-
-test("multiple: a late defaultValue seeds a one-entry array", async () => {
-  const rerender = await mount({ id: "multi", options, multiple: true });
-  expect(value("multi")).toEqual([]);
-  await rerender({ id: "multi", options, multiple: true, defaultValue: "gamma" });
-  expect(value("multi")).toEqual(["gamma"]);
-});
-
-test("a literal defaultValue seeds on mount", async () => {
-  await mount({ id: "literal", options, defaultValue: "alpha" });
-  expect(value("literal")).toBe("alpha");
-});

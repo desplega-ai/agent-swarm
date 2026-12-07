@@ -156,7 +156,7 @@ function coalesce(runs: Run[]): Run[] {
 }
 
 /** Eras from monthly per-model tokens. See `ModelEras` for the rule. */
-export function detectEras(byMonth: readonly ReadonlyMap<string, number>[]): ModelEra[] {
+function detectEras(byMonth: readonly ReadonlyMap<string, number>[]): ModelEra[] {
   let runs: Run[] = [];
   byMonth.forEach((models, i) => {
     const c = classify(models);
@@ -236,7 +236,7 @@ function dayIndex(date: string, year: number): number | null {
  * 1 to 4 by the quartile of the value's rank among the active days. Equal
  * values share a level. Null below `MIN_HEAT_DAYS` active days.
  */
-export function heatStrip(
+function heatStrip(
   year: number,
   days: readonly { date: string; value: number }[],
   basis: HeatStrip["basis"],

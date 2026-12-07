@@ -19,6 +19,7 @@ import {
   ModelTierSchema,
   ReasoningEffortSchema,
   RoutingReasonSchema,
+  TaskDependencyFailurePolicySchema,
 } from "../types";
 import { findJsonSchemaShapeErrors } from "../workflows/json-schema-validator";
 
@@ -69,6 +70,9 @@ const BASE_PLAN_TASK_ITEM_SHAPE = {
     .describe(
       "Dependencies that must complete before this task starts (max 100): existing task UUID strings and/or { key } symbolic references to sibling tasks in this batch.",
     ),
+  onDependencyFailed: TaskDependencyFailurePolicySchema.optional().describe(
+    "Policy when a dependency in dependsOn fails or is cancelled: 'cascade' (default) cascade-fails this task; 'hold' leaves this task open so reopening and completing the failed dependency can unblock it.",
+  ),
   agentId: z
     .string()
     .min(1)

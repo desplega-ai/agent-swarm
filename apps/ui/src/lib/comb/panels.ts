@@ -38,7 +38,7 @@ function isRightTab(value: unknown): value is RightTab {
 /** What the route shows: the drive root (`home`, the Comb home), another folder, or a file. */
 export type PanelTarget = "home" | "folder" | "file";
 
-export interface LeftPanelState {
+interface LeftPanelState {
   /** Open or collapsed by hand. Null until the person chooses: the width decides. */
   open: boolean | null;
   tab: LeftTab;
@@ -100,7 +100,7 @@ export interface RightPanelState {
   tab: RightTab;
 }
 
-export const INITIAL_RIGHT_PANEL: RightPanelState = { open: null, tab: "comments" };
+const INITIAL_RIGHT_PANEL: RightPanelState = { open: null, tab: "comments" };
 
 export interface RightPanelView {
   open: boolean;

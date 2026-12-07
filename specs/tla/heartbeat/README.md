@@ -1,6 +1,6 @@
 # TLA+ model: heartbeat and task lifecycle
 
-- `Heartbeat.tla` / `Heartbeat.cfg`: the server heartbeat (`src/heartbeat/heartbeat.ts`) and the lifecycle writes it races with, as on `main`, plus the boot-triage gate that decides whether a boot creates a Lead task (#1973) and, behind `RUNTIME_POOLS`, the runtime-pool routing and recovery writes (#2045) and, behind `WORKFLOW_STEP`, the workflow engine's relabel of a superseded step task (#2892, #2932). `G_*` constants remove historical guards (see `CALIBRATION.md`); `FIX_*` constants switch on proposed fixes.
+- `Heartbeat.tla` / `Heartbeat.cfg`: the server heartbeat (`src/heartbeat/heartbeat.ts`) and the lifecycle writes it races with, as on `main`, plus the boot-triage gate that decides whether a boot creates a Lead task (#1973) and, behind `RUNTIME_POOLS`, the runtime-pool routing and recovery writes (#2045) and, behind `WORKFLOW_STEP`, the workflow engine's relabel of a superseded step task (#2892, #2932), and the in-place reopen of a failed task (#3951, bounded by `MaxReopens`). `G_*` constants remove historical guards (see `CALIBRATION.md`); `FIX_*` constants switch on proposed fixes.
 - `HeartbeatSimple.tla` / `HeartbeatSimple.cfg`: a proposed replacement with two heartbeat actions. Not implemented.
 - `ACTIONS.md`: every TLA+ action → file:line and the SQL guard it models.
 - `CALIBRATION.md`: historical bugs the model finds when their guard is removed, and one drift case.
@@ -15,10 +15,13 @@ export TLC_HOME=/path/with/jre-and-jar
 ./run-props.sh Heartbeat Heartbeat.cfg FIX_NO_REBOOT=TRUE
 ./run-props.sh Heartbeat Heartbeat.cfg RUNTIME_POOLS=TRUE   # runtime pools (#2045); liveness is slow at this size, NTasks=2 finishes in minutes
 ./run-props.sh Heartbeat Heartbeat.cfg WORKFLOW_STEP=TRUE MaxGen=1   # the root task is a workflow agent-task step (#2892, #2932); MaxGen=1 is the one retry a supersede cut gets, MaxGen=2 does not finish
+./run-props.sh Heartbeat Heartbeat.cfg FIX_REOPEN_CHILD=TRUE   # proposed fix for the reopen finding in CALIBRATION.md; MaxReopens=0 gives the model before #3951
 ./run-props.sh HeartbeatSimple HeartbeatSimple.cfg
 ./trace.sh Heartbeat Heartbeat.cfg INVARIANT NoLiveKill   # action names of a counterexample
 ./long-run.sh                                          # larger constants + -simulate
 ```
+
+`MaxReopens = 1` (#3951) grows the graph about elevenfold: 10,304,440 distinct states at `NTasks=2`, against 942,784 with `MaxReopens=0`. At the cfg's `NTasks = 3` the check does not finish on a shared host, so run it at `NTasks=2`, or with `MaxReopens=0` for the rest of the model.
 
 Worker and memory defaults live in `tlc.sh`, with regression coverage in `test-tlc.sh`. At these defaults, three concurrent runs budget 30 GiB for heap and direct memory. Allow additional capacity for JVM and native overhead. These caps do not limit total process RSS.
 
