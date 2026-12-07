@@ -765,7 +765,8 @@ function EditScheduleDialog({
     const data = {
       name,
       targetType: target.targetType,
-      taskTemplate: target.targetType === "agent-task" ? target.taskTemplate : null,
+      // The update API takes no null template; "" clears it off a workflow or script.
+      taskTemplate: target.targetType === "agent-task" ? target.taskTemplate : "",
       workflowId: target.targetType === "workflow" ? target.workflowId : null,
       scriptName: target.targetType === "script" ? target.scriptName : null,
       scriptArgs:
