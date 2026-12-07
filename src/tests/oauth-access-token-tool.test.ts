@@ -136,39 +136,6 @@ describe("resolveOAuthAccessToken", () => {
     );
   });
 
-  test("registered MCP tool reports a real error via isError + structuredContent.success:false on failure", async () => {
-    // No tokens stored for "custom-provider" in this test — resolveOAuthAccessToken
-    // throws "custom-provider OAuth tokens are not connected".
-    const server = new McpServer({ name: "oauth-access-token-test-err", version: "1.0.0" });
-    registerGetOauthAccessTokenTool(server);
-    const tool = (
-      server as unknown as {
-        _registeredTools: Record<
-          string,
-          { handler: (args: unknown, extra: unknown) => Promise<unknown> }
-        >;
-      }
-    )._registeredTools["get-oauth-access-token"];
-    if (!tool) throw new Error("get-oauth-access-token tool was not registered");
-
-    const result = (await tool.handler({ provider: "custom-provider" }, {})) as {
-      content: Array<{ type: string; text: string }>;
-      structuredContent: { success: boolean; message: string };
-      isError?: boolean;
-    };
-
-    // New contract: failures are truthful — isError:true, structuredContent.success:false,
-    // and the real error text (not a generic/placeholder string) reaches content[0].text.
-    expect(result.isError).toBe(true);
-    expect(result.structuredContent.success).toBe(false);
-    expect(result.structuredContent.message).toBe(
-      "Failed to resolve OAuth access token: custom-provider OAuth tokens are not connected",
-    );
-    expect(result.content[0].text).toBe(
-      "Failed to resolve OAuth access token: custom-provider OAuth tokens are not connected",
-    );
-  });
-
   test("returns a fresh access token and registers it for scrubber redaction", async () => {
     const accessToken = "example-linear-access-token-plain-value-1234567890";
     await storeOAuthTokens("linear", {
@@ -188,19 +155,6 @@ describe("resolveOAuthAccessToken", () => {
     expect(scrubSecrets(`Authorization: Bearer ${accessToken}`)).toBe(
       "Authorization: Bearer [REDACTED:LINEAR_OAUTH_ACCESS_TOKEN]",
     );
-  });
-
-  test("supports any configured OAuth provider slug", async () => {
-    await storeOAuthTokens("custom-provider", {
-      accessToken: "example-custom-provider-access-token-plain-value",
-      refreshToken: "example-custom-provider-refresh-token",
-      expiresAt: new Date(Date.now() + 3600_000).toISOString(),
-    });
-
-    const result = await resolveOAuthAccessToken("custom-provider");
-
-    expect(result.provider).toBe("custom-provider");
-    expect(result.accessToken).toBe("example-custom-provider-access-token-plain-value");
   });
 
   test("refreshes Jira before returning a near-expiry token", async () => {

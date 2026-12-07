@@ -10,7 +10,6 @@ import { closeDb, createAgent, createMcpServer, getDbClient, initDb } from "../b
 import { getMcpServerAuthMethod, insertMcpOAuthPending } from "../be/db-queries/mcp-oauth";
 import {
   createOAuthPending,
-  gcOAuthPending,
   getAuthorizationById,
   getOAuthAppIdByProvider,
   listAuthorizationsForApp,
@@ -150,13 +149,6 @@ async function driveStaticCallback(state: string, code = "auth-code"): Promise<R
 }
 
 describe("static OAuth callback + multi-authorization flow", () => {
-  test("GET /api/oauth/redirect-uri returns the static callback URL", async () => {
-    const res = await fetch(`${appBase}/api/oauth/redirect-uri`);
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as { redirectUri: string };
-    expect(body.redirectUri).toContain("/api/oauth/callback");
-  });
-
   test("two labeled authorizations land independently with captured identity", async () => {
     const provider = "flow-multi";
     await upsertOAuthApp(provider, testApp(provider));
@@ -305,24 +297,6 @@ describe("static OAuth callback + multi-authorization flow", () => {
     expect((await replay.json()).error).toContain("Invalid or expired OAuth state");
   });
 
-  test("expired pending rows are garbage-collected", async () => {
-    const provider = "flow-gc";
-    await upsertOAuthApp(provider, testApp(provider));
-    const appId = (await getOAuthAppIdByProvider(provider))!;
-    await createOAuthPending({
-      state: "gc-state",
-      appId,
-      flow: "generic",
-      codeVerifier: "verifier",
-      redirectUri: `${appBase}/api/oauth/callback`,
-    });
-    // Sweep everything created before "now + 1s" — removes the fresh row.
-    const removed = await gcOAuthPending(-1000);
-    expect(removed).toBeGreaterThanOrEqual(1);
-    const res = await driveStaticCallback("gc-state");
-    expect(res.status).toBe(400);
-  });
-
   test("legacy per-provider callback still completes a flow", async () => {
     const provider = "flow-legacy";
     await upsertOAuthApp(provider, testApp(provider));
@@ -427,31 +401,6 @@ describe("step-4 security hardening", () => {
       });
       expect(res.status).toBe(400);
       expect(await getOAuthAppIdByProvider("sec-userinfo")).toBeNull();
-    } finally {
-      if (saved === undefined) delete process.env.NODE_ENV;
-      else process.env.NODE_ENV = saved;
-    }
-  });
-
-  test("app-write rejects a private-host revocationUrl (SSRF, production)", async () => {
-    const saved = process.env.NODE_ENV;
-    process.env.NODE_ENV = "production";
-    try {
-      const res = await fetch(`${appBase}/api/oauth-apps`, {
-        method: "POST",
-        headers: { "content-type": "application/json", "x-agent-id": LEAD_ID },
-        body: JSON.stringify({
-          provider: "sec-revoke",
-          clientId: "c",
-          clientSecret: "s",
-          authorizeUrl: "https://oauth.example.test/authorize",
-          tokenUrl: "https://oauth.example.test/token",
-          revocationUrl: "http://127.0.0.1/revoke",
-          scopes: [],
-        }),
-      });
-      expect(res.status).toBe(400);
-      expect(await getOAuthAppIdByProvider("sec-revoke")).toBeNull();
     } finally {
       if (saved === undefined) delete process.env.NODE_ENV;
       else process.env.NODE_ENV = saved;

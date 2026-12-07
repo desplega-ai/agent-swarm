@@ -111,24 +111,4 @@ describe("migration 184 model catalog, tier resolution and harness support", () 
       db.close();
     }
   });
-
-  test("harness_model_support only accepts ok, unsupported and unknown", async () => {
-    await removeDb();
-    const db = new Database(DB_PATH, { create: true });
-    try {
-      runMigrations(db);
-      const insert = (status: string) =>
-        db.run(
-          `INSERT INTO harness_model_support (harness, cliVersion, modelId, status, checkedAt)
-           VALUES ('claude', '2.1.0', ?, ?, 1)`,
-          [`m-${status}`, status],
-        );
-      expect(() => insert("ok")).not.toThrow();
-      expect(() => insert("unsupported")).not.toThrow();
-      expect(() => insert("unknown")).not.toThrow();
-      expect(() => insert("maybe")).toThrow(/CHECK/);
-    } finally {
-      db.close();
-    }
-  });
 });

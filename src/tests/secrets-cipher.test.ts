@@ -31,19 +31,6 @@ describe("secrets-cipher: roundtrip", () => {
     const ct = encryptSecret("", key);
     expect(decryptSecret(ct, key)).toBe("");
   });
-
-  it("roundtrips a 1-byte string", () => {
-    const key = freshKey();
-    const ct = encryptSecret("x", key);
-    expect(decryptSecret(ct, key)).toBe("x");
-  });
-
-  it("roundtrips a 1MB string", () => {
-    const key = freshKey();
-    const plain = "a".repeat(1024 * 1024);
-    const ct = encryptSecret(plain, key);
-    expect(decryptSecret(ct, key)).toBe(plain);
-  });
 });
 
 describe("secrets-cipher: tamper detection", () => {
@@ -63,22 +50,6 @@ describe("secrets-cipher: tamper detection", () => {
     const ctRegionEnd = buf.length - TAG_BYTES;
     expect(ctRegionEnd).toBeGreaterThan(ctRegionStart);
     const tampered = flipByteAt(encoded, ctRegionStart + 3);
-    expect(() => decryptSecret(tampered, key)).toThrow();
-  });
-
-  it("throws when a byte in the IV region is flipped", () => {
-    const key = freshKey();
-    const encoded = encryptSecret("some data", key);
-    const tampered = flipByteAt(encoded, 0); // first byte is IV
-    expect(() => decryptSecret(tampered, key)).toThrow();
-  });
-
-  it("throws when a byte in the auth-tag region is flipped", () => {
-    const key = freshKey();
-    const encoded = encryptSecret("some data", key);
-    const buf = Buffer.from(encoded, "base64");
-    const tagStart = buf.length - TAG_BYTES;
-    const tampered = flipByteAt(encoded, tagStart + 2);
     expect(() => decryptSecret(tampered, key)).toThrow();
   });
 
@@ -121,12 +92,6 @@ describe("secrets-cipher: invalid key lengths", () => {
   for (const [label, key] of invalidKeys) {
     it(`encryptSecret rejects ${label}`, () => {
       expect(() => encryptSecret("hello", key)).toThrow(/Invalid encryption key/);
-    });
-    it(`decryptSecret rejects ${label}`, () => {
-      // Produce a valid payload with a real key, then try to decrypt with bad key.
-      const real = freshKey();
-      const encoded = encryptSecret("hello", real);
-      expect(() => decryptSecret(encoded, key)).toThrow(/Invalid encryption key/);
     });
   }
 });

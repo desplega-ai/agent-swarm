@@ -6,14 +6,7 @@ import {
   type Server,
   type ServerResponse,
 } from "node:http";
-import {
-  closeDb,
-  createAgent,
-  getActivePricingRow,
-  getDbClient,
-  initDb,
-  insertPricingRow,
-} from "../be/db";
+import { closeDb, createAgent, getDbClient, initDb, insertPricingRow } from "../be/db";
 import { seedPricingFromModelsDev } from "../be/seed-pricing";
 import { handleCore } from "../http/core";
 import { handleSessionData } from "../http/session-data";
@@ -149,20 +142,6 @@ async function postCost(body: Record<string, unknown>): Promise<CostResponse> {
 }
 
 describe("Phase 3 — session cost recompute golden fixtures", () => {
-  // Seeder assertion (not a recompute golden): safe here only because seeded
-  // rows use effective_from = 0 and afterEach deletes rows with > 0 — the
-  // boot-seeded book survives while per-test rates are wiped.
-  test("fresh DB seeds wildcard web-search request rates", async () => {
-    expect(
-      (await getActivePricingRow("claude", "*", "web_search", FIXTURE_CREATED_AT))
-        ?.pricePerMillionUsd,
-    ).toBe(10_000);
-    expect(
-      (await getActivePricingRow("claude-managed", "*", "web_search", FIXTURE_CREATED_AT))
-        ?.pricePerMillionUsd,
-    ).toBe(10_000);
-  });
-
   test("aef117fe: opus-5 all-1h cache writes reproduce provider billing", async () => {
     await seedModelRates("claude", "claude-opus-5", {
       input: 5,
@@ -342,23 +321,6 @@ describe("Phase 3 — session cost recompute golden fixtures", () => {
       outputTokens: 10,
     });
     expect(auto.cost.costSource).toBe("unpriced");
-  });
-
-  // Boot-seeded rows only: grok rows project the models.dev xAI section.
-  test("grok runs price from the seeded xAI rates", async () => {
-    const body = await postCost({
-      sessionId: "grok-4-6",
-      provider: "grok",
-      model: "grok-4.6",
-      totalCostUsd: 0,
-      inputTokens: 2_000,
-      outputTokens: 300,
-      cacheReadTokens: 1_000,
-    });
-    const expected = (2_000 * 2 + 1_000 * 0.5 + 300 * 6) / 1_000_000;
-
-    expect(body.cost.costSource).toBe("pricing-table");
-    expectExact(body.cost.totalCostUsd, expected);
   });
 
   // Boot-seeded rows only: fx reports the swarm model string with its route

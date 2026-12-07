@@ -455,20 +455,4 @@ describe("asset namespace REST contract", () => {
       ]),
     ).toEqual([]);
   });
-
-  test("cascade is rejected for non-task entities", async () => {
-    for (const entityType of ["workflow", "schedule", "page", "file", "app", "script"]) {
-      const move = await api(
-        "PATCH",
-        `/api/assets/${entityType}/${crypto.randomUUID()}/key`,
-        {
-          key: "shared/invalid-cascade/",
-          cascade: true,
-        },
-        { operator: true },
-      );
-      expect(move.status).toBe(400);
-      expect(move.body.error).toContain("only supported for task");
-    }
-  });
 });

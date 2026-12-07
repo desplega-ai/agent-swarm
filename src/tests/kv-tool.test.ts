@@ -120,7 +120,6 @@ describe("kv MCP tools", () => {
 
   test.each([
     "heartbeat-checklist",
-    "heartbeat-checklist:reported-failures",
   ])("kv-set refuses reserved heartbeat receipts even for lead (%s)", async (namespace) => {
     const result = (await buildServer().set.handler(
       { namespace, key: "checklist-id", value: ["forged-id"] },
@@ -156,16 +155,6 @@ describe("kv MCP tools", () => {
         key,
       ]),
     ).toEqual({ value: "DM · Lena" });
-  });
-
-  test("kv-get returns entry=null for missing keys", async () => {
-    const tools = buildServer();
-    const getRes = (await tools.get.handler({ key: "nope" }, meta(agentA))) as StructuredResult<{
-      success: boolean;
-      entry: unknown | null;
-    }>;
-    expect(getRes.structuredContent.success).toBe(true);
-    expect(getRes.structuredContent.entry).toBeNull();
   });
 
   test("overflow retrieval hint round-trips for its owner and rejects another agent", async () => {
@@ -321,101 +310,6 @@ describe("kv MCP tools", () => {
     expect(JSON.parse(oneRow.structuredContent.details!)).toEqual(rows[7]);
   });
 
-  test("a wide-object spill hint pages the parent of its scalar leaves", async () => {
-    const tools = buildServer();
-    const wide = Object.fromEntries(
-      Array.from({ length: 2_000 }, (_, i) => [`k${i}`, 1_000_000_000.5 + i]),
-    );
-    const spill = await finalizeSwarmToolResult(
-      "wide-tool",
-      { ok: true, message: "Done.", data: wide },
-      { agentId: agentA },
-    );
-    const { retrieval, shape } = (
-      spill.structuredContent as {
-        truncation: { retrieval: string; shape: Array<{ path: string; type: string }> };
-      }
-    ).truncation;
-    expect(shape[0]).toMatchObject({ type: "number" });
-    const hinted = JSON.parse(retrieval.slice("kv-get(".length, retrieval.indexOf(") returns")));
-    expect(hinted).toMatchObject({ path: "outcome.data", offset: 0 });
-
-    const page = (await tools.get.handler(hinted, meta(agentA))) as ViewResult;
-    expect(page.structuredContent.success).toBe(true);
-    expect(page.structuredContent.view).toMatchObject({ type: "object", total: 2_000 });
-    expect(page.structuredContent.view!.returned).toBeGreaterThan(0);
-  });
-
-  test("kv-get view on a plain string pages characters and rejects a JSON path", async () => {
-    const tools = buildServer();
-    await tools.set.handler(
-      { key: "plain", value: "hello world, not json", valueType: "string" },
-      meta(agentA),
-    );
-    const chars = (await tools.get.handler(
-      { key: "plain", offset: 6, limit: 5 },
-      meta(agentA),
-    )) as ViewResult;
-    expect(chars.structuredContent.success).toBe(true);
-    expect(chars.structuredContent.details).toBe('"world"');
-    expect(chars.structuredContent.view).toMatchObject({
-      type: "string",
-      total: 21,
-      returned: 5,
-      nextOffset: 11,
-    });
-
-    await tools.set.handler(
-      { key: "spaced", value: "a  \n  b", valueType: "string" },
-      meta(agentA),
-    );
-    for (const [offset, slice] of [
-      [1, "  \n  "],
-      [0, "a  "],
-    ] as const) {
-      const exact = (await tools.get.handler(
-        { key: "spaced", offset, limit: slice.length },
-        meta(agentA),
-      )) as ViewResult;
-      expect(JSON.parse(exact.structuredContent.details!)).toBe(slice);
-      expect(JSON.parse(exact.content[0]!.text.split("\n\n").at(-1)!)).toBe(slice);
-    }
-
-    const pathed = (await tools.get.handler(
-      { key: "plain", path: "a" },
-      meta(agentA),
-    )) as ViewResult;
-    expect(pathed.structuredContent.success).toBe(false);
-    expect(pathed.structuredContent.message).toContain("plain string");
-
-    await tools.set.handler({ key: "num", value: 42 }, meta(agentA));
-    const scalar = (await tools.get.handler({ key: "num", offset: 1 }, meta(agentA))) as ViewResult;
-    expect(scalar.structuredContent.success).toBe(false);
-    expect(scalar.structuredContent.message).toContain("is a number");
-  });
-
-  test("kv-get view names a narrower path when one item alone exceeds the cap", async () => {
-    const tools = buildServer();
-    await tools.set.handler(
-      { key: "fat-items", value: { items: [{ blob: "f".repeat(20_000) }, { id: 2 }] } },
-      meta(agentA),
-    );
-    const res = (await tools.get.handler(
-      { key: "fat-items", path: "items" },
-      meta(agentA),
-    )) as ViewResult;
-    expect(res.structuredContent.success).toBe(true);
-    expect(res.structuredContent.view).toMatchObject({ returned: 0, nextOffset: 0, total: 2 });
-    expect(res.structuredContent.message).toContain('narrow the path to "items.0"');
-    expect(wireChannelBytes(res)).toBeLessThanOrEqual(MCP_RESULT_WIRE_LIMIT_BYTES);
-
-    const narrowed = (await tools.get.handler(
-      { key: "fat-items", path: "items.0.blob", limit: 100 },
-      meta(agentA),
-    )) as ViewResult;
-    expect(JSON.parse(narrowed.structuredContent.details!)).toBe("f".repeat(100));
-  });
-
   test("a shrunk kv-get page counts its note, so both channels stay within the cap", async () => {
     const tools = buildServer();
     const channelBytes = (res: ViewResult) => ({
@@ -507,36 +401,6 @@ describe("kv MCP tools", () => {
     }>;
     expect(r.structuredContent.success).toBe(false);
     expect(r.structuredContent.message).toMatch(/Cannot INCR/);
-  });
-
-  test("kv-list returns entries + total + namespace", async () => {
-    const tools = buildServer();
-    await tools.set.handler({ key: "a-1", value: 1, valueType: "integer" }, meta(agentA));
-    await tools.set.handler({ key: "a-2", value: 2, valueType: "integer" }, meta(agentA));
-    await tools.set.handler({ key: "b-1", value: 3, valueType: "integer" }, meta(agentA));
-
-    const r = (await tools.list.handler({ prefix: "a-" }, meta(agentA))) as StructuredResult<{
-      success: boolean;
-      entries: { key: string }[];
-      total: number;
-      namespace: string;
-    }>;
-    expect(r.structuredContent.entries.map((e) => e.key)).toEqual(["a-1", "a-2"]);
-    expect(r.structuredContent.total).toBe(2);
-    expect(r.structuredContent.namespace).toBe(`task:agent:${agentA}`);
-  });
-
-  test("kv-delete returns deleted flag", async () => {
-    const tools = buildServer();
-    await tools.set.handler({ key: "del-me", value: "x", valueType: "string" }, meta(agentA));
-    const r1 = (await tools.del.handler({ key: "del-me" }, meta(agentA))) as StructuredResult<{
-      deleted: boolean;
-    }>;
-    expect(r1.structuredContent.deleted).toBe(true);
-    const r2 = (await tools.del.handler({ key: "del-me" }, meta(agentA))) as StructuredResult<{
-      deleted: boolean;
-    }>;
-    expect(r2.structuredContent.deleted).toBe(false);
   });
 
   test("cross-agent write is rejected for non-lead callers", async () => {

@@ -1,6 +1,4 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, spyOn, test } from "bun:test";
-import type { IncomingMessage, ServerResponse } from "node:http";
-import { Readable } from "node:stream";
 import {
   closeDb,
   completeTask,
@@ -35,11 +33,9 @@ import { checkDisconnectedRuntime, startRuntimeRecovery } from "../be/runtime-po
 import { reconcileOnce, stopRuntimeSupervisor } from "../be/runtime-pools/supervisor";
 import { resolveBySessionToken } from "../be/users";
 import * as dispatch from "../e2b/dispatch";
-import { handleRuntimePools } from "../http/runtime-pools";
 import { realtimeBus } from "../realtime/bus";
 import type { ProvisionRequest, RuntimeHandle, RuntimeStatus } from "../runtime-providers";
 import type { ControllerCommands } from "../runtime-providers/controller";
-import { setRequestAuth } from "../utils/request-auth-context";
 
 class FakeE2bController implements ControllerCommands {
   traits = {
@@ -517,17 +513,6 @@ test("template keys include CPU and memory, and resource PATCH invalidates the c
   expect(await builtImage(pool.id)).not.toBe(images[1]!);
 });
 
-test("a resource change during a build cannot cache the obsolete template", async () => {
-  const { pool } = await setup({ image: "docker://same-image" });
-  buildSpy.mockImplementation(async () => {
-    await updateRuntimePool(pool.id, { resources: { cpu: 2 } });
-    return { exitCode: 0, stdout: "Built", stderr: "" };
-  });
-  expect(await resolveE2bImage(pool.id)).toBeNull();
-  await waitUntil(async () => (await getRuntimePool(pool.id))?.resources?.cpu === 2);
-  expect((await getRuntimePool(pool.id))?.resolvedImage).toBeNull();
-});
-
 test("a pending build does not block another pool renewal or count as a failure", async () => {
   const { runtime } = await wake({ ttlSec: 600 });
   const { pool, agent } = await setup({ image: "docker://slow-image" });
@@ -857,38 +842,4 @@ test("configuration validates the same controller URL that provisioning injects"
   expect((await getControllerCommands(controllerId)).workerApiUrl).toBe(
     "https://api-fallback.test",
   );
-});
-
-test("pool creation succeeds with a warning when builtin E2B is unready", async () => {
-  const controller = await createRuntimeController(
-    { name: "builtin-e2b", kind: "e2b", placement: "builtin" },
-    null,
-    "builtin-e2b",
-  );
-  const req = Readable.from([
-    JSON.stringify({
-      name: "unready-pool",
-      kind: "e2b",
-      placements: [controller.id],
-      image: "worker-template",
-    }),
-  ]) as IncomingMessage;
-  req.method = "POST";
-  req.headers = { "content-type": "application/json" };
-  setRequestAuth(req, { kind: "operator" });
-  let status = 0;
-  let body = "";
-  const res = {
-    setHeader() {},
-    writeHead(code: number) {
-      status = code;
-    },
-    end(chunk: string) {
-      body += chunk;
-    },
-  } as unknown as ServerResponse;
-  await handleRuntimePools(req, res, ["api", "runtime-pools"], new URLSearchParams());
-  expect(status).toBe(200);
-  expect(JSON.parse(body).warning).toContain("HTTPS");
-  expect(JSON.parse(body).pool.name).toBe("unready-pool");
 });

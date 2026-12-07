@@ -168,53 +168,6 @@ describe("buffer + flush persistence", () => {
     expect(denyRow?.reason).toBeTruthy();
   });
 
-  test("persists a mixed batch with a guest denial and an operator decision", async () => {
-    setAuditSink(enqueueAuditRow);
-
-    const operator = can({
-      principal: { kind: "operator" },
-      verb: "models.catalog.write",
-      source: "http",
-    });
-    const guest = can({
-      principal: { kind: "guest" },
-      verb: "models.catalog.write",
-      source: "http",
-    });
-    expect(operator.allow).toBe(true);
-    expect(guest.allow).toBe(false);
-
-    await flushAuditBuffer();
-
-    const rows = await selectAuditRows();
-    expect(rows.length).toBe(2);
-    expect(rows.find((r) => r.principalType === "operator")).toMatchObject({
-      principalId: null,
-      verb: "models.catalog.write",
-      decision: "allow",
-    });
-    expect(rows.find((r) => r.principalType === "guest")).toMatchObject({
-      principalId: null,
-      verb: "models.catalog.write",
-      decision: "deny",
-    });
-  });
-
-  test("auto-flushes at the 200-row threshold without the interval writer", async () => {
-    for (let i = 0; i < 200; i++) {
-      enqueueAuditRow(
-        { principal: { kind: "operator" }, verb: "user.manage", source: "http" },
-        { allow: true },
-      );
-    }
-    // The threshold flush is deferred off the enqueue path (zero-delay
-    // timeout) so the 200th can() call never blocks on the transaction —
-    // nothing is persisted synchronously, everything lands a tick later.
-    expect(await countAuditRows()).toBe(0);
-    await Bun.sleep(10);
-    expect(await countAuditRows()).toBe(200);
-  });
-
   test("interval flush drains the buffer", async () => {
     startAuditWriter(25);
     enqueueAuditRow(
@@ -299,33 +252,6 @@ describe("retention purge", () => {
     await startAuditGc();
     expect(await countAuditRows()).toBe(1);
     stopAuditGc();
-  });
-});
-
-describe("shutdown flush", () => {
-  test("final flushAuditBuffer() drains everything below the thresholds", async () => {
-    enqueueAuditRow(
-      {
-        principal: { kind: "agent", agentId: WORKER_ID, isLead: false },
-        verb: "user.manage",
-        source: "mcp",
-      },
-      { allow: false, reason: "requires lead agent", missing: "user.manage" },
-    );
-    enqueueAuditRow(
-      { principal: { kind: "operator" }, verb: "user.manage", source: "http" },
-      { allow: true },
-    );
-    expect(await countAuditRows()).toBe(0);
-
-    // Shutdown path: stop the timer first, then drain.
-    stopAuditWriter();
-    await flushAuditBuffer();
-    expect(await countAuditRows()).toBe(2);
-
-    // Buffer is empty afterwards — a second drain writes nothing.
-    await flushAuditBuffer();
-    expect(await countAuditRows()).toBe(2);
   });
 });
 

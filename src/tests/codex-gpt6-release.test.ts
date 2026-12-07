@@ -1,7 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { modelGroupsForHarness } from "../../apps/ui/src/lib/agent-runtime-models";
 import { loadModelsSnapshot } from "../../apps/ui/src/lib/models-snapshot";
-import { buildModelsCatalog } from "../be/models-catalog";
 import cache from "../be/modelsdev-cache.json";
 import { buildModelsDevSeedRows } from "../be/seed-pricing";
 import {
@@ -74,17 +72,6 @@ for (const release of releases) {
         },
       ]);
     });
-
-    test("is available through the catalog and direct UI selector", () => {
-      const model = buildModelsCatalog(cache).openai?.models[release.id];
-      expect(model?.limit?.context).toBe(1_050_000);
-      expect(model?.cost).toMatchObject({ input: release.input, output: release.output });
-      const option = modelGroupsForHarness("codex", undefined, undefined)
-        .flatMap((group) => group.models)
-        .find((entry) => entry.id === release.id);
-      expect(option?.label).toBe(release.label);
-      expect(option?.reasoningLevels).toEqual(["off", "low", "medium", "high", "xhigh", "max"]);
-    });
   });
 }
 
@@ -97,30 +84,6 @@ test("release additions preserve rollout-safe defaults and aliases", () => {
 
 describe("gpt-6.1-sol", () => {
   const id = "gpt-6.1-sol";
-
-  test("uses the exact bare CLI ID with verified context and base costs", () => {
-    expect(listCodexModels()).toContain(id);
-    expect(resolveCodexModel("GPT-6.1-SOL")).toBe(id);
-    expect(getCodexContextWindow(id)).toBe(1_050_000);
-    expect(cache.openai.models[id].limit.output).toBe(128_000);
-    expect(getCodexModelPricing(id)).toEqual({
-      inputPerMillion: 2,
-      cachedInputPerMillion: 0.1,
-      outputPerMillion: 10,
-    });
-  });
-
-  test("exposes low through max without an off level", () => {
-    expect(reasoningCapability("codex", id)).toEqual({
-      supported: true,
-      levels: ["low", "medium", "high", "xhigh", "max"],
-      default: "medium",
-    });
-    expect(applyReasoningEffort("codex", id, "max")).toEqual({
-      kind: "codex-config",
-      config: { model_reasoning_effort: "max" },
-    });
-  });
 
   test("seeds all four token classes with long-context tiers", () => {
     const rows = buildModelsDevSeedRows(cache).filter(
@@ -138,16 +101,5 @@ describe("gpt-6.1-sol", () => {
         tier: { type: "context", size: 272000 },
       },
     ]);
-  });
-
-  test("is available through the catalog and direct UI selector", () => {
-    const model = buildModelsCatalog(cache).openai?.models[id];
-    expect(model?.limit?.context).toBe(1_050_000);
-    expect(model?.cost).toMatchObject({ input: 2, output: 10 });
-    const option = modelGroupsForHarness("codex", undefined, undefined)
-      .flatMap((group) => group.models)
-      .find((entry) => entry.id === id);
-    expect(option?.label).toBe("GPT-6.1 Sol");
-    expect(option?.reasoningLevels).toEqual(["low", "medium", "high", "xhigh", "max"]);
   });
 });

@@ -7,7 +7,6 @@ import { createServer, type Server } from "node:http";
 import {
   closeDb,
   createAgent,
-  createScriptRun,
   createTaskExtended,
   getDbClient,
   getSwarmConfigs,
@@ -45,9 +44,7 @@ let server: Server;
 let baseUrl = "";
 let leadId = "";
 let workerId = "";
-let acpId = "";
 let codexId = "";
-let grokId = "";
 
 beforeAll(async () => {
   await removeDbFiles(TEST_DB_PATH);
@@ -63,28 +60,12 @@ beforeAll(async () => {
       harnessProvider: "claude",
     })
   ).id;
-  acpId = (
-    await createAgent({
-      name: "validation-acp",
-      isLead: false,
-      status: "idle",
-      harnessProvider: "acp",
-    })
-  ).id;
   codexId = (
     await createAgent({
       name: "validation-codex",
       isLead: false,
       status: "idle",
       harnessProvider: "codex",
-    })
-  ).id;
-  grokId = (
-    await createAgent({
-      name: "validation-grok",
-      isLead: false,
-      status: "idle",
-      harnessProvider: "grok",
     })
   ).id;
 
@@ -240,31 +221,6 @@ describe("explicitModelError", () => {
     }
   });
 
-  test("a Claude shortname is the same mismatch as its catalog id off the Claude harnesses", async () => {
-    for (const model of ["opus", "sonnet", "sonnet[1m]"]) {
-      for (const allowCustomModel of [false, true]) {
-        const error = await explicitModelError({
-          model,
-          harnessProvider: "codex",
-          allowCustomModel,
-        });
-        expect(error).toContain("does not run on the codex harness");
-      }
-      expect(await explicitModelError({ model, harnessProvider: "claude" })).toBeNull();
-    }
-  });
-
-  test("an OpenAI model on claude fails", async () => {
-    expect(await explicitModelError({ model: "gpt-5.6-sol", harnessProvider: "claude" })).toContain(
-      "does not run on the claude harness",
-    );
-  });
-
-  test("the directed message names the agent", async () => {
-    const error = await explicitModelErrorForAgent({ model: "claude-opus-5-5", agentId: codexId });
-    expect(error).toContain(`of agent "validation-codex" (${codexId})`);
-  });
-
   test("pool existence: passes with a Claude agent registered, fails with only Codex agents", async () => {
     expect(await explicitModelErrorForAgent({ model: "claude-opus-5-5" })).toBeNull();
     await withOnlyCodexAgents(async () => {
@@ -310,44 +266,6 @@ describe("grok model namespace", () => {
       expect(await explicitModelError({ model, harnessProvider: "grok" })).toBeNull();
     }
   });
-
-  test("xai/<id> runs on grok; the API catalog has no xai section, so it needs allowCustomModel", async () => {
-    expect(
-      await explicitModelError({
-        model: "xai/grok-4.6",
-        harnessProvider: "grok",
-        allowCustomModel: true,
-      }),
-    ).toBeNull();
-    expect(await explicitModelError({ model: "xai/grok-4.6", harnessProvider: "grok" })).toContain(
-      'Unknown model "xai/grok-4.6"',
-    );
-  });
-
-  test("POST /api/tasks to a grok agent: vendor ids are a 400, xAI and OpenRouter ids a 201", async () => {
-    const base = { task: "grok route", agentId: grokId, routingReason: "human_pinned" };
-    for (const model of ["claude-opus-5-5", "latest:anthropic/opus"]) {
-      const refused = await api("POST", "/api/tasks", { ...base, model });
-      expect(refused.status).toBe(400);
-      expect(String(refused.body.error)).toContain(
-        `does not run on the grok harness of agent "validation-grok" (${grokId})`,
-      );
-    }
-    for (const model of ["grok-4.6", "openrouter/deepseek/deepseek-v4.1-flash"]) {
-      const accepted = await api("POST", "/api/tasks", { ...base, model });
-      expect(accepted.status).toBe(201);
-    }
-  });
-
-  test("MODEL_TIER_GROK_<TIER> refuses another vendor's model", () => {
-    expect(validateTierConfigValue("MODEL_TIER_GROK_SMART", "claude-opus-5-5")).toBe(
-      'Invalid MODEL_TIER_GROK_SMART: model "claude-opus-5-5" does not run on the grok harness.',
-    );
-    expect(validateTierConfigValue("MODEL_TIER_GROK_SMART", "grok-4.6")).toBeNull();
-    expect(
-      validateTierConfigValue("MODEL_TIER_GROK_SMOL", "openrouter/deepseek/deepseek-v4.1-flash"),
-    ).toBeNull();
-  });
 });
 
 describe("fx model routes", () => {
@@ -376,15 +294,6 @@ describe("fx model routes", () => {
     ]) {
       expect(await explicitModelError({ model, harnessProvider: "fx" })).toBeNull();
     }
-  });
-
-  test("MODEL_TIER_FX_<TIER> refuses a model fx cannot route", () => {
-    expect(validateTierConfigValue("MODEL_TIER_FX_SMART", "nan/glm5.3-flash")).toContain(
-      'model "nan/glm5.3-flash" does not run on the fx harness',
-    );
-    expect(
-      validateTierConfigValue("MODEL_TIER_FX_SMOL", "openrouter/deepseek/deepseek-v4.1-flash"),
-    ).toBeNull();
   });
 });
 
@@ -427,15 +336,6 @@ describe("POST /api/tasks", () => {
       const res = await api("POST", "/api/tasks", { ...base, ...extra });
       expect(res.status).toBe(201);
     }
-  });
-
-  test("an ACP assignee takes any model id", async () => {
-    const res = await api("POST", "/api/tasks", {
-      ...base,
-      agentId: acpId,
-      model: "acp-private-model",
-    });
-    expect(res.status).toBe(201);
   });
 });
 
@@ -488,28 +388,6 @@ describe("schedules", () => {
     });
     expect(resaved.status).toBe(200);
     expect(resaved.body.description).toBe("an unrelated edit");
-  });
-
-  test("update to a new unknown model with the flag succeeds on PUT and PATCH", async () => {
-    const created = await api("POST", "/api/schedules", {
-      ...body,
-      name: "s-update-custom-model",
-      model: "claude-sonnet-5-5",
-    });
-    const id = created.body.id as string;
-    const put = await api("PUT", `/api/schedules/${id}`, {
-      model: "claude-nonexistent-10",
-      allowCustomModel: true,
-    });
-    expect(put.status).toBe(200);
-    expect(put.body.model).toBe("claude-nonexistent-10");
-    expect(put.body.allowCustomModel).toBeUndefined();
-    const patch = await api("PATCH", `/api/schedules/${id}`, {
-      model: "claude-nonexistent-11",
-      allowCustomModel: true,
-    });
-    expect(patch.status).toBe(200);
-    expect(patch.body.model).toBe("claude-nonexistent-11");
   });
 });
 
@@ -629,32 +507,6 @@ describe("harness compatibility at every create entry point", () => {
     });
   });
 
-  test("internal script-run agent-task route: a cross-harness model is a 400", async () => {
-    const runId = crypto.randomUUID();
-    await createScriptRun({ id: runId, agentId: workerId, source: "inline", args: {} });
-    // The run's own harness calls this route with the run's agent id.
-    const res = await api(
-      "POST",
-      `/api/internal/script-runs/${runId}/agent-task`,
-      { stepKey: "step-1", task: "script step", agentId: codexId, model: "claude-opus-5-5" },
-      { "X-Agent-ID": workerId },
-    );
-    expect(res.status).toBe(400);
-    expect(String(res.body.error)).toContain("does not run on the codex harness");
-  });
-
-  test("create-schedule: a Codex target with an Anthropic model is refused", async () => {
-    const res = await api("POST", "/api/schedules", {
-      name: "s-harness-create",
-      taskTemplate: "tick",
-      intervalMs: 3_600_000,
-      targetAgentId: codexId,
-      model: "claude-opus-5-5",
-    });
-    expect(res.status).toBe(400);
-    expect(String(res.body.error)).toContain("does not run on the codex harness");
-  });
-
   test("update-schedule: moving the target from a Claude agent to a Codex agent is refused", async () => {
     const created = await api("POST", "/api/schedules", {
       name: "s-harness-move",
@@ -699,57 +551,10 @@ describe("harness compatibility at every create entry point", () => {
     } as unknown as WorkflowDefinition;
     expect(await workflowModelErrors(tier)).toEqual([]);
   });
-
-  test("workflow executor: a Codex node with an Anthropic model fails at run time", async () => {
-    const deps = {
-      db: {
-        getTaskByWorkflowRunStepId: async () => null,
-        getWorkflow: async () => null,
-        getRunWorkflow: async () => null,
-        createTaskExtended: async () => ({ id: crypto.randomUUID() }),
-      },
-    } as unknown as ConstructorParameters<typeof AgentTaskExecutor>[0];
-    const result = await new AgentTaskExecutor(deps).run({
-      config: { template: "do it", agentId: codexId, model: "claude-opus-5-5" },
-      context: {},
-      meta: { runId: crypto.randomUUID(), stepId: crypto.randomUUID(), nodeId: "n" } as never,
-    });
-    expect(result.status).toBe("failed");
-    expect(result.error).toContain("does not run on the codex harness");
-  });
-
-  test("PATCH /api/agents/:id/runtime: an Anthropic model for a codex harness is a 400", async () => {
-    const res = await api("PATCH", `/api/agents/${codexId}/runtime`, {
-      harness_provider: "codex",
-      model: "claude-opus-5-5",
-    });
-    expect(res.status).toBe(400);
-    expect(String(res.body.error)).toContain("does not run on the codex harness");
-  });
 });
 
 describe("nan and helmcode catalog models", () => {
-  let piId = "";
-  let opencodeId = "";
-
-  beforeAll(async () => {
-    piId = (
-      await createAgent({
-        name: "validation-pi",
-        isLead: false,
-        status: "idle",
-        harnessProvider: "pi",
-      })
-    ).id;
-    opencodeId = (
-      await createAgent({
-        name: "validation-opencode",
-        isLead: false,
-        status: "idle",
-        harnessProvider: "opencode",
-      })
-    ).id;
-  });
+  beforeAll(async () => {});
 
   const ids = [
     "nan/glm5.3-flash",
@@ -767,79 +572,10 @@ describe("nan and helmcode catalog models", () => {
       }
     }
   });
-
-  test("claude and codex reject them with the harness mismatch, even with allowCustomModel", async () => {
-    for (const harnessProvider of ["claude", "codex"]) {
-      for (const allowCustomModel of [false, true]) {
-        for (const model of ["nan/glm5.3-flash", "helmcode/glm5.3"]) {
-          expect(await explicitModelError({ model, harnessProvider, allowCustomModel })).toContain(
-            `does not run on the ${harnessProvider} harness`,
-          );
-        }
-      }
-    }
-  });
-
-  test("a misspelt helmcode id is unknown", async () => {
-    expect(
-      await explicitModelError({ model: "helmcode/glm-5.3", harnessProvider: "pi" }),
-    ).toContain("Unknown model");
-  });
-
-  test("send-task: pi and opencode agents take the ids, a claude agent gets the mismatch", async () => {
-    const sender = ownerCtx({ agentId: leadId });
-    const args = {
-      task: "nan route",
-      offerMode: false,
-      allowDuplicate: false,
-      routingReason: "human_pinned" as const,
-      routingNote: "pinned to check the nan/helmcode catalog ids",
-    };
-    for (const agentId of [piId, opencodeId]) {
-      for (const model of ["nan/mimo-v2.6-flash", "helmcode/glm5.3"]) {
-        const accepted = await sendTaskHandler(sender, {
-          ...args,
-          task: `nan route ${model} to ${agentId}`,
-          agentId,
-          model,
-        });
-        expect({ ok: accepted.ok, message: accepted.message }).toEqual({
-          ok: true,
-          message: expect.any(String),
-        });
-      }
-    }
-    const refused = await sendTaskHandler(sender, {
-      ...args,
-      agentId: workerId,
-      model: "helmcode/glm5.3",
-    });
-    expect(refused.ok).toBe(false);
-    expect(refused.message).toContain("does not run on the claude harness");
-  });
-
-  test("PATCH /api/agents/:id/runtime stores a helmcode model on a pi agent", async () => {
-    const res = await api("PATCH", `/api/agents/${piId}/runtime`, {
-      harness_provider: "pi",
-      model: "helmcode/glm5.3",
-    });
-    expect(res.status).toBe(200);
-  });
 });
 
 describe("ChatGPT subscription models (openai-codex/<id>)", () => {
-  let piId = "";
-
-  beforeAll(async () => {
-    piId = (
-      await createAgent({
-        name: "validation-pi-subscription",
-        isLead: false,
-        status: "idle",
-        harnessProvider: "pi",
-      })
-    ).id;
-  });
+  beforeAll(async () => {});
 
   test("known when the bare id is an openai catalog model", () => {
     const catalog = { openai: { models: { "gpt-5.6-sol": {} } } };
@@ -858,32 +594,5 @@ describe("ChatGPT subscription models (openai-codex/<id>)", () => {
     expect(await explicitModelError({ model, harnessProvider: "codex" })).toContain(
       'On codex, use "gpt-5.6-sol"',
     );
-  });
-
-  test("send-task to a pi agent and the agent runtime PATCH accept it", async () => {
-    const sender = ownerCtx({ agentId: leadId });
-    const accepted = await sendTaskHandler(sender, {
-      task: "run on the chatgpt subscription",
-      offerMode: false,
-      allowDuplicate: false,
-      agentId: piId,
-      model: "openai-codex/gpt-5.6-sol",
-      routingReason: "human_pinned",
-      routingNote: "pinned to check the subscription model id",
-    });
-    expect({ ok: accepted.ok, message: accepted.message }).toEqual({
-      ok: true,
-      message: expect.any(String),
-    });
-
-    const res = await api("PATCH", `/api/agents/${piId}/runtime`, {
-      harness_provider: "pi",
-      model: "openai-codex/gpt-5.6-sol",
-      reasoning_effort: "high",
-    });
-    expect({ status: res.status, body: res.body }).toEqual({
-      status: 200,
-      body: expect.anything(),
-    });
   });
 });

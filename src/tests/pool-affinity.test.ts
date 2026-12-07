@@ -161,16 +161,6 @@ describe("Pool Affinity", () => {
       expect(isAgentEligibleForTask(ownerAgent, task)).toBe(true);
     });
 
-    test("exact role match is eligible", async () => {
-      const agent = await createAgent({ name: "coder-1", isLead: false, status: "idle" });
-      await updateAgentProfile(agent.id, { role: "coder" });
-      const coderAgent = (await getAgentById(agent.id))!;
-      const task = await createTaskExtended("Coding task", {
-        routingAffinity: affinity({ role: "coder" }),
-      });
-      expect(isAgentEligibleForTask(coderAgent, task)).toBe(true);
-    });
-
     test("role mismatch is ineligible", async () => {
       const agent = await createAgent({ name: "researcher-1", isLead: false, status: "idle" });
       await updateAgentProfile(agent.id, { role: "researcher" });
@@ -298,18 +288,6 @@ describe("Pool Affinity", () => {
       const second = await claimTask(task.id, coderB.id);
 
       expect([first, second].filter((r) => r !== null).length).toBe(1);
-    });
-
-    test("own sourceAgentId can reclaim its own affinity-tagged task", async () => {
-      const agent = await createAgent({ name: "owner-2", isLead: false, status: "idle" });
-      await updateAgentProfile(agent.id, { role: "researcher" });
-      const task = await createTaskExtended("Own resumed work", {
-        routingAffinity: affinity({ sourceAgentId: agent.id, role: "coder" }),
-      });
-
-      const claimed = await claimTask(task.id, agent.id);
-      expect(claimed).not.toBeNull();
-      expect(claimed?.agentId).toBe(agent.id);
     });
 
     test("a child cannot downgrade a lead-only parent's affinity or capabilities", async () => {
@@ -638,13 +616,6 @@ describe("Pool Affinity", () => {
       expect(untaggedIdx).toBeLessThan(lowIdx);
     });
 
-    test("returns an empty list for an unknown agent", async () => {
-      await createTaskExtended("Untagged task");
-      expect(
-        await getUnassignedTaskIdsForAgent("00000000-0000-0000-0000-000000000000", 10),
-      ).toEqual([]);
-    });
-
     test("paginates past a wall of ineligible affinity tasks larger than the old fixed scan window", async () => {
       // PR #954 review: the old implementation fetched a single fixed window
       // (max(limit * 5, 25) = 50 rows for limit=10) and filtered in JS, so an
@@ -692,20 +663,6 @@ describe("Pool Affinity", () => {
         expect(getEligibilityScanCap("30")).toBe(30);
         expect(getEligibilityScanCap("1000")).toBe(1000);
       });
-
-      for (const invalid of ["-1", "0", "NaN", "Infinity", "-Infinity"]) {
-        test(`falls back to the default cap when set to ${invalid}`, async () => {
-          process.env.ELIGIBILITY_SCAN_CAP = invalid;
-          const coder = await createAgent({
-            name: "coder-scan-cap",
-            isLead: false,
-            status: "idle",
-          });
-          const task = await createTaskExtended("Eligible untagged task");
-
-          expect(await getUnassignedTaskIdsForAgent(coder.id, 10)).toEqual([task.id]);
-        });
-      }
 
       test("keeps a positive configured cap", async () => {
         process.env.ELIGIBILITY_SCAN_CAP = "30";

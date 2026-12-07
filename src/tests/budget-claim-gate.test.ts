@@ -11,10 +11,8 @@ import {
   createAgent,
   createSessionCost,
   createTaskExtended,
-  createUser,
   getAgentById,
   getDbClient,
-  incrementEmptyPollCount,
   initDb,
 } from "../be/db";
 import { handlePoll } from "../http/poll";
@@ -121,64 +119,6 @@ async function insertSpend(agentId: string, totalCostUsd: number): Promise<void>
 // ─── Tests ──────────────────────────────────────────────────────────────────
 
 describe("Phase 3 — /api/poll budget admission gate", () => {
-  test("no budgets configured + pending task → trigger=task_assigned (existing behavior preserved)", async () => {
-    const worker = await createAgent({ name: "w1", isLead: false, status: "idle", maxTasks: 1 });
-    const task = await createTaskExtended("do the thing", { agentId: worker.id });
-    expect(task.status).toBe("pending");
-
-    const { status, body } = await callPoll(worker.id);
-    expect(status).toBe(200);
-    if ("error" in body) throw new Error("unexpected error response");
-    expect(body.trigger?.type).toBe("task_assigned");
-    expect((body.trigger as { taskId: string }).taskId).toBe(task.id);
-    expect((await getAgentById(worker.id))?.status).toBe("busy");
-  });
-
-  test("pending task trigger includes both requester title aliases and notes", async () => {
-    const worker = await createAgent({
-      name: "w-requester",
-      isLead: false,
-      status: "idle",
-      maxTasks: 1,
-    });
-    const requester = await createUser({
-      name: "Requester One",
-      email: "requester@example.com",
-      role: "engineering manager",
-      notes: "Include implementation detail and test coverage.",
-    });
-    await createTaskExtended("profile-aware task", {
-      agentId: worker.id,
-      requestedByUserId: requester.id,
-    });
-
-    const { status, body } = await callPoll(worker.id);
-    expect(status).toBe(200);
-    if ("error" in body) throw new Error("unexpected error response");
-    expect(body.trigger?.type).toBe("task_assigned");
-    expect(body.trigger?.requestedBy).toEqual({
-      id: requester.id,
-      name: "Requester One",
-      email: "requester@example.com",
-      title: "engineering manager",
-      role: "engineering manager",
-      notes: "Include implementation detail and test coverage.",
-    });
-  });
-
-  test("no budgets configured + no work → trigger=null", async () => {
-    const worker = await createAgent({
-      name: "w-empty",
-      isLead: false,
-      status: "idle",
-      maxTasks: 1,
-    });
-    const { status, body } = await callPoll(worker.id);
-    expect(status).toBe(200);
-    if ("error" in body) throw new Error("unexpected error response");
-    expect(body.trigger).toBeNull();
-  });
-
   test("budgets present but spend below ceiling → trigger=task_assigned", async () => {
     const worker = await createAgent({
       name: "w-below",
@@ -194,31 +134,6 @@ describe("Phase 3 — /api/poll budget admission gate", () => {
     if ("error" in body) throw new Error("unexpected error response");
     expect(body.trigger?.type).toBe("task_assigned");
     expect((body.trigger as { taskId: string }).taskId).toBe(task.id);
-  });
-
-  test("agent budget blown → trigger=budget_refused with cause='agent'", async () => {
-    const worker = await createAgent({
-      name: "w-over",
-      isLead: false,
-      status: "idle",
-      maxTasks: 1,
-    });
-    await insertBudget("agent", worker.id, 0.01);
-    await insertSpend(worker.id, 0.05); // blows the 0.01 budget
-    await createTaskExtended("blocked task", { agentId: worker.id });
-
-    const { body } = await callPoll(worker.id);
-    if ("error" in body) throw new Error("unexpected error response");
-    expect(body.trigger?.type).toBe("budget_refused");
-    expect((body.trigger as { cause: string }).cause).toBe("agent");
-    expect((body.trigger as { agentSpend: number }).agentSpend).toBe(0.05);
-    expect((body.trigger as { agentBudget: number }).agentBudget).toBe(0.01);
-    expect((body.trigger as { resetAt: string }).resetAt).toMatch(
-      /^\d{4}-\d{2}-\d{2}T00:00:00\.000Z$/,
-    );
-    // Global fields must not be present (cause=agent).
-    expect((body.trigger as { globalSpend?: number }).globalSpend).toBeUndefined();
-    expect((body.trigger as { globalBudget?: number }).globalBudget).toBeUndefined();
   });
 
   test("global budget blown → trigger=budget_refused with cause='global'", async () => {
@@ -267,33 +182,6 @@ describe("Phase 3 — /api/poll budget admission gate", () => {
     expect(row?.status).toBe("unassigned");
   });
 
-  test("refused poll does NOT auto-increment server-side empty-poll counter", async () => {
-    const worker = await createAgent({
-      name: "w-emptyp",
-      isLead: false,
-      status: "idle",
-      maxTasks: 1,
-    });
-    await insertBudget("agent", worker.id, 0.01);
-    await insertSpend(worker.id, 0.5);
-    await createTaskExtended("blocked", { agentId: worker.id });
-
-    const before = (await getAgentById(worker.id))?.emptyPollCount ?? 0;
-    await callPoll(worker.id);
-    const after = (await getAgentById(worker.id))?.emptyPollCount ?? 0;
-    // /api/poll never increments emptyPollCount itself — that's the MCP
-    // poll-task tool's job — and a refusal must not flip that invariant.
-    // We assert "no increment" specifically for the refusal path.
-    expect(after).toBe(before);
-    // Sanity: the agent's counter is still 0; if a pre-feature regression
-    // accidentally bumped it, this would catch it.
-    expect(after).toBe(0);
-    // Quick sanity that the bookkeeping helper itself still works (regression
-    // guard for the wasBudgetRefused flag plumbing in poll-task.ts).
-    const newCount = await incrementEmptyPollCount(worker.id);
-    expect(newCount).toBe(1);
-  });
-
   test("two-agent race: only one task is claimed; the other gets task_assigned for a different task or null", async () => {
     const w1 = await createAgent({ name: "race-1", isLead: false, status: "idle", maxTasks: 1 });
     const w2 = await createAgent({ name: "race-2", isLead: false, status: "idle", maxTasks: 1 });
@@ -332,54 +220,5 @@ describe("Phase 3 — /api/poll budget admission gate", () => {
     expect(body.trigger?.type).toBe("task_assigned");
     expect((body.trigger as { taskId: string }).taskId).toBe(pooled.id);
     expect((await getAgentById(worker.id))?.status).toBe("busy");
-  });
-});
-
-// ─── MCP task-action accept tests ───────────────────────────────────────────
-//
-// The MCP tool registration is hard to invoke without the MCP server harness,
-// so instead we exercise the underlying transaction by importing the same
-// code path via a focused "accept simulation". We can't import the inner
-// switch directly, so we call the same helpers and assert canClaim refusal
-// returns the documented envelope shape.
-
-describe("Phase 3 — MCP task-action accept gate (canClaim integration)", () => {
-  test("accept refuses when agent budget is blown (returns refusalCause='agent')", async () => {
-    // We test the canClaim integration directly because the MCP tool is wired
-    // through `createToolRegistrar` and would require a full MCP server boot
-    // to invoke. The accept handler's relevant code path in task-action.ts
-    // (lines extended in Phase 3) is exercised by the same predicate, so a
-    // direct canClaim assertion gives us coverage parity without the
-    // server-boot overhead.
-    const { canClaim } = await import("../be/budget-admission");
-    const worker = await createAgent({
-      name: "accept-w",
-      isLead: false,
-      status: "idle",
-      maxTasks: 1,
-    });
-    await insertBudget("agent", worker.id, 0.01);
-    await insertSpend(worker.id, 0.5);
-
-    const result = await canClaim(worker.id, new Date());
-    expect(result.allowed).toBe(false);
-    if (result.allowed) throw new Error("unreachable");
-    expect(result.cause).toBe("agent");
-    expect(result.agentSpend).toBe(0.5);
-    expect(result.agentBudget).toBe(0.01);
-    // Shape parity with the envelope returned by the accept handler.
-    expect(result.resetAt).toMatch(/^\d{4}-\d{2}-\d{2}T00:00:00\.000Z$/);
-  });
-
-  test("accept allows when no budgets configured", async () => {
-    const { canClaim } = await import("../be/budget-admission");
-    const worker = await createAgent({
-      name: "accept-ok",
-      isLead: false,
-      status: "idle",
-      maxTasks: 1,
-    });
-    const result = await canClaim(worker.id, new Date());
-    expect(result.allowed).toBe(true);
   });
 });

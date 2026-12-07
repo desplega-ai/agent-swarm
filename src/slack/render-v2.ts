@@ -2544,7 +2544,7 @@ export function describeSlackError(error: unknown): {
   };
 }
 
-export function slackErrorSummary(error: unknown): string {
+function slackErrorSummary(error: unknown): string {
   const detail = describeSlackError(error);
   const head = detail.code ?? detail.message;
   return detail.messages.length ? `${head}: ${detail.messages.join(" | ")}` : head;

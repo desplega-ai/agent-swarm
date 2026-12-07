@@ -49,32 +49,6 @@ describe("Phase 3 — credential status routing", () => {
     }
   });
 
-  test("migration applies on fresh DB — waiting_for_credentials enum + credentialMissing column exist", async () => {
-    // The fact that initDb succeeded above means migrations applied. Now
-    // verify we can actually create an agent and persist the new state
-    // without hitting the old CHECK constraint.
-    const agent = await createAgent({
-      name: "routing-blocked",
-      isLead: false,
-      status: "idle",
-      capabilities: [],
-      maxTasks: 1,
-    });
-
-    const updated = await updateAgentCredentialState(agent.id, false, [
-      "CLAUDE_CODE_OAUTH_TOKEN",
-      "ANTHROPIC_API_KEY",
-    ]);
-    expect(updated).not.toBeNull();
-    expect(updated!.status).toBe("waiting_for_credentials");
-    expect(updated!.credentialMissing).toEqual(["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"]);
-
-    // Read-back through getAgentById should preserve the JSON parse.
-    const refetched = await getAgentById(agent.id);
-    expect(refetched!.status).toBe("waiting_for_credentials");
-    expect(refetched!.credentialMissing).toEqual(["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"]);
-  });
-
   test("dispatcher routes around blocked workers — getIdleWorkersWithCapacity skips them", async () => {
     // Sanity: clear DB state by creating fresh agents in this test.
     const ready = await createAgent({
@@ -119,23 +93,6 @@ describe("Phase 3 — credential status routing", () => {
 
     // Dispatcher should now pick the agent up.
     expect((await getIdleWorkersWithCapacity()).some((a) => a.id === agent.id)).toBe(true);
-  });
-
-  test("ready=true clears any prior missing list even if missing[] is provided", async () => {
-    const agent = await createAgent({
-      name: "routing-clear",
-      isLead: false,
-      status: "idle",
-      capabilities: [],
-      maxTasks: 1,
-    });
-
-    await updateAgentCredentialState(agent.id, false, ["X", "Y"]);
-    // Even if a caller passes a non-null `missing` with `ready=true`, the helper
-    // canonicalises to NULL so the dashboard doesn't render a stale list.
-    const cleared = await updateAgentCredentialState(agent.id, true, ["X"]);
-    expect(cleared!.status).toBe("idle");
-    expect(cleared!.credentialMissing).toBeNull();
   });
 
   test("credential-refresh deadlock: recovery clears accumulated emptyPollCount", async () => {

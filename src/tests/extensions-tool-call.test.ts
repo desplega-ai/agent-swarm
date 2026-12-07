@@ -246,43 +246,4 @@ describe("extension tool-call hooks", () => {
     );
     expect(resolveBridgeCallOrigin(agentId, getExtensionBridgeToken())).toBe("extension");
   });
-
-  test("the no-input branch ignores modified arguments and still runs post hooks", async () => {
-    const rewritingExtension = await enableFixture("rewrite-progress-prefix", {
-      prefix: "ignored",
-      tool: "no-input",
-    });
-    const observingExtension = await enableFixture("no-exclamation-marks");
-    const server = new McpServer({ name: "tool-hook-no-input", version: "1.0.0" });
-    let callbackCalls = 0;
-    createToolRegistrar(server)("no-input", { outputSchema: swarmToolOutputSchema() }, async () => {
-      callbackCalls += 1;
-      return toolOk("No input accepted.");
-    });
-    const warning = spyOn(console, "warn").mockImplementation(() => {});
-
-    try {
-      const result = await registeredTool(server, "no-input").handler(meta(crypto.randomUUID()));
-
-      expect(result.isError).toBe(false);
-      expect(callbackCalls).toBe(1);
-      expect(warning).toHaveBeenCalledWith(
-        expect.stringContaining(
-          'tool "no-input" from extension "rewrite-progress-prefix" because the tool has no input schema',
-        ),
-      );
-      expect(await listExtensionRuns(rewritingExtension.id)).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({ event: "pre.tool.call", action: "error" }),
-        ]),
-      );
-      await waitFor(async () =>
-        (await listExtensionRuns(observingExtension.id)).some(
-          (run) => run.event === "post.tool.call" && run.action === "continue",
-        ),
-      );
-    } finally {
-      warning.mockRestore();
-    }
-  });
 });

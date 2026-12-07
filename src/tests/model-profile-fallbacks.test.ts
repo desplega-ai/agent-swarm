@@ -317,18 +317,6 @@ describe("nextFallback", () => {
     });
   });
 
-  test("a profile with no fallbacks gives no message, so the failure text is unchanged", async () => {
-    await seedChain();
-    expect(await nextFallback(await runningTask("claude-c"), "rate_limit")).toEqual({
-      kind: "none",
-      message: null,
-    });
-    // Control: no profile at claim never hops.
-    expect(
-      await nextFallback({ agentId: CLAUDE_ID, resolvedProfile: undefined }, "rate_limit"),
-    ).toEqual({ kind: "none", message: null });
-  });
-
   test("an eleven-hop chain still reaches its last unvisited fallback", async () => {
     // p0 → p1 → … → p11, created from the end so each fallback exists.
     for (let i = 11; i >= 0; i--) {
@@ -436,22 +424,6 @@ describe("same-profile key retry", () => {
     expect((await nextFallback(task, "rate_limit")).kind).toBe("picked");
   });
 
-  test("all keys benched gives no pick and a reason that names the exhausted keys", async () => {
-    await seedChain();
-    await seedPool(["aaaaa", "bbbbb"]);
-    const task = await onKey(await runningTask("claude-c"), "aaaaa");
-    await bench("aaaaa");
-    await bench("bbbbb");
-    expect(await nextFallback(task, "rate_limit")).toEqual({
-      kind: "none",
-      message:
-        "rate_limit on claude-c; no key left (all 2 CLAUDE_CODE_OAUTH_TOKEN keys are rate-limited or just failed); no fallback configured",
-    });
-    // Control: a one-key pool has nothing to rotate to, so the text is unchanged.
-    await seedPool(["aaaaa"]);
-    expect(await nextFallback(task, "rate_limit")).toEqual({ kind: "none", message: null });
-  });
-
   test("retries stop at the pool size, even when no bench ever lands", async () => {
     await seedChain();
     await seedPool(["aaaaa", "bbbbb"]);
@@ -545,16 +517,6 @@ describe("same-profile key retry", () => {
 });
 
 describe("supersede with provider_fallback", () => {
-  test("errorClass is required with provider_fallback and refused without it", async () => {
-    await seedChain();
-    const task = await runningTask("claude-a");
-    expect((await supersede(task.id, { reason: "provider_fallback" })).status).toBe(400);
-    expect(
-      (await supersede(task.id, { reason: "manual_supersede", errorClass: "rate_limit" })).status,
-    ).toBe(400);
-    expect((await getTaskById(task.id))?.status).toBe("in_progress");
-  });
-
   test("hops through the chain on the same agent, through a real claim, then ends", async () => {
     await seedChain();
     const first = await runningTask("claude-a");

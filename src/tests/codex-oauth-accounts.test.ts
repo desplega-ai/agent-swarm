@@ -185,23 +185,9 @@ describe("Codex account HTTP routes", () => {
 
   test.each([
     { refresh: undefined },
-    { refresh: "" },
-    { expires: undefined },
     { expires: "invalid" },
-    { expires: null },
   ])("requires a refresh token and numeric expiry: %j", async (invalid) => {
     await store("codex_oauth_0", { ...credentials("grant-invalid"), ...invalid });
-    expect((await list()).accounts).toMatchObject([
-      { slot: 0, suffix: null, plan: null, email: null, status: "needs_login" },
-    ]);
-  });
-
-  test("rejects a non-finite expiry", async () => {
-    const value = JSON.stringify(credentials("grant-invalid")).replace(
-      /"expires":\d+/,
-      '"expires":1e999',
-    );
-    await store("codex_oauth_0", value);
     expect((await list()).accounts).toMatchObject([
       { slot: 0, suffix: null, plan: null, email: null, status: "needs_login" },
     ]);

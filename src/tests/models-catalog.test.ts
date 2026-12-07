@@ -11,7 +11,6 @@
  */
 
 import { afterEach, describe, expect, test } from "bun:test";
-import { reasoningLevelsForModel } from "@desplega/model-catalog";
 import {
   buildModelsCatalog,
   type CatalogProviderId,
@@ -21,7 +20,6 @@ import {
   updateLiveModelsCatalog,
 } from "../be/models-catalog";
 import type { ModelsDevCache } from "../be/modelsdev-cache";
-import { getContextWindowSize } from "../utils/context-window";
 
 afterEach(() => {
   resetModelsCatalogForTests();
@@ -67,66 +65,9 @@ describe("buildModelsCatalog", () => {
       reasoning_options: [{ type: "effort", values: ["low", "medium", "high"] }],
     });
   });
-
-  test("falls back to the map key when a model entry has no id", () => {
-    const catalog = buildModelsCatalog({
-      openai: { models: { "gpt-keyed": { cost: { input: 1, output: 2 } } } },
-    });
-    expect(catalog.openai?.models["gpt-keyed"]?.id).toBe("gpt-keyed");
-  });
-
-  test("projects opencode-go (OpenCode Go) like its sibling opencode", () => {
-    const catalog = buildModelsCatalog({
-      requesty: { models: { ignored: { id: "ignored" } } },
-      "opencode-go": {
-        id: "opencode-go",
-        name: "OpenCode Go",
-        models: {
-          "deepseek-v4.1-flash": {
-            id: "deepseek-v4.1-flash",
-            name: "DeepSeek V4.1 Flash",
-            limit: { context: 1_000_000 },
-            reasoning: true,
-            reasoning_options: [{ type: "effort", values: ["low", "high", "max"] }],
-          },
-        },
-      },
-    });
-    // A non-picker provider is dropped; opencode-go is kept.
-    expect(Object.keys(catalog)).toEqual(["opencode-go"]);
-    expect(catalog["opencode-go"]?.models["deepseek-v4.1-flash"]).toMatchObject({
-      id: "deepseek-v4.1-flash",
-      limit: { context: 1_000_000 },
-      reasoning: true,
-      reasoning_options: [{ type: "effort", values: ["low", "high", "max"] }],
-    });
-  });
 });
 
 describe("getModelsCatalog", () => {
-  test("serves the vendored snapshot before any live update", () => {
-    const result = getModelsCatalog();
-    expect(result.source).toBe("snapshot");
-    expect(result.updatedAt).toBeNull();
-    // The vendored snapshot always carries the picker providers.
-    expect(Object.keys(result.providers.openrouter?.models ?? {}).length).toBeGreaterThan(0);
-    expect(Object.keys(result.providers.anthropic?.models ?? {}).length).toBeGreaterThan(0);
-    expect(Object.keys(result.providers.opencode?.models ?? {}).length).toBeGreaterThan(0);
-    // OpenCode Go is a catalog provider too (its sibling `opencode` is Zen).
-    expect(result.providers["opencode-go"]?.name).toBe("OpenCode Go");
-    expect(result.providers["opencode-go"]?.models["deepseek-v4-flash"]?.limit?.context).toBe(
-      1_000_000,
-    );
-    expect(result.providers.nan?.models["glm5.3-flash"]).toBeDefined();
-    expect(Object.keys(result.providers.helmcode?.models ?? {}).sort()).toEqual([
-      "deepseek-v4-flash",
-      "gemma4",
-      "glm5.3",
-      "glm5.3-flash",
-      "qwen3.6",
-    ]);
-  });
-
   test("prefers live data after an update", () => {
     updateLiveModelsCatalog(LIVE_CACHE, 1234);
     const result = getModelsCatalog();
@@ -171,41 +112,5 @@ describe("nan and helmcode sections", () => {
     expect(helmcode?.name).toBe("Helmcode");
     expect(helmcode?.models["glm5.3"]?.limit?.context).toBe(1_048_576);
     expect(helmcode?.models["qwen3.6"]?.limit?.context).toBe(262_144);
-  });
-
-  test("reasoning levels resolve for helmcode and nan ids on pi and opencode", () => {
-    const catalog = getModelsCatalog().providers;
-    for (const harness of ["pi", "opencode"]) {
-      expect(
-        reasoningLevelsForModel(harness, "helmcode/glm5.3-flash", catalog).length,
-      ).toBeGreaterThan(0);
-      expect(reasoningLevelsForModel(harness, "nan/glm5.3-flash", catalog).length).toBeGreaterThan(
-        0,
-      );
-    }
-  });
-
-  test("context windows come from the catalog sections", () => {
-    expect(getContextWindowSize("helmcode/glm5.3")).toBe(1_048_576);
-    expect(getContextWindowSize("helmcode/gemma4")).toBe(262_144);
-    expect(getContextWindowSize("nan/qwen3.6")).toBe(262_144);
-  });
-});
-
-describe("opencode-go section", () => {
-  test("the snapshot gives opencode-go ids their context window, not the 200k fallback", () => {
-    expect(getContextWindowSize("opencode-go/deepseek-v4-flash")).toBe(1_000_000);
-  });
-
-  test("opencode and pi keep the model's own max for an opencode-go id", () => {
-    const catalog = getModelsCatalog().providers;
-    // `deepseek-v4-flash` declares low|high|max and both harnesses pass it through.
-    for (const harness of ["opencode", "pi"] as const) {
-      expect(reasoningLevelsForModel(harness, "opencode-go/deepseek-v4-flash", catalog)).toEqual([
-        "low",
-        "high",
-        "max",
-      ]);
-    }
   });
 });

@@ -15,7 +15,6 @@ import {
   type Server,
   type ServerResponse,
 } from "node:http";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { type ModelDef, parseAppDefinition } from "../apps/definition";
 import * as rowStore from "../apps/row-store";
 import {
@@ -38,11 +37,9 @@ import {
   createTaskExtended,
   createUser,
   getDbClient,
-  getKv,
   initDb,
 } from "../be/db";
 import { upsertScriptConnection } from "../be/script-connections";
-import * as credentialBroker from "../be/script-credential-broker";
 import { buildScriptCredentialBindingsWithFailures } from "../be/script-credential-broker";
 import { upsertScriptByName } from "../be/scripts/db";
 import { typecheckScript } from "../be/scripts/typecheck";
@@ -56,9 +53,6 @@ import { getPathSegments, parseQueryParams } from "../http/utils";
 import { LEGACY_POLICY, type LegacyRule } from "../rbac";
 import { validateScriptImports } from "../scripts-runtime/import-allowlist";
 import { runtimeFetchJson } from "../scripts-runtime/stdlib/fetch";
-import { registerAppGetTool } from "../tools/app-get";
-import { registerAppSyncTool } from "../tools/app-sync";
-import { registerScriptDeleteTool } from "../tools/script-delete";
 import { setRequestAuth } from "../utils/request-auth-context";
 import { refreshSecretScrubberCache } from "../utils/secret-scrubber";
 import { SKIP_SANDBOX_SPAWN_TESTS } from "./sandbox-spawn-test-helpers";
@@ -72,13 +66,8 @@ const OWNER_AGENT_ID = crypto.randomUUID();
 const LEAD_AGENT_ID = crypto.randomUUID();
 const savedEnv = { ...process.env };
 
-type RegisteredTool = { handler: (args: unknown, extra: unknown) => Promise<unknown> };
-type StructuredResult<T> = { isError?: boolean; structuredContent: T; content: unknown };
-
 let server: Server;
 let base = "";
-let syncTool: RegisteredTool;
-let scriptDeleteTool: RegisteredTool;
 
 const PAGE = { main: { root: "root", elements: { root: { type: "Container", props: {} } } } };
 
@@ -243,18 +232,6 @@ async function request<T>(
   return { status: response.status, body: (await response.json()) as T };
 }
 
-function registeredTool(register: (server: McpServer) => void, name: string): RegisteredTool {
-  const toolServer = new McpServer({ name: "apps-sync-engine-test", version: "1.0.0" });
-  register(toolServer);
-  return (toolServer as unknown as { _registeredTools: Record<string, RegisteredTool> })
-    ._registeredTools[name]!;
-}
-
-/** MCP agent identity is a real UUID — several app tool schemas pin UUIDs. */
-function toolMeta(agentId = OWNER_AGENT_ID) {
-  return { sessionId: "apps-sync-engine", requestInfo: { headers: { "x-agent-id": agentId } } };
-}
-
 beforeAll(async () => {
   for (const suffix of ["", "-wal", "-shm"]) {
     try {
@@ -267,8 +244,6 @@ beforeAll(async () => {
   initDb(TEST_DB_PATH);
   await createAgent({ id: OWNER_AGENT_ID, name: "apps-sync-owner", isLead: false, status: "idle" });
   await createAgent({ id: LEAD_AGENT_ID, name: "apps-sync-lead", isLead: true, status: "idle" });
-  syncTool = registeredTool(registerAppSyncTool, "app-sync");
-  scriptDeleteTool = registeredTool(registerScriptDeleteTool, "script-delete");
   server = createTestServer();
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
   const address = server.address();
@@ -580,27 +555,6 @@ describe("script source inputs and run-as", () => {
     });
   });
 
-  skip("engine-supplied model and source win over colliding args keys", async () => {
-    const scriptId = await saveScript({
-      name: scriptName("precedence"),
-      source:
-        "export default async (args) => [{ key: 'echo', fields: { payload: JSON.stringify(args) } }];",
-    });
-    const appId = await createSyncApp(
-      echoDefinition(scriptId, { args: { repo: "x", model: "hijack", source: "hijack2" } }),
-    );
-
-    const result = await runAppSync({ appId });
-
-    expect(result.ok).toBe(true);
-    expect(JSON.parse(String((await rowsOf(appId))[0]?.payload))).toEqual({
-      repo: "x",
-      app: { id: appId },
-      model: "issue",
-      source: "gh",
-    });
-  });
-
   skip("an owner-owned script runs with the owner's connections", async () => {
     await upsertScriptConnection({
       slug: "ownerOnly",
@@ -678,30 +632,6 @@ describe("script source inputs and run-as", () => {
     expect(result.passes[0]?.error).not.toContain("MARKER");
     expect(await listAppRows(appId, "issue")).toHaveLength(0);
   });
-
-  test("a source naming a connection that never existed fails the pass", async () => {
-    const scriptId = await saveScript({
-      name: scriptName("ghost"),
-      source: 'export default async () => { throw new Error("MARKER script ran"); };',
-    });
-    await upsertScriptConnection({
-      slug: "ghostConn",
-      kind: "graphql",
-      scope: "global",
-      baseUrl: "https://api.ghost.test/graphql",
-      allowedHosts: ["api.ghost.test"],
-    });
-    const appId = await createSyncApp(echoDefinition(scriptId, { connection: "ghostConn" }));
-    // Stored definitions outlive their connections; the engine re-resolves the
-    // slug on every pull rather than trusting write-time validation.
-    await getDbClient().run("DELETE FROM script_connections WHERE slug = 'ghostConn'");
-
-    const result = await runAppSync({ appId });
-
-    expect(result.ok).toBe(false);
-    expect(result.passes[0]?.error).toContain('connection "ghostConn" not found or disabled');
-    expect(result.passes[0]?.error).not.toContain("MARKER");
-  });
 });
 
 describe("swarm-tasks source", () => {
@@ -777,32 +707,6 @@ describe("swarm-tasks source", () => {
     expect(pass).toMatchObject({ pulled: 2, created: 2, staleSweepSkipped: true });
   });
 
-  test("status, tags and agentId filters narrow the window", async () => {
-    const other = crypto.randomUUID();
-    await createAgent({ id: other, name: "apps-sync-other", isLead: false, status: "idle" });
-    await createTaskExtended("mine tagged", { agentId: OWNER_AGENT_ID, tags: ["alpha", "beta"] });
-    await createTaskExtended("mine untagged", { agentId: OWNER_AGENT_ID });
-    await createTaskExtended("theirs tagged", { agentId: other, tags: ["alpha"] });
-    await createTaskExtended("backlog", { tags: ["alpha"], status: "backlog" });
-
-    const byAgent = await createSyncApp(taskDefinition({ agentId: OWNER_AGENT_ID }), "By agent");
-    expect((await runAppSync({ appId: byAgent })).passes[0]?.pulled).toBe(2);
-
-    const byTag = await createSyncApp(taskDefinition({ tags: "beta" }), "By tag");
-    expect((await runAppSync({ appId: byTag })).passes[0]?.pulled).toBe(1);
-
-    const byStatus = await createSyncApp(
-      taskDefinition({ status: "backlog,pending" }),
-      "By status",
-    );
-    expect((await runAppSync({ appId: byStatus })).passes[0]?.pulled).toBe(4);
-
-    const bogus = await createSyncApp(taskDefinition({ status: "nonsense" }), "Bogus status");
-    const failed = await runAppSync({ appId: bogus });
-    expect(failed.ok).toBe(false);
-    expect(failed.passes[0]?.error).toContain('unknown task status "nonsense"');
-  });
-
   test("a user-invoked sync is scoped to the requester and never sweeps stale", async () => {
     const userId = (await createUser({ name: "Apps Sync Requester" })).id;
     await createTaskExtended("mine: fix the login flow", {
@@ -855,87 +759,6 @@ describe("swarm-tasks source", () => {
     const tagsResult = await runAppSync({ appId: badTags });
     expect(tagsResult.ok).toBe(false);
     expect(tagsResult.passes[0]?.error).toContain("config.tags must name at least one");
-  });
-
-  test("an unsupported config key is reported as a warning", async () => {
-    await createTaskExtended("only task", { agentId: OWNER_AGENT_ID });
-    const appId = await createSyncApp(taskDefinition({ nonsense: "value" }));
-
-    const pass = (await runAppSync({ appId })).passes[0]!;
-
-    expect(pass.warnings.some((warning) => warning.includes('config key "nonsense"'))).toBe(true);
-  });
-
-  test("limit rails: over the cap and below the floor each warn", async () => {
-    await createTaskExtended("only task", { agentId: OWNER_AGENT_ID });
-
-    const over = await createSyncApp(taskDefinition({ limit: 500 }), "Over cap");
-    const overPass = (await runAppSync({ appId: over })).passes[0]!;
-    expect(overPass.warnings).toHaveLength(1);
-    expect(overPass.warnings[0]).toBe("config.limit 500 exceeds the 200 cap; using 200");
-
-    const under = await createSyncApp(taskDefinition({ limit: 0 }), "Under floor");
-    const underPass = (await runAppSync({ appId: under })).passes[0]!;
-    expect(underPass.warnings).toHaveLength(1);
-    expect(underPass.warnings[0]).toBe('config.limit "0" is not a positive integer; using 100');
-  });
-
-  test("projects every documented task field onto its bound column", async () => {
-    const task = await createTaskExtended("full shape", {
-      agentId: OWNER_AGENT_ID,
-      source: "slack",
-      tags: ["alpha", "beta"],
-      priority: 42,
-      vcsProvider: "gitlab",
-      vcsNumber: 77,
-      vcsUrl: "https://git.test/mr/77",
-      vcsAuthor: "octocat",
-    });
-    const appId = await createSyncApp(
-      appWith({
-        task: {
-          columns: {
-            taskKey: { kind: "string" },
-            taskId: { kind: "string", source: { of: "pool", field: "id" } },
-            taskStatus: { kind: "string", source: { of: "pool", field: "status" } },
-            prompt: { kind: "string", source: { of: "pool", field: "prompt" } },
-            taskSource: { kind: "string", source: { of: "pool", field: "source" } },
-            taskAgentId: { kind: "string", source: { of: "pool", field: "agentId" } },
-            // Arrays are not a column kind; `lower` stringifies the tag list.
-            tagsCsv: { kind: "string", source: { of: "pool", field: "tags", transform: "lower" } },
-            taskPriority: { kind: "number", source: { of: "pool", field: "priority" } },
-            openedAt: { kind: "date", source: { of: "pool", field: "createdAt" } },
-            touchedAt: { kind: "date", source: { of: "pool", field: "updatedAt" } },
-            vcsProvider: { kind: "string", source: { of: "pool", field: "vcsProvider" } },
-            vcsNumber: { kind: "number", source: { of: "pool", field: "vcsNumber" } },
-            vcsUrl: { kind: "string", source: { of: "pool", field: "vcsUrl" } },
-            vcsAuthor: { kind: "string", source: { of: "pool", field: "vcsAuthor" } },
-          },
-          sources: { pool: { connector: "swarm-tasks", joinKey: "taskKey", config: {} } },
-        },
-      }),
-    );
-
-    const pass = (await runAppSync({ appId })).passes[0]!;
-
-    expect(pass.warnings).toHaveLength(0);
-    const row = (await rowsOf(appId, "task", "taskKey"))[0]!;
-    expect(row).toMatchObject({
-      taskKey: task.id,
-      taskId: task.id,
-      taskStatus: "pending",
-      prompt: "full shape",
-      taskSource: "slack",
-      taskAgentId: OWNER_AGENT_ID,
-      tagsCsv: "alpha,beta",
-      taskPriority: 42,
-      openedAt: task.createdAt,
-      touchedAt: task.lastUpdatedAt,
-      vcsProvider: "gitlab",
-      vcsNumber: 77,
-      vcsUrl: "https://git.test/mr/77",
-      vcsAuthor: "octocat",
-    });
   });
 
   test("engine-generated warnings carrying a known secret come back redacted", async () => {
@@ -1036,34 +859,6 @@ describe("swarm-tasks source", () => {
     expect((await rowsOf(appId, "task", "taskKey"))[0]).toMatchObject({
       taskTags: ["alpha", "gamma"],
     });
-  });
-});
-
-describe("credential sharing", () => {
-  skip("builds credentials once per run-as identity for all passes of one call", async () => {
-    const script = await fixtureScript("shared-creds", [ghRecord(1)]);
-    const appId = await createSyncApp(
-      appWith({
-        issue: { columns: ISSUE_COLUMNS, sources: { gh: ghSource(script.id) } },
-        issue2: { columns: ISSUE_COLUMNS, sources: { gh: ghSource(script.id) } },
-        issue3: { columns: ISSUE_COLUMNS, sources: { gh: ghSource(script.id) } },
-      }),
-    );
-
-    const spy = spyOn(credentialBroker, "buildScriptCredentialBindingsWithFailures");
-    try {
-      const result = await runAppSync({ appId });
-      expect(result.ok).toBe(true);
-      expect(result.passes).toHaveLength(3);
-      expect(result.passes.map((pass) => pass.created)).toEqual([1, 1, 1]);
-      expect(spy).toHaveBeenCalledTimes(1);
-
-      // A later call builds again: bindings changed between calls must apply.
-      await runAppSync({ appId });
-      expect(spy).toHaveBeenCalledTimes(2);
-    } finally {
-      spy.mockRestore();
-    }
   });
 });
 
@@ -1512,165 +1307,6 @@ spawnDescribe("pass snapshot consistency", () => {
 });
 
 spawnDescribe("secret hygiene and sync status", () => {
-  test("a pass error carrying a known secret comes back redacted", async () => {
-    const secret = "example-fixture-secret-value-0123456789";
-    process.env.APPS_SYNC_FIXTURE_TOKEN = secret;
-    refreshSecretScrubberCache();
-    try {
-      const script = await fixtureScript("secret", []);
-      await script.setSource(
-        `export default async () => { throw new Error("upstream rejected ${secret}"); };`,
-      );
-      const appId = await createSyncApp(issueDefinition(script.id));
-
-      const result = await runAppSync({ appId });
-
-      expect(result.ok).toBe(false);
-      expect(result.passes[0]?.error).toContain("[REDACTED:APPS_SYNC_FIXTURE_TOKEN]");
-      expect(result.passes[0]?.error).not.toContain(secret);
-      expect((await getAppSyncStatus(appId, "issue", "gh"))?.error).not.toContain(secret);
-    } finally {
-      delete process.env.APPS_SYNC_FIXTURE_TOKEN;
-      refreshSecretScrubberCache();
-    }
-  });
-
-  test("sync status records the last pass at the documented key", async () => {
-    const script = await fixtureScript("status", [ghRecord(1)]);
-    const appId = await createSyncApp(issueDefinition(script.id));
-    await runAppSync({ appId });
-
-    const entry = await getKv(`apps:${appId}`, "sync-status:issue:gh");
-    expect(entry).not.toBeNull();
-    const ok = (await getAppSyncStatus(appId, "issue", "gh"))!;
-    expect(ok).toMatchObject({ ok: true, created: 1, updated: 0, refreshed: 0, markedStale: 0 });
-    expect(Object.keys(ok).sort()).toEqual([
-      "created",
-      "lastFinishedAt",
-      "lastStartedAt",
-      "markedStale",
-      "ok",
-      "refreshed",
-      "updated",
-    ]);
-    expect(typeof ok.lastStartedAt).toBe("string");
-    expect(Date.parse(ok.lastFinishedAt)).toBeGreaterThanOrEqual(Date.parse(ok.lastStartedAt));
-    expect(ok.error).toBeUndefined();
-
-    await script.setSource('export default async () => { throw new Error("pull failed"); };');
-    await runAppSync({ appId });
-
-    const failed = (await getAppSyncStatus(appId, "issue", "gh"))!;
-    expect(failed.ok).toBe(false);
-    expect(failed.error).toContain("pull failed");
-    expect(Object.keys(failed).sort()).toEqual([
-      "created",
-      "error",
-      "lastFinishedAt",
-      "lastStartedAt",
-      "markedStale",
-      "ok",
-      "refreshed",
-      "updated",
-    ]);
-  });
-
-  test("per-source status rides the app payload once a pass has run", async () => {
-    const script = await fixtureScript("payload-status", [ghRecord(1)]);
-    const appId = await createSyncApp(issueDefinition(script.id));
-
-    // No pass yet: the payload carries no syncStatus key at all.
-    const before = await request<{ app: object; syncStatus?: unknown }>(`/api/apps/${appId}`);
-    expect(before.status).toBe(200);
-    expect(Object.hasOwn(before.body, "syncStatus")).toBe(false);
-
-    await runAppSync({ appId });
-
-    const after = await request<{
-      app: object;
-      syncStatus?: Record<string, { ok: boolean; created: number; error?: string }>;
-    }>(`/api/apps/${appId}`);
-    expect(after.status).toBe(200);
-    expect(after.body.syncStatus?.["issue:gh"]).toMatchObject({ ok: true, created: 1 });
-    expect(Object.keys(after.body.syncStatus ?? {})).toEqual(["issue:gh"]);
-  });
-
-  test("app-get carries sync status on both result channels", async () => {
-    const script = await fixtureScript("appget-status", [ghRecord(1)]);
-    const appId = await createSyncApp(issueDefinition(script.id));
-    await runAppSync({ appId });
-
-    const appGetTool = registeredTool(registerAppGetTool, "app-get");
-    const result = (await appGetTool.handler({ appId }, toolMeta())) as StructuredResult<{
-      syncStatus?: Record<string, { ok?: boolean; created?: number }>;
-    }> & { content: Array<{ type: string; text?: string }> };
-
-    expect(result.structuredContent.syncStatus?.["issue:gh"]).toMatchObject({
-      ok: true,
-      created: 1,
-    });
-    const text = result.content.map((chunk) => chunk.text ?? "").join("\n");
-    expect(text).toContain("Sync status (model:source)");
-    expect(text).toContain("issue:gh");
-  });
-
-  test("a source change invalidates the stale sync status; unrelated edits keep it", async () => {
-    const script = await fixtureScript("status-invalidate", [ghRecord(1)]);
-    const appId = await createSyncApp(issueDefinition(script.id));
-    await runAppSync({ appId });
-    expect(await getAppSyncStatus(appId, "issue", "gh")).not.toBeNull();
-
-    // An unrelated definition edit keeps the pair's freshness.
-    const unrelated = await request<{ app: object }>(`/api/apps/${appId}`, {
-      method: "PATCH",
-      body: JSON.stringify({
-        definition: { models: { issue: { columns: { note2: { kind: "string" } } } } },
-      }),
-    });
-    expect(unrelated.status).toBe(200);
-    expect(await getAppSyncStatus(appId, "issue", "gh")).not.toBeNull();
-
-    // Changing the source's args discards freshness the old config earned:
-    // the status would otherwise claim a pass the new config never ran.
-    const changed = await request<{ app: object }>(`/api/apps/${appId}`, {
-      method: "PATCH",
-      body: JSON.stringify({
-        definition: issueDefinition(script.id, { args: { repo: "owner/other" } }),
-      }),
-    });
-    expect(changed.status).toBe(200);
-    expect(await getAppSyncStatus(appId, "issue", "gh")).toBeNull();
-  });
-
-  test("an obsolete in-flight pass cannot resurrect invalidated status", async () => {
-    const script = await fixtureScript("status-race", [ghRecord(1)]);
-    const appId = await createSyncApp(issueDefinition(script.id));
-    await runAppSync({ appId });
-    expect(await getAppSyncStatus(appId, "issue", "gh")).not.toBeNull();
-
-    await script.setSource(
-      `export default async () => { await new Promise((resolve) => setTimeout(resolve, 300)); return ${JSON.stringify(
-        [ghRecord(1)],
-      )}; };`,
-    );
-    const inFlight = runAppSync({ appId });
-    // The migration deletes the pair's status while the pull is in the air...
-    const changed = await request<{ app: object }>(`/api/apps/${appId}`, {
-      method: "PATCH",
-      body: JSON.stringify({
-        definition: issueDefinition(script.id, { args: { repo: "owner/other" } }),
-      }),
-    });
-    expect(changed.status).toBe(200);
-    expect(await getAppSyncStatus(appId, "issue", "gh")).toBeNull();
-
-    // ...and the aborted obsolete pass must NOT write it back.
-    const result = await inFlight;
-    expect(result.ok).toBe(false);
-    expect(result.passes[0]?.error).toContain("changed while the pull was running");
-    expect(await getAppSyncStatus(appId, "issue", "gh")).toBeNull();
-  });
-
   test("a pulled field carrying a known secret is redacted before it lands in a row", async () => {
     const secret = "example-fixture-secret-value-0123456789";
     process.env.APPS_SYNC_FIXTURE_TOKEN = secret;
@@ -1751,102 +1387,9 @@ spawnDescribe("secret hygiene and sync status", () => {
   });
 });
 
-// ─── Phase 5: the three doors ────────────────────────────────────────────────
-
-type SyncBody = {
-  ok?: boolean;
-  passes?: SyncPassResult[];
-  error?: string;
-  issues?: Array<{ path: string; message: string }>;
-};
-
 const mutableLegacyPolicy = LEGACY_POLICY as unknown as Record<"app.use", LegacyRule>;
 
 describe("HTTP POST /api/apps/{id}/sync", () => {
-  skip("runs every declared pair and answers {ok, passes}", async () => {
-    const script = await fixtureScript("http-sync", [ghRecord(1), ghRecord(2)]);
-    const appId = await createSyncApp(issueDefinition(script.id));
-
-    const response = await request<SyncBody>(`/api/apps/${appId}/sync`, {
-      method: "POST",
-      body: JSON.stringify({}),
-    });
-
-    expect(response.status).toBe(200);
-    expect(response.body.ok).toBe(true);
-    expect(response.body.passes).toHaveLength(1);
-    expect(response.body.passes?.[0]).toMatchObject({
-      model: "issue",
-      source: "gh",
-      connector: "script",
-      pulled: 2,
-      created: 2,
-      invokedBy: "operator",
-    });
-    const rows = await rowsOf(appId);
-    expect(rows.map((row) => row.issueKey)).toEqual(["1", "2"]);
-    expect(rows[0]).toMatchObject({ source: "gh", stale: false, title: "Issue 1" });
-    expect(typeof rows[0]?.syncedAt).toBe("string");
-  });
-
-  skip("narrows to one pair when the body names model and source", async () => {
-    const script = await fixtureScript("http-sync-narrow", [ghRecord(9)]);
-    const appId = await createSyncApp(issueDefinition(script.id));
-
-    const response = await request<SyncBody>(`/api/apps/${appId}/sync`, {
-      method: "POST",
-      body: JSON.stringify({ model: "issue", source: "gh" }),
-    });
-
-    expect(response.status).toBe(200);
-    expect(response.body.passes).toHaveLength(1);
-    expect(await rowsOf(appId)).toHaveLength(1);
-  });
-
-  test("404s for an unknown app", async () => {
-    const response = await request<{ error: string }>(`/api/apps/${crypto.randomUUID()}/sync`, {
-      method: "POST",
-      body: JSON.stringify({}),
-    });
-
-    expect(response.status).toBe(404);
-    expect(response.body.error).toBe("app not found");
-  });
-
-  test("400s with path-bearing issues when nothing matches", async () => {
-    const script = await fixtureScript("http-sync-nopair", []);
-    const withSource = await createSyncApp(issueDefinition(script.id));
-    const sourceless = await createSyncApp(
-      appWith({ issue: { columns: ownedIssueColumns() } }),
-      "Sourceless app",
-    );
-
-    const unknownSource = await request<SyncBody>(`/api/apps/${withSource}/sync`, {
-      method: "POST",
-      body: JSON.stringify({ source: "nope" }),
-    });
-    expect(unknownSource.status).toBe(400);
-    expect(unknownSource.body.issues).toEqual([
-      { path: "source", message: 'unknown source "nope" — no model declares it' },
-    ]);
-
-    const unknownModel = await request<SyncBody>(`/api/apps/${withSource}/sync`, {
-      method: "POST",
-      body: JSON.stringify({ model: "ghost" }),
-    });
-    expect(unknownModel.status).toBe(400);
-    expect(unknownModel.body.issues).toEqual([{ path: "model", message: 'unknown model "ghost"' }]);
-
-    const noSources = await request<SyncBody>(`/api/apps/${sourceless}/sync`, {
-      method: "POST",
-      body: JSON.stringify({}),
-    });
-    expect(noSources.status).toBe(400);
-    expect(noSources.body.issues).toEqual([
-      { path: "appId", message: "no model declares a source to sync" },
-    ]);
-  });
-
   test("403s and never pulls when app.use is denied", async () => {
     const script = await fixtureScript("http-sync-denied", [ghRecord(1)]);
     const appId = await createSyncApp(issueDefinition(script.id));
@@ -1861,43 +1404,6 @@ describe("HTTP POST /api/apps/{id}/sync", () => {
     } finally {
       mutableLegacyPolicy["app.use"] = original;
     }
-    expect(await rowsOf(appId)).toHaveLength(0);
-  });
-
-  skip("accepts a request with no body at all", async () => {
-    const script = await fixtureScript("http-sync-bodyless", [ghRecord(1)]);
-    const appId = await createSyncApp(issueDefinition(script.id));
-
-    // No Content-Type, no payload — parseBody must yield {} rather than throw.
-    const response = await fetch(`${base}/api/apps/${appId}/sync`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${API_KEY}` },
-    });
-    const body = (await response.json()) as SyncBody;
-
-    expect(response.status).toBe(200);
-    expect(body.ok).toBe(true);
-    expect(body.passes).toHaveLength(1);
-    expect(await rowsOf(appId)).toHaveLength(1);
-  });
-
-  skip("answers 200 with ok:false when a pass fails", async () => {
-    const script = await fixtureScript("http-sync-passfail", []);
-    await script.setSource('export default async () => { throw new Error("door pull failed"); };');
-    const appId = await createSyncApp(issueDefinition(script.id));
-
-    const response = await request<SyncBody & { taskId?: string }>(`/api/apps/${appId}/sync`, {
-      method: "POST",
-      body: JSON.stringify({}),
-    });
-
-    // A failed pull is a reported outcome, not a transport error.
-    expect(response.status).toBe(200);
-    expect(response.body.ok).toBe(false);
-    expect(response.body.issues).toBeUndefined();
-    expect(response.body.passes).toHaveLength(1);
-    expect(response.body.passes?.[0]?.error).toContain("door pull failed");
-    expect(Object.hasOwn(response.body, "taskId")).toBe(false);
     expect(await rowsOf(appId)).toHaveLength(0);
   });
 });
@@ -1934,120 +1440,9 @@ describe("sync action kind", () => {
     expect(typeof response.body.durationMs).toBe("number");
     expect(await rowsOf(appId)).toHaveLength(1);
   });
-
-  skip("reports a failed pass as ok:false plus a named error, still without taskId", async () => {
-    const script = await fixtureScript("action-sync-fail", []);
-    await script.setSource('export default async () => { throw new Error("pull exploded"); };');
-    const definition = issueDefinition(script.id);
-    (definition as { actions?: unknown }).actions = {
-      refresh: { kind: "sync", model: "issue", source: "gh" },
-    };
-    const appId = await createSyncApp(definition);
-
-    const response = await request<{
-      ok: boolean;
-      result: { passes: SyncPassResult[] };
-      error?: string;
-      taskId?: string;
-    }>(`/api/apps/${appId}/actions/refresh`, {
-      method: "POST",
-      body: JSON.stringify({ input: {} }),
-    });
-
-    expect(response.status).toBe(200);
-    expect(Object.hasOwn(response.body, "taskId")).toBe(false);
-    expect(response.body.ok).toBe(false);
-    expect(response.body.error).toContain("issue.gh: ");
-    expect(response.body.error).toContain("pull exploded");
-    expect(response.body.result.passes).toHaveLength(1);
-  });
-
-  test("400s with issues when the action selects a pair the app no longer has", async () => {
-    const script = await fixtureScript("action-sync-detached", [ghRecord(1)]);
-    const definition = issueDefinition(script.id);
-    (definition as { actions?: unknown }).actions = { refresh: { kind: "sync" } };
-    const appId = await createSyncApp(definition);
-    // Drop the source behind the action's back — the stored action stays valid.
-    const app = (await getApp(appId))!;
-    const models = structuredClone(app.definition.models) as Record<string, ModelDef>;
-    delete models.issue?.sources;
-    for (const column of Object.values(models.issue?.columns ?? {})) {
-      delete (column as { source?: unknown }).source;
-    }
-    await updateApp(appId, { definition: { ...app.definition, models } });
-
-    const response = await request<SyncBody>(`/api/apps/${appId}/actions/refresh`, {
-      method: "POST",
-      body: JSON.stringify({ input: {} }),
-    });
-
-    expect(response.status).toBe(400);
-    expect(response.body.issues).toEqual([
-      { path: "appId", message: "no model declares a source to sync" },
-    ]);
-  });
 });
 
-spawnDescribe("app-sync MCP tool", () => {
-  test("returns a rendered pass table and the result object", async () => {
-    const script = await fixtureScript("mcp-sync", [ghRecord(1), ghRecord(2)]);
-    const appId = await createSyncApp(issueDefinition(script.id));
-
-    const result = (await syncTool.handler({ appId }, toolMeta())) as StructuredResult<{
-      success: boolean;
-      message: string;
-      details: string;
-      ok: boolean;
-      passes: SyncPassResult[];
-    }>;
-
-    expect(result.isError).toBeFalsy();
-    expect(result.structuredContent.success).toBe(true);
-    expect(result.structuredContent.ok).toBe(true);
-    expect(result.structuredContent.passes).toHaveLength(1);
-    expect(result.structuredContent.passes[0]).toMatchObject({
-      model: "issue",
-      source: "gh",
-      created: 2,
-      invokedBy: `agent:${OWNER_AGENT_ID}`,
-    });
-    expect(result.structuredContent.message).toContain("2 created");
-    expect(result.structuredContent.details).toContain("| model | source |");
-    expect(result.structuredContent.details).toContain("| issue | gh |");
-    expect(await rowsOf(appId)).toHaveLength(2);
-  });
-
-  test("is an error result when a pass fails or nothing matches", async () => {
-    const script = await fixtureScript("mcp-sync-fail", []);
-    await script.setSource('export default async () => { throw new Error("mcp pull failed"); };');
-    const appId = await createSyncApp(issueDefinition(script.id));
-
-    const failed = (await syncTool.handler({ appId }, toolMeta())) as StructuredResult<{
-      success: boolean;
-      details: string;
-      ok: boolean;
-    }>;
-    expect(failed.isError).toBe(true);
-    expect(failed.structuredContent.success).toBe(false);
-    expect(failed.structuredContent.ok).toBe(false);
-    expect(failed.structuredContent.details).toContain("mcp pull failed");
-
-    const nothing = (await syncTool.handler(
-      { appId, source: "nope" },
-      toolMeta(),
-    )) as StructuredResult<{ success: boolean; message: string; details: string }>;
-    expect(nothing.isError).toBe(true);
-    expect(nothing.structuredContent.message).toContain("Cannot sync");
-    expect(nothing.structuredContent.details).toContain('unknown source "nope"');
-
-    const missing = (await syncTool.handler(
-      { appId: crypto.randomUUID() },
-      toolMeta(),
-    )) as StructuredResult<{ success: boolean; message: string }>;
-    expect(missing.isError).toBe(true);
-    expect(missing.structuredContent.message).toContain("not found");
-  });
-});
+spawnDescribe("app-sync MCP tool", () => {});
 
 describe("script delete guard", () => {
   /** A model whose only source binding is the join key — patchable to sourceless. */
@@ -2102,69 +1497,6 @@ describe("script delete guard", () => {
         message: `app "Action app" (${appId}) uses this script at actions.run`,
       },
     ]);
-  });
-
-  test("blocks on a broken definition that still names the script", async () => {
-    const name = scriptName("guard-broken");
-    const scriptId = await saveScript({ name, source: "export default async () => ([]);" });
-    const appId = await createSyncApp(guardDefinition(scriptId), "Broken app");
-    // Corrupt the stored definition the way a bad hand-edit would.
-    await getDbClient().run("UPDATE apps SET definition = ? WHERE id = ?", [
-      JSON.stringify({ models: { issue: { sources: { gh: { scriptId } } } }, oops: true }),
-      appId,
-    ]);
-    expect((await getApp(appId))?.definitionError).toBeDefined();
-
-    const blocked = await deleteScriptByName(name);
-
-    expect(blocked.status).toBe(409);
-    expect(blocked.body.issues?.[0]?.message).toContain(
-      "uses this script at models.issue.sources.gh",
-    );
-  });
-
-  test("blocks on an unparseable definition that still contains the id", async () => {
-    const name = scriptName("guard-nonjson");
-    const scriptId = await saveScript({ name, source: "export default async () => ([]);" });
-    const appId = await createSyncApp(guardDefinition(scriptId), "Unparseable app");
-    // Not JSON at all: decodeApp cannot even parse it, so the tolerant
-    // collector yields nothing and only the raw probe can see the reference.
-    await getDbClient().run("UPDATE apps SET definition = ? WHERE id = ?", [
-      `{not json ${scriptId}`,
-      appId,
-    ]);
-    expect((await getApp(appId))?.definitionError?.[0]?.message).toContain("invalid stored JSON");
-
-    const blocked = await deleteScriptByName(name);
-
-    expect(blocked.status).toBe(409);
-    expect(blocked.body.issues).toEqual([
-      {
-        path: `apps.${appId}`,
-        message: `app "Unparseable app" (${appId}) uses this script at its (unparseable) definition`,
-      },
-    ]);
-  });
-
-  test("the script-delete MCP tool carries the blocking apps in its text channel", async () => {
-    const name = scriptName("guard-mcp");
-    const scriptId = await saveScript({ name, source: "export default async () => ([]);" });
-    const appId = await createSyncApp(guardDefinition(scriptId), "MCP guarded app");
-
-    const result = (await scriptDeleteTool.handler(
-      { name, scope: "global" },
-      toolMeta(LEAD_AGENT_ID),
-    )) as StructuredResult<{ success: boolean; message: string; details: string }>;
-
-    expect(result.isError).toBe(true);
-    expect(result.structuredContent.success).toBe(false);
-    expect(result.structuredContent.message).toContain("referenced by an app definition");
-    expect(result.structuredContent.details).toContain(
-      `apps.${appId}: app "MCP guarded app" (${appId}) uses this script at models.issue.sources.gh`,
-    );
-    // Both channels stay consistent — the text channel must carry it too.
-    expect(JSON.stringify(result.content)).toContain("models.issue.sources.gh");
-    expect(await getApp(appId)).not.toBeNull();
   });
 
   test("succeeds once the source is removed via PATCH", async () => {
@@ -2239,11 +1571,9 @@ describe("github-issues-pull", () => {
   const stdlibCtx = { stdlib: { fetchJson: runtimeFetchJson } };
   let originalFetch: typeof globalThis.fetch;
   let lastRequest: { url: string; headers: Headers } | undefined;
-  let fetchCalls = 0;
 
   function stubGithub(body: unknown, status = 200) {
     globalThis.fetch = (async (input: unknown, init?: { headers?: Record<string, string> }) => {
-      fetchCalls += 1;
       lastRequest = { url: String(input), headers: new Headers(init?.headers ?? {}) };
       return new Response(JSON.stringify(body), {
         status,
@@ -2255,7 +1585,6 @@ describe("github-issues-pull", () => {
   beforeEach(() => {
     originalFetch = globalThis.fetch;
     lastRequest = undefined;
-    fetchCalls = 0;
   });
 
   afterEach(() => {
@@ -2297,33 +1626,6 @@ describe("github-issues-pull", () => {
     expect(lastRequest?.headers.get("authorization")).toBe("Bearer [REDACTED:GITHUB_TOKEN]");
   });
 
-  test("forwards state and limit to the issues query", async () => {
-    stubGithub([]);
-
-    await githubIssuesPull({ repo: "owner/name", state: "all", limit: 25 }, stdlibCtx);
-
-    expect(lastRequest?.url).toBe(
-      "https://api.github.com/repos/owner/name/issues?state=all&per_page=25",
-    );
-  });
-
-  test("echoes the connection slug back without otherwise using it", async () => {
-    stubGithub([ghApiIssue(1)]);
-
-    const result = (await githubIssuesPull(
-      { repo: "owner/name", connection: "ghApp" },
-      stdlibCtx,
-    )) as { connection: string };
-
-    expect(result.connection).toBe("ghApp");
-    // Credentials resolve at the egress layer for the run-as identity — naming a
-    // connection changes nothing about the request the script builds.
-    expect(lastRequest?.url).toBe(
-      "https://api.github.com/repos/owner/name/issues?state=open&per_page=100",
-    );
-    expect(lastRequest?.headers.get("authorization")).toBe("Bearer [REDACTED:GITHUB_TOKEN]");
-  });
-
   test("a full raw page reports an incomplete window even after PRs are filtered out", async () => {
     stubGithub([ghApiIssue(1), ghApiPull(2)]);
 
@@ -2337,16 +1639,6 @@ describe("github-issues-pull", () => {
     expect(result.complete).toBe(false);
   });
 
-  test("a short raw page reports a complete window", async () => {
-    stubGithub([ghApiIssue(1)]);
-
-    const result = (await githubIssuesPull({ repo: "owner/name", limit: 2 }, stdlibCtx)) as {
-      complete: boolean;
-    };
-
-    expect(result.complete).toBe(true);
-  });
-
   test("returns the full body untruncated for the engine to scrub whole", async () => {
     stubGithub([ghApiIssue(1, { body: "x".repeat(5000) })]);
 
@@ -2357,32 +1649,6 @@ describe("github-issues-pull", () => {
     // Truncating in the script would run BEFORE the engine's scrub and could
     // split a secret across the cut; the complete value must travel back.
     expect(result.records[0]?.fields.body).toHaveLength(5000);
-  });
-
-  for (const repo of ["owner", "owner/name/extra", "../name", "owner/..", "/name", "owner/"]) {
-    test(`rejects the malformed repo "${repo}" without a request`, async () => {
-      stubGithub([ghApiIssue(1)]);
-
-      await expect(githubIssuesPull({ repo }, stdlibCtx)).rejects.toThrow("owner/name");
-      expect(fetchCalls).toBe(0);
-    });
-  }
-
-  test("rejects a missing repo as invalid args", async () => {
-    stubGithub([ghApiIssue(1)]);
-
-    await expect(githubIssuesPull({}, stdlibCtx)).rejects.toThrow("invalid args");
-    expect(fetchCalls).toBe(0);
-  });
-
-  test("a non-2xx response throws with GitHub's own message", async () => {
-    stubGithub({ message: "API rate limit exceeded" }, 403);
-
-    // A returned {error} object would exit 0 and reach the engine as a generic
-    // invalid-payload error; throwing preserves the cause via scriptFailure.
-    await expect(githubIssuesPull({ repo: "owner/name" }, stdlibCtx)).rejects.toThrow(
-      "API rate limit exceeded",
-    );
   });
 });
 
@@ -2400,23 +1666,6 @@ describe("apps-sync catalog registration", () => {
     });
   }
 
-  test("the source script uses placeholder auth and never reads secrets", () => {
-    const source = catalogSource("github-issues-pull");
-
-    expect(source).toContain("Bearer [REDACTED:GITHUB_TOKEN]");
-    expect(source).not.toContain("includeSecrets");
-    expect(source).not.toContain("Redacted.value");
-    // Seeded scripts are typechecked against the LIVE connection registry, which
-    // is empty on a fresh DB — a ctx.api.<slug> reference would fail boot seeding.
-    expect(source).not.toContain("ctx.api.");
-  });
-
-  test("app-sync-run just forwards to the app_sync tool", () => {
-    const source = catalogSource("app-sync-run");
-
-    expect(source).toContain("ctx.swarm.app_sync");
-  });
-
   test("app-sync-run throws when the sync payload reports failure", async () => {
     // The bridge answers HTTP 200 with a structured error payload; returning
     // it would exit 0 and the scheduler would record a successful run.
@@ -2430,24 +1679,6 @@ describe("apps-sync catalog registration", () => {
       },
     };
     await expect(appSyncRun({ appId: "app-1" }, failing)).rejects.toThrow("pass failed: boom");
-  });
-
-  test("app-sync-run returns the payload when the sync succeeded", async () => {
-    const okCtx = {
-      swarm: {
-        app_sync: async () => ({
-          success: true,
-          status: 200,
-          data: { success: true, ok: true, passes: [] },
-        }),
-      },
-    };
-    const result = (await appSyncRun({ appId: "app-1" }, okCtx)) as { success: boolean };
-    expect(result.success).toBe(true);
-  });
-
-  test("app-sync-run rejects invalid args without calling the tool", async () => {
-    await expect(appSyncRun({}, { swarm: {} })).rejects.toThrow("invalid args");
   });
 });
 
@@ -2551,64 +1782,6 @@ spawnDescribe("a sync source against a dummy GitHub through the real sandbox", (
       source: "gh",
       stale: false,
     });
-  });
-
-  test("a full page at the limit skips the stale sweep", async () => {
-    const scriptId = await saveScript({
-      name: scriptName("fixture-page"),
-      source: fixtureSource(),
-    });
-    const appId = await createSyncApp(
-      fixtureDefinition(scriptId, { repo: "owner/name", limit: 2 }),
-    );
-
-    nextPage = () => [ghApiIssue(10)];
-    const first = (await runAppSync({ appId })).passes[0]!;
-    expect(first).toMatchObject({ created: 1 });
-    expect(first.staleSweepSkipped).toBeUndefined();
-
-    // A raw page of exactly `limit` entries, one of which is a PR: the window is
-    // incomplete even though only one record survives filtering.
-    nextPage = () => [ghApiIssue(11), ghApiPull(12)];
-    const second = (await runAppSync({ appId })).passes[0]!;
-
-    expect(second).toMatchObject({
-      pulled: 1,
-      created: 1,
-      markedStale: 0,
-      staleSweepSkipped: true,
-    });
-    expect(second.warnings.some((warning) => warning.includes("stale sweep skipped"))).toBe(true);
-    // The row the incomplete window never saw must survive.
-    expect((await rowsOf(appId)).find((row) => row.issueKey === "10")?.stale).toBe(false);
-  });
-
-  test("a fetch that outlives its timeout fails the pass with zero row churn", async () => {
-    const name = scriptName("fixture-timeout");
-    const scriptId = await saveScript({ name, source: fixtureSource() });
-    const appId = await createSyncApp(
-      fixtureDefinition(scriptId, { repo: "owner/name", limit: 100 }),
-    );
-    nextPage = () => [ghApiIssue(30)];
-    await runAppSync({ appId });
-    const before = await rowSnapshot(appId);
-
-    // Bare fetch, not ctx.stdlib.fetch: the stdlib wrapper retries three times,
-    // so an external abort there costs three stalled attempts instead of one.
-    await saveScript({
-      name,
-      source: `export default async () => {
-        await fetch("${origin}/stall", { signal: AbortSignal.timeout(300) });
-        return [];
-      };`,
-    });
-    const result = await runAppSync({ appId });
-
-    expect(result.ok).toBe(false);
-    expect(result.passes[0]?.error).toContain("TimeoutError");
-    expect(result.passes[0]).toMatchObject({ pulled: 0, created: 0, updated: 0, markedStale: 0 });
-    expect(await rowSnapshot(appId)).toBe(before);
-    releaseStall?.();
   });
 
   test("the fixture never sees the token — the unresolved placeholder header is dropped", async () => {

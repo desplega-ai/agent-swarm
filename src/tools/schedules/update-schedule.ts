@@ -44,7 +44,7 @@ import {
   splitLegacyModelAlias,
 } from "../../types";
 
-export const updateScheduleInputSchema = z.object({
+const updateScheduleInputSchema = z.object({
   key: AssetKeySchema.optional().describe("Move to a logical namespace."),
   scheduleId: z.string().uuid().optional().describe("Schedule ID to update"),
   name: z.string().optional().describe("Schedule name to update (alternative to ID)"),

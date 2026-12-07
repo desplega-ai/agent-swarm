@@ -98,7 +98,7 @@ export async function getLatestWorkerComposition(
 // `estTokens = ceil(chars / 4)`; the ratio corrects it per provider. It lives
 // in KV, not swarm_config: a global config write reloads every integration.
 
-export const TOKEN_RATIO_KV_NAMESPACE = "swarm";
+const TOKEN_RATIO_KV_NAMESPACE = "swarm";
 export const TOKEN_RATIO_MIN = 0.5;
 export const TOKEN_RATIO_MAX = 2;
 /** EMA weight of each new observation. */
@@ -106,8 +106,7 @@ export const TOKEN_RATIO_ALPHA = 0.2;
 
 export type TokenRatioState = { ratio: number; samples: number };
 
-export const tokenRatioKey = (provider: string): string =>
-  `request-composition/token-ratio/${provider}`;
+const tokenRatioKey = (provider: string): string => `request-composition/token-ratio/${provider}`;
 
 export function clampTokenRatio(ratio: number): number {
   if (!Number.isFinite(ratio)) return 1;
@@ -118,7 +117,7 @@ export function clampTokenRatio(ratio: number): number {
  * One EMA step. The first observation seeds the average, so a provider is
  * calibrated after one session instead of creeping up from 1.0.
  */
-export function nextTokenRatio(prev: TokenRatioState | null, observed: number): TokenRatioState {
+function nextTokenRatio(prev: TokenRatioState | null, observed: number): TokenRatioState {
   const obs = clampTokenRatio(observed);
   if (!prev || prev.samples <= 0) return { ratio: obs, samples: 1 };
   return {

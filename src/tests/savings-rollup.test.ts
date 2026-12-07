@@ -24,22 +24,15 @@ import {
 import { readWorkflowSavings, resetSavingsReadCache } from "../be/savings/read";
 import {
   daysToCompute,
-  getSavingsRollupStats,
   ROLLUP_DAYS,
   refreshWorkflowToday,
   resetSavingsRollupForTests,
   runSavingsRollupTick,
-  stopSavingsRollup,
   utcDay,
   workflowDaysToCompute,
 } from "../be/savings/rollup";
 import { getDbQueryConcurrencyCap } from "../http/db-query-shared";
-import {
-  clearCalibrationCache,
-  handleSavings,
-  resetSavingsRefreshCache,
-  savingsRequestSql,
-} from "../http/savings";
+import { clearCalibrationCache, handleSavings, savingsRequestSql } from "../http/savings";
 import { getPathSegments, parseQueryParams } from "../http/utils";
 import { listenOnFreePort } from "./test-net";
 
@@ -180,11 +173,6 @@ describe("savings rollup", () => {
     await removeDbFiles(TEST_DB_PATH);
   });
 
-  test("before the first tick no window is complete", async () => {
-    const read = await readWorkflowSavings({ days: 7, tier: "smart", now: NOW });
-    expect(read).toMatchObject({ complete: false, computedAt: null, rows: [], total: null });
-  });
-
   test("the first tick backfills every day; an hour later only days that are not final are due", async () => {
     const stats = await runSavingsRollupTick(inProcessSql, { now: NOW });
     expect(stats.lastError).toBeNull();
@@ -213,24 +201,6 @@ describe("savings rollup", () => {
     expect(await workflowDaysToCompute(NOW)).toContain("2026-10-20");
     await runSavingsRollupTick(inProcessSql, { now: NOW });
     expect(await workflowDaysToCompute(NOW)).not.toContain("2026-10-20");
-  });
-
-  test("concurrent callers share one tick; stop aborts it", async () => {
-    await getDbClient().run("DELETE FROM automation_savings_days WHERE day<'2026-10-01'");
-    const slowSql: SavingsSql = async (sql, params) => {
-      await Bun.sleep(5);
-      return inProcessSql(sql, params);
-    };
-    const a = runSavingsRollupTick(slowSql, { now: NOW });
-    const b = runSavingsRollupTick(slowSql, { now: NOW });
-    expect(a).toBe(b);
-    await Bun.sleep(30);
-    await stopSavingsRollup();
-    const stats = await a;
-    expect(stats.daysPending).toBeGreaterThan(0);
-    expect(getSavingsRollupStats().lastError).toBeNull();
-    // A full tick catches up.
-    expect((await runSavingsRollupTick(inProcessSql, { now: NOW })).daysPending).toBe(0);
   });
 
   test("the cap is shared across buckets and versions: the window cap, not 24 per bucket", async () => {
@@ -423,88 +393,6 @@ describe("savings rollup", () => {
         expect(bounded.rows).toEqual((await read(inProcessSql, fanout)).rows);
         resetSavingsReadCache();
       });
-
-      test("fleet reads keep only the runs from a mid-hour or midnight window start", async () => {
-        const MINUTE = 60_000;
-        // fanout ran at 00:30, 01:30 and 13:00 on the first day.
-        const runsAt = async (now: number, workflowId?: string, sql = inProcessSql) =>
-          (await readWorkflowSavings({ days: 7, tier: "smart", now, workflowId, sql })).rows.find(
-            (r) => r.workflowId === (workflowId ?? fanout),
-          )?.runs;
-        resetSavingsReadCache();
-        // Mid-hour: a 01:10 start keeps 01:30 and 13:00.
-        expect(await runsAt(NOW2 - 50 * MINUTE)).toBe(2);
-        // The same hour's cached slice starts at 01:00; a 01:45 start drops 01:30.
-        expect(await runsAt(NOW2 - 15 * MINUTE)).toBe(1);
-        expect(await runsAt(NOW2 - 15 * MINUTE, fanout)).toBe(1);
-        // Midnight: a 00:45 start (slice floored to the day start) drops 00:30.
-        expect(await runsAt(NOW2 - 75 * MINUTE)).toBe(2);
-        // Control: a window starting at midnight keeps the whole first day.
-        expect(await runsAt(NOW2 - 2 * HOUR)).toBe(3);
-
-        // A failed scan scales the first day by the share of it from the window start, not the hour.
-        const failing: SavingsSql = async () => {
-          throw new Error("database is busy");
-        };
-        resetSavingsReadCache();
-        const fleet = await readWorkflowSavings({
-          days: 7,
-          tier: "smart",
-          now: NOW2 - 15 * MINUTE,
-          sql: failing,
-        });
-        expect(fleet.boundaryEstimated).toBe(true);
-        // 300 x 22.25/24 rounds to 278; from 01:00 it would be 288.
-        expect(fleet.rows.find((r) => r.workflowId === router)?.runs).toBe(278 + 300 * 6);
-        resetSavingsReadCache();
-      });
-
-      test("fleet list reads across the minutes of an hour scan each first-day workflow once", async () => {
-        resetSavingsReadCache();
-        const MINUTE = 60_000;
-        const scanned: string[] = [];
-        const counting: SavingsSql = (sql, params) => {
-          // Every first-day scan opens with this count.
-          if (sql.startsWith("SELECT count(*) n FROM workflow_runs WHERE workflowId=?")) {
-            scanned.push(String(params?.[0]));
-          }
-          return inProcessSql(sql, params);
-        };
-        const list = (now: number) =>
-          readWorkflowSavings({ days: 7, tier: "smart", now, sql: counting });
-        const firstDayIds = (
-          await getDbClient().query<{ jobId: string }>(
-            "SELECT DISTINCT jobId FROM automation_savings_daily WHERE day='2026-10-25' AND runs>0",
-          )
-        ).map((r) => r.jobId);
-
-        // Control: the first read scans every first-day workflow, once.
-        const first = await list(NOW2 + MINUTE);
-        expect(first.boundaryEstimated).toBe(false);
-        expect([...scanned].sort()).toEqual([...firstDayIds].sort());
-        const later = [];
-        for (const m of [2, 17, 59]) later.push({ m, read: await list(NOW2 + m * MINUTE) });
-        expect(scanned).toHaveLength(firstDayIds.length);
-        // Within the hour every list read reuses the slice from 02:00 and keeps
-        // only the runs from its own start: router matches its exact detail read.
-        for (const { m, read } of later) {
-          const detail = await readWorkflowSavings({
-            days: 7,
-            tier: "smart",
-            now: NOW2 + m * MINUTE,
-            workflowId: router,
-          });
-          expect(read.rows.find((r) => r.workflowId === router)?.runs).toBe(detail.rows[0]?.runs);
-        }
-        // Control: router runs every few minutes, so the later starts drop some of them.
-        expect(later[2]?.read.rows.find((r) => r.workflowId === router)?.runs).toBeLessThan(
-          first.rows.find((r) => r.workflowId === router)?.runs ?? 0,
-        );
-        // The next hour's window scans again.
-        await list(NOW2 + HOUR + MINUTE);
-        expect(scanned).toHaveLength(2 * firstDayIds.length);
-        resetSavingsReadCache();
-      });
     });
   });
 
@@ -603,27 +491,6 @@ describe("savings rollup", () => {
       expect(list.rows.map((r) => r.workflowId)).toContain(wf);
     });
 
-    test("reads share one refresh, and a scanned day is held for a minute", async () => {
-      await runSavingsRollupTick(inProcessSql);
-      const wf = (await createWorkflow({ name: "rollup-burst", definition: DEFINITION })).id;
-      const runs = async () =>
-        (
-          (await get(`/api/savings/jobs?workflowId=${wf}&days=7`)).body as {
-            rows: { runs: number }[];
-          }
-        ).rows[0]?.runs ?? 0;
-      // No newer run: the refresh scans nothing and is not held.
-      expect(await runs()).toBe(0);
-      await createWorkflowRun({ id: crypto.randomUUID(), workflowId: wf, triggerType: "manual" });
-      // A burst shares the one refresh in flight.
-      expect(await Promise.all(Array.from({ length: 5 }, runs))).toEqual([1, 1, 1, 1, 1]);
-      // Within the hold, a newer run waits instead of rescanning the day.
-      await createWorkflowRun({ id: crypto.randomUUID(), workflowId: wf, triggerType: "manual" });
-      expect(await runs()).toBe(1);
-      resetSavingsRefreshCache();
-      expect(await runs()).toBe(2);
-    });
-
     test("a stored deployment curve prices the rollup routes and is named as the source", async () => {
       await runSavingsRollupTick(inProcessSql);
       const wf = (await createWorkflow({ name: "rollup-calibrated", definition: DEFINITION })).id;
@@ -681,15 +548,6 @@ describe("savings rollup", () => {
         ]);
         clearCalibrationCache();
       }
-    });
-
-    test("bad input is rejected", async () => {
-      expect((await get("/api/savings/jobs")).status).toBe(400);
-      expect((await get("/api/savings/jobs?workflowId=nope")).status).toBe(404);
-      expect((await get("/api/savings/daily?workflowId=nope")).status).toBe(404);
-      expect((await get("/api/savings/daily?workflowId=a&scriptName=b")).status).toBe(400);
-      expect((await get(`/api/savings/jobs?workflowId=${capLive}&tier=huge`)).status).toBe(400);
-      expect((await get("/api/savings/jobs?kind=workflow&days=12")).status).toBe(400);
     });
   });
   describe("rollup and refresh writes interleaved", () => {

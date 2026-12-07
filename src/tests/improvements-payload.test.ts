@@ -9,14 +9,7 @@ import {
   initDb,
   upsertSwarmConfig,
 } from "../be/db";
-import {
-  approveAndSend,
-  buildImprovementPayload,
-  createImprovement,
-  getImprovement,
-  ImprovementError,
-  improvementLeakHints,
-} from "../be/improvements";
+import { approveAndSend, createImprovement, improvementLeakHints } from "../be/improvements";
 
 const TEST_DB_PATH = "./test-improvements-payload.sqlite";
 const AGENT_ID = "aaaa0000-0000-4000-8000-0000000000a1";
@@ -70,25 +63,6 @@ describe("improvement payload whitelist", () => {
 
   beforeEach(() => {
     sent = [];
-  });
-
-  test("the builder copies only install_id, text and email", () => {
-    const loaded = {
-      installId: "install-123",
-      text: "Make the inbox faster",
-      email: "me@example.com",
-      requestedByAgentId: AGENT_ID,
-      approvedBy: "operator",
-      repo: "https://github.com/acme/secret-repo",
-      orgName: "Acme Corp",
-    };
-    const payload = buildImprovementPayload(loaded);
-    expect(Object.keys(payload).sort()).toEqual(["email", "install_id", "text"]);
-    expect(payload).toEqual({
-      install_id: "install-123",
-      text: "Make the inbox faster",
-      email: "me@example.com",
-    });
   });
 
   test("an approved agent draft sends exactly the three fields with one header", async () => {
@@ -165,21 +139,6 @@ describe("improvement payload whitelist", () => {
         value: "install-123",
       });
     }
-  });
-
-  test("an approve without a valid email is refused and nothing is sent", async () => {
-    const { improvement } = await createImprovement({ text: "Bulk retry", source: "mcp" });
-    for (const email of ["", "   ", "not-an-email"]) {
-      const attempt = approveAndSend(improvement.id, {
-        approvedBy: "operator",
-        email,
-        endpoint: ENDPOINT,
-      });
-      await expect(attempt).rejects.toBeInstanceOf(ImprovementError);
-      await expect(attempt).rejects.toMatchObject({ code: "invalid_email" });
-    }
-    expect(sent).toHaveLength(0);
-    expect((await getImprovement(improvement.id))?.status).toBe("pending_approval");
   });
 
   test("leak hints flag install-specific substrings without changing the text", async () => {

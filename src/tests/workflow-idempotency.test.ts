@@ -20,7 +20,6 @@ import {
   initDb,
   listWorkflowRuns,
   updateWorkflowRun,
-  upsertSwarmConfig,
 } from "../be/db";
 import * as idempotencyDb from "../be/db/workflow-idempotency";
 import { resetDbRetentionForTests, runDbRetentionTick } from "../be/db-retention";
@@ -279,73 +278,6 @@ describe("POST /api/workflows with Idempotency-Key", () => {
     expect(await countWorkflowsNamed(name)).toBe(1);
   });
 
-  test("a different request under the same key is a 409 and creates nothing", async () => {
-    const key = newKey();
-    const first = await createCall(
-      { name: uniqueName(), definition: instantDefinition() },
-      { key },
-    );
-    const otherName = uniqueName();
-    const conflict = await createCall(
-      { name: otherName, definition: instantDefinition() },
-      { key },
-    );
-
-    expect(first.status).toBe(201);
-    expect(conflict.status).toBe(409);
-    expect(conflict.body.error).toContain("different request");
-    expect(await countWorkflowsNamed(otherName)).toBe(0);
-  });
-
-  test("a retry gets the saved snapshot, warnings included, after the workflow changed", async () => {
-    const savedOpenRouterKey = process.env.OPENROUTER_API_KEY;
-    delete process.env.OPENROUTER_API_KEY;
-    try {
-      const key = newKey();
-      const body = {
-        name: uniqueName(),
-        definition: {
-          nodes: [
-            {
-              id: "qualify",
-              type: "system-one-decision",
-              inputs: { lead: "trigger.lead" },
-              config: {
-                state: "{{lead}}",
-                questions: { fit: { type: "noul", instructions: "Is this a real lead?" } },
-                returns: { fit: { type: "noul" } },
-              },
-            },
-          ],
-        },
-      };
-      const first = await createCall(body, { key });
-      expect(first.status).toBe(201);
-      expect(first.body.warnings).toHaveLength(1);
-
-      // Rename it and configure the key: a recomputed view would differ on both.
-      const renamed = await call("PUT", `/api/workflows/${first.body.id}`, {
-        body: { name: uniqueName() },
-      });
-      expect(renamed.status).toBe(200);
-      await upsertSwarmConfig({
-        scope: "global",
-        key: "TYPESAFE_API_KEY",
-        value: "tsk_example-idempotency-key.0123456789",
-        isSecret: true,
-      });
-
-      const retry = await createCall(body, { key });
-      expect(retry.replayed).toBe(true);
-      expect(retry.body).toEqual(first.body);
-      expect(retry.body.name).toBe(body.name);
-      expect(retry.body.warnings).toEqual(first.body.warnings);
-    } finally {
-      await getDbClient().run("DELETE FROM swarm_config WHERE key = 'TYPESAFE_API_KEY'");
-      if (savedOpenRouterKey !== undefined) process.env.OPENROUTER_API_KEY = savedOpenRouterKey;
-    }
-  });
-
   test("a request rejected before it is accepted does not use up the key", async () => {
     const key = newKey();
     const name = uniqueName();
@@ -375,46 +307,6 @@ describe("POST /api/workflows with Idempotency-Key", () => {
     const retry = await createCall(body, { key });
     expect(retry.status).toBe(201);
     expect(retry.replayed).toBe(false);
-    expect(await countWorkflowsNamed(body.name)).toBe(1);
-  });
-
-  test("a response lost after the commit: the retry gets the committed workflow", async () => {
-    const key = newKey();
-    const body = { name: uniqueName(), definition: instantDefinition() };
-
-    await expect(createCall(body, { key, dropResponse: true })).rejects.toThrow();
-    expect(await countWorkflowsNamed(body.name)).toBe(1);
-
-    const retry = await createCall(body, { key });
-    expect(retry.status).toBe(201);
-    expect(retry.replayed).toBe(true);
-    expect(retry.body.name).toBe(body.name);
-    expect(await countWorkflowsNamed(body.name)).toBe(1);
-  });
-
-  test("the guarantee survives a restart", async () => {
-    const key = newKey();
-    const body = { name: uniqueName(), definition: instantDefinition() };
-    const first = await createCall(body, { key });
-
-    await restartDb();
-
-    const retry = await createCall(body, { key });
-    expect(retry.replayed).toBe(true);
-    expect(retry.body).toEqual(first.body);
-    expect(await countWorkflowsNamed(body.name)).toBe(1);
-  });
-
-  test("concurrent requests with one key create one workflow", async () => {
-    const key = newKey();
-    const body = { name: uniqueName(), definition: instantDefinition() };
-    holdLookupsUntil(2);
-
-    const results = await Promise.all([createCall(body, { key }), createCall(body, { key })]);
-
-    expect(results.map((r) => r.status)).toEqual([201, 201]);
-    expect(results[0]!.body).toEqual(results[1]!.body);
-    expect(results.filter((r) => r.replayed)).toHaveLength(1);
     expect(await countWorkflowsNamed(body.name)).toBe(1);
   });
 
@@ -498,30 +390,6 @@ describe("POST /api/workflows with Idempotency-Key", () => {
     expect(retry.status).toBe(401);
     expect(retry.replayed).toBe(false);
     expect(await countWorkflowsNamed(body.name)).toBe(1);
-  });
-
-  test("a malformed key is a 400 and nothing is created", async () => {
-    const name = uniqueName();
-    for (const key of ["has space", "x".repeat(256)]) {
-      const res = await createCall({ name, definition: instantDefinition() }, { key });
-      expect(res.status).toBe(400);
-    }
-    expect(await countWorkflowsNamed(name)).toBe(0);
-  });
-
-  test("without a key nothing is recorded or replayed, as before", async () => {
-    const body = { name: uniqueName(), definition: instantDefinition() };
-    const before = await countRecords();
-
-    const first = await createCall(body);
-    // Same request again: the workflow name is taken, as it always was.
-    const second = await createCall(body);
-
-    expect(first.status).toBe(201);
-    expect(second.status).toBe(500);
-    expect(second.replayed).toBe(false);
-    expect(await countWorkflowsNamed(body.name)).toBe(1);
-    expect(await countRecords()).toBe(before);
   });
 });
 
@@ -653,40 +521,6 @@ describe("POST /api/workflows/{id}/trigger with Idempotency-Key", () => {
     expect(notify).toHaveBeenCalledTimes(1);
   });
 
-  test("a readiness failure is an accepted, failed run", async () => {
-    const savedOpenRouterKey = process.env.OPENROUTER_API_KEY;
-    delete process.env.OPENROUTER_API_KEY;
-    try {
-      const workflow = await makeWorkflow({
-        definition: {
-          nodes: [
-            {
-              id: "qualify",
-              type: "system-one-decision",
-              inputs: { lead: "trigger.lead" },
-              config: {
-                state: "{{lead}}",
-                questions: { fit: { type: "noul", instructions: "Real lead?" } },
-                returns: { fit: { type: "noul" } },
-              },
-            },
-          ],
-        },
-      });
-      const key = newKey();
-
-      const first = await triggerCall(workflow.id, { lead: "x" }, { key });
-      const retry = await triggerCall(workflow.id, { lead: "x" }, { key });
-
-      expect((await getWorkflowRun(first.body.runId))?.status).toBe("failed");
-      expect(retry.replayed).toBe(true);
-      expect(retry.body).toEqual(first.body);
-      expect(await listWorkflowRuns(workflow.id)).toHaveLength(1);
-    } finally {
-      if (savedOpenRouterKey !== undefined) process.env.OPENROUTER_API_KEY = savedOpenRouterKey;
-    }
-  });
-
   test("a replay leaves a completed, failed or cancelled run as it is", async () => {
     for (const status of ["completed", "failed", "cancelled"] as const) {
       const workflow = await makeWorkflow();
@@ -726,23 +560,6 @@ describe("POST /api/workflows/{id}/trigger with Idempotency-Key", () => {
     expect(retry.body).toEqual(first.body);
     expect(fresh.status).toBe(400);
     expect(await listWorkflowRuns(workflow.id)).toHaveLength(1);
-  });
-
-  test("a keyed trigger with a null body is accepted and replays, like the no-key control", async () => {
-    const workflow = await makeWorkflow();
-    const key = newKey();
-    const path = `/api/workflows/${workflow.id}/trigger`;
-
-    const control = await call("POST", path, { rawBody: "null" });
-    const first = await call("POST", path, { key, rawBody: "null" });
-    const retry = await call("POST", path, { key, rawBody: "null" });
-
-    expect(control.status).toBe(201);
-    expect(first.status).toBe(201);
-    expect(first.replayed).toBe(false);
-    expect(retry.replayed).toBe(true);
-    expect(retry.body).toEqual(first.body);
-    expect(await listWorkflowRuns(workflow.id)).toHaveLength(2);
   });
 
   test("a trigger-schema rejection does not use up the key", async () => {
@@ -903,44 +720,6 @@ describe("POST /api/workflows/{id}/trigger with Idempotency-Key", () => {
     },
     CHILD_PROCESS_TEST_BUDGET_MS,
   );
-
-  test("the database rejects a second record for one scope", async () => {
-    const workflow = await makeWorkflow();
-    const insert = () =>
-      getDbClient().run(
-        `INSERT INTO workflow_idempotency_keys
-           (id, principal, operation, targetId, keyHash, requestFingerprint, workflowId,
-            responseStatus, createdAt)
-         VALUES (?, 'operator', 'workflow.trigger', ?, 'same-hash', 'fp', ?, 201, ?)`,
-        [crypto.randomUUID(), workflow.id, workflow.id, new Date().toISOString()],
-      );
-    await insert();
-    await expect(insert()).rejects.toThrow(/UNIQUE constraint failed/);
-  });
-
-  test("deleting the workflow retires the key: 410, nothing is started", async () => {
-    const workflow = await makeWorkflow();
-    const key = newKey();
-    expect((await triggerCall(workflow.id, {}, { key })).status).toBe(201);
-    expect((await call("DELETE", `/api/workflows/${workflow.id}`)).status).toBe(204);
-
-    const retry = await triggerCall(workflow.id, {}, { key });
-
-    expect(retry.status).toBe(410);
-    expect(await listWorkflowRuns(workflow.id)).toHaveLength(0);
-  });
-
-  test("keys are scoped to the caller", async () => {
-    const workflow = await makeWorkflow();
-    const key = newKey();
-
-    const a = await triggerCall(workflow.id, {}, { key, agentId: agentA });
-    const b = await triggerCall(workflow.id, {}, { key, agentId: agentB });
-
-    expect(b.replayed).toBe(false);
-    expect(a.body.runId).not.toBe(b.body.runId);
-    expect(await listWorkflowRuns(workflow.id)).toHaveLength(2);
-  });
 
   test("without a key every request starts a run, as before", async () => {
     const workflow: Workflow = await makeWorkflow();

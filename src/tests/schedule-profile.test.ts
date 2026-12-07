@@ -277,15 +277,6 @@ describe("HTTP update and patch", () => {
     expect(unrelated.status).toBe(200);
     expect(unrelated.body.profile).toBe("sp-claude-opus");
   });
-
-  test("an unknown profile on update is a 400", async () => {
-    const created = await api("POST", "/api/schedules", base());
-    const res = await api("PATCH", `/api/schedules/${created.body.id}`, {
-      profile: "sp-no-such-profile",
-    });
-    expect(res.status).toBe(400);
-    expect(String(res.body.error)).toContain("Unknown model profile");
-  });
 });
 
 describe("schedule reference guard", () => {

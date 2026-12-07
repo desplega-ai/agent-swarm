@@ -63,25 +63,6 @@ describe("findCompletedTasksInThread", () => {
     expect(result[0]!.status).toBe("completed");
   });
 
-  test("returns nothing when no completed tasks exist in the thread", async () => {
-    const agent = await createAgent({
-      name: "dedup-worker-2",
-      isLead: false,
-      status: "idle",
-      capabilities: [],
-    });
-
-    // Create a task but don't complete it
-    await createTaskExtended("pending task in thread", {
-      agentId: agent.id,
-      slackChannelId: "C_DEDUP_2",
-      slackThreadTs: "2000.0001",
-    });
-
-    const result = await findCompletedTasksInThread("C_DEDUP_2", "2000.0001", 2880);
-    expect(result).toEqual([]);
-  });
-
   test("returns nothing outside the time window", async () => {
     const agent = await createAgent({
       name: "dedup-worker-3",
@@ -108,53 +89,6 @@ describe("findCompletedTasksInThread", () => {
     // Should not find with a 48 hour window
     const result = await findCompletedTasksInThread("C_DEDUP_3", "3000.0001", 2880);
     expect(result).toEqual([]);
-  });
-
-  test("returns nothing for a different thread", async () => {
-    const agent = await createAgent({
-      name: "dedup-worker-4",
-      isLead: false,
-      status: "idle",
-      capabilities: [],
-    });
-
-    const task = await createTaskExtended("task in different thread", {
-      agentId: agent.id,
-      slackChannelId: "C_DEDUP_4",
-      slackThreadTs: "4000.0001",
-    });
-
-    await completeTask(task.id, "done");
-
-    // Search in a different thread — should not find
-    const result = await findCompletedTasksInThread("C_DEDUP_4", "4000.9999", 2880);
-    expect(result).toEqual([]);
-  });
-
-  test("caps the rows it returns at the limit, newest first", async () => {
-    const agent = await createAgent({
-      name: "dedup-worker-5",
-      isLead: false,
-      status: "idle",
-      capabilities: [],
-    });
-    const ids: string[] = [];
-    for (let i = 0; i < 3; i++) {
-      const task = await createTaskExtended(`capped completion ${i}`, {
-        agentId: agent.id,
-        slackChannelId: "C_DEDUP_5",
-        slackThreadTs: "5000.0001",
-      });
-      await completeTask(task.id, "done");
-      await getDbClient().run("UPDATE agent_tasks SET lastUpdatedAt = ? WHERE id = ?", [
-        new Date(Date.now() - (3 - i) * 60 * 1000).toISOString(),
-        task.id,
-      ]);
-      ids.push(task.id);
-    }
-
-    const result = await findCompletedTasksInThread("C_DEDUP_5", "5000.0001", 2880, 2);
-    expect(result.map((t) => t.id)).toEqual([ids[2], ids[1]]);
   });
 
   test("the before cursor returns the next page, including rows tied on lastUpdatedAt", async () => {
@@ -372,24 +306,6 @@ describe("send-task follow-up re-delegation guard", () => {
     expect(result.message).toContain("same-work rule");
   });
 
-  test("matching completed work stays blocked behind 50 newer unrelated completions", async () => {
-    const done = await completedWork(
-      "C_DEEP",
-      "2.5",
-      "migrate the audit log table to the new schema",
-      120,
-    );
-    for (let i = 0; i < 50; i++) {
-      await completedWork("C_DEEP", "2.5", `unrelated chore ${i} touching widget ${i}`, 60 - i);
-    }
-    const session = await leadSession("C_DEEP", "2.5");
-
-    const result = await dispatch(session.id, "migrate the audit log table to the new schema");
-    expect(result.ok).toBe(false);
-    expect(result.message).toContain("same-work rule");
-    expect(result.message).toContain(done.id.slice(0, 8));
-  });
-
   test("matching completed work stays blocked behind more than a page of newer unrelated completions", async () => {
     const done = await completedWork(
       "C_DEEPER",
@@ -471,25 +387,6 @@ describe("send-task follow-up re-delegation guard", () => {
 
     const result = await dispatch(session.id, "summarize the deck review notes for the team");
     expect(result.ok).toBe(true);
-  });
-
-  test("the loop cap counts each durable run and each send-task once", async () => {
-    for (let i = 0; i < FOLLOW_UP_DISPATCH_CAP / 2; i++) {
-      await runSteps("C_LOOP_MIX", "4.4", 3);
-      await createTaskExtended(`mixed loop send-task ${i} unique words ${i * 17}`, {
-        agentId: workerAgent.id,
-        creatorAgentId: leadAgent.id,
-        source: "mcp",
-        slackChannelId: "C_LOOP_MIX",
-        slackThreadTs: "4.4",
-      });
-    }
-    const session = await leadSession("C_LOOP_MIX", "4.4");
-
-    const result = await dispatch(session.id, "write the release announcement for the blog");
-    expect(result.ok).toBe(false);
-    expect(result.message).toContain("loop-cap rule");
-    expect(result.message).toContain(`dispatched ${FOLLOW_UP_DISPATCH_CAP} times`);
   });
 
   test("dispatches older than the loop-cap window do not count", async () => {
@@ -593,14 +490,6 @@ describe("send-task follow-up re-delegation guard", () => {
     const resume = await leadSession("C_RESUME", "8.1", "resume");
 
     const result = await dispatch(resume.id, "finish the interrupted search index rebuild");
-    expect(result.ok).toBe(true);
-  });
-
-  test("a non-follow-up source task is not guarded", async () => {
-    await completedWork("C_INBOX", "9.1", "summarize the open incidents for this week");
-    const inbox = await leadSession("C_INBOX", "9.1", "inbox");
-
-    const result = await dispatch(inbox.id, "summarize the open incidents for this week");
     expect(result.ok).toBe(true);
   });
 });

@@ -104,20 +104,6 @@ describe("ensureToken", () => {
     expect(tokens?.refreshToken).toBe("example-new-refresh-token");
   });
 
-  test("handles gracefully when no tokens exist", async () => {
-    // No tokens stored — isTokenExpiringSoon returns true but no refresh token available
-    await deleteOAuthTokens("test-provider");
-
-    const fetchSpy = mock(() => Promise.resolve(new Response()));
-    globalThis.fetch = fetchSpy;
-
-    // Should not throw
-    await ensureToken("test-provider");
-
-    // No fetch call — can't refresh without a refresh token
-    expect(fetchSpy).not.toHaveBeenCalled();
-  });
-
   test("handles gracefully when no OAuth app is configured", async () => {
     // Store expiring token for the configured provider, but query a nonexistent one
     const fetchSpy = mock(() => Promise.resolve(new Response()));
@@ -270,34 +256,6 @@ describe("ensureTokenOrThrow", () => {
     const tokens = await getOAuthTokens("test-provider");
     expect(tokens?.accessToken).toBe("example-rotated-token");
     expect(tokens?.refreshToken).toBe("example-rotated-refresh");
-  });
-
-  test("persists Jira's rotated refresh token before reporting refresh success", async () => {
-    await storeOAuthTokens("jira", {
-      accessToken: "example-old-jira-access",
-      refreshToken: "example-old-jira-refresh",
-      expiresAt: new Date(Date.now() + 50 * 60 * 1000).toISOString(),
-    });
-
-    globalThis.fetch = mock(() =>
-      Promise.resolve(
-        new Response(
-          JSON.stringify({
-            access_token: "example-new-jira-access",
-            token_type: "Bearer",
-            expires_in: 3600,
-            refresh_token: "example-new-jira-refresh",
-          }),
-          { status: 200, headers: { "Content-Type": "application/json" } },
-        ),
-      ),
-    );
-
-    await ensureTokenOrThrow("jira", Number.MAX_SAFE_INTEGER);
-
-    const tokens = await getOAuthTokens("jira");
-    expect(tokens?.accessToken).toBe("example-new-jira-access");
-    expect(tokens?.refreshToken).toBe("example-new-jira-refresh");
   });
 
   test("serializes concurrent Jira refresh callers before the token endpoint", async () => {

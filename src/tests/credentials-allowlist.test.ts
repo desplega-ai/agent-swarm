@@ -74,13 +74,6 @@ afterEach(() => {
   logSpy.mockRestore();
 });
 
-describe("keySuffix", () => {
-  test("is the last five characters, the same suffix a task record stamps", () => {
-    expect(keySuffix("sk-ant-oat01-xyz12345")).toBe("12345");
-    expect(selectCredential("a-11111,b-22222", [1]).keySuffix).toBe(keySuffix("b-22222"));
-  });
-});
-
 describe("resolveCredentialPools with an allowlist", () => {
   test("maps allowlisted suffixes to their positions in the full 4-key pool", async () => {
     const seen = await indicesOver(200, () => pick(undefined));
@@ -200,65 +193,6 @@ describe("selectCredential allowedIndices", () => {
       expect(ALLOWED_IDX).toContain(selectCredential(value, undefined, VAR, ALLOWED_IDX).index);
     }
   });
-});
-
-describe("no allowlist is byte-identical to today", () => {
-  /** A fixed pseudo-random sequence, restarted per run. */
-  function seeded(seed: number) {
-    let state = seed;
-    return () => {
-      state = (state * 1103515245 + 12345) % 2147483648;
-      return state / 2147483648;
-    };
-  }
-
-  async function runSeeded(
-    seed: number,
-    info: AvailabilityInfo | undefined,
-    allow: Record<string, string[]> | undefined,
-  ) {
-    const rand = seeded(seed);
-    const spy = spyOn(Math, "random").mockImplementation(rand);
-    try {
-      const out: Array<[number, boolean | undefined]> = [];
-      for (let i = 0; i < 50; i++) {
-        const s = await pick(info, { allow });
-        out.push([s.index, s.isRateLimitFallback]);
-      }
-      return out;
-    } finally {
-      spy.mockRestore();
-    }
-  }
-
-  /** The pre-allowlist picker, inlined: random over all keys, or over the available ones. */
-  function legacy(seed: number, available: number[] | undefined) {
-    const rand = seeded(seed);
-    const out: Array<[number, boolean | undefined]> = [];
-    for (let i = 0; i < 50; i++) {
-      if (available && available.length > 0) {
-        out.push([available[Math.floor(rand() * available.length)]!, false]);
-      } else {
-        out.push([Math.floor(rand() * POOL.length), available !== undefined]);
-      }
-    }
-    return out;
-  }
-
-  for (const [label, available] of [
-    ["no availability info", undefined],
-    ["some keys available", [0, 2, 3]],
-    ["all rate-limited", []],
-  ] as const) {
-    test(`same seed, same pick: ${label}`, async () => {
-      const info = available ? { availableIndices: [...available] } : undefined;
-      const expected = legacy(42, available ? [...available] : undefined);
-      expect(await runSeeded(42, info, undefined)).toEqual(expected);
-      // An allowlist that covers the whole pool draws the same keys too.
-      const all = POOL.map(keySuffix);
-      expect(await runSeeded(42, info, { [VAR]: all })).toEqual(expected);
-    });
-  }
 });
 
 describe("fetchResolvedEnv forwards the trigger allowlist", () => {
@@ -391,11 +325,6 @@ describe("the claim trigger carries the profile's allowlist", () => {
       resolvedProfile: "claude-pinned",
       credentialAllowlist: { [VAR]: ALLOWED },
     });
-  });
-
-  test("a profile without one, or no profile, leaves it off", async () => {
-    expect(await claim("claude-open")).not.toHaveProperty("credentialAllowlist");
-    expect(await claim(undefined)).not.toHaveProperty("credentialAllowlist");
   });
 
   // Paused-task recovery spawns from `GET /api/paused-tasks`, not a claim

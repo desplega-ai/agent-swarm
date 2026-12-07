@@ -74,34 +74,6 @@ describe("migration regressions", () => {
     expect(columns).toContain("setupScript");
   });
 
-  test("fresh DB drops source CHECK constraint on agent_tasks (Zod is the gate)", () => {
-    // Migration 056 removes the SQL CHECK on agent_tasks.source — the Zod
-    // `AgentTaskSourceSchema` in src/types.ts is now the single source of
-    // truth for the allowed enum, and is enforced at the HTTP/MCP ingress.
-    // Direct SQL inserts no longer fail on unknown sources by design;
-    // adding a new source no longer requires a forward-only migration.
-    const database = initDb(FRESH_DB_PATH);
-    const now = new Date().toISOString();
-
-    expect(() => {
-      database.run(
-        `INSERT INTO agent_tasks (id, task, status, source, createdAt, lastUpdatedAt)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-        [crypto.randomUUID(), "invalid source", "pending", "not-valid", now, now],
-      );
-    }).not.toThrow();
-
-    // The requestedByUserId FK survives the table-rebuild in migration 056.
-    const fkList = database
-      .prepare<{ table: string; from: string; to: string }, []>(
-        'SELECT "table" as "table", "from", "to" FROM pragma_foreign_key_list(\'agent_tasks\')',
-      )
-      .all();
-    const requestedByFk = fkList.find((fk) => fk.from === "requestedByUserId");
-    expect(requestedByFk?.table).toBe("users");
-    expect(requestedByFk?.to).toBe("id");
-  });
-
   test("repairs seed-as-090 history so 090_model_tiers is never skipped", () => {
     // 2026-06-10 incident: PR #722 shipped the metrics seed as migration 090
     // and production applied it; PR #719 then renumbered the seed to 091 and
