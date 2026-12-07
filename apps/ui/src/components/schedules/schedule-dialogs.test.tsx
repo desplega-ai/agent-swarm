@@ -105,12 +105,15 @@ async function expectSaveHoldsDialog(dialog: Awaited<ReturnType<typeof mountDela
     form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
   });
   expect(dialog.container.querySelector("fieldset")?.disabled).toBe(true);
+  // Radix triggers (Model Tier, Target Agent, Model) still open in a disabled fieldset.
+  expect(dialog.container.querySelector("fieldset")?.hasAttribute("inert")).toBe(true);
   await act(async () => dialog.button("Cancel")?.click());
   await act(async () => dialog.button("Dismiss")?.click());
   // Closing now would let the reopened dialog's next draft take this save's completion.
   expect(dialog.openChanges).toEqual([]);
   await dialog.release();
   expect(dialog.container.querySelector("fieldset")?.disabled).toBe(false);
+  expect(dialog.container.querySelector("fieldset")?.hasAttribute("inert")).toBe(false);
 }
 
 test("Create holds the dialog open until a delayed save lands", async () => {

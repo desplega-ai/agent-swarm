@@ -146,7 +146,8 @@ export function ScheduleDialog({
               {editData ? "Update schedule configuration." : "Set up a recurring task schedule."}
             </DialogDescription>
           </DialogHeader>
-          <fieldset disabled={saving} className="min-w-0 space-y-4 py-4">
+          {/* inert too: Radix Select, Combobox and Switch ignore a disabled fieldset. */}
+          <fieldset disabled={saving} inert={saving} className="min-w-0 space-y-4 py-4">
             <div className="space-y-2">
               <Label>Name *</Label>
               <Input
