@@ -1,8 +1,8 @@
 import type { FeedbackInput } from "../api/types";
 import type { AcquisitionSource } from "./company-profile";
 
-/** Where the answer was given: the `/setup` step or the Home card. */
-export type AcquisitionSurface = "setup" | "home_card";
+/** Where the answer was given: the `/setup` step, the Home card or the feedback popup. */
+export type AcquisitionSurface = "setup" | "home_card" | "feedback";
 
 /**
  * The feedback submission that tells the team how an install heard about
