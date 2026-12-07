@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeEach, expect, mock, test } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
-import { act, type ReactNode, useState } from "react";
+import { act, type ReactNode, useEffect, useState } from "react";
 import type { FeedbackInput } from "@/api/types";
 
 GlobalRegistrator.register();
@@ -64,21 +64,31 @@ mock.module("@/api/hooks/use-company-profile", () => ({
     },
   }),
 }));
-// The shared flow is tested on its own: this stub lists the cards and submits `flowValues`.
+mock.module("@/api/hooks/use-status", () => ({ useStatus: () => ({ data: undefined }) }));
+mock.module("@/lib/acquisition-feedback", () => require("../../lib/acquisition-feedback"));
+mock.module("@/lib/uuid", () => require("../../lib/uuid"));
+mock.module("@/api/hooks/use-acquisition-feedback", () =>
+  require("../../api/hooks/use-acquisition-feedback"),
+);
+// The shared flow is tested on its own: this stub lists the cards, reports `flowValues` as the answers and submits them.
 mock.module("@/components/shared/question-flow", () => ({
   QuestionFlow: ({
     questions,
     footer,
     done,
     onSubmit,
+    onChange,
   }: {
     questions: Array<{ id: string; label: string }>;
     footer?: ReactNode;
     done?: (values: Record<string, unknown>) => ReactNode;
     onSubmit: (values: Record<string, unknown>) => Promise<void>;
+    onChange?: (values: Record<string, unknown>) => void;
   }) => {
     const [sent, setSent] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    // biome-ignore lint/correctness/useExhaustiveDependencies: report the answers once, like a pick
+    useEffect(() => onChange?.(flowValues), []);
     if (sent) return <div>{done?.(flowValues)}</div>;
     return (
       <div>
@@ -303,4 +313,20 @@ test("an opted-out install sends no org name", async () => {
   await act(async () => button(container, "10")?.click());
   expect(posted[0]).not.toHaveProperty("org_name");
   expect(posted[0]).toMatchObject({ nps: 10, scale: "0-10" });
+});
+
+test("Other adds the Where? text: stored with the answer and posted like the setup step", async () => {
+  flowValues = { acquisition_source: "other", acquisition_detail: " A Reddit post " };
+  const other = await mount();
+  await act(async () => button(other, "9")?.click());
+  expect(other.querySelector('[data-question="acquisition_detail"]')?.textContent).toBe("Where?");
+  await act(async () => button(other, "Submit")?.click());
+  expect(posted.at(-1)).toMatchObject({
+    acquisition_source: "other",
+    message: "[acquisition] source=other surface=feedback\nA Reddit post",
+  });
+  expect(saves.at(-1)?.patch).toMatchObject({
+    acquisitionSource: "other",
+    acquisitionDetail: "A Reddit post",
+  });
 });

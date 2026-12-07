@@ -94,6 +94,33 @@ test.describe("how did you hear about us", () => {
     await clean.assertClean();
   });
 
+  test("the Home card's Other takes optional Where? text, then stores and posts both", async ({
+    page,
+    api,
+    clean,
+  }) => {
+    const posts = await stubFeedback(page);
+    await page.goto("/");
+    const card = page.getByRole("region", { name: "One quick question" });
+    await card.getByRole("radio", { name: "Other" }).click();
+    // Other waits for Send, so the text box is still there.
+    const where = card.getByLabel("Where? (optional)");
+    await expect(where).toHaveAttribute("maxlength", "120");
+    await where.fill("A friend's Discord");
+    await card.getByRole("button", { name: "Send" }).click();
+    await expect(card).toBeHidden();
+
+    const { configs } = await api.get<{ configs: ConfigRow[] }>("/api/config?scope=global");
+    expect(configs.find((row) => row.key === "SWARM_ORG_ACQUISITION_SOURCE")?.value).toBe("other");
+    expect(configs.find((row) => row.key === "SWARM_ORG_ACQUISITION_DETAIL")?.value).toBe(
+      "A friend's Discord",
+    );
+    await expect
+      .poll(() => posts.at(-1)?.message)
+      .toBe("[acquisition] source=other surface=home_card\nA friend's Discord");
+    await clean.assertClean();
+  });
+
   test("the setup step stores Other with its text and posts both", async ({ page, api, clean }) => {
     const posts = await stubFeedback(page);
     const releaseUsers = await holdRequests(page, "GET", "/api/users");

@@ -1,6 +1,7 @@
 import { ExternalLink, X } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import { useSubmitAcquisitionSource } from "@/api/hooks/use-acquisition-feedback";
 import { useCompanyProfile } from "@/api/hooks/use-company-profile";
 import { useConfigs } from "@/api/hooks/use-config-api";
 import { useSubmitFeedback } from "@/api/hooks/use-feedback";
@@ -24,6 +25,7 @@ import { useCurrentUser } from "@/contexts/current-user-context";
 import { useConfig } from "@/hooks/use-config";
 import { promptShownThisLoad, useOtherDialogOpen } from "@/hooks/use-other-dialog-open";
 import {
+  ACQUISITION_DETAIL_MAX,
   ACQUISITION_SOURCES,
   type AcquisitionSource,
   optionLabel,
@@ -68,6 +70,15 @@ const PROFILE_QUESTIONS = [
   options: readonly ProfileOption[];
 }>;
 type ProfileQuestionId = (typeof PROFILE_QUESTIONS)[number]["id"];
+
+/** Shown under "How did you hear about us?" once "Other" is picked, as in the setup step (the card adds "Optional"). */
+const ACQUISITION_DETAIL_QUESTION: ApprovalQuestion = {
+  id: "acquisition_detail",
+  type: "text",
+  label: "Where?",
+  placeholder: "A friend's Discord server",
+  description: `Up to ${ACQUISITION_DETAIL_MAX} characters.`,
+};
 
 /** What the follow-up Submit sends, beyond the score. */
 interface FollowUpAnswers {
@@ -502,7 +513,8 @@ export function FeedbackDialog() {
 /**
  * The follow-up on the shared QuestionFlow. Admins also store the profile
  * answers in the swarm (surface `feedback`), so no surface asks them again.
- * Non-admins send them in the feedback only.
+ * Non-admins send them in the feedback only. "Other" adds the setup step's
+ * optional "Where?" text, posted to the feedback channel like the setup answer.
  */
 function FeedbackFollowUp({
   score,
@@ -520,6 +532,8 @@ function FeedbackFollowUp({
   const currentUser = useCurrentUser();
   const profile = useCompanyProfile();
   const canSave = useCan("config.write.any");
+  const acquisition = useSubmitAcquisitionSource("feedback");
+  const [otherPicked, setOtherPicked] = useState(false);
   // Pinned on mount: a later config poll does not add or drop a card mid-flow.
   const [asked] = useState(() =>
     PROFILE_QUESTIONS.filter((question) => {
@@ -538,14 +552,17 @@ function FeedbackFollowUp({
   const [saved, setSaved] = useState<OrgProfileField[]>([]);
 
   const questions: ApprovalQuestion[] = [
-    ...asked.map(
-      (question): ApprovalQuestion => ({
+    ...asked.flatMap((question): ApprovalQuestion[] => {
+      const card: ApprovalQuestion = {
         id: question.id,
         type: "single-select",
         label: question.label,
         options: [...question.options],
-      }),
-    ),
+      };
+      return question.id === "acquisition_source" && otherPicked
+        ? [card, ACQUISITION_DETAIL_QUESTION]
+        : [card];
+    }),
     {
       id: "message",
       type: "text",
@@ -568,6 +585,13 @@ function FeedbackFollowUp({
     const useCase = picked("use_case", USE_CASES);
     const teamSize = picked("team_size", TEAM_SIZES);
     const acquisitionSource = picked("acquisition_source", ACQUISITION_SOURCES);
+    const acquisitionDetail =
+      acquisitionSource === "other" && typeof values.acquisition_detail === "string"
+        ? values.acquisition_detail.trim()
+        : "";
+    if (acquisitionDetail.length > ACQUISITION_DETAIL_MAX) {
+      throw new Error(`Keep "Where?" under ${ACQUISITION_DETAIL_MAX} characters.`);
+    }
     const contactEmail = email.trim();
     if (reply && !EMAIL_PATTERN.test(contactEmail)) {
       throw new Error("Enter a valid email, so we can reply.");
@@ -582,6 +606,7 @@ function FeedbackFollowUp({
         : undefined,
       answered: [useCase, teamSize, acquisitionSource].filter(Boolean).length,
     });
+    if (acquisitionDetail) acquisition.notify("other", acquisitionDetail);
     if (!canSave || !(useCase || teamSize || acquisitionSource)) return;
     try {
       setSaved(
@@ -590,6 +615,7 @@ function FeedbackFollowUp({
             useCase: useCase ?? undefined,
             teamSize: teamSize ?? undefined,
             acquisitionSource: acquisitionSource ?? undefined,
+            acquisitionDetail: acquisitionSource ? acquisitionDetail : undefined,
           },
           "feedback",
         ),
@@ -610,6 +636,7 @@ function FeedbackFollowUp({
     <QuestionFlow
       foldAnswered
       questions={questions}
+      onChange={(values) => setOtherPicked(values.acquisition_source === "other")}
       onSubmit={submit}
       footer={
         <div className="space-y-2 rounded-lg border bg-surface p-3">

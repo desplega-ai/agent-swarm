@@ -16,6 +16,7 @@ import {
   type AcquisitionSource,
   optionValue,
   orgNameFromDomain,
+  SWARM_ORG_ACQUISITION_DETAIL,
   SWARM_ORG_ACQUISITION_SOURCE,
   SWARM_ORG_TEAM_SIZE,
   SWARM_ORG_USE_CASE,
@@ -37,15 +38,18 @@ export interface CompanyProfilePatch {
   teamSize?: TeamSize | null;
   useCase?: UseCase | null;
   acquisitionSource?: AcquisitionSource | null;
+  /** The "Other" text. Empty clears it. Free text: it never goes to telemetry. */
+  acquisitionDetail?: string;
 }
 
 /** Write order follows the org-name prompt: name, then website, then the rest. */
-const FIELDS: Array<{ prop: keyof CompanyProfilePatch; key: string; field: OrgProfileField }> = [
+const FIELDS: Array<{ prop: keyof CompanyProfilePatch; key: string; field?: OrgProfileField }> = [
   { prop: "name", key: "SWARM_ORG_NAME", field: "name" },
   { prop: "website", key: "SWARM_ORG_WEBSITE", field: "website" },
   { prop: "teamSize", key: SWARM_ORG_TEAM_SIZE, field: "team_size" },
   { prop: "useCase", key: SWARM_ORG_USE_CASE, field: "use_case" },
   { prop: "acquisitionSource", key: SWARM_ORG_ACQUISITION_SOURCE, field: "acquisition_source" },
+  { prop: "acquisitionDetail", key: SWARM_ORG_ACQUISITION_DETAIL },
 ];
 
 export function useCompanyProfile() {
@@ -76,7 +80,7 @@ export function useCompanyProfile() {
   ): Promise<OrgProfileField[]> {
     // Unread rows compare as empty, so a save would overwrite stored values.
     if (configs === undefined) throw new Error("Settings are still loading. Try again.");
-    const writes: Array<{ key: string; value: string; field: OrgProfileField }> = [];
+    const writes: Array<{ key: string; value: string; field?: OrgProfileField }> = [];
     for (const { prop, key, field } of FIELDS) {
       const raw = patch[prop];
       if (raw === undefined) continue;
@@ -96,8 +100,10 @@ export function useCompanyProfile() {
       applySavedIdentity(queryClient, key, value);
     }
     await queryClient.invalidateQueries({ queryKey: ["configs"] });
-    const fields = writes.map((write) => write.field);
-    sendEvent({ event: "org.profile_updated", properties: { fields, surface } });
+    const fields = writes.flatMap((write) => (write.field ? [write.field] : []));
+    if (fields.length > 0) {
+      sendEvent({ event: "org.profile_updated", properties: { fields, surface } });
+    }
     return fields;
   }
 
