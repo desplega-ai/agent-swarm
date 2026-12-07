@@ -542,8 +542,8 @@ async function workStartedOnAgent(parent: FallbackParent): Promise<number | null
  * work began here (older ones belong to other work and stay on that disk).
  * A member wins when a worker the pool router hands tasks to fits the resume
  * (`hasPoolWorkerFor`: role rule, harness, profile check on each of its
- * runtimes' config views), so the pool resume has a claimer. Members the work
- * already ran on are passed over.
+ * runtimes' config views; its harness known to be the member's), so the pool
+ * resume has a claimer. Members the work already ran on are passed over.
  */
 async function crossHarnessMember(
   parent: FallbackParent,
@@ -585,7 +585,8 @@ async function crossHarnessMember(
       modelGroup: group,
       vcsRepo: parent.vcsRepo,
     };
-    if (await hasPoolWorkerFor(resume)) return { profile: member.profile, skipped };
+    if (await hasPoolWorkerFor(resume, { harness: member.harness }))
+      return { profile: member.profile, skipped };
     skipped.push({
       profile: member.profile,
       reason: `other harness: no ${member.harness} worker the pool routes to can take the resume`,

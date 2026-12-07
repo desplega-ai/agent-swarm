@@ -13,7 +13,17 @@
  * Worker-side only: no DB imports. The runner is the ledger's only writer.
  */
 
-import { mkdir, readdir, readlink, realpath, rename, rm, stat, statfs } from "node:fs/promises";
+import {
+  lstat,
+  mkdir,
+  readdir,
+  readlink,
+  realpath,
+  rename,
+  rm,
+  stat,
+  statfs,
+} from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { isTerminalTaskStatus } from "../types";
 
@@ -214,27 +224,47 @@ export async function latestUnsavedChangeAt(
   scanRoots: string[],
   extraDirs: string[] = [],
 ): Promise<number | null> {
-  const commonDirs = new Set<string>();
+  // Each repo's common dir, and whether a checkout of it was found.
+  const commonDirs = new Map<string, boolean>();
+  const paths = new Set<string>();
   const times: number[] = [];
-  const extra = [];
-  for (const dir of extraDirs) if (await exists(dir)) extra.push(dir);
-  for (const dir of [...(await findCheckouts(scanRoots)), ...extra]) {
-    const common = await git(dir, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
-    if (common.ok) commonDirs.add(common.stdout);
-    // A checkout git cannot read (its repo moved or gone) still holds files: count its newest.
-    else if (!/not a git repository \(or any/.test(common.stderr)) {
+  const repoArgs = ["rev-parse", "--path-format=absolute", "--git-common-dir", "--show-toplevel"];
+  const addCheckout = (stdout: string) => {
+    const [common, top] = stdout.split("\n");
+    commonDirs.set(common!, true);
+    paths.add(top!);
+  };
+  for (const dir of extraDirs) {
+    if (!(await exists(dir))) continue;
+    const repo = await git(dir, repoArgs);
+    if (repo.ok) addCheckout(repo.stdout);
+    // A dir git cannot read for another reason than holding no repo counts at its newest file.
+    else if (!/not a git repository \(or any/.test(repo.stderr)) {
       times.push(await newestCtimeUnder(dir));
     }
   }
-  const paths = new Set<string>();
-  for (const common of commonDirs) {
+  const { checkouts, bares } = await findCheckouts(scanRoots);
+  for (const dir of checkouts) {
+    // Read each found checkout itself, not only the paths its repo registers: a
+    // checkout moved with `mv` is registered (prunable) at its old path only.
+    const repo = await git(dir, repoArgs);
+    if (repo.ok && repo.stdout.split("\n")[1] === (await realpath(dir))) addCheckout(repo.stdout);
+    // One git cannot read as itself (HEAD gone, its repo moved or gone) still holds files.
+    else times.push(await newestCtimeUnder(dir));
+  }
+  for (const dir of bares) {
+    const repo = await git(dir, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+    if (!repo.ok) times.push(await newestCtimeUnder(dir));
+    else if (!commonDirs.has(repo.stdout)) commonDirs.set(repo.stdout, false);
+  }
+  for (const [common, hasCheckout] of commonDirs) {
     const listed = await git(common, ["worktree", "list", "--porcelain"]);
     if (!listed.ok) throw new Error(`git worktree list failed in ${common}: ${listed.stderr}`);
     const worktrees = parseWorktreeList(listed.stdout).filter((w) => !w.bare && !w.prunable);
     for (const info of worktrees) paths.add(info.path);
     // shortcut: a bare repo with no worktree is taken as a remote others push to, not a
     // place work is made; count its branches too if agents ever commit into one directly.
-    if (worktrees.length > 0) times.push(...(await unpushedBranchTimes(common)));
+    if (hasCheckout || worktrees.length > 0) times.push(...(await unpushedBranchTimes(common)));
   }
   const queue = [...paths];
   // 8 git readers at a time: a full container scan takes a few seconds.
@@ -254,8 +284,11 @@ export async function latestUnsavedChangeAt(
  * `objects` and `refs`) under `scanRoots`, at any depth. Throws when part of
  * a tree cannot be read.
  */
-async function findCheckouts(scanRoots: string[]): Promise<string[]> {
-  const dirs: string[] = [];
+async function findCheckouts(
+  scanRoots: string[],
+): Promise<{ checkouts: string[]; bares: string[] }> {
+  const checkouts: string[] = [];
+  const bares: string[] = [];
   for (const scanRoot of scanRoots) {
     if (!(await exists(scanRoot))) continue;
     const found =
@@ -268,15 +301,13 @@ async function findCheckouts(scanRoots: string[]): Promise<string[]> {
     for (const line of found.stdout.toString().split("\n")) {
       if (!line) continue;
       const dir = dirname(line);
-      if (
-        basename(line) === ".git" ||
-        ((await exists(join(dir, "objects"))) && (await exists(join(dir, "refs"))))
-      ) {
-        dirs.push(dir);
+      if (basename(line) === ".git") checkouts.push(dir);
+      else if ((await exists(join(dir, "objects"))) && (await exists(join(dir, "refs")))) {
+        bares.push(dir);
       }
     }
   }
-  return dirs;
+  return { checkouts, bares };
 }
 
 /** Newest ctime of any file under `dir`, `node_modules` aside. Throws when part of it cannot be read. */
@@ -294,8 +325,9 @@ async function newestCtimeUnder(dir: string): Promise<number> {
   return newest;
 }
 
+/** Ctime of `path` itself: a symlink counts when it changed, not when its target did. */
 async function ctimeOf(path: string): Promise<number | null> {
-  return (await stat(path).catch(() => null))?.ctimeMs ?? null;
+  return (await lstat(path).catch(() => null))?.ctimeMs ?? null;
 }
 
 /** Commit times of local-branch commits on no remote ref, plus the ctimes of those branches' refs and reflogs. */

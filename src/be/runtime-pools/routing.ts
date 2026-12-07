@@ -149,9 +149,13 @@ function poolTaskFit(
 /**
  * Whether the router could hand `task` to some worker now or by a wake, free slots
  * aside (a busy worker takes it once a slot frees). Same worker filters and profile
- * check as `routePoolTasks`.
+ * check as `routePoolTasks`. With `harness`, only a worker known to run that harness
+ * counts: one with no harness recorded passes the router's check, but may run another.
  */
-export async function hasPoolWorkerFor(task: PoolTaskFields): Promise<boolean> {
+export async function hasPoolWorkerFor(
+  task: PoolTaskFields,
+  opts: { harness?: string } = {},
+): Promise<boolean> {
   const enabled = isRuntimePoolsEnabled() && isMultiRuntimeEnabled();
   const now = new Date();
   const pools = enabled ? await listRuntimePools() : [];
@@ -162,6 +166,7 @@ export async function hasPoolWorkerFor(task: PoolTaskFields): Promise<boolean> {
       : null;
   const fits = poolTaskFit(withLiveRuntime === null ? null : await liveRuntimeAuthModes());
   for (const agent of await getAllAgents()) {
+    if (opts.harness && (agent.harnessProvider ?? agent.provider) !== opts.harness) continue;
     if (isWarmWorker(agent, enabled, withLiveRuntime) && (await fits(agent, task, false)))
       return true;
     if (enabled && isWakeWorker(agent, pools, now) && (await fits(agent, task, true))) return true;

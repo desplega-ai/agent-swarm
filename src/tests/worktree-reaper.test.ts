@@ -1,6 +1,18 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readdir, realpath, rm, stat, utimes, writeFile } from "node:fs/promises";
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  readdir,
+  realpath,
+  rename,
+  rm,
+  stat,
+  symlink,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -345,6 +357,39 @@ describe("latestUnsavedChangeAt", () => {
     await writeFile(join(root, "broken", ".git"), "gitdir: /nonexistent/.git/worktrees/x\n");
     await writeFile(join(root, "broken", "wip.ts"), "x\n");
     expect(await latestUnsavedChangeAt([root])).toBeGreaterThanOrEqual(before);
+  });
+
+  test("a checkout with HEAD gone counts its new work", async () => {
+    const headless = join(root, "repos", "headless");
+    await git(root, ["clone", "-q", join(root, "origin.git"), headless]);
+    await mkdir(join(root, "plain"));
+    expect(await latestUnsavedChangeAt([root], [join(root, "plain")])).toBeNull();
+    const before = Date.now() - 1_000;
+    await rm(join(headless, ".git", "HEAD"));
+    await writeFile(join(headless, "wip.ts"), "x\n");
+    expect(await latestUnsavedChangeAt([root], [join(root, "plain")])).toBeGreaterThanOrEqual(
+      before,
+    );
+  });
+
+  test("a checkout moved with mv counts its new work", async () => {
+    const moved = await addWorktree("to-move", ["-b", "to-move"]);
+    expect(await latestUnsavedChangeAt([root])).toBeNull();
+    const before = Date.now() - 1_000;
+    // Git still reads the moved checkout, but registers it (prunable) at its old path only.
+    const movedTo = join(root, "elsewhere");
+    await rename(moved, movedTo);
+    await writeFile(join(movedTo, "work.ts"), "x\n");
+    expect(await git(movedTo, ["status", "--porcelain"])).toBe("?? work.ts");
+    expect(await latestUnsavedChangeAt([root])).toBeGreaterThanOrEqual(before);
+  });
+
+  test("a fresh symlink to an old target counts at the link's own ctime", async () => {
+    const link = join(repo, "link");
+    await symlink(process.execPath, link);
+    const linkAt = (await lstat(link)).ctimeMs;
+    expect((await stat(process.execPath)).ctimeMs).toBeLessThan(linkAt);
+    expect(await latestUnsavedChangeAt([root])).toBe(linkAt);
   });
 });
 

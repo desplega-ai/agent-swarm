@@ -306,6 +306,25 @@ export const modelGroupResolution: Scenario = {
         `A lead counted as the resume's claimer: ${String(leadOnly.failureReason ?? leadOnly.kind)}`,
       );
       await retireAgent(ctx, leadId);
+      // Nor is a worker with no harness recorded: it may run another harness than the member's.
+      response = await ctx.api("POST", "/api/agents", {
+        body: { name: `e2e-mgr-noharness-${ctx.nonce}`, status: "idle" },
+      });
+      expectStatus(response, [201], "register a worker with no harness");
+      const noHarnessId = String(asRecord(response.json).id);
+      agents.push(noHarnessId);
+      await setRole(noHarnessId, "worker");
+      response = await crossSupersede(new Date(Date.now() - 3_600_000).toISOString());
+      expectStatus(response, [200], "supersede with only a harnessless worker");
+      const noHarness = asRecord(response.json);
+      expect(
+        noHarness.kind === "noFallback" &&
+          String(noHarness.failureReason).includes(
+            "claude-smol (other harness: no claude worker the pool routes to",
+          ),
+        `A worker with no harness counted as the resume's claimer: ${String(noHarness.failureReason ?? noHarness.kind)}`,
+      );
+      await retireAgent(ctx, noHarnessId);
       await setRole(claudeId, "worker");
       // Clean: the only unsaved change predates the work (another task's), so the resume
       // goes to the pool on the claude member.
