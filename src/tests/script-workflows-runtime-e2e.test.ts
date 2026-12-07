@@ -11,6 +11,8 @@ import {
 import { rm, unlink } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { Server as NetServer, type Socket } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   closeDb,
   createAgent,
@@ -36,7 +38,10 @@ import { listenOnFreePort } from "./test-net";
 import { CHILD_PROCESS_TEST_BUDGET_MS } from "./test-proc";
 
 const TEST_DB_PATH = "./test-script-workflows-runtime-e2e.sqlite";
-const WORKFLOW_RUNTIME_DIR = "./test-script-workflows-runtime";
+const WORKFLOW_RUNTIME_DIR = join(
+  tmpdir(),
+  `agent-swarm-test-script-workflows-runtime-${process.pid}`,
+);
 const API_KEY = "example-test-script-workflows-runtime-key-1234567890";
 const spawnTest = test.skipIf(SKIP_SANDBOX_SPAWN_TESTS);
 

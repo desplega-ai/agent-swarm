@@ -838,7 +838,7 @@ export const LIST_POOL_VARS: string[] = AI_PROVIDERS.flatMap((p) =>
 // ─── Key health and the provider roll-up ────────────────────────────────────
 
 /** The sidebar dot and the LLMs tab dot: any key rate limited or rejected by its provider. */
-export function isUnhealthyKey(key: ApiKeyStatus): boolean {
+function isUnhealthyKey(key: ApiKeyStatus): boolean {
   return key.status === "rate_limited" || key.lastValidationFailedAt != null;
 }
 
@@ -924,7 +924,7 @@ export interface ProviderRow {
   configOnly?: boolean;
 }
 
-export function rollUpHealth(keys: { health: KeyHealth }[]): KeyHealth {
+function rollUpHealth(keys: { health: KeyHealth }[]): KeyHealth {
   for (const state of HEALTH_ORDER) {
     if (keys.some((k) => k.health === state)) return state;
   }

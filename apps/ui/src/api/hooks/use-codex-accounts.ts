@@ -1,12 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCanRequest } from "../../lib/use-can";
 import { api } from "../client";
+import { LIVE_POLL_MS } from "./live-poll";
 import { refreshCredentialQueries } from "./use-pool-keys";
 
 export const CODEX_ACCOUNTS_QUERY_KEY = ["codex-accounts"] as const;
 
 /**
- * The stored ChatGPT accounts, sorted by slot. Polls with the app default.
+ * The stored ChatGPT accounts, sorted by slot. Polls at `LIVE_POLL_MS`.
  * The read needs `config.read.secrets`: without it there is no request, and
  * no cached answer either.
  */
@@ -16,6 +17,7 @@ export function useCodexAccounts(options: { enabled?: boolean } = {}) {
     queryKey: CODEX_ACCOUNTS_QUERY_KEY,
     enabled: (options.enabled ?? true) && allowed,
     queryFn: () => api.fetchCodexAccounts(),
+    refetchInterval: LIVE_POLL_MS,
     // A persisted snapshot can be stale: confirm the list with the server.
     refetchOnMount: "always",
     select: (data) => data.accounts,

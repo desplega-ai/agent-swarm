@@ -23,6 +23,7 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } fro
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
 import { api, TriggerSchemaApiError } from "@/api/client";
+import { LIVE_POLL_MS } from "@/api/hooks/live-poll";
 import { useFavoriteToggle } from "@/api/hooks/use-favorites";
 import { useScheduledTasks } from "@/api/hooks/use-schedules";
 import {
@@ -130,7 +131,7 @@ export default function WorkflowDetailPage() {
       allowed: RUNS_PAGE_SIZE_OPTIONS,
     },
   );
-  const { data: latestWorkflow, isLoading } = useWorkflow(id!);
+  const { data: latestWorkflow, isLoading } = useWorkflow(id!, { refetchInterval: LIVE_POLL_MS });
   const [autoReload] = useLocalToggle("entity-auto-reload", false);
   const workflowRevision =
     latestWorkflow &&

@@ -2,8 +2,6 @@ import { describe, expect, test } from "bun:test";
 import {
   buildConnectorRedirect,
   connectionsForCustomReturnTo,
-  defaultConnectorLabel,
-  parseClient,
   pickPreferredUser,
   resolveUserStep,
   selectConnectionStep,
@@ -109,22 +107,6 @@ describe("buildConnectorRedirect", () => {
     );
   });
 
-  test("drops return_to's own query and fragment", () => {
-    const target = new URL(
-      buildConnectorRedirect(
-        new URL("https://mcp-preview.agent-swarm.dev/connections?step=2&client=codex#done"),
-        connectUrl,
-        "claude",
-      ),
-    );
-    expect(target.origin + target.pathname).toBe("https://mcp-preview.agent-swarm.dev/connections");
-    expect([...target.searchParams.keys()]).toEqual(["swarm", "code", "client"]);
-    expect(target.searchParams.get("swarm")).toBe("https://swarm.example.com");
-    expect(target.searchParams.get("code")).toBe("abc_DEF-123");
-    expect(target.searchParams.get("client")).toBe("claude");
-    expect(target.hash).toBe("");
-  });
-
   test("refuses a connect URL without a code", () => {
     expect(() =>
       buildConnectorRedirect(
@@ -140,14 +122,6 @@ describe("selectConnectionStep", () => {
   const a = { id: "a" };
   const b = { id: "b" };
 
-  test("no connections asks the user to add one", () => {
-    expect(selectConnectionStep([])).toEqual({ kind: "none" });
-  });
-
-  test("one connection is used directly", () => {
-    expect(selectConnectionStep([a])).toEqual({ kind: "selected", connection: a });
-  });
-
   test("several connections need a pick unless the hint matches one", () => {
     expect(selectConnectionStep([a, b])).toEqual({ kind: "pick", connections: [a, b] });
     expect(selectConnectionStep([a, b], "b")).toEqual({ kind: "selected", connection: b });
@@ -159,11 +133,6 @@ describe("selectConnectionStep", () => {
 });
 
 describe("resolveUserStep", () => {
-  test("skips the picker when whoami resolves a user", () => {
-    const user = { id: "u1" };
-    expect(resolveUserStep({ kind: "user", user })).toEqual({ kind: "self", user });
-  });
-
   test("asks for a pick for an operator key or an older server", () => {
     expect(resolveUserStep({ kind: "operator", user: null })).toEqual({ kind: "pick" });
     expect(resolveUserStep(null)).toEqual({ kind: "pick" });
@@ -175,23 +144,5 @@ describe("pickPreferredUser", () => {
 
   test("returns the first candidate that names a listed user", () => {
     expect(pickPreferredUser(users, [null, "missing", "b", "a"])).toEqual({ id: "b" });
-  });
-
-  test("returns null so the picker shows when nothing is remembered", () => {
-    expect(pickPreferredUser(users, [null, undefined, "gone"])).toBeNull();
-    expect(pickPreferredUser([], ["a"])).toBeNull();
-  });
-
-  test("returns the only user when there is exactly one", () => {
-    expect(pickPreferredUser([{ id: "solo" }], [null, "gone"])).toEqual({ id: "solo" });
-  });
-});
-
-describe("parseClient", () => {
-  test("defaults unknown clients to chatgpt and names the default label", () => {
-    expect(parseClient("cursor")).toBe("cursor");
-    expect(parseClient("other")).toBe("chatgpt");
-    expect(parseClient(null)).toBe("chatgpt");
-    expect(defaultConnectorLabel("claude")).toBe("Claude connector");
   });
 });

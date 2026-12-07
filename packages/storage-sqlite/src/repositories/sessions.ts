@@ -35,6 +35,7 @@ import {
   type TaskChainRow,
 } from "@desplega/storage";
 import { keyWindowUsageQuery } from "./key-window-usage";
+import { LIST_COLUMNS } from "./tasks";
 import {
   legacySessionSummarySql,
   SESSION_ROOTS,
@@ -86,10 +87,16 @@ function costWhere(filter: SessionCostSummaryFilter): SqlQuery {
 const subscription = (filter: SessionCostSummaryFilter) =>
   sql`${CREDENTIAL_TYPE} IN (${sqlList(filter.subscriptionKeyTypes)})`;
 
+const SLIM_ROOT_COLUMNS = new SqlQuery([LIST_COLUMNS.slim.replaceAll("agent_tasks.", "r.")], []);
+
 export class SqliteSessionsRepository extends BaseSessionsRepository {
   /** CROSS JOIN pins the loop order: page rows outer, the root primary key inner. */
   protected override sessionPageJoin(): SqlQuery {
     return sql`CROSS JOIN`;
+  }
+
+  protected slimRootColumns(): SqlQuery {
+    return SLIM_ROOT_COLUMNS;
   }
 
   // ---- session_logs ----

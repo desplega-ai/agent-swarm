@@ -21,7 +21,7 @@ const IDENTITY_KEYS = new Set<string>([...Object.keys(IDENTITY_FIELDS), "SWARM_O
  * The API applies a global write to its env about 250 ms after the last one,
  * so `/status` only reports it after that. Refetch once it has settled.
  */
-export const IDENTITY_SETTLE_MS = 750;
+const IDENTITY_SETTLE_MS = 750;
 
 let identityRefreshTimer: ReturnType<typeof setTimeout> | undefined;
 

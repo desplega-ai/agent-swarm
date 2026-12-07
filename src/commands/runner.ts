@@ -695,12 +695,39 @@ export async function pollAndDispatchSteering(
   await Promise.all(dispatches);
 }
 
+/** Start `read` on the first call; every later call shares that promise. Exported for tests. */
+export function sharedRead<T>(read: () => Promise<T>): () => Promise<T> {
+  let pending: Promise<T> | undefined;
+  return () => {
+    pending ??= read();
+    return pending;
+  };
+}
+
+/**
+ * Pending steering for every task this worker holds, in one call. The runner
+ * loop shares one read across its active tasks instead of one call per task.
+ */
+export async function fetchAgentPendingSteering(
+  config: ApiConfig,
+  fetchImpl: typeof fetch = fetch,
+): Promise<SteeringMessage[]> {
+  const response = await fetchImpl(`${config.apiUrl}/api/steering-messages`, {
+    headers: { Authorization: `Bearer ${config.apiKey}`, "X-Agent-ID": config.agentId },
+  });
+  if (!response.ok) {
+    throw new Error(`Steering poll failed (HTTP ${response.status})`);
+  }
+  return ((await response.json()) as { messages?: SteeringMessage[] }).messages ?? [];
+}
+
 async function pollAndStartSteeringDispatches(
   config: ApiConfig,
   taskId: string,
   session: ProviderSession,
   state: SteeringDispatchState,
   fetchImpl: typeof fetch,
+  pendingForTask?: (taskId: string) => Promise<SteeringMessage[]>,
 ): Promise<Array<Promise<void>>> {
   if (!isSteeringEnabled()) return [];
   // Harness-side delivery (codex hooks): the hook polls pending rows and
@@ -710,22 +737,23 @@ async function pollAndStartSteeringDispatches(
   // promotes anything the hook never delivered.
   if (session.steeringDeliveredExternally) return [];
 
-  const headers = {
-    Authorization: `Bearer ${config.apiKey}`,
-    "X-Agent-ID": config.agentId,
-  };
-  const response = await fetchImpl(
-    `${config.apiUrl}/api/steering-messages?taskId=${encodeURIComponent(taskId)}`,
-    { headers },
-  );
-  if (!response.ok) {
-    throw new Error(`Steering poll failed (HTTP ${response.status})`);
+  let messages: SteeringMessage[];
+  if (pendingForTask) {
+    messages = await pendingForTask(taskId);
+  } else {
+    const response = await fetchImpl(
+      `${config.apiUrl}/api/steering-messages?taskId=${encodeURIComponent(taskId)}`,
+      { headers: { Authorization: `Bearer ${config.apiKey}`, "X-Agent-ID": config.agentId } },
+    );
+    if (!response.ok) {
+      throw new Error(`Steering poll failed (HTTP ${response.status})`);
+    }
+    messages = ((await response.json()) as { messages?: SteeringMessage[] }).messages ?? [];
   }
 
-  const data = (await response.json()) as { messages?: SteeringMessage[] };
   const prepared: Array<{ message: SteeringMessage; key: string; text?: string }> = [];
   try {
-    for (const message of data.messages ?? []) {
+    for (const message of messages) {
       if (message.status !== "pending") continue;
       const key = steeringDispatchKey(taskId, message.id);
       if (state.inFlightMessageIds.has(key)) continue;
@@ -823,10 +851,11 @@ export function scheduleSteeringDispatch(
   state: SteeringDispatchState,
   onError: (error: unknown) => void,
   fetchImpl: typeof fetch = fetch,
+  pendingForTask?: (taskId: string) => Promise<SteeringMessage[]>,
 ): boolean {
   if (state.pollingTaskIds.has(taskId)) return false;
   state.pollingTaskIds.add(taskId);
-  void pollAndStartSteeringDispatches(config, taskId, session, state, fetchImpl)
+  void pollAndStartSteeringDispatches(config, taskId, session, state, fetchImpl, pendingForTask)
     .then((dispatches) => {
       for (const dispatch of dispatches) void dispatch.catch(onError);
     })
@@ -6502,22 +6531,27 @@ export async function reconcileActiveTasks(
   await Promise.all(Array.from(state.activeTasks, ([taskId, task]) => reconcileOne(taskId, task)));
 }
 
-/** Fetch whether the server holds a task as cancelled. Throws on network failure. */
-async function fetchTaskCancelled(
+/**
+ * IDs of this agent's tasks cancelled in the last 5 minutes, in one call for all
+ * active tasks. A task cancelled earlier is still caught by the periodic status
+ * reconcile. Empty on an HTTP error; throws on network failure. Exported for tests.
+ */
+export async function fetchAgentCancelledTaskIds(
   apiUrl: string,
   apiKey: string,
   agentId: string,
-  taskId: string,
-): Promise<boolean> {
-  const resp = await fetch(`${apiUrl}/cancelled-tasks?taskId=${encodeURIComponent(taskId)}`, {
+  fetchImpl: typeof fetch = fetch,
+): Promise<Set<string>> {
+  // `fields=id` trims each row to its ID; a server that predates it sends full rows.
+  const resp = await fetchImpl(`${apiUrl}/cancelled-tasks?fields=id`, {
     headers: {
       Authorization: `Bearer ${apiKey}`,
       "X-Agent-ID": agentId,
     },
   });
-  if (!resp.ok) return false;
-  const data = (await resp.json()) as { cancelled: Array<{ id: string }> };
-  return data.cancelled?.some((t) => t.id === taskId) ?? false;
+  if (!resp.ok) return new Set();
+  const data = (await resp.json()) as { cancelled?: Array<{ id: string }> };
+  return new Set(data.cancelled?.map((t) => t.id));
 }
 
 /** Check for completed processes and remove them from active tasks. Exported for tests. */
@@ -8611,9 +8645,11 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
     // cancellation abort must keep working when steering dispatch is off
     // (STEERING_ENABLED=false).
     if (state.activeTasks.size > 0) {
+      // One agent-wide read per iteration, made only if some task checks.
+      const cancelledIds = sharedRead(() => fetchAgentCancelledTaskIds(apiUrl, apiKey, agentId));
       await reconcileActiveTasks(state, role, {
         cancelledSignaled,
-        isCancelled: (taskId) => fetchTaskCancelled(apiUrl, apiKey, agentId, taskId),
+        isCancelled: async (taskId) => (await cancelledIds()).has(taskId),
         fetchStatus: (taskId) => fetchTaskStatus(apiUrl, apiKey, taskId),
         intervalMs: taskReconcileIntervalMs,
         terminalGraceMs: terminalTaskGraceMs,
@@ -8624,15 +8660,27 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
     // Deliver pending steering to live provider sessions and report the actual outcome.
     if (steeringDispatchState && state.activeTasks.size > 0) {
       const dispatchState = steeringDispatchState;
+      // One agent-wide read per iteration, made only if some task dispatches.
+      const agentSteering = sharedRead(() => fetchAgentPendingSteering(apiConfig));
+      const pendingForTask = async (taskId: string) =>
+        (await agentSteering()).filter((message) => message.taskId === taskId);
       for (const [taskId, task] of state.activeTasks) {
         pushDelivery.dispatchSteering(deliveryChecks, taskId, () =>
-          scheduleSteeringDispatch(apiConfig, taskId, task.session, dispatchState, (error) => {
-            console.warn(
-              `[${role}] Steering dispatch failed for task ${taskId.slice(0, 8)} (non-fatal): ${scrubSecrets(
-                (error as Error).message,
-              )}`,
-            );
-          }),
+          scheduleSteeringDispatch(
+            apiConfig,
+            taskId,
+            task.session,
+            dispatchState,
+            (error) => {
+              console.warn(
+                `[${role}] Steering dispatch failed for task ${taskId.slice(0, 8)} (non-fatal): ${scrubSecrets(
+                  (error as Error).message,
+                )}`,
+              );
+            },
+            fetch,
+            pendingForTask,
+          ),
         );
       }
     }

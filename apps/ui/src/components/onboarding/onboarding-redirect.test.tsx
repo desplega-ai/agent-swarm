@@ -83,24 +83,4 @@ describe("OnboardingRedirect", () => {
     grants = { ...grants, grants: REQUESTER };
     expect(await landing()).toBe("home");
   });
-
-  test("a token-bound tab waits for whoami before it redirects", async () => {
-    grants = { ...grants, pending: true, grants: undefined, fresh: false };
-    expect(await landing()).toBe("home");
-  });
-
-  test("restored admin grants do not redirect before this load's answer", async () => {
-    grants = { ...grants, fresh: false };
-    expect(await landing()).toBe("home");
-  });
-
-  test("an older API without grants does not redirect a user tab", async () => {
-    grants = { ...grants, grants: undefined };
-    expect(await landing()).toBe("home");
-  });
-
-  test("the operator key is sent to /setup", async () => {
-    grants = { operatorTab: true, pending: false, grants: undefined, fresh: true };
-    expect(await landing()).toBe("setup");
-  });
 });

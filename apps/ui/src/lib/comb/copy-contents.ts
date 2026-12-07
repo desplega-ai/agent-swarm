@@ -6,10 +6,10 @@ import type { StatResult } from "../agent-fs/types";
 import { fileExtension, getFileKind, looksLikeText, mediaType } from "./file-kinds";
 
 /** Files above this size are not copied (the button offers a download). */
-export const COPY_CONTENTS_MAX_BYTES = 1024 * 1024;
+const COPY_CONTENTS_MAX_BYTES = 1024 * 1024;
 
-export const TOO_LARGE_TO_COPY = "Too large to copy";
-export const CANT_COPY_TYPE = "Can't copy this file type";
+const TOO_LARGE_TO_COPY = "Too large to copy";
+const CANT_COPY_TYPE = "Can't copy this file type";
 export const CLIPBOARD_BLOCKED = "Could not copy. The browser blocked the clipboard.";
 
 // Text types that the viewers do not name but that are still plain text.
@@ -49,7 +49,7 @@ export function copyCheck(path: string, stat: Pick<StatResult, "size" | "content
  * The loaded text, or a rejection when the bytes are binary after all (a
  * small file with no known extension opens as text until its bytes say so).
  */
-export function textToCopy(text: string): string {
+function textToCopy(text: string): string {
   if (!looksLikeText(text)) throw new CopyRejected(CANT_COPY_TYPE);
   return text;
 }

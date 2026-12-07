@@ -11,7 +11,7 @@
  * that keeps returning after "Dismiss" is a dark pattern, so it stays null
  * unless a product decision changes it.
  */
-export const TELEMETRY_BANNER_RESHOW_AFTER_MS: number | null = null;
+const TELEMETRY_BANNER_RESHOW_AFTER_MS: number | null = null;
 
 /** Card key for the dismissal timestamp (namespaced per API by the storage helper). */
 export const TELEMETRY_BANNER_CARD_KEY = "dashboard-telemetry-off";

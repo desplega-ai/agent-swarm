@@ -20245,6 +20245,81 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/pages/{id}/meta": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a page's metadata by ID
+         * @description The `/api/pages` list row of one page: title, slug, key, timestamps and share URLs, WITHOUT the `body`, `passwordHash` and design fields. For views that show a page's name, not the page.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Page list row */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            id: string;
+                            /** @description Non-unique asset directory namespace (for example shared/ or personal/<user-id>/drafts/). Runtime write boundaries normalize and validate the canonical form. */
+                            key: string;
+                            agentId: string;
+                            slug: string;
+                            title: string;
+                            description?: string;
+                            /** @enum {string} */
+                            contentType: "text/html" | "application/json" | "image/svg+xml";
+                            /** @enum {string} */
+                            authMode: "public" | "authed" | "password";
+                            passwordHash?: string;
+                            body?: string;
+                            needsCredentials?: string[];
+                            theme?: string | null;
+                            themeTokens?: components["schemas"]["PageThemeTokens"] | null;
+                            designVersion?: number;
+                            /** @default 0 */
+                            viewCount: number;
+                            createdAt: string;
+                            updatedAt: string;
+                            favorite: boolean;
+                            api_url: string;
+                            app_url: string;
+                        };
+                    };
+                };
+                /** @description Page not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/pages/resolve": {
         parameters: {
             query?: never;

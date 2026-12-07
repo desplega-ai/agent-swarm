@@ -1119,6 +1119,12 @@ export interface TasksRepository {
     since: string,
     readableBy?: { userId: string | null },
   ): Promise<TaskRow[]>;
+  /** Ids of `listRecentlyCancelledTasks`, same filter and order, without the row bodies. */
+  listRecentlyCancelledTaskIds(
+    agentId: string,
+    since: string,
+    readableBy?: { userId: string | null },
+  ): Promise<string[]>;
   /** Ids of the direct children, in no particular order. */
   listChildTaskIds(parentId: string): Promise<string[]>;
   deleteTask(id: string): Promise<number>;
@@ -2617,20 +2623,40 @@ export abstract class BaseTasksRepository implements TasksRepository {
         RETURNING *`);
   }
 
+  private recentlyCancelledWhere(
+    agentId: string,
+    since: string,
+    readableBy?: { userId: string | null },
+  ): SqlQuery {
+    const readable = readableBy
+      ? sql` AND ${readableSessionSql(readableBy.userId, sql`agent_tasks.id`)}`
+      : EMPTY;
+    return sql`
+        WHERE "agentId" = ${agentId}
+        AND status = 'cancelled'
+        AND "finishedAt" > ${since}${readable}
+        ORDER BY "finishedAt" DESC`;
+  }
+
   listRecentlyCancelledTasks(
     agentId: string,
     since: string,
     readableBy?: { userId: string | null },
   ): Promise<TaskRow[]> {
-    const readable = readableBy
-      ? sql` AND ${readableSessionSql(readableBy.userId, sql`agent_tasks.id`)}`
-      : EMPTY;
-    return this.db.query<TaskRow>(sql`
-      SELECT * FROM agent_tasks
-        WHERE "agentId" = ${agentId}
-        AND status = 'cancelled'
-        AND "finishedAt" > ${since}${readable}
-        ORDER BY "finishedAt" DESC`);
+    return this.db.query<TaskRow>(
+      sql`SELECT * FROM agent_tasks${this.recentlyCancelledWhere(agentId, since, readableBy)}`,
+    );
+  }
+
+  async listRecentlyCancelledTaskIds(
+    agentId: string,
+    since: string,
+    readableBy?: { userId: string | null },
+  ): Promise<string[]> {
+    const rows = await this.db.query<{ id: string }>(
+      sql`SELECT id FROM agent_tasks${this.recentlyCancelledWhere(agentId, since, readableBy)}`,
+    );
+    return rows.map((row) => row.id);
   }
 
   async listChildTaskIds(parentId: string): Promise<string[]> {
@@ -3772,30 +3798,33 @@ export abstract class BaseTasksRepository implements TasksRepository {
       compaction: boolean;
     },
   ): Promise<void> {
-    if (s.contextPercent != null) {
-      await this.db.run(sql`
-        UPDATE agent_tasks
-        SET "peakContextPercent" = ${greatestStrict(sql`COALESCE("peakContextPercent", 0)`, sql`${s.contextPercent}`)}
-        WHERE id = ${taskId}`);
-    }
-    // peakContextTokens is monotonic-max across snapshots, not a rolling latest.
-    if (s.contextUsedTokens != null) {
-      await this.db.run(sql`
-        UPDATE agent_tasks
-        SET "peakContextTokens" = ${greatestStrict(sql`COALESCE("peakContextTokens", 0)`, sql`${s.contextUsedTokens}`)}
-        WHERE id = ${taskId}`);
+    // One UPDATE, and only when a column would change: every standalone write
+    // pays a fenced transaction on Postgres, and most snapshots move no peak.
+    const sets: SqlQuery[] = [];
+    const changes: SqlQuery[] = [];
+    // Peaks are monotonic-max across snapshots, not a rolling latest.
+    for (const [column, value] of [
+      ["peakContextPercent", s.contextPercent],
+      ["peakContextTokens", s.contextUsedTokens],
+    ] as const) {
+      if (value == null) continue;
+      const peak = sql`${greatestStrict(sql`COALESCE(${sqlIdent(column)}, 0)`, sql`${value}`)}`;
+      sets.push(sql`${sqlIdent(column)} = ${peak}`);
+      changes.push(sql`${sqlIdent(column)} IS DISTINCT FROM ${peak}`);
     }
     if (s.compaction) {
-      await this.db.run(sql`
-        UPDATE agent_tasks SET "compactionCount" = COALESCE("compactionCount", 0) + 1
-        WHERE id = ${taskId}`);
+      sets.push(sql`"compactionCount" = COALESCE("compactionCount", 0) + 1`);
+      changes.push(sql`TRUE`);
     }
     // The first snapshot that carries a window size sets it; the window does not change mid-session.
     if (s.contextTotalTokens != null) {
-      await this.db.run(sql`
-        UPDATE agent_tasks SET "contextWindowSize" = ${s.contextTotalTokens}
-        WHERE id = ${taskId} AND "contextWindowSize" IS NULL`);
+      sets.push(sql`"contextWindowSize" = COALESCE("contextWindowSize", ${s.contextTotalTokens})`);
+      changes.push(sql`"contextWindowSize" IS NULL`);
     }
+    if (sets.length === 0) return;
+    await this.db.run(sql`
+      UPDATE agent_tasks SET ${sqlJoin(sets, sql`, `)}
+      WHERE id = ${taskId} AND (${sqlJoin(changes, sql` OR `)})`);
   }
 
   listContextSnapshots(

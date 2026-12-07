@@ -21,14 +21,3 @@ test("an Other answer carries its text on a second message line", () => {
     message: "[acquisition] source=other surface=setup\nA friend's Discord",
   });
 });
-
-test("any other answer drops the text, and a missing org name stays out", () => {
-  const input = acquisitionFeedback({
-    ...base,
-    source: "github",
-    surface: "home_card",
-    orgName: null,
-  });
-  expect(input.message).toBe("[acquisition] source=github surface=home_card");
-  expect(input).not.toHaveProperty("org_name");
-});

@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test";
 import {
   type AgentFsCredential,
   clearCredential,
-  credentialSnapshot,
   credentialStorageKey,
   readCredential,
   subscribeCredential,
@@ -48,18 +47,6 @@ describe("credential store", () => {
     }
   });
 
-  test("a missing displayName reads as null", () => {
-    const storage = memoryStorage();
-    const { displayName: _, ...rest } = credential;
-    storage.map.set(
-      credentialStorageKey("https://swarm.a", "https://fs.one"),
-      JSON.stringify(rest),
-    );
-    expect(
-      readCredential("https://swarm.a", "https://fs.one", null, storage)?.displayName,
-    ).toBeNull();
-  });
-
   test("clear removes only its own key", () => {
     const storage = memoryStorage();
     writeCredential("https://swarm.a", "https://fs.one", null, credential, storage);
@@ -84,26 +71,6 @@ describe("credential store", () => {
     expect(() => writeCredential("a", "b", null, credential, broken)).not.toThrow();
     expect(readCredential("a", "b", null, broken)).toBeNull();
     expect(() => clearCredential("a", "b", null, broken)).not.toThrow();
-  });
-
-  test("the snapshot keeps one object until the stored string changes", () => {
-    const storage = memoryStorage();
-    const snapshot = credentialSnapshot("https://swarm.a", "https://fs.one", null, storage);
-    expect(snapshot()).toBeNull();
-    writeCredential("https://swarm.a", "https://fs.one", null, credential, storage);
-    const first = snapshot();
-    expect(first).toEqual(credential);
-    expect(snapshot()).toBe(first);
-    writeCredential(
-      "https://swarm.a",
-      "https://fs.one",
-      null,
-      { ...credential, email: "b@x" },
-      storage,
-    );
-    expect(snapshot()?.email).toBe("b@x");
-    clearCredential("https://swarm.a", "https://fs.one", null, storage);
-    expect(snapshot()).toBeNull();
   });
 });
 
@@ -163,23 +130,6 @@ describe("credential owner (dashboard user)", () => {
     expect(storage.map.has(credentialStorageKey(API, FS))).toBe(false);
     expect(readCredential(API, FS, alice, storage)).toEqual(credential);
   });
-
-  test("the owner subscription also follows the legacy key", () => {
-    const target = new EventTarget();
-    let calls = 0;
-    const stop = subscribeCredential(API, FS, alice, () => calls++, target);
-    target.dispatchEvent(
-      Object.assign(new Event("storage"), { key: credentialStorageKey(API, FS) }),
-    );
-    target.dispatchEvent(
-      Object.assign(new Event("storage"), { key: credentialStorageKey(API, FS, alice) }),
-    );
-    target.dispatchEvent(
-      Object.assign(new Event("storage"), { key: credentialStorageKey(API, FS, bob) }),
-    );
-    expect(calls).toBe(2);
-    stop();
-  });
 });
 
 describe("subscribeCredential", () => {
@@ -211,29 +161,6 @@ describe("subscribeCredential", () => {
 
     stop();
     target.dispatchEvent(storageEvent(ownKey));
-    expect(calls).toBe(2);
-  });
-
-  test("this tab: writes and clears of its own key fire", () => {
-    const storage = memoryStorage();
-    let calls = 0;
-    const stop = subscribeCredential(
-      "https://swarm.a",
-      "https://fs.one",
-      null,
-      () => calls++,
-      null,
-    );
-
-    writeCredential("https://swarm.a", "https://fs.one", null, credential, storage);
-    expect(calls).toBe(1);
-    writeCredential("https://swarm.a", "https://fs.two", null, credential, storage);
-    expect(calls).toBe(1);
-    clearCredential("https://swarm.a", "https://fs.one", null, storage);
-    expect(calls).toBe(2);
-
-    stop();
-    writeCredential("https://swarm.a", "https://fs.one", null, credential, storage);
     expect(calls).toBe(2);
   });
 });

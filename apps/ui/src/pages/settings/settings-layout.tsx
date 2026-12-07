@@ -31,6 +31,7 @@ import { SectionTabs } from "@/components/shared/section-tabs";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { readStringParam, useUrlSearchState } from "@/hooks/use-url-search-state";
+import { isDemoMode } from "@/lib/deployment-config";
 import { useRuntimePoolsGate } from "@/lib/runtime-pools";
 import {
   ADMIN_ONLY_PAGE,
@@ -62,6 +63,8 @@ interface SettingsNavItem {
 const SETUP_PATH = "/setup";
 // Shown only while `useRuntimePoolsGate()` is open.
 const RUNTIME_POOLS_NAV_PATH = "/settings/runtime-pools";
+// Hidden on the live demo build where Swarm Wrapped is disabled.
+const FUN_STUFF_PATH = "/settings/fun-stuff";
 
 // Keep in step with the Settings flyout in `components/layout/app-sidebar.tsx`.
 // People, Templates and a repo's detail page keep their own URLs, but the
@@ -176,7 +179,8 @@ export function SettingsLayout() {
       canSeeWithGrants(grants.grants, item.section, grants) &&
       (item.path !== SETUP_PATH || (onboarding.data && canSetup)) &&
       (item.path !== RUNTIME_POOLS_NAV_PATH || runtimePools.open) &&
-      (item.path !== ROLES_PATH || roles.supported),
+      (item.path !== ROLES_PATH || roles.supported) &&
+      (item.path !== FUN_STUFF_PATH || !isDemoMode),
   );
 
   // Match the active rail item by path prefix so deep links (e.g.

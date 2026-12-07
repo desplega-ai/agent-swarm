@@ -446,7 +446,7 @@ export function ExtensionDetail({
   const [configDirty, setConfigDirty] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  // The extension query is on the global poll; only adopt server state when the
+  // The extension query refetches on mount and focus; only adopt server state when the
   // stored bundle actually changed, otherwise a refetch would discard edits.
   const loadedKey = useRef<string | null>(null);
 

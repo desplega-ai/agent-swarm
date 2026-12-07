@@ -42,7 +42,7 @@ export type IntroKey =
   | "persona";
 
 /** A short count for the tokens counter: 187B, 25K, 940. */
-export function shortCount(n: number): string {
+function shortCount(n: number): string {
   const units: [number, string][] = [
     [1e12, "T"],
     [1e9, "B"],

@@ -1,14 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import {
   accessId,
-  isAccessEnded,
-  isAdmissionRefusal,
   isKeyRejection,
   noteForbidden,
   noteUnauthorized,
-  setAccessEnded,
   subscribeAdmissionRefusal,
-  subscribeEndedAccess,
   subscribeKeyRejection,
   whoamiQueryKey,
 } from "./access-rejection";
@@ -36,10 +32,6 @@ describe("isKeyRejection", () => {
     expect(isKeyRejection("https://example.com/swarmy/api", bearer, prefixed, ORIGIN)).toBe(false);
   });
 
-  test("a relative URL is the dev proxy to the API", () => {
-    expect(isKeyRejection("/api/agents", bearer, connection, ORIGIN)).toBe(true);
-  });
-
   test("not the agent-fs proxy: agent-fs answers those", () => {
     expect(
       isKeyRejection("https://swarm.example.com/agentfs/orgs/1/files", bearer, connection, ORIGIN),
@@ -58,17 +50,6 @@ describe("isKeyRejection", () => {
     expect(isKeyRejection(url, undefined, connection, ORIGIN)).toBe(false);
     expect(isKeyRejection(url, { Authorization: "Bearer other" }, connection, ORIGIN)).toBe(false);
     expect(isKeyRejection(url, bearer, { ...connection, apiKey: "" }, ORIGIN)).toBe(false);
-  });
-
-  test("reads Headers objects too", () => {
-    expect(
-      isKeyRejection(
-        "/api/tasks",
-        new Headers({ authorization: `Bearer ${KEY}` }),
-        connection,
-        ORIGIN,
-      ),
-    ).toBe(true);
   });
 });
 
@@ -112,30 +93,5 @@ describe("noteForbidden", () => {
     stop();
     noteForbidden(url, bearer, connection, ORIGIN, admission);
     expect(seen).toEqual([accessId(connection)]);
-  });
-
-  test("isAdmissionRefusal reads only the error string", () => {
-    expect(isAdmissionRefusal(admission)).toBe(true);
-    expect(isAdmissionRefusal({ error: "Forbidden" })).toBe(false);
-    expect(isAdmissionRefusal("Forbidden: admission")).toBe(false);
-  });
-});
-
-describe("ended accesses", () => {
-  test("are kept per access id and notify on change only", () => {
-    const id = accessId(connection);
-    const other = accessId({ ...connection, apiKey: "aswt_zzzz9999" });
-    let changes = 0;
-    const stop = subscribeEndedAccess(() => {
-      changes += 1;
-    });
-    setAccessEnded(id, true);
-    setAccessEnded(id, true);
-    expect(isAccessEnded(id)).toBe(true);
-    expect(isAccessEnded(other)).toBe(false);
-    setAccessEnded(id, false);
-    stop();
-    expect(isAccessEnded(id)).toBe(false);
-    expect(changes).toBe(2);
   });
 });

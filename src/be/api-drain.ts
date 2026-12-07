@@ -30,6 +30,13 @@ const DRAIN_CHECK_INTERVAL_MS = 500;
  */
 const LIVE_WORKER_WINDOW_MS = 30_000;
 
+/**
+ * A liveness touch (`/ping`, poll-count reset) skips its `lastUpdatedAt` write
+ * when the row was touched this recently, so `lastUpdatedAt` can trail the last
+ * ping by up to this much. `listLiveInFlightTaskIds` widens its window to match.
+ */
+export const AGENT_TOUCH_MIN_INTERVAL_MS = 10_000;
+
 let drainStartedAt: number | null = null;
 
 export function isApiDraining(): boolean {
@@ -64,7 +71,10 @@ export function resolveApiDrainMaxMs(
 
 /** `in_progress` tasks held by an agent that pinged recently, i.e. one that can still hand off. */
 export async function listLiveInFlightTaskIds(now: number = Date.now()): Promise<string[]> {
-  const cutoff = new Date(now - LIVE_WORKER_WINDOW_MS).toISOString();
+  // A skipped touch leaves `lastUpdatedAt` up to AGENT_TOUCH_MIN_INTERVAL_MS older
+  // than the worker's last ping, so widen the window by that much: a worker that
+  // pinged within LIVE_WORKER_WINDOW_MS still reads live whatever its cadence.
+  const cutoff = new Date(now - LIVE_WORKER_WINDOW_MS - AGENT_TOUCH_MIN_INTERVAL_MS).toISOString();
   return getStorage().repos.tasks.listLiveInProgressTaskIds(cutoff);
 }
 
