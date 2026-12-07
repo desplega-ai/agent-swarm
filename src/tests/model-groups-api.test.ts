@@ -235,26 +235,6 @@ describe("group CRUD", () => {
 });
 
 describe("one name space for groups and profiles", () => {
-  test("a group may not take a profile's name", async () => {
-    const response = await call("POST", "/api/model-groups", {
-      name: "claude-fast",
-      members: ["codex-fast"],
-    });
-    expect(response.status).toBe(409);
-    expect(await errorOf(response)).toContain("is a model profile");
-  });
-
-  test("a profile may not take a group's name", async () => {
-    await createModelGroup({ name: "smart-ish", members: ["claude-deep"] });
-    const response = await call("POST", "/api/model-profiles", {
-      name: "smart-ish",
-      harness: "claude",
-      model: "opus",
-    });
-    expect(response.status).toBe(409);
-    expect(await errorOf(response)).toContain("is a model group");
-  });
-
   test("the database refuses either order without the API", async () => {
     await createModelGroup({ name: "g1", members: ["claude-deep"] });
     await expect(

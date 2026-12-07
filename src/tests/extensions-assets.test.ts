@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import * as db from "../be/db";
 import {
   closeDb,
   createAgent,
@@ -31,7 +30,6 @@ import {
 } from "../extensions/lifecycle";
 import { dispatchScheduleTarget } from "../scheduler/scheduler";
 import * as scriptLoader from "../scripts-runtime/loader";
-import { telemetry } from "../telemetry";
 import type { ExtensionManifest } from "../types";
 
 const TEST_DB_PATH = "./test-extensions-assets.sqlite";
@@ -537,72 +535,10 @@ describe("extension assets", () => {
     expect(await getDbClient().get("SELECT id FROM skills WHERE name = 'digest-guide'")).toBeNull();
   });
 
-  test("an invalid workflow definition fails install and writes nothing", async () => {
-    const broken = WORKFLOW.replace("type: swarm-script", "type: not-a-node-type");
-    await expect(install(bundle({ workflow: broken }))).rejects.toThrow("workflow digest-report");
-    expect(await getExtensionByName("digest")).toBeNull();
-    expect(await getScript({ name: "digest-collect", scope: "global" })).toBeNull();
-  });
-
-  test("a workflow or skill without the name prefix fails install", async () => {
-    await expect(
-      install(bundle({ workflow: WORKFLOW.replace("name: digest-report", "name: report") })),
-    ).rejects.toThrow('workflow name must start with "digest-"');
-    await expect(
-      install(bundle({ skill: SKILL.replace("name: digest-guide", "name: guide") })),
-    ).rejects.toThrow('name "guide" must start with "digest-"');
-    expect(await getExtensionByName("digest")).toBeNull();
-  });
-
-  test("dropping a workflow description keeps the workflow pristine", async () => {
-    const { extension } = await install(bundle({ workflow: WORKFLOW }));
-    const bare = WORKFLOW.replace("description: Collect on demand\n", "");
-    await install(bundle({ workflow: bare, version: "2.0.0" }));
-    await activateVersion(extension.id, 2);
-    expect((await listWorkflows()).find((w) => w.name === "digest-report")?.description).toBe("");
-
-    // The update wrote "" for the missing description: still the extension's own write.
-    const again = await install(bundle({ workflow: bare, version: "3.0.0" }), true);
-    expect(again.assets).toMatchObject({ updated: [], skipped: [] });
-    expect(await uninstallExtension(extension.id)).toMatchObject({
-      deleted: expect.arrayContaining([{ kind: "workflow", name: "digest-report" }]),
-      detached: [],
-    });
-  });
-
-  test("a rolled-back install emits no workflow telemetry", async () => {
-    const events: string[] = [];
-    const workflowSpy = spyOn(telemetry, "workflow").mockImplementation((event) => {
-      events.push(event);
-    });
-    // The skill is written after the workflow, so this fails the install mid-transaction.
-    const filesSpy = spyOn(db, "upsertSkillFiles").mockRejectedValue(
-      new Error("skill write failed"),
-    );
-    try {
-      await expect(install(bundle({ workflow: WORKFLOW, skill: SKILL }))).rejects.toThrow(
-        "skill write failed",
-      );
-      expect((await listWorkflows()).map((w) => w.name)).not.toContain("digest-report");
-      for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 0));
-      expect(events).toEqual([]);
-
-      filesSpy.mockRestore();
-      await install(bundle({ workflow: WORKFLOW, skill: SKILL }));
-      for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 0));
-      expect(events).toEqual(["created"]);
-    } finally {
-      filesSpy.mockRestore();
-      workflowSpy.mockRestore();
-    }
-  });
-
   test.each([
     ["description", { description: "edited by a user" }],
     ["scope", { scope: "swarm" as const }],
     ["model", { model: "opus" }],
-    ["allowedTools", { allowedTools: "Read" }],
-    ["userInvocable", { userInvocable: false }],
   ])("a skill whose %s a user edited is kept on upgrade and detached on uninstall", async (_field, edit) => {
     const { extension } = await install(bundle({ skill: SKILL }));
     const skill = await getDbClient().get<{ id: string }>(

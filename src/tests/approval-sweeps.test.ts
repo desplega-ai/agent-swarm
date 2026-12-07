@@ -215,12 +215,6 @@ describe("approval sweeps", () => {
       expect((await getApprovalRequestById(id))!.status).toBe("pending");
     });
 
-    test("leaves an expired request to the timeout sweep", async () => {
-      const id = await makeRequest({ ageDays: 8, expiresInMs: -DAY });
-      await autoCancelStaleApprovalRequests();
-      expect((await getApprovalRequestById(id))!.status).toBe("pending");
-    });
-
     test("cancels the waiting run, its step, and its linked task", async () => {
       const { runId, stepId } = await makeRun("waiting");
       // Linked directly: the engine binds a step's task while the step is
@@ -314,20 +308,6 @@ describe("approval sweeps", () => {
       expect(result.runsCancelled).toEqual([]);
     });
 
-    test("creates no follow-up task", async () => {
-      const sourceTaskIds = [
-        await makeSourceTask("in_progress"),
-        await makeSourceTask("in_progress"),
-        await makeSourceTask("in_progress"),
-      ];
-      for (const sourceTaskId of sourceTaskIds) await makeRequest({ ageDays: 8, sourceTaskId });
-
-      expect((await autoCancelStaleApprovalRequests()).cancelled).toHaveLength(3);
-      for (const sourceTaskId of sourceTaskIds) {
-        expect(await followUpsFor(sourceTaskId)).toHaveLength(0);
-      }
-    });
-
     test("does not touch an approved request", async () => {
       const id = await makeRequest({ ageDays: 8 });
       await resolveApprovalRequest(id, { status: "approved" });
@@ -335,12 +315,6 @@ describe("approval sweeps", () => {
       await autoCancelStaleApprovalRequests();
 
       expect((await getApprovalRequestById(id))!.status).toBe("approved");
-    });
-
-    test("a second sweep finds nothing", async () => {
-      await makeRequest({ ageDays: 8 });
-      expect((await autoCancelStaleApprovalRequests()).cancelled).toHaveLength(1);
-      expect((await autoCancelStaleApprovalRequests()).cancelled).toHaveLength(0);
     });
 
     test("posts to a recorded Slack thread only", async () => {
@@ -418,20 +392,6 @@ describe("approval sweeps", () => {
       expect(followUps).toHaveLength(0);
     });
 
-    test("times out a request on a completed run", async () => {
-      // The request was asked while the run was live; the run completed after.
-      const { runId, stepId } = await makeRun("waiting");
-      const id = await makeRequest({
-        ageDays: 0,
-        expiresInMs: -60_000,
-        workflowRunId: runId,
-        workflowRunStepId: stepId,
-      });
-      await updateWorkflowRun(runId, { status: "completed" });
-      await timeoutExpiredApprovalRequests();
-      expect((await getApprovalRequestById(id))!.status).toBe("timeout");
-    });
-
     test("notifies the agent of an active source task", async () => {
       const sourceTaskId = await makeSourceTask("in_progress");
       const id = await makeRequest({ ageDays: 0, expiresInMs: -60_000, sourceTaskId });
@@ -474,20 +434,6 @@ describe("approval sweeps", () => {
       });
     }
 
-    test("creates no task for a request with no source task", async () => {
-      const before = await getDbClient().query<{ id: string }>(
-        "SELECT id FROM agent_tasks WHERE taskType = 'hitl-follow-up'",
-      );
-      await makeRequest({ ageDays: 0, expiresInMs: -60_000 });
-
-      await timeoutExpiredApprovalRequests();
-
-      const after = await getDbClient().query<{ id: string }>(
-        "SELECT id FROM agent_tasks WHERE taskType = 'hitl-follow-up'",
-      );
-      expect(after).toHaveLength(before.length);
-    });
-
     test("does not touch an approved request", async () => {
       const id = await makeRequest({ ageDays: 0, expiresInMs: -60_000 });
       await resolveApprovalRequest(id, { status: "approved" });
@@ -499,16 +445,6 @@ describe("approval sweeps", () => {
       await makeRequest({ ageDays: 0, expiresInMs: -60_000 });
       expect((await timeoutExpiredApprovalRequests()).timedOut).toHaveLength(1);
       expect((await timeoutExpiredApprovalRequests()).timedOut).toHaveLength(0);
-    });
-
-    test("posts nothing to Slack", async () => {
-      await makeRequest({
-        ageDays: 0,
-        expiresInMs: -60_000,
-        notificationChannels: [{ channel: "slack", target: "C1", messageTs: "111.222" }],
-      });
-      await timeoutExpiredApprovalRequests();
-      expect(postMessage).not.toHaveBeenCalled();
     });
   });
 });

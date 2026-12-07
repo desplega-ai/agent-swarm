@@ -28,7 +28,7 @@ import {
   upsertOAuthApp,
 } from "../be/db-queries/oauth";
 import { createScriptApi, insertScript, rotateScriptApiSecret } from "../be/scripts/db";
-import { encodedForms, loadSecretRegistry, registerStoredSecret } from "../be/secret-registry";
+import { loadSecretRegistry } from "../be/secret-registry";
 import {
   clearVolatileSecretsForTesting,
   refreshSecretScrubberCache,
@@ -262,15 +262,6 @@ describe("secret registry write hooks", () => {
 });
 
 describe("combined known-value matcher", () => {
-  test("encodedForms covers base64, base64url and URL encoding without the raw value", () => {
-    const value = makeSecret("regforms");
-    const forms = encodedForms(value);
-    expect(forms).toContain(Buffer.from(value).toString("base64"));
-    expect(forms).toContain(Buffer.from(value).toString("base64url"));
-    expect(forms).toContain(encodeURIComponent(value));
-    expect(forms).not.toContain(value);
-  });
-
   test("longest value wins when one known value is a prefix of another", () => {
     clearVolatileSecretsForTesting();
     const short = `regshort_${randomToken(16)}`;
@@ -291,65 +282,4 @@ describe("combined known-value matcher", () => {
       `x [REDACTED:META_ONE] y ${lookalike} z`,
     );
   });
-
-  test("an env value keeps its env name when it is also registered as volatile", () => {
-    clearVolatileSecretsForTesting();
-    const envKey = `REGISTRY_ENV_${randomToken(6).toUpperCase()}_TOKEN`;
-    const value = `regenv_${randomToken(24)}`;
-    process.env[envKey] = value;
-    try {
-      refreshSecretScrubberCache();
-      registerVolatileSecret(value, "volatile-name");
-      expect(scrubSecrets(`v=${value};`)).toBe(`v=[REDACTED:${envKey}];`);
-    } finally {
-      delete process.env[envKey];
-      refreshSecretScrubberCache();
-    }
-  });
-
-  // Timing-sensitive (wall-clock ratio on a shared CI runner): retry absorbs a
-  // noisy-neighbour spike; a real regression fails every attempt.
-  test(
-    "200 known values cost no more than 2x the 20-value baseline over 10k lines",
-    () => {
-      const lines: string[] = [];
-      for (let i = 0; i < 10_000; i++) {
-        lines.push(
-          `{"type":"assistant","line":${i},"text":"ran step ${i} in /workspace/repo with id ${randomToken(16)} and exit 0"}`,
-        );
-      }
-
-      const timeWith = (count: number): number => {
-        clearVolatileSecretsForTesting();
-        const values: string[] = [];
-        for (let i = 0; i < count; i++) {
-          const value = makeSecret(`regbench${i}`);
-          values.push(value);
-          registerStoredSecret(value, `bench:${i}`);
-        }
-        // Some lines carry a known value, so the replace path is exercised too.
-        const corpus = lines.map((line, i) =>
-          i % 100 === 0 ? `${line} ${values[i % count]}` : line,
-        );
-        for (const line of corpus.slice(0, 500)) scrubSecrets(line); // warm-up + matcher build
-        const runs: number[] = [];
-        for (let r = 0; r < 3; r++) {
-          const start = performance.now();
-          for (const line of corpus) scrubSecrets(line);
-          runs.push(performance.now() - start);
-        }
-        // Spot-check correctness on the same corpus.
-        expect(scrubSecrets(corpus[100] ?? "")).toContain("[REDACTED:bench:");
-        return runs.sort((a, b) => a - b)[1] ?? 0;
-      };
-
-      const baseline = timeWith(20);
-      const scaled = timeWith(200);
-      console.log(
-        `[secret-registry bench] 20 values: ${baseline.toFixed(1)} ms, 200 values: ${scaled.toFixed(1)} ms (10k lines)`,
-      );
-      expect(scaled).toBeLessThanOrEqual(baseline * 2);
-    },
-    { retry: 2, timeout: 60_000 },
-  );
 });

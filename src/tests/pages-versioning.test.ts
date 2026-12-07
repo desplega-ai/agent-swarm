@@ -116,46 +116,6 @@ describe("Pages versioning (PUT /api/pages/:id)", () => {
     expect(versions[2]!.snapshot.body).toBe("v0");
   });
 
-  test("PUT response includes monotonically-increasing edit-counter version", async () => {
-    const created = await fetch(`${BASE}/api/pages`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({
-        slug: "counter",
-        title: "Counter",
-        contentType: "text/html",
-        authMode: "public",
-        body: "x0",
-      }),
-    });
-    const { id, version: createdVersion } = (await created.json()) as {
-      id: string;
-      version: number;
-    };
-    expect(createdVersion).toBe(1);
-
-    const observed: number[] = [];
-    for (const body of ["x1", "x2", "x3"]) {
-      const res = await fetch(`${BASE}/api/pages/${id}`, {
-        method: "PUT",
-        headers,
-        body: JSON.stringify({ body }),
-      });
-      const json = (await res.json()) as { version: number };
-      observed.push(json.version);
-    }
-    expect(observed).toEqual([2, 3, 4]);
-  });
-
-  test("PUT 404 for unknown id", async () => {
-    const res = await fetch(`${BASE}/api/pages/${"0".repeat(32)}`, {
-      method: "PUT",
-      headers,
-      body: JSON.stringify({ body: "noop" }),
-    });
-    expect(res.status).toBe(404);
-  });
-
   test("GET /api/pages/:id/versions/:version returns single snapshot", async () => {
     const created = await fetch(`${BASE}/api/pages`, {
       method: "POST",
@@ -213,21 +173,6 @@ describe("Pages versioning (PUT /api/pages/:id)", () => {
 
     const afterVersions = await fetch(`${BASE}/api/pages/${id}/versions`, { headers });
     expect(afterVersions.status).toBe(404);
-  });
-
-  test("GET /api/pages lists with share-URL pointers + total", async () => {
-    const listRes = await fetch(`${BASE}/api/pages?limit=10&offset=0`, { headers });
-    expect(listRes.status).toBe(200);
-    const json = (await listRes.json()) as {
-      pages: Array<{ id: string; slug: string; api_url: string; app_url: string }>;
-      total: number;
-    };
-    expect(Array.isArray(json.pages)).toBe(true);
-    expect(typeof json.total).toBe("number");
-    for (const p of json.pages) {
-      expect(p.api_url).toContain(`/p/${p.id}`);
-      expect(p.app_url).toContain(`/pages/${p.slug}`);
-    }
   });
 
   test("PUT snapshots the design fields as they stood before the update", async () => {

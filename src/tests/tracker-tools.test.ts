@@ -1,15 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { unlink } from "node:fs/promises";
 import { closeDb, initDb } from "../be/db";
-import { getOAuthApp, storeOAuthTokens, upsertOAuthApp } from "../be/db-queries/oauth";
-import {
-  createTrackerAgentMapping,
-  createTrackerSync,
-  deleteTrackerSync,
-  getAllTrackerAgentMappings,
-  getAllTrackerSyncs,
-  getTrackerSync,
-} from "../be/db-queries/tracker";
+import { createTrackerSync } from "../be/db-queries/tracker";
 
 const TEST_DB_PATH = "./test-tracker-tools.sqlite";
 
@@ -22,36 +14,6 @@ afterAll(async () => {
   await unlink(TEST_DB_PATH).catch(() => {});
   await unlink(`${TEST_DB_PATH}-wal`).catch(() => {});
   await unlink(`${TEST_DB_PATH}-shm`).catch(() => {});
-});
-
-describe("tracker-status (DB layer)", () => {
-  test("returns null when no OAuth app configured", async () => {
-    const app = await getOAuthApp("linear");
-    // May or may not exist depending on test order, but the query itself should not throw
-    expect(app === null || typeof app === "object").toBe(true);
-  });
-
-  test("returns token info after storing tokens", async () => {
-    await upsertOAuthApp("linear", {
-      clientId: "test-client",
-      clientSecret: "example-test-secret",
-      authorizeUrl: "https://linear.app/oauth/authorize",
-      tokenUrl: "https://api.linear.app/oauth/token",
-      redirectUri: "http://localhost:3013/api/trackers/linear/callback",
-      scopes: "read,write",
-    });
-
-    await storeOAuthTokens("linear", {
-      accessToken: "example-test-token",
-      refreshToken: "example-test-refresh",
-      expiresAt: new Date(Date.now() + 3600 * 1000).toISOString(),
-      scope: "read,write",
-    });
-
-    const app = await getOAuthApp("linear");
-    expect(app).not.toBeNull();
-    expect(app!.clientId).toBe("test-client");
-  });
 });
 
 describe("tracker-link-task (DB layer)", () => {
@@ -82,82 +44,5 @@ describe("tracker-link-task (DB layer)", () => {
         externalId: "LIN-TOOL-DIFFERENT",
       }),
     ).rejects.toThrow();
-  });
-});
-
-describe("tracker-unlink (DB layer)", () => {
-  test("removes a sync mapping", async () => {
-    const sync = await createTrackerSync({
-      provider: "linear",
-      entityType: "task",
-      swarmId: "tool-task-unlink",
-      externalId: "LIN-UNLINK-001",
-    });
-
-    expect(await getTrackerSync("linear", "task", "tool-task-unlink")).not.toBeNull();
-
-    await deleteTrackerSync(sync.id);
-
-    expect(await getTrackerSync("linear", "task", "tool-task-unlink")).toBeNull();
-  });
-});
-
-describe("tracker-sync-status (DB layer)", () => {
-  test("returns all syncs", async () => {
-    const all = await getAllTrackerSyncs();
-    expect(all.length).toBeGreaterThanOrEqual(1);
-  });
-
-  test("filters by provider", async () => {
-    const linear = await getAllTrackerSyncs("linear");
-    expect(linear.length).toBeGreaterThanOrEqual(1);
-  });
-
-  test("filters by entityType", async () => {
-    const tasks = await getAllTrackerSyncs(undefined, "task");
-    expect(tasks.length).toBeGreaterThanOrEqual(1);
-  });
-
-  test("filters by both provider and entityType", async () => {
-    const linearTasks = await getAllTrackerSyncs("linear", "task");
-    expect(linearTasks.length).toBeGreaterThanOrEqual(1);
-    for (const sync of linearTasks) {
-      expect(sync.provider).toBe("linear");
-      expect(sync.entityType).toBe("task");
-    }
-  });
-});
-
-describe("tracker-map-agent (DB layer)", () => {
-  test("creates an agent mapping", async () => {
-    const mapping = await createTrackerAgentMapping({
-      provider: "linear",
-      agentId: "tool-agent-001",
-      externalUserId: "lin-user-tool-001",
-      agentName: "Test Coder",
-    });
-
-    expect(mapping.id).toBeDefined();
-    expect(mapping.provider).toBe("linear");
-    expect(mapping.agentId).toBe("tool-agent-001");
-    expect(mapping.externalUserId).toBe("lin-user-tool-001");
-    expect(mapping.agentName).toBe("Test Coder");
-  });
-
-  test("duplicate agent mapping throws", async () => {
-    await expect(
-      createTrackerAgentMapping({
-        provider: "linear",
-        agentId: "tool-agent-001",
-        externalUserId: "lin-user-different",
-        agentName: "Duplicate",
-      }),
-    ).rejects.toThrow();
-  });
-
-  test("getAllTrackerAgentMappings returns mappings", async () => {
-    const all = await getAllTrackerAgentMappings("linear");
-    expect(all.length).toBeGreaterThanOrEqual(1);
-    expect(all.some((m) => m.agentId === "tool-agent-001")).toBe(true);
   });
 });

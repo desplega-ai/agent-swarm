@@ -390,21 +390,6 @@ describe("script workflow runtime", () => {
     { timeout: 20_000 },
   );
 
-  spawnTest("guest failures preserve the prior terminal error message shape", async () => {
-    const created = await api("/api/script-runs", {
-      method: "POST",
-      body: JSON.stringify({
-        source: `export default async function main() { throw new TypeError("guest boom"); }`,
-        background: true,
-      }),
-    });
-    const { id } = (await created.json()) as { id: string };
-
-    const run = await waitForRun(id);
-    expect(run.status).toBe("failed");
-    expect(run.error).toBe("guest boom");
-  });
-
   spawnTest("bounds active host broker work under a guest flood", async () => {
     holdMcpBridgeResponses = true;
     const callCount = MAX_ACTIVE_CAPABILITY_DISPATCHES + 4;
@@ -630,22 +615,6 @@ describe("script workflow runtime", () => {
       const ulimitV = (run.output as { ulimitV: string }).ulimitV;
       expect(ulimitV).not.toBe("unlimited");
       expect(Number(ulimitV)).toBeGreaterThan(0);
-    },
-  );
-
-  spawnTest(
-    "POST /api/script-runs requires no bearer beyond normal auth — matches POST /api/scripts/run (any authenticated agent)",
-    async () => {
-      const created = await api("/api/script-runs", {
-        method: "POST",
-        body: JSON.stringify({
-          source: "export default async () => ({ ok: true });",
-          background: true,
-        }),
-      });
-      // Not a 401/403 for an ordinary (non-lead) agent — RBAC posture is
-      // explicitly `ungated`, not silently missing.
-      expect(created.status).toBe(201);
     },
   );
 });

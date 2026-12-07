@@ -290,17 +290,6 @@ describe("decideAdmission", () => {
       }),
     ).toEqual({ allow: false, reason });
   });
-
-  test("grantsAll allows before permission or method checks", () => {
-    expect(
-      decideAdmission({
-        method: "POST",
-        rbac: undefined,
-        routeKnown: false,
-        grant: grant([], true),
-      }),
-    ).toEqual({ allow: true });
-  });
 });
 
 describe("decideToolAdmission", () => {

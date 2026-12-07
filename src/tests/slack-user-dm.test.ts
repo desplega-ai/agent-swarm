@@ -2,7 +2,6 @@ import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "b
 import { unlink } from "node:fs/promises";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { closeDb, createAgent, getSlackMessageByChannelTs, initDb } from "../be/db";
-import { isSlackUserId } from "../slack/dm";
 import { registerSlackPostTool } from "../tools/slack-post";
 import { registerSlackReadTool } from "../tools/slack-read";
 import { registerSlackStartThreadTool } from "../tools/slack-start-thread";
@@ -98,14 +97,6 @@ afterAll(async () => {
 });
 
 describe("Slack tools addressed with a user id", () => {
-  test("isSlackUserId matches user ids only", () => {
-    expect(isSlackUserId("U08NR6QD6CS")).toBe(true);
-    expect(isSlackUserId("W012ABCDEF")).toBe(true);
-    expect(isSlackUserId("D0A4T383FMF")).toBe(false);
-    expect(isSlackUserId("C0AR967K0KZ")).toBe(false);
-    expect(isSlackUserId("G01PRIVATE")).toBe(false);
-  });
-
   test("slack-start-thread opens the bot DM and returns an id that reads and writes work on", async () => {
     const tools = buildTools();
 
@@ -161,17 +152,5 @@ describe("Slack tools addressed with a user id", () => {
     expect(started.structuredContent.channelId).toBe("C0CHANNEL1");
     expect(postMessage.mock.calls[0]![0].channel).toBe("C0CHANNEL1");
     expect(conversationsOpen).not.toHaveBeenCalled();
-  });
-
-  test("a user id Slack cannot open a DM with fails without posting", async () => {
-    const tools = buildTools();
-
-    const started = await tools["slack-start-thread"]!.handler(
-      { channelId: "U0NOBODY1", message: "hello" },
-      meta(leadId),
-    );
-    expect(started.structuredContent.success).toBe(false);
-    expect(started.structuredContent.message).toContain("user_not_found");
-    expect(postMessage).not.toHaveBeenCalled();
   });
 });

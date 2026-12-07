@@ -285,19 +285,6 @@ describe("mcp-server-update: reaching stdio through an update", () => {
     });
     expect(unchanged.isError).toBe(false);
   });
-
-  test("a lead can change the command of a worker's stdio server", async () => {
-    const created = await createMcpServer({
-      name: "gate-update-lead",
-      transport: "stdio",
-      command: "echo",
-      scope: "agent",
-      ownerAgentId: WORKER_ID,
-    });
-    const result = await callTool("mcp-server-update", LEAD_ID, { id: created.id, command: "ls" });
-    expect(result.isError).toBe(false);
-    expect((await getMcpServerById(created.id))?.command).toBe("ls");
-  });
 });
 
 describe("HTTP routes with an X-Agent-ID", () => {

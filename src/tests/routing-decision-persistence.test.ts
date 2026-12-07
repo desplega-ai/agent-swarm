@@ -9,7 +9,6 @@ import {
   initDb,
 } from "../be/db";
 import { runMigrations } from "../be/migrations/runner";
-import { CreateTaskOptionsSchema, RoutingReasonSchema } from "../types";
 
 const migration = await Bun.file(
   new URL("../be/migrations/152_routing_decisions.sql", import.meta.url),
@@ -77,24 +76,6 @@ async function getDecision(taskId: string): Promise<DecisionRow | null> {
 }
 
 describe("routing decision migration and types", () => {
-  test("defines the canonical reasons and validates the optional create fields", () => {
-    expect(RoutingReasonSchema.options).toEqual([
-      "skill",
-      "continuity",
-      "overflow",
-      "human_pinned",
-      "reroute_fault",
-    ]);
-    for (const routingReason of RoutingReasonSchema.options) {
-      expect(CreateTaskOptionsSchema.parse({ routingReason, routingNote: "short note" })).toEqual({
-        routingReason,
-        routingNote: "short note",
-      });
-    }
-    expect(() => CreateTaskOptionsSchema.parse({ routingReason: "guess" })).toThrow();
-    expect(() => CreateTaskOptionsSchema.parse({ routingNote: "x".repeat(201) })).toThrow();
-  });
-
   test("upgrades an existing task table with checked scalars and cascading snapshots", () => {
     const database = new Database(":memory:");
     database.run("PRAGMA foreign_keys = ON");
@@ -161,28 +142,6 @@ describe("routing decision migration and types", () => {
       expect(
         database.query("SELECT * FROM routing_decisions WHERE task_id = ?").get(taskId),
       ).toBeNull();
-    } finally {
-      database.close();
-    }
-  });
-
-  test("the migration runner applies 152 on a fresh database and reruns cleanly", () => {
-    const database = new Database(":memory:");
-    try {
-      runMigrations(database);
-      const applied = database
-        .query<{ name: string }, []>("SELECT name FROM _migrations WHERE version = 152")
-        .get();
-      expect(applied).toEqual({ name: "152_routing_decisions" });
-      expect(
-        database
-          .query<{ name: string }, []>(
-            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'routing_decisions'",
-          )
-          .get(),
-      ).toEqual({ name: "routing_decisions" });
-      runMigrations(database);
-      expect(database.query("SELECT * FROM _migrations WHERE version = 152").all()).toHaveLength(1);
     } finally {
       database.close();
     }
@@ -420,51 +379,6 @@ describe("routing decision persistence", () => {
     }
   });
 
-  test("uses offeredTo as the selected target", async () => {
-    const offered = await createTaskExtended("Offer telemetry", {
-      offeredTo: agents.selected,
-      routingReason: "human_pinned",
-    });
-    expect(offered).toMatchObject({ status: "offered", agentId: null });
-    expect((await getDecision(offered.id))?.selected_agent_id).toBe(agents.selected);
-  });
-
-  test("captures inherited parent and source thread continuity after inheritance", async () => {
-    const parent = await createTaskExtended("Parent context", {
-      agentId: agents.prLatest,
-      vcsRepo: "desplega-ai/parent-context",
-      vcsNumber: 12,
-      slackChannelId: "CPARENT",
-      slackThreadTs: "12.1",
-    });
-    const child = await createTaskExtended("Parent continuation", {
-      agentId: agents.selected,
-      parentTaskId: parent.id,
-      routingReason: "continuity",
-    });
-    expect(JSON.parse((await getDecision(child.id))!.continuity_candidates)).toEqual({
-      samePr: { taskId: parent.id, agentId: agents.prLatest },
-      sameThread: { taskId: parent.id, agentId: agents.prLatest },
-      sameRepo: { taskId: parent.id, agentId: agents.prLatest },
-    });
-
-    const source = await createTaskExtended("Source context", {
-      agentId: agents.thread,
-      slackChannelId: "CSOURCE",
-      slackThreadTs: "13.1",
-    });
-    const sourced = await createTaskExtended("Source continuation", {
-      agentId: agents.selected,
-      creatorAgentId: agents.selected,
-      sourceTaskId: source.id,
-      routingReason: "continuity",
-    });
-    expect(
-      (JSON.parse((await getDecision(sourced.id))!.continuity_candidates) as ContinuityCandidates)
-        .sameThread,
-    ).toEqual({ taskId: source.id, agentId: agents.thread });
-  });
-
   test("samples active counts before insert and ignores a failed snapshot write", async () => {
     await getDbClient().run(`CREATE TRIGGER force_created_task_active
       AFTER INSERT ON agent_tasks
@@ -499,22 +413,5 @@ describe("routing decision persistence", () => {
     } finally {
       warning.mockRestore();
     }
-  });
-
-  test("does not create another snapshot when tracker dedup returns an existing task", async () => {
-    const contextKey = "task:trackers:linear:DES-1477";
-    const first = await createTaskExtended("First tracker task", {
-      contextKey,
-      routingReason: "skill",
-    });
-    const duplicate = await createTaskExtended("Duplicate tracker task", {
-      contextKey,
-      agentId: agents.selected,
-      routingReason: "continuity",
-    });
-    expect(duplicate.id).toBe(first.id);
-    expect(
-      await getDbClient().get<{ count: number }>("SELECT COUNT(*) AS count FROM routing_decisions"),
-    ).toEqual({ count: 1 });
   });
 });

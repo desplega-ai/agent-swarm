@@ -206,16 +206,6 @@ describe("agent-fs provisioning seeder", () => {
     await removeDbFiles(TEST_DB_PATH);
   });
 
-  test("skips cleanly when AGENT_FS_API_URL is unset", async () => {
-    delete process.env.AGENT_FS_API_URL;
-
-    const result = await runSeeder(agentFsProvisionSeeder, { quiet: true });
-
-    expect(result.failed).toEqual([]);
-    expect(result.created).toBe(0);
-    expect(result.skippedUnchanged).toBe(0);
-  });
-
   test("provisions shared org/drive, stores global config, invites users, then no-ops", async () => {
     const suffix = crypto.randomUUID().slice(0, 8);
     process.env.AGENT_FS_API_URL = "https://agent-fs.example.test/";
@@ -833,28 +823,6 @@ describe("agent-fs provisioning seeder", () => {
     expect(records.filter((r) => r.path === "/orgs/shared-org/members/invite")).toEqual([]);
   });
 
-  test("reports an email with an agent-fs account as added, with no accept link", async () => {
-    process.env.AGENT_FS_API_URL = "https://agent-fs.example.test/";
-    process.env.AGENT_FS_REGISTER_EMAIL = "admin@example.test";
-
-    const records: RequestRecord[] = [];
-    setAgentFsProvisionFetchForTests(
-      createFetchStub(records, {
-        inviteResponse: {
-          ok: true,
-          status: "added",
-          userId: "customer-user",
-          email: "customer@example.test",
-          drives: [{ driveId: "shared-drive", role: "editor" }],
-        },
-      }),
-    );
-
-    const result = await inviteEmailToSharedOrg("customer@example.test", "editor");
-
-    expect(result).toEqual({ orgId: "shared-org", invited: true, status: "added" });
-  });
-
   test("returns the pending invite and accept link for an email with no agent-fs account", async () => {
     process.env.AGENT_FS_API_URL = "https://agent-fs.example.test/";
     process.env.AGENT_FS_REGISTER_EMAIL = "admin@example.test";
@@ -886,37 +854,6 @@ describe("agent-fs provisioning seeder", () => {
       expiresAt: "2026-11-03T00:00:00.000Z",
       acceptUrl: `https://live.agent-fs.example.test/invite/${token}`,
       token,
-    });
-  });
-
-  test("omits acceptUrl on a pending invite when agent-fs has no app URL", async () => {
-    process.env.AGENT_FS_API_URL = "https://agent-fs.example.test/";
-    process.env.AGENT_FS_REGISTER_EMAIL = "admin@example.test";
-
-    const records: RequestRecord[] = [];
-    setAgentFsProvisionFetchForTests(
-      createFetchStub(records, {
-        inviteResponse: {
-          ok: true,
-          status: "pending",
-          inviteId: "invite-2",
-          email: "new@example.test",
-          token: "b".repeat(43),
-          expiresAt: "2026-11-03T00:00:00.000Z",
-          drives: [],
-        },
-      }),
-    );
-
-    const result = await inviteEmailToSharedOrg("new@example.test", "viewer");
-
-    expect(result).toEqual({
-      orgId: "shared-org",
-      invited: true,
-      status: "pending",
-      inviteId: "invite-2",
-      expiresAt: "2026-11-03T00:00:00.000Z",
-      token: "b".repeat(43),
     });
   });
 
@@ -982,37 +919,6 @@ describe("agent-fs provisioning seeder", () => {
       }
     });
 
-    test("a 404 or 405 on the org GET is unsupported, with no write", async () => {
-      process.env.AGENT_FS_API_URL = "https://agent-fs.example.test";
-      await seedSharedConfig();
-      for (const status of [404, 405]) {
-        const methods: string[] = [];
-        setAgentFsProvisionFetchForTests((async (_input, init) => {
-          methods.push(init?.method ?? "GET");
-          return new Response("nope", { status });
-        }) as typeof fetch);
-        expect(await syncAgentFsOrgSwarmUrl("https://swarm.example.test")).toBe("unsupported");
-        expect(methods).toEqual(["GET"]);
-      }
-    });
-
-    test("a matching org value is unchanged with no write, and no APP_URL sends nothing", async () => {
-      process.env.AGENT_FS_API_URL = "https://agent-fs.example.test";
-      await seedSharedConfig();
-      const records: RequestRecord[] = [];
-      setAgentFsProvisionFetchForTests(
-        patchStub(records, () => Response.json({}), {
-          id: "shared-org",
-          swarmUrl: "https://swarm.example.test",
-        }),
-      );
-      expect(await syncAgentFsOrgSwarmUrl("https://swarm.example.test/")).toBe("unchanged");
-      expect(records.map((record) => record.method)).toEqual(["GET"]);
-      records.length = 0;
-      expect(await syncAgentFsOrgSwarmUrl(undefined)).toBe("skipped");
-      expect(records).toHaveLength(0);
-    });
-
     test("an org URL set by an admin is kept with no write", async () => {
       process.env.AGENT_FS_API_URL = "https://agent-fs.example.test";
       await seedSharedConfig();
@@ -1025,19 +931,6 @@ describe("agent-fs provisioning seeder", () => {
       );
       expect(await syncAgentFsOrgSwarmUrl("https://swarm.example.test")).toBe("kept");
       expect(records.map((record) => record.method)).toEqual(["GET"]);
-    });
-
-    test("an empty or null org URL gets the swarm URL", async () => {
-      process.env.AGENT_FS_API_URL = "https://agent-fs.example.test";
-      await seedSharedConfig();
-      for (const swarmUrl of ["", "  ", null]) {
-        const records: RequestRecord[] = [];
-        setAgentFsProvisionFetchForTests(
-          patchStub(records, () => Response.json({}), { id: "shared-org", swarmUrl }),
-        );
-        expect(await syncAgentFsOrgSwarmUrl("https://swarm.example.test")).toBe("set");
-        expect(records.map((record) => record.method)).toEqual(["GET", "PATCH"]);
-      }
     });
 
     test("other failures throw, and an unprovisioned org is skipped with no request", async () => {

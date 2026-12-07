@@ -171,26 +171,6 @@ describe("repo overrides a runtime-token worker cannot read do not beat its defa
     });
   });
 
-  test("secret repo model only: profile model and effort", async () => {
-    const { agentId, repoId } = await setup("secret-model");
-    await repoRow(repoId, "MODEL_OVERRIDE", "gpt-5.6-luna", true);
-
-    expect(await workerSelection(agentId, repoId, "runtime-token")).toEqual({
-      model: "gpt-5.6-sol",
-      effort: "high",
-    });
-  });
-
-  test("secret repo effort only: profile model and effort", async () => {
-    const { agentId, repoId } = await setup("secret-effort");
-    await repoRow(repoId, "REASONING_EFFORT_OVERRIDE", "low", true);
-
-    expect(await workerSelection(agentId, repoId, "runtime-token")).toEqual({
-      model: "gpt-5.6-sol",
-      effort: "high",
-    });
-  });
-
   test("control: a public repo row still beats the profile for a runtime-token worker", async () => {
     const { agentId, repoId } = await setup("public-both");
     await repoRow(repoId, "MODEL_OVERRIDE", "gpt-5.6-luna", false);

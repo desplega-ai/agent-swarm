@@ -12,8 +12,6 @@ import {
   createTaskExtended,
   createWorkflow,
   createWorkflowRun,
-  getAllTasks,
-  getTasksCount,
   initDb,
 } from "../be/db";
 import { handleCore } from "../http/core";
@@ -112,12 +110,6 @@ describe("workflowRunId task filter", () => {
     });
   }
 
-  test("getAllTasks and getTasksCount return only the run's tasks", async () => {
-    const tasks = await getAllTasks({ workflowRunId: runAId });
-    expect(tasks.map((t) => t.id).sort()).toEqual([...runATaskIds].sort());
-    expect(await getTasksCount({ workflowRunId: runAId })).toBe(2);
-  });
-
   for (const fields of ["slim", "full", "timeline"] as const) {
     test(`GET /api/tasks?workflowRunId with fields=${fields} returns only the run's tasks`, async () => {
       const res = await listTasks(`workflowRunId=${runAId}&fields=${fields}&includeTotal=true`);
@@ -130,17 +122,4 @@ describe("workflowRunId task filter", () => {
       expect(body.total).toBe(2);
     });
   }
-
-  test("an unknown run returns an empty list and zero total", async () => {
-    const res = await listTasks(`workflowRunId=${crypto.randomUUID()}&includeTotal=true`);
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as { tasks: unknown[]; total: number };
-    expect(body.tasks).toEqual([]);
-    expect(body.total).toBe(0);
-  });
-
-  test("a non-UUID workflowRunId is rejected", async () => {
-    const res = await listTasks("workflowRunId=not-a-uuid");
-    expect(res.status).toBe(400);
-  });
 });

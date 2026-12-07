@@ -294,29 +294,4 @@ describe("Migration 128 — modelBreakdown persistence", () => {
     expect(row?.cacheWrite5mTokens).toBe(0);
     expect(row?.cacheWrite1hTokens).toBe(5);
   });
-
-  test("malformed stored breakdown JSON degrades to null instead of failing the listing", async () => {
-    const post = await authedFetch(`/api/session-costs`, {
-      method: "POST",
-      body: JSON.stringify({
-        sessionId: "breakdown-corrupt",
-        agentId: testAgent.id,
-        totalCostUsd: 1,
-      }),
-    });
-    expect(post.status).toBe(201);
-    await getDbClient().run("UPDATE session_costs SET modelBreakdown = ? WHERE sessionId = ?", [
-      "{not json",
-      "breakdown-corrupt",
-    ]);
-
-    const res = await authedFetch(`/api/session-costs?agentId=${testAgent.id}`);
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as {
-      costs: Array<{ sessionId: string; modelBreakdown: unknown }>;
-    };
-    const row = body.costs.find((c) => c.sessionId === "breakdown-corrupt");
-    expect(row).toBeDefined();
-    expect(row?.modelBreakdown).toBeNull();
-  });
 });

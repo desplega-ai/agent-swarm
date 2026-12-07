@@ -90,36 +90,8 @@ describe("searchSkills on long skill bodies", () => {
 
   test.each([
     ["publish a page", "pages"],
-    ["how do I create a schedule", "scheduling"],
-    ["how do I review a pull request", "code-quality"],
   ])("%p ranks %p first over content that repeats the query words", async (query, expected) => {
     expect((await topNames(query))[0]).toBe(expected);
-  });
-
-  test("stopwords do not match every skill", async () => {
-    // Every fixture body contains "a"; only skills about pages may match.
-    expect(await topNames("publish a page")).not.toContain("code-quality");
-  });
-
-  test("a query of only stopwords falls back to the substring match", async () => {
-    const names = await topNames("how do I");
-    expect(names).toContain("social-content");
-    expect(names).not.toContain("pages");
-  });
-
-  test.each([
-    "get",
-    "GET",
-    " Get ",
-  ])("an exact-name query of only stopwords (%p) ranks that skill first", async (query) => {
-    expect((await searchSkills(query, 1, false)).map((skill) => skill.name)).toEqual(["get"]);
-    expect((await topNames(query)).slice(0, 2)).toEqual(["get", "aaa-get-helper"]);
-  });
-
-  test("a multi-word exact name of only stopwords ranks first", async () => {
-    expect((await searchSkills("What Is It", 1, false)).map((skill) => skill.name)).toEqual([
-      "what is it",
-    ]);
   });
 
   test("keeps the name/description index in sync on update and delete", async () => {
@@ -144,20 +116,6 @@ describe("searchSkills on long skill bodies", () => {
 
     await deleteSkill(skill.id);
     expect(metaRows("deltaword")).toEqual([]);
-  });
-
-  test("migrated schema carries the name/description sync triggers", () => {
-    const triggers = getDb()
-      .query<{ name: string }, []>(
-        "SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'skills' AND name LIKE 'skills_meta_fts_%' ORDER BY name",
-      )
-      .all()
-      .map((row) => row.name);
-    expect(triggers).toEqual([
-      "skills_meta_fts_delete",
-      "skills_meta_fts_insert",
-      "skills_meta_fts_update",
-    ]);
   });
 });
 

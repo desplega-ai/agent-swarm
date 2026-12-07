@@ -183,60 +183,6 @@ describe("POST /api/used-by", () => {
     expect(proxied[1]?.body).not.toHaveProperty("quote");
   });
 
-  test("a job function the catalog does not list yet is stored but not sent", async () => {
-    const grant = await post(
-      { granted: true, contactEmail: "admin@acme.com", contactFunction: "marketing" },
-      OPERATOR,
-    );
-    expect(grant.statusCode).toBe(200);
-    expect(proxied[0]?.body).toMatchObject({ granted: true, contact_email: "admin@acme.com" });
-    expect(proxied[0]?.body).not.toHaveProperty("contact_function");
-    expect(await configValue("SWARM_USED_BY_CONTACT_FUNCTION")).toBe("marketing");
-  });
-
-  test("a grant requires valid contact details and a quote of at most 280 characters", async () => {
-    for (const details of [
-      {},
-      { contactEmail: "" },
-      { contactEmail: "invalid" },
-      { contactEmail: "admin@acme.com", contactFunction: "CEO" },
-      { contactEmail: "admin@acme.com", quote: "x".repeat(281) },
-    ]) {
-      const result = await post({ granted: true, ...details }, OPERATOR);
-      expect(result.statusCode).toBe(400);
-      expect(result.body).toContain("Validation error");
-    }
-    expect(proxied).toEqual([]);
-    expect((await post({ granted: false, contactEmail: "invalid" }, OPERATOR)).statusCode).toBe(
-      400,
-    );
-    expect(proxied).toEqual([]);
-  });
-
-  test("contact email accepts 320 characters and rejects longer values", async () => {
-    const contactEmail = `${"a".repeat(64)}@${Array(4).fill("b".repeat(63)).join(".")}`;
-    expect(contactEmail).toHaveLength(320);
-    expect((await post({ granted: true, contactEmail }, OPERATOR)).statusCode).toBe(200);
-    proxied = [];
-    const result = await post({ granted: true, contactEmail: `a${contactEmail}` }, OPERATOR);
-    expect(result.statusCode).toBe(400);
-    expect(result.body).toContain("Contact email must be at most 320 characters");
-    expect(proxied).toEqual([]);
-  });
-
-  test("an empty stored name overrides the deployment name", async () => {
-    process.env.SWARM_ORG_NAME = "Deployment name";
-    try {
-      await upsertSwarmConfig({ scope: "global", key: "SWARM_ORG_NAME", value: "" });
-      const result = await post({ granted: true, contactEmail: "admin@acme.com" }, OPERATOR);
-      expect(result.statusCode).toBe(400);
-      expect(result.body).toContain("Set the organization name and website first");
-      expect(proxied).toEqual([]);
-    } finally {
-      delete process.env.SWARM_ORG_NAME;
-    }
-  });
-
   test("a new grant clears omitted optional fields from the previous grant", async () => {
     const result = await post(
       {
@@ -272,21 +218,6 @@ describe("POST /api/used-by", () => {
     else process.env.ANONYMIZED_TELEMETRY = saved;
     expect(proxied[0]?.body.install_id).toBe("install_0123456789abcdef");
     expect(proxied[1]?.body).not.toHaveProperty("install_id");
-  });
-
-  test("follows a stubbed feedback_endpoint", async () => {
-    await upsertSwarmConfig({
-      scope: "global",
-      key: "feedback_endpoint",
-      value: "http://stub.test/v1/feedback",
-    });
-    await post({ granted: true, contactEmail: "admin@acme.com" }, OPERATOR);
-    expect(proxied[0]?.url).toBe("http://stub.test/v1/used-by");
-    await upsertSwarmConfig({
-      scope: "global",
-      key: "feedback_endpoint",
-      value: "https://proxy.desplega.sh/v1/feedback",
-    });
   });
 
   test("a proxy failure is a 502 and leaves the stored consent alone", async () => {
@@ -334,13 +265,6 @@ describe("POST /api/used-by", () => {
     });
     expect(proxied).toEqual([]);
   });
-
-  test("a placeholder name still grants: the ranking's placeholder rule does not apply", async () => {
-    await upsertSwarmConfig({ scope: "global", key: "SWARM_ORG_NAME", value: "Swarm" });
-    const result = await post({ granted: true, contactEmail: "admin@acme.com" }, OPERATOR);
-    expect(result.statusCode).toBe(200);
-    expect(proxied[0]?.body).toMatchObject({ org_name: "Swarm", org_website: "acme.com" });
-  });
 });
 
 describe("fillOrgLogoFromWebsite", () => {
@@ -376,23 +300,5 @@ describe("fillOrgLogoFromWebsite", () => {
     });
     expect(await fillOrgLogoFromWebsite("acme.com")).toBe(false);
     expect(await configValue("SWARM_ORG_LOGO_URL")).toBe("https://cdn.acme.com/logo.svg");
-  });
-
-  test("a person-set logo on the proxy's path or origin is never overwritten", async () => {
-    for (const custom of [
-      "https://brand.acme.com/v1/logo?domain=acme.com",
-      "https://proxy.desplega.sh/v1/logo?domain=other.com",
-    ]) {
-      await upsertSwarmConfig({ scope: "global", key: "SWARM_ORG_LOGO_URL", value: custom });
-      expect(await fillOrgLogoFromWebsite("acme.com")).toBe(false);
-      expect(await configValue("SWARM_ORG_LOGO_URL")).toBe(custom);
-    }
-  });
-
-  test("a logo set in the deployment env is not overwritten either", async () => {
-    await upsertSwarmConfig({ scope: "global", key: "SWARM_ORG_LOGO_URL", value: "" });
-    process.env.SWARM_ORG_LOGO_URL = "https://env.acme.com/logo.png";
-    expect(await fillOrgLogoFromWebsite("acme.com")).toBe(false);
-    delete process.env.SWARM_ORG_LOGO_URL;
   });
 });

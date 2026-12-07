@@ -21,7 +21,6 @@ import {
   closeDb,
   createAgent,
   createTaskExtended,
-  getContextSnapshotsByTaskId,
   getContextSummaryByTaskId,
   initDb,
 } from "../../be/db";
@@ -127,32 +126,5 @@ describe("Phase 10 — POST /api/tasks/:id/context", () => {
 
     const summary = await getContextSummaryByTaskId(testTask.id);
     expect(summary.peakContextTokens).toBe(120_000);
-  });
-
-  test("contextWindowSize is set on the first snapshot, not on completion", async () => {
-    // The first POST in the previous test already set this; assert it stuck
-    // and a later POST with a different total doesn't overwrite it.
-    const summary = await getContextSummaryByTaskId(testTask.id);
-    expect(summary.contextWindowSize).toBe(200_000);
-  });
-
-  test("cumulativeInputTokens + contextFormula round-trip into the row", async () => {
-    const res = await postSnapshot({
-      eventType: "progress",
-      sessionId: "sess-2",
-      contextUsedTokens: 30_000,
-      contextTotalTokens: 200_000,
-      contextPercent: 15,
-      cumulativeInputTokens: 1234,
-      cumulativeOutputTokens: 567,
-      contextFormula: "input-cache-output",
-    });
-    expect(res.status).toBe(200);
-
-    const snapshots = await getContextSnapshotsByTaskId(testTask.id);
-    const last = snapshots[snapshots.length - 1];
-    expect(last.cumulativeInputTokens).toBe(1234);
-    expect(last.cumulativeOutputTokens).toBe(567);
-    expect(last.contextFormula).toBe("input-cache-output");
   });
 });

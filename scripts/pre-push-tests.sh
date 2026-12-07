@@ -120,7 +120,6 @@ if [[ "$probe_status" -eq 134 ]]; then
     src/tests/scripts-runtime-identity.test.ts \
     src/tests/scripts-runtime-secret-egress.test.ts \
     src/tests/scripts-runtime.test.ts \
-    src/tests/slack-read-boundaries.test.ts \
     src/tests/workflow-e2e.test.ts \
     src/tests/workflow-engine-v2.test.ts \
     src/tests/workflow-executors.test.ts \

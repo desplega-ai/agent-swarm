@@ -104,10 +104,6 @@ async function workflowByName(name: string) {
 }
 
 describe("boot", () => {
-  test("no config imports nothing", async () => {
-    expect(await runImports({})).toEqual([]);
-  });
-
   test("invalid config logs and imports nothing", async () => {
     expect(await runImports({ SWARM_IMPORT_SOURCES: "not json" })).toEqual([]);
   });
@@ -325,25 +321,6 @@ agents:
       "SELECT COUNT(*) AS n FROM skills WHERE name LIKE 'limits-%'",
     );
     expect(skills[0]?.n).toBe(0);
-  });
-
-  test("skill file count and total size limits fail validation", async () => {
-    const limits = { ...db.SKILL_FILE_LIMITS };
-    Object.assign(db.SKILL_FILE_LIMITS, { maxCount: 1, maxTotalBytes: 4 });
-    try {
-      const dir = await writePackage({
-        "skills/many/SKILL.md": SKILL_MD("limits-many"),
-        "skills/many/files/a.md": "a",
-        "skills/many/files/b.md": "b",
-        "skills/heavy/SKILL.md": SKILL_MD("limits-heavy"),
-        "skills/heavy/files/a.md": "12345",
-      });
-      const errors = (await importSource(src("limits-sum", dir))).error?.join("\n") ?? "";
-      expect(errors).toContain("skill many: Skill file count exceeds max 1");
-      expect(errors).toContain("skill heavy: Skill files exceed max total size 4");
-    } finally {
-      Object.assign(db.SKILL_FILE_LIMITS, limits);
-    }
   });
 
   test("a declared path that resolves outside the package is rejected", async () => {

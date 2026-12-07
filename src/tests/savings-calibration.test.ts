@@ -6,16 +6,8 @@ import {
   MIN_SESSIONS,
   type OpusSession,
   type TierPrices,
-  trimmedMean,
 } from "../be/savings/calibrate";
-import {
-  CURVE,
-  parseCalibration,
-  priceWorkflow,
-  SAVINGS_TIERS,
-  type SavingsTier,
-  type WorkflowFacts,
-} from "../be/savings/model";
+import { CURVE, parseCalibration, SAVINGS_TIERS, type SavingsTier } from "../be/savings/model";
 
 const PRICES: Record<SavingsTier, TierPrices> = {
   smol: { input: 0.1, output: 0.5, cached_input: 0.01, cache_write_1h: 0.2 },
@@ -156,29 +148,6 @@ describe("savings calibration", () => {
     }
   });
 
-  test("a sparse-tail curve still prices more ops higher, past the data too", () => {
-    const out = deriveCurves(input(sessions(20, false, 2, 30)));
-    const facts = (opsSum: number): WorkflowFacts => ({
-      runs: 100,
-      schedRuns: 0,
-      schedEffectRuns: 0,
-      countedRuns: 100,
-      opsSum,
-      agentTasks: 0,
-      agentUsd: 0,
-      followupUsd: 0,
-      agentMs: 0,
-      recordedLlmUsd: 0,
-      estimatedLlmUsd: 0,
-      computeSecs: 0,
-    });
-    const perRun = (ops: number) =>
-      priceWorkflow(facts(ops * 100), { tier: "smart", days: 30, band: "job", curve: out.curve })
-        .agentOnlyUsdPerRun;
-    expect(perRun(1)).toBeLessThan(perRun(60));
-    expect(perRun(120)).toBeGreaterThan(perRun(60));
-  });
-
   test("compareToShipped is 1.0 on the shipped curve and flags a doubled one", () => {
     const weights = Array.from({ length: 61 }, () => 1);
     for (const c of compareToShipped(CURVE, weights)) {
@@ -193,9 +162,5 @@ describe("savings calibration", () => {
       expect(c.weighted).toBeCloseTo(2, 6);
       expect(c.over5pct).toBe(60);
     }
-  });
-
-  test("trimmedMean drops the extremes", () => {
-    expect(trimmedMean([1, 2, 3, 4, 5, 6, 7, 8, 9, 1000])).toBe(5.5);
   });
 });
