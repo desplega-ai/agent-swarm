@@ -78,7 +78,7 @@ export function useExtensionTypeDefs() {
     queryKey: ["extension-type-defs"],
     queryFn: () => api.fetchExtensionTypeDefs(),
     // The generated `swarm-extension.d.ts` is baked into the server binary, so
-    // it only changes on deploy — keep it out of the global 10s poll.
+    // it only changes on deploy — never poll it.
     staleTime: 60_000,
     refetchInterval: false,
     refetchOnWindowFocus: false,

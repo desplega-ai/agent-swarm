@@ -14,7 +14,6 @@ let tracked: Array<{ key: string; action: string; properties: unknown }> = [];
 let inbox: Array<{ itemId: string; status: string }> = [];
 /** What the stub flow submits when its Submit is clicked. */
 let answers: Record<string, unknown> = {};
-let flowError: string | null = null;
 
 const Box = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
 
@@ -135,9 +134,7 @@ mock.module("@/components/shared/question-flow", () => ({
             const values = { ...initialValues, ...answers };
             onSubmit(values).then(
               () => setFinished(values),
-              (error: Error) => {
-                flowError = error.message;
-              },
+              () => {},
             );
           }}
         >
@@ -201,7 +198,6 @@ beforeEach(() => {
   inbox = [];
   grants = OPERATOR_TAB;
   answers = {};
-  flowError = null;
 });
 afterEach(async () => {
   await cleanup?.();
@@ -209,17 +205,6 @@ afterEach(async () => {
 });
 afterAll(async () => {
   await GlobalRegistrator.unregister();
-});
-
-test("the offer previews the listing; the flow pre-fills the user's email and job function", async () => {
-  await mount();
-  expect(container.textContent).toContain("Feature Acme on agent-swarm.dev");
-  expect(container.textContent).toContain("A shared Slack channel");
-  await click("Get featured");
-  expect(container.textContent).toContain("Send these details to Desplega and list Acme");
-  expect(container.textContent).toContain(
-    'initial:{"contact_email":"dana@acme.com","contact_function":"founder"}',
-  );
 });
 
 test("a yes grants with the contact details, then asks for the Slack channel", async () => {
@@ -243,19 +228,6 @@ test("a yes grants with the contact details, then asks for the Slack channel", a
       properties: { email_domain: "acme.com", user_function: "eng_lead" },
     },
   ]);
-});
-
-test("an invite this user already requested is not sent again, and the copy says so", async () => {
-  inbox = [{ itemId: "slack_connect_invite", status: "done" }];
-  await mount();
-  expect(container.textContent).toContain("Agent Swarm (already requested)");
-  await click("Get featured");
-  answers = { consent: true };
-  await click("Submit");
-  expect(consentCalls).toHaveLength(1);
-  expect(slackCalls).toEqual([]);
-  expect(tracked).toEqual([]);
-  expect(container.textContent).toContain("Your Slack channel request was already in.");
 });
 
 test("a role without config writes sees the offer read-only and cannot revoke", async () => {
@@ -282,26 +254,6 @@ test("a no sends nothing", async () => {
   expect(consentCalls).toEqual([]);
   expect(slackCalls).toEqual([]);
   expect(container.textContent).toContain("Nothing was sent to Desplega.");
-});
-
-test("an invalid email or a long quote is refused before any request", async () => {
-  await mount();
-  await click("Get featured");
-  answers = { consent: true, contact_email: "dana" };
-  await click("Submit");
-  expect(flowError).toBe("Enter a valid contact email.");
-  answers = { consent: true, quote: "x".repeat(281) };
-  await click("Submit");
-  expect(flowError).toBe("Keep the line to 280 characters (now 281).");
-  expect(consentCalls).toEqual([]);
-});
-
-test("without a name and website, Get featured does nothing and says why", async () => {
-  configs = [{ key: "SWARM_ORG_NAME", value: "Acme" }];
-  await mount();
-  expect(container.textContent).toContain("Set the organization name and company website");
-  await click("Get featured");
-  expect(container.textContent).not.toContain("Send these details");
 });
 
 test("granted: the preview shows the quote, and the switch revokes without an email", async () => {

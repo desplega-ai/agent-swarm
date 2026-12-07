@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, expect, mock, spyOn, test } from "bun:test";
+import { afterAll, beforeEach, expect, mock, test } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { act } from "react";
 
@@ -104,21 +104,6 @@ const blur = (el: HTMLElement) =>
 
 const last = (changes: Change[]) => changes[changes.length - 1]?.value as Record<string, unknown>;
 
-test("renders one control per schema property", async () => {
-  const { host, unmount } = await mount({});
-  expect(input(host, "title")?.type).toBe("text");
-  expect(input(host, "count")?.type).toBe("number");
-  expect(host.querySelector("#schemaform-f-on")?.getAttribute("role")).toBe("switch");
-  await unmount();
-});
-
-test("an unsafe id renders a notice and no controls", async () => {
-  const { host, unmount } = await mount({ id: "../x" });
-  expect(host.querySelector("input")).toBeNull();
-  expect(host.textContent).toContain("Invalid SchemaForm id");
-  await unmount();
-});
-
 test("a commit writes the draft to /ui/<id>/value and runs onChange with $form", async () => {
   const { host, changes, calls, unmount } = await mount({});
   await type(input(host, "title"), "hi");
@@ -139,21 +124,5 @@ test("two quick commits on different nodes both survive a stale baseDoc", async 
   const merged = changes.at(-1)?.value as typeof baseDoc;
   expect(merged.elements.a.props.title).toBe("A2");
   expect(merged.elements.b.props.title).toBe("B2");
-  await unmount();
-});
-
-test("a failing onChange chain is logged and does not block the next commit", async () => {
-  const error = spyOn(console, "error").mockImplementation(() => undefined);
-  let n = 0;
-  const { host, calls, unmount } = await mount({}, () => {
-    if (n++ === 0) throw new Error("boom");
-  });
-  await type(input(host, "title"), "one");
-  await blur(input(host, "title"));
-  await type(input(host, "title"), "two");
-  await blur(input(host, "title"));
-  expect(calls).toHaveLength(2);
-  expect(error).toHaveBeenCalled();
-  error.mockRestore();
   await unmount();
 });

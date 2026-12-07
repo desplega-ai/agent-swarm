@@ -56,6 +56,18 @@ interface WorkerFixtures {
   swarm: SwarmHandle;
 }
 
+async function unrouteContext(context: BrowserContext): Promise<void> {
+  // Drop routes before coverage stops or context.close() disposes in-flight
+  // route.fetch() responses, which otherwise reject with "Response has been
+  // disposed" and fail an already-green test.
+  for (const openPage of context.pages()) {
+    if (!openPage.isClosed()) {
+      await openPage.unrouteAll({ behavior: "ignoreErrors" }).catch(() => undefined);
+    }
+  }
+  await context.unrouteAll({ behavior: "ignoreErrors" }).catch(() => undefined);
+}
+
 const packageRoot = resolve(import.meta.dirname, "..");
 
 function requireUiUrl(): string {
@@ -230,13 +242,13 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
   ],
   // Only the test's own page is measured. Pages a test opens in a new context or tab are not.
   page: async ({ page }, use) => {
-    if (!coverageEnabled) {
+    if (coverageEnabled) await startCoverage(page);
+    try {
       await use(page);
-      return;
+    } finally {
+      await unrouteContext(page.context());
+      if (coverageEnabled) await stopCoverage(page);
     }
-    await startCoverage(page);
-    await use(page);
-    await stopCoverage(page);
   },
   // biome-ignore lint/correctness/noEmptyPattern: Playwright parses the destructuring pattern to resolve fixture dependencies
   baseURL: async ({}, use) => {
@@ -383,7 +395,10 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
         },
       };
     });
-    for (const context of contexts) await context.close();
+    for (const context of contexts) {
+      await unrouteContext(context);
+      await context.close();
+    }
     // A test can have revoked the token itself.
     for (const path of tokenPaths) await api.delete(path).catch(() => undefined);
   },

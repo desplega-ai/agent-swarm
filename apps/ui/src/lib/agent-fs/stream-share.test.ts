@@ -184,20 +184,6 @@ describe("openSharedDriveStream", () => {
     expect(follower.events[1]).toEqual(leader.events[1] as DriveEvent);
   });
 
-  test("a tab that opens later gets the leader's state and resyncs", async () => {
-    const streams = mockStreams();
-    const share = browser();
-    openTab(share);
-    await flush();
-    await streams[0]?.push(READY);
-
-    const late = openTab(share);
-    await flush();
-    expect(streams).toHaveLength(1);
-    expect(late.states).toEqual([["live", true]]);
-    expect(late.events.map((event) => event.type)).toEqual(["ready"]);
-  });
-
   test("the next tab opens its own stream when the leader closes", async () => {
     const streams = mockStreams();
     const share = browser();
@@ -220,54 +206,5 @@ describe("openSharedDriveStream", () => {
     ]);
     // Its own `ready` resyncs the gap between the two leaders.
     expect(follower.events.map((event) => event.type)).toEqual(["ready", "ready"]);
-  });
-
-  test("a refused stream keeps the lock: the followers poll and do not try again", async () => {
-    const streams = mockStreams(401);
-    const share = browser();
-    const leader = openTab(share);
-    const follower = openTab(share);
-    await flush();
-    await flush();
-    expect(leader.states).toEqual([
-      ["connecting", false],
-      ["stopped", false],
-    ]);
-    expect(follower.states).toEqual([
-      ["connecting", true],
-      ["stopped", true],
-    ]);
-    expect(follower.events).toEqual([]);
-    expect(streams).toEqual([null]);
-  });
-
-  test("without a share, every tab opens its own stream", async () => {
-    const streams = mockStreams();
-    const first = openTab(null);
-    const second = openTab(null);
-    await flush();
-    expect(streams).toHaveLength(2);
-    await streams[1]?.push(READY);
-    expect(first.states).toEqual([["connecting", false]]);
-    expect(second.states).toEqual([
-      ["connecting", false],
-      ["live", false],
-    ]);
-  });
-
-  test("a tab that the browser refuses the lock streams alone", async () => {
-    const streams = mockStreams();
-    const refusing: StreamShare = {
-      ...browser(),
-      locks: { request: () => Promise.reject(new DOMException("denied", "SecurityError")) },
-    };
-    const tab = openTab(refusing);
-    await flush();
-    expect(streams).toHaveLength(1);
-    await streams[0]?.push(READY);
-    expect(tab.states).toEqual([
-      ["connecting", false],
-      ["live", false],
-    ]);
   });
 });

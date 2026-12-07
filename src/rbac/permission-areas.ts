@@ -24,7 +24,8 @@ const AREA_DEFINITIONS = {
   memory: { label: "Memory", pages: ["memory"] },
   configuration: {
     label: "Configuration",
-    pages: ["configuration", "ai-providers", "extensions", "repos", "templates", "debug"],
+    // Debug is not listed: its SQL explorer needs a grants-all role, so it is admin-only.
+    pages: ["configuration", "ai-providers", "extensions", "repos", "templates"],
   },
   "usage-budgets": { label: "Usage & budgets", pages: ["usage"] },
 } as const satisfies Record<string, AreaDefinition>;
@@ -117,7 +118,6 @@ export const PERMISSION_AREA_MAP = {
   // A signed-in page session keeps the user principal, and the handler edits as the page agent.
   "memory.edit.any": { area: "memory", level: "manage" },
 
-  "models.groups.write": { area: "configuration", level: "manage" },
   "heartbeat.trigger": { area: "configuration", level: "manage" },
   "prompt-template.write": { area: "configuration", level: "manage" },
   "repo.merge-policy.write": { area: "configuration", level: "manage" },
@@ -142,6 +142,8 @@ export const PERMISSION_AREA_MAP = {
   // Swarm config holds security switches (RBAC_ENABLED, budget admission, SSRF guards) that the
   // server applies, so a config writer can lift every limit. Admin only.
   "config.write.any": { excluded: "grant-all only" },
+  // Settings > Models is an admin page; a group decides which model every task on it runs.
+  "models.groups.write": { excluded: "grant-all only" },
   "config.delete.any": { excluded: "grant-all only" },
 
   "config.read.secrets": { excluded: "secret read" },
@@ -232,6 +234,16 @@ export const AREAS = (Object.keys(AREA_DEFINITIONS) as AreaId[]).map((id) => {
     manageVerbs.length > 0 ? ["none", "view", "manage"] : ["none", "view"];
   return { id, ...definition, viewVerbs, manageVerbs, levels };
 });
+
+const AREA_PAGES: ReadonlySet<DashboardSectionId> = new Set(AREAS.flatMap((area) => area.pages));
+
+/**
+ * Whether an area lists `page`, so a role can hold it. A page taken out of
+ * every area (Debug) stays in roles stored before; readers drop it with this.
+ */
+export function isAreaPage(page: DashboardSectionId): boolean {
+  return AREA_PAGES.has(page);
+}
 
 export function expandLevels(levels: Partial<Record<AreaId, Level>>): {
   verbs: PermissionVerb[];

@@ -45,7 +45,7 @@ export function quotaIsHigh(percent: number | null): boolean {
 }
 
 /** A window observed longer ago than this reads as stale in the pool row. */
-export const QUOTA_STALE_MS = 15 * MINUTE_MS;
+const QUOTA_STALE_MS = 15 * MINUTE_MS;
 
 /** The window's utilization arrived more than 15 minutes ago (or never parses). */
 export function quotaIsStale(window: Pick<QuotaWindow, "observedAt">, nowMs: number): boolean {
@@ -90,7 +90,7 @@ export function quotaResetIn(resetsAtMs: number, nowMs: number): string {
 }
 
 /** Use within this many percentage points of even use reads as on pace. */
-export const QUOTA_PACE_TOLERANCE = 5;
+const QUOTA_PACE_TOLERANCE = 5;
 
 export interface QuotaPace {
   /** Whole percent of the window elapsed: the use that spreads the quota evenly to the reset. */
@@ -170,7 +170,7 @@ export interface QuotaWindow {
 }
 
 /** 300 as "5 h", 10080 as "7 d", 43200 as "30 d". */
-export function formatPeriod(durationMins: number): string {
+function formatPeriod(durationMins: number): string {
   if (durationMins < 60) return `${durationMins} min`;
   if (durationMins % 1440 === 0) return `${durationMins / 1440} d`;
   const hours = durationMins / 60;

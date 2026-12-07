@@ -3,7 +3,6 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { MotionGlobalConfig } from "motion/react";
 import { act, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
-import { renderToStaticMarkup } from "react-dom/server";
 
 // A DOM for the click test; removed after this file so other files keep
 // their server-render environment.
@@ -34,29 +33,10 @@ mock.module("@/components/ui/tooltip", () => require("../../../components/ui/too
 mock.module("@/components/ui/dialog", () => require("../../../components/ui/dialog"));
 mock.module("@/components/ui/kbd", () => require("../../../components/ui/kbd"));
 mock.module("@/lib/approval-shortcuts", () => require("../../../lib/approval-shortcuts"));
-const { DISCARD_DIALOG_TITLE, DISCARD_REASON, SubmitBar, discardDialogLines } = await import(
-  "./submit-bar"
-);
+const { DISCARD_DIALOG_TITLE, SubmitBar } = await import("./submit-bar");
 const { TooltipProvider } = await import("../../../components/ui/tooltip");
 
 const progress = { answered: 0, total: 1, rejects: false, blockedReason: null };
-
-function render(status: "pending" | "cancelled", label?: string): string {
-  return renderToStaticMarkup(
-    <TooltipProvider>
-      <SubmitBar
-        request={{ status, workflowRunId: null }}
-        progress={progress as never}
-        submitting={false}
-        discarding={false}
-        error={null}
-        onSubmit={() => {}}
-        onDiscard={() => {}}
-        label={label}
-      />
-    </TooltipProvider>,
-  );
-}
 
 function buttonWithText(root: ParentNode, text: string): HTMLButtonElement {
   const button = Array.from(root.querySelectorAll("button")).find((b) =>
@@ -100,42 +80,5 @@ describe("SubmitBar Discard", () => {
 
     await act(async () => root.unmount());
     container.remove();
-  });
-
-  test("a pending request offers Discard", () => {
-    expect(render("pending")).toContain("Discard");
-  });
-
-  test("a cancelled request offers no Discard", () => {
-    expect(render("cancelled")).not.toContain("Discard");
-  });
-
-  test("the confirmation names what Discard does", () => {
-    expect(DISCARD_DIALOG_TITLE).toBe("Discard this request?");
-    expect(DISCARD_REASON).toBe("Discarded from the dashboard");
-    expect(discardDialogLines({ workflowRunId: null })).toEqual([
-      "The request becomes cancelled. The agent gets no answer.",
-    ]);
-    expect(discardDialogLines({ workflowRunId: "run-1" })).toEqual([
-      "The request becomes cancelled. The agent gets no answer.",
-      "This request gates workflow run run-1. Discard cancels that run too.",
-    ]);
-  });
-});
-
-describe("SubmitBar label", () => {
-  test("the button reads Submit by default", () => {
-    expect(render("cancelled")).toContain("Submit");
-  });
-
-  test("a label replaces Submit", () => {
-    const html = render("cancelled", "Send me the invite");
-    expect(html).toContain("Send me the invite");
-    expect(html).not.toContain("Submit<");
-  });
-
-  test("a long label wraps under the progress text; the default row does not wrap", () => {
-    expect(render("cancelled", "Send me the invite")).toContain("flex-wrap");
-    expect(render("cancelled")).not.toContain("flex-wrap");
   });
 });

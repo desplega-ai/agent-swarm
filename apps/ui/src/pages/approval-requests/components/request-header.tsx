@@ -222,7 +222,7 @@ const RESOLUTION = {
 } as const;
 
 /** The outcome, first thing on a resolved request: who, when, and why. */
-export function ResolutionBanner({
+function ResolutionBanner({
   request,
   resolvedBy,
   animate = true,

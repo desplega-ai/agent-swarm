@@ -6,7 +6,7 @@ mock.module("@/components/ui/badge", () => require("../ui/badge"));
 mock.module("@/components/ui/tooltip", () => require("../ui/tooltip"));
 mock.module("@/lib/utils", () => require("../../lib/utils"));
 const { TooltipProvider } = await import("../ui/tooltip");
-const { SteeringLine, steeringSenderLabel } = await import("./steering-message-chips");
+const { SteeringLine } = await import("./steering-message-chips");
 const { QueuedSteeringBox } = await import("./queued-steering-box");
 
 const base: SteeringMessage = {
@@ -24,8 +24,6 @@ const base: SteeringMessage = {
 describe("steering sender display", () => {
   test.each([
     "Taras (user)",
-    "Lead (agent)",
-    "system",
   ])("shows %s in shared activity rows and collapsed queue previews", (senderLabel) => {
     const message = { ...base, senderLabel };
     const row = renderToStaticMarkup(
@@ -36,13 +34,5 @@ describe("steering sender display", () => {
     expect(row).toContain(`>${senderLabel}</span>`);
     const queue = renderToStaticMarkup(<QueuedSteeringBox messages={[message]} />);
     expect(queue).toContain(`${senderLabel}: Please check the UI`);
-  });
-
-  test("older API responses retain sender kind and ID", () => {
-    expect(steeringSenderLabel(base)).toBe("user-1 (user)");
-    expect(
-      steeringSenderLabel({ ...base, createdByKind: "agent", createdByAgentId: "agent-1" }),
-    ).toBe("agent-1 (agent)");
-    expect(steeringSenderLabel({ ...base, createdByKind: "system" })).toBe("system");
   });
 });

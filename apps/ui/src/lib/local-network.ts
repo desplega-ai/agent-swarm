@@ -50,7 +50,7 @@ export function addressSpaceOf(url: string): LocalAddressSpace | null {
 }
 
 /** `url` points at this machine or the local network (also a `.local` mDNS name). */
-export function isLocalNetworkUrl(url: string): boolean {
+function isLocalNetworkUrl(url: string): boolean {
   return addressSpaceOf(url) !== null || Boolean(hostnameOf(url)?.endsWith(".local"));
 }
 

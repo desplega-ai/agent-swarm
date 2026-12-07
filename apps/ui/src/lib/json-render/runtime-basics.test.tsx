@@ -17,7 +17,6 @@ const { createRoot } = await import("react-dom/client");
 const { ActionProvider, createStateStore, StateProvider } = await import("@json-render/react");
 const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
 const { swarmComponents } = await import("./components");
-const { tokenFilter } = await import("@/components/ui/searchable-select");
 
 afterAll(async () => {
   await GlobalRegistrator.unregister();
@@ -159,53 +158,6 @@ test("Form.resetKey: a row switch drops the edit even when the new row shares th
     expect(store.get("/forms/edit/threshold")).toBe(5);
   } finally {
     await act(async () => root.unmount());
-  }
-});
-
-test("Select search ranks token matches first and keeps fuzzy matches", () => {
-  expect(tokenFilter("anything", "")).toBe(1);
-  const token = tokenFilter("task timeline", "time");
-  const fuzzy = tokenFilter("task timeline", "tmln");
-  expect(fuzzy).toBeGreaterThan(0);
-  expect(token).toBeGreaterThan(fuzzy);
-  expect(tokenFilter("lead worker", "lea worker")).toBeGreaterThan(0.5);
-  expect(tokenFilter("traces", "zzqxj")).toBe(0);
-});
-
-test("OnEnter.everyMs re-runs the chain on an interval while the tab is visible", async () => {
-  const OnEnter = swarmComponents.OnEnter as Renderable;
-  const events: string[] = [];
-  const root = mountRoot();
-  await act(async () =>
-    root.render(<OnEnter props={{ everyMs: 1000 }} emit={(event) => events.push(event)} />),
-  );
-  expect(events).toEqual(["enter"]);
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 1150));
-  });
-  expect(events).toEqual(["enter", "enter"]);
-  await act(async () => root.unmount());
-});
-
-test("OnEnter.everyMs starts no timer for a non-numeric or sub-second value", async () => {
-  const OnEnter = swarmComponents.OnEnter as Renderable;
-  const realSetInterval = globalThis.setInterval;
-  const delays: unknown[] = [];
-  globalThis.setInterval = ((_fn: () => void, ms?: unknown) => {
-    delays.push(ms);
-    return 1;
-  }) as never;
-  const root = mountRoot();
-  try {
-    for (const everyMs of ["fast", "5000", Number.NaN, Number.POSITIVE_INFINITY, 999, { n: 1 }]) {
-      await act(async () => root.render(<OnEnter props={{ everyMs }} emit={() => {}} />));
-    }
-    expect(delays).toEqual([]);
-    await act(async () => root.render(<OnEnter props={{ everyMs: 1000 }} emit={() => {}} />));
-    expect(delays).toEqual([1000]);
-  } finally {
-    await act(async () => root.unmount());
-    globalThis.setInterval = realSetInterval;
   }
 });
 

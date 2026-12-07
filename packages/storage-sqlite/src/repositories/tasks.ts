@@ -49,7 +49,7 @@ const TASK_PREVIEW_START = `CASE
     ELSE 1 END`;
 const TASK_PREVIEW_SQL = `substr(${TASK_BLOB}, ${TASK_PREVIEW_START}, ${TASK_PREVIEW_BYTES}) AS task`;
 
-const LIST_COLUMNS: Record<TaskListFields, string> = {
+export const LIST_COLUMNS: Record<TaskListFields, string> = {
   full: "agent_tasks.*",
   slim: `agent_tasks.id, agent_tasks."key", agent_tasks."agentId", agent_tasks."creatorAgentId",
     ${TASK_PREVIEW_SQL}, agent_tasks.title, agent_tasks.status, agent_tasks.source,

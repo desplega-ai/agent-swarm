@@ -1210,6 +1210,15 @@ export async function getRecentlyCancelledTasksForAgent(
   return rows.map(rowToAgentTask);
 }
 
+/** IDs of `getRecentlyCancelledTasksForAgent`, for callers that need nothing else. */
+export async function getRecentlyCancelledTaskIdsForAgent(
+  agentId: string,
+  readableBy?: { userId: string | null },
+): Promise<string[]> {
+  const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+  return tasksRepo().listRecentlyCancelledTaskIds(agentId, fiveMinutesAgo, readableBy);
+}
+
 export async function deleteTask(id: string): Promise<boolean> {
   const repo = tasksRepo();
   return await getStorage().transaction(async () => {

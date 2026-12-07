@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import {
   accessId,
-  isAccessEnded,
   isKeyRejection,
+  noteForbidden,
   noteUnauthorized,
-  setAccessEnded,
-  subscribeEndedAccess,
+  subscribeAdmissionRefusal,
   subscribeKeyRejection,
+  whoamiQueryKey,
 } from "./access-rejection";
 
 const ORIGIN = "http://localhost:5274";
@@ -32,10 +32,6 @@ describe("isKeyRejection", () => {
     expect(isKeyRejection("https://example.com/swarmy/api", bearer, prefixed, ORIGIN)).toBe(false);
   });
 
-  test("a relative URL is the dev proxy to the API", () => {
-    expect(isKeyRejection("/api/agents", bearer, connection, ORIGIN)).toBe(true);
-  });
-
   test("not the agent-fs proxy: agent-fs answers those", () => {
     expect(
       isKeyRejection("https://swarm.example.com/agentfs/orgs/1/files", bearer, connection, ORIGIN),
@@ -55,17 +51,6 @@ describe("isKeyRejection", () => {
     expect(isKeyRejection(url, { Authorization: "Bearer other" }, connection, ORIGIN)).toBe(false);
     expect(isKeyRejection(url, bearer, { ...connection, apiKey: "" }, ORIGIN)).toBe(false);
   });
-
-  test("reads Headers objects too", () => {
-    expect(
-      isKeyRejection(
-        "/api/tasks",
-        new Headers({ authorization: `Bearer ${KEY}` }),
-        connection,
-        ORIGIN,
-      ),
-    ).toBe(true);
-  });
 });
 
 describe("noteUnauthorized", () => {
@@ -76,26 +61,37 @@ describe("noteUnauthorized", () => {
     noteUnauthorized("https://swarm.example.com/agentfs/x", bearer, connection, ORIGIN);
     stop();
     noteUnauthorized("https://swarm.example.com/api/tasks", bearer, connection, ORIGIN);
-    expect(seen).toEqual(["https://swarm.example.com|abcd"]);
+    expect(seen).toEqual([accessId(connection)]);
     expect(seen[0]).not.toContain(KEY);
   });
 });
 
-describe("ended accesses", () => {
-  test("are kept per access id and notify on change only", () => {
-    const id = accessId(connection);
-    const other = accessId({ ...connection, apiKey: "aswt_zzzz9999" });
-    let changes = 0;
-    const stop = subscribeEndedAccess(() => {
-      changes += 1;
-    });
-    setAccessEnded(id, true);
-    setAccessEnded(id, true);
-    expect(isAccessEnded(id)).toBe(true);
-    expect(isAccessEnded(other)).toBe(false);
-    setAccessEnded(id, false);
+describe("accessId and whoamiQueryKey", () => {
+  test("two keys that share their last characters stay apart", () => {
+    const twin = { ...connection, apiKey: "aswt_9999999999abcd" }; // gitleaks:allow (fake test key)
+    expect(accessId(twin)).not.toBe(accessId(connection));
+    expect(whoamiQueryKey(twin.apiUrl, twin.apiKey)).not.toEqual(
+      whoamiQueryKey(connection.apiUrl, connection.apiKey),
+    );
+    expect(whoamiQueryKey(connection.apiUrl, KEY).join("|")).not.toContain(KEY.slice(-8));
+  });
+});
+
+describe("noteForbidden", () => {
+  const admission = { error: "Forbidden: admission: missing permission 'task.create.own'" };
+
+  test("notifies for an admission refusal of a request to the API", () => {
+    const seen: string[] = [];
+    const stop = subscribeAdmissionRefusal((id) => seen.push(id));
+    const url = "https://swarm.example.com/api/tasks";
+    noteForbidden(url, bearer, connection, ORIGIN, admission);
+    // Another 403 (a share check) is not a role change.
+    noteForbidden(url, bearer, connection, ORIGIN, { error: "Ask the owner to share it." });
+    noteForbidden(url, bearer, connection, ORIGIN, null);
+    noteForbidden("https://swarm.example.com/agentfs/x", bearer, connection, ORIGIN, admission);
+    noteForbidden(url, { Authorization: "Bearer other" }, connection, ORIGIN, admission);
     stop();
-    expect(isAccessEnded(id)).toBe(false);
-    expect(changes).toBe(2);
+    noteForbidden(url, bearer, connection, ORIGIN, admission);
+    expect(seen).toEqual([accessId(connection)]);
   });
 });

@@ -149,7 +149,7 @@ export function adapterChannelState(
 }
 
 /** Slack: socket mode configured, or the Chat SDK adapter connected. */
-export function slackChannelState(
+function slackChannelState(
   socket: ReturnType<typeof deriveIntegrationStatus>,
   status: ChatSdkStatusResponse | undefined,
 ): ChannelState {

@@ -27,7 +27,11 @@ export function useTaskPath(taskId: string | undefined) {
     enabled: !!taskId,
     select: (data) => taskPathFrom(data, taskId!),
     staleTime: LIVE_PATH_POLL_MS,
-    retry: 1,
+    // One retry for a transient error. A 403 or 404 stays as it is.
+    retry: (failureCount, error) => {
+      const status = (error as { status?: number } | null)?.status;
+      return status !== 403 && status !== 404 && failureCount < 1;
+    },
     refetchInterval: (query) => {
       // No poll after an error (a 403 stays a 403) or for a finished path.
       const path = query.state.data && taskPathFrom(query.state.data, taskId!);

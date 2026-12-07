@@ -49,7 +49,7 @@ import {
 } from "react";
 import { invalidateFavoriteQueries } from "@/api/hooks/use-favorites";
 import { useFeatureGate } from "@/api/hooks/use-feature-gate";
-import { useUsers } from "@/api/hooks/use-users";
+import { USERS_POLL_MS, useUsers } from "@/api/hooks/use-users";
 import { useWhoami, whoamiQueryKey } from "@/api/hooks/use-whoami";
 import type { User, WhoamiGrants } from "@/api/types";
 import { useConfig } from "@/hooks/use-config";
@@ -124,7 +124,10 @@ export function CurrentUserProvider({ children }: { children: ReactNode }) {
   const locked = Boolean(deploymentUserId) || tokenLocked;
 
   // A deployment user still needs the directory so the UI can resolve its name.
-  const usersQuery = useUsers({ enabled: Boolean(deploymentUserId) || !tokenLocked });
+  const usersQuery = useUsers({
+    enabled: Boolean(deploymentUserId) || !tokenLocked,
+    refetchInterval: USERS_POLL_MS,
+  });
   const [storedUserId, setStoredUserId] = useState<string | null>(() =>
     readStoredUserId(storageKey),
   );

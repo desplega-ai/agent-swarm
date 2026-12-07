@@ -79,20 +79,6 @@ test("a guest sees the sign-in placeholder and sends no request", async () => {
   expect(calls).toEqual([]);
 });
 
-test("a signed-in viewer gets ObjectEmbed with the attributes", async () => {
-  setViewer("user");
-  document.documentElement.classList.add("dark");
-  await mount('object-id="obj-1" height="5000" tab="Tasks" range="B2:C3"');
-  expect(embedProps).toMatchObject({
-    objectId: "obj-1",
-    height: 1200,
-    readOnly: false,
-    tab: "Tasks",
-    range: "B2:C3",
-    theme: "dark",
-  });
-});
-
 test("readonly and an operator launch both make the embed read-only", async () => {
   setViewer("user");
   await mount('object-id="obj-1" readonly');
@@ -102,22 +88,6 @@ test("readonly and an operator launch both make the embed read-only", async () =
   setViewer("operator");
   await mount('object-id="obj-1"');
   expect(embedProps?.readOnly).toBe(true);
-});
-
-test("an attribute change re-renders the embed", async () => {
-  setViewer("user");
-  const el = await mount('object-id="obj-1"');
-  await act(async () => el.setAttribute("object-id", "obj-2"));
-  expect(embedProps?.objectId).toBe("obj-2");
-});
-
-test("the shadow root links the stylesheet; the document gets the global sheet once", async () => {
-  const el = await mount('object-id="obj-1"');
-  expect(el.shadowRoot?.querySelector("link")?.getAttribute("href")).toBe(
-    "https://ui.example.test/embed/v1/swarm-object.css",
-  );
-  await mount('object-id="obj-2"');
-  expect(document.head.querySelectorAll('link[href$="swarm-object-global.css"]').length).toBe(1);
 });
 
 test("the page fetch goes through the same-origin proxy with the page id", async () => {

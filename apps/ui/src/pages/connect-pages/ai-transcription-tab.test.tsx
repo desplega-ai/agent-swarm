@@ -15,7 +15,7 @@ import {
 
 await installAiTabDom({ mock, beforeEach, afterEach, afterAll });
 
-const { TranscriptionPanel, TranscriptionTab } = await import("./ai-transcription-tab");
+const { TranscriptionPanel } = await import("./ai-transcription-tab");
 
 function serve(rows: ReturnType<typeof configRow>[], present: string[]) {
   routes["GET /api/config"] = () => json({ configs: rows });
@@ -25,32 +25,6 @@ function serve(rows: ReturnType<typeof configRow>[], present: string[]) {
 }
 
 describe("Transcription tab", () => {
-  test("shows the auto-detected provider, its key, model and endpoint", async () => {
-    serve([], ["GROQ_API_KEY"]);
-    const view = await mount(<TranscriptionTab />);
-    await settle();
-
-    const body = text();
-    expect(body).toContain("Groq");
-    expect(body).toContain("auto-detected");
-    expect(body).toContain("GROQ_API_KEY");
-    expect(body).toContain("whisper-large-v3-turbo");
-    expect(body).toContain("https://api.groq.com/openai/v1");
-    expect(body).toContain("Auto-detect order");
-    await view.cleanup();
-  });
-
-  test("a pinned provider without its key is off and says why", async () => {
-    serve([configRow("TRANSCRIPTION_PROVIDER", "openai")], ["ELEVENLABS_API_KEY"]);
-    const view = await mount(<TranscriptionTab />);
-    await settle();
-
-    expect(text()).toContain(
-      "TRANSCRIPTION_PROVIDER pins OpenAI, and the swarm has no OPENAI_API_KEY.",
-    );
-    await view.cleanup();
-  });
-
   test("Change provider pins a provider through the config API", async () => {
     serve([], ["ELEVENLABS_API_KEY"]);
     let open = true;

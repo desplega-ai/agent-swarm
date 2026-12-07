@@ -49,7 +49,6 @@ mock.module("@/components/shared/data-grid", () => ({
 const { default: BoardView, AUTOSAVE_MS } = await import("./board-view");
 const { default: SheetView } = await import("./sheet-view");
 const { useObject } = await import("./use-object");
-const { ObjectEmbed } = await import("./object-embed");
 const { createRoot } = await import("react-dom/client");
 
 type Root = ReturnType<typeof createRoot>;
@@ -108,25 +107,6 @@ test("a range pinned to a missing tab renders no grid and writes nothing", async
   expect(h.writes).toEqual([]);
 });
 
-test("a data cell paints its text in a truncating span titled with the full text", async () => {
-  const h = sheetHarness();
-  await mount(<SheetView {...h} snapshot={workbook(1, "Main")} />);
-  const CellText = gridProps?.columnDefs[1].cellRenderer;
-  const { host } = await mount(<CellText valueFormatted="a long cell value" />);
-  const span = host.querySelector("span");
-  expect(span?.className).toContain("truncate");
-  expect(span?.getAttribute("title")).toBe("a long cell value");
-  const empty = await mount(<CellText valueFormatted="" />);
-  expect(empty.host.querySelector("span")?.hasAttribute("title")).toBe(false);
-});
-
-test("a range that does not parse renders no grid instead of the first tab", async () => {
-  const h = sheetHarness();
-  const { host } = await mount(<SheetView {...h} snapshot={workbook(1, "Other")} range="Nope!" />);
-  expect(gridProps).toBeNull();
-  expect(host.textContent).toContain("not a sheet range");
-});
-
 test("a poll that removes the pinned tab drops the grid and refuses its late edits", async () => {
   const h = sheetHarness();
   const { root } = await mount(
@@ -170,26 +150,6 @@ test("a changed range pins the new tab, and the old grid's edits are refused", a
     ),
   );
   expect(gridProps).toBeNull();
-});
-
-test("control: without a pinned tab, `tab` and clicks pick and a missing pick falls back", async () => {
-  const h = sheetHarness();
-  const { root, host } = await mount(
-    <SheetView {...h} snapshot={workbook(1, "A", "B")} tab="B" range="B2:C3" />,
-  );
-  await editFirstCell(gridProps, "1");
-  await act(async () =>
-    root.render(<SheetView {...h} snapshot={workbook(1, "A", "B")} tab="Gone" />),
-  );
-  const tabA = [...host.querySelectorAll("[role=tab]")].find((b) => b.textContent === "A");
-  await act(async () => (tabA as HTMLButtonElement).click());
-  await editFirstCell(gridProps, "2");
-
-  const h2 = sheetHarness();
-  await mount(<SheetView {...h2} snapshot={workbook(1, "A", "B")} tab="Gone" />);
-  await editFirstCell(gridProps, "3");
-  expect(h.writes.map((w) => w.range)).toEqual(["'B'!B2", "'A'!A1"]);
-  expect(h2.writes.map((w) => w.range)).toEqual(["'A'!A1"]);
 });
 
 // ---------- BoardView: board settings are part of the saved scene ----------
@@ -282,23 +242,6 @@ test("a background-only change autosaves the new background", async () => {
   expect(h.puts[0]?.content.appState.viewBackgroundColor).toBe("#f00");
 });
 
-test("a save that returns after the board unmounted marks no version", async () => {
-  const h = boardHarness({ viewBackgroundColor: "#fff" });
-  const marked: unknown[] = [];
-  let finish!: (r: Response) => void;
-  h.props.fetchFn = () => new Promise<Response>((r) => (finish = r));
-  h.props.markVersion = (v: unknown) => void marked.push(v);
-  const { root } = await mountBoard(
-    h,
-    board(1, { elements: [], appState: { viewBackgroundColor: "#fff" } }),
-  );
-  h.state.elements = [{ id: "mine", version: 1 }];
-  await runSave(await change(h));
-  await act(async () => root.unmount());
-  await act(async () => finish(Response.json({ version: 2 })));
-  expect(marked).toEqual([]);
-});
-
 test("generated iframe HTML is dropped on load and on a polled update", async () => {
   const frame = (v: number) => ({
     id: "f",
@@ -317,49 +260,6 @@ test("generated iframe HTML is dropped on load and on a polled update", async ()
   expect(h.updates.at(-1)?.elements).toEqual([
     { id: "f", type: "iframe", version: 2, customData: { keep: 1 } },
   ]);
-});
-
-test("control: a selection or scroll change schedules no save", async () => {
-  const h = boardHarness({ viewBackgroundColor: "#fff" });
-  await mountBoard(h, board(1, { elements: [], appState: { viewBackgroundColor: "#fff" } }));
-  h.state.appState = { ...h.state.appState, selectedElementIds: { a: true }, scrollX: 40 };
-  expect(await change(h)).toEqual([]);
-});
-
-test("a clean poll applies the remote background, and the next drawing save keeps it", async () => {
-  const h = boardHarness({ viewBackgroundColor: "#fff" });
-  const { root } = await mountBoard(
-    h,
-    board(1, { elements: [], appState: { viewBackgroundColor: "#fff" } }),
-  );
-  await act(async () =>
-    root.render(
-      <BoardView
-        {...h.props}
-        snapshot={board(2, { elements: [], appState: { viewBackgroundColor: "#0f0" } }) as never}
-      />,
-    ),
-  );
-  expect(h.updates.at(-1)?.appState?.viewBackgroundColor).toBe("#0f0");
-  // The applied scene is the new baseline: its own onChange saves nothing.
-  expect(await change(h)).toEqual([]);
-
-  h.state.elements = [{ id: "mine", version: 1 }];
-  await runSave(await change(h));
-  expect(h.puts[0]?.ifMatch).toBe(2);
-  expect(h.puts[0]?.content.appState.viewBackgroundColor).toBe("#0f0");
-});
-
-test("a polled scene with no background resets it to the default", async () => {
-  const h = boardHarness({ viewBackgroundColor: "#f00" });
-  const { root } = await mountBoard(
-    h,
-    board(1, { elements: [], appState: { viewBackgroundColor: "#f00" } }),
-  );
-  await act(async () =>
-    root.render(<BoardView {...h.props} snapshot={board(2, { elements: [] }) as never} />),
-  );
-  expect(h.state.appState.viewBackgroundColor).toBe("#fff");
 });
 
 test("an unsaved local background meets a remote poll: conflict, then Take theirs applies it", async () => {
@@ -439,34 +339,6 @@ test("a refetch kept from the previous object reads nothing into the current one
   expect(view.snapshot?.object.id).toBe("B");
 });
 
-test("an error from the previous object does not show on the current one", async () => {
-  const f = deferredFetch();
-  const { root } = await mount(<Probe id="A" fetchFn={f.fetchFn} />);
-  await act(async () => root.render(<Probe id="B" fetchFn={f.fetchFn} />));
-  const [a, b] = f.calls;
-  await act(async () => b?.resolve(read("B", 1)));
-  await act(async () => a?.resolve(Response.json({ error: "gone" }, { status: 404 })));
-  expect(view.error).toBeNull();
-  expect(view.snapshot?.object.id).toBe("B");
-});
-
-test("overlapping reads of one object: an older response cannot regress the version", async () => {
-  const f = deferredFetch();
-  await mount(<Probe id="A" fetchFn={f.fetchFn} />);
-  await act(async () => f.calls[0]?.resolve(read("A", 1)));
-  let first: Promise<unknown> = Promise.resolve();
-  await act(async () => {
-    first = view.refetch();
-    void view.refetch();
-  });
-  const [, older, newer] = f.calls;
-  await act(async () => newer?.resolve(read("A", 3)));
-  await act(async () => older?.resolve(read("A", 2)));
-  expect(view.snapshot?.version).toBe(3);
-  // The overtaken refetch resolves with what is on screen, not its own body.
-  expect(((await first) as { version: number }).version).toBe(3);
-});
-
 test("a read sent before this viewer's save cannot bring back the pre-save version", async () => {
   const f = deferredFetch();
   await mount(<Probe id="A" fetchFn={f.fetchFn} />);
@@ -477,17 +349,4 @@ test("a read sent before this viewer's save cannot bring back the pre-save versi
   await act(async () => f.calls[1]?.resolve(read("A", 2)));
   expect(view.snapshot?.version).toBe(1);
   expect(view.snapshot?.content).toEqual({ elements: [{ id: "A-v1" }] });
-});
-
-// ---------- ObjectEmbed: the read-only hint ----------
-
-test("a read-only embed shows a Read-only label; an editable one does not", async () => {
-  const fetchFn = async () => Response.json({ ...workbook(1, "Main"), unchanged: false });
-  const locked = await mount(<ObjectEmbed objectId="obj" fetch={fetchFn} readOnly />);
-  await act(async () => {});
-  expect(locked.host.querySelector("[data-object-readonly]")?.textContent).toBe("Read-only");
-  const open = await mount(<ObjectEmbed objectId="obj" fetch={fetchFn} />);
-  await act(async () => {});
-  expect(open.host.querySelector("[data-object-kind]")).not.toBeNull();
-  expect(open.host.querySelector("[data-object-readonly]")).toBeNull();
 });

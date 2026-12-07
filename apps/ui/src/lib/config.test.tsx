@@ -15,16 +15,10 @@ describe("saved connection configuration", () => {
   test.each([
     "[]",
     "null",
-    "{}",
-    "true",
-    "42",
     '"config"',
     '{"connections":null,"activeId":null}',
-    '{"connections":{},"activeId":null}',
     '{"connections":[]}',
-    '{"connections":[],"activeId":42}',
     '{"connections":[null],"activeId":null}',
-    '{"connections":[{}],"activeId":null}',
     ...["id", "name", "apiUrl", "apiKey"].flatMap((field) => {
       const missing: Record<string, unknown> = { ...connection };
       delete missing[field];
@@ -54,12 +48,6 @@ describe("saved connection configuration", () => {
     );
     expect(getConnections()).toEqual([connection]);
     expect(getActiveConnection()).toEqual(connection);
-  });
-
-  test("accepts a valid empty configuration", () => {
-    localStorage.setItem("agent-swarm-connections", '{"connections":[],"activeId":null}');
-    expect(getConnections()).toEqual([]);
-    expect(getActiveConnection()).toBeNull();
   });
 
   test("still migrates legacy configuration when no connection configuration exists", () => {

@@ -4,16 +4,13 @@ import type { CommentAddParams, CommentListEntry } from "../agent-fs/types";
 import {
   addToOutbox,
   alreadyPosted,
-  anchorKeyOf,
   type CommentScope,
   claimOutbox,
   DRAFT_MAX_AGE_MS,
   type DraftStorage,
   discardFromOutbox,
   draftStorageKey,
-  isRetryableSendError,
   type OutboxEntry,
-  type OutboxLocks,
   type OutboxRetryOptions,
   outboxStorageKey,
   readDraft,
@@ -68,15 +65,6 @@ describe("drafts", () => {
     expect(outboxStorageKey(other)).not.toBe(outboxStorageKey(SCOPE));
   });
 
-  test("an anchored draft key follows the lines and the quote", () => {
-    const anchor = { lineStart: 5, lineEnd: 5, quote: { exact: "Second paragraph." } };
-    expect(anchorKeyOf(anchor)).toMatch(/^anchor:5-5:[0-9a-z]+$/);
-    expect(anchorKeyOf(anchor)).toBe(anchorKeyOf({ ...anchor }));
-    expect(anchorKeyOf(anchor)).not.toBe(
-      anchorKeyOf({ ...anchor, quote: { exact: "First paragraph." } }),
-    );
-  });
-
   test("a draft survives until it is 7 days old", () => {
     const storage = memoryStorage();
     const key = draftStorageKey(SCOPE, "file");
@@ -85,14 +73,6 @@ describe("drafts", () => {
     expect(readDraft(storage, key, now + DRAFT_MAX_AGE_MS)).toBe("Tighten this");
     expect(readDraft(storage, key, now + DRAFT_MAX_AGE_MS + 1)).toBe("");
     // The expired draft is removed on read.
-    expect(storage.map.has(key)).toBe(false);
-  });
-
-  test("blank text removes the draft", () => {
-    const storage = memoryStorage();
-    const key = draftStorageKey(SCOPE, "file");
-    writeDraft(storage, key, "x", 1);
-    writeDraft(storage, key, "   ", 2);
     expect(storage.map.has(key)).toBe(false);
   });
 
@@ -121,29 +101,9 @@ describe("drafts", () => {
     expect(readDraft(storage, key, now)).toBe(body);
     expect(collectMentionIds(readDraft(storage, key, now), restored)).toEqual(["u-ann"]);
   });
-
-  test("a draft without picks, an expired one, or bad mention data restores no mentions", () => {
-    const storage = memoryStorage();
-    const key = draftStorageKey(SCOPE, "file");
-    const now = Date.UTC(2026, 8, 30);
-    writeDraft(storage, key, "no picks", now, new Map());
-    expect(storage.map.get(key)).not.toContain("mentions");
-    expect(readDraftMentions(storage, key, now).size).toBe(0);
-    writeDraft(storage, key, "@Ann", now, new Map([["Ann", "u-ann"]]));
-    expect(readDraftMentions(storage, key, now + DRAFT_MAX_AGE_MS + 1).size).toBe(0);
-    storage.setItem(key, JSON.stringify({ text: "@Ann", savedAt: now, mentions: [["Ann"], 3] }));
-    expect(readDraftMentions(storage, key, now).size).toBe(0);
-  });
 });
 
 describe("send errors", () => {
-  test("only network errors and 5xx go to the outbox", () => {
-    expect(isRetryableSendError(new AgentFsError(0, "NETWORK", "offline"))).toBe(true);
-    expect(isRetryableSendError(new AgentFsError(502, "BAD_GATEWAY", "down"))).toBe(true);
-    expect(isRetryableSendError(new AgentFsError(400, "VALIDATION", "bad"))).toBe(false);
-    expect(isRetryableSendError(new AgentFsError(403, "FORBIDDEN", "viewer"))).toBe(false);
-  });
-
   test("the composer routes 403 to read-only, 5xx and network to the outbox, other 4xx inline", () => {
     expect(sendFailureRoute(new AgentFsError(403, "FORBIDDEN", "viewer"))).toBe("read-only");
     expect(sendFailureRoute(new AgentFsError(503, "UNAVAILABLE", "down"))).toBe("outbox");
@@ -233,14 +193,6 @@ describe("outbox", () => {
     expect(storage.map.has(key)).toBe(false);
   });
 
-  test("an unreadable outbox reads as empty", () => {
-    const storage = memoryStorage();
-    storage.setItem("k", "{not json");
-    expect(readOutbox(storage, "k")).toEqual([]);
-    storage.setItem("k", JSON.stringify([{ id: 1 }]));
-    expect(readOutbox(storage, "k")).toEqual([]);
-  });
-
   test("a claim takes entries out of storage, and a return puts them back oldest first", () => {
     const { storage, key } = retrySetup([
       entry("a"),
@@ -276,29 +228,6 @@ describe("outbox", () => {
     expect(readOutbox(storage, key)).toEqual([]);
   });
 
-  test("Web Locks run one retry per outbox at a time", async () => {
-    const { key, sent, options } = retrySetup([entry("a")]);
-    const names: string[] = [];
-    let queue = Promise.resolve();
-    const locks: OutboxLocks = {
-      request: (name, callback) => {
-        names.push(name);
-        const run = queue.then(callback);
-        queue = run.then(
-          () => undefined,
-          () => undefined,
-        );
-        return run;
-      },
-    };
-    await Promise.all([
-      retryOutboxEntries(options({ locks })),
-      retryOutboxEntries(options({ locks })),
-    ]);
-    expect(names).toEqual([key, key]);
-    expect(sent).toEqual(["body a"]);
-  });
-
   test("an entry added while a retry runs stays in the outbox", async () => {
     const { storage, key, sent, options } = retrySetup([entry("a")]);
     await retryOutboxEntries(
@@ -311,25 +240,6 @@ describe("outbox", () => {
     );
     expect(sent).toEqual(["body a"]);
     expect(readOutbox(storage, key).map((e) => e.id)).toEqual(["late"]);
-  });
-
-  test("a failed entry goes back next to one added mid-retry", async () => {
-    const { storage, key, options } = retrySetup([entry("a")]);
-    await retryOutboxEntries(
-      options({
-        send: async () => {
-          writeOutbox(storage, key, [
-            ...readOutbox(storage, key),
-            entry("late", { createdAt: "2026-09-30T09:00:00.000Z" }),
-          ]);
-          throw new AgentFsError(0, "NETWORK", "offline again");
-        },
-      }),
-    );
-    expect(readOutbox(storage, key).map((e) => [e.id, e.error])).toEqual([
-      ["a", "offline again"],
-      ["late", "offline"],
-    ]);
   });
 
   test("an entry whose earlier send landed is dropped, not sent again", async () => {

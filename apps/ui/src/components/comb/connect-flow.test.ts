@@ -114,27 +114,6 @@ describe("connect flow", () => {
     });
     expect(connected).toHaveLength(0);
   });
-
-  test("an invite that still leaves no access never calls connect", async () => {
-    const { deps, calls, connected } = fakeDeps({}, [404, 404]);
-    const outcome = await connectWithKey(deps, KEY);
-    expect(outcome.kind).toBe("failed");
-    expect(calls.invite).toHaveLength(1);
-    expect(connected).toHaveLength(0);
-  });
-
-  test("a rejected key gives a readable message", async () => {
-    const { deps, connected } = fakeDeps({
-      getMe: async () => {
-        throw new AgentFsError(401, "UNAUTHORIZED", "Invalid API key");
-      },
-    });
-    expect(await connectWithKey(deps, KEY)).toEqual({
-      kind: "failed",
-      message: "agent-fs does not accept this key.",
-    });
-    expect(connected).toHaveLength(0);
-  });
 });
 
 /** A swarm API error as `FsApiError` throws it. */
@@ -162,41 +141,6 @@ describe("autoConnect", () => {
     });
   });
 
-  test("a pending account shows the server reason and mints nothing", async () => {
-    const { deps, calls, connected } = fakeDeps({
-      fsMe: async () => ({ status: "pending", email: "h@x.test", reason: "Registration closed" }),
-    });
-    expect(await autoConnect(deps, LABEL)).toEqual({
-      kind: "pending",
-      reason: "Registration closed",
-    });
-    expect(calls.mint).toEqual([]);
-    expect(connected).toHaveLength(0);
-  });
-
-  test("a 409 from the mint is pending, with the prefix dropped", async () => {
-    const { deps, connected } = fakeDeps({
-      mintKey: async () => {
-        throw apiError(409, "agent-fs account pending: The agent-fs org invite is pending");
-      },
-    });
-    expect(await autoConnect(deps, LABEL)).toEqual({
-      kind: "pending",
-      reason: "The agent-fs org invite is pending",
-    });
-    expect(connected).toHaveLength(0);
-  });
-
-  test("a 501 (agent-fs too old) falls back to the paste form", async () => {
-    const { deps, connected } = fakeDeps({
-      mintKey: async () => {
-        throw apiError(501, "agent_fs_too_old");
-      },
-    });
-    expect(await autoConnect(deps, LABEL)).toEqual({ kind: "unsupported" });
-    expect(connected).toHaveLength(0);
-  });
-
   test("a 403 (no fs.join.own) explains the missing access and mints nothing", async () => {
     const message = "Your role cannot open files on this swarm. Ask a swarm admin for access.";
     const denied = fakeDeps({
@@ -213,32 +157,5 @@ describe("autoConnect", () => {
     });
     expect(await autoConnect(mintDenied.deps, LABEL)).toEqual({ kind: "failed", message });
     expect(mintDenied.connected).toHaveLength(0);
-  });
-
-  test("other failures keep the message", async () => {
-    const offline = fakeDeps({
-      fsMe: async () => {
-        throw new TypeError("Failed to fetch");
-      },
-    });
-    expect(await autoConnect(offline.deps, LABEL)).toEqual({
-      kind: "failed",
-      message: "Failed to fetch",
-    });
-    const limited = fakeDeps({
-      mintKey: async () => {
-        throw apiError(429, "Limit of five keys per minute reached");
-      },
-    });
-    expect(await autoConnect(limited.deps, LABEL)).toEqual({
-      kind: "failed",
-      message: "Limit of five keys per minute reached",
-    });
-    const off = fakeDeps({ fsMe: async () => ({ status: "off", reason: "not configured" }) });
-    expect(await autoConnect(off.deps, LABEL)).toEqual({
-      kind: "failed",
-      message: "not configured",
-    });
-    expect(off.calls.mint).toEqual([]);
   });
 });

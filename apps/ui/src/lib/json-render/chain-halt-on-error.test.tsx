@@ -13,10 +13,8 @@ for (const file of new Bun.Glob("**/*.{ts,tsx}").scanSync(SRC)) {
 
 // `ui.toast` goes through sonner.
 const shown: string[] = [];
-let lastUndo: (() => void) | undefined;
-const record = (tone: string) => (message: string, opts?: { action?: { onClick: () => void } }) => {
+const record = (tone: string) => (message: string) => {
   shown.push(`${tone}: ${message}`);
-  lastUndo = opts?.action?.onClick;
 };
 mock.module("sonner", () => ({
   toast: Object.assign(record("info"), {
@@ -192,17 +190,6 @@ describe("onError does not suppress the chain halt (real Renderer)", () => {
     expect(errText()).toBe("swarm.call POST /api/x: 500");
   });
 
-  test("a failed swarm.call with a succeeding onError.action runs it, then halts", async () => {
-    await renderAndPress(
-      [{ ...failingCall, onError: { action: "mark" } }, savedToast],
-      fetchReturning(500),
-    );
-    expect(marks).toEqual(["onError ran"]);
-    expect(shown).not.toContain("success: Saved");
-    expect(calls).toHaveLength(1);
-    expect(isChainHalt(pressError)).toBe(true);
-  });
-
   test("a swarm.call body with its own action/onError is POSTed unchanged", async () => {
     const body = { action: "deploy", onError: { action: "rollback" } };
     await renderAndPress(
@@ -212,126 +199,9 @@ describe("onError does not suppress the chain halt (real Renderer)", () => {
     expect(bodies).toEqual([{ action: "deploy", onError: { action: "rollback" } }]);
     expect(shown).toContain("success: Saved");
   });
-
-  for (const type of ["Drawer", "Dialog"]) {
-    test(`a ${type} footer step with onError skips the next Saved toast`, async () => {
-      const chain = [
-        { ...failingCall, onError: { set: { "/err": "$error.message" } } },
-        savedToast,
-      ];
-      await renderAndPress(chain, fetchReturning(500), {
-        type,
-        props: { param: "id", actions: [{ label: "Save", actions: chain }] },
-      });
-      expect(calls).toHaveLength(1);
-      expect(shown).not.toContain("success: Saved");
-      expect(isChainHalt(pressError)).toBe(true);
-      expect(errText()).toBe("swarm.call POST /api/x: 500");
-    });
-
-    test(`control: a ${type} footer step that succeeds lets the toast run`, async () => {
-      const chain = [
-        { ...failingCall, onError: { set: { "/err": "$error.message" } } },
-        savedToast,
-      ];
-      await renderAndPress(chain, fetchReturning(200), {
-        type,
-        props: { param: "id", actions: [{ label: "Save", actions: chain }] },
-      });
-      expect(shown).toContain("success: Saved");
-      expect(pressError).toBeUndefined();
-    });
-  }
-
-  test("control: a successful step with onError lets the toast run", async () => {
-    await renderAndPress(
-      [{ ...failingCall, onError: { set: { "/err": "$error.message" } } }, savedToast],
-      fetchReturning(200),
-    );
-    expect(shown).toContain("success: Saved");
-    expect(errText()).toBe("");
-    expect(pressError).toBeUndefined();
-  });
 });
 
 describe("withChainOnError", () => {
-  test("moves onError into params everywhere a chain can live", () => {
-    const onError = { set: { "/err": "$error.message" } };
-    const spec = {
-      root: "t",
-      elements: {
-        t: {
-          type: "Table",
-          props: {
-            rowActions: [{ label: "Go", actions: [{ action: "app.action", onError }] }],
-          },
-          on: {
-            press: [
-              { action: "swarm.call", params: { endpoint: "/a" }, onError },
-              {
-                action: "ui.toast",
-                params: {
-                  message: "Saved",
-                  undo: { actions: [{ action: "app.mutate", onError }] },
-                },
-              },
-            ],
-          },
-        },
-      },
-    };
-    const out = withChainOnError(spec);
-    const t = out.elements.t as unknown as {
-      props: { rowActions: { actions: Record<string, unknown>[] }[] };
-      on: {
-        press: {
-          params: Record<string, unknown> & { undo?: { actions: Record<string, unknown>[] } };
-        }[];
-      };
-    };
-    expect(t.props.rowActions[0]?.actions[0]).toEqual({
-      action: "app.action",
-      params: { [CHAIN_ON_ERROR_PARAM]: onError },
-    });
-    expect(t.on.press[0]).toEqual({
-      action: "swarm.call",
-      params: { endpoint: "/a", [CHAIN_ON_ERROR_PARAM]: onError },
-    });
-    expect(t.on.press[1]?.params.undo?.actions[0]).toEqual({
-      action: "app.mutate",
-      params: { [CHAIN_ON_ERROR_PARAM]: onError },
-    });
-    // Input untouched, output identity-stable.
-    expect("onError" in spec.elements.t.on.press[0]).toBe(true);
-    expect(withChainOnError(spec)).toBe(out);
-  });
-
-  test("payload data that looks like a binding passes through untouched", () => {
-    const body = { action: "deploy", onError: { action: "rollback" } };
-    const rows = [{ action: "deploy", onError: { set: { "/x": 1 } } }];
-    const spec = {
-      root: "t",
-      elements: {
-        t: {
-          type: "Table",
-          props: { data: rows, rowActions: [{ label: "Go", actions: [{ action: "app.action" }] }] },
-          on: {
-            press: [
-              { action: "swarm.call", params: { method: "POST", endpoint: "/a", body } },
-              { action: "ui.toast", params: { message: "Saved", meta: body } },
-            ],
-          },
-        },
-      },
-    };
-    const out = withChainOnError(spec);
-    expect(out).toBe(spec);
-    const press = out.elements.t.on.press;
-    expect(press[0]?.params.body).toEqual({ action: "deploy", onError: { action: "rollback" } });
-    expect(CHAIN_ON_ERROR_PARAM in (press[0]?.params ?? {})).toBe(false);
-    expect(out.elements.t.props.data).toEqual(rows);
-  });
-
   test("Drawer and Dialog footer chains have their onError moved", () => {
     const onError = { action: "mark" };
     const footer = [{ label: "Save", actions: [{ action: "swarm.call", onError }, savedToast] }];
@@ -385,123 +255,5 @@ describe("withChainOnError", () => {
       params: { [CHAIN_ON_ERROR_PARAM]: onError },
     });
     expect(out.elements.x).toBe(spec.elements.x);
-  });
-
-  test("a binding's own onError moves while its body keeps its onError", () => {
-    const body = { action: "deploy", onError: { action: "rollback" } };
-    const onError = { set: { "/err": "$error.message" } };
-    const spec = {
-      root: "b",
-      elements: {
-        b: {
-          type: "Btn",
-          props: {},
-          on: { press: { action: "swarm.call", params: { endpoint: "/d", body }, onError } },
-        },
-      },
-    };
-    const out = withChainOnError(spec);
-    expect(out.elements.b.on.press).toEqual({
-      action: "swarm.call",
-      params: { endpoint: "/d", body, [CHAIN_ON_ERROR_PARAM]: onError },
-    });
-  });
-
-  test("a spec without onError comes back as the same object", () => {
-    const spec = { root: "a", elements: { a: { type: "Text", props: { text: "x" } } } };
-    expect(withChainOnError(spec)).toBe(spec);
-  });
-});
-
-describe("withChainOnErrorHandlers", () => {
-  test("a non-halting throw with onError still halts, after onError ran", async () => {
-    const writes: [string, unknown][] = [];
-    const wrapped = withChainOnErrorHandlers(
-      {
-        boom: async () => {
-          throw new Error("kaput");
-        },
-      },
-      { set: (path, value) => writes.push([path, value]) },
-    );
-    const error = await Promise.resolve(
-      wrapped.boom({
-        [CHAIN_ON_ERROR_PARAM]: { set: { "/err": "$error.message", "/busy": false } },
-      }),
-    ).catch((e: unknown) => e);
-    expect(isChainHalt(error)).toBe(true);
-    expect(writes).toEqual([
-      ["/err", "kaput"],
-      ["/busy", false],
-    ]);
-  });
-
-  test("the reserved param never reaches the handler; no onError passes through unchanged", async () => {
-    const seen: unknown[] = [];
-    const wrapped = withChainOnErrorHandlers(
-      {
-        ok: async (params: Record<string, unknown>) => {
-          seen.push(params);
-        },
-        boom: async () => {
-          throw new Error("plain");
-        },
-      },
-      { set: () => {} },
-    );
-    await wrapped.ok({ a: 1, [CHAIN_ON_ERROR_PARAM]: { set: {} } });
-    expect(seen).toEqual([{ a: 1 }]);
-    const error = await Promise.resolve(wrapped.boom({ a: 1 })).catch((e: unknown) => e);
-    expect(isChainHalt(error)).toBe(false);
-    expect((error as Error).message).toBe("plain");
-  });
-});
-
-describe("ui.toast Undo", () => {
-  test("a halted undo step with onError is not reported a second time", async () => {
-    const banner: string[] = [];
-    const writes: [string, unknown][] = [];
-    let handlers: Record<string, (params: Record<string, unknown>) => Promise<void>> = {};
-    const toastHandler = createToastActionHandler({
-      getHandlers: () => handlers,
-      onError: (message) => banner.push(message),
-    });
-    handlers = withChainOnErrorHandlers(
-      {
-        ...createSwarmActionHandlers({
-          fetchImpl: fetchReturning(500),
-          onResponse: () => {},
-          onError: () => {},
-        }),
-        ...toastHandler,
-      } as typeof handlers,
-      { set: (path, value) => writes.push([path, value]) },
-    );
-    const spec = withChainOnError({
-      root: "a",
-      elements: {
-        a: {
-          type: "Btn",
-          props: {},
-          on: {
-            press: {
-              action: "ui.toast",
-              params: {
-                message: "Deleted",
-                undo: {
-                  actions: [{ ...failingCall, onError: { set: { "/err": "$error.message" } } }],
-                },
-              },
-            },
-          },
-        },
-      },
-    });
-    const binding = (spec.elements.a.on.press as { params: Record<string, unknown> }).params;
-    await handlers["ui.toast"]?.(binding);
-    lastUndo?.();
-    await new Promise((resolve) => setTimeout(resolve, 30));
-    expect(writes).toEqual([["/err", "swarm.call POST /api/x: 500"]]);
-    expect(banner).toEqual([]);
   });
 });

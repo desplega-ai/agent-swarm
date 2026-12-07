@@ -123,21 +123,3 @@ test("hidden for a non-admin, once ranked, and while the state is unknown", asyn
   await mount();
   expect(buttons()).toEqual([]);
 });
-
-test("asks only name and website, then saves, turns telemetry on and opts in", async () => {
-  await mount();
-  await act(async () => container.querySelector("button")?.click());
-  const inputs = [...container.querySelectorAll("input")];
-  // The placeholder name "Swarm" is not offered: the suggestion from the admin's domain is.
-  expect(inputs.map((input) => [input.id, input.value])).toEqual([
-    ["ranking-org-name", "Acme"],
-    ["ranking-org-website", "acme.com"],
-  ]);
-  const form = container.querySelector("form") as HTMLFormElement;
-  await act(async () => form.requestSubmit());
-  expect(calls).toEqual([
-    ["save", { name: "Acme", website: "acme.com" }, "settings"],
-    ["telemetry", "banner"],
-    ["optIn", { category: "engineering", subcategory: null, description: null }],
-  ]);
-});

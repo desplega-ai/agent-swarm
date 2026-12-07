@@ -77,7 +77,9 @@ export default function WorkflowsPage() {
   }, [savings]);
   const { data: status } = useStatusContext();
   const { data: agents } = useAgents();
-  const { data: allRunsData, isLoading: runsLoading } = useAllWorkflowRuns();
+  const { data: allRunsData, isLoading: runsLoading } = useAllWorkflowRuns({
+    enabled: activeTab === "runs",
+  });
   const allRuns = allRunsData?.runs;
   const updateWorkflow = useUpdateWorkflow();
   const favoriteToggle = useFavoriteToggle("workflow");
