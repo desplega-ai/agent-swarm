@@ -719,6 +719,12 @@ editable here. Set it to `false` in the API server environment and restart all
 API replicas to require operator/user authentication for extension enable,
 disable, and version activation. See [extension trust controls](/docs/guides/extensions#lead-activation-and-trust).
 
+`AGENT_SWARM_TEST_MODE` is reserved and deployment-only, so it is not editable here.
+Set it to `true` or `1` on the API and workers at boot only for disposable e2e stacks:
+worker polling and workflow wait/retry ticks use 50 ms. Requested workflow durations,
+retry backoffs and timeouts stay unchanged; the worker budget-refusal backoff follows
+the accelerated worker poll interval. Do not enable it in production.
+
 ## Runtime pools
 
 `RUNTIME_POOLS_ENABLED` enables runtime pool and controller configuration. It defaults to `false`.

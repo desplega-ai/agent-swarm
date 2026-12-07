@@ -138,6 +138,7 @@ import { refreshSkillsIfChanged } from "../utils/skills-refresh.ts";
 import { guardSpawnModel } from "../utils/spawn-model-guard.ts";
 import { isSteeringEnabled } from "../utils/steering-enabled.ts";
 import { interpolate } from "../utils/template.ts";
+import { resolveTestModePollIntervalMs } from "../utils/test-mode.ts";
 import {
   TELEMETRY_OMITTED,
   telemetryOmitsToolResult,
@@ -4070,6 +4071,21 @@ interface Trigger {
   resetAt?: string; // ISO 8601, next UTC midnight
 }
 
+const WORKER_PRODUCTION_POLL_INTERVAL_MS = 2000;
+
+/** Worker polling keeps its production cadence unless a disposable e2e stack opts into test mode. */
+export function resolveWorkerPollIntervalMs(env: NodeJS.ProcessEnv = process.env): number {
+  return resolveTestModePollIntervalMs(WORKER_PRODUCTION_POLL_INTERVAL_MS, env);
+}
+
+/** Budget-refusal backoff follows the worker's selected polling cadence, including test mode. */
+export function resolveWorkerBudgetBackoffMs(
+  consecutiveRefusals: number,
+  env: NodeJS.ProcessEnv = process.env,
+): number {
+  return computeBudgetBackoffMs(consecutiveRefusals, resolveWorkerPollIntervalMs(env));
+}
+
 /** Options for polling */
 export interface PollOptions {
   apiUrl: string;
@@ -7411,7 +7427,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
   console.log(`[${role}] Total system prompt length: ${resolvedSystemPrompt.length} chars`);
 
   // Constants for polling
-  const PollIntervalMs = 2000; // 2 seconds between polls
+  const PollIntervalMs = resolveWorkerPollIntervalMs();
   const PollTimeoutMs = 60000; // 1 minute timeout before retrying
 
   let iteration = 0;
@@ -8748,7 +8764,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
         // below — refusals are not empty polls.
         if (trigger.type === "budget_refused") {
           consecutiveBudgetRefusals++;
-          const backoffMs = computeBudgetBackoffMs(consecutiveBudgetRefusals, PollIntervalMs);
+          const backoffMs = resolveWorkerBudgetBackoffMs(consecutiveBudgetRefusals);
           const refusalPayload = JSON.stringify({
             event: "budget_refused",
             cause: trigger.cause,

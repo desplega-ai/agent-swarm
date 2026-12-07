@@ -161,6 +161,7 @@ describe("swarm-config reserved keys guard", () => {
     "GITHUB_APP_INSTALLATION_ID",
     "AGENT_SWARM_API_KEY",
     "agent_swarm_api_key",
+    "AGENT_SWARM_TEST_MODE",
   ]) {
     test(`rejects deployment-only ${key} through DB, HTTP, and MCP`, async () => {
       const config = { scope: "global" as const, key, value: "true" };
