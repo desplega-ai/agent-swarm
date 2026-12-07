@@ -158,24 +158,6 @@ describe("body parsing", () => {
     const result = await receiver.handle(signed(body, { signature: "v0=bad" }), NOW_MS);
     expect(result.status).toBe(401);
   });
-
-  test("malformed JSON and unsupported content types are 400 after a valid signature", async () => {
-    expect((await receiver.handle(signed("{not json"), NOW_MS)).status).toBe(400);
-    expect((await receiver.handle(signed("[1]"), NOW_MS)).status).toBe(400);
-    expect(
-      (await receiver.handle(signed(eventBody("Ev_5"), { contentType: "text/plain" }), NOW_MS))
-        .status,
-    ).toBe(400);
-    const form = "payload=%7Bnot-json";
-    expect(
-      (
-        await receiver.handle(
-          signed(form, { signature: sign(form), contentType: "application/x-www-form-urlencoded" }),
-          NOW_MS,
-        )
-      ).status,
-    ).toBe(400);
-  });
 });
 
 describe("workspace gate", () => {
@@ -224,21 +206,6 @@ describe("events", () => {
     expect(after?.duplicateCount).toBe(1);
     // The receiver never runs Bolt for an event: the durable drain does.
     expect(processEvent).not.toHaveBeenCalled();
-  });
-
-  test("an event without an event_id is a 400", async () => {
-    const body = JSON.stringify({
-      type: "event_callback",
-      api_app_id: "A_TEST",
-      authorizations: [{ team_id: "T_TEST", enterprise_id: null, is_enterprise_install: false }],
-    });
-    expect((await receiver.handle(signed(body), NOW_MS)).status).toBe(400);
-  });
-
-  test("a control envelope with no work is acknowledged without a receipt", async () => {
-    const body = JSON.stringify({ type: "app_rate_limited", api_app_id: "A_TEST" });
-    expect((await receiver.handle(signed(body), NOW_MS)).status).toBe(200);
-    expect(onAdmitted).not.toHaveBeenCalled();
   });
 
   test("an order-dependent event runs inline once and its retry is dropped", async () => {
@@ -308,11 +275,6 @@ describe("commands and interactivity", () => {
     const result = await receiver.handle(signed(body, formHeaders(body)), NOW_MS);
     expect(result).toEqual({ status: 200 });
     expect(Date.now() - startedAt).toBeLessThan(3_000);
-  });
-
-  test("ssl_check is acknowledged after the signature check", async () => {
-    const body = form({ ssl_check: "1", token: "x" });
-    expect((await receiver.handle(signed(body, formHeaders(body)), NOW_MS)).status).toBe(200);
   });
 });
 

@@ -3534,7 +3534,7 @@ export type WorkflowTemplate = z.infer<typeof WorkflowTemplateSchema>;
 
 // --- Workflow Snapshot (for version history) ---
 
-export const WorkflowSnapshotSchema = z
+const WorkflowSnapshotSchema = z
   .object({
     name: z.string(),
     description: z.string().optional(),

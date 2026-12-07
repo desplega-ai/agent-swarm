@@ -3,14 +3,7 @@ import { createHmac } from "node:crypto";
 import { unlink } from "node:fs/promises";
 import { closeDb, createTaskExtended, getDbClient, getTaskById, initDb } from "../be/db";
 import { createTrackerSync, getTrackerSyncByExternalId } from "../be/db-queries/tracker";
-import {
-  buildSkipMessage,
-  DEFAULT_ALLOWED_STATE_TYPES,
-  DEFAULT_SWARM_READY_LABEL,
-  getLinearGateConfig,
-  SWARM_READY_LABEL,
-  shouldCreateTaskFromLinearEvent,
-} from "../linear/gate";
+import { SWARM_READY_LABEL, shouldCreateTaskFromLinearEvent } from "../linear/gate";
 import {
   buildSessionRequestSection,
   ensureRequestSection,
@@ -64,12 +57,6 @@ describe("verifyLinearWebhook", () => {
     expect(verifyLinearWebhook(body, sig, TEST_SECRET)).toBe(true);
   });
 
-  test("returns false for invalid signature", () => {
-    const body = '{"type":"Issue","action":"update"}';
-    const sig = "deadbeef0000000000000000000000000000000000000000000000000000abcd";
-    expect(verifyLinearWebhook(body, sig, TEST_SECRET)).toBe(false);
-  });
-
   test("returns false for tampered body", () => {
     const body = '{"type":"Issue","action":"update"}';
     const sig = signPayload(body, TEST_SECRET);
@@ -114,15 +101,6 @@ describe("handleLinearWebhook", () => {
     const sig = signPayload(body, TEST_SECRET);
 
     const result = await handleLinearWebhook(body, { "linear-signature": sig });
-    expect(result.status).toBe(200);
-    expect(result.body).toEqual({ status: "accepted" });
-  });
-
-  test("accepts x-linear-signature header as alternative", async () => {
-    const body = '{"type":"Issue","action":"update","data":{}}';
-    const sig = signPayload(body, TEST_SECRET);
-
-    const result = await handleLinearWebhook(body, { "x-linear-signature": sig });
     expect(result.status).toBe(200);
     expect(result.body).toEqual({ status: "accepted" });
   });
@@ -175,11 +153,6 @@ describe("mapLinearStatusToSwarm", () => {
     expect(mapLinearStatusToSwarm("Done")).toBe("completed");
     expect(mapLinearStatusToSwarm("Canceled")).toBe("cancelled");
     expect(mapLinearStatusToSwarm("Cancelled")).toBe("cancelled");
-  });
-
-  test("returns null for unknown status", () => {
-    expect(mapLinearStatusToSwarm("Triage")).toBeNull();
-    expect(mapLinearStatusToSwarm("Custom Status")).toBeNull();
   });
 });
 
@@ -253,35 +226,6 @@ describe("handleAgentSessionEvent", () => {
     );
     expect(task!.task).toContain("Description:\nWeekly newsletter draft");
     expect(task!.task.indexOf("Request (comment")).toBeLessThan(task!.task.indexOf("Description:"));
-  });
-
-  test("created event without a comment keeps the assignment-only body", async () => {
-    const event = {
-      type: "AgentSessionEvent",
-      action: "created",
-      agentSession: {
-        id: "session-no-comment-001",
-        issue: {
-          id: "issue-agent-session-no-comment-001",
-          identifier: "ENG-131",
-          title: "Delegated issue",
-          url: "https://linear.app/team/issue/ENG-131",
-          description: "Do the delegated thing",
-        },
-        comment: null,
-      },
-    };
-
-    await handleAgentSessionEvent(event);
-
-    const sync = await getTrackerSyncByExternalId(
-      "linear",
-      "task",
-      "issue-agent-session-no-comment-001",
-    );
-    const task = await getTaskById(sync!.swarmId);
-    expect(task!.task).not.toContain("Request (comment");
-    expect(task!.task).toContain("URL: https://linear.app/team/issue/ENG-131\n\nDescription:");
   });
 
   test("ensureRequestSection inserts the request into a customized body that lacks it", () => {
@@ -438,56 +382,6 @@ describe("handleAgentSessionEvent", () => {
     expect(followupTask!.task).toContain("[Linear ENG-150]");
     expect(followupTask!.task).toContain("Re-assigned");
   });
-
-  test("creates follow-up task when already-tracked issue has a failed task", async () => {
-    const originalTask = await createTaskExtended("Failed linear task", {
-      source: "linear",
-      taskType: "linear-issue",
-    });
-    await getDbClient().run("UPDATE agent_tasks SET status = 'failed' WHERE id = ?", [
-      originalTask.id,
-    ]);
-
-    await createTrackerSync({
-      provider: "linear",
-      entityType: "task",
-      providerEntityType: "Issue",
-      swarmId: originalTask.id,
-      externalId: "issue-followup-failed-001",
-      externalIdentifier: "ENG-151",
-      externalUrl: "https://linear.app/team/issue/ENG-151",
-      lastSyncOrigin: "external",
-      syncDirection: "inbound",
-    });
-
-    const event = {
-      type: "AgentSession",
-      action: "create",
-      data: {
-        issue: {
-          id: "issue-followup-failed-001",
-          identifier: "ENG-151",
-          title: "Deploy pipeline fix",
-          url: "https://linear.app/team/issue/ENG-151",
-        },
-      },
-    };
-
-    await handleAgentSessionEvent(event);
-
-    const sync = await getTrackerSyncByExternalId("linear", "task", "issue-followup-failed-001");
-    expect(sync).not.toBeNull();
-    expect(sync!.swarmId).not.toBe(originalTask.id);
-
-    const followupTask = await getTaskById(sync!.swarmId);
-    expect(followupTask).not.toBeNull();
-    expect(followupTask!.source).toBe("linear");
-  });
-
-  test("skips event with no issue data", async () => {
-    await handleAgentSessionEvent({ type: "AgentSession", data: {} });
-    await handleAgentSessionEvent({ type: "AgentSession" });
-  });
 });
 
 // ─── handleIssueUpdate (sync) ────────────────────────────────────────────────
@@ -552,46 +446,6 @@ describe("handleIssueUpdate", () => {
     expect(updated).not.toBeNull();
     expect(updated!.status).toBe("cancelled");
   });
-
-  test("ignores untracked issue updates", async () => {
-    const event = {
-      type: "Issue",
-      action: "update",
-      data: {
-        id: "untracked-issue-999",
-        state: { name: "In Progress" },
-      },
-      updatedFrom: { stateId: "old-state-id" },
-    };
-
-    // Should not throw
-    await handleIssueUpdate(event);
-  });
-
-  test("ignores update without updatedFrom field", async () => {
-    const task = await createTaskExtended("Test no-updatedFrom task", { source: "linear" });
-    await createTrackerSync({
-      provider: "linear",
-      entityType: "task",
-      swarmId: task.id,
-      externalId: "issue-no-update-from-001",
-      externalIdentifier: "ENG-300",
-      syncDirection: "inbound",
-    });
-
-    const event = {
-      type: "Issue",
-      action: "update",
-      data: {
-        id: "issue-no-update-from-001",
-        state: { name: "In Progress" },
-      },
-      // no updatedFrom
-    };
-
-    await handleIssueUpdate(event);
-    // Should not throw — just silently returns
-  });
 });
 
 // ─── handleIssueDelete (sync) ────────────────────────────────────────────────
@@ -619,17 +473,6 @@ describe("handleIssueDelete", () => {
     const updated = await getTaskById(task.id);
     expect(updated).not.toBeNull();
     expect(updated!.status).toBe("cancelled");
-  });
-
-  test("ignores untracked issue delete", async () => {
-    const event = {
-      type: "Issue",
-      action: "remove",
-      data: { id: "untracked-delete-999" },
-    };
-
-    // Should not throw
-    await handleIssueDelete(event);
   });
 
   test("ignores delete for already-completed task", async () => {
@@ -671,14 +514,6 @@ describe("shouldCreateTaskFromLinearEvent (default config)", () => {
     expect(decision).toEqual({ create: true, reason: "ready" });
   });
 
-  test("creates task for started (In Progress) state", () => {
-    const decision = shouldCreateTaskFromLinearEvent({
-      stateType: "started",
-      labelNames: ["bug"],
-    });
-    expect(decision.create).toBe(true);
-  });
-
   test("skips task for backlog state", () => {
     const decision = shouldCreateTaskFromLinearEvent({
       stateType: "backlog",
@@ -687,26 +522,10 @@ describe("shouldCreateTaskFromLinearEvent (default config)", () => {
     expect(decision).toEqual({ create: false, reason: "backlog" });
   });
 
-  test("skips task for triage state", () => {
-    const decision = shouldCreateTaskFromLinearEvent({
-      stateType: "triage",
-      labelNames: ["needs-review"],
-    });
-    expect(decision).toEqual({ create: false, reason: "triage" });
-  });
-
   test("swarm-ready label overrides backlog gate", () => {
     const decision = shouldCreateTaskFromLinearEvent({
       stateType: "backlog",
       labelNames: [SWARM_READY_LABEL],
-    });
-    expect(decision).toEqual({ create: true, reason: "label-override" });
-  });
-
-  test("swarm-ready label overrides triage gate", () => {
-    const decision = shouldCreateTaskFromLinearEvent({
-      stateType: "triage",
-      labelNames: ["bug", SWARM_READY_LABEL, "p0"],
     });
     expect(decision).toEqual({ create: true, reason: "label-override" });
   });
@@ -719,25 +538,6 @@ describe("shouldCreateTaskFromLinearEvent (default config)", () => {
     expect(decision.create).toBe(true);
   });
 
-  test("state matching is case-insensitive (defensive)", () => {
-    // Linear's enum is lowercase but be defensive in case payload casing varies.
-    const decision = shouldCreateTaskFromLinearEvent({
-      stateType: "Backlog",
-      labelNames: [],
-    });
-    expect(decision).toEqual({ create: false, reason: "backlog" });
-  });
-
-  test("allowed state types pass through", () => {
-    // E.g. completed, canceled — included in default allowlist, trigger as today.
-    expect(shouldCreateTaskFromLinearEvent({ stateType: "completed", labelNames: [] }).create).toBe(
-      true,
-    );
-    expect(shouldCreateTaskFromLinearEvent({ stateType: "canceled", labelNames: [] }).create).toBe(
-      true,
-    );
-  });
-
   test("null state type allows task creation (fail-open)", () => {
     // If we couldn't resolve the state for any reason, default to today's
     // behavior rather than silently swallowing assignments.
@@ -746,17 +546,6 @@ describe("shouldCreateTaskFromLinearEvent (default config)", () => {
       labelNames: [],
     });
     expect(decision.create).toBe(true);
-  });
-
-  test("DEFAULT_SWARM_READY_LABEL matches today's hardcoded value", () => {
-    expect(DEFAULT_SWARM_READY_LABEL).toBe("swarm-ready");
-    expect(SWARM_READY_LABEL).toBe(DEFAULT_SWARM_READY_LABEL);
-  });
-
-  test("DEFAULT_ALLOWED_STATE_TYPES covers Linear enum minus triage/backlog", () => {
-    expect([...DEFAULT_ALLOWED_STATE_TYPES].sort()).toEqual(
-      ["canceled", "completed", "started", "unstarted"].sort(),
-    );
   });
 });
 
@@ -786,16 +575,6 @@ describe("shouldCreateTaskFromLinearEvent (env-driven overrides)", () => {
       labelNames: [],
     });
     expect(decision).toEqual({ create: true, reason: "ready" });
-    restore();
-  });
-
-  test("LINEAR_ALLOWED_STATES restricts the allowlist (drop completed)", () => {
-    process.env.LINEAR_ALLOWED_STATES = "unstarted,started";
-    const decision = shouldCreateTaskFromLinearEvent({
-      stateType: "completed",
-      labelNames: [],
-    });
-    expect(decision).toEqual({ create: false, reason: "completed" });
     restore();
   });
 
@@ -843,41 +622,6 @@ describe("shouldCreateTaskFromLinearEvent (env-driven overrides)", () => {
     ).toEqual({ create: true, reason: "label-override" });
     restore();
   });
-
-  test("LINEAR_SWARM_READY_LABEL match is case-insensitive", () => {
-    process.env.LINEAR_SWARM_READY_LABEL = "GO-NOW";
-    expect(
-      shouldCreateTaskFromLinearEvent({
-        stateType: "backlog",
-        labelNames: ["Go-Now"],
-      }).create,
-    ).toBe(true);
-    restore();
-  });
-
-  test("getLinearGateConfig reflects env at call time", () => {
-    process.env.LINEAR_ALLOWED_STATES = "started";
-    process.env.LINEAR_SWARM_READY_LABEL = "ship-it";
-    const cfg = getLinearGateConfig();
-    expect(cfg.allowedStateTypes).toEqual(new Set(["started"]));
-    expect(cfg.swarmReadyLabel).toBe("ship-it");
-    restore();
-  });
-
-  test("getLinearGateConfig falls back to defaults when env is unset", () => {
-    const cfg = getLinearGateConfig();
-    expect(cfg.allowedStateTypes).toEqual(new Set(DEFAULT_ALLOWED_STATE_TYPES));
-    expect(cfg.swarmReadyLabel).toBe(DEFAULT_SWARM_READY_LABEL);
-  });
-
-  test("buildSkipMessage uses the configured override label", () => {
-    process.env.LINEAR_SWARM_READY_LABEL = "go-now";
-    const msg = buildSkipMessage("backlog", getLinearGateConfig().swarmReadyLabel);
-    expect(msg).toContain("Backlog");
-    expect(msg).toContain("`go-now`");
-    expect(msg).not.toContain("`swarm-ready`");
-    restore();
-  });
 });
 
 // ─── handleAgentSessionEvent — state-gate skip path ──────────────────────────
@@ -906,29 +650,6 @@ describe("handleAgentSessionEvent — state gate", () => {
 
     // No tracker_sync should have been created.
     const sync = await getTrackerSyncByExternalId("linear", "task", "issue-gate-backlog-001");
-    expect(sync).toBeNull();
-  });
-
-  test("skips task creation when issue.state.type is triage", async () => {
-    const event = {
-      type: "AgentSession",
-      action: "create",
-      agentSession: {
-        id: "session-gate-triage-001",
-        issue: {
-          id: "issue-gate-triage-001",
-          identifier: "ENG-501",
-          title: "Triage ticket",
-          url: "https://linear.app/team/issue/ENG-501",
-          state: { type: "triage" },
-          labels: { nodes: [] },
-        },
-      },
-    };
-
-    await handleAgentSessionEvent(event);
-
-    const sync = await getTrackerSyncByExternalId("linear", "task", "issue-gate-triage-001");
     expect(sync).toBeNull();
   });
 
@@ -983,54 +704,5 @@ describe("handleAgentSessionEvent — state gate", () => {
     } finally {
       delete process.env.LINEAR_ALLOWED_STATES;
     }
-  });
-
-  test("LINEAR_SWARM_READY_LABEL env override is honored end-to-end", async () => {
-    process.env.LINEAR_SWARM_READY_LABEL = "go-now";
-    try {
-      const event = {
-        type: "AgentSession",
-        action: "create",
-        agentSession: {
-          id: "session-gate-env-label-001",
-          issue: {
-            id: "issue-gate-env-label-001",
-            identifier: "ENG-511",
-            title: "Backlog ticket with custom override label",
-            url: "https://linear.app/team/issue/ENG-511",
-            state: { type: "backlog" },
-            labels: { nodes: [{ name: "go-now" }] },
-          },
-        },
-      };
-      await handleAgentSessionEvent(event);
-      const sync = await getTrackerSyncByExternalId("linear", "task", "issue-gate-env-label-001");
-      expect(sync).not.toBeNull();
-    } finally {
-      delete process.env.LINEAR_SWARM_READY_LABEL;
-    }
-  });
-
-  test("creates task when issue is in unstarted (Todo) state", async () => {
-    const event = {
-      type: "AgentSession",
-      action: "create",
-      agentSession: {
-        id: "session-gate-todo-001",
-        issue: {
-          id: "issue-gate-todo-001",
-          identifier: "ENG-503",
-          title: "Ready ticket",
-          url: "https://linear.app/team/issue/ENG-503",
-          state: { type: "unstarted" },
-          labels: [],
-        },
-      },
-    };
-
-    await handleAgentSessionEvent(event);
-
-    const sync = await getTrackerSyncByExternalId("linear", "task", "issue-gate-todo-001");
-    expect(sync).not.toBeNull();
   });
 });

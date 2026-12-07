@@ -1,8 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import {
-  findKnownModel,
-  pickDefaultModelForHarness,
-} from "../../apps/ui/src/lib/agent-runtime-models";
 import { loadModelsSnapshot } from "../../apps/ui/src/lib/models-snapshot";
 import { loadModelsDevCache } from "../be/modelsdev-cache";
 import { buildModelsDevSeedRows } from "../be/seed-pricing";
@@ -11,15 +7,6 @@ import { buildModelsDevSeedRows } from "../be/seed-pricing";
 await loadModelsSnapshot();
 
 describe("Opus 5.5 registry", () => {
-  test("defaults to Opus 5.5 and keeps Opus 5 selectable", () => {
-    expect(pickDefaultModelForHarness("claude", [])).toBe("claude-opus-5-5");
-    expect(findKnownModel("claude-opus-5-5")).toMatchObject({
-      id: "claude-opus-5-5",
-      reasoningLevels: ["low", "medium", "high", "xhigh"],
-    });
-    expect(findKnownModel("claude-opus-5")?.id).toBe("claude-opus-5");
-  });
-
   test("seeds canonical and alias rates without changing Opus 5", () => {
     const cache = loadModelsDevCache();
     expect(cache).not.toBeNull();

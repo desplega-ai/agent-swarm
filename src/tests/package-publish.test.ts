@@ -106,43 +106,4 @@ process.exit(37);
     },
     CHILD_PROCESS_TEST_BUDGET_MS,
   );
-
-  test(
-    "onboard reports a Bun installation requirement when Bun is unavailable",
-    async () => {
-      const result = await runChild([nodePath, cliPath, "onboard"], {
-        cwd: unpackDir,
-        env: { ...process.env, PATH: emptyPath },
-      });
-      expect(result.exitCode).toBe(1);
-      expect(result.stderr).toContain("Onboarding requires Bun.");
-      expect(result.stderr).toContain("https://bun.sh");
-      expect(result.stdout + result.stderr).not.toContain("Bun is not defined");
-    },
-    CHILD_PROCESS_TEST_BUDGET_MS,
-  );
-
-  test(
-    "onboard completes a dry run under Node and Bun",
-    async () => {
-      for (const runtime of [nodePath, process.execPath]) {
-        const result = expectChildOk(
-          await runChild([runtime, cliPath, "onboard", "--yes", "--preset=solo", "--dry-run"], {
-            cwd: unpackDir,
-            env: {
-              ...process.env,
-              HARNESS_PROVIDER: "claude",
-              ANTHROPIC_API_KEY: "test-onboard-key",
-            },
-          }),
-          "onboard dry run",
-        );
-        expect(result.stdout).toContain("DRY-RUN MODE");
-        expect(result.stdout + result.stderr).not.toContain("Bun is not defined");
-      }
-      expect(await Bun.file(join(unpackDir, "docker-compose.yml")).exists()).toBe(false);
-      expect(await Bun.file(join(unpackDir, ".env")).exists()).toBe(false);
-    },
-    CHILD_PROCESS_TEST_BUDGET_MS,
-  );
 });

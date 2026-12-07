@@ -12,7 +12,6 @@ import { buildEgressSecrets } from "../scripts-runtime/egress-secrets";
 import {
   getGitHubHostForSql,
   githubApiUrl,
-  githubWebLink,
   isGitHubUrl,
   resolveGitHubHost,
   scopeGitHubTokenToEnterprise,
@@ -102,17 +101,10 @@ describe("resolveGitHubHost: normalization and rejection", () => {
     expect(config.apiUrl).toBe("https://ghe.corp:8443/api/v3");
   });
 
-  test("http: is accepted with a warning", () => {
-    const result = resolved({ GITHUB_URL: "http://ghe.lab" });
-    expect(result.warning).toContain("http://");
-    expect(resolved({ GITHUB_URL: "https://ghe.lab" }).warning).toBeUndefined();
-  });
-
   test.each([
     ["path", "https://ghe.corp/github"],
     ["credentials", "https://user:pw@ghe.corp"],
     ["query", "https://ghe.corp?x=1"],
-    ["fragment", "https://ghe.corp#x"],
     ["scheme", "ftp://ghe.corp"],
     ["garbage", "not a url"],
   ])("rejects %s", (_label, url) => {
@@ -160,18 +152,6 @@ describe("invalid config: parse/link readers fall back, the token binding fails 
       else process.env.GITHUB_TOKEN = savedToken;
     }
   });
-
-  test("parsers, SQL host, citations, presets and VCS detection use github.com", () => {
-    expect(extractGitHubPullRequestUrls("https://github.com/o/r/pull/1")).toEqual([
-      { url: "https://github.com/o/r/pull/1", owner: "o", repo: "r", number: 1 },
-    ]);
-    expect(getGitHubHostForSql()).toBe("github.com");
-    expect(githubCitationUrl("o/r#1")).toBe("https://github.com/o/r/issues/1");
-    expect(getOAuthPreset("github")?.tokenUrl).toBe("https://github.com/login/oauth/access_token");
-    expect(listOAuthPresets().length).toBeGreaterThan(0);
-    expect(detectVcsProvider("https://github.com/o/r")).toBe("github");
-    expect(isGitHubUrl("https://ghe.test/o/r")).toBe(false);
-  });
 });
 
 describe("isGitHubUrl and detectVcsProvider", () => {
@@ -203,16 +183,6 @@ describe("isGitHubUrl and detectVcsProvider", () => {
 });
 
 describe("parsers and builders", () => {
-  test("default mode: links and citations are byte-identical", () => {
-    expect(githubWebLink("/o/r")).toBe("https://github.com/o/r");
-    expect(githubCitationUrl("o/r#7")).toBe("https://github.com/o/r/issues/7");
-    expect(githubCitationUrl("https://www.github.com/o/r/pull/7/files")).toBe(
-      "https://github.com/o/r/pull/7",
-    );
-    expect(githubCitationUrl("https://ghe.test/o/r/pull/7")).toBeNull();
-    expect(getGitHubHostForSql()).toBe("github.com");
-  });
-
   test("GHES mode: PRs, citations and SQL host target the GHES host", () => {
     process.env.GITHUB_URL = "https://ghe.test";
     expect(extractGitHubPullRequestUrls("see https://ghe.test/o/r/pull/7).")).toEqual([

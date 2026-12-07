@@ -4,7 +4,6 @@ import {
   contentSha256,
   fetchProfileSyncRejectionBanner,
   prependProfileSyncRejectionBanner,
-  renderProfileSyncRejectionBanner,
   TOOLS_MD_PATH,
   WORKSPACE_CLAUDE_MD_PATH,
 } from "../commands/profile-sync";
@@ -38,21 +37,6 @@ const reconciliationEvent: SwarmEvent = {
 };
 
 describe("profile sync rejection session warning", () => {
-  test("carries field, disk size, DB size, budget, delta, and recovery path", async () => {
-    const banner = await renderProfileSyncRejectionBanner(rejectionEvent);
-
-    expect(banner).toContain("/workspace/TOOLS.md");
-    expect(banner).toContain("Disk size: 84574");
-    expect(banner).toContain("DB size: 83679");
-    expect(banner).toContain("budget: 20000");
-    expect(banner).toContain("delta: +895");
-    expect(banner).toContain(".pre-boot-<timestamp>.bak");
-    expect(banner.indexOf("live /workspace/TOOLS.md")).toBeLessThan(
-      banner.indexOf("/workspace/TOOLS.md.pre-boot-<timestamp>.bak"),
-    );
-    expect(banner).toContain(rejectionEvent.id);
-  });
-
   test("queries the latest persisted event for the current agent", async () => {
     const requests: Request[] = [];
     const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {

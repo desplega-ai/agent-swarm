@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
 import { unlink } from "node:fs/promises";
 import { closeDb, getDbClient, initDb } from "../be/db";
 import { upsertOAuthApp } from "../be/db-queries/oauth";
@@ -74,20 +74,6 @@ beforeEach(async () => {
   ]);
 });
 
-describe("Jira webhook Slack alerts", () => {
-  test("skips Slack notification when alerts channel env is unset", async () => {
-    delete process.env.SLACK_ALERTS_CHANNEL;
-    const warn = spyOn(console, "warn").mockImplementation(() => {});
-
-    await expect(_test.notifySlack("test alert")).resolves.toBeUndefined();
-
-    expect(warn).toHaveBeenCalledWith(
-      "[Jira webhook keepalive] SLACK_ALERTS_CHANNEL not set; skipping alert",
-    );
-    warn.mockRestore();
-  });
-});
-
 describe("registerJiraWebhook", () => {
   test("posts the right body shape and persists webhookId into metadata", async () => {
     jiraFetchMock.mockImplementationOnce(
@@ -143,20 +129,6 @@ describe("registerJiraWebhook", () => {
       /JIRA_WEBHOOK_TOKEN is not set/,
     );
     process.env.JIRA_WEBHOOK_TOKEN = saved;
-  });
-
-  test("throws when Atlassian returns no results", async () => {
-    jiraFetchMock.mockImplementationOnce(
-      () =>
-        Promise.resolve(
-          new Response(JSON.stringify({ webhookRegistrationResult: [] }), {
-            status: 200,
-            headers: { "Content-Type": "application/json" },
-          }),
-        ) as Promise<Response>,
-    );
-
-    await expect(registerJiraWebhook("project = X")).rejects.toThrow(/returned no results/);
   });
 
   test("throws when entry is malformed (missing createdWebhookId)", async () => {

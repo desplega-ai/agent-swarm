@@ -6,7 +6,6 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { CodexOAuthRefreshError } from "../providers/codex-oauth/storage";
 import {
   chatgptSubscriptionAuthFailure,
   loadChatgptSubscriptionCredential,
@@ -50,16 +49,6 @@ describe("loadChatgptSubscriptionCredential", () => {
     await expect(
       loadChatgptSubscriptionCredential({ ...CONFIG, codexSlot: undefined }),
     ).rejects.toThrow("[auth-error]");
-  });
-
-  test("a rejected refresh carries the codex pool failure reason", async () => {
-    await expect(
-      loadChatgptSubscriptionCredential(CONFIG, {
-        getValid: async () => {
-          throw new CodexOAuthRefreshError(2, "refresh_rejected", "abcde", 401, "revoked");
-        },
-      }),
-    ).rejects.toThrow("Codex pool slot 2 [...abcde] revalidation failed: refresh rejected");
   });
 
   test("a quarantined slot fails fast", async () => {

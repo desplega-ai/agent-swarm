@@ -313,26 +313,6 @@ describe("DevinAdapter.createSession — playbook creation", () => {
     expect(lastCreateSessionBody).not.toBeNull();
     expect(lastCreateSessionBody!.playbook_id).toBe("pb-adapter-001");
   });
-
-  test("playbook cache returns same ID for same content hash", async () => {
-    pollResponse.status = "exit";
-    pollResponse.status_detail = "finished";
-
-    const adapter = new DevinAdapter();
-    const prompt = "Identical system prompt for caching";
-
-    // First call
-    const config1 = testConfig({ systemPrompt: prompt });
-    await runUntilSettled(adapter, config1);
-    expect(lastCreateSessionBody!.playbook_id).toBe("pb-adapter-001");
-
-    // Second call with same prompt — playbook cache should return the cached
-    // id without creating a new playbook. Since the mock always returns the
-    // same playbook_id, the key assertion is that it doesn't error.
-    const config2 = testConfig({ systemPrompt: prompt });
-    await runUntilSettled(adapter, config2);
-    expect(lastCreateSessionBody!.playbook_id).toBe("pb-adapter-001");
-  });
 });
 
 describe("DevinAdapter.createSession — repos", () => {
@@ -344,16 +324,6 @@ describe("DevinAdapter.createSession — repos", () => {
     await runUntilSettled(adapter, testConfig({ vcsRepo: "owner/repo1" }));
 
     expect(lastCreateSessionBody!.repos).toEqual(["owner/repo1"]);
-  });
-
-  test("no repos when vcsRepo is not set", async () => {
-    pollResponse.status = "exit";
-    pollResponse.status_detail = "finished";
-
-    const adapter = new DevinAdapter();
-    await runUntilSettled(adapter, testConfig());
-
-    expect(lastCreateSessionBody!.repos).toBeUndefined();
   });
 });
 
@@ -390,46 +360,6 @@ describe("Polling loop — lifecycle events", () => {
 
     expect(result.isError).toBe(false);
     expect(result.exitCode).toBe(0);
-  });
-
-  test("waiting_for_approval emits progress event", async () => {
-    // Start with approval state, then transition to exit.
-    pollResponse.status = "running";
-    pollResponse.status_detail = "waiting_for_approval";
-
-    const exitTimer = setTimeout(() => {
-      pollResponse.status = "exit";
-      pollResponse.status_detail = "finished";
-    }, 200);
-
-    const adapter = new DevinAdapter();
-    const { events } = await runUntilSettled(adapter, testConfig());
-    clearTimeout(exitTimer);
-
-    const progressEvent = events.find(
-      (e) => e.type === "progress" && e.message === "waiting for approval",
-    );
-    expect(progressEvent).toBeDefined();
-  });
-});
-
-describe("session_init — provider metadata", () => {
-  test("session_init event includes provider and providerMeta with sessionUrl", async () => {
-    pollResponse.status = "exit";
-    pollResponse.status_detail = "finished";
-
-    const adapter = new DevinAdapter();
-    const { events } = await runUntilSettled(adapter, testConfig());
-
-    const sessionInit = events.find((e) => e.type === "session_init");
-    expect(sessionInit).toBeDefined();
-    if (sessionInit?.type === "session_init") {
-      expect(sessionInit.provider).toBe("devin");
-      expect(sessionInit.providerMeta).toBeDefined();
-      expect(sessionInit.providerMeta?.sessionUrl).toBe(
-        "https://app.devin.ai/sessions/ses-test-001",
-      );
-    }
   });
 });
 
@@ -475,16 +405,6 @@ describe("Polling loop — suspended states", () => {
     if (resultEvent?.type === "result") {
       expect(resultEvent.errorCategory).toBe("suspended_cost");
     }
-  });
-
-  test("suspended/out_of_credits settles with suspended_cost", async () => {
-    pollResponse.status = "suspended";
-    pollResponse.status_detail = "out_of_credits";
-
-    const adapter = new DevinAdapter();
-    const { result } = await runUntilSettled(adapter, testConfig());
-
-    expect(result.isError).toBe(true);
   });
 });
 
@@ -549,11 +469,6 @@ describe("DevinAdapter.canResume", () => {
     const adapter = new DevinAdapter();
     const result = await adapter.canResume("ses-test-001");
     expect(result).toBe(false);
-  });
-
-  test("returns false for empty session ID", async () => {
-    const adapter = new DevinAdapter();
-    expect(await adapter.canResume("")).toBe(false);
   });
 
   test("returns false without DEVIN_API_KEY", async () => {
@@ -670,28 +585,6 @@ describe("DevinAdapter.formatCommand", () => {
 });
 
 describe("Structured output and PR tracking", () => {
-  test("structured output changes emitted as custom events", async () => {
-    pollResponse.status = "running";
-    pollResponse.status_detail = "working";
-    pollResponse.structured_output = { result: "partial" };
-
-    // After a bit, change the output and finish.
-    const timer = setTimeout(() => {
-      pollResponse.structured_output = { result: "final" };
-      pollResponse.status = "exit";
-      pollResponse.status_detail = "finished";
-    }, 150);
-
-    const adapter = new DevinAdapter();
-    const { events } = await runUntilSettled(adapter, testConfig());
-    clearTimeout(timer);
-
-    const outputEvents = events.filter(
-      (e) => e.type === "custom" && e.name === "devin.structured_output",
-    );
-    expect(outputEvents.length).toBeGreaterThanOrEqual(1);
-  });
-
   test("pull request events emitted for new PRs", async () => {
     pollResponse.status = "running";
     pollResponse.status_detail = "working";

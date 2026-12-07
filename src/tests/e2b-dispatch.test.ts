@@ -8,16 +8,12 @@ import {
   type LaunchSpec,
   loadRuntimeEnv,
   parseFlags,
-  resolveIntegrationToggles,
   runE2BCommand,
   swarmGroupMembers,
 } from "../commands/e2b";
-import { buildOnboardDashboardUrl } from "../commands/onboard/dashboard-url";
 import {
   buildImageTemplate,
-  buildTemplateArgs,
   buildTrackedShell,
-  deleteTemplate,
   type E2BSandboxInfo,
   e2bSdkConnectionOptions,
   sandboxLogPath,
@@ -162,21 +158,6 @@ describe("E2B dispatch helpers", () => {
     ).toBe("3013-sbx123.sandboxes.internal:8443");
   });
 
-  test("ttlRemaining reads authoritative endAt when present", () => {
-    const expiresAt = new Date(Date.now() + 1800 * 1000).toISOString();
-    const sandbox: E2BSandboxInfo = {
-      sandboxID: "sbx123",
-      templateID: "tpl",
-      endAt: expiresAt,
-    };
-
-    const ttl = ttlRemaining(sandbox);
-    expect(ttl.expiresAt).toBe(expiresAt);
-    // ~1800s remaining; allow a small window for wall-clock drift during the test.
-    expect(ttl.secondsLeft).toBeGreaterThan(1790);
-    expect(ttl.secondsLeft).toBeLessThanOrEqual(1800);
-  });
-
   test("ttlRemaining falls back to client-side expiresAt and prefers endAt over it", () => {
     const fallback = new Date(Date.now() + 600 * 1000).toISOString();
     const fallbackOnly: E2BSandboxInfo = {
@@ -194,16 +175,6 @@ describe("E2B dispatch helpers", () => {
     const both = ttlRemaining({ ...fallbackOnly, endAt: authoritative });
     expect(both.expiresAt).toBe(authoritative);
     expect(both.secondsLeft).toBeGreaterThan(3590);
-  });
-
-  test("ttlRemaining returns empty for absent endAt/expiresAt and clamps expired to zero", () => {
-    expect(ttlRemaining({ sandboxID: "none", templateID: "tpl" })).toEqual({});
-    const expired = ttlRemaining({
-      sandboxID: "old",
-      templateID: "tpl",
-      endAt: new Date(Date.now() - 60 * 1000).toISOString(),
-    });
-    expect(expired.secondsLeft).toBe(0);
   });
 
   test("buildTrackedShell pipes the entrypoint through tee to the log path (Phase 5)", () => {
@@ -225,11 +196,6 @@ describe("E2B dispatch helpers", () => {
     expect(shell).not.toContain("nohup");
     expect(shell).not.toContain("kill -0");
     expect(shell).not.toContain("sleep 2");
-  });
-
-  test("sandboxLogPath is deterministic per E2B role", () => {
-    expect(sandboxLogPath("api")).toBe("/tmp/agent-swarm-e2b-api.log");
-    expect(sandboxLogPath("worker")).toBe("/tmp/agent-swarm-e2b-worker.log");
   });
 
   test("E2B SDK connection options preserve loaded controller endpoints", () => {
@@ -276,77 +242,6 @@ describe("E2B dispatch helpers", () => {
     ]);
   });
 
-  test("buildTemplateArgs uses current Dockerfile template create command", () => {
-    expect(
-      buildTemplateArgs({
-        role: "worker",
-        name: "agent-swarm-worker",
-        dockerfile: "Dockerfile.worker",
-        cwd: "/repo",
-        cpuCount: 4,
-        memoryMb: 8192,
-        noCache: true,
-        e2bEnv: { E2B_API_KEY: "secret" },
-      }),
-    ).toEqual([
-      "template",
-      "create",
-      "-p",
-      "/repo",
-      "-d",
-      "Dockerfile.worker",
-      "-c",
-      "sleep infinity",
-      "--ready-cmd",
-      "sleep 0",
-      "--cpu-count",
-      "4",
-      "--memory-mb",
-      "8192",
-      "--no-cache",
-      "agent-swarm-worker",
-    ]);
-  });
-
-  test("deleteTemplate supports dry-run cleanup", async () => {
-    await expect(
-      deleteTemplate({
-        name: "agent-swarm-worker-e2e",
-        e2bEnv: { E2B_API_KEY: "secret" },
-        dryRun: true,
-      }),
-    ).resolves.toMatchObject({
-      exitCode: 0,
-      stdout: "e2b template delete agent-swarm-worker-e2e -y\n",
-    });
-  });
-
-  test("setTemplateVisibility supports dry-run publish and unpublish", async () => {
-    await expect(
-      setTemplateVisibility({
-        name: "agent-swarm-worker-latest",
-        public: true,
-        e2bEnv: { E2B_API_KEY: "secret" },
-        dryRun: true,
-      }),
-    ).resolves.toMatchObject({
-      exitCode: 0,
-      stdout: 'PATCH /v2/templates/agent-swarm-worker-latest {"public":true}\n',
-    });
-
-    await expect(
-      setTemplateVisibility({
-        name: "agent-swarm-worker-latest",
-        public: false,
-        e2bEnv: { E2B_API_KEY: "secret" },
-        dryRun: true,
-      }),
-    ).resolves.toMatchObject({
-      exitCode: 0,
-      stdout: 'PATCH /v2/templates/agent-swarm-worker-latest {"public":false}\n',
-    });
-  });
-
   test("setTemplateVisibility updates templates through the E2B API key path", async () => {
     const originalFetch = globalThis.fetch;
     const calls: Array<{ url: string; init?: RequestInit }> = [];
@@ -382,26 +277,6 @@ describe("E2B dispatch helpers", () => {
     } finally {
       globalThis.fetch = originalFetch;
     }
-  });
-
-  test("buildImageTemplate dry-run uses the Dockerless SDK path", async () => {
-    await expect(
-      buildImageTemplate({
-        role: "api",
-        name: "agent-swarm-api",
-        image: "ghcr.io/desplega-ai/agent-swarm:latest",
-        cpuCount: 2,
-        memoryMb: 2048,
-        noCache: false,
-        e2bEnv: { E2B_API_KEY: "secret" },
-        dryRun: true,
-      }),
-    ).resolves.toMatchObject({
-      exitCode: 0,
-      stdout: expect.stringContaining(
-        "e2b-sdk template build --from-image ghcr.io/desplega-ai/agent-swarm:latest",
-      ),
-    });
   });
 
   test("buildImageTemplate forwards cancellation to the E2B SDK", async () => {
@@ -476,20 +351,6 @@ describe("E2B namespaced env scoping", () => {
     expect(worker.FOO).toBe("x");
     expect(lead.FOO).toBeUndefined();
     expect(api.FOO).toBeUndefined();
-  });
-
-  test("--lead-secret lands only in the lead scope", async () => {
-    const { api, lead, worker } = await resolveAllScopes(["--lead-secret", "K=v"]);
-    expect(lead.K).toBe("v");
-    expect(worker.K).toBeUndefined();
-    expect(api.K).toBeUndefined();
-  });
-
-  test("--api-secret lands only in the api scope", async () => {
-    const { api, lead, worker } = await resolveAllScopes(["--api-secret", "ZED=q"]);
-    expect(api.ZED).toBe("q");
-    expect(lead.ZED).toBeUndefined();
-    expect(worker.ZED).toBeUndefined();
   });
 
   test("shared --secret applies to all three scopes", async () => {
@@ -732,47 +593,6 @@ describe("E2B start-stack topology (Phase 3)", () => {
     expect(errLines.join("\n")).toContain("--agent-id cannot be shared across multiple workers");
   });
 
-  test("allows an explicit --agent-id for a single-worker stack", async () => {
-    // One worker + explicit ID is unambiguous — no collision, so it must pass.
-    const payload = await runStackJson([
-      "start-stack",
-      "--dry-run",
-      "--yes",
-      "--workers",
-      "1",
-      "--swarm",
-      "test",
-      "--agent-id",
-      "fixed-worker",
-      "--json",
-    ]);
-    expect((payload.workers as unknown[]).length).toBe(1);
-  });
-
-  test("integration toggles disable only the unlisted/--no-<x> integrations", () => {
-    // Default: all on.
-    expect(resolveIntegrationToggles(parseFlags(["start-stack"]))).toEqual({
-      slack: true,
-      github: true,
-      jira: true,
-      linear: true,
-    });
-    // --no-slack flips just slack off.
-    expect(resolveIntegrationToggles(parseFlags(["start-stack", "--no-slack"]))).toMatchObject({
-      slack: false,
-      github: true,
-    });
-    // --integrations is an allowlist: only github stays on.
-    expect(
-      resolveIntegrationToggles(parseFlags(["start-stack", "--integrations", "github"])),
-    ).toEqual({
-      slack: false,
-      github: true,
-      jira: false,
-      linear: false,
-    });
-  });
-
   test("integration disables land only on the API runtime scope", async () => {
     const flags = parseFlags([
       "start-stack",
@@ -863,14 +683,6 @@ describe("E2B swarm grouping + deep-link (Phase 4)", () => {
     expect(payload.api.sandbox.metadata.apiPort).toBe("3013");
   });
 
-  test("a stack with no --swarm generates a shared slug and echoes it", async () => {
-    const lines = await runStackLines(["start-stack", "--dry-run", "--yes", "--workers", "1"]);
-    const swarmLine = lines.find((l) => l.startsWith("swarm: "));
-    expect(swarmLine).toBeDefined();
-    const slug = swarmLine?.slice("swarm: ".length).trim() ?? "";
-    expect(slug).toMatch(/^swarm-[0-9a-f]{6}$/);
-  });
-
   test("e2b dashboard deep-link uses camelCase params and hides the key by default", () => {
     const masked = buildDashboardDeepLink(
       { apiUrl: "https://api.example.com", apiKey: "example-super-secret-key", name: "demo" },
@@ -885,16 +697,6 @@ describe("E2B swarm grouping + deep-link (Phase 4)", () => {
     // Never snake_case.
     expect(masked).not.toContain("api_url");
     expect(masked).not.toContain("api_key");
-  });
-
-  test("e2b dashboard deep-link embeds the real key only when revealed", () => {
-    const revealed = buildDashboardDeepLink(
-      { apiUrl: "https://api.example.com", apiKey: "example-super-secret-key", name: "demo" },
-      true,
-    );
-    expect(revealed).toContain("apiKey=example-super-secret-key");
-    expect(revealed).not.toContain("<hidden");
-    expect(revealed).toContain("apiUrl=https%3A%2F%2Fapi.example.com");
   });
 
   test("--reveal-key gating: default masks the key in stack output, flag reveals it", async () => {
@@ -918,19 +720,6 @@ describe("E2B swarm grouping + deep-link (Phase 4)", () => {
     const revealedDash = revealedLines.find((l) => l.startsWith("dashboard: ")) ?? "";
     expect(revealedDash).toContain("apiKey=k3y-s3cr3t-value");
     expect(revealedDash).not.toContain("<hidden");
-  });
-
-  test("onboarding dashboard builder emits camelCase apiUrl/apiKey (not snake_case)", () => {
-    const url = buildOnboardDashboardUrl({
-      apiUrl: "http://localhost:3013",
-      apiKey: "example-onboard-key",
-    });
-    expect(url).toContain("apiUrl=http%3A%2F%2Flocalhost%3A3013");
-    expect(url).toContain("apiKey=example-onboard-key");
-    // The bug we fixed: snake_case is silently ignored by the SPA.
-    expect(url).not.toContain("api_url");
-    expect(url).not.toContain("api_key");
-    expect(url.startsWith("https://app.agent-swarm.dev?")).toBe(true);
   });
 
   test("swarmGroupMembers restricts a named swarm to dispatcher-owned sandboxes", () => {

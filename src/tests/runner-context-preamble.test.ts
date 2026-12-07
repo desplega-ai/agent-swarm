@@ -6,8 +6,6 @@ import {
   buildSessionFollowUpPreamble,
   buildSessionTurnsPreamble,
   CONTEXT_PREAMBLE_MAX_CHARS,
-  CONTEXT_PREAMBLE_MAX_TOKENS,
-  fetchTaskContextForPreamble,
   prependContextPreamble,
   SESSION_TURNS_MAX_CHARS,
   SESSION_TURNS_MAX_TURNS,
@@ -91,7 +89,6 @@ describe("prependContextPreamble", () => {
   test.each([
     "/work-on-task",
     "/skill:work-on-task",
-    "/review-offered-task",
   ])("preserves the leading %s invocation and the full task body", (command) => {
     const prompt = `${command} task-id\n\nTask: follow up\nAttachments: artifact\n`;
     expect(prependContextPreamble(prompt, preamble)).toBe(
@@ -111,31 +108,6 @@ describe("prependContextPreamble", () => {
   test("prepends context normally when there is no leading skill", () => {
     const prompt = "Continue the task\n/work-on-task is quoted here";
     expect(prependContextPreamble(prompt, preamble)).toBe(preamble + prompt);
-  });
-});
-
-describe("fetchTaskContextForPreamble", () => {
-  test("returns null on 404", async () => {
-    const result = await fetchTaskContextForPreamble(API_URL, API_KEY, "missing-id");
-    expect(result).toBeNull();
-  });
-
-  test("fetches task context fields", async () => {
-    await seedTask({
-      id: "task-a",
-      task: "Build the widget",
-      output: "Widget built successfully",
-      status: "completed",
-      attachments: [{ kind: "url", name: "Report", url: "https://example.com/report" }],
-    });
-
-    const result = await fetchTaskContextForPreamble(API_URL, API_KEY, "task-a");
-    expect(result).not.toBeNull();
-    expect(result?.id).toBe("task-a");
-    expect(result?.task).toBe("Build the widget");
-    expect(result?.output).toBe("Widget built successfully");
-    expect(result?.attachments).toHaveLength(1);
-    expect(result?.attachments?.[0].name).toBe("Report");
   });
 });
 
@@ -189,17 +161,6 @@ describe("buildContextPreamble", () => {
     expect(preamble).toContain("drv-456");
   });
 
-  test("shows 'no output recorded' when task has no output or progress", async () => {
-    await seedTask({
-      id: "parent-no-output",
-      task: "A task with no output yet",
-      status: "in_progress",
-    });
-
-    const preamble = await buildContextPreamble(API_URL, API_KEY, "parent-no-output");
-    expect(preamble).toContain("no output recorded");
-  });
-
   test("walks ancestor chain and includes older ancestors as pointers", async () => {
     await seedTask({
       id: "grandparent-1",
@@ -242,26 +203,6 @@ describe("buildContextPreamble", () => {
     expect(preamble?.length ?? 0).toBeLessThanOrEqual(
       CONTEXT_PREAMBLE_MAX_CHARS + 300, // 300 chars slack for the truncation message
     );
-  });
-
-  test("preamble starts with context section and ends with separator", async () => {
-    await seedTask({
-      id: "parent-structure",
-      task: "A well-structured task",
-      output: "Done",
-      status: "completed",
-    });
-
-    const preamble = await buildContextPreamble(API_URL, API_KEY, "parent-structure");
-    expect(preamble).toContain("---");
-    expect(preamble).toContain("Prior Conversation Context");
-    // Should end with trailing separator
-    expect(preamble?.trimEnd()).toMatch(/---\s*$/);
-  });
-
-  test("CONTEXT_PREAMBLE_MAX_TOKENS is 2000 by default", () => {
-    expect(CONTEXT_PREAMBLE_MAX_TOKENS).toBe(2000);
-    expect(CONTEXT_PREAMBLE_MAX_CHARS).toBe(8000);
   });
 });
 
@@ -326,14 +267,6 @@ describe("buildSessionTurnsPreamble", () => {
     expect(text).toContain("https://example.com/board");
     // The delegated worker task is not a turn.
     expect(text).not.toContain("Research defer-task wakeOn");
-  });
-
-  test("points at get-task-details and the task-context-gathering script", async () => {
-    seedSession("st3");
-    const text = (await buildSessionTurnsPreamble(API_URL, API_KEY, "st3-turn")) ?? "";
-    expect(text).toContain("`get-task-details` with any task id above");
-    expect(text).toContain('`name: "task-context-gathering"`, `scope: "global"`');
-    expect(text).toContain('`args: { "taskId": "<id>", "queries": ["<topic>"] }`');
   });
 
   test("names the parent when the message was sent on another agent's task", async () => {

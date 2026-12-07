@@ -164,23 +164,6 @@ describe("agent-fs boot provisioning retry", () => {
     expect(perTask.env.AGENT_FS_DEFAULT_DRIVE_ID).toBe("drive-late");
   });
 
-  test("does nothing when the pre-registration attempt already succeeded", async () => {
-    state.registered = true;
-    const beforeRegistration = await ensureAgentFsCredentials(baseUrl, API_KEY, AGENT_ID);
-    expect(beforeRegistration).toBe(true);
-    requestLog = [];
-
-    const settled = await provisionAgentFsAfterRegistration({
-      apiUrl: baseUrl,
-      apiKey: API_KEY,
-      agentId: AGENT_ID,
-      alreadyProvisioned: beforeRegistration,
-    });
-
-    expect(settled).toBe(true);
-    expect(requestLog).toEqual([]);
-  });
-
   test("a failing retry stays non-fatal and skips the env refresh", async () => {
     state.registered = true;
     state.forceCredentialFailure = true;

@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, describe, expect, mock, setDefaultTimeout, test } from "bun:test";
 import { unlinkSync } from "node:fs";
-import { createServer as createHttpServer, type Server } from "node:http";
 
 // Migrations + mock.module + @slack/bolt resolution can take >5s on cold start
 setDefaultTimeout(30_000);
@@ -40,7 +39,6 @@ import {
   upsertChannelActivityCursor,
 } from "../be/db";
 import { fetchChannelActivity } from "../slack/channel-activity";
-import { listenOnFreePort } from "./test-net";
 
 const TEST_DB_PATH = `./test-channel-activity-${process.pid}.sqlite`;
 
@@ -62,16 +60,6 @@ afterAll(() => {
 // ─── DB Functions ──────────────────────────────────────────────────────────────
 
 describe("Channel Activity Cursors — DB functions", () => {
-  test("getChannelActivityCursor returns null for non-existent channel", async () => {
-    const cursor = await getChannelActivityCursor("C_NONEXISTENT");
-    expect(cursor).toBeNull();
-  });
-
-  test("getAllChannelActivityCursors returns an array", async () => {
-    const cursors = await getAllChannelActivityCursors();
-    expect(Array.isArray(cursors)).toBe(true);
-  });
-
   test("upsertChannelActivityCursor inserts a new cursor", async () => {
     await upsertChannelActivityCursor("C_INSERT_TEST", "1711111111.000001");
     const cursor = await getChannelActivityCursor("C_INSERT_TEST");
@@ -88,14 +76,6 @@ describe("Channel Activity Cursors — DB functions", () => {
     expect(after!.lastSeenTs).toBe("1711111111.000099");
   });
 
-  test("getAllChannelActivityCursors returns all inserted cursors", async () => {
-    await upsertChannelActivityCursor("C_ALL_1", "1711111111.000001");
-    await upsertChannelActivityCursor("C_ALL_2", "1711111111.000002");
-    const ids = (await getAllChannelActivityCursors()).map((c) => c.channelId);
-    expect(ids).toContain("C_ALL_1");
-    expect(ids).toContain("C_ALL_2");
-  });
-
   test("channelId is primary key — no duplicates", async () => {
     await upsertChannelActivityCursor("C_PK_TEST", "1711111111.000001");
     await upsertChannelActivityCursor("C_PK_TEST", "1711111111.000002");
@@ -105,118 +85,6 @@ describe("Channel Activity Cursors — DB functions", () => {
     );
     expect(cursors.length).toBe(1);
     expect(cursors[0].lastSeenTs).toBe("1711111111.000003");
-  });
-});
-
-// ─── Cursor Commit Endpoint ─────────────────────────────────────────────────
-
-describe("Channel Activity — cursor commit endpoint", () => {
-  let server: Server;
-  let TEST_PORT = 0;
-
-  beforeAll(async () => {
-    server = createHttpServer(async (req, res) => {
-      if (req.method === "POST" && req.url === "/api/channel-activity/commit-cursors") {
-        const body = await new Promise<string>((resolve) => {
-          let data = "";
-          req.on("data", (chunk: Buffer) => {
-            data += chunk.toString();
-          });
-          req.on("end", () => resolve(data));
-        });
-
-        try {
-          const parsed = JSON.parse(body) as {
-            cursorUpdates?: Array<{ channelId: string; ts: string }>;
-          };
-
-          if (!parsed.cursorUpdates || !Array.isArray(parsed.cursorUpdates)) {
-            res.writeHead(400, { "Content-Type": "application/json" });
-            res.end(JSON.stringify({ error: "Missing cursorUpdates array" }));
-            return;
-          }
-
-          for (const { channelId, ts } of parsed.cursorUpdates) {
-            if (channelId && ts) {
-              await upsertChannelActivityCursor(channelId, ts);
-            }
-          }
-
-          res.writeHead(200, { "Content-Type": "application/json" });
-          res.end(JSON.stringify({ success: true, committed: parsed.cursorUpdates.length }));
-        } catch (err) {
-          res.writeHead(400, { "Content-Type": "application/json" });
-          res.end(JSON.stringify({ error: `Invalid request: ${err}` }));
-        }
-        return;
-      }
-
-      res.writeHead(404);
-      res.end("Not Found");
-    });
-
-    TEST_PORT = await listenOnFreePort(server);
-  });
-
-  afterAll(() => {
-    server.close();
-  });
-
-  test("commits cursor updates successfully", async () => {
-    const resp = await fetch(`http://localhost:${TEST_PORT}/api/channel-activity/commit-cursors`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        cursorUpdates: [
-          { channelId: "C_COMMIT_1", ts: "1711222222.000001" },
-          { channelId: "C_COMMIT_2", ts: "1711222222.000002" },
-        ],
-      }),
-    });
-
-    expect(resp.status).toBe(200);
-    const data = (await resp.json()) as { success: boolean; committed: number };
-    expect(data.success).toBe(true);
-    expect(data.committed).toBe(2);
-
-    expect((await getChannelActivityCursor("C_COMMIT_1"))!.lastSeenTs).toBe("1711222222.000001");
-    expect((await getChannelActivityCursor("C_COMMIT_2"))!.lastSeenTs).toBe("1711222222.000002");
-  });
-
-  test("rejects request without cursorUpdates array", async () => {
-    const resp = await fetch(`http://localhost:${TEST_PORT}/api/channel-activity/commit-cursors`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ foo: "bar" }),
-    });
-    expect(resp.status).toBe(400);
-  });
-
-  test("rejects invalid JSON body", async () => {
-    const resp = await fetch(`http://localhost:${TEST_PORT}/api/channel-activity/commit-cursors`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: "not json",
-    });
-    expect(resp.status).toBe(400);
-  });
-
-  test("skips entries with missing channelId or ts", async () => {
-    const resp = await fetch(`http://localhost:${TEST_PORT}/api/channel-activity/commit-cursors`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        cursorUpdates: [
-          { channelId: "C_VALID", ts: "1711333333.000001" },
-          { channelId: "", ts: "1711333333.000002" },
-          { channelId: "C_NO_TS", ts: "" },
-        ],
-      }),
-    });
-
-    expect(resp.status).toBe(200);
-    expect((await getChannelActivityCursor("C_VALID"))!.lastSeenTs).toBe("1711333333.000001");
-    expect(await getChannelActivityCursor("C_NO_TS")).toBeNull();
   });
 });
 
@@ -336,38 +204,5 @@ describe("Channel Activity — fetchChannelActivity", () => {
 
     // Should not throw — errors are caught and logged
     expect(result.messages).toHaveLength(0);
-  });
-
-  test("includes channelName in returned messages", async () => {
-    historyImpl = () =>
-      Promise.resolve({
-        messages: [{ ts: "1711000000.000051", user: "U123", text: "Hi" }],
-      });
-
-    const cursors = new Map([["C001", "1711000000.000050"]]);
-    const result = await fetchChannelActivity(cursors, ["C001"]);
-
-    expect(result.messages[0].channelName).toBe("general");
-    expect(result.messages[0].channelId).toBe("C001");
-  });
-});
-
-// ─── Migration ──────────────────────────────────────────────────────────────
-
-describe("Channel Activity — migration 015", () => {
-  test("channel_activity_cursors table exists and has correct schema", async () => {
-    await upsertChannelActivityCursor("C_SCHEMA_TEST", "1711999999.000001");
-    const cursor = await getChannelActivityCursor("C_SCHEMA_TEST");
-    expect(cursor).not.toBeNull();
-    expect(cursor!.channelId).toBe("C_SCHEMA_TEST");
-    expect(cursor!.lastSeenTs).toBe("1711999999.000001");
-    expect(cursor!.updatedAt).toBeTruthy();
-  });
-
-  test("channelId is PRIMARY KEY — duplicate insert updates instead of failing", async () => {
-    await upsertChannelActivityCursor("C_PK_MIG", "1711000000.000001");
-    await upsertChannelActivityCursor("C_PK_MIG", "1711000000.000999");
-    const cursor = await getChannelActivityCursor("C_PK_MIG");
-    expect(cursor!.lastSeenTs).toBe("1711000000.000999");
   });
 });

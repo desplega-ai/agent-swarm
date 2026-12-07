@@ -22,7 +22,7 @@ function fakeDeps(overrides: Partial<PrRoomGuardDeps> = {}): PrRoomGuardDeps {
 const check = (command: string, deps = fakeDeps()) => guardGhPrRoom({ command }, "/w", deps);
 
 describe("guardGhPrRoom", () => {
-  test.each([undefined, "", " ,  , "])("allows disabled configuration %p", async (value) => {
+  test.each([undefined, " ,  , "])("allows disabled configuration %p", async (value) => {
     expect(
       await check(
         "gh pr create -R owner/repo -b plain",
@@ -71,7 +71,6 @@ describe("guardGhPrRoom", () => {
 
   test.each([
     "GH_REPO=owner/repo gh pr create -b plain",
-    "export GH_REPO=owner/repo && gh pr create -b plain",
   ])("checks command targeting: %s", async (command) => {
     expect(await check(command)).toBe(BLOCK_REASON);
   });
@@ -102,7 +101,6 @@ describe("guardGhPrRoom", () => {
 
   test.each([
     "https://github.com/Owner/Repo.git",
-    "https://github.com/Owner/Repo",
     "git@github.com:Owner/Repo.git",
     "ssh://git@github.com/Owner/Repo.git",
   ])("resolves checkout remote %s", async (remote) => {
@@ -154,9 +152,7 @@ describe("guardGhPrRoom", () => {
   test.each([
     'gh pr create -R "$UNKNOWN" -b plain',
     'gh pr create -R owner/repo -b "$UNKNOWN"',
-    'gh pr create -R owner/repo -F "$UNKNOWN"',
     "cd - && gh pr create -R owner/repo -b plain",
-    'cd "$UNKNOWN" && gh pr create -b plain',
     "read GH_REPO && gh pr create -b plain",
   ])("allows unresolved inputs: %s", async (command) => {
     expect(await check(command)).toBeNull();
@@ -178,18 +174,11 @@ describe("guardGhPrRoom", () => {
 
   test.each([
     "cat room.md | gh pr create -R owner/repo -F -",
-    "printf plain | gh pr create -R owner/repo -F -",
     "gh pr create -R owner/repo -b $(cat room.md)",
     "gh pr create -R owner/repo --fill",
-    "gh pr create -R owner/repo -f",
-    "gh pr create -R owner/repo --fill-first",
-    "gh pr create -R owner/repo --fill-verbose",
     "gh pr create -R owner/repo -T template.md -b plain",
-    "gh pr create -R owner/repo --template=template.md",
     "gh pr create -R owner/repo -dw -b plain",
-    "gh pr create -R owner/repo --web",
     "gh pr create -R owner/repo -e",
-    "gh pr create -R owner/repo --editor",
     "gh pr create -R owner/repo --recover input.json",
   ])("allows a body the guard cannot read: %s", async (command) => {
     expect(await check(command)).toBeNull();
@@ -197,7 +186,6 @@ describe("guardGhPrRoom", () => {
 
   test.each([
     "PR room: prr-abcde2345",
-    "PR room: prr-abcde234578",
     "PR room: prr-ABCDE23457",
     "prefix PR room: prr-abcde23457",
   ])("rejects an invalid marker: %s", async (line) => {

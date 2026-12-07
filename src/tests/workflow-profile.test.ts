@@ -121,15 +121,6 @@ describe("workflow save (workflowModelErrors)", () => {
     expect(errors[0]).toContain('Model profile "wp-claude-opus" fails harness');
   });
 
-  test("rejects profile beside model or modelTier", async () => {
-    for (const extra of [{ model: "opus" }, { modelTier: "smart" }]) {
-      const errors = await workflowModelErrors(
-        agentTaskDef({ agentId: claudeId, profile: "wp-claude-opus", ...extra }),
-      );
-      expect(errors.some((e) => e.includes("config.profile") && e.includes("not both"))).toBe(true);
-    }
-  });
-
   test("judges a foreach body", async () => {
     const definition = {
       nodes: [

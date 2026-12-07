@@ -16,7 +16,7 @@ export const VcsConfigSchema = z.object({
   prNumber: z.number().optional(),
 });
 
-export const VcsOutputSchema = z.object({
+const VcsOutputSchema = z.object({
   url: z.string(),
   id: z.union([z.string(), z.number()]),
 });

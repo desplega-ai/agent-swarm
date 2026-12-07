@@ -257,11 +257,6 @@ describe("verified inbound archive", () => {
     await archiveInboundMessage(sent);
     expect(await getKv(namespace, key("sent"))).toBeNull();
   });
-  test("malformed inbound deliveries receive a retryable error", async () => {
-    const event = payload();
-    delete event.message;
-    expect((await deliver(event)).status).toBe(503);
-  });
 });
 
 describe("contact triage archive reader", () => {

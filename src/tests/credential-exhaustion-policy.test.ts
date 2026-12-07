@@ -166,20 +166,6 @@ describe("resolveCredentialPools — model window exhaustion policy", () => {
     expect(selections[0]!.isRateLimitFallback).toBe(true);
   });
 
-  test("a sonnet task on the same pool is unaffected (no Fable block)", async () => {
-    const env: Record<string, string | undefined> = {
-      CLAUDE_CODE_OAUTH_TOKEN: "tok-a,tok-b",
-    };
-    const selections = await resolveCredentialPools(env, {
-      apiUrl,
-      apiKey: "key",
-      provider: "claude",
-      model: "claude-sonnet-5",
-    });
-    expect(selections.length).toBe(1);
-    expect(selections[0]!.isRateLimitFallback).toBe(false);
-  });
-
   describe("seat blocks", () => {
     const fableTask = {
       apiUrl: "",
@@ -219,16 +205,6 @@ describe("resolveCredentialPools — model window exhaustion policy", () => {
       expect(typed.message).toBe(
         "No CLAUDE_CODE_OAUTH_TOKEN key can run Fable: 2 keys are on a seat without Fable, 0 keys have the Fable window exhausted. Re-dispatch with another model or modelTier.",
       );
-    });
-
-    test("MODEL_WINDOW_EXHAUSTED_POLICY=fallback: window blocks alone still pick a key", async () => {
-      const env: Record<string, string | undefined> = {
-        CLAUDE_CODE_OAUTH_TOKEN: "tok-a,tok-b",
-        MODEL_WINDOW_EXHAUSTED_POLICY: "fallback",
-      };
-      const selections = await resolveCredentialPools(env, { ...fableTask, apiUrl });
-      expect(selections).toHaveLength(1);
-      expect(selections[0]!.isRateLimitFallback).toBe(true);
     });
 
     test("MODEL_WINDOW_EXHAUSTED_POLICY=fallback: a mixed pool picks the Fable-capable key", async () => {

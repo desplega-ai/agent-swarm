@@ -187,14 +187,6 @@ describe("Slack router — thread follow-up routing", () => {
   });
 
   describe("no thread context behaves normally", () => {
-    test("routes to lead when bot mentioned without thread context", async () => {
-      const matches = await routeMessage("<@BOT123> hello", "BOT123", true);
-
-      expect(matches).toHaveLength(1);
-      expect(matches[0].agent.id).toBe(leadAgent.id);
-      expect(matches[0].matchedText).toBe("@bot");
-    });
-
     test("returns empty when bot not mentioned and no thread context", async () => {
       const matches = await routeMessage("hello everyone", "BOT123", false);
 

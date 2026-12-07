@@ -553,7 +553,7 @@ function sendNudge(pi: Parameters<ExtensionFactory>[0], text: string): void {
 }
 
 /** Tool name → schema group: swarm tools, other MCP servers, pi built-ins. */
-export function piToolGroups(
+function piToolGroups(
   tools: ReadonlyArray<{ name: string; namespace?: { name: string } }>,
 ): Map<string, HookToolGroup> {
   const groups = new Map<string, HookToolGroup>();

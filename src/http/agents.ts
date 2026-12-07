@@ -416,7 +416,7 @@ function withListExtras<T extends Agent>(
  * The agents whose name, role or id contains `q` (case-insensitive), at most
  * `limit` of them. A swarm has tens of agents, so filtering loaded rows is cheap.
  */
-export function searchAgents<T extends { id: string; name: string; role?: string | null }>(
+function searchAgents<T extends { id: string; name: string; role?: string | null }>(
   agents: T[],
   q: string | undefined,
   limit: number | undefined,

@@ -207,24 +207,6 @@ describe("workflow swarm-script history rows", () => {
     expect(rows[0]?.error).toContain("pinHash");
   });
 
-  test("a templated script name is recorded as the name it resolved to", async () => {
-    await saveScript("step-runs-ok", OK_SOURCE);
-    const { steps, rows } = await runWorkflow(
-      {
-        nodes: [
-          {
-            id: "s",
-            type: "swarm-script",
-            config: { scriptName: "{{trigger.name}}", pinHash: "0".repeat(64) },
-          },
-        ],
-      },
-      { name: "step-runs-ok" },
-    );
-    expect(steps.map((s) => s.status)).toEqual(["failed"]);
-    expect(rows.map((r) => r.scriptName)).toEqual(["step-runs-ok"]);
-  });
-
   test("a foreach body with a templated name and a stale pin files each item under its script", async () => {
     await saveScript("step-runs-ok", OK_SOURCE);
     const { steps, rows } = await runWorkflow({

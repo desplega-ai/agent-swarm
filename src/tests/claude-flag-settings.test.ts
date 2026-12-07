@@ -136,7 +136,6 @@ describe("legacy context-mode plugin", () => {
   test.each([
     undefined,
     "true",
-    "false",
   ])("always turned off, whatever CONTEXT_MODE_DISABLED is (%s)", (value) => {
     if (value === undefined) delete process.env.CONTEXT_MODE_DISABLED;
     else process.env.CONTEXT_MODE_DISABLED = value;

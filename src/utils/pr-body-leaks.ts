@@ -45,7 +45,7 @@ export type LeakCategory =
  * decide on the QA convention. The repo review guidance asks for "durable
  * copies: thoughts/<agent-id>/..." lines next to QA evidence embeds.
  */
-export const AGENT_FS_PATH_RULE_ENABLED = false;
+const AGENT_FS_PATH_RULE_ENABLED = false;
 
 type LeakRule = {
   category: LeakCategory;
@@ -61,7 +61,7 @@ const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const CHAT = String.raw`(?<![\w/.-])(?:Slack|DMs?|direct message|private (?:chat|message))(?![\w-]|\.\w)`;
 const SPEECH = String.raw`(?::|\b(?:said|says|wrote|writes|asked|asks|verbatim)\b)`;
 
-export const LEAK_RULES: readonly LeakRule[] = [
+const LEAK_RULES: readonly LeakRule[] = [
   {
     // Channel, DM, group and user ids: C0AR967K0KZ, D0A..., U0A...
     category: "slack-id",

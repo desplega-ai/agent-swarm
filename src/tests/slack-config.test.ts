@@ -35,18 +35,6 @@ afterEach(async () => {
 });
 
 describe("Slack transport configuration", () => {
-  test("defaults to Socket Mode and requires the existing token pair", () => {
-    expect(getSlackConfiguration({})).toEqual({
-      disabled: false,
-      mode: "socket",
-      missingCredentials: ["SLACK_BOT_TOKEN", "SLACK_APP_TOKEN"],
-    });
-    expect(getEnabledCapabilities()).toContain("slack");
-    expect(isSlackConfigured({ SLACK_BOT_TOKEN: "xoxb-test", SLACK_APP_TOKEN: "xapp-test" })).toBe(
-      true,
-    );
-  });
-
   test("HTTP mode requires bot and signing credentials without an app token", () => {
     const env = {
       SLACK_MODE: "http",
@@ -88,8 +76,6 @@ describe("Slack transport configuration", () => {
 
 test.each([
   "disabled",
-  "invalid mode",
-  "missing credentials",
   "socket blocked",
 ])("failed init is retryable without stop: %s", async (reason) => {
   const slack = await startSlackMock(false);

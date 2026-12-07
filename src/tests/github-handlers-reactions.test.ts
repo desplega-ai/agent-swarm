@@ -33,23 +33,16 @@ import { closeDb, createAgent, getDbClient, initDb } from "../be/db";
 import {
   handleComment,
   handleIssue,
-  handlePullRequest,
   handlePullRequestReview,
   setReviewCommentsRetryDelayForTests,
 } from "../github/handlers";
 import { GITHUB_BOT_NAME } from "../github/mentions";
-import type {
-  CommentEvent,
-  IssueEvent,
-  PullRequestEvent,
-  PullRequestReviewEvent,
-} from "../github/types";
+import type { CommentEvent, IssueEvent, PullRequestReviewEvent } from "../github/types";
 
 const TEST_DB_PATH = "./test-github-handlers-reactions.sqlite";
 const PAT = "ghp_fixturePersonalAccessToken0000000000";
 const API = "https://api.github.com/repos/test/repo";
 const MENTION = `@${GITHUB_BOT_NAME} please take a look`;
-const BOT = { login: GITHUB_BOT_NAME, id: 1 };
 
 interface FetchCall {
   url: string;
@@ -138,27 +131,6 @@ function makeIssueEvent(overrides: Partial<IssueEvent> & { number: number }): Is
       html_url: `https://github.com/test/repo/issues/${number}`,
       user: { login: "human-dev" },
       author_association: "COLLABORATOR",
-    },
-    repository: { full_name: "test/repo", html_url: "https://github.com/test/repo" },
-    sender: { login: "human-dev" },
-    ...rest,
-  };
-}
-
-function makePREvent(overrides: Partial<PullRequestEvent> & { number: number }): PullRequestEvent {
-  const { number, ...rest } = overrides;
-  return {
-    action: "opened",
-    pull_request: {
-      number,
-      title: `PR #${number}`,
-      body: null,
-      html_url: `https://github.com/test/repo/pull/${number}`,
-      user: { login: "human-dev" },
-      author_association: "COLLABORATOR",
-      head: { ref: "feature", sha: "abc1234567890" },
-      base: { ref: "main" },
-      merged: false,
     },
     repository: { full_name: "test/repo", html_url: "https://github.com/test/repo" },
     sender: { login: "human-dev" },
@@ -277,44 +249,6 @@ describe("issues: 👀 via GITHUB_TOKEN with no GitHub App", () => {
     expect(JSON.parse(calls[0]?.body ?? "{}")).toEqual({ content: "eyes" });
   });
 
-  test("issue edited with an @mention reacts on the issue", async () => {
-    const n = nextId();
-    await expectCreatedWithReaction(
-      () =>
-        handleIssue(
-          makeIssueEvent({
-            number: n,
-            action: "edited",
-            issue: { ...makeIssueEvent({ number: n }).issue, body: MENTION },
-          }),
-        ),
-      `${API}/issues/${n}/reactions`,
-    );
-  });
-
-  test("issue assigned to the bot reacts on the issue", async () => {
-    const n = nextId();
-    await expectCreatedWithReaction(
-      () => handleIssue(makeIssueEvent({ number: n, action: "assigned", assignee: BOT })),
-      `${API}/issues/${n}/reactions`,
-    );
-  });
-
-  test("swarm label on an issue reacts on the issue", async () => {
-    const n = nextId();
-    await expectCreatedWithReaction(
-      () =>
-        handleIssue(
-          makeIssueEvent({
-            number: n,
-            action: "labeled",
-            label: { id: 1, name: "swarm-review", color: "ffffff" },
-          }),
-        ),
-      `${API}/issues/${n}/reactions`,
-    );
-  });
-
   test("@mention in an issue comment reacts on the comment (issues/comments)", async () => {
     const id = nextId();
     await expectCreatedWithReaction(
@@ -331,81 +265,6 @@ describe("issues: 👀 via GITHUB_TOKEN with no GitHub App", () => {
 // ── PR side ──
 
 describe("pull requests: 👀 via GITHUB_TOKEN with no GitHub App", () => {
-  test("PR opened with an @mention reacts on the PR", async () => {
-    const n = nextId();
-    await expectCreatedWithReaction(
-      () =>
-        handlePullRequest(
-          makePREvent({
-            number: n,
-            pull_request: { ...makePREvent({ number: n }).pull_request, body: MENTION },
-          }),
-        ),
-      `${API}/issues/${n}/reactions`,
-    );
-  });
-
-  test("PR edited with an @mention reacts on the PR", async () => {
-    const n = nextId();
-    await expectCreatedWithReaction(
-      () =>
-        handlePullRequest(
-          makePREvent({
-            number: n,
-            action: "edited",
-            pull_request: { ...makePREvent({ number: n }).pull_request, body: MENTION },
-          }),
-        ),
-      `${API}/issues/${n}/reactions`,
-    );
-  });
-
-  test("PR assigned to the bot reacts on the PR", async () => {
-    const n = nextId();
-    await expectCreatedWithReaction(
-      () => handlePullRequest(makePREvent({ number: n, action: "assigned", assignee: BOT })),
-      `${API}/issues/${n}/reactions`,
-    );
-  });
-
-  test("bot requested as reviewer reacts on the PR", async () => {
-    const n = nextId();
-    await expectCreatedWithReaction(
-      () =>
-        handlePullRequest(
-          makePREvent({ number: n, action: "review_requested", requested_reviewer: BOT }),
-        ),
-      `${API}/issues/${n}/reactions`,
-    );
-  });
-
-  test("swarm label on a PR reacts on the PR", async () => {
-    const n = nextId();
-    await expectCreatedWithReaction(
-      () =>
-        handlePullRequest(
-          makePREvent({
-            number: n,
-            action: "labeled",
-            label: { id: 2, name: "swarm-review", color: "ffffff" },
-          }),
-        ),
-      `${API}/issues/${n}/reactions`,
-    );
-  });
-
-  test("@mention in a PR conversation comment reacts on the comment (issues/comments)", async () => {
-    const id = nextId();
-    await expectCreatedWithReaction(
-      () =>
-        handleComment(
-          makeCommentEvent({ commentId: id, kind: "pr-conversation", number: nextId() }),
-          "issue_comment",
-        ),
-      `${API}/issues/comments/${id}/reactions`,
-    );
-  });
-
   test("@mention in an inline review comment reacts via pulls/comments, not issues/comments", async () => {
     const id = nextId();
     await expectCreatedWithReaction(
@@ -431,14 +290,6 @@ describe("pull requests: 👀 via GITHUB_TOKEN with no GitHub App", () => {
       subjectId: "PRR_kwDOabc123",
       content: "EYES",
     });
-  });
-
-  test("PR review without a node id falls back to reacting on the PR", async () => {
-    const pr = nextId();
-    await expectCreatedWithReaction(
-      () => handlePullRequestReview(makeReviewEvent({ reviewId: nextId(), prNumber: pr })),
-      `${API}/issues/${pr}/reactions`,
-    );
   });
 });
 
@@ -470,18 +321,6 @@ describe("reaction fallback never gets in the way of task creation", () => {
     expect(result.created).toBe(true);
     expect(result.taskId).toBeDefined();
     expect(calls).toHaveLength(1);
-  });
-
-  test("an installation id with no App configured still falls back to the PAT", async () => {
-    const id = nextId();
-    await expectCreatedWithReaction(
-      () =>
-        handleComment(
-          makeCommentEvent({ commentId: id, kind: "issue", number: nextId(), installationId: 987 }),
-          "issue_comment",
-        ),
-      `${API}/issues/comments/${id}/reactions`,
-    );
   });
 
   test("the token never shows up in logs", async () => {

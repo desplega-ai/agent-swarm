@@ -494,7 +494,7 @@ export const SWARM_TOOL_NAMESPACE = { name: "agent-swarm" } as const;
  * adapter traits (which pick the prompt's tool-discovery line) and
  * `createSession`, so the prompt and the session always agree.
  */
-export function isPiToolDeferralEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+function isPiToolDeferralEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   return parseEnvFlag(env.PI_TOOL_DEFERRAL, true);
 }
 
@@ -503,7 +503,7 @@ export function isPiToolDeferralEnabled(env: NodeJS.ProcessEnv = process.env): b
  * scripts call tools) next to the declared tools, on every pi session.
  * Off by default.
  */
-export function isPiCodemodeEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+function isPiCodemodeEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   return parseEnvFlag(env.PI_CODEMODE, false);
 }
 
@@ -524,7 +524,7 @@ export function isPiCodemodeModelsEnabled(env: NodeJS.ProcessEnv = process.env):
  * set Claude also keeps out of ToolSearch, plus any tool the server preloads
  * for this task through `_meta["anthropic/alwaysLoad"]` (task tool manifests).
  */
-export function isCoreSwarmTool(tool: McpTool): boolean {
+function isCoreSwarmTool(tool: McpTool): boolean {
   return CORE_TOOLS.has(tool.name) || tool._meta?.["anthropic/alwaysLoad"] === true;
 }
 
@@ -1116,9 +1116,7 @@ function extractTextContent(content: unknown): string {
  * the session-log row renders through the same path as Claude's. Redacted or
  * empty blocks are dropped.
  */
-export function extractPiThinkingBlocks(
-  message: unknown,
-): Array<{ type: "thinking"; thinking: string }> {
+function extractPiThinkingBlocks(message: unknown): Array<{ type: "thinking"; thinking: string }> {
   if (!message || typeof message !== "object") return [];
   const msg = message as { role?: string; content?: unknown };
   if (msg.role !== "assistant" || !Array.isArray(msg.content)) return [];

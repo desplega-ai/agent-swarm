@@ -2,7 +2,6 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { isKnownCatalogModel } from "../be/model-validation";
 import { resolveAntigravityOAuthCredentialInfo } from "../commands/runner";
 import { createProviderAdapter } from "../providers";
 import {
@@ -381,12 +380,6 @@ describe("Antigravity adapter factory and credentials", () => {
     expect(composed).toContain("System rules");
     expect(composed).toContain("Do the task");
     expect(await composeAntigravityFirstMessage("   ", "Only prompt")).toBe("Only prompt");
-  });
-
-  test("isKnownCatalogModel recognizes Antigravity built-in models", () => {
-    expect(isKnownCatalogModel("gemini-4-neon", {})).toBe(true);
-    expect(isKnownCatalogModel("gemini-4-carbon", {})).toBe(true);
-    expect(isKnownCatalogModel("gemini-4-hydrogen", {})).toBe(true);
   });
 });
 

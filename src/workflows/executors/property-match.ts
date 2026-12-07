@@ -23,7 +23,7 @@ const ConditionResultSchema = z.object({
   passed: z.boolean(),
 });
 
-export const PropertyMatchOutputSchema = z.object({
+const PropertyMatchOutputSchema = z.object({
   passed: z.boolean(),
   results: z.array(ConditionResultSchema),
 });

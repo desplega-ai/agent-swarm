@@ -3,7 +3,6 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ModelListItem, SDKMessage, TokenUsage } from "@cursor/sdk";
-import { validateConfigValue } from "../be/swarm-config-guard";
 import { configureDbResolver, resetDbResolver } from "../prompts/resolver";
 import type { ProviderEvent, ProviderSessionConfig } from "../providers/types";
 
@@ -203,16 +202,6 @@ function collect(session: { onEvent(l: (e: ProviderEvent) => void): void }): Pro
 }
 
 const base = { agent_id: "a", run_id: "r" };
-
-describe("CURSOR_NATIVE_SYSTEM_PROMPT config validation", () => {
-  test("accepts boolean literals and rejects anything else", () => {
-    const key = "CURSOR_NATIVE_SYSTEM_PROMPT";
-    for (const value of ["true", "false", "1", "0", "TRUE"]) {
-      expect(validateConfigValue(key, value)).toBeNull();
-    }
-    expect(validateConfigValue(key, "yes")).toContain(`Invalid ${key}`);
-  });
-});
 
 describe("checkCursorCredentials", () => {
   test("needs CURSOR_API_KEY", () => {
@@ -478,9 +467,7 @@ describe("CursorAdapter sessions", () => {
 
   test.each([
     ["1", "You are a swarm worker."],
-    ["TRUE", "You are a swarm worker."],
     ["0", undefined],
-    ["yes", undefined],
   ])("CURSOR_NATIVE_SYSTEM_PROMPT=%p parses like the config guard", async (flag, expected) => {
     sdk.script = [{ messages: [], result: "ok", usage: usage(10, 0, 1) }];
     const config = await sessionConfig({

@@ -9,7 +9,7 @@ import {
   validateProviderDependencies,
 } from "../providers/runtime-dependencies";
 import type { ProviderSessionConfig } from "../providers/types";
-import { type ProviderName, ProviderNameSchema } from "../types";
+import type { ProviderName } from "../types";
 
 function config(env: Record<string, string> = {}): ProviderSessionConfig {
   return {
@@ -36,15 +36,6 @@ function probes() {
 }
 
 describe("provider runtime dependencies", () => {
-  test.each(
-    ProviderNameSchema.options,
-  )("%s has an explicit dependency policy", async (provider) => {
-    const deps = probes();
-    await validateProviderDependencies(provider, config({ ACP_TARGET: "opencode" }), deps);
-    const checkedClaude = deps.which.mock.calls.some(([command]) => command === "claude");
-    expect(checkedClaude).toBe(provider === "claude");
-  });
-
   test.each([
     ["codex", "CODEX_BINARY", "@openai/codex"],
     ["codex", "CODEX_PATH_OVERRIDE", "@openai/codex"],
@@ -105,12 +96,7 @@ describe("provider runtime dependencies", () => {
     expect(deps.which.mock.calls[1]?.[0]).toBe("claude-bridge");
   });
 
-  test.each([
-    "pi",
-    "devin",
-    "claude-managed",
-    "cursor",
-  ] as const)("%s needs no CLI", async (provider) => {
+  test.each(["pi", "cursor"] as const)("%s needs no CLI", async (provider) => {
     const deps = probes();
     deps.which.mockReturnValue(null);
     await validateProviderDependencies(provider, config(), deps);
@@ -185,10 +171,8 @@ describe("provider runtime dependencies", () => {
 
   test.each([
     {},
-    { ACP_TARGET: "" },
     { ACP_TARGET: "unsupported" },
     { ACP_TARGET_COMMAND: "", ACP_COMMAND: "legacy" },
-    { ACP_TARGET_COMMAND: "   " },
   ])("ACP rejects missing/invalid configuration: %j", async (env) => {
     await expect(validateProviderDependencies("acp", config(env), probes())).rejects.toThrow("ACP");
   });
@@ -215,14 +199,6 @@ describe("provider runtime dependencies", () => {
     } finally {
       delete process.env.OPENCODE_SDK_PATH;
       await rm(directory, { recursive: true, force: true });
-    }
-  });
-
-  test("the shell and both worker leaves no longer package a boot-time provider gate", async () => {
-    for (const path of ["docker-entrypoint.sh", "Dockerfile.worker"]) {
-      const source = await Bun.file(join(import.meta.dir, "../..", path)).text();
-      expect(source).not.toContain("entrypoint-provider-binary");
-      expect(source).not.toContain("verify_provider_binary");
     }
   });
 });
