@@ -770,8 +770,9 @@ function EditScheduleDialog({
       ...(scheduleType === "cron"
         ? { cronExpression, intervalMs: null }
         : { intervalMs: intervalMinutes * 60000, cronExpression: null }),
-      description: description || null,
-      taskType: taskType || null,
+      // The update API takes no null here; "" clears them.
+      description,
+      taskType,
       tags: tagList,
       priority,
       targetAgentId: targetAgentId || null,
