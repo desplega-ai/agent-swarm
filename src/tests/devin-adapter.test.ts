@@ -443,6 +443,21 @@ describe("Polling loop — error and poll failures", () => {
     const stderrEvents = events.filter((e) => e.type === "raw_stderr");
     expect(stderrEvents.length).toBeGreaterThanOrEqual(1);
   });
+
+  test("a 401 poll settles with poll_failure on the first error", async () => {
+    pollErrorResponse = { status: 401, body: JSON.stringify({ error: "unauthorized" }) };
+    pollErrorCount = 20;
+
+    const adapter = new DevinAdapter();
+    const { events, result } = await runUntilSettled(adapter, testConfig());
+
+    expect(result.isError).toBe(true);
+    expect(result.failureReason).toContain("non-retryable error");
+    const pollErrors = events.filter(
+      (e) => e.type === "raw_stderr" && e.content.includes("Poll error"),
+    );
+    expect(pollErrors).toHaveLength(1);
+  });
 });
 
 describe("DevinAdapter.canResume", () => {
