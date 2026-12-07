@@ -51,8 +51,9 @@ export function toProviderError(error: unknown): ProviderError {
   if (name === "AbortError") return { kind: "cancelled", message, cause: error };
   if (name === "TimeoutError")
     return { kind: "transient", reason: "timeout", message, cause: error };
-  if (error instanceof HttpStatusError) {
-    const { status } = error;
+  // Any thrown error with an HTTP status counts (HttpStatusError, the MCP client's errors).
+  const status = (error as { status?: unknown } | null)?.status;
+  if (typeof status === "number" && status >= 400) {
     if (status === 401 || status === 403) {
       return { kind: "permanent", reason: "auth", message, status, cause: error };
     }
@@ -79,6 +80,18 @@ export async function toResult<T>(fn: () => Promise<T>): Promise<Result<T, Provi
   }
 }
 
+/** Settles with `fn`, or rejects with `signal.reason` as soon as `signal` aborts (even if `fn` ignores it). */
+function raceAbort<T>(fn: (signal: AbortSignal) => Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    if (signal.aborted) return reject(signal.reason);
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+    fn(signal)
+      .then(resolve, reject)
+      .finally(() => signal.removeEventListener("abort", onAbort));
+  });
+}
+
 /**
  * Rejects with a `TimeoutError` after `ms`, or with the abort reason when
  * `signal` aborts first. `fn` gets the combined signal so it can stop its work.
@@ -89,15 +102,7 @@ export function withTimeout<T>(
   signal?: AbortSignal,
 ): Promise<T> {
   const timeout = AbortSignal.timeout(ms);
-  const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
-  return new Promise<T>((resolve, reject) => {
-    if (combined.aborted) return reject(combined.reason);
-    const onAbort = () => reject(combined.reason);
-    combined.addEventListener("abort", onAbort, { once: true });
-    fn(combined)
-      .then(resolve, reject)
-      .finally(() => combined.removeEventListener("abort", onAbort));
-  });
+  return raceAbort(fn, signal ? AbortSignal.any([signal, timeout]) : timeout);
 }
 
 export interface RetryOptions {
@@ -107,7 +112,7 @@ export interface RetryOptions {
   maxDelayMs?: number;
   /** Per-attempt timeout; a timed-out attempt is transient and retried. */
   timeoutMs?: number;
-  /** Aborting stops the current attempt's timeout race and any pending backoff. */
+  /** Aborting before or during an attempt, or during a backoff, returns `cancelled` at once. */
   signal?: AbortSignal;
   onRetry?: (error: ProviderError, attempt: number, delayMs: number) => void;
 }
@@ -141,8 +146,13 @@ export async function withRetry<T>(
 ): Promise<Result<T, ProviderError>> {
   const { signal, timeoutMs } = options;
   for (let attempt = 1; ; attempt++) {
+    if (signal?.aborted) return err(cancelled(signal));
     const result = await toResult(() =>
-      timeoutMs === undefined ? fn(signal) : withTimeout(fn, timeoutMs, signal),
+      timeoutMs !== undefined
+        ? withTimeout(fn, timeoutMs, signal)
+        : signal
+          ? raceAbort(fn, signal)
+          : fn(),
     );
     if (result.ok) return result;
     if (signal?.aborted) return err(cancelled(signal));

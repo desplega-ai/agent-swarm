@@ -308,6 +308,9 @@ class DevinSession implements ProviderSession {
     // which the UI surfaces as "not available" rather than "0".
 
     const polled = await toResult(() => getSession(this.orgId, this.devinApiKey, this._sessionId!));
+    // Polls overlap (interval + immediate first poll): one that settled while
+    // this request was in flight owns the terminal result.
+    if (this.settled || this.aborted) return;
     if (!polled.ok) {
       this.consecutivePollErrors += 1;
       const { kind, message } = polled.error;
@@ -385,6 +388,7 @@ class DevinSession implements ProviderSession {
 
     // Fetch new conversation messages from Devin.
     await this.pollMessages();
+    if (this.settled || this.aborted) return;
 
     // Process status transitions.
     const statusChanged =

@@ -2213,8 +2213,13 @@ export class PiMonoAdapter implements ProviderAdapter {
             (deferTools ? ` (${deferredCount} deferred behind tool_search)` : ""),
         );
       } else {
+        // A permanent error (401/403/4xx) stops after the first attempt.
+        const tried =
+          discovered.error.kind === "permanent"
+            ? "on a non-retryable error"
+            : `after ${maxAttempts} attempts`;
         console.warn(
-          `\x1b[33m[${config.role}] Failed to discover MCP tools after ${maxAttempts} attempts: ${scrubSecrets(String(discovered.error.cause))}\x1b[0m`,
+          `\x1b[33m[${config.role}] Failed to discover MCP tools ${tried}: ${scrubSecrets(String(discovered.error.cause))}\x1b[0m`,
         );
       }
     }

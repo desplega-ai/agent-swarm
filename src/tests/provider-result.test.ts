@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { McpHttpClient } from "../mcp-client/http-client";
 import {
   err,
   HttpStatusError,
@@ -109,6 +110,81 @@ describe("withRetry", () => {
     expect(Date.now() - started).toBeLessThan(2_000);
     expect(calls).toBe(1);
     expect(result.ok ? null : result.error.kind).toBe("cancelled");
+  });
+});
+
+describe("withRetry cancellation", () => {
+  // Both with and without a per-attempt timeout: the no-timeout path used to
+  // call fn directly and ignore the signal.
+  for (const timeoutMs of [undefined, 5_000]) {
+    test(`a pre-aborted signal never invokes fn (timeoutMs=${timeoutMs})`, async () => {
+      const controller = new AbortController();
+      controller.abort();
+      let calls = 0;
+      const result = await withRetry(
+        async () => {
+          calls++;
+          return "ran";
+        },
+        { maxAttempts: 3, baseDelayMs: 1, timeoutMs, signal: controller.signal },
+      );
+      expect(calls).toBe(0);
+      expect(result.ok ? null : result.error.kind).toBe("cancelled");
+    });
+
+    test(`abort during an attempt that ignores the signal returns cancelled at once (timeoutMs=${timeoutMs})`, async () => {
+      const controller = new AbortController();
+      const started = Date.now();
+      // Uncooperative: never listens to the signal and succeeds later.
+      const pending = withRetry(() => Bun.sleep(300).then(() => "late success"), {
+        maxAttempts: 3,
+        baseDelayMs: 1,
+        timeoutMs,
+        signal: controller.signal,
+      });
+      setTimeout(() => controller.abort(), 20);
+      const result = await pending;
+      expect(Date.now() - started).toBeLessThan(250);
+      expect(result.ok ? null : result.error.kind).toBe("cancelled");
+    });
+  }
+});
+
+describe("withRetry over the real MCP client (Pi tool discovery)", () => {
+  async function discover(status: number) {
+    let requests = 0;
+    const fetchFixture = (async () => {
+      requests++;
+      return new Response("nope", { status });
+    }) as unknown as typeof fetch;
+    const result = await withRetry(
+      () =>
+        new McpHttpClient("http://swarm.test", "key", "agent", "task", {
+          fetch: fetchFixture,
+        }).initialize(),
+      { maxAttempts: 3, baseDelayMs: 1 },
+    );
+    return { requests, result };
+  }
+
+  test("HTTP 401 stops after the first request", async () => {
+    const { requests, result } = await discover(401);
+    expect(requests).toBe(1);
+    expect(result.ok ? null : result.error).toMatchObject({
+      kind: "permanent",
+      reason: "auth",
+      status: 401,
+    });
+  });
+
+  test("HTTP 503 still retries every attempt", async () => {
+    const { requests, result } = await discover(503);
+    expect(requests).toBe(3);
+    expect(result.ok ? null : result.error).toMatchObject({
+      kind: "transient",
+      reason: "server",
+      status: 503,
+    });
   });
 });
 
