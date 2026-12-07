@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import { checkCompletedProcesses, type RunnerState, type RunningTask } from "../commands/runner";
 import {
   type ActiveTaskRef,
+  latestUnsavedChangeAt,
   resolveWorktreeReaperConfig,
   WorktreeReaper,
   type WorktreeReaperConfig,
@@ -266,6 +267,35 @@ describe("WorktreeReaper decisions", () => {
     statuses.set("B", "completed");
     expect((await r.onTaskEnded("B", [])).decisions[0]?.action).toBe("remove");
     expect(await exists(path)).toBe(false);
+  });
+});
+
+describe("latestUnsavedChangeAt", () => {
+  beforeEach(setupRepo, GIT_FIXTURE_TIMEOUT_MS);
+  afterEach(teardownRepo);
+
+  test("null when clean and pushed; otherwise the newest unsaved change", async () => {
+    const wt = await addWorktree("wt", ["-b", "feature"]);
+    await writeFile(join(wt, "node_modules"), "ignored\n");
+    expect(await latestUnsavedChangeAt([root])).toBeNull();
+
+    // A tracked edit (" M" entry) in a linked worktree.
+    const before = Date.now() - 1_000;
+    await writeFile(join(wt, "README.md"), "edited\n");
+    expect(await latestUnsavedChangeAt([root])).toBeGreaterThanOrEqual(before);
+
+    // Committed but unpushed, plus a rename and a deletion: still unsaved, never a throw.
+    await git(wt, ["commit", "-qam", "wip"]);
+    await git(wt, ["mv", "README.md", "MOVED.md"]);
+    await rm(join(wt, ".gitignore"));
+    expect(await latestUnsavedChangeAt([root])).toBeGreaterThanOrEqual(before);
+
+    // Pushed and clean again; an untracked file in the main worktree, found via `extraDirs`.
+    await git(wt, ["reset", "-q", "--hard"]);
+    await git(wt, ["push", "-q", "origin", "feature"]);
+    expect(await latestUnsavedChangeAt([root])).toBeNull();
+    await writeFile(join(repo, "new.ts"), "x\n");
+    expect(await latestUnsavedChangeAt([], [repo])).toBeGreaterThanOrEqual(before);
   });
 });
 

@@ -5,6 +5,7 @@ import {
   createTaskExtended,
   getActiveTaskCount,
   getAgentById,
+  getAllAgents,
   getAvailableKeyIndices,
   getDependentTasks,
   getLeadAgent,
@@ -16,7 +17,12 @@ import {
 } from "../be/db";
 import { getModelProfileByName, hasUnreadableCredentialAllowlist } from "../be/db/model-profiles";
 import { repointTrackerSyncBySwarmId } from "../be/db-queries/tracker";
-import { firstFailingCheck, resolveGroupForAgent } from "../be/model-group-resolution";
+import {
+  firstFailingCheck,
+  type GroupMemberSkip,
+  modelGroupMemberHarnesses,
+  resolveGroupForAgent,
+} from "../be/model-group-resolution";
 import { checkProfileForAgent, configPools } from "../be/model-profile-check";
 import { isAgentReachable } from "../be/runtime-pools/reachability";
 import { carryUnhandledSteering } from "../be/steering";
@@ -236,6 +242,9 @@ const KEY_SCOPED_ERRORS: ReadonlySet<ProviderErrorClass> = new Set(["rate_limit"
 
 type FallbackParent = Pick<
   AgentTask,
+  | "id"
+  | "parentTaskId"
+  | "createdAt"
   | "agentId"
   | "resolvedProfile"
   | "resolvedModel"
@@ -336,16 +345,22 @@ async function keyPoolOf(
  * `fallbackGroupOf`) the group order is the chain instead: the members
  * after the current one that run on this agent's harness, minus the profiles
  * the work already ran on. Member fallbacks are ignored, so the one order the
- * group shows decides every hop.
+ * group shows decides every hop. Once those are used up, the next member on
+ * another harness (`crossHarnessMember`), whose resume goes to the pool.
  *
- * The pick is judged against this agent only, so the resume is always pinned
+ * Every other pick is judged against this agent only, so its resume is pinned
  * to it (`createResumeFollowUp`). Lead-only work on an agent that cannot hold
- * a lead-only pin would be rerouted to another agent, so it never hops.
+ * a lead-only pin would be rerouted to another agent, so it never hops, and
+ * lead-only work never takes a cross-harness hop.
  */
 export async function nextFallback(
   parent: FallbackParent,
   errorClass: ProviderErrorClass,
-  options: { includeRepoSecrets?: boolean } = {},
+  options: {
+    includeRepoSecrets?: boolean;
+    /** The worker's workspace report (`POST /supersede`); a cross-harness hop needs it. */
+    workspace?: { latestChangeAt: string | null };
+  } = {},
 ): Promise<FallbackPick> {
   const current = parent.resolvedProfile;
   if (!current || !parent.agentId) return { kind: "none", message: null };
@@ -423,6 +438,29 @@ export async function nextFallback(
       configured = true;
       skipped.push(...resolution.skipped);
     }
+    if (resolution.kind !== "missing" && !parent.routingAffinity?.leadOnly) {
+      const cross = await crossHarnessMember(parent, group, visited, options.workspace);
+      if (cross.profile) {
+        return {
+          kind: "picked",
+          profile: cross.profile,
+          hop: {
+            from: current,
+            profile: cross.profile,
+            errorClass,
+            at: new Date().toISOString(),
+            crossHarness: true,
+            ...(skipped.length + cross.skipped.length > 0
+              ? { skipped: [...skipped, ...cross.skipped] }
+              : {}),
+          },
+        };
+      }
+      if (cross.skipped.length > 0) {
+        configured = true;
+        skipped.push(...cross.skipped);
+      }
+    }
   }
   for (let i = path.length - 1; !group && i >= 0; i--) {
     const profile = await getModelProfileByName(path[i]!);
@@ -467,6 +505,90 @@ export async function nextFallback(
     kind: "none",
     message: `${errorClass} on ${current}; ${keysExhausted}no fallback left (tried: ${path.join(" → ")})${skippedText}`,
   };
+}
+
+/** Clock skew allowed between the worker's file times and the API's task times. */
+const WORKSPACE_CLOCK_SKEW_MS = 5 * 60_000;
+
+/**
+ * When this agent started the work: the oldest task on the agent among the
+ * parent and its ancestors (resumes, retries, follow-ups), at most 20 back.
+ * Any unsaved change on the agent from then on may be this work's.
+ */
+async function workStartedOnAgent(parent: FallbackParent): Promise<number> {
+  let started = Date.parse(parent.createdAt);
+  let next = parent.parentTaskId;
+  for (let depth = 0; next && depth < 20; depth++) {
+    const ancestor = await getTaskById(next);
+    if (!ancestor) break;
+    if (ancestor.agentId === parent.agentId) {
+      started = Math.min(started, Date.parse(ancestor.createdAt));
+    }
+    next = ancestor.parentTaskId;
+  }
+  return started;
+}
+
+/**
+ * The next group member on another harness, once the members on the agent's
+ * own harness are used up. The resume then leaves this agent's disk, so the
+ * hop needs the worker's report that no unsaved git change was made since the
+ * work began here (older ones belong to other work and stay on that disk).
+ * A member wins when an online agent of its harness is eligible for the
+ * resume (same role rule as the claim) and passes its profile check, so the
+ * pool resume has a claimer. Members the work already ran on are passed over.
+ */
+async function crossHarnessMember(
+  parent: FallbackParent,
+  group: string,
+  visited: ReadonlySet<string>,
+  workspace: { latestChangeAt: string | null } | undefined,
+): Promise<{ profile?: string; skipped: GroupMemberSkip[] }> {
+  const agentId = parent.agentId as string;
+  const agent = await getAgentById(agentId);
+  const harness = agent?.harnessProvider ?? agent?.provider ?? null;
+  const members = ((await modelGroupMemberHarnesses(group)) ?? []).filter(
+    (member) => member.harness !== harness && !visited.has(member.profile),
+  );
+  if (members.length === 0) return { skipped: [] };
+  let blocked: string | null = null;
+  if (!workspace) {
+    blocked = "the worker sent no workspace report";
+  } else if (workspace.latestChangeAt !== null) {
+    const since = (await workStartedOnAgent(parent)) - WORKSPACE_CLOCK_SKEW_MS;
+    if (Date.parse(workspace.latestChangeAt) >= since) {
+      blocked = `unsaved changes (uncommitted or unpushed, last at ${workspace.latestChangeAt}) on agent ${agentId}`;
+    }
+  }
+  if (blocked) {
+    return {
+      skipped: members.map((m) => ({ profile: m.profile, reason: `other harness: ${blocked}` })),
+    };
+  }
+  // The affinity `createResumeFollowUp` stamps on the resume.
+  const resume = {
+    routingAffinity: (await buildRoutingAffinityFromAgent(agentId)) ?? parent.routingAffinity,
+    routingAffinityInvalid: parent.routingAffinityInvalid,
+  };
+  const online = (await getAllAgents()).filter(
+    (a) => a.status !== "offline" && isAgentEligibleForTask(a, resume),
+  );
+  const skipped: GroupMemberSkip[] = [];
+  for (const member of members) {
+    for (const candidate of online) {
+      if ((candidate.harnessProvider ?? candidate.provider) !== member.harness) continue;
+      const result = await checkProfileForAgent(candidate.id, member.profile, {
+        vcsRepo: parent.vcsRepo,
+        fallbacks: false,
+      });
+      if (result?.ok) return { profile: member.profile, skipped };
+    }
+    skipped.push({
+      profile: member.profile,
+      reason: `other harness: no online ${member.harness} agent can take the resume`,
+    });
+  }
+  return { skipped };
 }
 
 function attachmentPointer(a: TaskAttachment): string {
@@ -977,14 +1099,20 @@ export async function createResumeFollowUp(args: {
   // leaves it: not for a full slot (another claim can take the parent's freed
   // one first), and not for a stale status, since the agent that asked for
   // the fallback is alive. The pending pin waits for a free slot.
+  // A cross-harness group hop goes to the pool: the picked profile only runs
+  // on another harness, so claim routes it to an agent of that harness.
+  const crossHarness = args.fallback?.hop.crossHarness === true;
   const fallbackPin =
-    args.reason === "provider_fallback" && args.fallback !== undefined && parent.agentId
+    args.reason === "provider_fallback" &&
+    args.fallback !== undefined &&
+    !crossHarness &&
+    parent.agentId
       ? parent.agentId
       : undefined;
   if (fallbackPin) {
     preferredAgentId = fallbackPin;
     if (leadOnly) authorizationDecision = "source_lead_pin";
-  } else if (parent.agentId) {
+  } else if (parent.agentId && !crossHarness) {
     const candidate = await getPinCandidateAgent(parent.agentId);
     if (candidate) {
       const lastActivity = candidate.lastActivityAt ? Date.parse(candidate.lastActivityAt) : 0;

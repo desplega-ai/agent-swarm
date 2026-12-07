@@ -198,6 +198,106 @@ async function procCwds(): Promise<string[]> {
   return cwds.filter((cwd): cwd is string => cwd !== null);
 }
 
+async function mainWorktreeOf(dir: string): Promise<string | null> {
+  const common = await git(dir, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+  if (!common.ok || !common.stdout.endsWith("/.git")) return null;
+  return dirname(common.stdout);
+}
+
+/** Main worktrees found (depth 3) under `scanRoots`. */
+async function findRepoRoots(scanRoots: string[]): Promise<string[]> {
+  const roots: string[] = [];
+  for (const scanRoot of scanRoots) {
+    if (!(await exists(scanRoot))) continue;
+    const found =
+      await Bun.$`find ${scanRoot} -maxdepth 3 -name node_modules -prune -o -name .git -type d -print`
+        .quiet()
+        .nothrow();
+    for (const line of found.stdout.toString().split("\n")) {
+      if (line.trim()) roots.push(dirname(line.trim()));
+    }
+  }
+  return roots;
+}
+
+/**
+ * Newest unsaved git change (epoch ms) in any worktree of the repos under
+ * `scanRoots` or holding `extraDirs`, or null when every worktree is clean
+ * and pushed. A worktree with tracked or untracked (not ignored) changes, or
+ * commits on no remote ref, counts at the newest of: its changed files'
+ * mtimes (a deleted file's directory), its unpushed commits' commit times,
+ * and its last HEAD move. A worktree that cannot be read throws: the caller
+ * must then treat the workspace as unsaved.
+ */
+export async function latestUnsavedChangeAt(
+  scanRoots: string[],
+  extraDirs: string[] = [],
+): Promise<number | null> {
+  const roots = new Set<string>();
+  for (const dir of [...(await findRepoRoots(scanRoots)), ...extraDirs]) {
+    const root = await mainWorktreeOf(dir);
+    if (root) roots.add(root);
+  }
+  const paths = new Set<string>();
+  for (const root of roots) {
+    const listed = await git(root, ["worktree", "list", "--porcelain"]);
+    if (!listed.ok) throw new Error(`git worktree list failed in ${root}: ${listed.stderr}`);
+    for (const info of parseWorktreeList(listed.stdout)) {
+      if (!info.bare && !info.prunable) paths.add(info.path);
+    }
+  }
+  let latest: number | null = null;
+  const queue = [...paths];
+  // 8 git readers at a time: a full container scan takes a few seconds.
+  await Promise.all(
+    Array.from({ length: Math.min(8, queue.length) }, async () => {
+      for (let path = queue.pop(); path !== undefined; path = queue.pop()) {
+        const at = await unsavedChangeAt(path);
+        if (at !== null && (latest === null || at > latest)) latest = at;
+      }
+    }),
+  );
+  return latest;
+}
+
+async function unsavedChangeAt(worktree: string): Promise<number | null> {
+  // A worktree whose directory is gone holds no files to lose.
+  if (!(await exists(worktree))) return null;
+  // Not `git()`: its trim would eat the leading blank of a " M path" entry.
+  const status =
+    await Bun.$`env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_PREFIX git -C ${worktree} status --porcelain=v1 -z --untracked-files=all`
+      .quiet()
+      .nothrow();
+  if (status.exitCode !== 0) {
+    throw new Error(`git status failed in ${worktree}: ${status.stderr.toString().trim()}`);
+  }
+  const changed = status.stdout.toString();
+  // `git log` prints the newest unpushed commit first; empty when all are on a remote.
+  const unpushed = await git(worktree, ["log", "-1", "--format=%ct", "HEAD", "--not", "--remotes"]);
+  if (!unpushed.ok) throw new Error(`git log failed in ${worktree}: ${unpushed.stderr}`);
+  if (!changed && !unpushed.stdout) return null;
+  const times = unpushed.stdout ? [Number(unpushed.stdout) * 1000] : [];
+  const entries = changed.split("\0").filter(Boolean);
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i]!;
+    // A rename or copy is followed by its source path.
+    if (/[RC]/.test(entry.slice(0, 2))) i++;
+    const file = join(worktree, entry.slice(3));
+    const info =
+      (await stat(file).catch(() => null)) ?? (await stat(dirname(file)).catch(() => null));
+    times.push(info?.mtimeMs ?? Date.now());
+  }
+  const headLog = await git(worktree, [
+    "rev-parse",
+    "--path-format=absolute",
+    "--git-path",
+    "logs/HEAD",
+  ]);
+  const moved = headLog.ok ? await stat(headLog.stdout).catch(() => null) : null;
+  if (moved) times.push(moved.mtimeMs);
+  return Math.max(...times);
+}
+
 export class WorktreeReaper {
   private readonly opts: WorktreeReaperOptions;
   private ledger: Ledger | null = null;
@@ -338,27 +438,6 @@ export class WorktreeReaper {
     await rename(tmp, this.opts.ledgerPath);
   }
 
-  private async mainWorktreeOf(dir: string): Promise<string | null> {
-    const common = await git(dir, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
-    if (!common.ok || !common.stdout.endsWith("/.git")) return null;
-    return dirname(common.stdout);
-  }
-
-  private async discoverRoots(): Promise<string[]> {
-    const roots: string[] = [];
-    for (const scanRoot of this.opts.scanRoots) {
-      if (!(await exists(scanRoot))) continue;
-      const found =
-        await Bun.$`find ${scanRoot} -maxdepth 3 -name node_modules -prune -o -name .git -type d -print`
-          .quiet()
-          .nothrow();
-      for (const line of found.stdout.toString().split("\n")) {
-        if (line.trim()) roots.push(dirname(line.trim()));
-      }
-    }
-    return roots;
-  }
-
   /**
    * List every linked worktree of every known repo, add the new ones to the
    * ledger, and drop entries git no longer lists. Returns path -> info.
@@ -369,10 +448,10 @@ export class WorktreeReaper {
   ): Promise<Map<string, WorktreeInfo>> {
     const ledger = await this.loadLedger();
     if (refreshRoots || this.discoveredRoots.length === 0) {
-      this.discoveredRoots = await this.discoverRoots();
+      this.discoveredRoots = await findRepoRoots(this.opts.scanRoots);
     }
     const taskRoots = await Promise.all(
-      active.flatMap((t) => (t.workingDir ? [this.mainWorktreeOf(t.workingDir)] : [])),
+      active.flatMap((t) => (t.workingDir ? [mainWorktreeOf(t.workingDir)] : [])),
     );
     const candidates = new Set([
       ...this.discoveredRoots,
@@ -382,7 +461,7 @@ export class WorktreeReaper {
     ]);
     const roots = new Set<string>();
     for (const candidate of candidates) {
-      const root = await this.mainWorktreeOf(candidate);
+      const root = await mainWorktreeOf(candidate);
       if (root) roots.add(root);
     }
 

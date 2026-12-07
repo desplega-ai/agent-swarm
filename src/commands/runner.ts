@@ -223,7 +223,12 @@ import {
   type SerializeStart,
   UNTRACKED_PREP_KEY,
 } from "./runner-prep";
-import { type ActiveTaskRef, resolveWorktreeReaperConfig, WorktreeReaper } from "./worktree-reaper";
+import {
+  type ActiveTaskRef,
+  latestUnsavedChangeAt,
+  resolveWorktreeReaperConfig,
+  WorktreeReaper,
+} from "./worktree-reaper";
 
 export { buildAttachmentsSection } from "./attachments-section.ts";
 export { reportKeyRateLimitWindows } from "./credential-outcome-report.ts";
@@ -2617,11 +2622,15 @@ async function requestProviderFallback(
     resolvedProfile?: string;
     errorClass: ProviderErrorClass | null;
     failureReason?: string;
+    /** The adapter's `hasLocalEnvironment`: only then can the worker see the task's git work. */
+    hasLocalEnvironment: boolean;
+    workingDir?: string;
   },
 ): Promise<{ superseded: boolean; failureReason?: string }> {
   if (!input.resolvedProfile || !input.errorClass) return { superseded: false };
   const outcome = await supersedeTaskViaAPI(config, role, taskId, "provider_fallback", {
     errorClass: input.errorClass,
+    workspace: await workspaceReport(role, input.hasLocalEnvironment, input.workingDir),
   });
   if (!outcome.ok) return { superseded: false };
   if (outcome.kind === "resumed") {
@@ -2641,12 +2650,46 @@ async function requestProviderFallback(
   return { superseded: false };
 }
 
+/**
+ * The newest unsaved git change on this container, which lets the API move a
+ * provider-error resume to another harness's agent only when no unsaved work
+ * would stay behind. Undefined (the API then keeps the work on this agent)
+ * when the worker cannot see the workspace, the scan fails, or it takes over
+ * a minute.
+ */
+async function workspaceReport(
+  role: string,
+  hasLocalEnvironment: boolean,
+  workingDir: string | undefined,
+): Promise<{ latestChangeAt: string | null } | undefined> {
+  // Agents keep their repos under /workspace/personal; elsewhere (local dev) the scan would miss work.
+  if (!hasLocalEnvironment || !existsSync("/workspace/personal")) return undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const at = await Promise.race([
+      latestUnsavedChangeAt(["/workspace/personal"], workingDir ? [workingDir] : []),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("timed out after 60s")), 60_000);
+      }),
+    ]);
+    return { latestChangeAt: at === null ? null : new Date(at).toISOString() };
+  } catch (err) {
+    console.warn(`[${role}] Workspace scan failed, keeping the work on this agent: ${err}`);
+    return undefined;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function supersedeTaskViaAPI(
   config: ApiConfig,
   role: string,
   taskId: string,
   reason: "graceful_shutdown" | "context_limits" | "manual_supersede" | "provider_fallback",
-  extra: { errorClass?: ProviderErrorClass } = {},
+  extra: {
+    errorClass?: ProviderErrorClass;
+    workspace?: { latestChangeAt: string | null };
+  } = {},
 ): Promise<
   | { ok: true; resumeTaskId: string | null; kind: string; failureReason?: string | null }
   | { ok: false }
@@ -5228,6 +5271,8 @@ export async function spawnProviderProcess(
         resolvedProfile: opts.resolvedProfile,
         errorClass: "pool_empty",
         failureReason: reason,
+        hasLocalEnvironment: adapter.traits.hasLocalEnvironment,
+        workingDir: opts.cwd,
       });
       if (!fallback.superseded) {
         await ensureTaskFinished(
@@ -5358,6 +5403,8 @@ export async function spawnProviderProcess(
           resolvedProfile: opts.resolvedProfile,
           errorClass: "pool_empty",
           failureReason: reason,
+          hasLocalEnvironment: adapter.traits.hasLocalEnvironment,
+          workingDir: opts.cwd,
         });
         if (!fallback.superseded) {
           await ensureTaskFinished(
@@ -6647,6 +6694,7 @@ export async function checkCompletedProcesses(
         workingDir,
         credentialInfo,
         harnessProvider,
+        hasLocalEnvironment,
         harnessVariant,
         harnessVariantMeta,
         model,
@@ -6773,6 +6821,8 @@ export async function checkCompletedProcesses(
                 const fallback = await requestProviderFallback(apiConfig, role, taskId, {
                   resolvedProfile,
                   failureReason,
+                  hasLocalEnvironment,
+                  workingDir,
                   errorClass: resolvedProfile
                     ? classifyProviderErrorOf(
                         result,

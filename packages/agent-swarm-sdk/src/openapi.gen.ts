@@ -736,6 +736,8 @@ export interface components {
                     profile: string;
                     reason: string;
                 }[];
+                /** @enum {boolean} */
+                crossHarness?: true;
             }[];
             scheduleId?: string;
             /** Format: uuid */

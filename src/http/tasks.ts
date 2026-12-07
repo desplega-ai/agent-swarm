@@ -1066,11 +1066,22 @@ const supersedeTaskRoute = route({
   session: { taskParam: "id" },
   summary: "Supersede an in-progress task (terminate + spawn resume follow-up)",
   description:
-    "Marks the original task `superseded` (terminal) and creates a fresh `taskType=\"resume\"` follow-up so a worker can pick up the work in a new provider session. Workflow-step tasks (those with `workflowRunStepId`) are carved out: the original is marked `failed` with reason `superseded_workflow_task` and no follow-up is created — the workflow engine's retry/failure policy applies, and the task moves to `superseded` once the engine queues the step's retry or the step ends without failing. With `reason: provider_fallback` (and its `errorClass`), the resume runs on the same agent: on the same profile while a key-scoped error (`rate_limit`, `credits`) leaves another unbenched key in its pool, else on the next fallback profile that passes the profile check; when none is left, or the task is a workflow step, nothing changes and `kind: noFallback` tells the worker to fail the task itself, led by `failureReason` when set.",
+    "Marks the original task `superseded` (terminal) and creates a fresh `taskType=\"resume\"` follow-up so a worker can pick up the work in a new provider session. Workflow-step tasks (those with `workflowRunStepId`) are carved out: the original is marked `failed` with reason `superseded_workflow_task` and no follow-up is created — the workflow engine's retry/failure policy applies, and the task moves to `superseded` once the engine queues the step's retry or the step ends without failing. With `reason: provider_fallback` (and its `errorClass`), the resume runs on the same agent: on the same profile while a key-scoped error (`rate_limit`, `credits`) leaves another unbenched key in its pool, else on the next fallback profile that passes the profile check. A model group task whose members on the agent's harness are used up moves to the next member on another harness, as a pool task only that harness's agents claim, when `workspace` shows no unsaved change since the work began on this agent; when none is left, or the task is a workflow step, nothing changes and `kind: noFallback` tells the worker to fail the task itself, led by `failureReason` when set.",
   tags: ["Tasks"],
   params: z.object({ id: z.string() }),
   body: z
-    .object({ reason: ResumeReasonSchema, errorClass: ProviderErrorClassSchema.optional() })
+    .object({
+      reason: ResumeReasonSchema,
+      errorClass: ProviderErrorClassSchema.optional(),
+      workspace: z
+        .object({
+          latestChangeAt: z.string().datetime().nullable(),
+        })
+        .optional()
+        .describe(
+          "The worker's git workspace: `latestChangeAt` is its newest unsaved change (uncommitted or unpushed), null when there is none. Sent with `provider_fallback`; without it the resume never leaves the agent.",
+        ),
+    })
     .refine((body) => (body.reason === "provider_fallback") === (body.errorClass !== undefined), {
       message: "`errorClass` is required with `reason: provider_fallback` and only allowed with it",
       path: ["errorClass"],
@@ -3276,6 +3287,7 @@ export async function handleTasks(
                 getRequestAuth(req),
                 task.agentId ? await getAgentById(task.agentId) : null,
               ),
+              workspace: parsed.body.workspace,
             })
           : ({ kind: "none", message: null } as const);
       if (pick.kind === "none") {
