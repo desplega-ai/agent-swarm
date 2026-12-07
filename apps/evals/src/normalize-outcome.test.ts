@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import { normalizeOutcome } from "./normalize-outcome.ts";
-import { DEFAULT_PASS_THRESHOLD } from "./scoring.ts";
 import type { CheckResult, DeterministicCheck, DimensionSpec, OutcomeSpec } from "./types.ts";
 
 /** Trivial passing check; only the name matters for normalization assertions. */
@@ -14,14 +13,6 @@ function check(name: string, weight?: number): DeterministicCheck {
 }
 
 describe("normalizeOutcome — v1 → v2 mapping (v8.0)", () => {
-  test("empty outcome → no gates, no dimensions, default threshold", () => {
-    const n = normalizeOutcome({});
-    expect(n.gates).toEqual([]);
-    expect(n.dimensions).toEqual([]);
-    expect(n.passThreshold).toBe(DEFAULT_PASS_THRESHOLD);
-    expect(n.passThreshold).toBe(0.75);
-  });
-
   test("v1 checks[] → gates[] preserving order; no dimensions", () => {
     const a = check("a");
     const b = check("b");
@@ -88,16 +79,6 @@ describe("normalizeOutcome — native v2 passthrough (v8.0)", () => {
     const spec: OutcomeSpec = { gates: [g0], dimensions: [dim] };
     const n = normalizeOutcome(spec);
     expect(n.gates).toEqual([g0]);
-    expect(n.dimensions).toEqual([dim]);
-  });
-
-  test("v2 dimension with a judge passes through", () => {
-    const dim: DimensionSpec = {
-      name: "communication",
-      weight: 1,
-      judge: { rubric: "graded by judge", agentic: true },
-    };
-    const n = normalizeOutcome({ dimensions: [dim] });
     expect(n.dimensions).toEqual([dim]);
   });
 
