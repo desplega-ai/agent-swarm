@@ -27,7 +27,7 @@ export type TaskEffortOptions =
     };
 
 /** Accepted by all four effort harnesses on at least their default models. */
-export const SHARED_EFFORT_LEVELS: readonly ReasoningEffortLevel[] = ["low", "medium", "high"];
+const SHARED_EFFORT_LEVELS: readonly ReasoningEffortLevel[] = ["low", "medium", "high"];
 
 export interface TaskEffortInput {
   /** The agent's harness; unknown until its worker reports. */

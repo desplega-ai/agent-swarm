@@ -2,7 +2,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { api } from "@/api/client";
 import { invalidateStatusQuery } from "@/api/hooks/status-query";
-import { getConfig } from "@/lib/config";
 import { type EnvPresenceMap, fetchEnvPresenceBatched } from "@/lib/env-presence-batch";
 
 // ---------------------------------------------------------------------------
@@ -21,28 +20,12 @@ import { type EnvPresenceMap, fetchEnvPresenceBatched } from "@/lib/env-presence
 //   without a server restart.
 // ---------------------------------------------------------------------------
 
-function getBaseUrl(): string {
-  const config = getConfig();
-  if (import.meta.env.DEV && config.apiUrl === "http://localhost:3013") {
-    return "";
-  }
-  return config.apiUrl;
-}
-
-function getHeaders(): HeadersInit {
-  const config = getConfig();
-  const headers: HeadersInit = { "Content-Type": "application/json" };
-  if (config.apiKey) {
-    headers.Authorization = `Bearer ${config.apiKey}`;
-  }
-  return headers;
-}
-
 export type { EnvPresenceMap };
 
 async function fetchEnvPresenceBatch(keys: string[]): Promise<EnvPresenceMap> {
-  const url = `${getBaseUrl()}/api/config/env-presence?keys=${encodeURIComponent(keys.join(","))}`;
-  const res = await fetch(url, { headers: getHeaders() });
+  const res = await api.fetchApi(
+    `/api/config/env-presence?keys=${encodeURIComponent(keys.join(","))}`,
+  );
   if (!res.ok) {
     throw new Error(`Failed to fetch env presence: ${res.status}`);
   }
@@ -75,12 +58,7 @@ export interface ReloadConfigResult {
 }
 
 async function postReloadConfig(): Promise<ReloadConfigResult> {
-  const url = `${getBaseUrl()}/api/config/reload`;
-  const res = await fetch(url, {
-    method: "POST",
-    headers: getHeaders(),
-    body: "{}",
-  });
+  const res = await api.fetchApi("/api/config/reload", { method: "POST", body: "{}" });
   if (!res.ok) {
     const body = await res.text().catch(() => "");
     throw new Error(`Reload failed (${res.status}): ${body.slice(0, 200)}`);
@@ -130,10 +108,8 @@ export interface ClaudeManagedTestResult {
 }
 
 async function postClaudeManagedTest(): Promise<ClaudeManagedTestResult> {
-  const url = `${getBaseUrl()}/api/integrations/claude-managed/test`;
-  const res = await fetch(url, {
+  const res = await api.fetchApi("/api/integrations/claude-managed/test", {
     method: "POST",
-    headers: getHeaders(),
     body: "{}",
   });
   if (!res.ok) {

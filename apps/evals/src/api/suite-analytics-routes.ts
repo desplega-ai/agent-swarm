@@ -28,7 +28,7 @@ export const SUITE_ANALYTICS_KINDS = [
 export type SuiteAnalyticsKind = (typeof SUITE_ANALYTICS_KINDS)[number];
 
 /** Default largest k on the reliability curve (the weekly matrix runs 5 repeats). */
-export const DEFAULT_MAX_K = 5;
+const DEFAULT_MAX_K = 5;
 
 const SUITE_VERSION_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/;
 

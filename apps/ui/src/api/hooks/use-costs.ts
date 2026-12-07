@@ -2,6 +2,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { api } from "../client";
 import type { SessionCost, UsageStats } from "../types";
+import { LIVE_POLL_MS } from "./live-poll";
 
 export interface SessionCostFilters {
   agentId?: string;
@@ -18,6 +19,7 @@ export function useSessionCosts(filters?: SessionCostFilters) {
     queryFn: () => api.fetchSessionCosts(filters),
     select: (data) => data.costs,
     enabled: filters?.enabled !== false,
+    refetchInterval: LIVE_POLL_MS,
   });
 }
 
@@ -88,6 +90,7 @@ export function useAgentUsageSummary(agentId: string) {
       };
     },
     enabled: !!agentId,
+    refetchInterval: LIVE_POLL_MS,
   });
 }
 
@@ -97,6 +100,7 @@ export function useTaskUsage(taskId: string) {
     queryFn: () => api.fetchSessionCosts({ taskId }),
     select: (data) => aggregateUsage(data.costs),
     enabled: !!taskId,
+    refetchInterval: LIVE_POLL_MS,
   });
 }
 
@@ -104,17 +108,15 @@ export function useTaskUsage(taskId: string) {
 
 /** Per-page tuning for the aggregated usage hooks. */
 export interface UsageQueryOptions {
-  /** Poll interval in ms. Defaults to the app-wide interval. */
+  /** Poll interval in ms. Defaults to `LIVE_POLL_MS`. */
   refetchInterval?: number;
   /** Keep the last result on screen while a new filter loads. */
   keepPreviousData?: boolean;
 }
 
-// Spread only the keys a caller set: an explicit `refetchInterval: undefined`
-// would override the app-wide polling default.
 function usageQueryOptions(options?: UsageQueryOptions) {
   return {
-    ...(options?.refetchInterval !== undefined && { refetchInterval: options.refetchInterval }),
+    refetchInterval: options?.refetchInterval ?? LIVE_POLL_MS,
     ...(options?.keepPreviousData && { placeholderData: keepPreviousData }),
   };
 }
@@ -148,6 +150,7 @@ export function useDashboardCosts(opts?: { enabled?: boolean }) {
     queryKey: ["dashboard-costs"],
     queryFn: () => api.fetchDashboardCosts(),
     enabled: opts?.enabled ?? true,
+    refetchInterval: LIVE_POLL_MS,
   });
 }
 

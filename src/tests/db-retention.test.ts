@@ -10,6 +10,7 @@ import {
   startDbRetention,
   stopDbRetention,
 } from "../be/db-retention";
+import { DB_RETENTION_ENV_KEYS } from "../be/db-retention-keys";
 import {
   DB_RETENTION_TUNING_BOUNDS,
   MAX_DB_RETENTION_DAYS,
@@ -149,6 +150,7 @@ describe("DB retention", () => {
       "script_runs",
       "workflow_runs",
     ]);
+    expect([...DB_RETENTION_ENV_KEYS]).toEqual(RETENTION_KEYS);
   });
 
   test("validates each retention setting as an integer of at least one day", () => {

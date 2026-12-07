@@ -866,7 +866,115 @@ export const taskBatchDagPlan: Scenario = {
         );
       } finally {
         await retireAgent(ctx, starveWorker);
+        for (const t of starveTasks) await cancelQuietly(ctx, asString(t.id, "starveTask.id"));
       }
+
+      // 9. onDependencyFailed: "hold" supported on both POST /api/tasks/batch and MCP create-task-plan.
+      const holdWorkerA = await registerWorker(ctx, `dag-hold-worker-a-${ctx.nonce}`);
+      const holdWorkerB = await registerWorker(ctx, `dag-hold-worker-b-${ctx.nonce}`);
+      try {
+        const holdBatchRes = await ctx.api("POST", "/api/tasks/batch", {
+          body: {
+            tasks: [
+              {
+                key: "hold-root",
+                task: `Batch hold root ${tag}`,
+                agentId: holdWorkerA,
+                routingReason: "skill",
+              },
+              {
+                key: "hold-child",
+                task: `Batch hold child ${tag}`,
+                agentId: holdWorkerB,
+                routingReason: "skill",
+                dependsOn: [{ key: "hold-root" }],
+                onDependencyFailed: "hold",
+              },
+            ],
+          },
+        });
+        expectStatus(holdBatchRes, [201], "batch plan with onDependencyFailed=hold succeeds");
+        const holdBatchTasks = asRecords(asRecord(holdBatchRes.json), "tasks");
+        const holdRootId = asString(holdBatchTasks[0]?.id, "holdRootId");
+        const holdChildId = asString(holdBatchTasks[1]?.id, "holdChildId");
+        createdIds.push(holdRootId, holdChildId);
+        expect(
+          holdBatchTasks[1]?.onDependencyFailed === "hold",
+          `expected batch child onDependencyFailed="hold", got ${JSON.stringify(holdBatchTasks[1]?.onDependencyFailed)}`,
+        );
+
+        // Fail hold-root -> hold-child stays pending instead of cascade-failing.
+        const holdRootPoll = await ctx.api("GET", "/api/poll", { agentId: holdWorkerA });
+        expectStatus(holdRootPoll, [200], "holdWorkerA claims batch hold-root");
+        expect(
+          asRecord(asRecord(holdRootPoll.json).trigger).taskId === holdRootId,
+          "holdWorkerA received hold-root",
+        );
+        await finishTask(holdWorkerA, holdRootId, "failed", {
+          failureReason: "transient root error",
+        });
+
+        const holdChildAfterFail = await ctx.api("GET", `/api/tasks/${holdChildId}`);
+        expectStatus(holdChildAfterFail, [200], "read batch hold-child after root failure");
+        expect(
+          asRecord(holdChildAfterFail.json).status === "pending",
+          `expected hold-child to stay pending, got ${JSON.stringify(asRecord(holdChildAfterFail.json).status)}`,
+        );
+
+        // Reopen and complete hold-root -> hold-child unblocks.
+        expectStatus(
+          await ctx.api("POST", `/api/tasks/${holdRootId}/reopen`, {
+            agentId: leadId,
+            body: { reason: "retry batch hold-root" },
+          }),
+          [200],
+          "reopen batch hold-root",
+        );
+        const holdRootRetry = await ctx.api("GET", "/api/poll", { agentId: holdWorkerA });
+        expectStatus(holdRootRetry, [200], "holdWorkerA reclaims batch hold-root");
+        const retryEpoch = Number(
+          asRecord(asRecord(asRecord(holdRootRetry.json).trigger).task).claimEpoch,
+        );
+        expectStatus(
+          await ctx.api("POST", `/api/tasks/${holdRootId}/finish`, {
+            agentId: holdWorkerA,
+            body: { status: "completed", output: "root recovered", claimEpoch: retryEpoch },
+          }),
+          [200],
+          "complete reopened batch hold-root",
+        );
+
+        const holdChildPoll = await ctx.api("GET", "/api/poll", { agentId: holdWorkerB });
+        expectStatus(holdChildPoll, [200], "holdWorkerB claims unblocked batch hold-child");
+        expect(
+          asRecord(asRecord(holdChildPoll.json).trigger).taskId === holdChildId,
+          "hold-child unblocked right after reopened hold-root completed",
+        );
+      } finally {
+        await retireAgent(ctx, holdWorkerA);
+        await retireAgent(ctx, holdWorkerB);
+      }
+
+      // MCP create-task-plan also accepts and persists onDependencyFailed="hold".
+      await withMcp(ctx, leadId, async (holdLeadConn) => {
+        const mcpHoldRes = await expectToolOk(holdLeadConn, "create-task-plan", {
+          tasks: [
+            { key: "m-root", task: `MCP hold root ${tag}` },
+            {
+              key: "m-child",
+              task: `MCP hold child ${tag}`,
+              dependsOn: [{ key: "m-root" }],
+              onDependencyFailed: "hold",
+            },
+          ],
+        });
+        const mcpHoldTasks = asRecords(mcpHoldRes.data, "tasks");
+        for (const t of mcpHoldTasks) createdIds.push(asString(t.id, "mcpHoldTask.id"));
+        expect(
+          mcpHoldTasks[1]?.onDependencyFailed === "hold",
+          `expected MCP create-task-plan child onDependencyFailed="hold", got ${JSON.stringify(mcpHoldTasks[1]?.onDependencyFailed)}`,
+        );
+      });
     } finally {
       for (const id of new Set(createdIds)) {
         await cancelQuietly(ctx, id);

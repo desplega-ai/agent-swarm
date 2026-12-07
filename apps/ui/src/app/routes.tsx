@@ -369,7 +369,11 @@ export const appRoutes: RouteObject[] = [
           </LinkPreviewScope>,
         ),
       },
-      { path: "tasks/:id/lineage", element: guard("tasks", <TaskLineagePage />) },
+      // The task page links here, so it follows the task page's guard.
+      {
+        path: "tasks/:id/lineage",
+        element: guard(["tasks", "sessions"], <TaskLineagePage />),
+      },
       // One page for both paths (as chat does), so the sessions v2 shell stays
       // mounted when the focused session changes. It also picks the legacy pages.
       {

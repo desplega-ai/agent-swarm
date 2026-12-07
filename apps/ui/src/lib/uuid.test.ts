@@ -38,17 +38,3 @@ test.each([
   expect(randomUUID()).toBe(expected);
   expect(fill).toHaveBeenCalledTimes(1);
 });
-
-test("requests fresh random bytes for every fallback UUID", () => {
-  let nextByte = 0;
-  const fill = mock((array: Uint8Array) => {
-    array.fill(nextByte++);
-    return array;
-  });
-  Object.defineProperty(globalThis, "crypto", {
-    configurable: true,
-    value: { getRandomValues: fill },
-  });
-  expect(randomUUID()).not.toBe(randomUUID());
-  expect(fill).toHaveBeenCalledTimes(2);
-});

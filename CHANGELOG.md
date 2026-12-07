@@ -6,6 +6,53 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.17.3] - 2026-12-07
+
+### Added
+- Chat SDK: Telegram approval cards with inline buttons, answered through the same approval path as Slack (#3208).
+- Dashboard: model groups editor in Settings > Models (create, reorder, edit, reset, delete); group writes are admin-only (#3961).
+- Dreaming: a `procmem` node feeds the week's measured tool-call clusters into the scriptify lane (#3992).
+- Usage: Google AI Ultra 5x and Gemini Enterprise plans for Antigravity (#3975).
+- Skills: taste baseline for pages and apps, plus a browser gate before handoff (#3968).
+- Telemetry: hourly `org.activity` rollup of script runs, HITL requests and workflow steps (#3661).
+
+### Changed
+- API: coalesced worker reads, skipped no-op writes, gzipped JSON, cached preflights and static assets (#3991).
+- Database: the session list reads slim task columns and the Slack thread tree batches agent names (#3993).
+- Dashboard: no app-wide 10 s poll; only live views poll, and idle tabs stop re-fetching large Page bodies (#3995).
+- Scripts runtime: `SWARM_SCRIPT_WARM_DEPTH` sets the `native` executor's warm harness pool depth (default 3, `0` disables) (#3988).
+- Worker image: pi and amp bumped (#3973); amp and qwen bumped (#3979).
+- Tests: faster, isolated local unit runs, route statement and byte budgets, and 2,624 low-value dashboard unit tests removed (#3988, #3994, #3996).
+
+### Fixed
+- Dashboard: follows role changes in an open tab, Debug is admin-only, and role specs cover the flows (#3911).
+- Dashboard: Swarm Wrapped is disabled in demo mode (#3989).
+- Antigravity: OAuth subject shown in usage, model mismatch guarded, harness reconciled before spawn (#3969).
+- GitLab: active tasks are scoped to the issue or merge request (#3983).
+- Telemetry: every trigger-cancelled approval is counted and the ticker starts at runtime (#3661).
+- Tests: bare filename filters locked and the pre-push selector made Bash 3.2-safe (#3990).
+
+## [2.17.2] - 2026-12-06
+
+### Added
+- Tasks: atomic batch DAG task creation. `POST /api/tasks/batch` and the `create-task-plan` MCP tool create 1-50 dependent tasks in one transaction, with symbolic plan keys, cycle validation and plan-level idempotency (#3952).
+- Tasks: `task-action` `reopen` moves a failed non-workflow task back to `pending` or `unassigned` in place, and `onDependencyFailed: "hold"` keeps a dependent task open so a reopened dependency can still unblock it (#3951).
+- Harnesses: `antigravity`, a native adapter for Google Antigravity's `agy` CLI, with OAuth or CLI auth (`antigravity-login`) and dashboard setup (#3948).
+- Chat SDK: Rocket.Chat requests get lifecycle reactions as acknowledgements (#3949).
+
+### Changed
+- Worker image: agent-fs pins bumped 0.18.46 -> 0.18.47 (#3965), then 0.18.47 -> 0.18.48 (Dockerfile, compose files, Helm chart, onboarding, docs).
+- Worker image: claude-code, opencode, cursor, amp, copilot and grok bumped (#3958); dsh and amp bumped (#3962).
+- Skills: vendored ai-toolbox skills synced to desplega v3.3.0 (#3953).
+
+### Fixed
+- Tasks: `dependsOn` is enforced across pool claiming, routing, creation and `readyOnly` SQL pagination, and `task-action` can accept or reject reviewing offers (#3950).
+- Tasks: a fast reopen clears stale active sessions, stale claim epochs are rejected (`store-progress` `claimEpoch`), and batch plans accept `onDependencyFailed` (#3964).
+- Workflows: a task step resumes only when its bound task row is already in the matching terminal status (#3955).
+- Seed scripts: schedule-health counts runs from the database instead of reporting zero for every schedule (#3959).
+- Dashboard: Streamdown popup close buttons stay clear of headers (#3960).
+- Tests: the Claude keepalive and UI link-preview tests wait for their conditions instead of racing (#3963, #3966).
+
 ## [2.17.1] - 2026-12-05
 
 ### Changed

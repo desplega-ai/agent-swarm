@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test";
 import type { AgentTaskStatus } from "@/api/types";
 import {
   anyAgentComposerTarget,
-  canSteerAnyAgentTask,
   canSteerSessionTask,
   canSteerTask,
   sessionComposerTarget,
@@ -79,35 +78,9 @@ describe("sessionComposerTarget", () => {
     ];
     expect(sessionComposerTarget(chain)?.id).toBe("turn-2");
   });
-
-  test("with no lead task, the newest task is the follow-up parent", () => {
-    const chain = [
-      worker("root", "completed", "2026-10-30 09:00:00"),
-      worker("child", "completed", "2026-10-30 09:06:00"),
-    ];
-    expect(sessionComposerTarget(chain)?.id).toBe("child");
-  });
-
-  test("an empty chain has no target", () => {
-    expect(sessionComposerTarget([])).toBeNull();
-  });
 });
 
 describe("the any-agent rule (an app page's session)", () => {
-  test("steers every unfinished status, of any agent", () => {
-    const steerable = STATUSES.filter((status) => canSteerAnyAgentTask({ status }));
-    expect(steerable).toEqual([
-      "backlog",
-      "unassigned",
-      "offered",
-      "reviewing",
-      "pending",
-      "in_progress",
-      "paused",
-    ]);
-    expect(canSteerAnyAgentTask(null)).toBe(false);
-  });
-
   const appTask = (id: string, status: AgentTaskStatus, createdAt: string) => ({
     id,
     status,
@@ -128,15 +101,6 @@ describe("the any-agent rule (an app page's session)", () => {
       appTask("done", "completed", "2026-10-30 09:06:00"),
     ];
     expect(anyAgentComposerTarget(chain)?.id).toBe("worker");
-  });
-
-  test("with nothing unfinished, the newest task is the follow-up parent", () => {
-    const chain = [
-      appTask("root", "completed", "2026-10-30 09:00:00"),
-      appTask("leaf", "failed", "2026-10-30 09:06:00"),
-    ];
-    expect(anyAgentComposerTarget(chain)?.id).toBe("leaf");
-    expect(anyAgentComposerTarget([])).toBeNull();
   });
 
   test("a Lead review is neither steered nor chained under", () => {

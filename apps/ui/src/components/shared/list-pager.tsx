@@ -26,7 +26,7 @@ export interface ListPagerProps {
 }
 
 /** "1–20 of 35" for the range summary; exported for tests. */
-export function formatPagerRange(page: number, pageSize: number, total: number): string | null {
+function formatPagerRange(page: number, pageSize: number, total: number): string | null {
   const first = page * pageSize + 1;
   if (total <= 0 || first > total) return null;
   const last = Math.min((page + 1) * pageSize, total);

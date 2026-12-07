@@ -102,7 +102,7 @@ const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
  * A cron expression in a few words for the common shapes: "Daily 07:30",
  * "Mon, Thu 09:00", "Hourly at :15". Null for anything else.
  */
-export function compactCron(expr: string): string | null {
+function compactCron(expr: string): string | null {
   const parts = expr.trim().split(/\s+/);
   if (parts.length !== 5) return null;
   const [minute, hour, dom, month, dow] = parts;

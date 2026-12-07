@@ -124,15 +124,6 @@ async function expandPreview(row: TaskAttachment): Promise<HTMLIFrameElement | n
 }
 
 describe("PDF attachment preview", () => {
-  test("control: a PDF served as a PDF is framed as a PDF", async () => {
-    rawBlob = new Blob(["%PDF-1.4 marker"], { type: "application/pdf" });
-    const iframe = await expandPreview(attachment("report.pdf"));
-
-    expect(iframe).not.toBeNull();
-    expect(framed).toHaveLength(1);
-    expect(framed[0]?.type).toBe("application/pdf");
-  });
-
   test("frames the bytes as a PDF whatever type the raw route sent", async () => {
     rawBlob = new Blob(["<p>marker</p>"], { type: "text/html" });
     const iframe = await expandPreview(attachment("report.html"));

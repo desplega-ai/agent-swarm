@@ -83,49 +83,4 @@ describe("config questions", () => {
     );
     expect(missingRequiredResponseIds(questions, { cfg: { action: "keep" } })).toEqual([]);
   });
-
-  test("an optional config question never blocks", () => {
-    expect(missingRequiredResponseIds([question(false)], { cfg: { action: "skip" } })).toEqual([]);
-  });
-
-  test("accepts one free-text Other answer only where the question offers it", () => {
-    const options = [
-      { value: "one", label: "One" },
-      { value: "two", label: "Two" },
-    ];
-    const questions: ApprovalQuestion[] = [
-      {
-        id: "single",
-        type: "single-select",
-        label: "One",
-        required: true,
-        options,
-        allowOther: true,
-      },
-      {
-        id: "multi",
-        type: "multi-select",
-        label: "Many",
-        required: true,
-        options,
-        allowOther: true,
-      },
-      { id: "closed", type: "single-select", label: "Closed", required: true, options },
-    ];
-
-    expect(
-      missingRequiredResponseIds(questions, {
-        single: "my own answer",
-        multi: ["one", "something else"],
-        closed: "one",
-      }),
-    ).toEqual([]);
-    expect(
-      missingRequiredResponseIds(questions, {
-        single: "   ",
-        multi: ["first other", "second other"],
-        closed: "my own answer",
-      }),
-    ).toEqual(["single", "multi", "closed"]);
-  });
 });

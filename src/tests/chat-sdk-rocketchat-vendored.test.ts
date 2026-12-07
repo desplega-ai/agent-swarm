@@ -22,6 +22,53 @@ function webhook(token: string | undefined): Request {
 }
 
 describe("in-repo Rocket.Chat adapter", () => {
+  for (const body of [{ success: false }, {}, null, [], { success: "true" }, "not json"]) {
+    test(`reaction setters require a verified success envelope: ${JSON.stringify(body)}`, async () => {
+      const calls: unknown[] = [];
+      const mock = Bun.serve({
+        port: 0,
+        async fetch(request) {
+          calls.push(await request.json());
+          return typeof body === "string" ? new Response(body) : Response.json(body);
+        },
+      });
+      try {
+        const adapter = adapterFor(mock.url.origin);
+        await expect(adapter.addReaction("rocketchat:room", "m1", "eyes")).rejects.toThrow();
+        await expect(adapter.removeReaction("rocketchat:room", "m1", "eyes")).rejects.toThrow();
+        expect(calls).toEqual([
+          { messageId: "m1", emoji: "eyes", shouldReact: true },
+          { messageId: "m1", emoji: "eyes", shouldReact: false },
+        ]);
+      } finally {
+        mock.stop(true);
+      }
+    });
+  }
+
+  test("an unanswered reaction is aborted without retrying the write", async () => {
+    const original = globalThis.fetch;
+    let attempts = 0;
+    let signal: AbortSignal | undefined;
+    globalThis.fetch = Object.assign(async (_input: unknown, init?: RequestInit) => {
+      attempts++;
+      signal = init?.signal ?? undefined;
+      if (!signal) throw new Error("Reaction request has no deadline");
+      await new Promise((_, reject) => {
+        signal!.addEventListener("abort", () => reject(signal!.reason), { once: true });
+      });
+      return Response.json({ success: true });
+    }, original);
+    try {
+      await expect(
+        adapterFor("http://localhost").addReaction("rocketchat:room", "m1", "eyes"),
+      ).rejects.toThrow();
+      expect(signal?.aborted).toBe(true);
+      expect(attempts).toBe(1);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
   test("loads from the repo with no chat-adapter-rocketchat npm package", async () => {
     expect(() => Bun.resolveSync("chat-adapter-rocketchat", import.meta.dir)).toThrow();
     const pkg = await Bun.file(new URL("../../package.json", import.meta.url)).json();

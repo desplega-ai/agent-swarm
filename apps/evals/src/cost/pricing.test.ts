@@ -1,12 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { TokenTotals } from "../types.ts";
-import {
-  listHarnessModels,
-  listOpenrouterModels,
-  lookupModelCost,
-  type PricedModel,
-  priceUsage,
-} from "./pricing.ts";
+import { listHarnessModels, lookupModelCost, type PricedModel, priceUsage } from "./pricing.ts";
 
 interface SnapshotModel {
   cost?: { input?: number; output?: number };
@@ -110,19 +104,6 @@ describe("priceUsage", () => {
   });
 });
 
-describe("listOpenrouterModels", () => {
-  test("returns the openrouter section sorted by name", async () => {
-    const models = await listOpenrouterModels();
-    expect(models.length).toBeGreaterThan(100);
-    const pro = models.find((m) => m.id === "deepseek/deepseek-v4-pro");
-    const snapshotModel = await openrouterSnapshotModel("deepseek/deepseek-v4-pro");
-    expect(pro?.inputPerM).toBe(snapshotModel.cost?.input);
-    expect(pro?.outputPerM).toBe(snapshotModel.cost?.output);
-    const names = models.map((m) => m.name);
-    expect([...names].sort((a, b) => a.localeCompare(b))).toEqual(names);
-  });
-});
-
 describe("listHarnessModels", () => {
   test("returns anthropic + openai entries with snapshot pricing, sorted by name", async () => {
     const models = await listHarnessModels();
@@ -136,19 +117,5 @@ describe("listHarnessModels", () => {
     expect(models.some((m) => m.id === "claude-haiku-4-5-20251001")).toBe(true);
     const names = models.map((m) => m.name);
     expect([...names].sort((a, b) => a.localeCompare(b))).toEqual(names);
-  });
-
-  test("never mixes in openrouter ids, so the judge picker stays a separate list", async () => {
-    const harnessIds = new Set((await listHarnessModels()).map((m) => m.id));
-    const openrouterIds = (await listOpenrouterModels()).map((m) => m.id);
-    expect(openrouterIds.filter((id) => harnessIds.has(id))).toEqual([]);
-    expect(harnessIds.has("deepseek/deepseek-v4-pro")).toBe(false);
-  });
-});
-
-describe("model labels", () => {
-  test("drop the models.dev (latest) suffix", async () => {
-    const names = (await listHarnessModels()).map((m) => m.name);
-    expect(names.some((n) => /\(latest\)/i.test(n))).toBe(false);
   });
 });

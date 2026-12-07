@@ -46,7 +46,7 @@ export function diffLines(changes: readonly DiffChange[]): DiffLine[] {
   });
 }
 
-export type DiffRow =
+type DiffRow =
   /** `index` is the line's position in the `diffLines` output. */
   | { kind: "line"; index: number; line: DiffLine }
   /** Unchanged lines the diff leaves out (before a hunk). `before` is the next line's index. */

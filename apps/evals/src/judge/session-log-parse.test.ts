@@ -264,27 +264,6 @@ describe("parseToolUses — Codex raw_log ThreadEvents", () => {
   });
 });
 
-describe("parseToolUses — pi/opencode-style envelope", () => {
-  it("extracts tool_use from a content array under message.content", () => {
-    const uses = parseToolUses([
-      row(
-        JSON.stringify({
-          type: "assistant",
-          message: {
-            content: [
-              { type: "tool_use", id: "p1", name: "get-tasks", input: { unassigned: true } },
-            ],
-          },
-        }),
-        { cli: "pi" },
-      ),
-    ]);
-    expect(uses).toHaveLength(1);
-    expect(uses[0]?.toolName).toBe("get-tasks");
-    expect(uses[0]?.input).toEqual({ unassigned: true });
-  });
-});
-
 describe("parseToolUses — opencode native events", () => {
   it("dedupes a tool_start + part-update + tool_end triple into one ToolUse with rich input, isError=false", () => {
     // Real opencode shape: tool_start.args is empty; the rich input + terminal

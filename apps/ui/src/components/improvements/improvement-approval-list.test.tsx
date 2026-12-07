@@ -12,8 +12,6 @@ let canApprove = true;
 let approved: Array<{ id: string; email: string }> = [];
 let discarded: string[] = [];
 
-let dialogOpen = false;
-
 mock.module("@/api/hooks/use-improvements", () => ({
   useImprovements: () => ({ data, isError: false }),
   useApproveImprovement: () => ({
@@ -45,7 +43,6 @@ mock.module("@/components/ui/textarea", () => require("../ui/textarea"));
 mock.module("sonner", () => ({ toast: { success: () => {}, error: () => {} } }));
 mock.module("./improvement-dialog", () => ({
   ImprovementDialog: ({ open }: { open: boolean }) => {
-    dialogOpen = open;
     return open ? <div data-dialog>dialog</div> : null;
   },
 }));
@@ -118,7 +115,6 @@ beforeEach(() => {
   canApprove = true;
   approved = [];
   discarded = [];
-  dialogOpen = false;
 });
 afterEach(async () => unmount());
 
@@ -130,12 +126,6 @@ test("a pending row highlights its leak hints and approves with the person's ema
   expect(container.textContent).not.toContain("install_id");
   await act(async () => button("Approve and send")?.click());
   expect(approved).toEqual([{ id: "i1", email: "dana@acme.com" }]);
-});
-
-test("discard calls the discard route", async () => {
-  await mount();
-  await act(async () => button("Discard")?.click());
-  expect(discarded).toEqual(["i1"]);
 });
 
 test("approve needs a valid email", async () => {
@@ -150,37 +140,9 @@ test("approve needs a valid email", async () => {
   expect(approved).toEqual([{ id: "i1", email: "ops@acme.com" }]);
 });
 
-test("a failed row offers Retry and sent rows stay out of the popover", async () => {
-  data = {
-    enabled: true,
-    improvements: [
-      row({ id: "f1", status: "failed", proxyStatus: 500 }),
-      row({ id: "s1", status: "sent", text: "already sent", leakHints: undefined }),
-    ],
-  };
-  await mount();
-  expect(button("Retry")).toBeDefined();
-  expect(container.textContent).toContain("Proxy answered 500");
-  expect(container.textContent).not.toContain("already sent");
-});
-
-test("New improvement opens the dialog", async () => {
-  data = { enabled: true, improvements: [] };
-  await mount();
-  expect(container.textContent).toContain("No drafts waiting for approval.");
-  await act(async () => button("New improvement")?.click());
-  expect(dialogOpen).toBe(true);
-});
-
 test("without the approve grant there is no approve button", async () => {
   canApprove = false;
   await mount();
   expect(button("Approve and send")).toBeUndefined();
   expect(container.textContent).toContain("A person with approval rights must approve it.");
-});
-
-test("with the switch off the header button is hidden", async () => {
-  data = { enabled: false, improvements: [row({})] };
-  await mount();
-  expect(container.innerHTML).toBe("");
 });

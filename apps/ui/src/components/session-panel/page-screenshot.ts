@@ -37,19 +37,19 @@ export interface CapturePageOptions {
 }
 
 /** `screenshot-2026-09-28T23-11-06.png`: sortable, and allowed by the attachment filter. */
-export function screenshotFileName(now: Date): string {
+function screenshotFileName(now: Date): string {
   const stamp = now.toISOString().slice(0, 19).replace(/:/g, "-");
   return `screenshot-${stamp}.png`;
 }
 
 /** Keeps the output's longest edge under `MAX_EDGE_PX`, never above 2x. */
-export function screenshotScale(width: number, height: number, pixelRatio: number): number {
+function screenshotScale(width: number, height: number, pixelRatio: number): number {
   const longest = Math.max(width, height, 1);
   return Math.max(0.1, Math.min(pixelRatio, 2, MAX_EDGE_PX / longest));
 }
 
 /** False for any element marked `data-screenshot-exclude`, which drops its subtree. */
-export function keepInScreenshot(node: Node): boolean {
+function keepInScreenshot(node: Node): boolean {
   // 1 = Node.ELEMENT_NODE, spelled out so this runs without a DOM global.
   return !(node.nodeType === 1 && (node as Element).hasAttribute(SCREENSHOT_EXCLUDE_ATTR));
 }
@@ -63,7 +63,7 @@ function pageBackground(target: HTMLElement): string | null {
 }
 
 /** Stylesheets from another origin, e.g. the dashboard's Google Fonts link. */
-export function crossOriginStylesheets(): string[] {
+function crossOriginStylesheets(): string[] {
   return [...document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')]
     .map((link) => link.href)
     .filter((href) => {

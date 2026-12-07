@@ -23,7 +23,7 @@ import { createContext, type ReactNode, useCallback, useContext, useEffect, useS
 import { Link } from "react-router-dom";
 import { useApp } from "@/api/hooks/use-apps";
 import { useFavorites } from "@/api/hooks/use-favorites";
-import { usePage } from "@/api/hooks/use-pages";
+import { usePageMeta } from "@/api/hooks/use-pages";
 import { useScheduledTask } from "@/api/hooks/use-schedules";
 import { useSessionTree } from "@/api/hooks/use-session-tree";
 import { useWorkflow } from "@/api/hooks/use-workflows";
@@ -82,7 +82,7 @@ export const NEW_USE_CASE_HREF = `/sessions?seed=${encodeURIComponent(
   "Help me set up a new use case: what it should do, how often it runs, and where its outputs go.",
 )}`;
 
-export function FavoritesView({
+function FavoritesView({
   className,
   favorites,
   state,
@@ -247,7 +247,7 @@ function KeyRow({ id }: { id: string }) {
 }
 
 function PageRow({ id }: { id: string }) {
-  const { data, isError } = usePage(id);
+  const { data, isError } = usePageMeta(id);
   return (
     <Row
       icon={Globe}

@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCanRequest } from "../../lib/use-can";
 import { api } from "../client";
+import { LIVE_POLL_MS } from "./live-poll";
 import { refreshCredentialQueries } from "./use-pool-keys";
 
 export const ANTIGRAVITY_ACCOUNTS_QUERY_KEY = ["antigravity-accounts"] as const;
@@ -15,6 +16,7 @@ export function useAntigravityAccounts(options: { enabled?: boolean } = {}) {
     queryKey: ANTIGRAVITY_ACCOUNTS_QUERY_KEY,
     enabled: (options.enabled ?? true) && allowed,
     queryFn: () => api.fetchAntigravityAccounts(),
+    refetchInterval: LIVE_POLL_MS,
     refetchOnMount: "always",
     select: (data) => data.accounts,
   });

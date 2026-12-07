@@ -60,7 +60,7 @@ export function serializeConfigResolved(config: HarnessConfig, catalog: ModelsDe
 }
 
 /** `claude` + `latest:anthropic/opus` → `claude-opus`; `pi` + `openrouter/x/y-1.5` → `pi-y-1.5`. */
-export function deriveConfigId(provider: string, modelOrAlias: string): string {
+function deriveConfigId(provider: string, modelOrAlias: string): string {
   const tail = modelOrAlias.split("/").pop() ?? modelOrAlias;
   const slug = tail
     .toLowerCase()

@@ -122,7 +122,7 @@ function ownNode(elements: Record<string, TreeNode>, key: string): TreeNode | un
 }
 
 /** A node's string child keys, in order; `[]` for a missing node or malformed `children`. */
-export function childKeys(node: TreeNode | undefined): string[] {
+function childKeys(node: TreeNode | undefined): string[] {
   return uniqueStringKeys(node?.children);
 }
 

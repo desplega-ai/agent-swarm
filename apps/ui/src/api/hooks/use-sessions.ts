@@ -21,6 +21,7 @@ import { sharesInput } from "@/lib/session-sharing";
 import { useSessionsFilter } from "@/lib/sessions-show";
 import { sessionRefetchInterval } from "@/lib/task-activity";
 import { api } from "../client";
+import { LIVE_POLL_MS } from "./live-poll";
 import {
   sessionDetailKey,
   sessionListKey,
@@ -47,16 +48,16 @@ export function sessionsQueryOptions(userId: string | null, options?: UseSession
     queryKey: sessionListKey(userId, params),
     queryFn: () => api.listSessions(params),
     enabled: options?.enabled ?? true,
+    refetchInterval: LIVE_POLL_MS,
   };
 }
 
-/** `refetchInterval` replaces the app-wide 10 s poll for this reader. */
+/** `refetchInterval` replaces the `LIVE_POLL_MS` poll for this reader. */
 export function useSessions(options?: UseSessionsOptions, poll?: { refetchInterval?: number }) {
   const { userId } = useCurrentUser();
   useSessionsFilter();
   return useQuery({
     ...sessionsQueryOptions(userId ?? null, options),
-    // An explicit `undefined` would turn the app-wide poll off.
     ...(poll?.refetchInterval !== undefined && { refetchInterval: poll.refetchInterval }),
   });
 }
@@ -91,7 +92,7 @@ export function useSession(rootTaskId: string | undefined, options?: { poll?: Se
     enabled: !!rootTaskId,
     // A 403 does not get better with retries; it changes when the owner shares.
     retry: (failureCount, error) => sessionErrorStatus(error) !== 403 && failureCount < 3,
-    // Replaces the app-wide 10s default: 4s while any task is active so live
+    // 4s while any task is active so live
     // progress keeps up, back to 10s once the chain settles (never stops).
     refetchInterval: (query) =>
       poll === "off"

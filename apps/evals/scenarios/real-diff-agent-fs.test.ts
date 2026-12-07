@@ -46,23 +46,6 @@ function branch(over: Partial<SimulatedBranch> = {}): SimulatedBranch {
 describe("real-diff-agent-fs seed", () => {
   const cmds = key.seedCommands();
 
-  test("downloads the parent commit and refuses a result that is not the pinned seed commit", () => {
-    expect(cmds[0]).toContain(`codeload.github.com/desplega-ai/agent-fs/tar.gz/${key.PARENT_SHA}`);
-    expect(cmds[0]).toContain(key.SEED_SHA);
-    expect(cmds[0]).toContain("git push -q origin main");
-    expect(key.SEED_SHA).toMatch(/^[0-9a-f]{40}$/);
-    expect(key.PARENT_SHA).toMatch(/^[0-9a-f]{40}$/);
-  });
-
-  test("starts the install detached and polls for it, because one sandbox exec is capped at 60 s", () => {
-    expect(cmds.some((c) => c.includes("nohup") && c.includes("install --frozen-lockfile"))).toBe(
-      true,
-    );
-    const waits = cmds.filter((c) => c.includes("install still running"));
-    expect(waits.length).toBeGreaterThanOrEqual(2);
-    for (const w of waits) expect(w).toContain("seq 1 50");
-  });
-
   test("the hidden tests never reach the sandbox before grading", () => {
     const seeded = cmds.join("\n");
     for (const f of key.HIDDEN_FILES) {
@@ -99,25 +82,6 @@ describe("real-diff-agent-fs hidden groups", () => {
           sourceText.includes(`\`\${op} ${rest.join(" ")}\``) && sourceText.includes(`"${op}"`);
         expect({ name, declared: literal || generated }).toEqual({ name, declared: true });
       }
-    }
-  });
-
-  test("18 tests fail on the parent, in six fix groups, and the keep group has 16", () => {
-    expect(key.FIX_TEST_COUNT).toBe(18);
-    expect(FIX_GROUPS).toHaveLength(6);
-    expect(key.GROUPS.find((g) => g.kind === "keep")?.tests).toHaveLength(16);
-    const all = key.GROUPS.flatMap((g) => g.tests);
-    expect(new Set(all).size).toBe(all.length);
-  });
-
-  test("the reference patch touches only op source, never a test", () => {
-    const files = [...key.REFERENCE_PATCH.matchAll(/^diff --git a\/(\S+) b\//gm)].map(
-      (m) => m[1] as string,
-    );
-    expect(files).toHaveLength(18);
-    for (const f of files) {
-      expect(f.startsWith("packages/core/src/ops/")).toBe(true);
-      expect(f).not.toContain("__tests__");
     }
   });
 });

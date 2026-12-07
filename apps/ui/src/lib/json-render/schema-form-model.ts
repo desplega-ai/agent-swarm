@@ -19,9 +19,9 @@ import { parseNumberInputValue } from "./number-input-value";
 /** Most controls rendered from `schema.properties`; the rest are dropped. */
 export const SCHEMA_FORM_MAX_PROPERTIES = 100;
 /** Most options rendered for one `enum` property; the rest are dropped. */
-export const SCHEMA_FORM_MAX_ENUM_OPTIONS = 200;
+const SCHEMA_FORM_MAX_ENUM_OPTIONS = 200;
 /** Most elements in a `baseDoc` the form will merge into; above it the form refuses to edit. */
-export const SCHEMA_FORM_MAX_DOC_ELEMENTS = 5000;
+const SCHEMA_FORM_MAX_DOC_ELEMENTS = 5000;
 /** Most `schema.properties` keys visited (skipped and kept) before the rest are ignored. */
 export const SCHEMA_FORM_MAX_SCANNED_KEYS = 1000;
 /** Most `enum` entries visited (duplicates and non-strings included). */
@@ -31,7 +31,7 @@ export const SCHEMA_FORM_MAX_NODE_PROPS = 1000;
 /** Most values `formSignature` visits per control default or seeded value. */
 const SIGNATURE_VALUE_NODES = 100;
 /** Deepest nesting `valuesEqual` / `boundedStringify` descend into. */
-export const SCHEMA_FORM_MAX_VALUE_DEPTH = 8;
+const SCHEMA_FORM_MAX_VALUE_DEPTH = 8;
 /** Most values `valuesEqual` / `boundedStringify` visit in one call. */
 export const SCHEMA_FORM_MAX_VALUE_NODES = 2000;
 
@@ -396,7 +396,7 @@ function firstKeys(value: object, limit: number): string[] {
 }
 
 /** `JSON.stringify` that never recurses past the depth / node budget (cut parts render as "…"). */
-export function boundedStringify(value: unknown, maxNodes = SCHEMA_FORM_MAX_VALUE_NODES): string {
+function boundedStringify(value: unknown, maxNodes = SCHEMA_FORM_MAX_VALUE_NODES): string {
   const budget = { nodes: maxNodes };
   return stringifyWithin(value, 0, budget);
 }

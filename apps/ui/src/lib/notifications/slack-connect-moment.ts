@@ -1,9 +1,9 @@
 import type { SlackConnectMoment } from "@/api/types";
 
 /** A failed task this recent makes the invite offer help with it. */
-export const SLACK_CONNECT_FAILURE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const SLACK_CONNECT_FAILURE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** Up to this many completed workflow runs still reads as "Your first workflow ran". */
-export const SLACK_CONNECT_FIRST_WORKFLOW_MAX_RUNS = 3;
+const SLACK_CONNECT_FIRST_WORKFLOW_MAX_RUNS = 3;
 
 /**
  * What the Slack Connect invite talks about: a task that failed in the last 7

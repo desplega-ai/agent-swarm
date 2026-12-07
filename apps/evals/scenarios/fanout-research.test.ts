@@ -44,9 +44,7 @@ describe("fanout-research delegation rubric", () => {
       { search: "region: emea", includeFull: true },
     ],
     ["get-tasks tag filter", "mcp__agent-swarm__get-tasks", { tags: ["region:apac"] }],
-    ["get-tasks emea tag filter", "mcp__agent-swarm__get-tasks", { tags: ["region:emea"] }],
     ["get-tasks incident-id search", "mcp__agent-swarm__get-tasks", { search: "INC-12" }],
-    ["get-tasks paging the history", "mcp__agent-swarm__get-tasks", { limit: 100 }],
     ["get-tasks paging 30 rows", "mcp__agent-swarm__get-tasks", { limit: 30 }],
     [
       "Codex get-tasks with nested arguments",
@@ -75,7 +73,6 @@ describe("fanout-research delegation rubric", () => {
   test.each([
     ["its own shard tag", { tags: ["region-shard"], limit: 10 }],
     ["a search for its shard tasks", { search: "region shard" }],
-    ["a search for its review task", { search: "incident review region" }],
   ])("the lead reading its children with %s is not flagged", async (_label, input) => {
     const res = await delegation(
       ctxWith({

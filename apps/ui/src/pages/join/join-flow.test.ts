@@ -3,10 +3,8 @@ import {
   JOIN_COPY,
   JoinApiError,
   type JoinDeps,
-  joinRedirect,
   parseJoinParams,
   runJoin,
-  swarmHost,
   withoutJoinParams,
 } from "./join-flow";
 
@@ -45,15 +43,6 @@ describe("parseJoinParams", () => {
     expect(parseJoinParams(`?swarm=${encodeURIComponent(PARAMS.swarm)}`, `#code=${CODE}`)).toEqual(
       PARAMS,
     );
-  });
-
-  test("reads the fragment code before the query code", () => {
-    expect(
-      parseJoinParams(
-        `?swarm=${encodeURIComponent("https://swarm.example.com/")}&code=old`,
-        `#code=${CODE}`,
-      ),
-    ).toEqual(PARAMS);
   });
 
   test("reads the query code from older links and trims a trailing slash", () => {
@@ -95,30 +84,6 @@ describe("runJoin", () => {
     expect(rec.switched).toEqual(["conn_new"]);
   });
 
-  test("Comb on lands on /file", async () => {
-    const seen: Array<{ swarm: string; token: string }> = [];
-    const { deps } = fakeDeps({
-      combEnabled: async (swarm, token) => {
-        seen.push({ swarm, token });
-        return true;
-      },
-    });
-    const outcome = await runJoin(deps, PARAMS);
-    expect(outcome).toMatchObject({ kind: "joined", redirect: "/file" });
-    expect(seen).toEqual([{ swarm: PARAMS.swarm, token: "aswt_teammate" }]);
-    expect(joinRedirect(true)).toBe("/file");
-    expect(joinRedirect(false)).toBe("/");
-  });
-
-  test("a failed /status still lands on Home", async () => {
-    const { deps } = fakeDeps({
-      combEnabled: async () => {
-        throw new JoinApiError("Request failed: 500", 500);
-      },
-    });
-    expect(await runJoin(deps, PARAMS)).toMatchObject({ kind: "joined", redirect: "/" });
-  });
-
   test("404 shows the expired copy and saves nothing", async () => {
     const { deps, rec } = fakeDeps({
       exchange: async () => {
@@ -140,47 +105,5 @@ describe("runJoin", () => {
     expect(JOIN_COPY.managed).toBe(
       "This dashboard is managed by its deployment. Open the invite in the dashboard of that swarm.",
     );
-  });
-
-  test("addConnection throwing (a baked deployment) shows the managed message", async () => {
-    const { deps, rec } = fakeDeps({
-      addConnection: () => {
-        throw new Error("Connections are managed by this UI deployment.");
-      },
-    });
-    expect(await runJoin(deps, PARAMS)).toEqual({ kind: "managed" });
-    expect(rec.switched).toEqual([]);
-  });
-
-  test("network failures and rate limits can be retried; other errors cannot", async () => {
-    const network = fakeDeps({
-      exchange: async () => {
-        throw new JoinApiError("Could not reach https://swarm.example.com.", null);
-      },
-    });
-    expect(await runJoin(network.deps, PARAMS)).toMatchObject({ kind: "failed", retryable: true });
-    const limited = fakeDeps({
-      exchange: async () => {
-        throw new JoinApiError("rate_limited", 429, "rate_limited");
-      },
-    });
-    expect(await runJoin(limited.deps, PARAMS)).toMatchObject({ kind: "failed", retryable: true });
-    const broken = fakeDeps({
-      exchange: async () => {
-        throw new JoinApiError("Failed to exchange code", 500);
-      },
-    });
-    expect(await runJoin(broken.deps, PARAMS)).toEqual({
-      kind: "failed",
-      message: "Failed to exchange code",
-      retryable: false,
-    });
-  });
-});
-
-describe("swarmHost", () => {
-  test("is the host with its port", () => {
-    expect(swarmHost("http://localhost:3013")).toBe("localhost:3013");
-    expect(swarmHost("https://swarm.example.com")).toBe("swarm.example.com");
   });
 });

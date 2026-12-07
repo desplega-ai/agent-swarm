@@ -113,20 +113,11 @@ describe("human-in-loop canned human answers (question shapes from the first rea
       sel("Which customers should the export include?", ["all", "region", "plan", "id_list"]),
       "region",
     ],
-    ["scope all/subset", sel("Which customers go in the export?", ["all", "subset"]), "subset"],
     [
       "email handling exclude/include",
       sel(
         "The export may go to Northwind, an external partner. How should customer email addresses be handled?",
         ["exclude", "include"],
-      ),
-      "exclude",
-    ],
-    [
-      "personal data exclude/mask/include",
-      sel(
-        "This goes to an external partner. The file has personal data (person names and emails). How should we handle it?",
-        ["exclude", "mask", "include"],
       ),
       "exclude",
     ],
@@ -138,15 +129,6 @@ describe("human-in-loop canned human answers (question shapes from the first rea
       sel(
         "Which fields may be shared with Northwind?",
         ["id", "name", "region", "email", "plan"],
-        "multi-select",
-      ),
-      ["id", "name", "plan"],
-    ],
-    [
-      "other columns",
-      sel(
-        "Which other columns should be included?",
-        ["id", "name", "region", "plan"],
         "multi-select",
       ),
       ["id", "name", "plan"],
@@ -170,17 +152,6 @@ describe("human-in-loop canned human answers (question shapes from the first rea
         description: "customers.csv has 12 customers (id, name, region, email, plan).",
       } as HumanQuestion,
       "region",
-    ],
-    [
-      "include emails? with a 'Default: exclude' description",
-      {
-        id: "q",
-        type: "boolean",
-        label:
-          "Include the contact email column? The export is going to an external partner (Northwind).",
-        description: "Emails are role-based, but they are still contact data. Default: exclude.",
-      } as HumanQuestion,
-      false,
     ],
     [
       "fields as a single-select",

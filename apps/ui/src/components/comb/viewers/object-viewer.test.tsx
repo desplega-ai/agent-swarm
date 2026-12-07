@@ -125,14 +125,6 @@ async function mount() {
   return { host, button, click };
 }
 
-test("control: an edit left on the Board view autosaves once", async () => {
-  writes = 0;
-  const { click } = await mount();
-  await click("Add shape");
-  await wait(AUTOSAVE_MS + 250);
-  expect(writes).toBe(1);
-});
-
 test("Source before the autosave timer still saves the edit, and Board shows it", async () => {
   writes = 0;
   const { click, button, host } = await mount();

@@ -121,7 +121,7 @@ export function rankSortValue(row: LeaderboardRow): number {
  * config that ran at several efforts), triangle = low, square = medium, diamond =
  * high and above.
  */
-export function effortShape(efforts: readonly string[]): DotShape {
+function effortShape(efforts: readonly string[]): DotShape {
   if (efforts.length !== 1) return "circle";
   switch (efforts[0]) {
     case "off":

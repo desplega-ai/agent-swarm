@@ -1432,3 +1432,59 @@ Every config keeps its verdict, and every config that holds keeps its distinct-s
 the #3907 run (tla2tools 2026.11.19, BFS, `-workers 4 -deadlock`, `-workers 8` for
 `Probe-join-retry-sweep.cfg`; the `.tla`, `.cfg` and jar hashes are unchanged, so every verdict
 comes from the cache). The same ten test files: 168 pass / 0 fail / 0 `test.failing`.
+
+## Sync with #3948, #3949, #3950, #3951, #3952, #3955 and #3964 (`main` @ `afcefca67`)
+
+#3955 changes the `E1` guard. The `task.*` listeners now read the step first (`waiting`, in the
+event's run) and move it only when the task bound to the step is the event's task and already
+holds the event's status (`boundTaskInStatus`); the step output comes from that task row. Before,
+`isStaleTaskEvent` dropped an event only when another task was bound, so an event for a row whose
+task a retry had detached went on. `E1` now requires `Bound(i, g)` (the event's generation is still
+bound and not detached) instead of `tg = g`. `TaskFinish` sets the bound task's status before it
+queues the event, as the db mutators emit after commit, so the status half always holds for a
+modelled event; bus events with no task id, or for a task that is still open, are not modelled.
+The late foreach path (`recordLateForeachOutcome`) now runs after the step and task checks and
+still writes nothing for a modelled row.
+
+The other PRs touch no modelled guard, ordering or write path. #3951 reopens a failed task in
+place, but refuses a workflow-owned task (`workflow_owned`), so a step's bound task never leaves a
+terminal status. #3950 adds dependency checks to task claims and creates, #3952 adds batch DAG task
+creation and #3964 adds `onDependencyFailed` to batch plans and clears stale active sessions; the
+agent-task executor creates its task with no `dependsOn`, so none of them reaches a workflow task.
+#3949 adds an `admitted` flag to the trigger's `accept` hook, and #3948 only adds a provider.
+ACTIONS.md re-pins every `engine.ts` (+1 after the hook type), `resume.ts`, `db.ts` and
+`db/tasks/write.ts` line, including seventeen bare `engine.ts` citations that follow another file's
+name on the same row, and fixes four `resumeFromChildRun` citations that earlier re-pins had left
+stale.
+
+The guard only drops events, so it can only shrink a state space. Re-run with tla2tools 2026.11.19,
+BFS, `-workers 4 -deadlock` (`-workers 8` for `Probe-join-retry-sweep.cfg`; the `.tla` changed, so
+no verdict comes from the cache). Every config keeps its verdict, and every config that holds keeps
+its distinct-state count from the #3925 / #3930 / #3940 run (for example `Probe-child-run.cfg`
+7,825,516, `Probe-join-retry.cfg` 3,014,429, `Probe-checkpoint-throw.cfg` 1,569,285): no reachable
+state has a `waiting` row whose task a retry detached with the event's generation, so the old and
+new guards agree on every modelled behavior. Distinct states and trace lengths at a violation vary
+with worker scheduling. The same ten test files: 168 pass / 0 fail / 0 `test.failing`; #3955's
+`src/tests/workflow-resume-task-row.test.ts`: 8 pass / 0 fail.
+
+## Sync with #3661, #3991 and #3993 (`main` @ `e6d153f58`)
+
+#3661 changes how `cancelWorkflowRunRows` counts the pending approvals the step-cancel trigger
+closes. Inside the same transaction, before the step cancel, it now runs one read-only SQL
+aggregate over the pending approvals of the tree's open steps (`summarizeTreeStepPendingApprovals`,
+SQL `summarizePendingApprovalsOfOpenSteps`) instead of listing every run's pending approvals, and
+the after-commit telemetry hook records that count. It adds no write and moves no guard or step or
+run write; approvals are not modelled, so `Cancel` is unchanged. #3991 and #3993 only add two
+exports to `src/be/db.ts` (agent names by id, recently cancelled task ids) and a task-id read in
+`db/tasks/write.ts` below every cited line; none reaches a workflow guard, ordering or write path.
+The `.tla` and `.cfg` files are unchanged. ACTIONS.md re-pins every `resume.ts`, `db.ts`,
+`storage/workflows.ts` and `workflow-runs.ts` line; the cited code is byte-identical apart from the
+`Cancel` row's approval count.
+
+Re-run with tla2tools 2026.12.06 (the install was refreshed, so no verdict comes from the cache),
+BFS, `-workers 4 -deadlock` (`-workers 8` for `Probe-join-retry-sweep.cfg`). All 47 configs keep
+their verdicts, and every config that holds keeps its distinct-state count (for example
+`Probe-child-run.cfg` 7,825,516, `Probe-join-retry.cfg` 3,014,429, `Probe-checkpoint-throw.cfg`
+1,569,285); distinct states and trace lengths at a violation vary with worker scheduling. The same
+ten test files plus `src/tests/workflow-resume-task-row.test.ts`: 176 pass / 0 fail / 0
+`test.failing`.

@@ -41,7 +41,7 @@ interface Rule<Id extends string, In> {
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
 
 /** 0 at the bar, 1 at the extreme value. */
-export function awardScore(value: number, bar: number, extreme: number, scale: Scale): number {
+function awardScore(value: number, bar: number, extreme: number, scale: Scale): number {
   if (scale === "lin") return clamp01((value - bar) / (extreme - bar));
   return value > 0 ? clamp01(Math.log(value / bar) / Math.log(extreme / bar)) : 0;
 }
@@ -79,7 +79,7 @@ export const SWARM_AWARDS_SHOWN = 4;
 export const MIN_SWARM_AWARDS = 2;
 
 /** The built chapters plus the tallies that have no chapter of their own. */
-export type SwarmAwardInput = Omit<SwarmWrapped, "window" | "awards"> & {
+type SwarmAwardInput = Omit<SwarmWrapped, "window" | "awards"> & {
   /** Steering messages people sent. Null when unknown. */
   steering: number | null;
   /** Approvals people answered. Null when unknown. */

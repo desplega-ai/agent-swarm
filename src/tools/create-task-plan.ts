@@ -338,6 +338,7 @@ export async function createTaskPlanHandler(
       tags: item.tags,
       priority: item.priority,
       dependsOn: externalItemDeps,
+      onDependencyFailed: item.onDependencyFailed,
       dir: item.dir,
       parentTaskId: effectiveParentTaskId,
       vcsRepo: item.vcsRepo,

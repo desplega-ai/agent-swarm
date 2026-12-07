@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { getConfig } from "@/lib/config";
+import { api } from "@/api/client";
 
 // ---------------------------------------------------------------------------
 // Linear tracker status hook
@@ -41,27 +41,8 @@ export interface LinearDisconnectResult {
   revoked: boolean;
 }
 
-function getBaseUrl(): string {
-  const config = getConfig();
-  // Match ApiClient behaviour: in DEV with default apiUrl, let Vite proxy relative paths.
-  if (import.meta.env.DEV && config.apiUrl === "http://localhost:3013") {
-    return "";
-  }
-  return config.apiUrl;
-}
-
-function getHeaders(): HeadersInit {
-  const config = getConfig();
-  const headers: HeadersInit = { "Content-Type": "application/json" };
-  if (config.apiKey) {
-    headers.Authorization = `Bearer ${config.apiKey}`;
-  }
-  return headers;
-}
-
 async function fetchLinearStatus(): Promise<LinearTrackerStatus> {
-  const url = `${getBaseUrl()}/api/trackers/linear/status`;
-  const res = await fetch(url, { headers: getHeaders() });
+  const res = await api.fetchApi("/api/trackers/linear/status");
 
   if (res.status === 503) {
     // Linear not enabled server-side — return a soft "not configured" marker
@@ -104,10 +85,7 @@ export function useDisconnectLinear() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (): Promise<LinearDisconnectResult> => {
-      const res = await fetch(`${getBaseUrl()}/api/trackers/linear/disconnect`, {
-        method: "DELETE",
-        headers: getHeaders(),
-      });
+      const res = await api.fetchApi("/api/trackers/linear/disconnect", { method: "DELETE" });
       if (!res.ok) {
         const text = await res.text().catch(() => "");
         throw new Error(`Disconnect failed (${res.status}): ${text}`);

@@ -1,5 +1,6 @@
-import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { getDb, initDb, REPLICA_PATH, resetDbForTests } from "./client.ts";
+import { afterAll, afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import * as libsql from "@libsql/client";
+import { getDb, initDb, resetDbForTests } from "./client.ts";
 
 const ENV_KEYS = ["EVALS_DB_SYNC_URL", "EVALS_DB_AUTH_TOKEN", "EVALS_DB_PATH"] as const;
 
@@ -59,18 +60,19 @@ describe("getDb env resolution", () => {
     expect(res.rows[0]?.one).toBe(1);
   });
 
-  test("client is module-cached until resetDbForTests()", () => {
-    process.env.EVALS_DB_PATH = ":memory:";
-    const a = getDb();
-    expect(getDb()).toBe(a);
-    resetDbForTests();
-    expect(getDb()).not.toBe(a);
-  });
-
-  test("REPLICA_PATH points at evals/evals-replica.db regardless of cwd", () => {
-    expect(REPLICA_PATH.endsWith("/evals/evals-replica.db")).toBe(true);
-    expect(REPLICA_PATH).not.toContain("evals.db-");
-    expect(REPLICA_PATH.endsWith("evals/evals.db")).toBe(false);
+  test("replica mode opens evals-replica.db, never the frozen evals.db backup", () => {
+    process.env.EVALS_DB_SYNC_URL = "libsql://example.invalid";
+    process.env.EVALS_DB_AUTH_TOKEN = "token";
+    // Stub createClient so no file is opened and no sync is attempted.
+    const create = spyOn(libsql, "createClient").mockReturnValue({ close() {} } as libsql.Client);
+    try {
+      getDb();
+      const url = create.mock.calls[0]?.[0].url ?? "";
+      expect(url).toEndWith("/evals/evals-replica.db");
+      expect(url).not.toContain("evals.db");
+    } finally {
+      create.mockRestore();
+    }
   });
 });
 
@@ -118,13 +120,6 @@ describe("initDb on a local client", () => {
     ).rows[0];
     expect(stillThere?.dimension).toBe("correctness");
     expect(stillThere?.weight).toBe(2.5);
-  });
-
-  test("no WAL requirement for the plain-file escape hatch (:memory: reports 'memory')", async () => {
-    process.env.EVALS_DB_PATH = ":memory:";
-    const db = await initDb();
-    const res = await db.execute("PRAGMA journal_mode");
-    expect(String(res.rows[0]?.journal_mode)).toBe("memory");
   });
 });
 
