@@ -570,7 +570,7 @@ async function crossHarnessMember(
     routingAffinity: (await buildRoutingAffinityFromAgent(agentId)) ?? parent.routingAffinity,
     routingAffinityInvalid: parent.routingAffinityInvalid,
   };
-  const online = (await getAllAgents()).filter(
+  const online = (await getAllAgents({ slim: true })).filter(
     (a) => a.status !== "offline" && isAgentEligibleForTask(a, resume),
   );
   const skipped: GroupMemberSkip[] = [];
