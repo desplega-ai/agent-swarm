@@ -135,42 +135,50 @@ export function AppShell({
   };
 
   return (
+    // A two-row grid: the sidebar's app block and the page header share row 1
+    // (subgrid), so their bottom borders stay one line even when the header's
+    // actions wrap to more rows. Below `md` the sidebar is hidden and the
+    // header keeps its own wrapping height.
     <div
-      className="app-density flex min-h-0 min-w-0 flex-1 [--app-shell-header-h:3rem]"
+      className="app-density grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] [--app-shell-header-h:3rem] md:grid-cols-[15rem_minmax(0,1fr)]"
       data-testid="app-shell"
     >
       <nav
         aria-label="App pages"
-        className="hidden w-[15rem] shrink-0 flex-col border-r border-border md:flex"
+        className="row-span-2 hidden min-h-0 grid-rows-subgrid border-r border-border md:grid"
         data-testid="app-shell-sidebar"
       >
-        {/* Same height as the page header, so the two bottom borders form one line. */}
-        <div
-          className="flex h-[var(--app-shell-header-h)] shrink-0 flex-col justify-center border-b border-border px-4"
-          data-testid="app-shell-app"
-        >
-          <p className="truncate text-sm font-semibold">{appName}</p>
-          {appDescription ? (
-            <OverflowTip
-              content={appDescription}
-              className="block truncate text-xs text-muted-foreground"
-            >
-              {appDescription}
-            </OverflowTip>
+        <div className="min-w-0 border-b border-border px-4" data-testid="app-shell-app">
+          {/* One header row tall at the top, so the name lines up with the page title. */}
+          <div className="flex h-[var(--app-shell-header-h)] flex-col justify-center">
+            <p className="truncate text-sm font-semibold">{appName}</p>
+            {appDescription ? (
+              <OverflowTip
+                content={appDescription}
+                className="block truncate text-xs text-muted-foreground"
+              >
+                {appDescription}
+              </OverflowTip>
+            ) : null}
+          </div>
+        </div>
+        <div className="flex min-h-0 flex-col">
+          <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto p-2">
+            {items.map((item) =>
+              link(
+                item,
+                "flex items-center gap-2 rounded-md px-2 py-1.5 text-sm transition-colors",
+              ),
+            )}
+          </div>
+          {footer ? (
+            <div className="border-t border-border p-3" data-testid="app-shell-sidebar-footer">
+              {footer}
+            </div>
           ) : null}
         </div>
-        <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto p-2">
-          {items.map((item) =>
-            link(item, "flex items-center gap-2 rounded-md px-2 py-1.5 text-sm transition-colors"),
-          )}
-        </div>
-        {footer ? (
-          <div className="border-t border-border p-3" data-testid="app-shell-sidebar-footer">
-            {footer}
-          </div>
-        ) : null}
       </nav>
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="row-span-2 grid min-h-0 min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-subgrid">
         <header
           className={cn(
             // When title and actions do not fit one line, the actions wrap to their

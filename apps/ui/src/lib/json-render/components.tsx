@@ -2794,19 +2794,28 @@ function MetricComponent({ props }: { props: MetricComponentProps }) {
   const detail =
     trend || props.detail ? (
       // One line. With a trend the detail moves into the trend's tooltip, so a
-      // tile reads label, value, trend; alone it ellipsizes (full text on hover).
+      // tile reads label, value, trend; alone it ellipsizes. Hidden text opens
+      // on hover, keyboard focus, or a tap (`interactive`).
       <span className="flex min-w-0 items-center">
         {trend && trendStyle && TrendIcon ? (
           <Tip
+            interactive
             content={props.detail}
-            className={cn("inline-flex min-w-0 items-center gap-1 font-medium", trendStyle.text)}
+            className={cn(
+              "inline-flex min-w-0 items-center gap-1 rounded-sm font-medium focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+              trendStyle.text,
+            )}
           >
             <TrendIcon aria-hidden className="size-3 shrink-0" />
             <span className="truncate">{trend.label}</span>
             {props.detail ? <span className="sr-only">{props.detail}</span> : null}
           </Tip>
         ) : (
-          <OverflowTip content={props.detail} className="min-w-0 truncate">
+          <OverflowTip
+            interactive
+            content={props.detail}
+            className="min-w-0 truncate rounded-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+          >
             {props.detail}
           </OverflowTip>
         )}
