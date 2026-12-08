@@ -1,7 +1,12 @@
-"""Read a review export from index.html: print the comments and write one marked frame per comment.
+"""Read a review export: print the comments and write one marked frame per comment.
+
+It reads an export of index.html, a feedback-<version>.json of serve.ts, and a feedback file of the swarm Page.
 
 Usage:
-  uv run --no-project --with pillow python -I render.py <feedback.json> [out-dir] [--video <path>]
+  uv run --no-project --with pillow python -I render.py <feedback.json> [out-dir] [--video <path>] [--open]
+
+--open: only the comments that are not resolved.
+It prints the id, the author, the state and the replies when the file has them (files from before threads have none).
 
 The frame is the one where the first mark was drawn, or the in frame when the comment has no marks.
 The export holds the path of the video. A relative path is tried from the export's folder, then from this folder.
@@ -29,13 +34,15 @@ if "--video" in args:
         sys.exit("--video needs a path")
     given = args[i + 1]
     del args[i:i + 2]
+only_open = "--open" in args
+args = [a for a in args if a != "--open"]
 if not args:
     sys.exit(__doc__)
 sys.argv = [sys.argv[0]] + args
 
 data = json.load(open(sys.argv[1]))
 fps = data["fps"]
-src = given or data["src"]
+src = given or data.get("src") or data.get("video") or ""
 if src.startswith("file://"):
     from urllib.parse import unquote, urlparse
     src = unquote(urlparse(src).path)
@@ -54,7 +61,7 @@ def frame(f):
     png = subprocess.run(["ffmpeg", "-v", "error", "-ss", "%.4f" % t, "-i", video, "-frames:v", "1",
                           "-vf", "scale=%d:-2" % WIDTH, "-f", "image2pipe", "-vcodec", "png", "-"],
                          check=True, capture_output=True).stdout
-    return Image.open(io.BytesIO(png)).convert("RGB")
+    return Image.open(io.BytesIO(png)).convert("RGB") if png else None   # no picture: the frame is after the end of the video
 
 
 def mark(d, s, W, H):
@@ -76,16 +83,40 @@ def mark(d, s, W, H):
             d.line(p if len(p) > 1 else p * 2, fill=colour, width=w, joint="curve")
 
 
-print("%s, %d comments, exported %s" % (data["video"], len(data["comments"]), data.get("exportedAt", "?")))
-for c in data["comments"]:
-    f = c["strokes"][0]["frame"] if c["strokes"] else c["inFrame"]
+def tc(f):
+    s = f / fps
+    return "%d:%05.2f" % (s // 60, s % 60)
+
+
+comments = data["comments"]
+n_open = sum(1 for c in comments if not c.get("resolved"))
+print("%s, %d comments (%d open), exported %s" % (data.get("video", "?"), len(comments), n_open,
+                                                  data.get("exportedAt") or data.get("updatedAt") or "?"))
+for i, c in enumerate(comments):
+    if only_open and c.get("resolved"):
+        continue
+    n = c.get("n", i + 1)   # a swarm feedback file from before threads has no n
+    f = c["strokes"][0]["frame"] if c.get("strokes") else c["inFrame"]
     im = frame(f)
-    d = ImageDraw.Draw(im)
-    for s in c["strokes"]:
-        mark(d, s, *im.size)
-    name = "%02d_f%04d.jpg" % (c["n"], f)
-    im.save(os.path.join(out, name), quality=88)
-    span = c["in"] if c["inFrame"] == c["outFrame"] else "%s to %s" % (c["in"], c["out"])
-    print("\n#%d  %s  (frames %d-%d, %d marks)  %s" % (c["n"], span, c["inFrame"], c["outFrame"], len(c["strokes"]), name))
-    print("    " + (c["text"] or "(drawing only)").replace("\n", "\n    "))
+    strokes = c.get("strokes") or []
+    name = "%02d_f%04d.jpg" % (n, f)
+    if im:
+        d = ImageDraw.Draw(im)
+        for s in strokes:
+            mark(d, s, *im.size)
+        im.save(os.path.join(out, name), quality=88)
+    else:
+        name = "(no frame %d in this video)" % f
+    t_in, t_out = c.get("in") or tc(c["inFrame"]), c.get("out") or tc(c["outFrame"])
+    span = t_in if c["inFrame"] == c["outFrame"] else "%s to %s" % (t_in, t_out)
+    who = [str(c["id"])] if c.get("id") else []
+    who += [c["author"]] if c.get("author") else []
+    who += ["resolved by %s" % c["resolved"].get("by", "?")] if c.get("resolved") else (["open"] if c.get("id") else [])
+    who += ["from %s %s" % (c["from"].get("version"), c["from"].get("id"))] if c.get("from") else []
+    print("\n#%d  %s  (frames %d-%d, %d marks)  %s%s" % (n, span, c["inFrame"], c["outFrame"], len(strokes), name,
+                                                    "  [" + ", ".join(who) + "]" if who else ""))
+    print("    " + (c.get("text") or "(drawing only)").replace("\n", "\n    "))
+    for r in c.get("replies") or []:
+        print("    > %s (%s UTC): %s" % (r.get("author", "?"), str(r.get("at", ""))[:16].replace("T", " "),
+                                        r.get("text", "").replace("\n", "\n      ")))
 print("\nframes in " + out)
