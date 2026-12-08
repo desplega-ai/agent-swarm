@@ -13,7 +13,6 @@ import {
   NewEntryButton,
 } from "@/components/comb/file-menu";
 import { FilterInput } from "@/components/comb/filter-input";
-import { FolderComments } from "@/components/comb/folder-comments";
 import { PinButton } from "@/components/comb/pin-button";
 import { UploadButton, UploadDropZone, UploadList } from "@/components/comb/upload-zone";
 import { useAuthorLabel } from "@/components/comb/use-author-label";
@@ -303,8 +302,6 @@ export function FolderView({ folder }: { folder: DrivePath }) {
           </div>
         </FileContextMenu>
       )}
-      {/* Open comments below the folder: send to swarm, resolve in bulk. */}
-      <FolderComments folder={folder} />
     </UploadDropZone>
   );
 }
