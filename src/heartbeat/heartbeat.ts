@@ -1382,20 +1382,29 @@ async function agentRunsPoolTask(agent: Agent, task: AgentTask): Promise<boolean
 }
 
 /**
- * The Lead a pooled lead-only task goes to: one that is eligible, runs the
- * task's model and is reachable. Each Lead is read once, so the Lead that
- * passed the checks is the Lead that gets the task. `waits` is true when the
- * only Leads that pass are unreachable.
+ * Gives a pooled lead-only task to a Lead that is eligible, runs the task's
+ * model and can poll for it. `leads` is one read of each Lead, and the write is
+ * guarded on that read and on the Lead's capacity (`routingSnapshot`), so the
+ * Lead that passed the checks is the Lead that gets the task: a Lead that
+ * changed since (its harness, its credentials) or is full is passed over for
+ * the next one. A Lead parked on `waiting_for_credentials` does not poll until
+ * its credentials arrive, so it is passed over too. `waits` is true when a
+ * Lead passed the checks but none took the task: it stays queued for the next
+ * sweep.
  */
-async function leadForPooledLeadOnlyTask(
+async function assignPooledLeadOnlyTask(
   task: AgentTask,
   leads: Agent[],
 ): Promise<{ lead?: Agent; waits: boolean }> {
   let waits = false;
   for (const lead of leads) {
     if (!isAgentEligibleForTask(lead, task) || !(await agentRunsPoolTask(lead, task))) continue;
-    if (await isAgentReachable(lead)) return { lead, waits: false };
     waits = true;
+    if (lead.status === "waiting_for_credentials" || !(await isAgentReachable(lead))) continue;
+    const routingSnapshot = { task, agent: lead };
+    if (await assignUnassignedTaskPending(task.id, lead.id, { routingSnapshot })) {
+      return { lead, waits: false };
+    }
   }
   return { waits };
 }
@@ -1433,20 +1442,17 @@ async function escalateStarvedPoolTasks(findings: HeartbeatFindings): Promise<vo
     // Only a Lead may take a lead-only task, and no Lead claims pool work, so the
     // worker scan below always finds it starved, and the Lead cannot act on a
     // reroute-decision for work it may not hand to a worker. Give the task itself
-    // to a Lead that can run it; while that Lead is unreachable it waits like any
-    // other task whose matching agent is offline.
+    // to a Lead that can run it; while that Lead is parked, unreachable or full
+    // it waits like any other task whose matching agent is offline.
     if (task.routingAffinity?.leadOnly) {
-      const { lead, waits } = await leadForPooledLeadOnlyTask(task, leads);
+      const { lead, waits } = await assignPooledLeadOnlyTask(task, leads);
       if (lead) {
-        if (await assignUnassignedTaskPending(task.id, lead.id)) {
-          findings.autoAssigned.push({ taskId: task.id, agentId: lead.id });
-          console.log(
-            `[Heartbeat] Assigned pooled lead-only task ${task.id.slice(0, 8)} to Lead ${lead.id.slice(0, 8)}`,
-          );
-        }
-        continue;
+        findings.autoAssigned.push({ taskId: task.id, agentId: lead.id });
+        console.log(
+          `[Heartbeat] Assigned pooled lead-only task ${task.id.slice(0, 8)} to Lead ${lead.id.slice(0, 8)}`,
+        );
       }
-      if (waits) continue;
+      if (lead || waits) continue;
     }
 
     let hasEligibleAgent = false;

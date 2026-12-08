@@ -22,7 +22,13 @@ export const coreLeadOnlyPoolStarvation: Scenario = {
     try {
       const register = async (name: string, harness: string): Promise<string> => {
         const response = await api("POST", "/api/agents", {
-          body: { name: `${name}-${ctx.nonce}`, isLead: true, harness_provider: harness },
+          // Room for every task and decision below: the assignment respects the Lead's capacity.
+          body: {
+            name: `${name}-${ctx.nonce}`,
+            isLead: true,
+            harness_provider: harness,
+            maxTasks: 10,
+          },
         });
         expectStatus(response, [201], `register lead ${name}`);
         return asString(asRecord(response.json).id, `lead ${name} id`);
@@ -42,14 +48,23 @@ export const coreLeadOnlyPoolStarvation: Scenario = {
         return asString(task.id, "task id");
       };
       const row = (taskId: string) =>
-        sut.db.get<TaskRow>(sql`SELECT status, agentId FROM agent_tasks WHERE id = ${taskId}`);
+        sut.db.get<TaskRow>(sql`SELECT status, "agentId" FROM agent_tasks WHERE id = ${taskId}`);
       const decisions = (taskId: string) =>
         sut.db.query<{ id: string }>(
-          sql`SELECT id FROM agent_tasks WHERE parentTaskId = ${taskId} AND taskType = 'reroute-decision'`,
+          sql`SELECT id FROM agent_tasks WHERE "parentTaskId" = ${taskId} AND "taskType" = 'reroute-decision'`,
         ).length;
       const sweep = async (label: string) =>
         expectStatus(await api("POST", "/api/heartbeat/sweep"), [200], `sweep: ${label}`);
 
+      // A Lead parked on missing credentials does not poll, so it never gets a task.
+      const parkedLead = await register("lead-parked", "claude");
+      expectStatus(
+        await api("PUT", `/api/agents/${parkedLead}/credential-status`, {
+          body: { ready: false, missing: ["ANTHROPIC_API_KEY"] },
+        }),
+        [200],
+        "park a Lead on missing credentials",
+      );
       // --- no Lead can take it: a capability no Lead has still gets the reroute decision
       const claudeLead = await register("lead-claude", "claude");
       const rare = await pooled("needs a capability no Lead has", {
@@ -118,8 +133,8 @@ export const coreLeadOnlyPoolStarvation: Scenario = {
         `The pooled lead-only task did not go to the Lead: ${JSON.stringify(row(plain))}, ${decisions(plain)} decision(s)`,
       );
 
-      // --- the Lead that can run it is offline: the task waits, with no decision, and a
-      // reachable Lead on another harness does not get it
+      // --- the Lead that can run it is offline: the task waits, with no decision, and
+      // neither the parked Lead nor a reachable Lead on another harness gets it
       expectStatus(
         await api("POST", "/close", { agentId: claudeLead, body: {} }),
         [204],
@@ -154,6 +169,37 @@ export const coreLeadOnlyPoolStarvation: Scenario = {
         250,
       );
       expect(assigned, `The task never reached the returned Lead: ${JSON.stringify(row(waiting))}`);
+
+      // --- that Lead is full (its capacity drops to one task): one more waits, with no
+      // decision, and still does not go to the parked Lead
+      const full = await api("POST", "/api/agents", {
+        agentId: claudeLead,
+        body: {
+          name: `lead-claude-${ctx.nonce}`,
+          isLead: true,
+          harness_provider: "claude",
+          maxTasks: 1,
+        },
+      });
+      expect([200, 201].includes(full.status), `lower the Claude Lead's capacity: ${full.text}`);
+      const overflow = await pooled("one more than the Lead has room for", {
+        model: "claude-opus-5-5",
+      });
+      await Bun.sleep(150);
+      await sweep("the matching Lead is full");
+      await sweep("a second sweep changes nothing");
+      expect(
+        row(overflow)?.status === "unassigned" && decisions(overflow) === 0,
+        `A task over the Lead's capacity did not wait: ${JSON.stringify(row(overflow))}, ${decisions(overflow)} decision(s)`,
+      );
+
+      // --- a second matching Lead with room takes it: a full Lead does not hold the task back
+      const spareLead = await register("lead-spare", "claude");
+      await sweep("a second matching Lead has room");
+      expect(
+        row(overflow)?.status === "pending" && row(overflow)?.agentId === spareLead,
+        `The task did not go to the Lead with room: ${JSON.stringify(row(overflow))}`,
+      );
     } finally {
       await sut.stop();
     }
