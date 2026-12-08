@@ -502,7 +502,8 @@ export interface VcsEvent {
   action: string;
   /**
    * `owner/name` on GitHub and GitLab, `workspace/repo_slug` on Bitbucket, the repository URL on
-   * Azure DevOps, or the project name for an Azure DevOps work item.
+   * Azure DevOps, or the project name for an Azure DevOps work item (the project id when
+   * the payload omits the name).
    */
   repo: string;
   /**

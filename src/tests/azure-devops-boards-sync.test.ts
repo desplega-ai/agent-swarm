@@ -21,6 +21,8 @@ import {
   getTrackerSyncByExternalId,
   hasTrackerDelivery,
 } from "../be/db-queries/tracker";
+import * as dispatcher from "../extensions/dispatcher";
+import { initExtensionPostBridge, teardownExtensionPostBridge } from "../extensions/post-bridge";
 import { handleWebhooks } from "../http/webhooks";
 import { parseContextKey } from "../tasks/context-key";
 import commentedFixture from "./fixtures/azure-boards/workitem.commented.json";
@@ -91,6 +93,23 @@ async function post(body: Json, password = SECRET): Promise<{ status: number; js
   } as unknown as ServerResponse;
   await handleWebhooks(req, res, ["api", "azure-devops", "webhook"]);
   return { status: captured.status, json: captured.body ? JSON.parse(captured.body) : {} };
+}
+
+const PROJECT_ID = "0d526892-c851-4fc5-b38a-8a401faa117e";
+
+/** Post `event` with the extension post bridge attached; returns the post.vcs.event payloads. */
+async function postBridged(event: Json): Promise<{ json: Json; vcsEvents: unknown[] }> {
+  const dispatch = spyOn(dispatcher, "dispatchPost").mockResolvedValue(undefined);
+  initExtensionPostBridge();
+  try {
+    const { json } = await post(event);
+    const vcsEvents = dispatch.mock.calls
+      .filter(([name]) => name === "post.vcs.event")
+      .map(([, payload]) => payload);
+    return { json, vcsEvents };
+  } finally {
+    teardownExtensionPostBridge();
+  }
 }
 
 function assignedToBot(sample: Json): Json {
@@ -202,8 +221,18 @@ describe("workitem.created", () => {
 });
 
 describe("workitem.updated", () => {
-  test("assignment to the bot creates exactly one task", async () => {
-    const { json } = await post(fixture(updatedFixture));
+  test("assignment to the bot creates exactly one task, and a sparse payload still reaches extensions", async () => {
+    const event = fixture(updatedFixture);
+    delete event.resource.revision.fields["System.TeamProject"];
+    const { json, vcsEvents } = await postBridged(event);
+    expect(vcsEvents).toEqual([
+      expect.objectContaining({
+        kind: "work_item",
+        action: "assigned",
+        repo: PROJECT_ID,
+        number: 9,
+      }),
+    ]);
     expect(json.created).toBe(true);
     const task = await getTaskById(json.taskId);
     expect(task?.task).toContain("[Azure DevOps Task #9]");
@@ -237,8 +266,18 @@ describe("workitem.updated", () => {
 });
 
 describe("workitem.commented", () => {
-  test("a picker mention creates a task with the comment as context", async () => {
-    const { json } = await post(fixture(commentedFixture));
+  test("a picker mention creates a task with the comment as context, and a sparse payload still reaches extensions", async () => {
+    const event = fixture(commentedFixture);
+    delete event.resource.fields["System.TeamProject"];
+    const { json, vcsEvents } = await postBridged(event);
+    expect(vcsEvents).toEqual([
+      expect.objectContaining({
+        kind: "work_item",
+        action: "commented",
+        repo: PROJECT_ID,
+        number: 9,
+      }),
+    ]);
     expect(json.created).toBe(true);
     const task = await getTaskById(json.taskId);
     expect(task?.task).toContain("please do this task.");

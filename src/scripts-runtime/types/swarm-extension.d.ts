@@ -377,6 +377,14 @@ declare module "swarm-extension" {
 
   export type SteeringSource = "chat" | "mcp" | "slack" | "api" | "ui" | "script" | "app-page";
 
+  export type WorkflowRunStatus =
+    | "failed"
+    | "completed"
+    | "cancelled"
+    | "skipped"
+    | "running"
+    | "waiting";
+
   export type RequestInfo = {
     sessionId: string | undefined;
     agentId: string | undefined;
@@ -895,7 +903,8 @@ declare module "swarm-extension" {
     action: string;
     /**
      * `owner/name` on GitHub and GitLab, `workspace/repo_slug` on Bitbucket, the repository URL on
-     * Azure DevOps, or the project name for an Azure DevOps work item.
+     * Azure DevOps, or the project name for an Azure DevOps work item (the project id when
+     * the payload omits the name).
      */
     repo: string;
     /**

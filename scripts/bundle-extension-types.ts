@@ -71,6 +71,7 @@ async function main() {
     ["ActiveSession", "src/types.ts"],
     ["SteerMode", "src/types.ts"],
     ["SteeringSource", "src/types.ts"],
+    ["WorkflowRunStatus", "src/types.ts"],
     ["RequestInfo", "src/tools/utils.ts"],
   ]
     .map(

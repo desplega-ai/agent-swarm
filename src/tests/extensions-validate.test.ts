@@ -158,7 +158,7 @@ export default extension;
     }
   });
 
-  test("rejects derived task fields in a modify result", async () => {
+  test("rejects derived task fields in a modify result and an unfinished run status", async () => {
     const bundle = await loadBundleFixture("minimal");
     bundle.files["hooks.ts"] = `import type { SwarmExtension } from "swarm-extension";
 const extension: SwarmExtension = (api) => {
@@ -169,5 +169,19 @@ export default extension;
     const result = await validateBundle(bundle);
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.diagnostics.join("\n")).toContain("status");
+
+    // The published declaration must carry WorkflowRunStatus, or the status degrades to any.
+    bundle.files["hooks.ts"] = `import type { SwarmExtension } from "swarm-extension";
+const extension: SwarmExtension = (api) => {
+  api.on("post.workflow.runFinished", (event) => {
+    const status: typeof event.status = "running";
+    void status;
+  });
+};
+export default extension;
+`;
+    const running = await validateBundle(bundle);
+    expect(running.ok).toBe(false);
+    if (!running.ok) expect(running.diagnostics.join("\n")).toContain(`TS2322: Type '"running"'`);
   });
 });
