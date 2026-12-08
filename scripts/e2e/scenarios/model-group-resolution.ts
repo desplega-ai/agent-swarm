@@ -38,7 +38,13 @@ export const modelGroupResolution: Scenario = {
 
     const register = async (name: string, harness: string) => {
       const response = await ctx.api("POST", "/api/agents", {
-        body: { name, role: "worker", status: "online", harness_provider: harness },
+        body: {
+          name,
+          role: "worker",
+          status: "online",
+          harness_provider: harness,
+          capabilities: ["e2e-mgr"],
+        },
       });
       expectStatus(response, [201], `register ${harness} worker`);
       const id = String(asRecord(response.json).id);
@@ -66,6 +72,13 @@ export const modelGroupResolution: Scenario = {
     await cleanup.around(async () => {
       const codexId = await register(`e2e-mgr-codex-${ctx.nonce}`, "codex");
       const claudeId = await register(`e2e-mgr-claude-${ctx.nonce}`, "claude");
+      // Registration keeps the role and capabilities it was given (it used to store none).
+      const registered = asRecord((await ctx.api("GET", `/api/agents/${claudeId}`)).json);
+      expect(
+        registered.role === "worker" &&
+          JSON.stringify(registered.capabilities) === JSON.stringify(["e2e-mgr"]),
+        `Registered agent lost its profile: ${JSON.stringify({ role: registered.role, capabilities: registered.capabilities })}`,
+      );
       const mixed = await createGroup("mixed", ["claude-smol", "codex-smol"]);
       const claudeOnly = await createGroup("claude", ["claude-smol"]);
 
@@ -247,14 +260,15 @@ export const modelGroupResolution: Scenario = {
       );
 
       // ===== cross-harness hop: only with no unsaved change since the work began =====
-      // The resume keeps the source agent's role affinity, so the claude worker needs that role.
-      const setRole = async (id: string, role: string) =>
-        expectStatus(
-          await ctx.api("PUT", `/api/agents/${id}/profile`, { agentId: id, body: { role } }),
-          [200],
-          `give agent ${id} role ${role}`,
-        );
-      for (const id of [codexId, claudeId]) await setRole(id, "worker");
+      // The resume drops the source agent's role: a claude worker with another role takes it.
+      expectStatus(
+        await ctx.api("PUT", `/api/agents/${claudeId}/profile`, {
+          agentId: claudeId,
+          body: { role: "reviewer" },
+        }),
+        [200],
+        "give the claude worker another role",
+      );
       const cross = await createGroup("cross", ["codex-smol", "claude-smol"]);
       response = await ctx.api("POST", "/api/tasks", {
         body: {
@@ -298,8 +312,16 @@ export const modelGroupResolution: Scenario = {
       expectStatus(response, [201], "register a claude lead");
       const leadId = String(asRecord(response.json).id);
       agents.push(leadId);
-      await setRole(leadId, "worker");
-      await setRole(claudeId, "reviewer");
+      // Role no longer keeps the claude worker out, so it leaves the harness for these checks.
+      const setHarness = async (harness: string) =>
+        expectStatus(
+          await ctx.api("PATCH", `/api/agents/${claudeId}/harness-provider`, {
+            body: { harness_provider: harness },
+          }),
+          [200],
+          `move the claude worker to ${harness}`,
+        );
+      await setHarness("pi");
       response = await crossSupersede(new Date(Date.now() - 3_600_000).toISOString());
       expectStatus(response, [200], "supersede with only a lead on the member's harness");
       const leadOnly = asRecord(response.json);
@@ -318,7 +340,6 @@ export const modelGroupResolution: Scenario = {
       expectStatus(response, [201], "register a worker with no harness");
       const noHarnessId = String(asRecord(response.json).id);
       agents.push(noHarnessId);
-      await setRole(noHarnessId, "worker");
       response = await crossSupersede(new Date(Date.now() - 3_600_000).toISOString());
       expectStatus(response, [200], "supersede with only a harnessless worker");
       const noHarness = asRecord(response.json);
@@ -330,7 +351,7 @@ export const modelGroupResolution: Scenario = {
         `A worker with no harness counted as the resume's claimer: ${String(noHarness.failureReason ?? noHarness.kind)}`,
       );
       await retireAgent(ctx, noHarnessId);
-      await setRole(claudeId, "worker");
+      await setHarness("claude");
       // Clean: the only unsaved change predates the work (another task's), so the resume
       // goes to the pool on the claude member.
       response = await crossSupersede(new Date(Date.now() - 3_600_000).toISOString());
@@ -347,12 +368,13 @@ export const modelGroupResolution: Scenario = {
       expect(
         crossResume.status === "unassigned" &&
           !crossResume.agentId &&
+          JSON.stringify(crossResume.routingAffinity) === JSON.stringify({ capabilities: [] }) &&
           crossResume.profile === "claude-smol" &&
           crossResume.modelGroup === cross &&
           crossHops?.length === 1 &&
           crossHops[0]?.from === "codex-smol" &&
           crossHops[0]?.crossHarness === true,
-        `Cross-harness resume is ${JSON.stringify({ status: crossResume.status, agentId: crossResume.agentId, profile: crossResume.profile, modelGroup: crossResume.modelGroup, hops: crossHops })}`,
+        `Cross-harness resume is ${JSON.stringify({ status: crossResume.status, agentId: crossResume.agentId, routingAffinity: crossResume.routingAffinity, profile: crossResume.profile, modelGroup: crossResume.modelGroup, hops: crossHops })}`,
       );
       response = await ctx.api("GET", "/api/poll", { agentId: codexId });
       expectStatus(response, [200], "codex polls for the cross-harness resume");

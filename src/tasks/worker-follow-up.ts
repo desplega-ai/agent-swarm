@@ -536,12 +536,28 @@ async function workStartedOnAgent(parent: FallbackParent): Promise<number | null
 }
 
 /**
+ * A cross-harness resume's routing affinity: only the capabilities the task's
+ * creator declared, never the failed worker's role or capability snapshot.
+ * No worker on another harness shares that worker's identity (on a fresh
+ * install no worker has a role at all), so a snapshot would strand the hop.
+ * shortcut: a parent that is itself a resume carries a snapshot, whose
+ * declared capabilities are already gone; walk the ancestors if that matters.
+ */
+function crossHarnessAffinity(parent: Pick<AgentTask, "routingAffinity">): RoutingAffinity {
+  const declared = parent.routingAffinity;
+  return {
+    capabilities:
+      declared && !declared.sourceAgentId && !declared.role ? declared.capabilities : [],
+  };
+}
+
+/**
  * The next group member on another harness, once the members on the agent's
  * own harness are used up. The resume then leaves this agent's disk, so the
  * hop needs the worker's report that no unsaved git change was made since the
  * work began here (older ones belong to other work and stay on that disk).
  * A member wins when a worker the pool router hands tasks to fits the resume
- * (`hasPoolWorkerFor`: role rule, harness, profile check on each of its
+ * (`hasPoolWorkerFor`: declared capabilities, harness, profile check on each of its
  * runtimes' config views; its harness known to be the member's), so the pool
  * resume has a claimer. Members the work already ran on are passed over.
  */
@@ -574,8 +590,8 @@ async function crossHarnessMember(
       skipped: members.map((m) => ({ profile: m.profile, reason: `other harness: ${blocked}` })),
     };
   }
-  // The resume as `createResumeFollowUp` writes it: the source agent's affinity, the member as `profile`.
-  const routingAffinity = (await buildRoutingAffinityFromAgent(agentId)) ?? parent.routingAffinity;
+  // The resume as `createResumeFollowUp` writes it: the member as `profile`.
+  const routingAffinity = crossHarnessAffinity(parent);
   const skipped: GroupMemberSkip[] = [];
   for (const member of members) {
     const resume = {
@@ -1223,7 +1239,9 @@ export async function createResumeFollowUp(args: {
         capabilities: parent.routingAffinity?.capabilities ?? [],
         leadOnly: true,
       }
-    : sourceAffinity;
+    : crossHarness
+      ? crossHarnessAffinity(parent)
+      : sourceAffinity;
   const created = await createTaskExtended(followUpDescription, {
     agentId: preferredAgentId,
     routingReason:
