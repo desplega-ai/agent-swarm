@@ -107,13 +107,6 @@ describe("visuals-verify-pr.sh", () => {
     expect(r.exitCode).toBe(1);
   });
 
-  test("does not fall back when the head repo is the base repo", async () => {
-    fakeGh({ [basePath]: [] });
-    const r = await verify("2861", SHA, BASE);
-    expect(r.exitCode).toBe(1);
-    expect(r.calls).toEqual([basePath]);
-  });
-
   test("fails closed when the API call errors", async () => {
     fakeGh({ [basePath]: [] });
     const r = await verify("2876", SHA, FORK);

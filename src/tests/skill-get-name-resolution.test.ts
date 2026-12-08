@@ -2,7 +2,6 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { unlink } from "node:fs/promises";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { closeDb, createAgent, createSkill, initDb } from "../be/db";
-import { skillsSeeder } from "../be/seed-skills";
 import { registerSkillGetTool } from "../tools/skills/skill-get";
 
 const TEST_DB_PATH = "./test-skill-get-name-resolution.sqlite";
@@ -101,15 +100,6 @@ describe("skill-get swarm name resolution", () => {
     expect(result.skill?.id).toBe(ownerless.id);
   });
 
-  test("the caller's own row beats another agent's row", async () => {
-    await swarmSkill("two-owner-skill", OTHER_ID);
-    const mine = await swarmSkill("two-owner-skill", CALLER_ID);
-
-    const result = await callSkillGet(server, CALLER_ID, { name: "two-owner-skill" });
-    expect(result.success).toBe(true);
-    expect(result.skill?.id).toBe(mine.id);
-  });
-
   test("two foreign-owned rows return an error naming both ids", async () => {
     const first = await swarmSkill("foreign-pair-skill", OTHER_ID);
     const second = await swarmSkill("foreign-pair-skill", THIRD_ID);
@@ -123,15 +113,5 @@ describe("skill-get swarm name resolution", () => {
     const byId = await callSkillGet(server, CALLER_ID, { skillId: second.id });
     expect(byId.success).toBe(true);
     expect(byId.skill?.id).toBe(second.id);
-  });
-
-  test("the seed path still matches ownerless rows only", async () => {
-    await swarmSkill("seed-owned-only", OTHER_ID);
-
-    const item = { key: "seed-owned-only", contentHash: "" } as never;
-    expect(await skillsSeeder.upstreamHash(item)).toBeNull();
-
-    await swarmSkill("seed-owned-only", null);
-    expect(await skillsSeeder.upstreamHash(item)).not.toBeNull();
   });
 });

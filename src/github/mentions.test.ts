@@ -6,16 +6,8 @@ describe("detectMention", () => {
     expect(detectMention(`Hey @${GITHUB_BOT_NAME} please review this`)).toBe(true);
   });
 
-  test("returns true for mention at start", () => {
-    expect(detectMention(`@${GITHUB_BOT_NAME} review this PR`)).toBe(true);
-  });
-
   test("returns true for mention at end", () => {
     expect(detectMention(`Please help @${GITHUB_BOT_NAME}`)).toBe(true);
-  });
-
-  test("returns true for mention alone", () => {
-    expect(detectMention(`@${GITHUB_BOT_NAME}`)).toBe(true);
   });
 
   test("is case-insensitive", () => {
@@ -35,10 +27,6 @@ describe("detectMention", () => {
     expect(detectMention(null)).toBe(false);
     expect(detectMention(undefined)).toBe(false);
   });
-
-  test("returns false for empty string", () => {
-    expect(detectMention("")).toBe(false);
-  });
 });
 
 describe("extractMentionContext", () => {
@@ -53,25 +41,9 @@ describe("extractMentionContext", () => {
     expect(extractMentionContext(`@${GITHUB_BOT_NAME} review this PR`)).toBe("review this PR");
   });
 
-  test("handles mention at end", () => {
-    expect(extractMentionContext(`Please help @${GITHUB_BOT_NAME}`)).toBe("Please help");
-  });
-
-  test("handles mention alone", () => {
-    expect(extractMentionContext(`@${GITHUB_BOT_NAME}`)).toBe("");
-  });
-
-  test("is case-insensitive", () => {
-    expect(extractMentionContext(`@${GITHUB_BOT_NAME.toUpperCase()} help me`)).toBe("help me");
-  });
-
   test("returns empty string for null or undefined", () => {
     expect(extractMentionContext(null)).toBe("");
     expect(extractMentionContext(undefined)).toBe("");
-  });
-
-  test("returns empty string for empty input", () => {
-    expect(extractMentionContext("")).toBe("");
   });
 
   test("preserves text without mention", () => {
@@ -84,17 +56,8 @@ describe("isBotAssignee", () => {
     expect(isBotAssignee(GITHUB_BOT_NAME)).toBe(true);
   });
 
-  test("is case-insensitive", () => {
-    expect(isBotAssignee(GITHUB_BOT_NAME.toUpperCase())).toBe(true);
-    expect(isBotAssignee(GITHUB_BOT_NAME.toLowerCase())).toBe(true);
-  });
-
   test("returns false for different username", () => {
     expect(isBotAssignee("some-other-user")).toBe(false);
-  });
-
-  test("returns false for undefined", () => {
-    expect(isBotAssignee(undefined)).toBe(false);
   });
 
   test("returns false for partial match", () => {

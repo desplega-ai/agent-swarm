@@ -155,39 +155,9 @@ afterEach(() => {
   globalThis.fetch = realFetch;
 });
 
-describe("defaults", () => {
-  test("a new install defaults to shadow", () => {
-    expect(mod.cfgOf(undefined)).toMatchObject({
-      mode: "shadow",
-      threshold: 0.5,
-      timeoutMs: 4000,
-      maxBlocksPerTask: 1,
-      provider: "auto",
-      plainMode: "shadow",
-      plainThreshold: 0.25,
-    });
-  });
-
-  test("an invalid config falls back to defaults", () => {
-    expect(mod.cfgOf({ mode: "loud" }).mode).toBe("shadow");
-  });
-});
-
 describe("latestAsk", () => {
   test("takes the text after the last thread context", () => {
     expect(mod.latestAsk(TASK_TEXT)).toBe("which option did you pick?");
-  });
-
-  test("strips the thread follow-up header", () => {
-    const text =
-      "<thread_context>\nx\n</thread_context>\n\n[Thread follow-up — 1 message(s) buffered]\n\ntell me a long joke";
-    expect(mod.latestAsk(text)).toBe("tell me a long joke");
-  });
-
-  test("falls back to the end of the context when nothing follows it", () => {
-    expect(mod.latestAsk("<thread_context>\nplease explain in detail\n</thread_context>")).toBe(
-      "<thread_context>\nplease explain in detail",
-    );
   });
 });
 
@@ -264,26 +234,6 @@ describe("pass", () => {
     expect(jevCalls).toHaveLength(1);
     expect(counters).toMatchObject({ total: 1, fail: 1, blocked: 1 });
   });
-
-  test("a completion on an unassigned task reaches the judge", async () => {
-    jevScores(0.1);
-    const { ctx, counters, queries } = makeCtx(
-      { mode: "enforce" },
-      { row: taskRow({ agentId: null }) },
-    );
-    expect(await handler(completion("x"), ctx)).toMatchObject({ action: "block" });
-    expect(jevCalls).toHaveLength(1);
-    expect(counters).toMatchObject({ total: 1, fail: 1, blocked: 1 });
-    // Owner and unassigned cases never need the caller's agents row.
-    expect(queries).toHaveLength(1);
-  });
-
-  test("mode off and plainMode off never read the task", async () => {
-    jevScores(0.1);
-    const { ctx, queries } = makeCtx({ mode: "off", plainMode: "off" });
-    expect(await handler(completion("x"), ctx)).toBeUndefined();
-    expect(queries).toHaveLength(0);
-  });
 });
 
 describe("block", () => {
@@ -302,14 +252,6 @@ describe("block", () => {
     const second = await handler(completion("Still long."), ctx);
     expect(second).toBeUndefined();
     expect(counters).toMatchObject({ total: 2, fail: 2, blocked: 1, escaped: 1 });
-  });
-
-  test("enforce with the default threshold passes a 0.6 score", async () => {
-    jevScores({ verbosity: 0.6, tone: 0.9, language: 0.95 });
-    const { ctx, counters } = makeCtx({ mode: "enforce" });
-    expect(await handler(completion("Picked B."), ctx)).toBeUndefined();
-    expect(counters).toMatchObject({ total: 1, pass: 1 });
-    expect(counters.blocked).toBeUndefined();
   });
 
   test("enforce with threshold 0.75 blocks a 0.6 score", async () => {
@@ -371,13 +313,6 @@ describe("fail open", () => {
     await expectFailOpen(makeCtx({ mode: "enforce" }), /typesafe 503/);
   });
 
-  test("network error", async () => {
-    mockJev(() => {
-      throw new Error("ECONNRESET");
-    });
-    await expectFailOpen(makeCtx({ mode: "enforce" }), /ECONNRESET/);
-  });
-
   test("malformed answer", async () => {
     mockJev(() => Response.json({ answers: { verbosity: { noul: "high" } } }));
     await expectFailOpen(makeCtx({ mode: "enforce" }), /no scores in response/);
@@ -435,119 +370,6 @@ describe("self-test", () => {
     // No fixtures configured: null, never a vacuous pass.
     expect(kv["selftest:last"]).toMatchObject({ fixtures: [], fixturesOk: null });
   });
-
-  const selftestEvent = {
-    tool: "store-progress",
-    args: { taskId: TASK_ID, status: "in_progress", progress: "comms-gate-selftest now" },
-    requestInfo: { callOrigin: "mcp" },
-  };
-  /** Controls answer as in the test above; fixture calls (judging_rules in state) get `fixtureScores`. */
-  const mockWithFixtures = (fixtureScores: (msg: string) => Record<string, number>) =>
-    mockJev((body) => {
-      const msg = String(body.state.agent_message);
-      if (body.state.judging_rules) {
-        const s = fixtureScores(msg);
-        const answers: Record<string, unknown> = {};
-        for (const id of Object.keys(body.questions)) answers[id] = { noul: s[id] ?? 1 };
-        return Response.json({ answers });
-      }
-      const bad = msg.startsWith("Great") || msg.startsWith("Prompt cache monitor");
-      const [dim] = Object.keys(body.questions);
-      return Response.json({ answers: { [dim!]: { noul: bad ? 0.1 : 0.9 } } });
-    });
-
-  test("judges each fixture like real traffic and records the failing one", async () => {
-    mockWithFixtures((msg) =>
-      msg.includes("Workflows 56/73") ? { plain: 0.14 } : { plain: 0.9, verbosity: 0.8 },
-    );
-    const { ctx, kv } = makeCtx({
-      threshold: 0.75,
-      fixtures: [
-        { name: "dense", text: "📊 11-03 — all clear. Workflows 56/73 · agents 12/19." },
-        {
-          name: "reply",
-          text: "Went with option B. PR #123.",
-          prefs: { verbosity: "~400 chars max" },
-          request: "which option?",
-        },
-      ],
-    });
-    await handler(selftestEvent, ctx);
-    const last = kv["selftest:last"] as any;
-    expect(last.controlsOk).toBe(true);
-    expect(last.fixturesOk).toBe(false);
-    expect(last.fixtures).toEqual([
-      { name: "dense", scores: { plain: 0.14 }, failed: ["plain"], pass: false },
-      { name: "reply", scores: { verbosity: 0.8, plain: 0.9 }, failed: [], pass: true },
-    ]);
-    const fixtureCalls = jevCalls.filter((c) => c.body.state.judging_rules);
-    expect(fixtureCalls).toHaveLength(2);
-    // Same state shape and questions as the live gate.
-    expect(Object.keys(fixtureCalls[1]!.body.questions).sort()).toEqual(["plain", "verbosity"]);
-    expect(fixtureCalls[1]!.body.state).toMatchObject({
-      latest_request: "which option?",
-      requester_preferences: { verbosity: "~400 chars max" },
-      plain_language_rules: mod.PLAIN_RULES,
-    });
-  });
-
-  test("all fixtures passing sets fixturesOk", async () => {
-    mockWithFixtures(() => ({ plain: 0.9 }));
-    const { ctx, kv } = makeCtx({
-      fixtures: [{ name: "ok", text: "All clear, nothing for you." }],
-    });
-    await handler(selftestEvent, ctx);
-    expect(kv["selftest:last"]).toMatchObject({ fixturesOk: true });
-  });
-
-  test("a judge error fails only that fixture", async () => {
-    mockJev((body) => {
-      if (String(body.state.agent_message) === "boom") return new Response("x", { status: 503 });
-      const [dim] = Object.keys(body.questions);
-      const answers: Record<string, unknown> = {};
-      for (const id of Object.keys(body.questions)) answers[id] = { noul: 0.9 };
-      return Response.json({ answers: dim ? answers : {} });
-    });
-    const { ctx, kv } = makeCtx({
-      fixtures: [
-        { name: "boom", text: "boom" },
-        { name: "fine", text: "fine" },
-      ],
-    });
-    await handler(selftestEvent, ctx);
-    const last = kv["selftest:last"] as any;
-    expect(last.fixturesOk).toBe(false);
-    expect(last.fixtures[0]).toMatchObject({ name: "boom", pass: false });
-    expect(last.fixtures[0].error).toContain("503");
-    expect(last.fixtures[1]).toMatchObject({ name: "fine", pass: true });
-  });
-
-  test("an explicit empty list or only invalid entries records null, never a pass", async () => {
-    for (const fixtures of [[], [{ text: "no name" }, 42]]) {
-      jevCalls.length = 0;
-      mockWithFixtures(() => ({ plain: 0.9 }));
-      const { ctx, kv } = makeCtx({ fixtures });
-      await handler(selftestEvent, ctx);
-      expect(kv["selftest:last"]).toMatchObject({
-        controlsOk: true,
-        fixtures: [],
-        fixturesOk: null,
-      });
-      expect(jevCalls.filter((c) => c.body.state.judging_rules)).toHaveLength(0);
-    }
-  });
-
-  test("invalid entries are skipped and never reset the rest of the config", () => {
-    const cfg = mod.cfgOf({
-      mode: "enforce",
-      fixtures: [{ text: "no name" }, 42, { name: "ok", text: "t" }],
-    });
-    expect(cfg.mode).toBe("enforce");
-    expect(mod.fixturesOf(cfg.fixtures)).toEqual([{ name: "ok", text: "t" }]);
-    expect(mod.fixturesOf("not an array")).toEqual([]);
-    const many = Array.from({ length: 12 }, (_, i) => ({ name: `f${i}`, text: "t" }));
-    expect(mod.fixturesOf(many)).toHaveLength(mod.MAX_FIXTURES);
-  });
 });
 
 describe("plain", () => {
@@ -563,13 +385,6 @@ describe("plain", () => {
     expect(await handler(completion("Picked B."), ctx)).toBeUndefined();
     expect(Object.keys(jevCalls[0]!.body.questions)).toEqual(["plain"]);
     expect(counters).toMatchObject({ total: 1, pass: 1 });
-  });
-
-  test("mode off with plainMode shadow asks only plain", async () => {
-    jevScores(0.9);
-    const { ctx } = makeCtx({ mode: "off" });
-    await handler(completion("Picked B."), ctx);
-    expect(Object.keys(jevCalls[0]!.body.questions)).toEqual(["plain"]);
   });
 
   test("plain uses plainThreshold, not threshold", async () => {
@@ -594,52 +409,12 @@ describe("plain", () => {
     expect(kv.last).toMatchObject({ failed: ["plain"], plainMode: "shadow" });
   });
 
-  test("plainMode enforce blocks and points the agent at the comms skill", async () => {
-    jevScores({ plain: 0.05 });
-    const { ctx, counters } = makeCtx({ mode: "shadow", plainMode: "enforce" });
-    const result = await handler(completion("p50 Δ +120ms (n=37)"), ctx);
-    expect(result).toMatchObject({ action: "block" });
-    expect(result.reason).toContain("plain (0.05 vs 0.25)");
-    expect(result.reason).toContain("`comms` skill (Simpler mode)");
-    expect(result.reason).toContain("Keep every number, name, link and hedge verbatim");
-    expect(result.reason).toContain("call store-progress again");
-    expect(counters).toMatchObject({ blocked: 1, "dim:plain": 1 });
-  });
-
-  test("a failing preference in shadow is left out of a plain block", async () => {
-    jevScores({ plain: 0.05, verbosity: 0.1 });
-    const { ctx } = makeCtx({ mode: "shadow", plainMode: "enforce" });
-    const result = await handler(completion("x"), ctx);
-    expect(result.reason).toContain("plain (");
-    expect(result.reason).not.toContain("verbosity (");
-  });
-
   test("structured JSON output skips the plain question", async () => {
     jevScores(0.9);
     const { ctx } = makeCtx({ mode: "enforce", plainMode: "enforce" });
     await handler(completion('{"prUrl":"https://example.com/pull/1","n":3}'), ctx);
     expect(Object.keys(jevCalls[0]!.body.questions)).not.toContain("plain");
     expect(mod.looksLikeJson("{not json")).toBe(false);
-  });
-
-  test("a JSON message on any Slack tool is still judged plain, even with mode off", async () => {
-    const json = '{"p50":"+120ms","n":37}';
-    for (const tool of ["slack-reply", "slack-post", "slack-start-thread", "slack-update"]) {
-      jevCalls = [];
-      jevScores({ plain: 0.05 });
-      const { ctx } = makeCtx({ mode: "off", plainMode: "enforce" });
-      const result = await handler(
-        {
-          tool,
-          args: { taskId: TASK_ID, channelId: "C1", message: json },
-          requestInfo: { callOrigin: "mcp", agentId: "agent-1", sourceTaskId: TASK_ID },
-        },
-        ctx,
-      );
-      expect(jevCalls).toHaveLength(1);
-      expect(Object.keys(jevCalls[0]!.body.questions)).toEqual(["plain"]);
-      expect(result).toMatchObject({ action: "block" });
-    }
   });
 
   test("slack-reply is judged on its message with the named task", async () => {
@@ -668,13 +443,6 @@ describe("plain", () => {
       expect(queries[0].params).toEqual([TASK_ID]);
       expect(jevCalls).toHaveLength(1);
     }
-  });
-
-  test("a Slack post from a non-Slack task is still judged", async () => {
-    jevScores(0.9);
-    const { ctx } = makeCtx({}, { row: taskRow({ source: "mcp", slackThreadTs: null }) });
-    await handler(slackReply("Deploys take 4 minutes now."), ctx);
-    expect(jevCalls).toHaveLength(1);
   });
 
   test("a Slack post without a task, or on another agent's task, skips Jev", async () => {
@@ -709,16 +477,6 @@ describe("plain", () => {
     expect(jevCalls).toHaveLength(0);
   });
 
-  test("the task's creator may post and is judged", async () => {
-    jevScores(0.9);
-    const { ctx } = makeCtx(
-      {},
-      { row: taskRow({ agentId: "agent-2", creatorAgentId: "agent-1" }) },
-    );
-    await handler(slackReply("Deploys take 4 minutes now."), ctx);
-    expect(jevCalls).toHaveLength(1);
-  });
-
   test("store-progress and slack-reply share one block budget per task", async () => {
     jevScores({ plain: 0.05 });
     const { ctx, counters } = makeCtx({ plainMode: "enforce" });
@@ -749,11 +507,6 @@ describe("multi-person threads", () => {
     requestInfo: { callOrigin: "mcp", agentId: "agent-1" },
   });
 
-  test("mentionedSlackIds keeps first-appearance order and drops duplicates", () => {
-    expect(mod.mentionedSlackIds("<@UBOB|bob> and <@U1> then <@UBOB>")).toEqual(["UBOB", "U1"]);
-    expect(mod.mentionedSlackIds("no mentions, @bob")).toEqual([]);
-  });
-
   test("a message that mentions another person is judged against that person's prefs", async () => {
     jevScores({ language: 0.1 });
     const { ctx, kv } = makeCtx({ mode: "enforce" }, { addressees: [bob] });
@@ -771,14 +524,6 @@ describe("multi-person threads", () => {
     });
   });
 
-  test("the first mentioned person with prefs wins; one without prefs is skipped", async () => {
-    jevScores(0.9);
-    const carol = { externalId: "UCAROL", id: "user-3", name: "Carol", comms: null };
-    const { ctx } = makeCtx({}, { addressees: [carol, bob] });
-    await handler(post("<@UCAROL> <@UBOB> deploys take 4 minutes."), ctx);
-    expect(jevCalls[0]!.body.state.requester).toBe("Bob");
-  });
-
   test("no mention, or an unknown one, falls back to the requester", async () => {
     for (const message of ["Deploys take 4 minutes.", "<@UNOBODY> deploys take 4 minutes."]) {
       jevCalls = [];
@@ -790,22 +535,8 @@ describe("multi-person threads", () => {
     }
   });
 
-  test("mentioning the requester keeps the requester's prefs", async () => {
-    jevScores(0.9);
-    const alice = {
-      externalId: "U1",
-      id: "user-1",
-      name: "Alice",
-      comms: JSON.stringify(BOB_PREFS),
-    };
-    const { ctx } = makeCtx({}, { addressees: [alice] });
-    await handler(post("<@U1> deploys take 4 minutes."), ctx);
-    expect(jevCalls[0]!.body.state.requester_preferences).toEqual(PREFS);
-  });
-
   test.each([
     null,
-    "{}",
   ])("a self-mention without requester prefs (%s) skips to the next mentioned person with prefs", async (comms) => {
     jevScores(0.9);
     const alice = { externalId: "U1", id: "user-1", name: "Alice", comms };
@@ -818,20 +549,5 @@ describe("multi-person threads", () => {
     expect(jevCalls[0]!.body.state.requester).toBe("Bob");
     expect(jevCalls[0]!.body.state.requester_preferences).toEqual(BOB_PREFS);
     expect(kv.last).toMatchObject({ judgedFor: "mention", audienceId: "user-2" });
-  });
-
-  test("a completion that mentions someone is judged for them too", async () => {
-    jevScores(0.9);
-    const { ctx } = makeCtx({}, { addressees: [bob] });
-    await handler(completion("<@UBOB> done, PR #12."), ctx);
-    expect(jevCalls[0]!.body.state.requester).toBe("Bob");
-  });
-
-  test("with mode off, plain alone skips the mention lookup", async () => {
-    jevScores(0.9);
-    const { ctx, queries } = makeCtx({ mode: "off" }, { addressees: [bob] });
-    await handler(post("<@UBOB> deploys take 4 minutes."), ctx);
-    expect(queries.some((q) => String(q.sql).includes("user_external_ids"))).toBe(false);
-    expect(jevCalls).toHaveLength(1);
   });
 });

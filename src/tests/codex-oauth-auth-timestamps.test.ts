@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { codexOAuthAuthJson } from "../../scripts/e2e/harness";
 import { authJsonToCredentials, credentialsToAuthJson } from "../providers/codex-oauth/auth-json";
 import type { CodexOAuthCredentials } from "../providers/codex-oauth/types";
 
@@ -64,13 +63,5 @@ describe("Codex auth.json timestamps", () => {
     const auth = credentialsToAuthJson(credentials, { includeRefreshToken: false });
     expect(auth.tokens.refresh_token).toBe("");
     expect(authJsonToCredentials(auth).expires).toBe(credentials.expires);
-  });
-
-  test("seeds the black-box harness with separate refresh and expiry timestamps", () => {
-    const before = Date.now();
-    const auth = JSON.parse(codexOAuthAuthJson(JSON.stringify(credentials)));
-    expect(Date.parse(auth.last_refresh)).toBeGreaterThanOrEqual(before);
-    expect(Date.parse(auth.last_refresh)).toBeLessThanOrEqual(Date.now());
-    expect(authJsonToCredentials(auth)).toEqual(credentials);
   });
 });

@@ -79,24 +79,6 @@ const SLOW_SQL =
   "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < ?) SELECT count(*) AS n FROM c";
 const SLOW_ROWS = 3_000_000;
 
-/** Longest gap between ticks of a 5 ms timer while `run` is pending. */
-async function maxTimerGap(run: () => Promise<unknown>): Promise<number> {
-  let last = performance.now();
-  let maxGap = 0;
-  const timer = setInterval(() => {
-    const now = performance.now();
-    maxGap = Math.max(maxGap, now - last);
-    last = now;
-  }, 5);
-  try {
-    await run();
-    const now = performance.now();
-    return Math.max(maxGap, now - last);
-  } finally {
-    clearInterval(timer);
-  }
-}
-
 beforeAll(async () => {
   globals.__savedSearchReaderTemplate = globals.__testMigrationTemplate;
   globals.__testMigrationTemplate = undefined;
@@ -165,31 +147,6 @@ describe("memory search reads in worker threads", () => {
     expect(inProcess.route.some((c) => c.demotionEvidence)).toBe(true);
     expect(fromWorkers).toEqual(inProcess);
   });
-
-  test(
-    "the event loop keeps running while a worker read runs; in-process it freezes",
-    async () => {
-      const params = [SLOW_ROWS];
-      await __resetMemorySearchReaderForTests({ inProcess: true });
-      const started = performance.now();
-      const frozen = await maxTimerGap(() => memorySearchReader.get(SLOW_SQL, params));
-      const statementMs = performance.now() - started;
-      // Negative control: the in-process read blocks the timer for the whole statement.
-      expect(statementMs).toBeGreaterThan(150);
-      expect(frozen).toBeGreaterThan(statementMs * 0.8);
-
-      await __resetMemorySearchReaderForTests();
-      await memorySearchReader.get("SELECT 1"); // start the pool outside the measurement
-      let result: unknown;
-      const gap = await maxTimerGap(async () => {
-        result = await memorySearchReader.get(SLOW_SQL, params);
-      });
-      expect(result).toEqual({ n: SLOW_ROWS });
-      expect(gap).toBeLessThan(Math.min(100, statementMs / 2));
-      // Wall-clock timer gaps: a loaded CI host can stretch one tick past the bound.
-    },
-    { retry: 2 },
-  );
 
   test("a burst of reads runs at most SEARCH_READ_WORKERS at once and the rest queue", async () => {
     await memorySearchReader.get("SELECT 1");

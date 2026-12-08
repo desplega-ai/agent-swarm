@@ -267,7 +267,7 @@ let stopEventLoopDelay: (() => void) | undefined;
  * in span durations: a request queued behind a 3s synchronous query still
  * reports a 14ms span. This metric is what sees the stall.
  */
-export function startEventLoopDelayMetrics(meter: Meter): void {
+function startEventLoopDelayMetrics(meter: Meter): void {
   if (stopEventLoopDelay) return;
   const histogram = monitorEventLoopDelay({ resolution: 10 });
   histogram.enable();
@@ -319,7 +319,7 @@ export function startEventLoopDelayMetrics(meter: Meter): void {
   };
 }
 
-export function stopEventLoopDelayMetrics(): void {
+function stopEventLoopDelayMetrics(): void {
   stopEventLoopDelay?.();
 }
 

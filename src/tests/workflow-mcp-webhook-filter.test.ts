@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import crypto from "node:crypto";
 import { unlink } from "node:fs/promises";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { z } from "zod";
+import type { z } from "zod";
 import { closeDb, deleteWorkflow, getWorkflow, initDb } from "../be/db";
 import { registerCreateWorkflowTool } from "../tools/workflows/create-workflow";
 import { registerPatchWorkflowTool } from "../tools/workflows/patch-workflow";
@@ -48,33 +48,6 @@ const extra = {
   requestInfo: { headers: { "x-agent-id": "agent-test" } },
 };
 
-function webhookProperties(schema: unknown): Record<string, unknown> | undefined {
-  const seen = new Set<unknown>();
-  const visit = (node: unknown): Record<string, unknown> | undefined => {
-    if (!node || typeof node !== "object" || seen.has(node)) return undefined;
-    seen.add(node);
-    if (Array.isArray(node)) {
-      for (const item of node) {
-        const found = visit(item);
-        if (found) return found;
-      }
-      return undefined;
-    }
-    const record = node as Record<string, unknown>;
-    const properties = record.properties;
-    if (properties && typeof properties === "object") {
-      const props = properties as Record<string, unknown>;
-      if (props.filter && props.preset && props.events && props.eventHeader) return props;
-    }
-    for (const value of Object.values(record)) {
-      const found = visit(value);
-      if (found) return found;
-    }
-    return undefined;
-  };
-  return visit(schema);
-}
-
 describe("MCP workflow tools accept webhook filter and preset", () => {
   const tools = registeredTools();
   const createdIds: string[] = [];
@@ -94,25 +67,6 @@ describe("MCP workflow tools accept webhook filter and preset", () => {
     await unlink(TEST_DB_PATH).catch(() => {});
     await unlink(`${TEST_DB_PATH}-wal`).catch(() => {});
     await unlink(`${TEST_DB_PATH}-shm`).catch(() => {});
-  });
-
-  test("published create and update schemas include filter and preset", () => {
-    for (const name of ["create-workflow", "update-workflow"]) {
-      const json = z.toJSONSchema(tools[name]!.inputSchema);
-      const webhook = webhookProperties(json);
-      expect(webhook, name).toBeDefined();
-      expect(webhook).toHaveProperty("filter");
-      expect(webhook).toHaveProperty("preset");
-      expect(webhook).toHaveProperty("events");
-      expect(webhook).toHaveProperty("eventHeader");
-    }
-
-    const patch = z.toJSONSchema(tools["patch-workflow"]!.inputSchema) as {
-      properties?: Record<string, unknown>;
-    };
-    expect(patch.properties).not.toHaveProperty("triggers");
-    expect(patch.properties).not.toHaveProperty("filter");
-    expect(patch.properties).not.toHaveProperty("preset");
   });
 
   test("create-workflow and update-workflow persist filter and preset", async () => {
@@ -170,15 +124,6 @@ describe("MCP workflow tools accept webhook filter and preset", () => {
       events: ["contact.created"],
       filter: { body: { type: ["contact.created"] } },
     });
-  });
-
-  test("create-workflow rejects an empty webhook filter", () => {
-    const parsed = tools["create-workflow"]!.inputSchema.safeParse({
-      name: "empty-filter",
-      definition,
-      triggers: [{ type: "webhook", filter: {} }],
-    });
-    expect(parsed.success).toBe(false);
   });
 
   test("patch-workflow does not take triggers and leaves a stored filter in place", async () => {

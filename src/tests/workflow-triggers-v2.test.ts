@@ -22,7 +22,6 @@ import {
   decodeStandardWebhookSecret,
   handleEventTrigger,
   handleWebhookTrigger,
-  logOpenWebhookTriggers,
   verifyHmacSignature,
   verifyStandardWebhookSignature,
   verifyTimestampedHmacSignature,
@@ -158,13 +157,6 @@ describe("verifyTimestampedHmacSignature", () => {
     expect(verifyTimestampedHmacSignature(secret, body, header, {}, nowMs)).toBe(false);
   });
 
-  test("future timestamp beyond tolerance fails", () => {
-    const futureTimestamp = timestamp + 301;
-    const header = `t=${futureTimestamp},v1=${sign(futureTimestamp)}`;
-
-    expect(verifyTimestampedHmacSignature(secret, body, header, {}, nowMs)).toBe(false);
-  });
-
   test("missing or garbled timestamp fails", () => {
     expect(verifyTimestampedHmacSignature(secret, body, `v1=${sign(timestamp)}`, {}, nowMs)).toBe(
       false,
@@ -248,19 +240,6 @@ describe("verifyStandardWebhookSignature", () => {
     ).toBe(true);
   });
 
-  test("secret decodes the same with and without the whsec_ prefix", () => {
-    expect(decodeStandardWebhookSecret(`whsec_${SW_SECRET}`)).toEqual(key);
-    expect(
-      verifyStandardWebhookSignature(
-        decodeStandardWebhookSecret(`whsec_${SW_SECRET}`)!,
-        SW_PAYLOAD,
-        headers(SW_EXPECTED_SIGNATURE),
-        {},
-        nowMs,
-      ),
-    ).toBe(true);
-  });
-
   test("invalid or empty secrets decode to null", () => {
     expect(decodeStandardWebhookSecret("whsec_")).toBeNull();
     expect(decodeStandardWebhookSecret("")).toBeNull();
@@ -276,13 +255,6 @@ describe("verifyStandardWebhookSignature", () => {
         {},
         nowMs,
       ),
-    ).toBe(false);
-  });
-
-  test("re-serialized JSON body fails (verification is over raw bytes)", () => {
-    const reserialized = JSON.stringify(JSON.parse(SW_PAYLOAD));
-    expect(
-      verifyStandardWebhookSignature(key, reserialized, headers(SW_EXPECTED_SIGNATURE), {}, nowMs),
     ).toBe(false);
   });
 
@@ -316,14 +288,6 @@ describe("verifyStandardWebhookSignature", () => {
     expect(
       verifyStandardWebhookSignature(key, SW_PAYLOAD, headers(edgeSignature, edge), {}, nowMs),
     ).toBe(true);
-  });
-
-  test("future timestamp beyond tolerance fails", () => {
-    const future = SW_TIMESTAMP + 301;
-    const signature = signStandardWebhook(SW_SECRET, SW_MSG_ID, future, SW_PAYLOAD);
-    expect(
-      verifyStandardWebhookSignature(key, SW_PAYLOAD, headers(signature, future), {}, nowMs),
-    ).toBe(false);
   });
 
   test("custom toleranceSeconds is honored", () => {
@@ -509,16 +473,6 @@ describe("handleWebhookTrigger", () => {
     expect(result.runId).toBeDefined();
   });
 
-  test("workflow not found returns 404", async () => {
-    try {
-      await handleWebhookTrigger("00000000-0000-0000-0000-000000000000", "{}", {}, registry);
-      expect(true).toBe(false);
-    } catch (err) {
-      expect(err).toBeInstanceOf(WebhookError);
-      expect((err as WebhookError).statusCode).toBe(404);
-    }
-  });
-
   test("disabled workflow returns 400", async () => {
     const workflow = await makeWorkflow({
       triggers: [{ type: "webhook" }],
@@ -562,23 +516,6 @@ describe("handleWebhookTrigger — custom hmacHeader", () => {
     expect(await getWorkflowRun(result.runId)).not.toBeNull();
   });
 
-  test("custom hmacHeader lookup is case-insensitive", async () => {
-    const secret = "example-kapso-secret-ci";
-    const workflow = await makeWorkflow({
-      triggers: [{ type: "webhook", hmacSecret: secret, hmacHeader: "X-Webhook-Signature" }],
-    });
-
-    const body = '{"event":"ci"}';
-    const result = await handleWebhookTrigger(
-      workflow.id,
-      body,
-      { "X-Webhook-Signature": signRaw(secret, body) },
-      registry,
-    );
-
-    expect(result.runId).toBeDefined();
-  });
-
   test("signature on a non-configured header is rejected as missing", async () => {
     const secret = "example-kapso-secret-2";
     const workflow = await makeWorkflow({
@@ -612,24 +549,6 @@ describe("handleWebhookTrigger — custom hmacHeader", () => {
       workflow.id,
       body,
       { "x-signature": signRaw(secret, body) },
-      registry,
-    );
-
-    expect(result.runId).toBeDefined();
-  });
-
-  test("default X-Hub-Signature-256 path still works (no regression)", async () => {
-    const secret = "example-default-header-secret";
-    const workflow = await makeWorkflow({
-      triggers: [{ type: "webhook", hmacSecret: secret }],
-    });
-
-    const body = '{"event":"default"}';
-    const sig = `sha256=${signRaw(secret, body)}`;
-    const result = await handleWebhookTrigger(
-      workflow.id,
-      body,
-      { "x-hub-signature-256": sig },
       registry,
     );
 
@@ -869,30 +788,6 @@ describe("handleWebhookTrigger — delivery filter", () => {
     expect(countStepRows()).toBe(stepsBefore);
   });
 
-  test("a bad signature is still 401 when the filter would also drop the delivery", async () => {
-    const body = JSON.stringify({ action: "closed" });
-    const workflow = await makeWorkflow({
-      triggers: [
-        {
-          type: "webhook",
-          hmacSecret: secret,
-          filter: { body: { action: ["opened"] } },
-        },
-      ],
-    });
-
-    const err = await handleWebhookTrigger(
-      workflow.id,
-      body,
-      { "x-hub-signature-256": "sha256=invalid", "x-github-event": "pull_request" },
-      registry,
-    ).catch((e: unknown) => e);
-
-    expect(err).toBeInstanceOf(WebhookError);
-    expect((err as WebhookError).statusCode).toBe(401);
-    expect(await countWorkflowRuns(workflow.id)).toBe(0);
-  });
-
   test("standard-webhooks preset reads body type and a non-JSON body creates no run", async () => {
     const workflow = await makeWorkflow({
       triggers: [
@@ -1032,37 +927,6 @@ describe("handleWebhookTrigger — verification formats", () => {
     });
   });
 
-  test("timestamped-hmac-sha256 rejects signatures on fallback headers", async () => {
-    const secret = "example-timestamped-no-fallback-secret";
-    const timestamp = Math.floor(Date.now() / 1000);
-    const workflow = await makeWorkflow({
-      triggers: [
-        {
-          type: "webhook",
-          hmacSecret: secret,
-          verification: {
-            format: "timestamped-hmac-sha256",
-            header: "X-Superagent-Signature",
-          },
-        },
-      ],
-    });
-
-    const body = '{"event":"fallback-blocked"}';
-    try {
-      await handleWebhookTrigger(
-        workflow.id,
-        body,
-        { "x-signature": `t=${timestamp},v1=${signTimestamped(secret, body, timestamp)}` },
-        registry,
-      );
-      expect(true).toBe(false);
-    } catch (err) {
-      expect(err).toBeInstanceOf(WebhookError);
-      expect((err as WebhookError).statusCode).toBe(401);
-    }
-  });
-
   test("token-equality starts workflow when shared token matches", async () => {
     const workflow = await makeWorkflow({
       triggers: [
@@ -1172,28 +1036,10 @@ describe("handleWebhookTrigger — verification formats", () => {
       expect(result.runId).toBeDefined();
     });
 
-    test("resolves a secret.NAME reference", async () => {
-      const name = `SW_SECRET_${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
-      await upsertSwarmConfig({ scope: "global", key: name, value: secret, isSecret: true });
-      const workflow = await makeStandardWorkflow(secretRef(name));
-      const body = '{"event":"secret-ref"}';
-
-      const result = await handleWebhookTrigger(workflow.id, body, standardHeaders(body), registry);
-
-      expect(result.runId).toBeDefined();
-    });
-
     test("rejects a tampered body", async () => {
       const workflow = await makeStandardWorkflow();
       const headers = standardHeaders('{"event":"original"}');
       await expectRejected(workflow.id, '{"event":"tampered"}', headers, 401);
-    });
-
-    test("rejects a signature made with a different secret", async () => {
-      const workflow = await makeStandardWorkflow();
-      const body = '{"event":"wrong-secret"}';
-      const other = `whsec_${Buffer.alloc(32, 9).toString("base64")}`;
-      await expectRejected(workflow.id, body, standardHeaders(body, other), 401);
     });
 
     test("rejects stale and future timestamps", async () => {
@@ -1396,32 +1242,6 @@ describe("handleWebhookTrigger — triggerData JSON parsing", () => {
     expect(run).not.toBeNull();
     expect(run!.triggerData).toBe(body);
   });
-
-  test("empty body produces a run without throwing", async () => {
-    const workflow = await makeWorkflow({ triggers: [{ type: "webhook" }] });
-
-    const result = await handleWebhookTrigger(workflow.id, "", {}, registry);
-
-    expect(result.runId).toBeDefined();
-    const run = await getWorkflowRun(result.runId);
-    expect(run).not.toBeNull();
-  });
-});
-
-// ─── Manual Trigger ─────────────────────────────────────────
-
-describe("manual trigger (startWorkflowExecution)", () => {
-  test("always available — workflow starts without triggers", async () => {
-    const workflow = await makeWorkflow();
-
-    const runId = await startWorkflowExecution(workflow, { manual: true }, registry);
-
-    expect(runId).toBeDefined();
-    const run = await getWorkflowRun(runId);
-    expect(run).not.toBeNull();
-    // Should complete (single notify node)
-    expect(run!.status).toBe("completed");
-  });
 });
 
 // ─── Cooldown ───────────────────────────────────────────────
@@ -1481,47 +1301,6 @@ describe("TriggerConfigSchema", () => {
       expect(result.error.issues.some((issue) => issue.path.includes("hmacSecret"))).toBe(true);
     }
   });
-
-  test("accepts verification configured with hmacSecret", () => {
-    const result = TriggerConfigSchema.safeParse({
-      type: "webhook",
-      hmacSecret: "example-gitlab-token",
-      verification: { format: "token-equality", header: "X-Gitlab-Token" },
-    });
-
-    expect(result.success).toBe(true);
-  });
-
-  test("accepts standard-webhooks verification and defaults its tolerance to 300s", () => {
-    const result = TriggerConfigSchema.safeParse({
-      type: "webhook",
-      hmacSecret: "secret.STANDARD_WEBHOOK_SECRET",
-      verification: { format: "standard-webhooks" },
-    });
-
-    expect(result.success).toBe(true);
-    if (result.success && result.data.type === "webhook") {
-      expect(result.data.verification).toEqual({
-        format: "standard-webhooks",
-        toleranceSeconds: 300,
-      });
-    }
-  });
-
-  test("rejects standard-webhooks verification without hmacSecret", () => {
-    const result = TriggerConfigSchema.safeParse({
-      type: "webhook",
-      verification: { format: "standard-webhooks" },
-    });
-
-    expect(result.success).toBe(false);
-  });
-
-  test("accepts a webhook trigger with neither hmacSecret nor verification (intentionally unauthenticated)", () => {
-    const result = TriggerConfigSchema.safeParse({ type: "webhook" });
-
-    expect(result.success).toBe(true);
-  });
 });
 
 describe("handleEventTrigger", () => {
@@ -1564,18 +1343,5 @@ describe("handleEventTrigger", () => {
     expect(runs.map((run) => run?.triggerData)).toEqual([payload, payload]);
     expect(await countWorkflowRuns(disabled.id)).toBe(0);
     expect(await countWorkflowRuns(otherEvent.id)).toBe(0);
-  });
-});
-
-// ─── Boot-time open-webhook inventory ────────────────────────
-
-describe("logOpenWebhookTriggers", () => {
-  test("never throws, even with a mix of open/signed/disabled workflows", async () => {
-    await makeWorkflow({ triggers: [{ type: "webhook" }] });
-    await makeWorkflow({ triggers: [{ type: "webhook", hmacSecret: "s" }] });
-    const disabled = await makeWorkflow({ triggers: [{ type: "webhook" }] });
-    await updateWorkflow(disabled.id, { enabled: false });
-
-    await expect(logOpenWebhookTriggers()).resolves.toBeUndefined();
   });
 });

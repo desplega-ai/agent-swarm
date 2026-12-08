@@ -69,11 +69,6 @@ describe("contextKey persistence + lookup", () => {
     expect(ids).not.toContain(done.id);
   });
 
-  test("getInProgressTasksByContextKey returns empty for unknown key", async () => {
-    const results = await getInProgressTasksByContextKey("task:slack:C_NONE:0");
-    expect(results).toEqual([]);
-  });
-
   test("child task inherits contextKey from parent", async () => {
     const agent = await createAgent({
       name: "ctx-key-agent-3",

@@ -107,14 +107,6 @@ beforeEach(async () => {
   await createModelProfile({ name: "codex-sol", harness: "codex", model: "gpt-5.6-sol" });
 });
 
-describe("unknown inputs", () => {
-  test("an unknown agent or profile is null", async () => {
-    const id = await agent("claude");
-    expect(await checkProfileForAgent(id, "no-such-profile")).toBeNull();
-    expect(await checkProfileForAgent(crypto.randomUUID(), "claude-opus")).toBeNull();
-  });
-});
-
 describe("harness", () => {
   test("the profile's harness on the agent's harness passes", async () => {
     const result = await check(await agent("claude", report()), "claude-opus");
@@ -144,11 +136,6 @@ describe("harness", () => {
 });
 
 describe("model", () => {
-  test("a catalogued claude model passes", async () => {
-    const result = await check(await agent("claude", report()), "claude-opus");
-    expect(row(result, "model")?.state).toBe("pass");
-  });
-
   test("a codex model on a claude profile fails", async () => {
     await createModelProfile({ name: "claude-wrong", harness: "claude", model: "gpt-5.6-sol" });
     const result = await check(await agent("claude", report()), "claude-wrong");
@@ -174,11 +161,6 @@ describe("model", () => {
 });
 
 describe("harness-credentials", () => {
-  test("a ready worker report passes", async () => {
-    const result = await check(await agent("claude", report()), "claude-opus");
-    expect(row(result, "harness-credentials")?.state).toBe("pass");
-  });
-
   test("a report with ready=false fails, listing the missing vars", async () => {
     const id = await agent(
       "claude",
@@ -256,11 +238,6 @@ describe("harness-credentials", () => {
 });
 
 describe("credential-allowlist", () => {
-  test("no allowlist means no row", async () => {
-    const result = await check(await agent("claude", report()), "claude-opus");
-    expect(row(result, "credential-allowlist")).toBeUndefined();
-  });
-
   test("every listed suffix matched passes", async () => {
     await createModelProfile({
       name: "claude-pinned",

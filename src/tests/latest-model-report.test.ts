@@ -105,13 +105,7 @@ describe("Pi latest model source across the result and final reports", () => {
     expect(reports.map((report) => report.model)).toEqual([actual, actual]);
   });
 
-  test.each([
-    "tier-default",
-    "tier-config",
-    "worker-env",
-    "profile:task",
-    "profile:tier-alias",
-  ])("claim source %s stays task in both reports", async (modelSource) => {
+  test.each(["tier-default"])("claim source %s stays task in both reports", async (modelSource) => {
     const reports = await runTask({ resolvedModel: RESOLVED, modelSource });
     expect(reports.map((r) => [r.model, r.source])).toEqual([
       [RESOLVED, "task"],

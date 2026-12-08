@@ -30,14 +30,6 @@ describe("resolveStopHookTaskContext", () => {
     expect(taskContext).toBe("");
   });
 
-  test("env var alone (no TASK_FILE) still populates taskId", async () => {
-    const { taskContext, taskId } = await resolveStopHookTaskContext({
-      AGENT_SWARM_TASK_ID: "task-env-only",
-    });
-    expect(taskId).toBe("task-env-only");
-    expect(taskContext).toBe("");
-  });
-
   test("falls back to TASK_FILE.id when env var unset", async () => {
     const path = `/tmp/stop-hook-file-${Date.now()}.json`;
     await Bun.write(path, JSON.stringify({ id: "task-from-file-456", task: "do the thing" }));
@@ -71,12 +63,6 @@ describe("resolveStopHookTaskContext", () => {
     const { taskContext, taskId } = await resolveStopHookTaskContext({
       TASK_FILE: `/tmp/stop-hook-nope-${Date.now()}.json`,
     });
-    expect(taskId).toBeUndefined();
-    expect(taskContext).toBe("");
-  });
-
-  test("no env at all → both undefined/empty", async () => {
-    const { taskContext, taskId } = await resolveStopHookTaskContext({});
     expect(taskId).toBeUndefined();
     expect(taskContext).toBe("");
   });

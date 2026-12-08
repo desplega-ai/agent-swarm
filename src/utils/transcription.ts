@@ -81,7 +81,7 @@ export const TRANSCRIPTION_ENV_KEYS = [
   ...AUTO_DETECT_ORDER.map((name) => PROVIDERS[name].keyEnv),
 ];
 
-export class TranscriptionError extends Error {
+class TranscriptionError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "TranscriptionError";

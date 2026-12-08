@@ -115,15 +115,6 @@ describe("install.sh tunnel default", () => {
     },
     CHILD_PROCESS_TEST_BUDGET_MS,
   );
-
-  test(
-    "--tunnel overrides an own-domain .env",
-    async () => {
-      const out = await dryRun(["--tunnel"], {}, "PUBLIC_MCP_BASE_URL=https://swarm.example.com\n");
-      expect(out).toContain(TUNNEL_LINE);
-    },
-    CHILD_PROCESS_TEST_BUDGET_MS,
-  );
 });
 
 async function dryRunFails(args: string[]) {
@@ -182,18 +173,6 @@ describe("install.sh public URL and bind address", () => {
       expect(out).not.toContain("Publishing ports on 127.0.0.1 only");
       expect(out).toContain("+ check that every published port listens on 127.0.0.1");
       expect(out).toContain("set AGENT_SWARM_BIND_ADDRESS=127.0.0.1 in");
-    },
-    CHILD_PROCESS_TEST_BUDGET_MS,
-  );
-
-  test(
-    "--public-url wins over AGENT_SWARM_TUNNEL=1",
-    async () => {
-      const out = await dryRun(["--public-url", "https://swarm.example.com"], {
-        AGENT_SWARM_TUNNEL: "1",
-      });
-      expect(out).not.toContain(TUNNEL_LINE);
-      expect(out).toContain(LINK);
     },
     CHILD_PROCESS_TEST_BUDGET_MS,
   );

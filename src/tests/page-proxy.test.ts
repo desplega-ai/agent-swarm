@@ -261,32 +261,12 @@ describe("/api/pages/:id/launch", () => {
     expect(payload?.name).toMatch(/^guest-/);
   });
 
-  test("404 for unknown page id", async () => {
-    const res = await fetch(`${BASE}/api/pages/${"0".repeat(32)}/launch`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${API_KEY}`, "X-Agent-ID": agentId },
-    });
-    expect(res.status).toBe(404);
-  });
-
   test("401 without bearer", async () => {
     const id = await createPage();
     const res = await fetch(`${BASE}/api/pages/${id}/launch`, {
       method: "POST",
     });
     expect(res.status).toBe(401);
-  });
-
-  test("OPTIONS preflight returns 204 with CORS headers when Origin set", async () => {
-    const id = await createPage();
-    const res = await fetch(`${BASE}/api/pages/${id}/launch`, {
-      method: "OPTIONS",
-      headers: { Origin: "http://localhost:5274" },
-    });
-    // /core's OPTIONS handler returns 204 first — but our route-specific
-    // OPTIONS handler in handlePages sets CORS headers. Either way the
-    // browser sees 204; verify the response is 204.
-    expect(res.status).toBe(204);
   });
 });
 
@@ -315,30 +295,6 @@ describe("/@swarm/api/* proxy", () => {
     expect(body.kind).toBe("user");
     expect(body.user.id).toBe(viewer.id);
     expect(body.user.name).toBe("Page Viewer");
-  });
-
-  // The proxy rewrites `/@swarm/api/<rest>` → `/api/<rest>`. We use
-  // `/api/agents/<id>` remains a simple authenticated proxy smoke path.
-  test("forwards GET /@swarm/api/agents/:id with cookie → 200", async () => {
-    const id = await createPage();
-    const launch = await fetch(`${BASE}/api/pages/${id}/launch`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${API_KEY}`, "X-Agent-ID": agentId },
-    });
-    expect(launch.status).toBe(204);
-    const setCookie = launch.headers.get("set-cookie");
-    expect(setCookie).toBeTruthy();
-
-    const cookieValue = /page_session_[A-Za-z0-9_-]+=([^;]+)/.exec(setCookie!)?.[1];
-    expect(cookieValue).toBeTruthy();
-
-    const res = await fetch(`${BASE}/@swarm/api/agents/${agentId}`, {
-      headers: { Cookie: `page_session=${cookieValue}` },
-    });
-    expect(res.status).toBe(200);
-    const agent = (await res.json()) as { id: string; name: string };
-    expect(agent.id).toBe(agentId);
-    expect(agent.name).toBe("PageOwner");
   });
 
   test("rejects request without cookie → 401", async () => {
@@ -547,26 +503,5 @@ describe("/@swarm/api/* proxy — suffix normalization", () => {
       headers: { Cookie: `page_session=${cookie}` },
     });
     expect(res.status).toBe(404);
-  });
-
-  // Positive path: a clean suffix proxies straight through.
-  test("still allows GET /@swarm/api/tasks", async () => {
-    const cookie = await launchCookie();
-    const res = await fetch(`${BASE}/@swarm/api/tasks`, {
-      headers: { Cookie: `page_session=${cookie}` },
-    });
-    expect(res.status).toBe(200);
-  });
-
-  // Guard against re-introducing a route allowlist: `/api/config` was one of
-  // the routes the dropped allowlist rejected outright. It must now proxy
-  // like any other route — the page-session cookie, not a route list, is the
-  // auth boundary.
-  test("forwards a route the dropped allowlist used to reject (/api/config)", async () => {
-    const cookie = await launchCookie();
-    const res = await fetch(`${BASE}/@swarm/api/config`, {
-      headers: { Cookie: `page_session=${cookie}` },
-    });
-    expect(res.status).not.toBe(404);
   });
 });

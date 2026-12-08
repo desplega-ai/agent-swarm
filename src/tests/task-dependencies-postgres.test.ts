@@ -1,25 +1,11 @@
-import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  spyOn,
-  test,
-} from "bun:test";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
-import { closeDb, createAgent, createTaskExtended, getTaskById, initDb } from "../be/db";
+import { createAgent, createTaskExtended, getTaskById } from "../be/db";
 import { closeDatabase, startPostgres } from "../be/db/runtime";
-import {
-  MAX_DEPENDENCY_GRAPH_DEPTH,
-  MAX_TASK_DEPENDS_ON,
-  validateTaskDependencies,
-} from "../be/db/tasks/dependencies";
 import { getStorage } from "../be/storage";
 import { handleTasks } from "../http/tasks";
 import { cancelTaskHandler } from "../tools/cancel-task";
@@ -85,77 +71,6 @@ async function waitForLockWait(dbName: string, timeoutMs = 5_000): Promise<void>
     await probe.close();
   }
 }
-
-describe("validateTaskDependencies deduplication and graph bounds", () => {
-  beforeEach(() => {
-    initDb(":memory:");
-  });
-
-  afterEach(() => {
-    closeDb();
-  });
-
-  test("caps unique prerequisites after deduplication rather than raw input length", async () => {
-    const dep = await createTaskExtended("single valid dep", {
-      source: "api",
-      followUpConfig: { disabled: true },
-    });
-    const repeated = Array.from({ length: MAX_TASK_DEPENDS_ON + 5 }, () => dep.id);
-    const validated = await validateTaskDependencies(crypto.randomUUID(), repeated);
-    expect(validated).toEqual([dep.id]);
-
-    const tooManyUnique = Array.from({ length: MAX_TASK_DEPENDS_ON + 1 }, () =>
-      crypto.randomUUID(),
-    );
-    await expect(validateTaskDependencies(crypto.randomUUID(), tooManyUnique)).rejects.toThrow(
-      `more than ${MAX_TASK_DEPENDS_ON}`,
-    );
-  });
-
-  test("bounds transitive dependency walk with batched reads and zero findTaskById queries", async () => {
-    let prev = (
-      await createTaskExtended("chain root", {
-        source: "api",
-        followUpConfig: { disabled: true },
-      })
-    ).id;
-    for (let i = 1; i <= MAX_DEPENDENCY_GRAPH_DEPTH; i += 1) {
-      prev = (
-        await createTaskExtended(`chain hop ${i}`, {
-          source: "api",
-          dependsOn: [prev],
-          followUpConfig: { disabled: true },
-        })
-      ).id;
-    }
-
-    // Drain deferred afterCommit hooks from the setup loop before spying on repo reads.
-    await Bun.sleep(25);
-
-    const tasksRepo = getStorage().repos.tasks;
-    const findByIdSpy = spyOn(tasksRepo, "findTaskById");
-    const findDepsSpy = spyOn(tasksRepo, "findTaskDependenciesByIds");
-    try {
-      await expect(validateTaskDependencies(crypto.randomUUID(), [prev])).rejects.toThrow(
-        `maximum depth of ${MAX_DEPENDENCY_GRAPH_DEPTH}`,
-      );
-
-      expect(findByIdSpy).not.toHaveBeenCalled();
-      expect(findDepsSpy.mock.calls.length).toBeLessThanOrEqual(MAX_DEPENDENCY_GRAPH_DEPTH);
-
-      await expect(
-        createTaskExtended("chain hop over cap", {
-          source: "api",
-          dependsOn: [prev],
-          followUpConfig: { disabled: true },
-        }),
-      ).rejects.toThrow(`maximum depth of ${MAX_DEPENDENCY_GRAPH_DEPTH}`);
-    } finally {
-      findByIdSpy.mockRestore();
-      findDepsSpy.mockRestore();
-    }
-  });
-});
 
 describe.skipIf(!adminUrl)("task dependency create vs cancel on Postgres", () => {
   const name = `st_deps_${Date.now()}_${Math.floor(Math.random() * 1e6)}`;

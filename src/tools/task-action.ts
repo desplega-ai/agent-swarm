@@ -69,7 +69,7 @@ export const TaskActionSchema = z.enum([
   "reopen",
 ]);
 
-export const taskActionInputSchema = z.object({
+const taskActionInputSchema = z.object({
   action: TaskActionSchema.describe(
     "The action to perform: 'create' creates an unassigned task, 'claim' takes a task from pool, 'release' returns task to pool, 'accept' accepts offered task, 'reject' declines offered task, 'to_backlog' moves task to backlog, 'from_backlog' moves task from backlog to pool, 'reopen' transitions a failed non-workflow task back to pending or unassigned in place.",
   ),

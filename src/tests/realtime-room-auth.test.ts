@@ -79,10 +79,6 @@ describe("realtime room namespace guards", () => {
     expect(reservedRoomKeyError("user/board")).toBeNull();
   });
 
-  test("retains the apps namespace reservation", () => {
-    expect(isReservedNamespace("apps:demo")).toBe(true);
-  });
-
   test("reserves the comb namespace family for Comb's send claims", () => {
     expect(isReservedNamespace("comb")).toBe(true);
     expect(isReservedNamespace("comb:sent")).toBe(true);

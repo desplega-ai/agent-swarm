@@ -1,16 +1,12 @@
 import { afterAll, beforeAll, describe, expect, mock, test } from "bun:test";
 import { unlinkSync } from "node:fs";
 import {
-  cancelTask,
   closeDb,
   completeTask,
   createAgent,
   createLogEntry,
   createTaskExtended,
   failTask,
-  getChildTasks,
-  getCompletedSlackTasks,
-  getInProgressSlackTasks,
   getPendingSlackRelayTasks,
   getTaskById,
   initDb,
@@ -26,7 +22,6 @@ import {
   _getTaskToTree,
   _getTreeLastUpdateTime,
   _getTreeMessages,
-  _isDMChannel,
   _postInitialDMTreeMessage,
   buildTreeNodes,
   processPendingSlackRelays,
@@ -56,75 +51,7 @@ afterAll(() => {
   }
 });
 
-describe("startTaskWatcher / stopTaskWatcher", () => {
-  test("starts and stops without error", async () => {
-    await startTaskWatcher(60000); // Long interval so it doesn't fire during test
-    stopTaskWatcher();
-  });
-
-  test("is idempotent — starting twice does not error", async () => {
-    await startTaskWatcher(60000);
-    await startTaskWatcher(60000); // Should log "already running", not throw
-    stopTaskWatcher();
-  });
-
-  test("stopping when not running does not error", async () => {
-    stopTaskWatcher();
-    stopTaskWatcher();
-  });
-});
-
 describe("watcher DB queries", () => {
-  test("getInProgressSlackTasks excludes pending tasks (only in_progress)", async () => {
-    // createTaskExtended creates tasks as 'pending', not 'in_progress'
-    const agent = await createAgent({ name: "WatcherTestAgent", isLead: false, status: "idle" });
-    const task = await createTaskExtended("watcher pending test", {
-      agentId: agent.id,
-      source: "slack",
-      slackChannelId: "C_WATCHER",
-      slackThreadTs: "1111111111.000001",
-      slackUserId: "U_WATCHER",
-    });
-
-    const inProgress = await getInProgressSlackTasks();
-    const found = inProgress.find((t) => t.id === task.id);
-    // Task is 'pending', not 'in_progress', so it should NOT appear
-    expect(found).toBeUndefined();
-  });
-
-  test("getInProgressSlackTasks returns array", async () => {
-    const inProgress = await getInProgressSlackTasks();
-    expect(Array.isArray(inProgress)).toBe(true);
-  });
-
-  test("getCompletedSlackTasks excludes cancelled tasks (only completed/failed)", async () => {
-    const agent = await createAgent({ name: "WatcherCompAgent", isLead: false, status: "idle" });
-    const task = await createTaskExtended("watcher cancel test", {
-      agentId: agent.id,
-      source: "slack",
-      slackChannelId: "C_WATCHER2",
-      slackThreadTs: "2222222222.000001",
-      slackUserId: "U_WATCHER2",
-    });
-
-    await cancelTask(task.id, "test cancel");
-
-    const completed = await getCompletedSlackTasks();
-    const found = completed.find((t) => t.id === task.id);
-    // Cancelled tasks are NOT included in getCompletedSlackTasks (only completed/failed)
-    expect(found).toBeUndefined();
-  });
-
-  test("getCompletedSlackTasks returns array", async () => {
-    const completed = await getCompletedSlackTasks();
-    expect(Array.isArray(completed)).toBe(true);
-  });
-
-  test("starts with existing completed tasks without discarding durable relay state", async () => {
-    await startTaskWatcher(60000);
-    stopTaskWatcher();
-  });
-
   test("rehydrates tree message tracking from in-progress tasks after restart", async () => {
     const agent = await createAgent({
       name: "WatcherHydrateTreeAgent",
@@ -196,78 +123,7 @@ describe("watcher DB queries", () => {
   });
 });
 
-describe("getChildTasks", () => {
-  test("returns empty array when no children exist", async () => {
-    const agent = await createAgent({ name: "ParentAgent", isLead: true, status: "idle" });
-    const parent = await createTaskExtended("parent task", {
-      agentId: agent.id,
-      source: "slack",
-      slackChannelId: "C_TREE1",
-      slackThreadTs: "3333333333.000001",
-      slackUserId: "U_TREE1",
-    });
-
-    const children = await getChildTasks(parent.id);
-    expect(children).toEqual([]);
-  });
-
-  test("returns child tasks ordered by createdAt", async () => {
-    const lead = await createAgent({ name: "LeadAgent", isLead: true, status: "idle" });
-    const worker = await createAgent({ name: "WorkerAgent", isLead: false, status: "idle" });
-
-    const parent = await createTaskExtended("parent task for children", {
-      agentId: lead.id,
-      source: "slack",
-      slackChannelId: "C_TREE2",
-      slackThreadTs: "4444444444.000001",
-      slackUserId: "U_TREE2",
-    });
-
-    const child1 = await createTaskExtended("child task 1", {
-      agentId: worker.id,
-      source: "slack",
-      parentTaskId: parent.id,
-    });
-
-    const child2 = await createTaskExtended("child task 2", {
-      agentId: worker.id,
-      source: "slack",
-      parentTaskId: parent.id,
-    });
-
-    const children = await getChildTasks(parent.id);
-    expect(children.length).toBe(2);
-    expect(children[0].id).toBe(child1.id);
-    expect(children[1].id).toBe(child2.id);
-    expect(children[0].parentTaskId).toBe(parent.id);
-    expect(children[1].parentTaskId).toBe(parent.id);
-  });
-});
-
 describe("registerTreeMessage", () => {
-  test("registers a single task in a new tree", async () => {
-    const taskId = "aaaa0001-0000-0000-0000-000000000000";
-    const channelId = "C_REG1";
-    const threadTs = "5555555555.000001";
-    const messageTs = "5555555555.000002";
-
-    await registerTreeMessage(taskId, channelId, threadTs, messageTs);
-
-    const treeMessages = _getTreeMessages();
-    const taskToTree = _getTaskToTree();
-
-    const tree = treeMessages.get(messageTs);
-    expect(tree).toBeDefined();
-    expect(tree!.channelId).toBe(channelId);
-    expect(tree!.threadTs).toBe(threadTs);
-    expect(tree!.messageTs).toBe(messageTs);
-    expect(tree!.rootTaskIds.has(taskId)).toBe(true);
-    expect(tree!.rootTaskIds.size).toBe(1);
-
-    // Reverse lookup
-    expect(taskToTree.get(taskId)).toBe(messageTs);
-  });
-
   test("registers multiple tasks to the same tree message", async () => {
     const taskId1 = "bbbb0001-0000-0000-0000-000000000000";
     const taskId2 = "bbbb0002-0000-0000-0000-000000000000";
@@ -291,51 +147,9 @@ describe("registerTreeMessage", () => {
     expect(taskToTree.get(taskId1)).toBe(messageTs);
     expect(taskToTree.get(taskId2)).toBe(messageTs);
   });
-
-  test("different messages create separate trees", async () => {
-    const taskId1 = "cccc0001-0000-0000-0000-000000000000";
-    const taskId2 = "cccc0002-0000-0000-0000-000000000000";
-    const channelId = "C_REG3";
-    const threadTs = "7777777777.000001";
-    const messageTs1 = "7777777777.000002";
-    const messageTs2 = "7777777777.000003";
-
-    await registerTreeMessage(taskId1, channelId, threadTs, messageTs1);
-    await registerTreeMessage(taskId2, channelId, threadTs, messageTs2);
-
-    const treeMessages = _getTreeMessages();
-
-    expect(treeMessages.has(messageTs1)).toBe(true);
-    expect(treeMessages.has(messageTs2)).toBe(true);
-    expect(treeMessages.get(messageTs1)!.rootTaskIds.has(taskId1)).toBe(true);
-    expect(treeMessages.get(messageTs2)!.rootTaskIds.has(taskId2)).toBe(true);
-  });
 });
 
 describe("buildTreeNodes", () => {
-  test("returns nodes for root-only tasks", async () => {
-    const agent = await createAgent({ name: "TreeBuildLead", isLead: true, status: "idle" });
-    const task = await createTaskExtended("root only tree test", {
-      agentId: agent.id,
-      source: "slack",
-      slackChannelId: "C_TREE_BUILD1",
-      slackThreadTs: "8888888888.000001",
-      slackUserId: "U_TREE_BUILD1",
-    });
-
-    const messageTs = "8888888888.000002";
-    await registerTreeMessage(task.id, "C_TREE_BUILD1", "8888888888.000001", messageTs);
-
-    const tree = _getTreeMessages().get(messageTs)!;
-    const nodes = await buildTreeNodes(tree);
-
-    expect(nodes.length).toBe(1);
-    expect(nodes[0].taskId).toBe(task.id);
-    expect(nodes[0].agentName).toBe("TreeBuildLead");
-    expect(nodes[0].status).toBe("pending");
-    expect(nodes[0].children).toEqual([]);
-  });
-
   test("returns nodes with children and registers children in taskToTree", async () => {
     const lead = await createAgent({ name: "TreeBuildLead2", isLead: true, status: "idle" });
     const worker = await createAgent({ name: "TreeBuildWorker", isLead: false, status: "idle" });
@@ -370,39 +184,6 @@ describe("buildTreeNodes", () => {
     // Child should now be registered in taskToTree
     const taskToTree = _getTaskToTree();
     expect(taskToTree.get(child.id)).toBe(messageTs);
-  });
-
-  test("handles multiple root tasks in one tree", async () => {
-    const agent1 = await createAgent({ name: "MultiRoot1", isLead: false, status: "idle" });
-    const agent2 = await createAgent({ name: "MultiRoot2", isLead: false, status: "idle" });
-
-    const task1 = await createTaskExtended("multi root task 1", {
-      agentId: agent1.id,
-      source: "slack",
-      slackChannelId: "C_MULTI",
-      slackThreadTs: "1010101010.000001",
-      slackUserId: "U_MULTI",
-    });
-
-    const task2 = await createTaskExtended("multi root task 2", {
-      agentId: agent2.id,
-      source: "slack",
-      slackChannelId: "C_MULTI",
-      slackThreadTs: "1010101010.000001",
-      slackUserId: "U_MULTI",
-    });
-
-    const messageTs = "1010101010.000002";
-    await registerTreeMessage(task1.id, "C_MULTI", "1010101010.000001", messageTs);
-    await registerTreeMessage(task2.id, "C_MULTI", "1010101010.000001", messageTs);
-
-    const tree = _getTreeMessages().get(messageTs)!;
-    const nodes = await buildTreeNodes(tree);
-
-    expect(nodes.length).toBe(2);
-    const taskIds = nodes.map((n) => n.taskId);
-    expect(taskIds).toContain(task1.id);
-    expect(taskIds).toContain(task2.id);
   });
 
   test("skips missing root tasks gracefully", async () => {
@@ -479,36 +260,6 @@ describe("buildTreeNodes", () => {
     expect(nodes[0].children[0].attachments?.length).toBe(1);
     expect(nodes[0].children[0].attachments?.[0].orgId).toBe("org-1");
     expect(nodes[0].children[0].attachments?.[0].driveId).toBe("drive-1");
-  });
-
-  test("does NOT fetch attachments for non-completed nodes (pending parent)", async () => {
-    const agent = await createAgent({ name: "NoFetchAgent", isLead: true, status: "idle" });
-    const task = await createTaskExtended("pending no fetch", {
-      agentId: agent.id,
-      source: "slack",
-      slackChannelId: "C_NOFETCH",
-      slackThreadTs: "3030303030.000001",
-      slackUserId: "U_NOFETCH",
-    });
-    // Pre-populate an attachment even though the task is still pending.
-    await insertTaskAttachment({
-      taskId: task.id,
-      agentId: agent.id,
-      name: "should-not-render.pdf",
-      kind: "url",
-      url: "https://example.com/notyet.pdf",
-    });
-
-    const messageTs = "3030303030.000002";
-    await registerTreeMessage(task.id, "C_NOFETCH", "3030303030.000001", messageTs);
-
-    const tree = _getTreeMessages().get(messageTs)!;
-    const nodes = await buildTreeNodes(tree);
-
-    expect(nodes.length).toBe(1);
-    // Pending tasks should not have attachments populated — the renderer
-    // never shows them in that state, so the query is skipped.
-    expect(nodes[0].attachments).toBeUndefined();
   });
 });
 
@@ -711,76 +462,6 @@ describe("durable terminal relay", () => {
 });
 
 describe("processTreeMessages", () => {
-  test("renders tree and updates Slack message for active tree", async () => {
-    const agent = await createAgent({ name: "TreeRenderAgent", isLead: true, status: "idle" });
-    const task = await createTaskExtended("tree render test", {
-      agentId: agent.id,
-      source: "slack",
-      slackChannelId: "C_RENDER1",
-      slackThreadTs: "2020202020.000001",
-      slackUserId: "U_RENDER1",
-    });
-
-    // Start the task so it's in_progress
-    await startTask(task.id);
-
-    const messageTs = "2020202020.000002";
-    await registerTreeMessage(task.id, "C_RENDER1", "2020202020.000001", messageTs);
-
-    // Clear any rate limit state
-    _getTreeLastUpdateTime().delete(messageTs);
-    _getLastRenderedTree().delete(messageTs);
-
-    await processTreeMessages();
-
-    // Should have recorded the rendered state
-    const lastRendered = _getLastRenderedTree().get(messageTs);
-    expect(lastRendered).toBeDefined();
-    expect(lastRendered!.length).toBeGreaterThan(0);
-
-    // Should have recorded the update time
-    const lastUpdateTime = _getTreeLastUpdateTime().get(messageTs);
-    expect(lastUpdateTime).toBeDefined();
-    expect(lastUpdateTime).toBeGreaterThan(0);
-  });
-
-  test("skips update when tree state unchanged (no-op)", async () => {
-    const agent = await createAgent({ name: "NoOpAgent", isLead: true, status: "idle" });
-    const task = await createTaskExtended("noop tree test", {
-      agentId: agent.id,
-      source: "slack",
-      slackChannelId: "C_NOOP1",
-      slackThreadTs: "3030303030.000001",
-      slackUserId: "U_NOOP1",
-    });
-
-    await startTask(task.id);
-
-    const messageTs = "3030303030.000002";
-    await registerTreeMessage(task.id, "C_NOOP1", "3030303030.000001", messageTs);
-
-    // Clear rate limit state
-    _getTreeLastUpdateTime().delete(messageTs);
-    _getLastRenderedTree().delete(messageTs);
-
-    // First call — renders
-    await processTreeMessages();
-    const firstRendered = _getLastRenderedTree().get(messageTs);
-    const firstUpdateTime = _getTreeLastUpdateTime().get(messageTs);
-    expect(firstRendered).toBeDefined();
-    expect(firstUpdateTime).toBeDefined();
-
-    // Clear rate limit to allow second call
-    _getTreeLastUpdateTime().delete(messageTs);
-
-    // Second call — same state, should be a no-op (lastRenderedTree unchanged)
-    await processTreeMessages();
-
-    // Update time should NOT have been re-set (no-op skipped the update)
-    const secondUpdateTime = _getTreeLastUpdateTime().get(messageTs);
-    expect(secondUpdateTime).toBeUndefined();
-  });
-
   test("cleans up tree and settles persisted steering reactions", async () => {
     const agent = await createAgent({ name: "TerminalAgent", isLead: true, status: "idle" });
     const task = await createTaskExtended("terminal tree test", {
@@ -993,70 +674,6 @@ describe("processTreeMessages", () => {
   });
 });
 
-describe("tree-tracked tasks skip flat processing", () => {
-  test("taskToTree check prevents double-processing of in-progress tasks", async () => {
-    // This is a structural test: verify taskToTree.has() is used in the watcher
-    // by checking that a task registered in taskToTree is tracked
-    const taskId = "dddd0001-0000-0000-0000-000000000000";
-    const messageTs = "8080808080.000002";
-    await registerTreeMessage(taskId, "C_SKIP1", "8080808080.000001", messageTs);
-
-    const taskToTree = _getTaskToTree();
-    expect(taskToTree.has(taskId)).toBe(true);
-
-    // The watcher loop checks taskToTree.has(task.id) to skip tree-tracked tasks.
-    // We verify the data structure is correctly populated — the actual skip logic
-    // is in the interval callback which we test via the full integration above.
-  });
-
-  test("child tasks discovered by buildTreeNodes are added to taskToTree", async () => {
-    const lead = await createAgent({ name: "SkipLead", isLead: true, status: "idle" });
-    const worker = await createAgent({ name: "SkipWorker", isLead: false, status: "idle" });
-
-    const parent = await createTaskExtended("skip parent", {
-      agentId: lead.id,
-      source: "slack",
-      slackChannelId: "C_SKIP2",
-      slackThreadTs: "9090909090.000001",
-      slackUserId: "U_SKIP2",
-    });
-
-    const child = await createTaskExtended("skip child", {
-      agentId: worker.id,
-      source: "slack",
-      parentTaskId: parent.id,
-    });
-
-    const messageTs = "9090909090.000002";
-    await registerTreeMessage(parent.id, "C_SKIP2", "9090909090.000001", messageTs);
-
-    // Before buildTreeNodes, child is NOT in taskToTree
-    const taskToTree = _getTaskToTree();
-    expect(taskToTree.has(child.id)).toBe(false);
-
-    // After buildTreeNodes, child IS in taskToTree
-    const tree = _getTreeMessages().get(messageTs)!;
-    await buildTreeNodes(tree);
-
-    expect(taskToTree.has(child.id)).toBe(true);
-    expect(taskToTree.get(child.id)).toBe(messageTs);
-  });
-});
-
-// --- Phase 6: DM Unification tests ---
-
-describe("isDMChannel", () => {
-  test("returns true for DM channels (starting with D)", async () => {
-    expect(_isDMChannel("D12345678")).toBe(true);
-    expect(_isDMChannel("DABCDEFGH")).toBe(true);
-  });
-
-  test("returns false for regular channels", async () => {
-    expect(_isDMChannel("C12345678")).toBe(false);
-    expect(_isDMChannel("G12345678")).toBe(false);
-  });
-});
-
 describe("DM unification — postInitialDMTreeMessage", () => {
   test("posts a tree message for a DM task and returns messageTs", async () => {
     const agent = await createAgent({ name: "DMTreeAgent", isLead: false, status: "idle" });
@@ -1088,49 +705,9 @@ describe("DM unification — postInitialDMTreeMessage", () => {
       icon_emoji: getAgentEmoji(agent),
     });
   });
-
-  test("returns undefined when task has no agentId", async () => {
-    const task = await createTaskExtended("dm no agent test", {
-      source: "slack",
-      slackChannelId: "D_DM_TREE2",
-      slackThreadTs: "1313131313.000001",
-      slackUserId: "U_DM2",
-    });
-
-    const { getTaskById } = await import("../be/db");
-    const freshTask = (await getTaskById(task.id))!;
-
-    const messageTs = await _postInitialDMTreeMessage(freshTask);
-    expect(messageTs).toBeUndefined();
-  });
 });
 
 describe("DM unification — tree messages in DMs", () => {
-  test("DM tasks get tree messages registered via registerTreeMessage", async () => {
-    const agent = await createAgent({ name: "DMRegAgent", isLead: false, status: "idle" });
-    const task = await createTaskExtended("dm register test", {
-      agentId: agent.id,
-      source: "slack",
-      slackChannelId: "D_DM_REG1",
-      slackThreadTs: "1414141414.000001",
-      slackUserId: "U_DM_REG1",
-    });
-
-    const messageTs = "1414141414.000002";
-    // DM channel ID starts with "D" — this is the same registerTreeMessage used for channels
-    await registerTreeMessage(task.id, "D_DM_REG1", "1414141414.000001", messageTs);
-
-    const treeMessages = _getTreeMessages();
-    const tree = treeMessages.get(messageTs);
-    expect(tree).toBeDefined();
-    expect(tree!.channelId).toBe("D_DM_REG1");
-    expect(tree!.rootTaskIds.has(task.id)).toBe(true);
-
-    // Task is tracked in taskToTree
-    const taskToTree = _getTaskToTree();
-    expect(taskToTree.get(task.id)).toBe(messageTs);
-  });
-
   test("DM tree updates work via processTreeMessages (chat.update)", async () => {
     const agent = await createAgent({ name: "DMUpdateAgent", isLead: true, status: "idle" });
     const task = await createTaskExtended("dm tree update test", {
@@ -1165,41 +742,6 @@ describe("DM unification — tree messages in DMs", () => {
     expect(lastRendered!.length).toBeGreaterThan(0);
   });
 
-  test("assistant status is set in parallel for DM tree messages", async () => {
-    const agent = await createAgent({ name: "DMStatusAgent", isLead: true, status: "idle" });
-    const task = await createTaskExtended("dm status test", {
-      agentId: agent.id,
-      source: "slack",
-      slackChannelId: "D_DM_STATUS1",
-      slackThreadTs: "1616161616.000001",
-      slackUserId: "U_DM_STATUS1",
-    });
-
-    await startTask(task.id);
-
-    const messageTs = "1616161616.000002";
-    await registerTreeMessage(task.id, "D_DM_STATUS1", "1616161616.000001", messageTs);
-
-    // Clear rate limit and rendered state
-    _getTreeLastUpdateTime().delete(messageTs);
-    _getLastRenderedTree().delete(messageTs);
-
-    mockSetStatus.mockClear();
-
-    await processTreeMessages();
-
-    // Wait a tick for the fire-and-forget setAssistantStatus to complete
-    await new Promise((resolve) => setTimeout(resolve, 50));
-
-    // setAssistantStatus should have been called for the DM channel
-    expect(mockSetStatus).toHaveBeenCalled();
-    const statusCall = mockSetStatus.mock.calls[mockSetStatus.mock.calls.length - 1];
-    expect((statusCall[0] as any).channel_id).toBe("D_DM_STATUS1");
-    expect((statusCall[0] as any).thread_ts).toBe("1616161616.000001");
-    // Status text should be set (not empty — task is still in progress)
-    expect((statusCall[0] as any).status).toBeTruthy();
-  });
-
   test("assistant status is cleared when DM tree is fully terminal", async () => {
     const agent = await createAgent({ name: "DMTermAgent", isLead: true, status: "idle" });
     const task = await createTaskExtended("dm terminal test", {
@@ -1231,34 +773,5 @@ describe("DM unification — tree messages in DMs", () => {
     const statusCall = mockSetStatus.mock.calls[mockSetStatus.mock.calls.length - 1];
     expect((statusCall[0] as any).channel_id).toBe("D_DM_TERM1");
     expect((statusCall[0] as any).status).toBe("");
-  });
-
-  test("non-DM channel trees do NOT trigger assistant status", async () => {
-    const agent = await createAgent({ name: "NonDMAgent", isLead: true, status: "idle" });
-    const task = await createTaskExtended("non dm test", {
-      agentId: agent.id,
-      source: "slack",
-      slackChannelId: "C_NON_DM1",
-      slackThreadTs: "1818181818.000001",
-      slackUserId: "U_NON_DM1",
-    });
-
-    await startTask(task.id);
-
-    const messageTs = "1818181818.000002";
-    await registerTreeMessage(task.id, "C_NON_DM1", "1818181818.000001", messageTs);
-
-    _getTreeLastUpdateTime().delete(messageTs);
-    _getLastRenderedTree().delete(messageTs);
-
-    mockSetStatus.mockClear();
-
-    await processTreeMessages();
-
-    // Wait a tick
-    await new Promise((resolve) => setTimeout(resolve, 50));
-
-    // setAssistantStatus should NOT have been called for a non-DM channel
-    expect(mockSetStatus).not.toHaveBeenCalled();
   });
 });

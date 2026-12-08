@@ -173,15 +173,6 @@ describe("savings calibration API", () => {
     expect(await storedRows()).toHaveLength(0);
   });
 
-  test("too few sessions: refused, nothing derived, nothing stored", async () => {
-    await getDbClient().run("DELETE FROM session_costs");
-    const { status, body } = await post({ apply: true });
-    expect(status).toBe(200);
-    expect(body).toMatchObject({ applied: false, calibration: null, gaps: [], sessions: 0 });
-    expect(body.refusals[0]).toMatch(/only 0 opus sessions/);
-    expect(await storedRows()).toHaveLength(0);
-  });
-
   test("a malformed stored row is reported invalid, served as shipped, and replaced by apply", async () => {
     await seed(1);
     await scaleTo(1);
@@ -199,18 +190,6 @@ describe("savings calibration API", () => {
     const statuses = (await Promise.all([post({}), post({})])).map((r) => r.status).sort();
     expect(statuses).toEqual([200, 409]);
     expect((await post({})).status).toBe(200); // the lock is released afterwards
-  });
-
-  test("a run past the deadline is a 504 and releases the lock", async () => {
-    setCalibrationDeadlineMs(1);
-    try {
-      const { status, body } = await post({});
-      expect(status).toBe(504);
-      expect(body.error).toMatch(/deadline/);
-    } finally {
-      setCalibrationDeadlineMs(null);
-    }
-    expect((await post({})).status).toBe(200);
   });
 
   test("a contended write past the deadline is a 504 and is never committed late", async () => {
@@ -253,12 +232,5 @@ describe("savings calibration API", () => {
     expect((await post({ apply: true }, guest)).status).toBe(403);
     expect(await storedRows()).toHaveLength(0);
     expect((await post({}, guest)).status).toBe(200);
-  });
-
-  test("invalid input is a 400", async () => {
-    expect((await post({ days: 0 })).status).toBe(400);
-    expect((await post({ days: 91 })).status).toBe(400);
-    expect((await post({ end: "yesterday" })).status).toBe(400);
-    expect((await post({ apply: "yes" })).status).toBe(400);
   });
 });

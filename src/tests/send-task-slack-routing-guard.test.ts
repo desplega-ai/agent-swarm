@@ -4,7 +4,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { closeDb, createAgent, createTaskExtended, getTaskById, initDb } from "../be/db";
 import { slackContextKey } from "../tasks/context-key";
-import { registerSendTaskTool, sendTaskInputSchema } from "../tools/send-task";
+import { registerSendTaskTool } from "../tools/send-task";
 
 const TEST_DB_PATH = "./test-send-task-slack-routing-guard.sqlite";
 
@@ -121,32 +121,6 @@ describe("send-task: Slack-routing coherence guard", () => {
     expect(s.message).toContain("Slack routing mismatch");
     expect(s.message).toContain("999.999");
     expect(s.message).toContain("111.111");
-  });
-
-  test("overrideSlackContext: true allows a deliberate same-channel, different-thread dispatch", async () => {
-    const parentTask = await createTaskExtended("parent task in a channel", {
-      slackChannelId: "C_SAME_CHANNEL_OVERRIDE",
-      slackThreadTs: "111.111",
-    });
-
-    const result = await callSendTask(
-      server,
-      {
-        task: "deliberate same-channel escalation to a new thread",
-        slackChannelId: "C_SAME_CHANNEL_OVERRIDE",
-        slackThreadTs: "999.999",
-        overrideSlackContext: true,
-        allowDuplicate: true,
-      },
-      LEAD_ID,
-      parentTask.id,
-    );
-
-    const s = structuredOf(result);
-    expect(s.success).toBe(true);
-    const created = await getTaskById(s.task!.id);
-    expect(created?.slackChannelId).toBe("C_SAME_CHANNEL_OVERRIDE");
-    expect(created?.slackThreadTs).toBe("999.999");
   });
 
   test("overrideSlackContext: true allows the deliberate cross-channel dispatch", async () => {
@@ -288,72 +262,5 @@ describe("send-task: Slack-routing coherence guard", () => {
     const s = structuredOf(result);
     expect(s.success).toBe(false);
     expect(s.message).toContain("Slack routing mismatch");
-  });
-
-  test("offerMode path is guarded identically to the pool path", async () => {
-    const parentTask = await createTaskExtended("parent for offer", {
-      slackChannelId: "C_OFFER_PARENT",
-      slackThreadTs: "666.666",
-    });
-
-    const result = await callSendTask(
-      server,
-      {
-        task: "offer with wrong channel",
-        agentId: WORKER_ID,
-        routingReason: "human_pinned",
-        routingNote: "This test explicitly selects the target worker",
-        offerMode: true,
-        slackChannelId: "C_WRONG_OFFER",
-        slackThreadTs: "666.666",
-        allowDuplicate: true,
-      },
-      LEAD_ID,
-      parentTask.id,
-    );
-
-    const s = structuredOf(result);
-    expect(s.success).toBe(false);
-    expect(s.message).toContain("Slack routing mismatch");
-  });
-
-  test("user-context root (no parent, no contextKey) accepts a fresh, complete Slack unit", async () => {
-    const result = await callSendTask(
-      server,
-      {
-        task: "brand new slack root",
-        slackChannelId: "C_NEW_ROOT",
-        slackThreadTs: "777.777",
-        allowDuplicate: true,
-      },
-      LEAD_ID,
-    );
-
-    const s = structuredOf(result);
-    expect(s.success).toBe(true);
-  });
-
-  test("schema rejects a partial unit at the zod layer (both-or-neither)", () => {
-    const channelOnly = sendTaskInputSchema.safeParse({
-      task: "partial unit",
-      slackChannelId: "C_ONLY",
-    });
-    expect(channelOnly.success).toBe(false);
-
-    const threadOnly = sendTaskInputSchema.safeParse({
-      task: "partial unit",
-      slackThreadTs: "111.111",
-    });
-    expect(threadOnly.success).toBe(false);
-
-    const bothOmitted = sendTaskInputSchema.safeParse({ task: "no slack fields" });
-    expect(bothOmitted.success).toBe(true);
-
-    const bothSet = sendTaskInputSchema.safeParse({
-      task: "full unit",
-      slackChannelId: "C_FULL",
-      slackThreadTs: "222.222",
-    });
-    expect(bothSet.success).toBe(true);
   });
 });

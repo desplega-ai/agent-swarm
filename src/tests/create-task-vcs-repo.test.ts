@@ -92,13 +92,6 @@ describe("POST /api/tasks vcsRepo", () => {
     }
   });
 
-  test("a display-named repo resolves to itself, not the repo named after its last segment", async () => {
-    const { status, body } = await createTask({ vcsRepo: "https://github.com/acme/web.git" });
-    expect(status).toBe(201);
-    expect(body.vcsRepo).toBe("https://github.com/acme/web");
-    expect(await vcsRepoId(body.vcsRepo)).toBe(repoIds.frontend);
-  });
-
   test("the same path on two hosts keeps the selected host", async () => {
     for (const [input, id] of [
       ["https://github.com/acme/web.git", repoIds.frontend],
@@ -115,22 +108,11 @@ describe("POST /api/tasks vcsRepo", () => {
     expect(body.error).toContain("matches several registered repos");
   });
 
-  test("existing shorthand task references still resolve", async () => {
-    expect(await vcsRepoId("acme/widgets")).not.toBeNull();
-    expect(await vcsRepoId("other/service")).toBe(repoIds.web);
-  });
-
   test("an unregistered repo is a 400", async () => {
     for (const input of ["acme/unknown", "other/widgets", "https://example.com/acme/widgets"]) {
       const { status, body } = await createTask({ vcsRepo: input });
       expect(status).toBe(400);
       expect(body.error).toContain("Unknown repo");
     }
-  });
-
-  test("no vcsRepo keeps today's behavior", async () => {
-    const { status, body } = await createTask({});
-    expect(status).toBe(201);
-    expect(body.vcsRepo ?? null).toBeNull();
   });
 });

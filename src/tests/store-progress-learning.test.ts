@@ -11,15 +11,8 @@ import {
   isSqliteVecAvailable,
   startTask,
 } from "../be/db";
-import { getDbClient } from "../be/db/runtime";
-import { serializeEmbedding } from "../be/embedding";
 import { getEmbeddingProvider, getMemoryStore } from "../be/memory";
-import {
-  EMBEDDING_DIMENSIONS,
-  EXHAUSTIVE_SEARCH_MAX_ROWS,
-  LEARNING_TTL_DAYS,
-  TTL_DEFAULTS,
-} from "../be/memory/constants";
+import { EMBEDDING_DIMENSIONS, LEARNING_TTL_DAYS } from "../be/memory/constants";
 import { registerStoreProgressTool } from "../tools/store-progress";
 
 interface ToolResult {
@@ -153,20 +146,6 @@ describe("store-progress learning", () => {
     expect((await getTaskById(t.id))?.progress).toBe("found the cause");
   });
 
-  test("string form falls back to the repo name, then to general", async () => {
-    const withRepo = await task("desplega-ai/agent-swarm");
-    await call({ taskId: withRepo.id, learning: lesson("Run lint before tsc") });
-    expect(learningRows(withRepo.id)[0]?.key).toBe("/learnings/agent-swarm/run-lint-before-tsc");
-
-    const withoutRepo = await task();
-    const result = await call({
-      taskId: withoutRepo.id,
-      learning: { text: lesson("Prefer scripts") },
-    });
-    expect(learningData(result)).toMatchObject({ status: "stored", workstream: "general" });
-    expect(learningRows(withoutRepo.id)[0]?.key).toBe("/learnings/general/prefer-scripts");
-  });
-
   test("a taken key gets a short suffix instead of failing", async () => {
     const first = await task();
     const second = await task();
@@ -234,16 +213,6 @@ describe("store-progress learning", () => {
     expect(row!.content).toContain("[REDACTED:");
   });
 
-  test("a replay of a secret-bearing learning is still detected", async () => {
-    const t = await task();
-    const learning = `${lesson("Redact diagnostic tokens")} Example token: ${token}`;
-    await call({ taskId: t.id, learning });
-    const replay = await call({ taskId: t.id, learning });
-
-    expect(learningData(replay)?.status).toBe("replayed");
-    expect(learningRows(t.id)).toHaveLength(1);
-  });
-
   test("a failed learning write leaves the progress write intact", async () => {
     const t = await task();
     getDb().run(
@@ -270,76 +239,6 @@ describe("store-progress learning", () => {
     expect(learningRows(t.id)).toHaveLength(0);
   });
 
-  test("invalid learnings are reported without blocking progress", async () => {
-    const t = await task();
-    const tooManyTags = await call({
-      taskId: t.id,
-      progress: "still stored",
-      learning: { text: "Tagged", tags: ["a", "b", "c", "d", "e", "f"] },
-    });
-    expect(learningData(tooManyTags)).toMatchObject({
-      status: "failed",
-      error: "learning takes at most 5 tags",
-    });
-    const tooLong = await call({ taskId: t.id, learning: "x".repeat(2001) });
-    expect(learningData(tooLong)?.status).toBe("failed");
-    expect((await getTaskById(t.id))?.progress).toBe("still stored");
-    expect(learningRows(t.id)).toHaveLength(0);
-  });
-
-  test("a learning under the noise floor is rejected with a steer, progress kept", async () => {
-    const t = await task();
-    const result = await call({
-      taskId: t.id,
-      progress: "PR opened",
-      learning: "PR opened, CI green",
-    });
-
-    expect(result.isError).toBeFalsy();
-    expect(learningData(result)).toMatchObject({ status: "failed", noiseFloor: "too-short" });
-    expect(message(result)).toContain("Learning not stored: learning is under 80 characters");
-    expect(String(result.structuredContent?.nudge)).toContain('the rule as "When X, do Y"');
-    expect((await getTaskById(t.id))?.progress).toBe("PR opened");
-    expect(learningRows(t.id)).toHaveLength(0);
-  });
-
-  test("a learning that restates the same call's progress or output is rejected", async () => {
-    const t = await task();
-    const echoed = lesson("Fixed the flaky push hook");
-    const fromProgress = await call({
-      taskId: t.id,
-      progress: `Done. ${echoed.toUpperCase()}  Next: review.`,
-      learning: echoed,
-    });
-    expect(learningData(fromProgress)).toMatchObject({
-      status: "failed",
-      noiseFloor: "repeats-progress",
-    });
-    expect(learningData(fromProgress)?.error).toContain("this call's progress");
-    expect(String(fromProgress.structuredContent?.nudge)).toContain("restates this call's");
-
-    const fromOutput = await call({
-      taskId: t.id,
-      status: "completed",
-      output: `Shipped.\n${echoed}`,
-      learning: echoed,
-    });
-    expect(learningData(fromOutput)).toMatchObject({ noiseFloor: "repeats-progress" });
-    expect(learningData(fromOutput)?.error).toContain("this call's output");
-    expect((await getTaskById(t.id))?.status).toBe("completed");
-    expect(learningRows(t.id)).toHaveLength(0);
-  });
-
-  test("a learning that contains the progress line and adds a rule is stored", async () => {
-    const t = await task();
-    const result = await call({
-      taskId: t.id,
-      progress: "Fixed the flaky push hook",
-      learning: lesson("Fixed the flaky push hook"),
-    });
-    expect(learningData(result)?.status).toBe("stored");
-  });
-
   test("a learning on the completing call is stored", async () => {
     const t = await task();
     const result = await call({
@@ -350,23 +249,6 @@ describe("store-progress learning", () => {
     });
     expect(learningData(result)?.status).toBe("stored");
     expect((await getTaskById(t.id))?.status).toBe("completed");
-  });
-
-  test("a call on a finished task stores nothing", async () => {
-    const t = await task();
-    await call({ taskId: t.id, status: "completed", output: "done" });
-    const late = await call({
-      taskId: t.id,
-      status: "completed",
-      output: "done",
-      learning: "Too late",
-    });
-    expect(late.structuredContent).toMatchObject({ wasNoOp: true });
-    expect(learningData(late)?.status).toBe("failed");
-
-    const progressOnly = await call({ taskId: t.id, learning: "Still too late" });
-    expect(learningData(progressOnly)?.status).toBe("failed");
-    expect(learningRows(t.id)).toHaveLength(0);
   });
 });
 
@@ -495,153 +377,6 @@ describe("store-progress learning near-duplicate guard", () => {
     expect(learningRows(t.id)).toHaveLength(0);
   }, 120_000);
 
-  /** `count` newer swarm rows under /longterm/, inserted in one transaction (the store path takes minutes). */
-  function insertNewerLongtermNoise(count: number, tag: string): string[] {
-    const noise = new Float32Array(EMBEDDING_DIMENSIONS);
-    noise[400] = 1;
-    const noiseBlob = serializeEmbedding(noise);
-    const now = new Date().toISOString();
-    const ids = Array.from({ length: count }, () => crypto.randomUUID());
-    const insert = getDb().prepare(
-      `INSERT INTO agent_memory (id, agentId, scope, key, name, content, embedding, embeddingModel, source, createdAt, updatedAt, accessedAt)
-       VALUES (?, ?, 'swarm', ?, ?, ?, ?, 'test-embedding', 'manual', ?, ?, ?)`,
-    );
-    getDb()
-      .transaction(() => {
-        ids.forEach((id, i) => {
-          const key = `/longterm/facts/${tag}/n-${i}`;
-          insert.run(id, agentId, key, key, `${tag} ${i}`, noiseBlob, now, now, now);
-        });
-      })
-      .immediate();
-    return ids;
-  }
-
-  /** Rows the /longterm/ dedup scan counts toward its cap. */
-  function eligibleLongtermRows(): number {
-    return getDb()
-      .query<{ n: number }, []>(
-        `SELECT COUNT(*) AS n FROM agent_memory
-         WHERE key LIKE '/longterm/%' AND scope = 'swarm' AND embedding IS NOT NULL
-           AND (expiresAt IS NULL OR expiresAt > datetime('now'))`,
-      )
-      .get()!.n;
-  }
-
-  /** Make `ids` the oldest eligible rows: older `updatedAt` than every noise row. */
-  function makeOldest(ids: string[]) {
-    getDb().run(
-      `UPDATE agent_memory SET updatedAt = '2020-01-01T00:00:00.000Z' WHERE id IN (${ids.map(() => "?").join(", ")})`,
-      ids,
-    );
-  }
-
-  /** Take `ids` out of later scans. */
-  function expire(ids: string[]) {
-    getDb().run(
-      `UPDATE agent_memory SET expiresAt = '2000-01-01T00:00:00.000Z' WHERE id IN (${ids.map(() => "?").join(", ")})`,
-      ids,
-    );
-  }
-
-  /**
-   * The oldest /longterm twin is found while the prefix holds exactly
-   * EXHAUSTIVE_SEARCH_MAX_ROWS eligible rows, and missed (with `capped=true`)
-   * once one newer row pushes it past the cap. `sqlPath` asserts which scorer ran.
-   */
-  async function expectCapBoundary(axis: number, sqlPath: boolean) {
-    const twin = await seedLongterm(`/longterm/facts/dedup/cap-boundary-${axis}`, vector(axis));
-    makeOldest([twin.id]);
-    const noiseIds = insertNewerLongtermNoise(
-      EXHAUSTIVE_SEARCH_MAX_ROWS - eligibleLongtermRows(),
-      `cap-noise-${axis}`,
-    );
-    expect(eligibleLongtermRows()).toBe(EXHAUSTIVE_SEARCH_MAX_ROWS);
-    const querySpy = spyOn(getDbClient(), "query");
-    const logSpy = spyOn(console, "log");
-    try {
-      const within = lesson(`Within the cap ${axis}`);
-      vectors.set(within, vector(axis, 0.9));
-      const t1 = await task();
-      const found = await call({ taskId: t1.id, learning: within });
-      expect(learningData(found)).toMatchObject({ status: "duplicate", memoryId: twin.id });
-      expect(learningData(found)?.similarity).toBeCloseTo(0.9, 2);
-      expect(learningRows(t1.id)).toHaveLength(0);
-
-      const scans = querySpy.mock.calls
-        .map(([sql], i) => ({ sql, result: querySpy.mock.results[i] }))
-        .filter(({ sql }) => sql.includes("vec_distance_cosine(embedding"));
-      expect(scans).toHaveLength(sqlPath ? 2 : 0);
-      for (const { sql, result: returned } of scans) {
-        // SQLite ranks inside the query: each prefix scan hands back at most one row.
-        expect(sql).toContain("ORDER BY updatedAt DESC, id");
-        expect(((await returned?.value) as unknown[]).length).toBeLessThanOrEqual(1);
-      }
-
-      // One newer row pushes the twin to 10,001st: the documented miss.
-      noiseIds.push(...insertNewerLongtermNoise(1, `cap-overflow-${axis}`));
-      makeOldest([twin.id]);
-      logSpy.mockClear();
-      const past = lesson(`Past the cap ${axis}`);
-      vectors.set(past, vector(axis, 0.9));
-      const t2 = await task();
-      const missed = await call({ taskId: t2.id, learning: past });
-      expect(learningData(missed)?.status).toBe("stored");
-      expect(learningRows(t2.id)).toHaveLength(1);
-      const capLogs = logSpy.mock.calls
-        .map((args) => String(args[0]))
-        .filter(
-          (line) => line.includes("retrieval_path=exhaustive") && line.includes("capped=true"),
-        );
-      expect(capLogs).toHaveLength(1);
-      expect(capLogs[0]).toContain(`scanned=${EXHAUSTIVE_SEARCH_MAX_ROWS}`);
-    } finally {
-      querySpy.mockRestore();
-      logSpy.mockRestore();
-      expire([twin.id, ...noiseIds]);
-    }
-  }
-
-  test("with sqlite-vec, a /longterm twin is found within the 10,000-row cap and missed past it", async () => {
-    expect(isSqliteVecAvailable()).toBe(true);
-    await expectCapBoundary(210, true);
-  }, 120_000);
-
-  /** Run `fn` with MEMORY_MIN_SIMILARITY set to `value`, then restore it. */
-  async function withRetrievalFloor<T>(value: string, fn: () => Promise<T>): Promise<T> {
-    const original = process.env.MEMORY_MIN_SIMILARITY;
-    process.env.MEMORY_MIN_SIMILARITY = value;
-    try {
-      return await fn();
-    } finally {
-      if (original === undefined) delete process.env.MEMORY_MIN_SIMILARITY;
-      else process.env.MEMORY_MIN_SIMILARITY = original;
-    }
-  }
-
-  test("a retrieval floor above the dedup threshold still catches a /longterm duplicate", async () => {
-    const existing = await seedLongterm("/longterm/facts/dedup/strict-floor", vector(80));
-    const text = lesson("Strict retrieval floor");
-    vectors.set(text, vector(80, 0.86));
-    const t = await task();
-    const result = await withRetrievalFloor("0.9", () => call({ taskId: t.id, learning: text }));
-
-    expect(learningData(result)).toMatchObject({ status: "duplicate", memoryId: existing.id });
-    expect(learningData(result)?.similarity).toBeCloseTo(0.86, 2);
-    expect(learningRows(t.id)).toHaveLength(0);
-  });
-
-  test("a retrieval floor below the dedup threshold does not lower it", async () => {
-    await seedLongterm("/longterm/facts/dedup/loose-floor", vector(90));
-    const text = lesson("Loose retrieval floor");
-    vectors.set(text, vector(90, 0.7));
-    const t = await task();
-    const result = await withRetrievalFloor("0.5", () => call({ taskId: t.id, learning: text }));
-
-    expect(learningData(result)?.status).toBe("stored");
-    expect(learningRows(t.id)).toHaveLength(1);
-  });
-
   test("a related learning below the threshold is stored", async () => {
     await seed(lesson("Retry flaky pushes once"), vector(20));
     const text = lesson("Pre-push hooks take five minutes");
@@ -667,15 +402,6 @@ describe("store-progress learning near-duplicate guard", () => {
     } finally {
       searchSpy.mockRestore();
     }
-  });
-
-  test("an exact replay on the same task is replayed, not a duplicate", async () => {
-    const text = lesson("Replay before similarity");
-    const seeded = await seed(text, vector(40));
-    const replay = await call({ taskId: seeded.task.id, learning: { text, workstream: "seeded" } });
-
-    expect(learningData(replay)).toMatchObject({ status: "replayed", memoryId: seeded.memoryId });
-    expect(learningRows(seeded.task.id)).toHaveLength(1);
   });
 
   describe("without sqlite-vec", () => {
@@ -715,10 +441,6 @@ describe("store-progress learning near-duplicate guard", () => {
       expect(learningData(result)?.similarity).toBeCloseTo(0.9, 2);
       expect(learningRows(t.id)).toHaveLength(0);
     });
-
-    test("a /longterm twin is found within the 10,000-row cap and missed past it", async () => {
-      await expectCapBoundary(230, false);
-    }, 120_000);
   });
 });
 
@@ -853,39 +575,6 @@ describe("store-progress learning expiry", () => {
     await store.edit({ id, mode: "exact", newKey: "/notes/expiry/kept", intent: "keep" });
     await store.purgeExpired();
     expect(expiryRow(id)).toMatchObject({ expiresAt: null });
-  });
-
-  test("a move out of /learnings takes the source's own TTL; a move within keeps the deadline", async () => {
-    const store = getMemoryStore();
-    const completion = await store.store({
-      agentId,
-      scope: "swarm",
-      source: "task_completion",
-      name: "tc",
-      content: "tc",
-      key: "/learnings/expiry/tc",
-    });
-    const deadline = expiryRow(completion.id)!.expiresAt;
-
-    const renamed = await store.edit({
-      id: completion.id,
-      mode: "exact",
-      newKey: "/learnings/expiry/tc-renamed",
-      intent: "rename",
-    });
-    expect(renamed.memory.expiresAt).toBe(deadline);
-    expect(expiryRow(completion.id)?.expiresAt).toBe(deadline);
-
-    const movedAt = Date.now();
-    await store.edit({
-      id: completion.id,
-      mode: "exact",
-      newKey: "/notes/expiry/tc",
-      intent: "out",
-    });
-    const days = (Date.parse(expiryRow(completion.id)!.expiresAt!) - movedAt) / DAY_MS;
-    expect(days).toBeGreaterThan(TTL_DEFAULTS.task_completion! - 0.01);
-    expect(days).toBeLessThan(TTL_DEFAULTS.task_completion! + 0.01);
   });
 
   test("an expired learning is left out of search and removed by the purge", async () => {

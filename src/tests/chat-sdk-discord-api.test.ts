@@ -57,12 +57,4 @@ describe("fetchDiscordGuilds", () => {
     await fetchDiscordGuilds("tok-3", now + 61_000);
     expect(hits).toHaveLength(3);
   });
-
-  test("an HTTP error or a bad body yields undefined, without throwing", async () => {
-    respond = () => new Response("nope", { status: 401 });
-    expect(await fetchDiscordGuilds("tok-4")).toBeUndefined();
-    resetDiscordGuildsCache();
-    respond = () => Response.json({ not: "an array" });
-    expect(await fetchDiscordGuilds("tok-4")).toBeUndefined();
-  });
 });

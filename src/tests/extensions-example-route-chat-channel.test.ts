@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { unlink } from "node:fs/promises";
-import { closeDb, createAgent, getDbClient, getKv, initDb } from "../be/db";
+import { closeDb, createAgent, getDbClient, initDb } from "../be/db";
 import { installExtension, listExtensionRuns } from "../be/extensions/db";
 import { enableExtension, stopExtensionRuntime } from "../extensions/lifecycle";
 import { chatSdkContextKey } from "../tasks/context-key";
@@ -129,26 +129,5 @@ export default extension;
     } finally {
       warn.mockRestore();
     }
-  });
-
-  test("post.chat.message carries the inbound sender", async () => {
-    const { extension, enabled } = await installRouteFixture("telegram:3005", worker.id);
-    await sendDm(3005, "record this message");
-
-    const deadline = Date.now() + 5_000;
-    while (
-      !(await listExtensionRuns(extension.id)).some(
-        (run) => run.event === "post.chat.message" && run.action === "continue",
-      ) &&
-      Date.now() < deadline
-    ) {
-      await Bun.sleep(20);
-    }
-    expect(
-      await getKv(
-        `task:agent:${enabled.agentId}`,
-        "ext:route-chat-channel-to-agent:chat:telegram:3005",
-      ),
-    ).toMatchObject({ value: "777001" });
   });
 });

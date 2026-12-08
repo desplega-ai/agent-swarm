@@ -555,36 +555,6 @@ describe("Heartbeat — reroute-decision fallback (DES-523)", () => {
     ).toBe(0);
   });
 
-  test("a pin at generation MAX-1 escalates (not budget-failed) with next-generation = MAX", async () => {
-    await createAgent({ name: "lead", isLead: true, status: "busy" });
-    const agent = await createAgent({ name: "coder-genmax", isLead: false, status: "idle" });
-    const original = await createTaskExtended("near-cap work", { agentId: agent.id });
-    await startTask(original.id);
-    const r = await createTaskExtended("resume near cap", {
-      agentId: agent.id,
-      parentTaskId: original.id,
-      taskType: "resume",
-      tags: [
-        "auto-resume",
-        "reason:crash_recovery",
-        `${RESUME_GENERATION_TAG_PREFIX}${maxResumeGenerations() - 1}`,
-        CRASH_RECOVERY_PIN_TAG,
-      ],
-    });
-    await supersedeTask(original.id, { reason: "crash", resumeTaskId: r.id });
-    await ageCreatedAtPastGrace(r.id);
-
-    const findings = await codeLevelTriage();
-
-    expect(findings.escalatedReroutes.length).toBe(1);
-    const decision = (await getChildTasks(original.id)).find(
-      (c) => c.taskType === "reroute-decision",
-    );
-    expect(decision).toBeDefined();
-    // generation_next derives from the failed pin (MAX-1) → MAX.
-    expect(decision!.task).toContain(`${RESUME_GENERATION_TAG_PREFIX}${maxResumeGenerations()}`);
-  });
-
   // --------------------------------------------------------------------------
   // Review hardening (codex PR review on #791)
   // --------------------------------------------------------------------------

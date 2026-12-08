@@ -68,7 +68,7 @@ export function formatChatRelayText(task: AgentTask, agentName?: string): string
 }
 
 /** On Telegram, an answer body longer than this is posted collapsed. */
-export const TELEGRAM_FOLD_CHARS = 1000;
+const TELEGRAM_FOLD_CHARS = 1000;
 /** A first paragraph up to this long stays visible above the collapsed rest. */
 const FOLD_LEAD_MAX_CHARS = 280;
 /** Room for the `<details>` markup and separators around one folded piece. */
@@ -80,11 +80,7 @@ const FOLD_MARKUP_CHARS = 80;
  * and parse the markdown inside. Each message gets its own block, so the
  * length split never cuts the markup in two.
  */
-export function formatChatRelayMessages(
-  task: AgentTask,
-  adapter: string,
-  agentName?: string,
-): string[] {
+function formatChatRelayMessages(task: AgentTask, adapter: string, agentName?: string): string[] {
   const { head, body } = relayHeadAndBody(task, agentName);
   if (adapter !== "telegram" || body.length <= TELEGRAM_FOLD_CHARS) {
     return [formatChatRelayText(task, agentName)];

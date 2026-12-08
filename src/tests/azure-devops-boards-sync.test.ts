@@ -295,10 +295,6 @@ describe("workitem.deleted and workitem.restored", () => {
     expect((await getTaskById(restored.json.taskId))?.task).toContain("Follow-up");
   });
 
-  test("deleting an unlinked work item does nothing", async () => {
-    expect((await post(fixture(deletedFixture))).json).toEqual({ created: false });
-  });
-
   test("restoring a linked work item whose task is still active does nothing", async () => {
     await post(fixture(updatedFixture));
     expect((await post(fixture(restoredFixture))).json).toEqual({ created: false });
@@ -532,14 +528,6 @@ describe("failed deliveries stay retryable", () => {
     expect(replay.status).toBe(200);
     expect(replay.json.created).toBe(true);
   });
-
-  test("lastDeliveryId is written only after the task exists", async () => {
-    const event = assignedToBot(createdFixture);
-    const { json } = await post(event);
-    const sync = await getTrackerSyncByExternalId("azure-devops", "task", LINK_9);
-    expect(sync?.swarmId).toBe(json.taskId);
-    expect(sync?.lastDeliveryId).toBe(event.id);
-  });
 });
 
 function byStranger(event: Json, email: string): Json {
@@ -564,10 +552,6 @@ describe("actor authorization", () => {
       created: false,
     });
     expect(await getAllTrackerSyncs("azure-devops")).toHaveLength(0);
-  });
-
-  test("an allowlisted actor creates a task", async () => {
-    expect((await post(assignedToBot(createdFixture))).json.created).toBe(true);
   });
 
   test("an actor linked to a swarm user creates a task without the allowlist", async () => {

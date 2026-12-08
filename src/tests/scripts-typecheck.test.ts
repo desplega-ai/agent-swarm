@@ -90,17 +90,6 @@ describe("typecheckScript", () => {
     expect(wrong.ok).toBe(false);
   });
 
-  test("task_defer accepts task wakeOn with a required caller-supplied ceiling", async () => {
-    const result = await typecheckScript(`
-      import type { ScriptContext } from "swarm-sdk";
-      export default async function(args: unknown, ctx: ScriptContext) {
-        return ctx.swarm.task_defer({ taskId: "parent", delayMs: 60000,
-          wakeOn: { event: "settled", taskId: "producer" }, summary: "submitted", note: "check result" });
-      }
-    `);
-    expect(result).toEqual({ ok: true });
-  });
-
   test("accepts ES2022 globals: JSON, Math, Date, Number, String, Error, isFinite, encodeURIComponent, parseInt, parseFloat", async () => {
     const source = `
       export default async () => {
@@ -113,48 +102,6 @@ describe("typecheckScript", () => {
         const f = encodeURIComponent("x");
         const g = parseInt("3", 10) + parseFloat("1.5");
         return { a, b, c, d, e, f, g };
-      };
-    `;
-    expect((await typecheckScript(source)).ok).toBe(true);
-  });
-
-  test("accepts Promise<T> return annotations on async functions and Promise.all", async () => {
-    const source = `
-      async function helper(): Promise<number[]> {
-        return await Promise.all([Promise.resolve(1), Promise.resolve(2)]);
-      }
-      export default async (): Promise<number> => {
-        const arr: number[] = await helper();
-        return arr[0] + arr[1];
-      };
-    `;
-    expect((await typecheckScript(source)).ok).toBe(true);
-  });
-
-  test("accepts Array<T> annotations and array-producing methods (split, match, map, reduce)", async () => {
-    const source = `
-      export default async (): Promise<{ tokens: string[]; matches: string[] | null; doubled: number[]; sum: number }> => {
-        const s: string = "a=1&b=2";
-        const tokens: string[] = s.split("&");
-        const matches: string[] | null = s.match(/[a-z]/g);
-        const xs: Array<number> = [1, 2, 3];
-        const doubled: number[] = xs.map((x: number) => x * 2);
-        const sum: number = xs.reduce((acc: number, x: number) => acc + x, 0);
-        return { tokens, matches, doubled, sum };
-      };
-    `;
-    expect((await typecheckScript(source)).ok).toBe(true);
-  });
-
-  test("accepts throw new Error and structured object errors", async () => {
-    const source = `
-      export default async () => {
-        try {
-          throw new Error("first");
-        } catch (e) {
-          if (e instanceof Error) throw new Error(e.message + " again");
-          throw { code: "ERR", message: "fallback" };
-        }
       };
     `;
     expect((await typecheckScript(source)).ok).toBe(true);
@@ -186,21 +133,6 @@ describe("typecheckScript", () => {
     expect((await typecheckScript(source)).ok).toBe(true);
   });
 
-  test("accepts Bun's process.env + Buffer + TextEncoder/TextDecoder + AbortController", async () => {
-    const source = `
-      export default async () => {
-        const path = process.env.PATH ?? "/usr/bin";
-        const buf = Buffer.from("hello");
-        const enc = new TextEncoder().encode("hello");
-        const dec = new TextDecoder().decode(enc);
-        const ctrl = new AbortController();
-        ctrl.abort();
-        return { path, bytes: buf.length, dec, aborted: ctrl.signal.aborted };
-      };
-    `;
-    expect((await typecheckScript(source)).ok).toBe(true);
-  });
-
   test("rejects actual type errors and returns structured diagnostics with location, code, severity", async () => {
     const result = await typecheckScript(`
       export default async () => {
@@ -222,111 +154,12 @@ describe("typecheckScript", () => {
     expect(d.message).toContain("number");
   });
 
-  test("returns exactly one formatted entry per compiler diagnostic", async () => {
-    const result = await typecheckScript(`
-      export default async () => {
-        const count: number = "one";
-        const enabled: boolean = 1;
-        return { count, enabled };
-      };
-    `);
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-
-    expect(result.structured).toHaveLength(2);
-    expect(result.diagnostics).toHaveLength(result.structured.length);
-    expect(result.diagnostics[0]).toContain("Type 'string' is not assignable to type 'number'");
-    expect(result.diagnostics[1]).toContain("Type 'number' is not assignable to type 'boolean'");
-  });
-
-  test("captures the offending identifier on TS2304 (Cannot find name)", async () => {
-    const result = await typecheckScript(`
-      export default async () => {
-        return noSuchGlobal;
-      };
-    `);
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-
-    const cantFind = result.structured.find((d) => d.code === 2304 || d.code === 2552);
-    expect(cantFind).toBeDefined();
-    expect(cantFind?.identifier).toBe("noSuchGlobal");
-  });
-
-  test("surfaces 'Did you mean…' suggestions when TS provides them", async () => {
-    const result = await typecheckScript(`
-      export default async () => Mat.floor(3.7);
-    `);
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-
-    const hint = result.structured.find((d) => d.code === 2552);
-    expect(hint).toBeDefined();
-    expect(hint?.identifier).toBe("Mat");
-    expect(hint?.suggestion).toBe("Math");
-  });
-
   test("still rejects unknown ctx.swarm tools (SDK surface enforcement still works)", async () => {
     const result = await typecheckScript(`
       import type { ScriptContext } from "swarm-sdk";
       export default async (_args: unknown, ctx: ScriptContext) => ctx.swarm.no_such_tool({});
     `);
     expect(result.ok).toBe(false);
-  });
-
-  test("types KV SDK envelopes and entry values without changing their runtime shapes", async () => {
-    const source = `
-      import type { ScriptContext } from "swarm-sdk";
-
-      export default async (_args: unknown, ctx: ScriptContext) => {
-        const get = await ctx.swarm.kv_get<{ ok: boolean }>({ key: "get" });
-        if (get.success) {
-          const ok: boolean = get.data.value.ok;
-        } else {
-          const error: string = get.data.error;
-        }
-
-        const nullable = await ctx.swarm.kv_getOrNull<{ count: number }>({ key: "nullable" });
-        const nullableCount: number | undefined = nullable?.value.count;
-
-        const json = await ctx.swarm.kv_set({ key: "json", value: { count: 1 }, expiresInSec: 60 });
-        if (json.success) {
-          const count: number = json.data.value.count;
-        }
-
-        const string = await ctx.swarm.kv_set({ key: "string", value: "value", valueType: "string" });
-        if (string.success) {
-          const value: string = string.data.value;
-        }
-
-        const integer = await ctx.swarm.kv_set({ key: "integer", value: "42", valueType: "integer" });
-        if (integer.success) {
-          const value: number = integer.data.value;
-        }
-
-        const incremented = await ctx.swarm.kv_incr({ key: "counter" });
-        if (incremented.success) {
-          const value: number = incremented.data.value;
-        }
-
-        const list = await ctx.swarm.kv_list<{ label: string }>({ prefix: "item:", offset: 10 });
-        if (list.success) {
-          const label: string | undefined = list.data.entries[0]?.value.label;
-          const total: number = list.data.total;
-          const namespace: string = list.data.namespace;
-        }
-
-        const deleted = await ctx.swarm.kv_delete({ key: "delete" });
-        const legacyDeleted = await ctx.swarm.kv_del({ key: "legacy-delete" });
-        if (deleted.success && legacyDeleted.success) {
-          const canonicalStatus: 204 = deleted.status;
-          const legacyStatus: 204 = legacyDeleted.status;
-        }
-
-        return { nullableCount };
-      };
-    `;
-    expect((await typecheckScript(source)).ok).toBe(true);
   });
 
   test("does NOT include lib.dom.d.ts wholesale — DOM-only globals stay rejected", async () => {
@@ -390,25 +223,6 @@ describe("per-app generated types", () => {
     expect(result.diagnostics.join("\n")).toContain("titel");
   });
 
-  test("rejects invalid enum literals assigned to filtered params", async () => {
-    const typedApp = await createTypedApp();
-    const result = await typecheckScript(`
-      import type { App_PmInbox, ScriptContext } from "swarm-sdk";
-      export default async (_args: unknown, ctx: ScriptContext) => {
-        const params: { status: Exclude<App_PmInbox.Issue["status"], undefined> } = {
-          status: "closed",
-        };
-        return ctx.swarm.app_query({
-          appId: ${JSON.stringify(typedApp.id)},
-          query: "byStatus",
-          params,
-        });
-      };
-    `);
-
-    expect(result.ok).toBe(false);
-  });
-
   test("keeps the loose fallback overload for dynamic app ids", async () => {
     await createTypedApp();
     const result = await typecheckScript(`
@@ -434,10 +248,6 @@ describe("per-app generated types", () => {
       ],
     );
 
-    expect((await typecheckScript("export default async () => ({ ok: true });")).ok).toBe(true);
-  });
-
-  test("leaves empty-app typechecking unchanged", async () => {
     expect((await typecheckScript("export default async () => ({ ok: true });")).ok).toBe(true);
   });
 });

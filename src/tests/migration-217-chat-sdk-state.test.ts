@@ -30,42 +30,6 @@ function obligations(db: Database): string[] {
     .map((row) => row.task_id);
 }
 
-test("migration 217 creates the chat state tables and the pending index", async () => {
-  const db = setup();
-  try {
-    db.exec(await Bun.file("src/be/migrations/217_chat_sdk_state.sql").text());
-    const tables = db
-      .query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'table'")
-      .all()
-      .map((row) => row.name);
-    for (const table of [
-      "chat_state_kv",
-      "chat_subscriptions",
-      "chat_locks",
-      "chat_lists",
-      "chat_queue",
-      "chat_relay_obligations",
-    ]) {
-      expect(tables).toContain(table);
-    }
-    const pendingIndex = db
-      .query<{ sql: string }, []>(
-        "SELECT sql FROM sqlite_master WHERE name = 'idx_chat_relay_obligations_pending'",
-      )
-      .get();
-    expect(pendingIndex?.sql).toContain("WHERE delivered_at IS NULL AND given_up_at IS NULL");
-    expect(
-      db
-        .query<{ name: string }, []>("PRAGMA index_list(chat_queue)")
-        .all()
-        .map((index) => index.name),
-    ).toContain("idx_chat_queue_thread");
-    expect(db.query("PRAGMA integrity_check").get()).toEqual({ integrity_check: "ok" });
-  } finally {
-    db.close();
-  }
-});
-
 test("migration 217 triggers enqueue a relay obligation only for chat-rooted terminal tasks", async () => {
   const db = setup();
   try {

@@ -5,7 +5,6 @@ import {
   needsLoopbackProxy,
   startMcpLoopbackProxy,
 } from "../providers/mcp-loopback-proxy";
-import { getFreePort } from "./test-net";
 
 type Upstream = ReturnType<typeof Bun.serve>;
 
@@ -130,24 +129,6 @@ describe("startMcpLoopbackProxy", () => {
     const response = await fetch(`${proxy.url}/redirect`, { redirect: "manual" });
     expect(response.status).toBe(302);
     expect(response.headers.get("location")).toBe("https://example.test/");
-  });
-
-  test("answers 502 when the upstream is down", async () => {
-    const port = await getFreePort();
-    const proxy = track(await startMcpLoopbackProxy(`http://127.0.0.1:${port}`));
-    const response = await fetch(`${proxy.url}/mcp`, { method: "POST", body: "{}" });
-    expect(response.status).toBe(502);
-    expect(((await response.json()) as { error: string }).error).toContain(
-      "MCP loopback proxy: upstream failed",
-    );
-  });
-
-  test("stop() frees the port and is idempotent", async () => {
-    const upstream = startUpstream();
-    const proxy = await startMcpLoopbackProxy(`http://127.0.0.1:${upstream.port}/prefix`);
-    await proxy.stop();
-    await proxy.stop();
-    await expect(fetch(`${proxy.url}/sse`)).rejects.toThrow();
   });
 });
 

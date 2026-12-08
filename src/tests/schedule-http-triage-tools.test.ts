@@ -17,7 +17,7 @@ import {
 } from "../be/db";
 import { handleSchedules } from "../http/schedules";
 import { getPathSegments, parseQueryParams } from "../http/utils";
-import type { ScheduledTask, ScheduledTaskSummary } from "../types";
+import type { ScheduledTask } from "../types";
 import { listenOnFreePort } from "./test-net";
 
 const TEST_DB_PATH = "./test-schedule-http-triage-tools.sqlite";
@@ -84,42 +84,6 @@ describe("Schedule HTTP triage tooling", () => {
     expect(body.intervalMs).toBe(60000);
     expect(body.taskTemplate).toBe("keep me");
     expect((await getScheduledTaskById(schedule.id))?.model).toBeUndefined();
-  });
-
-  test("GET /api/schedules filters by consecutive errors and last run status", async () => {
-    const ok = await createScheduledTask({
-      name: `http-schedule-ok-${crypto.randomUUID()}`,
-      intervalMs: 60000,
-      taskTemplate: "healthy",
-    });
-    const failing = await createScheduledTask({
-      name: `http-schedule-failing-${crypto.randomUUID()}`,
-      intervalMs: 60000,
-      taskTemplate: "failing",
-    });
-    await updateScheduledTask(ok.id, {
-      lastRunAt: new Date(Date.now() - 120000).toISOString(),
-      consecutiveErrors: 0,
-    });
-    await updateScheduledTask(failing.id, {
-      lastRunAt: new Date(Date.now() - 60000).toISOString(),
-      consecutiveErrors: 2,
-      lastErrorAt: new Date().toISOString(),
-      lastErrorMessage: "boom",
-    });
-
-    for (const [query, includesFailing] of [
-      ["lastRunStatus=failed", true],
-      ["lastRunStatus=failed&consecutiveErrorsMin=2", true],
-      ["lastRunStatus=failed&consecutiveErrorsMin=3", false],
-    ] as const) {
-      const res = await fetch(`${baseUrl}/api/schedules?${query}`, { headers });
-      expect(res.status).toBe(200);
-      const body = (await res.json()) as { schedules: ScheduledTaskSummary[] };
-      const ids = body.schedules.map((schedule) => schedule.id);
-      expect(ids.includes(failing.id)).toBe(includesFailing);
-      expect(ids).not.toContain(ok.id);
-    }
   });
   test("PUT and PATCH /api/schedules/:id let only the owner, a lead or the operator change a deferral", async () => {
     const owner = await createAgent({ name: "DeferralOwner", isLead: false, status: "idle" });

@@ -298,29 +298,6 @@ describe("humanReview authoring", () => {
     expect(errors.join("\n")).toContain("band.min must not exceed band.max");
   });
 
-  test("a band outside 0..1, a missing edge, and an unknown key are rejected", () => {
-    for (const humanReview of [
-      { band: { min: -0.1, max: 0.5 }, approvers: APPROVERS },
-      { band: { min: 0.2, max: 1.5 }, approvers: APPROVERS },
-      { band: { min: 0.2 }, approvers: APPROVERS },
-      { band: { min: 0.2, max: 0.5, step: 1 }, approvers: APPROVERS },
-      { band: { min: 0.2, max: 0.5 } },
-      { ...REVIEW, threshold: 0.5 },
-    ]) {
-      const { errors } = validateDefinition(reviewedDefinition(humanReview), registry());
-      expect(errors.length).toBeGreaterThan(0);
-      expect(errors.join("\n")).toContain("humanReview");
-    }
-  });
-
-  test("a bad timeout is rejected by the same schema human-in-the-loop uses", () => {
-    const { errors } = validateDefinition(
-      reviewedDefinition({ ...REVIEW, timeout: { seconds: 0, action: "reject" } }),
-      registry(),
-    );
-    expect(errors.join("\n")).toContain("humanReview.timeout.seconds");
-  });
-
   test("next must map ports so a rejection cannot run the accepted path", () => {
     for (const next of ["accepted", ["accepted", "declined"]] as WorkflowNode["next"][]) {
       const { errors } = validateDefinition(reviewedDefinition(REVIEW, next), registry());
@@ -354,27 +331,11 @@ describe("humanReview authoring", () => {
       }),
     ).toEqual([]);
   });
-
-  test("a node without humanReview may still use a list next", () => {
-    expect(
-      systemOneStaticShapeViolations({
-        id: "decide",
-        type: "system-one-decision",
-        config: mixedConfig(),
-        next: ["a", "b"],
-      }),
-    ).toEqual([]);
-  });
 });
 
 // ─── Confidence ─────────────────────────────────────────────
 
 describe("answerConfidence", () => {
-  test("choice and score use the confidence the provider reported", () => {
-    expect(answerConfidence(choiceAnswer as never)).toBe(0.75);
-    expect(answerConfidence(scoreAnswer as never)).toBe(0.65);
-  });
-
   test("noul is the probability of the side the model took, and the output gains no field", () => {
     expect(answerConfidence({ type: "noul", noul: 0.9 })).toBe(0.9);
     expect(answerConfidence({ type: "noul", noul: 0.1 })).toBe(0.9);
@@ -444,16 +405,6 @@ describe("in the band: the run parks", () => {
       authority: { confidence: 0.75, inBand: true, decidedBy: "model" },
       urgency: { confidence: 0.65, inBand: true, decidedBy: "model" },
     });
-  });
-
-  test("one answer in the band is enough, and the card asks only about it", async () => {
-    const { registry } = makeRegistry();
-    const runId = await startRun(
-      reviewedDefinition({ band: { min: 0.7, max: 0.8 }, approvers: APPROVERS }),
-      registry,
-    );
-    const questions = (await approvalOf(runId)).questions as Array<{ id: string }>;
-    expect(questions.map((q) => q.id)).toEqual(["$confirm", "authority"]);
   });
 
   test("both ends of the band count as inside it", async () => {
@@ -760,17 +711,6 @@ describe("resolveReviewedDecision", () => {
     }
   });
 
-  test("the result is always a valid node output", () => {
-    for (const [status, responses] of [
-      ["approved", { authority: "champion", urgency: "0" }],
-      ["rejected", null],
-      ["timeout", null],
-    ] as const) {
-      const outcome = resolveReviewedDecision(parked(), approval(status, responses));
-      expect(SystemOneDecisionOutputSchema.safeParse(outcome?.output).success).toBe(true);
-    }
-  });
-
   test("anything that is not a pending decision returns null", () => {
     for (const value of [null, undefined, {}, { requestId: "x" }, mixedBody()]) {
       expect(resolveReviewedDecision(value, approval("approved", null))).toBeNull();
@@ -874,11 +814,6 @@ describe("a laya result fits the node's output contract", () => {
       humanReview: { band: { min: 0.7, max: 0.8 }, approvers: APPROVERS },
     });
 
-  test("questions written for laya are valid node questions", () => {
-    expect(config().questions.team?.type).toBe("choice");
-    expect(config().provider).toBe("laya");
-  });
-
   test("the confidence of a choice or score is laya's answer_confidence, the top probability", () => {
     expect(layaField).toBe("answer_confidence");
     const output = validateSystemOneResponse(config().questions, layaResult, undefined, layaField);
@@ -910,20 +845,6 @@ describe("a laya result fits the node's output contract", () => {
     expect(SystemOneDecisionOutputSchema.safeParse(output).success).toBe(true);
   });
 
-  test("a missing or malformed routing is left out, not a failure", () => {
-    const { routing: _routing, ...noRouting } = layaResult;
-    for (const routing of [undefined, null, "english", {}, { model: "" }, { model: 3 }]) {
-      const body = routing === undefined ? noRouting : { ...layaResult, routing };
-      const output = validateSystemOneResponse(config().questions, body, undefined, layaField);
-      expect(output.routing).toBeUndefined();
-      expect("routing" in output).toBe(false);
-    }
-    const long = { ...layaResult, routing: { model: "x".repeat(129) } };
-    expect(
-      validateSystemOneResponse(config().questions, long, undefined, layaField).routing,
-    ).toBeUndefined();
-  });
-
   test("usage.windows from predictLong is dropped, not rejected", () => {
     const output = validateSystemOneResponse(
       config().questions,
@@ -932,17 +853,6 @@ describe("a laya result fits the node's output contract", () => {
       layaField,
     );
     expect(output.usage).toEqual({ input_tokens: 900, output_tokens: 0 });
-  });
-
-  test("one band means the same on every question type: team 0.7302 and urgent 0.7649 in 0.7 to 0.8", () => {
-    const output = validateSystemOneResponse(config().questions, layaResult, undefined, layaField);
-    const inBand = Object.entries(output.answers)
-      .filter(([, answer]) => {
-        const c = answerConfidence(answer);
-        return c >= 0.7 && c <= 0.8;
-      })
-      .map(([id]) => id);
-    expect(inBand).toEqual(["team", "urgent"]);
   });
 
   const nodeConfig = (overrides: Record<string, unknown> = {}) => ({

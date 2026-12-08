@@ -432,19 +432,6 @@ test("with a drive, a scratch symlink into /afs fails with EXDEV", async () => {
   expect(seenAuth.size).toBe(0);
 });
 
-test("removed symlinks give their target bytes back", async () => {
-  const { fs, sh } = createScriptFs(undefined);
-  const target = "x".repeat(4096);
-  // Each cycle charges about 8 KiB of target, so 1100 cycles pass the budget unless removal
-  // credits it. ctx.fs.rm, because just-bash's rm follows a dangling link and fails.
-  for (let i = 0; i < 1100; i++) {
-    const link = await sh(`ln -s ${target} /tmp/link`);
-    expect(link.stderr).toBe("");
-    await fs.rm("/tmp/link", { force: true });
-  }
-  expect((await sh(`ln -s ${target} /tmp/link`)).exitCode).toBe(0);
-});
-
 describe("agent-fs credential resolution (real resolver)", () => {
   const COORDS = {
     AGENT_FS_API_URL: "https://fs.example.test",

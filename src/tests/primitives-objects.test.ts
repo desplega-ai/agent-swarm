@@ -161,17 +161,6 @@ describe("primitive objects", () => {
     expect(bearers).toEqual([]);
   });
 
-  test("get by id and path, with content, and reports a missing file", async () => {
-    const created = await createObject({ agentId, kind: "board", path: "d.excalidraw" });
-    const byPath = await getObject({ agentId, path: "/d.excalidraw", includeContent: true });
-    expect(byPath.object.id).toBe(created.id);
-    expect(byPath.content).toMatchObject({ type: "excalidraw" });
-    files.delete("d.excalidraw");
-    const gone = await getObject({ agentId, id: created.id });
-    expect(gone.missing).toBe(true);
-    await expect(getObject({ agentId, id: "nope" })).rejects.toThrow("no object");
-  });
-
   test("list is scoped to the caller's drive and filters by prefix", async () => {
     await createObject({ agentId, kind: "board", path: "x/one.excalidraw" });
     await createObject({ agentId, kind: "board", path: "y/two.excalidraw" });

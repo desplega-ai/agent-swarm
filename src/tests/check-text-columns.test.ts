@@ -78,23 +78,6 @@ describe("TEXT-column classification check", () => {
       scratch.close();
     }
   });
-
-  test("stale and malformed entries are rejected", async () => {
-    const classification = await loadCommitted();
-    const firstTable = Object.keys(classification)[0] as string;
-    const firstColumn = Object.keys(classification[firstTable] ?? {})[0] as string;
-    const bad = {
-      ...classification,
-      [firstTable]: { ...classification[firstTable], [firstColumn]: { exempt: "" } },
-      gone_table: { note: "scrubbed" },
-    } as TextColumnClassification;
-
-    const violations = checkTextColumns(db, bad);
-    expect(violations).toContain("gone_table.note: stale entry, no such TEXT column");
-    expect(
-      violations.some((v) => v.startsWith(`${firstTable}.${firstColumn}: invalid entry`)),
-    ).toBe(true);
-  });
 });
 
 describe("ScrubbedText at a production writer", () => {

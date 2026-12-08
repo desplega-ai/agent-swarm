@@ -141,7 +141,7 @@ function isCloudHostname(hostname: string): boolean {
  * E2B automatically exposes `E2B_SANDBOX_ID` inside every sandbox.
  * Exported for tests; not part of the public API.
  */
-export function _isE2bSandbox(): boolean {
+function _isE2bSandbox(): boolean {
   return typeof process.env.E2B_SANDBOX_ID === "string" && process.env.E2B_SANDBOX_ID.length > 0;
 }
 
@@ -158,7 +158,7 @@ export function _isE2bSandbox(): boolean {
  *
  * Exported for tests; not part of the public API.
  */
-export function _resolveCloudMode(mcpBaseUrl: string | undefined | null): {
+function _resolveCloudMode(mcpBaseUrl: string | undefined | null): {
   isCloud: boolean;
 } {
   if (!mcpBaseUrl) return { isCloud: false };
@@ -187,7 +187,7 @@ const KNOWN_INSTALL_METHODS = new Set(["onboard_interactive", "onboard_nonintera
  *
  * Exported for tests; not part of the public API.
  */
-export function _resolveInstallMethod(raw: string | undefined | null, isE2b: boolean): string {
+function _resolveInstallMethod(raw: string | undefined | null, isE2b: boolean): string {
   const normalized = raw?.trim();
   if (normalized && KNOWN_INSTALL_METHODS.has(normalized)) return normalized;
   if (isE2b) return "e2b";
@@ -342,7 +342,7 @@ export function _resolveInstallPreset(raw: string | undefined | null): string | 
  *
  * Exported for tests; not part of the public API.
  */
-export function _hasEmbeddingKey(env: NodeJS.ProcessEnv = process.env): boolean {
+function _hasEmbeddingKey(env: NodeJS.ProcessEnv = process.env): boolean {
   return !!(env.EMBEDDING_API_KEY || env.OPENAI_API_KEY);
 }
 
@@ -354,7 +354,7 @@ export function _hasEmbeddingKey(env: NodeJS.ProcessEnv = process.env): boolean 
  *
  * Exported for tests; not part of the public API.
  */
-export function _hasSlackChannel(env: NodeJS.ProcessEnv = process.env): boolean {
+function _hasSlackChannel(env: NodeJS.ProcessEnv = process.env): boolean {
   return isSlackConfigured(env);
 }
 
@@ -365,7 +365,7 @@ export function _hasSlackChannel(env: NodeJS.ProcessEnv = process.env): boolean 
  *
  * Exported for tests; not part of the public API.
  */
-export function _hasEmailChannel(env: NodeJS.ProcessEnv = process.env): boolean {
+function _hasEmailChannel(env: NodeJS.ProcessEnv = process.env): boolean {
   return !!env.AGENTMAIL_WEBHOOK_SECRET && !isEnvFlagEnabled("AGENTMAIL_DISABLE", false, env);
 }
 
@@ -633,7 +633,7 @@ function isCloudDeployment(): boolean {
 
 let cachedIsGitCheckout: boolean | undefined;
 
-export function getTelemetryEnvironment(packageRoot = new URL("../", import.meta.url)): string {
+function getTelemetryEnvironment(packageRoot = new URL("../", import.meta.url)): string {
   const explicit = process.env.DESPLEGA_TELEMETRY_ENV?.trim();
   if (explicit) return explicit;
 

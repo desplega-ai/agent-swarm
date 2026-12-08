@@ -34,7 +34,7 @@ import {
   splitLegacyModelAlias,
 } from "../../types";
 
-export const createScheduleInputSchema = z.object({
+const createScheduleInputSchema = z.object({
   key: AssetKeySchema.optional().describe(
     "Logical namespace. Defaults to the calling task's group key when it has one, else shared/schedule:<id>/. An explicit use-case group key also files the calling task's session into that group while the session still has its default key, so the planning session, the schedule and its runs share one key.",
   ),

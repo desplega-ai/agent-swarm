@@ -341,7 +341,7 @@ export const SCHEDULER_INTERVAL_MS_BOUNDS = { min: 1, max: 2_147_483_647 } as co
  * module's credential readers would pull the LLM stack into every `db.ts` import.
  * A test keeps the two lists equal.
  */
-export const SYSTEM_ONE_DEFAULT_PROVIDER_OPTIONS = [
+const SYSTEM_ONE_DEFAULT_PROVIDER_OPTIONS = [
   "typesafe",
   "openrouter",
   "laya",
@@ -355,7 +355,7 @@ export const SYSTEM_ONE_DEFAULT_PROVIDER_OPTIONS = [
  * module's credential readers would pull the LLM stack into every `db.ts` import.
  * A test keeps the two lists equal.
  */
-export const SYSTEM_ONE_EXTRACT_DEFAULT_PROVIDER_OPTIONS = ["cloudflare"] as const;
+const SYSTEM_ONE_EXTRACT_DEFAULT_PROVIDER_OPTIONS = ["cloudflare"] as const;
 
 /** Build `{ KEY: validator }` entries accepting only boolean literals. */
 function booleanValidators(keys: string[]): Record<string, ConfigValidator> {

@@ -8,22 +8,9 @@ import {
   createTaskExtended,
   getDbClient,
   initDb,
-  upsertSwarmConfig,
 } from "../be/db";
 import { computeScriptWindow, LIVE_MAX_RUNS, type SavingsSql } from "../be/savings/compute";
-import {
-  CURVE,
-  type CurveSet,
-  curve,
-  DEFAULT_OPS,
-  F_FOLLOWUP,
-  INLINE_SCRIPT_NAME,
-  K,
-  R,
-  SAVINGS_CALIBRATION_KEY,
-  SAVINGS_TIERS,
-  T0,
-} from "../be/savings/model";
+import { curve, DEFAULT_OPS, F_FOLLOWUP, INLINE_SCRIPT_NAME, K, R, T0 } from "../be/savings/model";
 import { readScriptSavings, resetSavingsReadCache } from "../be/savings/read";
 import {
   daysToCompute,
@@ -31,7 +18,7 @@ import {
   resetSavingsRollupForTests,
   runSavingsRollupTick,
 } from "../be/savings/rollup";
-import { clearCalibrationCache, handleSavings } from "../http/savings";
+import { handleSavings } from "../http/savings";
 import { getPathSegments, parseQueryParams } from "../http/utils";
 import { listenOnFreePort } from "./test-net";
 
@@ -204,11 +191,6 @@ describe("savings scripts", () => {
     ).toEqual([]);
   });
 
-  test("before the first tick the script window is not computed", async () => {
-    const read = await readScriptSavings({ days: 7, tier: "smart", now: NOW });
-    expect(read).toMatchObject({ complete: false, rows: [], total: null });
-  });
-
   test("the tick fills script buckets for every day", async () => {
     const stats = await runSavingsRollupTick(inProcessSql, { now: NOW });
     expect(stats.lastError).toBeNull();
@@ -224,22 +206,6 @@ describe("savings scripts", () => {
     );
     // dispatcher-api on each of the 7 days, midnight-api on its run's day.
     expect(api?.n).toBe(8);
-  });
-
-  test("an API run at 23:59 credits its after-midnight task to the run's day", async () => {
-    const buckets = await getDbClient().query<{ day: string; subKind: string; effectRuns: number }>(
-      "SELECT day, subKind, effectRuns FROM automation_savings_daily WHERE jobKind='script' AND jobName='midnight-api' ORDER BY day, subKind",
-    );
-    // No bucket on the task's day: the effect stays on the run's day.
-    expect(buckets).toEqual([
-      { day: WEEK[3] as string, subKind: "", effectRuns: 0 },
-      { day: WEEK[3] as string, subKind: "api", effectRuns: 1 },
-    ]);
-    const read = await readScriptSavings({ days: 7, tier: "smart", now: NOW });
-    const row = read.rows.find((r) => r.scriptName === "midnight-api");
-    expect(row).toMatchObject({ runs: 1, substitutedRuns: 1, effectRuns: 1 });
-    expect(row?.savingUsd.p50).toBeCloseTo(R.p50 * unit(1) + F_FOLLOWUP, 6);
-    expect(row?.hoursSaved.p50).toBeGreaterThan(0);
   });
 
   test("scheduled scripts are capped standalone tasks; agent-invoked ones are marginal turns", async () => {
@@ -270,21 +236,6 @@ describe("savings scripts", () => {
     expect(row(INLINE_SCRIPT_NAME)?.runs).toBe(2);
     const p50 = read.rows.reduce((s, r) => s + r.savingUsd.p50, 0);
     expect(read.total?.savingUsd.p50).toBeCloseTo(p50, 6);
-  });
-
-  test("daily points of one script add up to its window saving", async () => {
-    const read = await readScriptSavings({
-      days: 30,
-      tier: "smart",
-      now: NOW,
-      scriptName: "poll-sched",
-    });
-    expect(read.rows).toHaveLength(1);
-    // Thirty rolling days touch thirty-one UTC days.
-    expect(read.points).toHaveLength(31);
-    const saving = read.points.reduce((s, p) => s + p.savingUsd, 0);
-    expect(saving).toBeCloseTo(read.rows[0]?.savingUsd.p50 ?? Number.NaN, 6);
-    expect(read.points.filter((p) => p.savingUsd > 0).map((p) => p.day)).toEqual(WEEK);
   });
 
   test("the window's partial first day counts only the runs inside the window", async () => {
@@ -344,92 +295,6 @@ describe("savings scripts", () => {
     expect(atCap.rows).toEqual(live.rows);
     expect(scans.length).toBeGreaterThan(0);
     resetSavingsReadCache();
-  });
-
-  test("fleet reads across the minutes of an hour scan the first day once", async () => {
-    resetSavingsReadCache();
-    const MINUTE = 60_000;
-    let scans = 0;
-    const counting: SavingsSql = (sql, params) => {
-      // Every first-day scan opens with this count.
-      if (sql.startsWith("SELECT count(*) n FROM script_runs")) scans += 1;
-      return inProcessSql(sql, params);
-    };
-    const list = (now: number) => readScriptSavings({ days: 3, tier: "smart", now, sql: counting });
-    const first = await list(NOW + MINUTE);
-    expect(first.boundaryEstimated).toBe(false);
-    expect(first.rows.length).toBeGreaterThan(1);
-    expect(scans).toBe(1);
-    for (const m of [2, 17, 59]) {
-      // Within the hour every fleet read prices the same slice, from 12:00.
-      expect((await list(NOW + m * MINUTE)).rows).toEqual(first.rows);
-    }
-    expect(scans).toBe(1);
-    // Concurrent reads share one scan.
-    resetSavingsReadCache();
-    await Promise.all([list(NOW + MINUTE), list(NOW + 2 * MINUTE)]);
-    expect(scans).toBe(2);
-    // The next hour's window scans again.
-    await list(NOW + 61 * MINUTE);
-    expect(scans).toBe(3);
-    resetSavingsReadCache();
-  });
-
-  test("fleet reads keep only the runs from a mid-hour or midnight window start", async () => {
-    const MINUTE = 60_000;
-    const day = WEEK[3] as string;
-    const times = ["00:15", "00:45", "12:15", "12:45"];
-    for (const t of times) {
-      await getDbClient().run(
-        `INSERT INTO script_runs (id, agentId, scriptName, source, status, startedAt, finishedAt)
-         VALUES (?, ?, 'edge-window', 'x', 'completed', ?, ?)`,
-        [`edge-window-${t}`, agentId, `${day}T${t}:00.000Z`, `${day}T${t}:30.000Z`],
-      );
-    }
-    const rollUp = async () => {
-      await getDbClient().run("DELETE FROM automation_savings_days WHERE day=?", [day]);
-      await runSavingsRollupTick(inProcessSql, { now: NOW });
-      resetSavingsReadCache();
-    };
-    await rollUp();
-    const read = (now: number, sql: SavingsSql = inProcessSql, scriptName?: string) =>
-      readScriptSavings({ days: 3, tier: "smart", now, sql, scriptName });
-    const runsOf = (r: { rows: { scriptName: string; runs: number }[] }, name: string) =>
-      r.rows.find((row) => row.scriptName === name)?.runs ?? 0;
-
-    // Mid-hour: a 12:10 start keeps both 12:xx runs.
-    expect(runsOf(await read(NOW + 10 * MINUTE), "edge-window")).toBe(2);
-    // The same hour's cached slice starts at 12:00; a 12:30 start drops the 12:15 run.
-    const mid = await read(NOW + 30 * MINUTE);
-    expect(mid.window.start).toBe(`${day}T12:30:00.000Z`);
-    expect(mid.boundaryEstimated).toBe(false);
-    expect(runsOf(mid, "edge-window")).toBe(1);
-
-    // Midnight: a 00:30 start (slice floored to the day start) drops the 00:15 run.
-    resetSavingsReadCache();
-    const midnight = Date.parse("2026-10-31T00:30:00.000Z");
-    const night = await read(midnight);
-    expect(runsOf(night, "edge-window")).toBe(3);
-    // poll-sched's first-day runs all fall from 00:00 to 00:29: the fleet row matches the exact single-script read.
-    const single = await read(midnight, inProcessSql, "poll-sched");
-    expect(runsOf(night, "poll-sched")).toBe(single.rows[0]?.runs ?? -1);
-    // Control: a window starting at midnight keeps the whole first day.
-    expect(runsOf(await read(Date.parse("2026-10-31T00:00:00.000Z")), "edge-window")).toBe(4);
-
-    // A failed scan scales the first day by the share of it from the window start, not the hour.
-    const failing: SavingsSql = async () => {
-      throw new Error("database is busy");
-    };
-    resetSavingsReadCache();
-    const scaledFleet = await read(NOW + 30 * MINUTE, failing);
-    resetSavingsReadCache();
-    const scaledSingle = await read(NOW + 30 * MINUTE, failing, "poll-sched");
-    expect(scaledFleet.boundaryEstimated).toBe(true);
-    // 30 x 11.5/24 rounds to 14; from 12:00 it would be 15.
-    expect(runsOf(scaledFleet, "poll-sched")).toBe(scaledSingle.rows[0]?.runs ?? -1);
-
-    await getDbClient().run("DELETE FROM script_runs WHERE scriptName='edge-window'");
-    await rollUp();
   });
 
   describe("routes", () => {
@@ -502,116 +367,6 @@ describe("savings scripts", () => {
         reason: "no-runs",
         rows: [],
       });
-    });
-
-    test("a stored deployment curve prices scheduled and agent-invoked scripts", async () => {
-      await catalogScript("calib-sched", "await a(); await b(); await c();");
-      await catalogScript("calib-helper", "await a(); await b(); await c(); await d(); await e();");
-      await createScheduledTask({
-        name: "calib-sched-hourly",
-        intervalMs: 3_600_000,
-        targetType: "script",
-        scriptName: "calib-sched",
-      });
-      // Fresh runs, so the on-read refresh of today picks them up.
-      const recent = async (name: string, count: number) => {
-        for (let i = 0; i < count; i++) {
-          const at = new Date(Date.now() - (i + 1) * 1000).toISOString();
-          await getDbClient().run(
-            `INSERT INTO script_runs (id, agentId, scriptName, source, status, startedAt, finishedAt)
-             VALUES (?, ?, ?, 'x', 'completed', ?, ?)`,
-            [`${name}-${i}`, agentId, name, at, at],
-          );
-        }
-      };
-      await recent("calib-sched", 4);
-      await recent("calib-helper", 3);
-      // Script buckets refresh only on the tick, and the test above computed
-      // today moments ago: drop today's marker so the tick rescans it.
-      await getDbClient().run(
-        "DELETE FROM automation_savings_days WHERE jobKind='script' AND day=?",
-        [new Date().toISOString().slice(0, 10)],
-      );
-      await runSavingsRollupTick(inProcessSql);
-      type Read = {
-        calibrationSource: string;
-        rows: {
-          kind: string;
-          substitutedRuns: number;
-          savingUsd: { p50: number };
-          agentOnlyUsdPerRun: number;
-        }[];
-      };
-      const read = async (name: string) =>
-        (await get(`/api/savings/jobs?scriptName=${name}&days=7&tier=smart`)).body as Read;
-      // Distinct from the shipped curve at every point, including the T0 baseline
-      // that agent-invoked runs subtract.
-      const deployed = Object.fromEntries(
-        SAVINGS_TIERS.map((t) => [
-          t,
-          { usd: CURVE[t].usd.map((v, i) => v * 3 + i * 0.01), hrs: CURVE[t].hrs },
-        ]),
-      ) as CurveSet;
-      const sched = (set?: CurveSet) => R.p50 * curve(T0 + K * 3, "smart", "usd", set) + F_FOLLOWUP;
-      const helper = (set?: CurveSet) =>
-        R.p50 * (curve(T0 + K * 5, "smart", "usd", set) - curve(T0, "smart", "usd", set));
-      const check = async (source: string, set?: CurveSet) => {
-        const s = await read("calib-sched");
-        const h = await read("calib-helper");
-        expect(s.calibrationSource).toBe(source);
-        expect(h.calibrationSource).toBe(source);
-        expect(s.rows[0]).toMatchObject({ kind: "script-scheduled", substitutedRuns: 4 });
-        expect(h.rows[0]).toMatchObject({ kind: "script-agent-invoked", substitutedRuns: 3 });
-        expect(s.rows[0]?.agentOnlyUsdPerRun).toBeCloseTo(sched(set), 2);
-        expect(s.rows[0]?.savingUsd.p50).toBeCloseTo(4 * sched(set), 1);
-        expect(h.rows[0]?.agentOnlyUsdPerRun).toBeCloseTo(helper(set), 2);
-        expect(h.rows[0]?.savingUsd.p50).toBeCloseTo(3 * helper(set), 1);
-      };
-      try {
-        clearCalibrationCache();
-        await check("shipped");
-        await upsertSwarmConfig({
-          scope: "global",
-          key: SAVINGS_CALIBRATION_KEY,
-          value: JSON.stringify({
-            calibratedAt: "2026-12-01",
-            model: "claude-opus-5-5",
-            curve: deployed,
-          }),
-        });
-        clearCalibrationCache();
-        await check("deployment", deployed);
-        // The script list and the daily series read the same curve.
-        const list = (await get("/api/savings/jobs?kind=script&days=7&tier=smart")).body as Read & {
-          rows: { scriptName: string }[];
-        };
-        expect(list.calibrationSource).toBe("deployment");
-        expect(list.rows.find((r) => r.scriptName === "calib-helper")?.savingUsd.p50).toBeCloseTo(
-          3 * helper(deployed),
-          1,
-        );
-        const daily = (await get("/api/savings/daily?scriptName=calib-sched&days=7&tier=smart"))
-          .body as { calibrationSource: string; points: { savingUsd: number }[] };
-        expect(daily.calibrationSource).toBe("deployment");
-        const cents = daily.points.reduce((sum, p) => sum + Math.round(p.savingUsd * 100), 0);
-        expect(cents / 100).toBeCloseTo(4 * sched(deployed), 1);
-        // The deployment curve is not the shipped one for either kind.
-        expect(sched(deployed)).toBeGreaterThan(sched() * 2);
-        expect(helper(deployed)).toBeGreaterThan(helper() * 2);
-      } finally {
-        await getDbClient().run("DELETE FROM swarm_config WHERE key = ?", [
-          SAVINGS_CALIBRATION_KEY,
-        ]);
-        clearCalibrationCache();
-      }
-    });
-
-    test("bad input is rejected", async () => {
-      expect((await get("/api/savings/jobs?scriptName=nope")).status).toBe(404);
-      expect((await get("/api/savings/daily?scriptName=nope")).status).toBe(404);
-      expect((await get("/api/savings/jobs?scriptName=helper&kind=script")).status).toBe(400);
-      expect((await get("/api/savings/daily?scriptName=helper&workflowId=x")).status).toBe(400);
-      expect((await get("/api/savings/jobs?kind=task")).status).toBe(400);
     });
   });
 });

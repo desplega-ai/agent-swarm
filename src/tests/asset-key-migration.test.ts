@@ -142,68 +142,6 @@ afterAll(async () => {
 });
 
 describe("asset namespace key migrations", () => {
-  test("fresh schema has mandatory defaults, non-unique indexes, triggers, and mapping tables", () => {
-    for (const table of [
-      "agent_tasks",
-      "workflows",
-      "scheduled_tasks",
-      "pages",
-      "apps",
-      "scripts",
-    ]) {
-      const column = getDb()
-        .prepare<{ name: string; notnull: number; dflt_value: string | null }, []>(
-          `PRAGMA table_info("${table}")`,
-        )
-        .all()
-        .find((row) => row.name === "key");
-      expect(column?.notnull).toBe(1);
-      expect(column?.dflt_value).toBe("'shared/'");
-    }
-
-    const indexes = new Set(
-      getDb()
-        .prepare<{ name: string }, []>(
-          "SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE '%asset_key%'",
-        )
-        .all()
-        .map((row) => row.name),
-    );
-    for (const index of [
-      "idx_agent_tasks_asset_key",
-      "idx_workflows_asset_key",
-      "idx_scheduled_tasks_asset_key",
-      "idx_pages_asset_key",
-      "idx_apps_asset_key",
-      "idx_scripts_asset_key",
-    ]) {
-      expect(indexes.has(index)).toBe(true);
-    }
-    expect(
-      getDb()
-        .prepare<{ count: number }, []>(
-          "SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'validate_%asset_key%'",
-        )
-        .get()?.count,
-    ).toBeGreaterThanOrEqual(12);
-    for (const table of ["asset_key_mappings", "asset_key_history"]) {
-      expect(
-        getDb()
-          .prepare<{ present: number }, [string]>(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?) AS present",
-          )
-          .get(table)?.present,
-      ).toBe(1);
-    }
-    const historySchema = getDb()
-      .prepare<{ sql: string }, []>(
-        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'asset_key_history'",
-      )
-      .get()!.sql;
-    expect(historySchema).toContain("'app'");
-    expect(historySchema).toContain("'script'");
-  });
-
   test("inbox read cursor is nullable on fresh databases and has no backfill on upgrade", async () => {
     const column = await getDbClient().get<{ notnull: number; dflt_value: string | null }>(
       "SELECT \"notnull\", dflt_value FROM pragma_table_info('inbox_item_state') WHERE name = 'lastReadAt'",

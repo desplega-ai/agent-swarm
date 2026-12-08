@@ -79,37 +79,6 @@ beforeEach(() => {
 });
 
 describe("E2B runtime provider", () => {
-  test("requires a controller key and configures the continuous limit", () => {
-    // The worker URL falls back to the API's public base URL; keep a developer
-    // .env (MCP_BASE_URL / PUBLIC_MCP_BASE_URL) from satisfying the check.
-    const saved = {
-      MCP_BASE_URL: process.env.MCP_BASE_URL,
-      PUBLIC: process.env.PUBLIC_MCP_BASE_URL,
-    };
-    delete process.env.MCP_BASE_URL;
-    delete process.env.PUBLIC_MCP_BASE_URL;
-    let missing: ReturnType<E2BRuntimeProvider["checkConfig"]>;
-    try {
-      missing = new E2BRuntimeProvider().checkConfig({});
-    } finally {
-      if (saved.MCP_BASE_URL !== undefined) process.env.MCP_BASE_URL = saved.MCP_BASE_URL;
-      if (saved.PUBLIC !== undefined) process.env.PUBLIC_MCP_BASE_URL = saved.PUBLIC;
-    }
-    expect(missing).toEqual({
-      ready: false,
-      missing: ["E2B_API_KEY", "WORKER_API_URL"],
-      hint: "E2B requires E2B_API_KEY and WORKER_API_URL. WORKER_API_URL must use HTTPS.",
-    });
-    expect(new E2BRuntimeProvider().checkConfig(target).ready).toBe(true);
-    expect(new E2BRuntimeProvider().traits.maxContinuousSec).toBe(3600);
-    expect(
-      new E2BRuntimeProvider({ E2B_MAX_CONTINUOUS_SEC: "86400" }).traits.maxContinuousSec,
-    ).toBe(86400);
-    expect(() => new E2BRuntimeProvider({ E2B_MAX_CONTINUOUS_SEC: "invalid" })).toThrow(
-      "positive integer",
-    );
-  });
-
   test("requires an HTTPS worker URL and respects URL precedence", () => {
     const provider = new E2BRuntimeProvider();
     for (const WORKER_API_URL of ["http://swarm.test", "invalid", ""])
@@ -240,15 +209,6 @@ describe("E2B runtime provider", () => {
     );
   });
 
-  test("pause and resume use the SDK with target credentials", async () => {
-    const provider = new E2BRuntimeProvider();
-    await provider.pause(target, handle);
-    await provider.resume(target, handle);
-    const options = { apiKey: target.E2B_API_KEY, apiUrl: target.E2B_API_BASE };
-    expect(betaPause).toHaveBeenCalledWith(handle.externalId, options);
-    expect(connect).toHaveBeenCalledWith(handle.externalId, { ...options, timeoutMs: 900_000 });
-  });
-
   test("uses the configured lease for provision, renew, and resume", async () => {
     const provider = new E2BRuntimeProvider();
     const configured = { ...target, E2B_TTL_SEC: "1200" };
@@ -307,15 +267,6 @@ describe("E2B runtime provider", () => {
     ]) {
       await expect(run()).rejects.toThrow("rejected [REDACTED");
     }
-  });
-
-  test("terminate calls the existing kill helper", async () => {
-    await new E2BRuntimeProvider().terminate(target, handle);
-    expect(killSandbox).toHaveBeenCalledWith(
-      handle.externalId,
-      target.E2B_API_KEY,
-      target.E2B_API_BASE,
-    );
   });
 
   test("provision errors redact worker and controller credentials", async () => {

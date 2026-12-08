@@ -557,9 +557,7 @@ function toolResultText(content: ReadonlyArray<{ type: string; text?: string }> 
  * Tool name → schema group. OpenCode keys MCP tools `<server>_<tool>`; any
  * other tool is an OpenCode built-in.
  */
-export function opencodeToolGroupOf(
-  mcpServers: readonly string[],
-): (name: string) => HookToolGroup {
+function opencodeToolGroupOf(mcpServers: readonly string[]): (name: string) => HookToolGroup {
   // Longest first, so `a_b` wins over `a` for a tool `a_b_x`.
   const servers = [...mcpServers].sort((a, b) => b.length - a.length);
   return (name) => {

@@ -81,7 +81,7 @@ export function parseLcov(text: string, into: LineHits = new Map()): LineHits {
 }
 
 /** Added line numbers per file from `git diff -U0`. Deleted files drop out. */
-export function parseDiff(diff: string): Map<string, number[]> {
+function parseDiff(diff: string): Map<string, number[]> {
   const added = new Map<string, number[]>();
   let current: number[] | undefined;
   for (const line of diff.split("\n")) {
@@ -150,7 +150,7 @@ export function unloadedLines(path: string, source: string, added: readonly numb
   });
 }
 
-export function diffCoverage(
+function diffCoverage(
   added: Map<string, number[]>,
   lcov: LineHits,
   exemptions: readonly string[],

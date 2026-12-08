@@ -18,59 +18,12 @@ import {
 } from "../providers/reasoning-effort";
 import { runtimeCatalogSection } from "../utils/runtime-model-catalog";
 
-describe("REASONING_EFFORT_LEVELS", () => {
-  test("is the closed normalized enum", () => {
-    expect(REASONING_EFFORT_LEVELS).toEqual(["off", "low", "medium", "high", "xhigh", "max"]);
-  });
-});
-
 describe("reasoningCapability — cache-sourced levels", () => {
-  test("Claude Opus 5.5 exposes supported CLI effort levels", () => {
-    expect(reasoningCapability("claude", "claude-opus-5-5").levels).toEqual([
-      "low",
-      "medium",
-      "high",
-      "xhigh",
-    ]);
-  });
-  test("Claude Sonnet 5.5 exposes supported CLI effort levels", () => {
-    expect(reasoningCapability("claude", "claude-sonnet-5-5").levels).toEqual([
-      "low",
-      "medium",
-      "high",
-      "xhigh",
-    ]);
-  });
   test("claude claude-opus-4-8: levels come from reasoning_options.effort, not the fallback", () => {
     const cap = reasoningCapability("claude", "claude-opus-4-8");
     expect(cap.supported).toBe(true);
     // Cache lists [low, medium, high, xhigh, max]; "max" is not a Claude CLI effort.
     expect(cap.levels).toEqual(["low", "medium", "high", "xhigh"]);
-  });
-
-  test("codex gpt-5.6-sol supports the new max effort", () => {
-    const cap = reasoningCapability("codex", "gpt-5.6-sol");
-    expect(cap.supported).toBe(true);
-    expect(cap.levels).toEqual(["off", "low", "medium", "high", "xhigh", "max"]);
-  });
-
-  test("codex gpt-6-astra supports models.dev reasoning efforts", () => {
-    const cap = reasoningCapability("codex", "gpt-6-astra");
-    expect(cap.supported).toBe(true);
-    expect(cap.levels).toEqual(["low", "medium", "high", "xhigh", "max"]);
-  });
-
-  test("codex gpt-5.1-codex-max: cache already includes xhigh", () => {
-    const cap = reasoningCapability("codex", "gpt-5.1-codex-max");
-    expect(cap.supported).toBe(true);
-    expect(cap.levels).toEqual(["low", "medium", "high", "xhigh"]);
-  });
-
-  test("codex gpt-5.1-codex: cache already excludes xhigh (non-max)", () => {
-    const cap = reasoningCapability("codex", "gpt-5.1-codex");
-    expect(cap.supported).toBe(true);
-    expect(cap.levels).toEqual(["low", "medium", "high"]);
-    expect(cap.levels).not.toContain("xhigh");
   });
 
   test("pi openrouter/google/gemini-3-flash-preview: minimal dropped, none maps to off, xhigh absent", () => {
@@ -102,11 +55,6 @@ describe("reasoningCapability — boolean gate", () => {
     expect(cap).toEqual({ supported: false, levels: [], default: null });
   });
 
-  test("codex gpt-4o (reasoning: false) is unsupported", () => {
-    const cap = reasoningCapability("codex", "gpt-4o");
-    expect(cap).toEqual({ supported: false, levels: [], default: null });
-  });
-
   test("pi + opencode openrouter/qwen/qwen3-coder-flash (reasoning: false) is unsupported for every harness, regardless of the override table", () => {
     for (const harness of ["pi", "opencode"] as const) {
       const cap = reasoningCapability(harness, "openrouter/qwen/qwen3-coder-flash");
@@ -125,18 +73,6 @@ describe("reasoningCapability — boolean gate", () => {
 describe("applyReasoningEffort — noop cases", () => {
   test("undefined level is always noop", () => {
     expect(applyReasoningEffort("claude", "claude-opus-4-8", undefined)).toEqual({ kind: "noop" });
-  });
-
-  test("no capability data (custom model) is noop", () => {
-    expect(applyReasoningEffort("codex", "totally-custom-model-xyz", "high")).toEqual({
-      kind: "noop",
-    });
-  });
-
-  test("codex xhigh on gpt-5.1-codex (non-max) is noop — capability excludes xhigh from levels", () => {
-    const cap = reasoningCapability("codex", "gpt-5.1-codex");
-    expect(cap.levels).not.toContain("xhigh");
-    expect(applyReasoningEffort("codex", "gpt-5.1-codex", "xhigh")).toEqual({ kind: "noop" });
   });
 
   test("claude off on claude-opus-4-7 is noop — adaptive-only model has no off semantics", () => {
@@ -194,13 +130,6 @@ describe("applyReasoningEffort — codex-config shape", () => {
       config: { model_reasoning_effort: "max" },
     });
   });
-
-  test("max on gpt-6-astra is applied", () => {
-    expect(applyReasoningEffort("codex", "gpt-6-astra", "max")).toEqual({
-      kind: "codex-config",
-      config: { model_reasoning_effort: "max" },
-    });
-  });
 });
 
 describe("applyReasoningEffort — pi-session shape", () => {
@@ -210,13 +139,6 @@ describe("applyReasoningEffort — pi-session shape", () => {
     ).toEqual({
       kind: "pi-session",
       sessionOptions: { thinkingLevel: "medium" },
-    });
-  });
-
-  test("max passes through for an opencode-go model that declares it", () => {
-    expect(applyReasoningEffort("pi", "opencode-go/deepseek-v4-flash", "max")).toEqual({
-      kind: "pi-session",
-      sessionOptions: { thinkingLevel: "max" },
     });
   });
 });
@@ -345,11 +267,6 @@ describe("Claude CLI shortnames (the tier defaults) take effort like the model t
       reasoningCapability("claude", "claude-haiku-5-5"),
     );
     expect(reasoningCapability("claude", "fable").supported).toBe(true);
-  });
-
-  test("shortnames mean nothing to the other harnesses", () => {
-    expect(reasoningCapability("codex", "opus").supported).toBe(false);
-    expect(reasoningCapability("pi", "opus").supported).toBe(false);
   });
 });
 

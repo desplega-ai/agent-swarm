@@ -99,7 +99,7 @@ export function localSuccessRate(stats: LocalFleetStats): number | null {
 }
 
 /** The band a value falls in; higher is better for both metrics. */
-export function fleetBand(
+function fleetBand(
   value: number,
   metric: Required<Pick<FleetMetric, "p25" | "p50" | "p75" | "p90">>,
 ): FleetBand {

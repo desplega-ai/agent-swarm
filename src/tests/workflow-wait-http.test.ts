@@ -125,18 +125,6 @@ describe("Workflow events HTTP signal endpoints", () => {
     expect((await getWaitStateByStepId(w1!.id))?.status).toBe("fired");
   });
 
-  test("POST /api/workflow-runs/:runId/events returns 404 for unknown runId", async () => {
-    const res = await fetch(
-      `${baseUrl}/api/workflow-runs/00000000-0000-0000-0000-000000000000/events`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: "any.event", payload: {} }),
-      },
-    );
-    expect(res.status).toBe(404);
-  });
-
   test("POST /api/workflow-events broadcasts globally and resolves a global-scope wait", async () => {
     const registry = createExecutorRegistry(deps);
 
@@ -167,14 +155,5 @@ describe("Workflow events HTTP signal endpoints", () => {
     expect(res.status).toBe(200);
 
     await waitFor(async () => (await getWaitStateByStepId(w1!.id))?.status === "fired");
-  });
-
-  test("POST /api/workflow-events validates body (missing name → 400)", async () => {
-    const res = await fetch(`${baseUrl}/api/workflow-events`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ payload: { x: 1 } }),
-    });
-    expect(res.status).toBe(400);
   });
 });

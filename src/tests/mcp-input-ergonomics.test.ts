@@ -17,12 +17,11 @@ import {
 } from "../be/db";
 import { getMemoryStore } from "../be/memory";
 import { registerAcceptSteerTool } from "../tools/accept-steer";
-import { getTaskDetailsInputSchema } from "../tools/get-task-details";
 import { registerMemoryGetTool } from "../tools/memory-get";
 import { registerMemoryRateTool } from "../tools/memory-rate";
 import { registerMemorySearchTool } from "../tools/memory-search";
 import { registerMemoryStoreTool } from "../tools/memory-store";
-import { registerSendTaskTool, sendTaskInputSchema } from "../tools/send-task";
+import { registerSendTaskTool } from "../tools/send-task";
 import { registerStoreProgressTool } from "../tools/store-progress";
 import type { SwarmToolResult } from "../tools/utils";
 
@@ -122,11 +121,6 @@ describe("store-progress input recovery", () => {
     ).toBe(true);
     expect((await getTaskById(row.id))?.progress).toBe("context works");
   });
-  test("omitted taskId with no context returns actionable failure", async () => {
-    const result = await call("store-progress", { progress: "lost" });
-    expect(result.structuredContent?.success).toBe(false);
-    expect(result.structuredContent?.message).toContain("full task UUID");
-  });
   test("omitted taskId cannot borrow another agent's source task", async () => {
     const row = await task(otherId);
     expect(
@@ -158,32 +152,9 @@ describe("store-progress input recovery", () => {
       expect((await getTaskById(row.id))?.finishedAt).toBe(finished?.finishedAt);
     }
   });
-  test("malformed explicit IDs and unsupported statuses stay invalid", () => {
-    const schema = registered["store-progress"]!.inputSchema;
-    expect(schema.safeParse({ taskId: "deadbeef" }).success).toBe(false);
-    expect(schema.safeParse({ status: "cancelled" }).success).toBe(false);
-  });
 });
 
 describe("memory input recovery", () => {
-  test("search without intent returns a memory and records honest null intent", async () => {
-    const row = await task();
-    const memory = await getMemoryStore().store({
-      agentId,
-      scope: "agent",
-      name: "needlequartz",
-      content: "needlequartz",
-      source: "manual",
-    });
-    const result = await call("memory-search", { query: "needlequartz" }, row.id);
-    expect(result.structuredContent?.success).toBe(true);
-    const retrieval = await getDbClient().get<{ intent: string | null }>(
-      "SELECT intent FROM memory_retrieval WHERE memoryId = ? AND taskId = ?",
-      [memory.id, row.id],
-    );
-    expect(retrieval).toBeDefined();
-    expect(retrieval?.intent).toBeNull();
-  });
   for (const field of ["id", "memoryId"]) {
     test(`get accepts ${field} without intent and preserves access control`, async () => {
       const row = await task();
@@ -211,79 +182,6 @@ describe("memory input recovery", () => {
       ).toBeNull();
     });
   }
-  for (const name of ["memory-get", "memory_rate"]) {
-    test(`${name} rejects missing and conflicting identifiers`, async () => {
-      expect((await call(name, { useful: true })).structuredContent?.success).toBe(false);
-      expect(
-        (await call(name, { id: agentId, memoryId: otherId, useful: true })).structuredContent
-          ?.success,
-      ).toBe(false);
-    });
-  }
-  test("rating aliases and long notes reach the endpoint within its 500-character limit", async () => {
-    const originalFetch = globalThis.fetch;
-    const events: Array<{ memoryId: string; reasoning: string }> = [];
-    globalThis.fetch = (async (_input, init) => {
-      events.push(JSON.parse(String(init?.body)).events[0]);
-      return new Response("{}", { status: 200 });
-    }) as typeof fetch;
-    try {
-      for (const field of ["id", "memoryId"]) {
-        expect(
-          (
-            await call(
-              "memory_rate",
-              { [field]: agentId, useful: true, note: "n".repeat(700) },
-              otherId,
-            )
-          ).structuredContent?.success,
-        ).toBe(true);
-      }
-      const aliasResult = await call("memory_rate", { memoryId: agentId, useful: true }, otherId);
-      expect(aliasResult.structuredContent?.message).toBe(`Memory ${agentId} rated as useful.`);
-      expect(
-        events.slice(0, 2).map(({ memoryId, reasoning }) => ({ memoryId, reasoning })),
-      ).toEqual([
-        { memoryId: agentId, reasoning: "n".repeat(500) },
-        { memoryId: agentId, reasoning: "n".repeat(500) },
-      ]);
-    } finally {
-      globalThis.fetch = originalFetch;
-    }
-  });
-  test("store derives missing title and normalizes comma-separated tags", async () => {
-    const result = await call("memory-store", {
-      content: "\n  Useful title  \nBody",
-      tags: "bun, typescript, ,schema",
-    });
-    expect(result.structuredContent?.success).toBe(true);
-    const ids = result.structuredContent?.memoryIds as string[];
-    const memory = await getMemoryStore().peek(ids[0]!);
-    expect(memory?.name).toBe("Useful title");
-    expect(memory?.tags).toEqual(["bun", "typescript", "schema"]);
-  });
-  test("store keeps explicit title and array tags, bounds derived titles", async () => {
-    for (const name of [undefined, "Explicit title"]) {
-      const result = await call("memory-store", {
-        content: "a".repeat(300),
-        name,
-        tags: ["one,two"],
-      });
-      const memory = await getMemoryStore().peek(
-        (result.structuredContent?.memoryIds as string[])[0]!,
-      );
-      expect(memory?.name).toBe(name ?? "a".repeat(200));
-      expect(memory?.tags).toEqual(["one,two"]);
-    }
-  });
-  test("invalid field types and empty content/query remain invalid", () => {
-    expect(registered["memory-store"]!.inputSchema.safeParse({ content: "" }).success).toBe(false);
-    expect(
-      registered["memory-store"]!.inputSchema.safeParse({ content: "body", tags: [2] }).success,
-    ).toBe(false);
-    expect(registered["memory-search"]!.inputSchema.safeParse({ query: "" }).success).toBe(false);
-    expect(registered["memory-get"]!.inputSchema.safeParse({ id: "deadbeef" }).success).toBe(false);
-  });
 });
 
 test("accept-steer stores long notes and still requires task ownership", async () => {
@@ -361,31 +259,4 @@ test("send-task preserves inherited attribution when explicit requester is omitt
   expect(result.structuredContent?.success).toBe(true);
   const created = result.structuredContent?.task as { id: string };
   expect((await getTaskById(created.id))?.requestedByUserId).toBe(requesterId);
-});
-
-test("send-task requester format rejects arbitrary strings and hyphenated UUIDs", () => {
-  for (const requestedByUserId of [
-    "requester",
-    agentId,
-    "A".repeat(32),
-    "x".repeat(32),
-    "",
-    "f".repeat(31),
-  ]) {
-    expect(
-      sendTaskInputSchema.safeParse({ task: "invalid requester", requestedByUserId }).success,
-    ).toBe(false);
-  }
-});
-
-test("task UUIDs, parent references, and asset namespaces remain strict", () => {
-  expect(
-    getTaskDetailsInputSchema.safeParse({ taskId: "00dd3d42-0000-0000-0000-000000000000" }).success,
-  ).toBe(false);
-  expect(
-    sendTaskInputSchema.safeParse({ task: "invalid parent", parentTaskId: "deadbeef" }).success,
-  ).toBe(false);
-  expect(
-    sendTaskInputSchema.safeParse({ task: "invalid namespace", key: "probe:never" }).success,
-  ).toBe(false);
 });

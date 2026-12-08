@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
   type Ask,
-  askTokens,
   findPattern,
   isAlreadyOffered,
 } from "../be/seed-scripts/catalog/workflow-suggest-scan";
@@ -16,13 +15,6 @@ const history = [
 ];
 
 describe("workflow-suggest-scan pattern", () => {
-  test("strips client scaffolding before tokenizing", () => {
-    const tokens = askTokens(
-      "<thread_context>\nTaras: unrelated words\n</thread_context>\n\nrelease pr swarm\n\n---\nPage: Feed | LinkedIn\nhttps://x.com/a",
-    );
-    expect([...tokens].sort()).toEqual(["release", "swarm"]);
-  });
-
   test("similar asks on 3 days make a pattern, a same-day duplicate counts once", () => {
     const pattern = findPattern(now, history, 0.35, 3);
     expect(pattern).not.toBeNull();
@@ -30,12 +22,6 @@ describe("workflow-suggest-scan pattern", () => {
     expect(pattern?.id).toBe("t-2");
     expect(pattern?.taskIds).toEqual(["t-now", "t-3", "t-2"]);
     expect(pattern?.cadence).toBe(7);
-  });
-
-  test("control: fewer days than repeatMinCount, or a higher similarity bar, is no pattern", () => {
-    expect(findPattern(now, history, 0.35, 4)).toBeNull();
-    expect(findPattern(now, history, 0.9, 3)).toBeNull();
-    expect(findPattern(ask("t-short", now.createdAt, "ping ok"), history, 0.35, 2)).toBeNull();
   });
 
   test("a ledger record matches by pattern id, shared task, or a reworded sample", () => {

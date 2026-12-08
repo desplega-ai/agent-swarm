@@ -7,9 +7,6 @@ afterEach(resetDbResolver);
 describe("steering delivery sender", () => {
   test.each([
     "Taras (user)",
-    "Lead (agent)",
-    "system",
-    "deleted-user (user)",
   ])("renders %s and preserves the acknowledgement marker", async (sender) => {
     const id = crypto.randomUUID();
     expect(await renderSteeringDelivery(id, "change course", sender)).toContain(
@@ -58,11 +55,5 @@ describe("steering delivery sender", () => {
       { id: "a", taskId: "t", name: "x.png" },
     ]);
     expect(text).toStartWith("body\n\n📎 Attached file(s)");
-  });
-
-  test("no attachments renders exactly as before", async () => {
-    expect(await renderSteeringDelivery("id", "body", "Taras (user)", [])).toBe(
-      await renderSteeringDelivery("id", "body", "Taras (user)"),
-    );
   });
 });

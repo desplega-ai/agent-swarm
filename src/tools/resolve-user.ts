@@ -67,7 +67,7 @@ const resolveUserOutputShape = z.looseObject({
  * Exported for tests so the schema can be validated without spinning up an
  * MCP transport (the SDK only runs Zod at the transport layer).
  */
-export const resolveUserInputSchema = z
+const resolveUserInputSchema = z
   .object({
     kind: z
       .string()

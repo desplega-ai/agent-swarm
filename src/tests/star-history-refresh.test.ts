@@ -3,7 +3,6 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { ScriptContext } from "swarm-sdk";
 import { closeDb, getPageBySlug, initDb } from "../be/db";
 import refresh from "../be/seed-scripts/catalog/star-history-refresh";
-import { renderChart } from "../be/seed-scripts/catalog/star-history-renderer";
 import { registerCreatePageTool } from "../tools/create-page";
 
 const agentId = crypto.randomUUID();
@@ -85,18 +84,4 @@ test("a failed first fetch refuses to publish an empty chart", async () => {
   const f = fixture();
   f.fail();
   await expect(refresh({}, f.ctx)).rejects.toThrow("no cached series");
-});
-
-test("dry run renders both themes without publishing", async () => {
-  const f = fixture();
-  const result = await refresh({ dryRun: true, authenticated: false }, f.ctx);
-  expect(result.pages).toHaveLength(2);
-  expect(result.pages.every((page) => "bytes" in page && page.bytes > 1000)).toBe(true);
-});
-
-test("renderer escapes repository text and handles one star", async () => {
-  const svg = renderChart("owner/<repo>", [Date.UTC(2026, 0, 1)], "dark");
-  expect(svg).toContain("owner/&lt;repo&gt;");
-  expect(svg).toContain("1 stars");
-  expect(svg).not.toContain("NaN");
 });

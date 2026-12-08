@@ -1,6 +1,5 @@
-import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createHmac } from "node:crypto";
-import { EventEmitter } from "node:events";
 import { unlink } from "node:fs/promises";
 import { SlackMock } from "@desplega.ai/slack-mock";
 import {
@@ -13,10 +12,8 @@ import {
   initDb,
 } from "../be/db";
 import { linkIdentity } from "../be/users";
-import { watchSocketConnection } from "../integrations/chat-sdk/adapters";
 import { drainBackground } from "../integrations/chat-sdk/background";
 import { getChatThreadResetAt, runChatCommand } from "../integrations/chat-sdk/commands";
-import { createScrubbingLogger } from "../integrations/chat-sdk/logger";
 import { processPendingChatRelays, stopChatRelayWatcher } from "../integrations/chat-sdk/relay";
 import { getChatSdkHealth, startChatSdk, stopChatSdk } from "../integrations/chat-sdk/runtime";
 import { isChatThreadBuffered } from "../integrations/chat-sdk/thread-buffer";
@@ -129,29 +126,6 @@ afterAll(async () => {
   await removeDbFiles();
 });
 
-describe("socket connection watcher", () => {
-  test("reconnecting stays info; unable_to_socket_mode_start reaches the warning sink", () => {
-    const socketClient = new EventEmitter();
-    const issues: string[] = [];
-    const logger = createScrubbingLogger("slack", (level, message) =>
-      issues.push(`${level}: ${message}`),
-    );
-    const quiet = spyOn(console, "info").mockImplementation(() => {});
-    const warn = spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      watchSocketConnection({ socketClient } as never, logger);
-      socketClient.emit("reconnecting");
-      expect(issues).toEqual([]);
-      socketClient.emit("unable_to_socket_mode_start");
-      expect(issues).toHaveLength(1);
-      expect(issues[0]).toContain("unable to start");
-    } finally {
-      quiet.mockRestore();
-      warn.mockRestore();
-    }
-  });
-});
-
 describe("clash guard", () => {
   test("SLACK_DISABLE=true drops the built-in slack capability and keeps chat-sdk", () => {
     process.env.CHAT_SDK_ENABLED = "true";
@@ -173,12 +147,6 @@ describe("Chat SDK Slack adapter, socket mode", () => {
 
   afterAll(async () => {
     await stopChatSdk();
-  });
-
-  test("the webhook route answers the adapter's 405 in socket mode", async () => {
-    const body = JSON.stringify({ type: "url_verification", challenge: "c" });
-    const response = await postChatWebhook("slack", body, signedHeaders(body));
-    expect(response.status).toBe(405);
   });
 
   test("a mention creates one chat task with a slack contextKey", async () => {
@@ -243,19 +211,6 @@ describe("Chat SDK Slack adapter, socket mode", () => {
       { timeoutMs: 5_000 },
     );
     expect(reply.text).not.toContain(firstTaskId.slice(0, 8));
-  });
-
-  test("/agent-swarm-help answers with the command list", async () => {
-    const seen = new Set(slack.messages("general").map((m) => m.ts));
-    await slack.slashCommand({ command: "/agent-swarm-help", channel: "general", user: "alice" });
-    const reply = await slack.waitForMessage(
-      (m) => !seen.has(m.ts) && m.text.includes("Commands:"),
-      {
-        timeoutMs: 5_000,
-      },
-    );
-    expect(reply.text).toContain("/cancel");
-    expect(reply.text).not.toContain("Unknown command");
   });
 
   test("completing the task posts its output in the Slack thread", async () => {

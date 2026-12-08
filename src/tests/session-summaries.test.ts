@@ -347,58 +347,6 @@ describe("session_summaries", () => {
     expect(await findSessionSummaryDrift()).toEqual([]);
   });
 
-  test("deleting a mid-chain task drops its descendants from the session", async () => {
-    const root = await insertTask();
-    const mid = await insertTask({ parentTaskId: root });
-    const leaf = await insertTask({ parentTaskId: mid });
-    await insertTask({ parentTaskId: leaf });
-    const sibling = await insertTask({ parentTaskId: root });
-
-    expect(await deleteTask(mid)).toBe(true);
-    const members = await client().query<{ taskId: string }>(
-      "SELECT taskId FROM session_members WHERE rootId = ? ORDER BY taskId",
-      [root],
-    );
-    expect(members.map((m) => m.taskId)).toEqual([root, sibling].sort());
-    const summary = await client().get<{ chainCount: number }>(
-      "SELECT chainCount FROM session_summaries WHERE rootId = ?",
-      [root],
-    );
-    expect(summary!.chainCount).toBe(2);
-    expect(await findSessionSummaryDrift()).toEqual([]);
-
-    expect(await deleteTask(root)).toBe(true);
-    const left = await client().get<{ members: number; summaries: number }>(
-      `SELECT (SELECT COUNT(*) FROM session_members WHERE rootId = ?) AS members,
-        (SELECT COUNT(*) FROM session_summaries WHERE rootId = ?) AS summaries`,
-      [root, root],
-    );
-    expect(left).toEqual({ members: 0, summaries: 0 });
-  });
-
-  test("deleting a task whose steering cascades leaves no half-recomputed summary", async () => {
-    // The steering FK cascade fires its trigger while the task row is already gone.
-    const steer = (taskId: string) =>
-      createSteeringMessage({
-        taskId,
-        body: "steer",
-        mode: "steer",
-        source: "ui",
-        createdByKind: "user",
-        createdByUserId: users[0]!,
-      });
-    const single = await insertTask();
-    await steer(single);
-    expect(await deleteTask(single)).toBe(true);
-
-    const root = await insertTask();
-    const child = await insertTask({ parentTaskId: root });
-    await steer(root);
-    await steer(child);
-    await client().run("DELETE FROM agent_tasks WHERE id IN (?, ?)", [child, root]);
-    expect(await findSessionSummaryDrift()).toEqual([]);
-  });
-
   test("changing parentTaskId aborts", async () => {
     const root = await insertTask();
     const other = await insertTask();

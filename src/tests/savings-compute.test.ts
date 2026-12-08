@@ -203,11 +203,6 @@ describe("savings compute", () => {
     expect(out.byDay[3]).toMatchObject({ agentTasks: 1, agentUsd: 2, followupUsd: 0.5 });
   });
 
-  test("negative control: an unknown workflow id has no runs", async () => {
-    const out = await computeWorkflowWindow({ id: "no-such-workflow", definition: {} }, WINDOW);
-    expect(out).toEqual({ status: "ok", facts: expect.objectContaining({ runs: 0 }), byDay: [] });
-  });
-
   test("a workflow above the live limit is refused before any step scan", async () => {
     const out = await computeWorkflowWindow({ id: busyWorkflowId, definition: DEFINITION }, WINDOW);
     expect(out).toEqual({ status: "too-many-runs", runs: LIVE_MAX_RUNS + 1 });

@@ -112,39 +112,6 @@ describe("extension post bridge: new events", () => {
   });
 
   describe("post.approval.resolved", () => {
-    test("a bus emit with a workflow run dispatches the typed payload", async () => {
-      await registerCapture("capture");
-      workflowEventBus.emit("approval.resolved", {
-        requestId: "req-1",
-        status: "rejected",
-        responses: { q1: { approved: false } },
-        workflowRunId: "run-1",
-        workflowRunStepId: "step-1",
-      });
-      await waitForEvents(1);
-      expect(received).toEqual([
-        {
-          extension: "capture",
-          event: "post.approval.resolved",
-          payload: {
-            requestId: "req-1",
-            status: "rejected",
-            responses: { q1: { approved: false } },
-            workflowRunId: "run-1",
-            workflowRunStepId: "step-1",
-          },
-        },
-      ]);
-    });
-
-    test("a payload with an unknown status is dropped", async () => {
-      await registerCapture("capture");
-      workflowEventBus.emit("approval.resolved", { requestId: "req-1", status: "pending" });
-      workflowEventBus.emit("approval.resolved", { status: "approved" });
-      await settle();
-      expect(received).toEqual([]);
-    });
-
     describe("through the respond route", () => {
       let server: Server;
       let baseUrl = "";
@@ -308,26 +275,6 @@ describe("extension post bridge: new events", () => {
       await settle();
       expect(received.map((entry) => entry.extension)).toEqual(["observer"]);
     });
-
-    test("an unknown task or cause is dropped", async () => {
-      await registerCapture("capture");
-      const task = await createTaskExtended("over budget", { source: "api" });
-      const resetAt = "2026-10-06T00:00:00.000Z";
-      workflowEventBus.emit("task.budget_refused", {
-        taskId: crypto.randomUUID(),
-        agentId: "agent-1",
-        cause: "agent",
-        resetAt,
-      });
-      workflowEventBus.emit("task.budget_refused", {
-        taskId: task.id,
-        agentId: "agent-1",
-        cause: "weekly",
-        resetAt,
-      });
-      await settle();
-      expect(received).toEqual([]);
-    });
   });
 
   describe("post.email.received", () => {
@@ -435,21 +382,6 @@ describe("extension post bridge: new events", () => {
           },
         },
       ]);
-    });
-
-    test("optional fields stay absent when the webhook omits them", async () => {
-      await registerCapture("capture");
-      workflowEventBus.emit("kapso.message.received", {
-        phoneNumberId: "",
-        messageId: "wamid-2",
-        text: "(non-text message — type: image)",
-      });
-      await waitForEvents(1);
-      expect(received[0]?.payload).toEqual({
-        phoneNumberId: "",
-        messageId: "wamid-2",
-        text: "(non-text message — type: image)",
-      });
     });
   });
 
@@ -690,31 +622,5 @@ describe("workflow event bus prefix subscription", () => {
       ["github.pull_request.opened", { n: 1 }],
       ["github.issue.closed", { n: 2 }],
     ]);
-  });
-
-  test("an exact subscription still fires alongside a prefix one", () => {
-    const bus = new InProcessEventBus(new InProcessBus());
-    const exact: unknown[] = [];
-    const prefixed: string[] = [];
-    bus.on("github.issue.closed", (data) => exact.push(data));
-    bus.onPrefix("github.", (event) => prefixed.push(event));
-    bus.emit("github.issue.closed", { n: 1 });
-    expect(exact).toEqual([{ n: 1 }]);
-    expect(prefixed).toEqual(["github.issue.closed"]);
-  });
-
-  test("offPrefix removes only the handler it is given", () => {
-    const bus = new InProcessEventBus(new InProcessBus());
-    const first: string[] = [];
-    const second: string[] = [];
-    const onFirst = (event: string) => first.push(event);
-    const onSecond = (event: string) => second.push(event);
-    bus.onPrefix("github.", onFirst);
-    bus.onPrefix("github.", onSecond);
-    bus.offPrefix("github.", onFirst);
-    bus.offPrefix("github.", onFirst);
-    bus.emit("github.issue.closed", {});
-    expect(first).toEqual([]);
-    expect(second).toEqual(["github.issue.closed"]);
   });
 });

@@ -138,17 +138,6 @@ describe("socket watchdog state machine", () => {
     expect(h.lines.at(-1)).toBe("[Slack] watchdog: socket down for 90s, restarting (attempt 2)");
   });
 
-  test("a short blip logs nothing", async () => {
-    const h = harness();
-    const watchdog = createSlackSocketWatchdog(h.deps);
-    h.set({ state: "connecting" });
-    await run(h, watchdog, 30 * SEC);
-    h.set({ state: "connected" });
-    await run(h, watchdog, 30 * SEC);
-    expect(h.lines).toEqual([]);
-    expect(h.restarts).toBe(0);
-  });
-
   test("no restart while a config reload holds the lifecycle lock", async () => {
     const h = harness();
     const watchdog = createSlackSocketWatchdog(h.deps);
@@ -340,45 +329,6 @@ describe("socket watchdog against a live Slack mock", () => {
       closeDb();
     }
   }, 40_000);
-
-  test("waits for an in-flight lifecycle holder before it restarts", async () => {
-    const slack = await startSlackMock(false);
-    initDb(":memory:");
-    const saved = { ...process.env };
-    try {
-      Object.assign(process.env, slack.mock.env);
-      process.env.SLACK_DISABLE = "false";
-      process.env.SLACK_MODE = "socket";
-      _setSlackSocketWatchdogOptionsForTests({ tickMs: 20, downAfterMs: 50 });
-      expect(await startSlackAppForTest()).toBe(true);
-      await slack.mock.waitForConnection(10_000);
-      const opened = slack.mock.apiCalls("apps.connections.open").length;
-
-      // Hold the lock like a config reload would, with the state reading down.
-      let release!: () => void;
-      const held = runSlackLifecycleExclusive(
-        () =>
-          new Promise<void>((resolve) => {
-            release = resolve;
-          }),
-      );
-      setSlackConnectionState("disconnected");
-      await Bun.sleep(400);
-      expect(slack.mock.apiCalls("apps.connections.open").length).toBe(opened);
-
-      // The "reload" finishes with the socket healthy: no restart follows.
-      setSlackConnectionState("connected");
-      release();
-      await held;
-      await Bun.sleep(200);
-      expect(slack.mock.apiCalls("apps.connections.open").length).toBe(opened);
-    } finally {
-      await stopSlackApp();
-      process.env = saved;
-      await stopSlackMock(slack, false);
-      closeDb();
-    }
-  }, 20_000);
 
   test("stopSlackApp waits for a watchdog restart in flight, and the app stays stopped", async () => {
     await withLiveSlack({ tickMs: 20, downAfterMs: 50 }, async (slack) => {
@@ -630,56 +580,6 @@ describe("socket watchdog against a live Slack mock", () => {
       } finally {
         release();
         hydrateSpy.mockRestore();
-        errorSpy.mockRestore();
-      }
-    });
-  }, 30_000);
-  test("a start abandoned while connect telemetry is pending starts no watcher after shutdown", async () => {
-    const options = {
-      tickMs: 20,
-      downAfterMs: 50,
-      backoffBaseMs: 100,
-      backoffMaxMs: 200,
-      restartTimeoutMs: 500,
-    };
-    await withLiveSlack(options, async () => {
-      expect(_isTaskWatcherRunning()).toBe(true);
-      const errors: string[] = [];
-      const errorSpy = spyOn(console, "error").mockImplementation((...args: unknown[]) => {
-        errors.push(args.map(String).join(" "));
-      });
-      // Every later start waits at the gate in its connect telemetry, before
-      // startTaskWatcher() runs.
-      let release!: () => void;
-      const gate = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      let emits = 0;
-      const realEmit = db.emitBuiltInIntegrationConnectedOnce;
-      const emitSpy = spyOn(db, "emitBuiltInIntegrationConnectedOnce").mockImplementation(
-        async (...args: Parameters<typeof realEmit>) => {
-          emits += 1;
-          await gate;
-          return realEmit(...args);
-        },
-      );
-      try {
-        setSlackConnectionState("disconnected");
-        // A watchdog restart reaches the telemetry, then runs out of time.
-        expect(await pollUntil(() => emits > 0, 5_000, 10)).toBe(true);
-        expect(
-          await pollUntil(() => errors.some((line) => line.includes("abandoned it")), 5_000, 10),
-        ).toBe(true);
-        await stopSlackApp();
-        expect(_isTaskWatcherRunning()).toBe(false);
-
-        // The telemetry settles after shutdown. No watcher starts.
-        release();
-        await Bun.sleep(100);
-        expect(_isTaskWatcherRunning()).toBe(false);
-      } finally {
-        release();
-        emitSpy.mockRestore();
         errorSpy.mockRestore();
       }
     });

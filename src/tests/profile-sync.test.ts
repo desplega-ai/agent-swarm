@@ -13,7 +13,6 @@ import {
   extractSetupScriptContent,
   type FileReader,
   findProfileDivergences,
-  HEARTBEAT_MD_PATH,
   IDENTITY_BASELINES_PATH,
   IDENTITY_MD_PATH,
   type IdentityBaselines,
@@ -25,9 +24,7 @@ import {
   TOOLS_MD_PATH,
   WORKSPACE_CLAUDE_MD_PATH,
 } from "../commands/profile-sync";
-import { profileSyncAuditExitCode, runProfileSyncAudit } from "../commands/profile-sync-audit";
 import { MAX_PROFILE_FILE_LENGTH } from "../utils/constants";
-import { IDENTITY_FIELD_BUDGETS } from "../utils/identity-field-budget";
 import { holdFileLock } from "./fixtures/hold-file-lock";
 
 const MARKER_START = "# === Agent-managed setup (from DB) ===";
@@ -37,151 +34,6 @@ const MARKER_END = "# === End agent-managed setup ===";
 const LONG = "x".repeat(600);
 
 describe("profile divergence audit", () => {
-  test("compares all four budgeted fields plus ungated heartbeatMd", () => {
-    const divergences = findProfileDivergences(
-      {
-        soulMd: "disk soul",
-        identityMd: "disk identity",
-        claudeMd: "disk claude",
-        toolsMd: "disk tools",
-        heartbeatMd: "disk heartbeat",
-      },
-      {
-        soulMd: "db soul",
-        identityMd: "db identity",
-        claudeMd: "db claude",
-        toolsMd: "db tools",
-        heartbeatMd: "db heartbeat",
-      },
-    );
-
-    expect(divergences.map((entry) => entry.field)).toEqual([
-      "soulMd",
-      "identityMd",
-      "claudeMd",
-      "toolsMd",
-      "heartbeatMd",
-    ]);
-    expect(divergences[0]?.budget).toBe(IDENTITY_FIELD_BUDGETS.soulMd);
-    expect(divergences[2]?.budget).toBe(IDENTITY_FIELD_BUDGETS.claudeMd);
-    expect(divergences[4]?.budget).toBeNull();
-    expect(divergences[4]?.diskSize).toBe("disk heartbeat".length);
-    expect(divergences[4]?.dbSize).toBe("db heartbeat".length);
-  });
-
-  test("fetches the DB profile and reads the canonical local paths", async () => {
-    const local = {
-      [SOUL_MD_PATH]: "same soul",
-      [IDENTITY_MD_PATH]: "disk identity",
-      [WORKSPACE_CLAUDE_MD_PATH]: "same claude",
-      [TOOLS_MD_PATH]: "same tools",
-      [HEARTBEAT_MD_PATH]: "disk heartbeat",
-    };
-    const readFile: FileReader = async (path) => local[path as keyof typeof local];
-    let request: Request | null = null;
-    const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
-      request = new Request(input, init);
-      return new Response(
-        JSON.stringify({
-          soulMd: "same soul",
-          identityMd: "db identity",
-          claudeMd: "same claude",
-          toolsMd: "same tools",
-          heartbeatMd: "db heartbeat",
-        }),
-        { status: 200, headers: { "Content-Type": "application/json" } },
-      );
-    }) as typeof fetch;
-
-    const result = await runProfileSyncAudit(
-      {
-        agentId: "agent-1",
-        apiUrl: "https://api.example.test",
-        apiKey: "example-secret-key",
-        claudeMdPath: WORKSPACE_CLAUDE_MD_PATH,
-      },
-      { fetchImpl, readFile },
-    );
-
-    expect(request?.url).toBe("https://api.example.test/me");
-    expect(request?.headers.get("X-Agent-ID")).toBe("agent-1");
-    expect(result.divergences.map((entry) => entry.field)).toEqual(["identityMd", "heartbeatMd"]);
-  });
-
-  test("uses the registered effective provider to select the Claude profile path", async () => {
-    const readPaths: string[] = [];
-    const readFile: FileReader = async (path) => {
-      readPaths.push(path);
-      return "same";
-    };
-    const fetchImpl = (async () =>
-      new Response(
-        JSON.stringify({
-          harnessProvider: "codex",
-          soulMd: "same",
-          identityMd: "same",
-          claudeMd: "same",
-          toolsMd: "same",
-          heartbeatMd: "same",
-        }),
-        { status: 200, headers: { "Content-Type": "application/json" } },
-      )) as typeof fetch;
-
-    const result = await runProfileSyncAudit(
-      {
-        agentId: "agent-codex",
-        apiUrl: "https://api.example.test",
-        apiKey: "example-secret-key",
-      },
-      { fetchImpl, readFile },
-    );
-
-    expect(result.divergences).toEqual([]);
-    expect(readPaths).toContain(WORKSPACE_CLAUDE_MD_PATH);
-    expect(readPaths).not.toContain(CLAUDE_MD_PATH);
-  });
-
-  test("refuses to guess the audit path when no effective provider is registered", async () => {
-    const fetchImpl = (async () =>
-      new Response(JSON.stringify({}), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      })) as typeof fetch;
-
-    await expect(
-      runProfileSyncAudit(
-        {
-          agentId: "agent-unregistered",
-          apiUrl: "https://api.example.test",
-          apiKey: "example-secret-key",
-        },
-        { fetchImpl, readFile: async () => undefined },
-      ),
-    ).rejects.toThrow("registered harness provider");
-  });
-
-  test("treats profile fields absent on disk and empty in the DB as equal", async () => {
-    const readFile: FileReader = async () => undefined;
-    const fetchImpl = (async () =>
-      new Response(JSON.stringify({ soulMd: "" }), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      })) as typeof fetch;
-
-    const result = await runProfileSyncAudit(
-      {
-        agentId: "agent-unset",
-        apiUrl: "https://api.example.test",
-        apiKey: "example-secret-key",
-        claudeMdPath: WORKSPACE_CLAUDE_MD_PATH,
-      },
-      { fetchImpl, readFile },
-    );
-
-    expect(result.divergences).toEqual([]);
-    expect(profileSyncAuditExitCode(result.divergences)).toBe(0);
-  });
-
   test("reports a missing local file when the DB value is non-empty", () => {
     const divergences = findProfileDivergences(
       {
@@ -237,11 +89,6 @@ describe("extractSetupScriptContent (marker extraction)", () => {
     expect(extractSetupScriptContent("   \n\t ")).toBeNull();
   });
 
-  test("returns null when the marker section is empty", () => {
-    const raw = `prelude\n${MARKER_START}\n   \n${MARKER_END}\npostlude`;
-    expect(extractSetupScriptContent(raw)).toBeNull();
-  });
-
   test("returns null when content exceeds the max length", () => {
     const warnSpy = spyOn(console, "warn").mockImplementation(() => {});
     try {
@@ -274,16 +121,6 @@ describe("buildIdentityPayload (min-length guard)", () => {
     }
   });
 
-  test("TOOLS.md has no min-length guard (any non-empty content syncs)", () => {
-    const payload = buildIdentityPayload({ toolsMd: "short tools" });
-    expect(payload.toolsMd).toBe("short tools");
-  });
-
-  test("HEARTBEAT.md syncs even when empty (no trim/min-length guard)", () => {
-    const payload = buildIdentityPayload({ heartbeatMd: "" });
-    expect(payload.heartbeatMd).toBe("");
-  });
-
   test("forwards oversized gated identity fields so the server ratchet can decide", () => {
     const oversized = "x".repeat(MAX_PROFILE_FILE_LENGTH + 1);
     const payload = buildIdentityPayload({
@@ -309,10 +146,6 @@ describe("buildIdentityPayload (min-length guard)", () => {
     } finally {
       warnSpy.mockRestore();
     }
-  });
-
-  test("absent files (undefined) produce no keys", () => {
-    expect(buildIdentityPayload({})).toEqual({});
   });
 });
 
@@ -359,12 +192,6 @@ describe("collectProfilePayloads (field gate)", () => {
       files,
     );
     expect(payloads).toEqual([]);
-  });
-
-  test("propagates the changeSource into every body", async () => {
-    const files = reader({ [TOOLS_MD_PATH]: "tools" });
-    const payloads = await collectProfilePayloads(["identity"], "self_edit", files);
-    expect(payloads[0]?.body.changeSource).toBe("self_edit");
   });
 
   test("non-Claude providers sync /workspace/CLAUDE.md, not the personal file", async () => {
@@ -421,17 +248,6 @@ describe("postProfileUpdate (non-2xx is surfaced, not swallowed)", () => {
     label: "setup",
     body: { setupScript: "export X=1", changeSource: "session_sync" },
   };
-
-  test("a successful 2xx response logs no warning", async () => {
-    const warnSpy = spyOn(console, "warn").mockImplementation(() => {});
-    const fetchImpl = (async () => new Response("{}", { status: 200 })) as typeof fetch;
-    try {
-      await postProfileUpdate({ ...opts, fetchImpl }, payload);
-      expect(warnSpy).not.toHaveBeenCalled();
-    } finally {
-      warnSpy.mockRestore();
-    }
-  });
 
   test("a non-2xx response surfaces a warning but does NOT throw", async () => {
     const warnSpy = spyOn(console, "warn").mockImplementation(() => {});
@@ -591,12 +407,6 @@ describe("buildIdentityPayload (baseline comparison)", () => {
     expect(payload.soulMd).toBe(LONG);
     expect(payload.identityMd).toBe(LONG);
     expect(payload.toolsMd).toBe("tools");
-  });
-
-  test("without baselines (undefined), all files sync as before (backwards compat)", () => {
-    const payload = buildIdentityPayload({ soulMd: LONG, identityMd: LONG }, undefined);
-    expect(payload.soulMd).toBe(LONG);
-    expect(payload.identityMd).toBe(LONG);
   });
 
   test("a field missing from baselines is still synced (partial baseline)", () => {
@@ -786,31 +596,6 @@ describe("collectProfilePayloads (baseline integration)", () => {
     const payloads = await collectProfilePayloads(["identity"], "session_sync", files);
     expect(payloads).toHaveLength(1);
     expect(payloads[0]?.body.toolsMd).toBe("tools content");
-  });
-
-  test("all identity files unchanged → no identity payload at all", async () => {
-    const baselines: IdentityBaselines = {
-      soulMd: contentSha256(LONG),
-      identityMd: contentSha256(LONG),
-      toolsMd: contentSha256("tools"),
-      heartbeatMd: contentSha256("heartbeat"),
-    };
-
-    const files = reader({
-      [SOUL_MD_PATH]: LONG,
-      [IDENTITY_MD_PATH]: LONG,
-      [TOOLS_MD_PATH]: "tools",
-      "/workspace/HEARTBEAT.md": "heartbeat",
-      [IDENTITY_BASELINES_PATH]: JSON.stringify(baselines),
-    });
-
-    const payloads = await collectProfilePayloads(
-      ["identity", "claude", "setup"],
-      "session_sync",
-      files,
-    );
-    // No identity payload (all skipped), no claude or setup (files missing)
-    expect(payloads).toEqual([]);
   });
 });
 

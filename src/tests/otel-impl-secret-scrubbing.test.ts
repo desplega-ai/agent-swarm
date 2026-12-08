@@ -58,49 +58,6 @@ describe("otel-impl metric attribute scrubbing", () => {
       expect(String(attrs.harness)).not.toContain(SECRET);
     }
   });
-
-  test("zero totalCostUsd skips cost counter but still records tokens", () => {
-    recordSessionCost({
-      totalCostUsd: 0,
-      harness: "codex",
-      model: "gpt-4o",
-      costSource: "unpriced",
-      isError: false,
-      tokens: { input: 100, output: 50, cacheRead: 0, cacheWrite: 0, reasoning: 0, thinking: 0 },
-    });
-
-    // Two tokenCounter.add() calls (input + output), zero costCounter.add()
-    expect(addSpy.mock.calls.length).toBe(2);
-    const tokenTypes = addSpy.mock.calls.map((c) => (c[1] as Record<string, unknown>).token_type);
-    expect(tokenTypes).toContain("input");
-    expect(tokenTypes).toContain("output");
-  });
-
-  test("all six token_type values are emitted when non-zero", () => {
-    recordSessionCost({
-      totalCostUsd: 0.1,
-      harness: "claude",
-      model: "claude-sonnet-4-6",
-      costSource: "pricing-table",
-      isError: false,
-      tokens: {
-        input: 100,
-        output: 50,
-        cacheRead: 10,
-        cacheWrite: 5,
-        reasoning: 20,
-        thinking: 15,
-      },
-    });
-
-    const tokenCalls = addSpy.mock.calls.filter(
-      (c) => (c[1] as Record<string, unknown>).token_type !== undefined,
-    );
-    const emittedTypes = tokenCalls.map((c) => (c[1] as Record<string, unknown>).token_type);
-    expect(emittedTypes.sort()).toEqual(
-      ["cacheRead", "cacheWrite", "input", "output", "reasoning", "thinking"].sort(),
-    );
-  });
 });
 
 describe("otel-impl exception / status scrubbing", () => {

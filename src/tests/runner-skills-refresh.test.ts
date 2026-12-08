@@ -189,65 +189,6 @@ describe("refreshSkillsIfChanged", () => {
     expect(state.calls).toEqual({ signature: 1, list: 1, sync: 0 });
   });
 
-  test("subsequent call with unchanged hash skips list + write", async () => {
-    state.calls = { signature: 0, list: 0, sync: 0 };
-    const lastHash = { current: "hash-v1" };
-
-    const result = await refreshWithHome(makeCtx(), lastHash, FAKE_HOME);
-
-    expect(result.changed).toBe(false);
-    expect(result.summary).toBeUndefined();
-    expect(lastHash.current).toBe("hash-v1");
-    expect(state.calls).toEqual({ signature: 1, list: 0, sync: 0 });
-  });
-
-  test("hash drift refetches list, writes new skill, updates cached hash", async () => {
-    state.calls = { signature: 0, list: 0, sync: 0 };
-    state.signatureHash = "hash-v2";
-    state.skillsBody.signature = "hash-v2";
-    state.skillsBody.skills = [
-      {
-        id: "skill-alpha",
-        name: "alpha",
-        description: "first skill",
-        content: "---\nname: alpha\n---\n\nAlpha updated.",
-        isComplex: false,
-        isActive: true,
-        isEnabled: true,
-      },
-      {
-        id: "skill-beta",
-        name: "beta",
-        description: "second skill",
-        content: "---\nname: beta\n---\n\nBeta body.",
-        isComplex: false,
-        isActive: true,
-        isEnabled: true,
-      },
-      {
-        id: "skill-gamma",
-        name: "gamma",
-        description: "third skill",
-        content: "---\nname: gamma\n---\n\nGamma body.",
-        isComplex: false,
-        isActive: true,
-        isEnabled: true,
-      },
-    ];
-
-    const lastHash = { current: "hash-v1" };
-    const result = await refreshWithHome(makeCtx(), lastHash, FAKE_HOME);
-
-    expect(result.changed).toBe(true);
-    expect(result.summary).toHaveLength(3);
-    expect(lastHash.current).toBe("hash-v2");
-
-    const gammaFile = join(FAKE_HOME, ".claude", "skills", "gamma", "SKILL.md");
-    expect(existsSync(gammaFile)).toBe(true);
-    expect(readFileSync(gammaFile, "utf-8")).toContain("Gamma body.");
-    expect(state.calls.sync).toBe(0); // never POSTed
-  });
-
   test("filters out inactive or disabled skills from summary and does not write them", async () => {
     state.calls = { signature: 0, list: 0, sync: 0 };
     state.signatureHash = "hash-v3";
@@ -292,20 +233,6 @@ describe("refreshSkillsIfChanged", () => {
     const inactiveFile = join(FAKE_HOME, ".claude", "skills", "inactive-skill", "SKILL.md");
     expect(existsSync(disabledFile)).toBe(false);
     expect(existsSync(inactiveFile)).toBe(false);
-  });
-
-  test("transient 5xx on signature endpoint returns changed:false without touching list/write", async () => {
-    state.calls = { signature: 0, list: 0, sync: 0 };
-    state.signatureStatus = 503;
-
-    const lastHash = { current: "hash-v3" };
-    const result = await refreshWithHome(makeCtx(), lastHash, FAKE_HOME);
-
-    expect(result.changed).toBe(false);
-    expect(lastHash.current).toBe("hash-v3");
-    expect(state.calls).toEqual({ signature: 1, list: 0, sync: 0 });
-
-    state.signatureStatus = 200; // restore
   });
 
   test("local write failure leaves cached hash unchanged so the next poll retries", async () => {

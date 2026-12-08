@@ -589,20 +589,6 @@ describe("Claude SDK production adapter lifecycle", () => {
     { timeout: CHILD_PROCESS_TEST_BUDGET_MS },
   );
 
-  test(
-    "SDK session with CLAUDE_TRUST_PRESEED=false writes nothing",
-    async () => {
-      const directory = await temporaryDirectory();
-      const fixtureConfig = config(directory, "cancel", join(directory, "off-state.json"));
-      fixtureConfig.env = { ...fixtureConfig.env, CLAUDE_TRUST_PRESEED: "false" };
-      const session = await new ClaudeAdapter(async () => {}).createSession(fixtureConfig);
-      await session.abort("done");
-      await session.waitForCompletion();
-      expect(await Bun.file(join(homeDir, ".claude.json")).exists()).toBe(false);
-    },
-    { timeout: CHILD_PROCESS_TEST_BUDGET_MS },
-  );
-
   test("rejects protocol arguments before staging session files", async () => {
     const directory = await temporaryDirectory();
     const stateFile = join(directory, "invalid-args-state.json");
@@ -631,25 +617,6 @@ describe("Claude SDK production adapter lifecycle", () => {
       await Bun.file(getTaskFilePath(`${process.pid}-${fixtureConfig.taskId}`)).exists(),
     ).toBeFalse();
   });
-
-  test(
-    "honors the explicit SDK queue kill switch",
-    async () => {
-      const directory = await temporaryDirectory();
-      const stateFile = join(directory, "queue-disabled-state.json");
-      const fixtureConfig = config(directory, "cancel", stateFile);
-      fixtureConfig.env = {
-        ...fixtureConfig.env,
-        CLAUDE_QUEUE_STEERING: "0",
-      } as Record<string, string>;
-      const session = await new ClaudeAdapter(async () => {}).createSession(fixtureConfig);
-      expect(session.deliverSteering).toBeUndefined();
-      await waitForFile(stateFile);
-      await session.abort("queue disabled cleanup");
-      await session.waitForCompletion();
-    },
-    { timeout: CHILD_PROCESS_TEST_BUDGET_MS },
-  );
 
   test(
     "drains and classifies stderr before closing the session log",

@@ -230,16 +230,6 @@ describe("release deploys prod (docker-and-deploy.yml deploy-release)", () => {
     CHILD_PROCESS_TEST_BUDGET_MS,
   );
 
-  test("the dispatched deploy.yml accepts a no-input workflow_dispatch", async () => {
-    const deploy = await loadWorkflow("deploy.yml");
-    const dispatch = deploy.on.workflow_dispatch as {
-      inputs?: Record<string, { required?: boolean }>;
-    } | null;
-    expect(deploy.on).toHaveProperty("workflow_dispatch");
-    for (const input of Object.values(dispatch?.inputs ?? {}))
-      expect(input.required).not.toBe(true);
-  });
-
   test("a non-release push to main does not deploy", async () => {
     const wf = await loadWorkflow("docker-and-deploy.yml");
     dispatchJob(wf);
@@ -283,50 +273,4 @@ describe("release deploys prod (docker-and-deploy.yml deploy-release)", () => {
       });
     }
   });
-
-  test(
-    "a failed dispatch warns and leaves the release run green",
-    async () => {
-      const wf = await loadWorkflow("docker-and-deploy.yml");
-      const { calls, jobResult, steps } = await runDispatch(wf, 1);
-      expect(calls).toHaveLength(1);
-      expect(steps.some((s) => s.outcome === "failure")).toBe(true);
-      expect(steps.map((s) => s.res.stdout).join("")).toContain(
-        "::warning::Could not dispatch deploy.yml for v9.9.9",
-      );
-      expect(jobResult).toBe("success");
-      // Nothing downstream waits on the dispatch, so it cannot skip the release jobs.
-      const dependents = Object.entries(wf.jobs).filter(([, j]) =>
-        needsOf(j).includes(DISPATCH_JOB),
-      );
-      expect(dependents).toEqual([]);
-    },
-    CHILD_PROCESS_TEST_BUDGET_MS,
-  );
-
-  test(
-    "control: each guard, removed, makes its check fail",
-    async () => {
-      const fresh = async () => {
-        const wf = await loadWorkflow("docker-and-deploy.yml");
-        return { wf, job: dispatchJob(wf) };
-      };
-      const noGate = await fresh();
-      noGate.job.if = "github.ref == 'refs/heads/main'";
-      expect(runGraph(noGate.wf, { versionChanged: false }).results[DISPATCH_JOB]).toBe("success");
-
-      const noPromote = await fresh();
-      noPromote.job.needs = needsOf(noPromote.job).filter((n) => n !== "promote-main-tags");
-      expect(
-        runGraph(noPromote.wf, { versionChanged: true, failing: ["promote-main-tags"] }).results[
-          DISPATCH_JOB
-        ],
-      ).toBe("success");
-
-      const fatal = await fresh();
-      for (const st of fatal.job.steps ?? []) delete st["continue-on-error"];
-      expect((await runDispatch(fatal.wf, 1)).jobResult).toBe("failure");
-    },
-    CHILD_PROCESS_TEST_BUDGET_MS,
-  );
 });

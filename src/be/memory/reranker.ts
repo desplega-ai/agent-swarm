@@ -37,7 +37,7 @@ export function recencyDecay(
  * Boost for frequently/recently accessed memories.
  * Range: [1.0, ACCESS_BOOST_MAX_MULTIPLIER].
  */
-export function accessBoost(accessedAt: string, accessCount: number, now: Date): number {
+function accessBoost(accessedAt: string, accessCount: number, now: Date): number {
   if (accessCount <= 0) return 1.0;
 
   const hoursSinceAccess = (now.getTime() - new Date(accessedAt).getTime()) / MS_PER_HOUR;
@@ -51,7 +51,7 @@ export function accessBoost(accessedAt: string, accessCount: number, now: Date):
  * session summaries get 0.5×. Unknown sources default to 1.0.
  * A memory under /longterm is weighed as manual, whatever its source.
  */
-export function sourceQuality(source: AgentMemorySource, key?: string | null): number {
+function sourceQuality(source: AgentMemorySource, key?: string | null): number {
   return SOURCE_QUALITY_MULTIPLIER[tierSource(source, key)] ?? 1.0;
 }
 

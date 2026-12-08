@@ -696,7 +696,7 @@ export async function pollAndDispatchSteering(
 }
 
 /** Start `read` on the first call; every later call shares that promise. Exported for tests. */
-export function sharedRead<T>(read: () => Promise<T>): () => Promise<T> {
+function sharedRead<T>(read: () => Promise<T>): () => Promise<T> {
   let pending: Promise<T> | undefined;
   return () => {
     pending ??= read();
@@ -1594,7 +1594,7 @@ const TOOL_NAME_ACRONYMS: Record<string, string> = {
  * Convert kebab/snake-case to sentence case, preserving known acronyms.
  * "get-task-details" → "Get task details"; "mcp-server-create" → "MCP server create".
  */
-export function humanizeToolName(name: string): string {
+function humanizeToolName(name: string): string {
   if (!name) return name;
   const words = name
     .replaceAll("_", " ")
@@ -1615,7 +1615,7 @@ export function humanizeToolName(name: string): string {
  * Convert a tool call into a human-readable progress description.
  * Returns null for noisy/meta tools that should be skipped.
  */
-export function toolCallToProgress(toolName: string, args: unknown): string | null {
+function toolCallToProgress(toolName: string, args: unknown): string | null {
   if (SKIP_PROGRESS_TOOLS.has(toolName)) return null;
 
   const a = args as Record<string, unknown>;
@@ -2609,7 +2609,7 @@ export async function createSessionReportingAuthFailure(
  * when the API says why the chain ended. An older API rejects the reason
  * (4xx) and the task fails as before.
  */
-export async function requestProviderFallback(
+async function requestProviderFallback(
   config: ApiConfig,
   role: string,
   taskId: string,
@@ -3362,7 +3362,7 @@ async function readBridgeFailureTail(
   }
 }
 
-export async function getBridgeFailureDiagnostics(
+async function getBridgeFailureDiagnostics(
   cwd: string,
 ): Promise<{ artifactPath: string; paneTail?: string } | undefined> {
   const artifactPath = await findBridgeFailureArtifact(cwd);
@@ -4122,9 +4122,7 @@ export async function buildChecklistNudgePrompt(
 }
 
 /** The lead's pointer to the `workflow-suggestion` skill on a person's ask. Task prompt only. */
-export async function buildWorkflowSuggestPrompt(
-  workflowSuggest: boolean | undefined,
-): Promise<string> {
+async function buildWorkflowSuggestPrompt(workflowSuggest: boolean | undefined): Promise<string> {
   if (!workflowSuggest) return "";
   const result = await resolveTemplateAsync("task.workflow_suggest", {});
   return result.skipped ? "" : result.text.trim();
@@ -4134,7 +4132,7 @@ export async function buildWorkflowSuggestPrompt(
  * The lead's use-case note: the task's key when it is a use-case group (the
  * rule `create-schedule` and `create-page` use to inherit it). Task prompt only.
  */
-export async function buildUseCasePrompt(role: string, key: string | undefined): Promise<string> {
+async function buildUseCasePrompt(role: string, key: string | undefined): Promise<string> {
   if (role !== "lead" || !key || !isGroupKey(key) || sourceOfKey(key)) return "";
   const result = await resolveTemplateAsync("task.use_case", { key });
   return result.skipped ? "" : result.text.trim();
@@ -4805,7 +4803,7 @@ async function fetchRelevantMemories(
  * Pi with PI_TOOL_DEFERRAL keeps the core set plus preloaded tools. The server
  * cannot see either fact, so the worker reports it.
  */
-export function requestToolLoading(
+function requestToolLoading(
   provider: string,
   traits: { hasMcp?: boolean; hasToolSearch?: boolean },
 ): RequestCompositionToolLoading {
@@ -5067,7 +5065,7 @@ function normalizeSessionErrorCategory(category: string | undefined): string {
   }
 }
 
-export function resolveSessionTelemetryEvent(
+function resolveSessionTelemetryEvent(
   result: Pick<ProviderResult, "exitCode" | "isError" | "errorCategory">,
 ): "cancelled" | "failure" | undefined {
   if (result.errorCategory === "cancelled") return "cancelled";
@@ -5083,7 +5081,7 @@ export function resolveSessionTelemetryEvent(
  * wins. Returns a copy: the runner's own env, and with it the runner's own
  * telemetry, keeps its environment.
  */
-export function withHarnessTelemetryEnv(
+function withHarnessTelemetryEnv(
   env: Record<string, string | undefined>,
 ): Record<string, string | undefined> {
   if (env.DESPLEGA_TELEMETRY_ENV?.trim()) return { ...env };
@@ -5094,7 +5092,7 @@ export function withHarnessTelemetryEnv(
  * Entry shape for the `activeToolSpans` map maintained by `runWithSession`.
  * Exported for unit tests that exercise `implicitCloseActiveToolSpans`.
  */
-export type ActiveToolSpanEntry = {
+type ActiveToolSpanEntry = {
   span: SwarmSpan;
   startedAt: number;
   /** Redaction tool id from tool_start (`telemetryToolId`), so tool_end can redact its result. */
@@ -5114,7 +5112,7 @@ export type ActiveToolSpanEntry = {
  *
  * Returns the number of spans closed (handy for tests / metrics).
  */
-export function implicitCloseActiveToolSpans(
+function implicitCloseActiveToolSpans(
   activeToolSpans: Map<string, ActiveToolSpanEntry>,
   now: number = Date.now(),
 ): number {
@@ -6307,7 +6305,7 @@ export async function spawnProviderProcess(
 }
 
 /** Default cadence for checking active tasks against their server-side status. */
-export const DEFAULT_TASK_RECONCILE_INTERVAL_MS = 30_000;
+const DEFAULT_TASK_RECONCILE_INTERVAL_MS = 30_000;
 /** How long an aborted session gets to settle before the runner settles it. */
 export const ABORT_SETTLE_GRACE_MS = 10_000;
 /**
@@ -6326,7 +6324,7 @@ export function resolveTerminalTaskGraceMs(
 }
 
 /** `RUNNER_TASK_RECONCILE_INTERVAL_MS`, or the default when unset or invalid. */
-export function resolveTaskReconcileIntervalMs(
+function resolveTaskReconcileIntervalMs(
   env: Record<string, string | undefined> = process.env,
 ): number {
   const raw = Number(env.RUNNER_TASK_RECONCILE_INTERVAL_MS);

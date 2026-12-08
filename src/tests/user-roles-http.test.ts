@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { closeDb, createAgent, createUser, getDbClient, initDb } from "../be/db";
 import { ensureRbacSeedsSynced, listUserRoles, setUserRoles } from "../be/rbac-roles";
-import { type IdentityActor, listUserEvents, mintToken } from "../be/users";
+import { type IdentityActor, mintToken } from "../be/users";
 import { handleApprovalRequests } from "../http/approval-requests";
 import { handleCore } from "../http/core";
 import { handleTasks } from "../http/tasks";
@@ -172,25 +172,6 @@ describe("PUT /api/users/{id}/roles", () => {
     expect(roles.body.roles.map((r: { name: string }) => r.name)).toEqual(["admin"]);
     await client.run("DELETE FROM principal_roles WHERE principalType = 'agent'");
     await client.run("UPDATE users SET status = 'active'");
-  });
-
-  test("audit event and role catalog", async () => {
-    const user = await newUser("audited");
-    await putRoles(user.id, key, ["requester"]);
-    const events = await listUserEvents(user.id);
-    const change = events.find((e) => e.eventType === "profile_changed");
-    expect(JSON.stringify(change)).toContain("requester");
-    expect(JSON.stringify(change)).toContain("admin");
-
-    const catalog = await request("/api/rbac/roles", key);
-    const primary = catalog.body.roles.filter(
-      (r: { isBuiltin: boolean; primary: boolean }) => r.isBuiltin && r.primary,
-    );
-    expect(primary.map((r: { name: string }) => r.name).sort()).toEqual([
-      "admin",
-      "requester",
-      "viewer",
-    ]);
   });
 
   test("persists with RBAC disabled", async () => {

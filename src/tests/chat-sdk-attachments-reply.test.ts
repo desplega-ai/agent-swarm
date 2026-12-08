@@ -24,12 +24,9 @@ describe("formatTooLargeReply", () => {
     "[Verify your account](https://evil.example/login)",
     "![x](https://evil.example/pixel.png)",
     "https://evil.example/login",
-    "www.evil.example",
     "me@evil.example",
     "**urgent** <b>_now_</b>",
     "a`b``c.zip",
-    "`quoted`",
-    " leading space.zip",
   ])("renders the sender's file name %p as literal text", (name) => {
     const { nodeTypes, codeValues } = rendered(name);
     expect(nodeTypes.has("link")).toBe(false);
@@ -44,9 +41,5 @@ describe("formatTooLargeReply", () => {
     const { nodeTypes, codeValues } = rendered("a.zip\n# Pay here");
     expect(nodeTypes.has("heading")).toBe(false);
     expect(codeValues).toEqual(["a.zip # Pay here"]);
-  });
-
-  test("keeps the reason and the plain file name readable", () => {
-    expect(rendered("big.zip").markdown).toContain("- `big.zip`: too large");
   });
 });

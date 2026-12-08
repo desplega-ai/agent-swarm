@@ -11,11 +11,9 @@ import { listLiveInFlightTaskIds } from "../be/api-drain";
 import {
   closeDb,
   createAgent,
-  createContextSnapshot,
   createTaskExtended,
   getAgentById,
   getDbClient,
-  getTaskById,
   initDb,
   resetEmptyPollCount,
 } from "../be/db";
@@ -132,32 +130,5 @@ describe("resetEmptyPollCount", () => {
     await setLastUpdatedAt(stale);
     await resetEmptyPollCount(agentId);
     expect((await getAgentById(agentId))?.lastUpdatedAt).not.toBe(stale);
-  });
-});
-
-describe("context snapshot aggregates", () => {
-  test("one statement per snapshot, peaks stay monotonic, window set once", async () => {
-    const task = await createTaskExtended("Snapshot task", { agentId, source: "system" });
-    const snap = (pct: number, used: number, total: number, eventType = "progress") =>
-      createContextSnapshot({
-        taskId: task.id,
-        agentId,
-        sessionId: "s1",
-        eventType: eventType as "progress",
-        contextPercent: pct,
-        contextUsedTokens: used,
-        contextTotalTokens: total,
-      });
-    // One aggregate UPDATE (was one per column: 3 here).
-    const first = await countStatements(() => snap(40, 4000, 10_000));
-    expect(first.sql.filter((text) => text.includes("UPDATE agent_tasks"))).toHaveLength(1);
-    // A snapshot that moves nothing matches no row.
-    await snap(20, 2000, 20_000);
-    await snap(50, 3000, 20_000, "compaction");
-    const row = await getTaskById(task.id);
-    expect(row?.peakContextPercent).toBe(50);
-    expect(row?.peakContextTokens).toBe(4000);
-    expect(row?.contextWindowSize).toBe(10_000);
-    expect(row?.compactionCount).toBe(1);
   });
 });

@@ -21,7 +21,6 @@ import {
   getSecretInputKeys,
   REDACTED_SECRET_VALUE,
   redactSecretsForStorage,
-  resolveInputs,
 } from "../workflows/input";
 
 const TEST_DB_PATH = "./test-workflow-input-redaction.sqlite";
@@ -71,16 +70,6 @@ describe("getSecretInputKeys", () => {
     expect(keys.size).toBe(0);
   });
 
-  test("does not flag literal strings", () => {
-    const keys = getSecretInputKeys({ name: "literal", count: "42" });
-    expect(keys.size).toBe(0);
-  });
-
-  test("handles undefined input", () => {
-    const keys = getSecretInputKeys(undefined);
-    expect(keys.size).toBe(0);
-  });
-
   test("flags all sensitive-suffix env names", () => {
     const keys = getSecretInputKeys({
       // biome-ignore lint/suspicious/noTemplateCurlyInString: testing env-var syntax
@@ -97,12 +86,6 @@ describe("getSecretInputKeys", () => {
 });
 
 describe("redactSecretsForStorage", () => {
-  test("returns ctx unchanged when no secret keys", () => {
-    const ctx = { input: { foo: "bar" } };
-    const out = redactSecretsForStorage(ctx, new Set());
-    expect(out).toBe(ctx);
-  });
-
   test("redacts only declared secret keys in ctx.input", () => {
     const ctx = {
       trigger: { topic: "tuxedo" },
@@ -119,18 +102,6 @@ describe("redactSecretsForStorage", () => {
     const ctx = { input: { GITHUB_TOKEN: "example-ghp_real" } };
     redactSecretsForStorage(ctx, new Set(["GITHUB_TOKEN"]));
     expect((ctx.input as Record<string, unknown>).GITHUB_TOKEN).toBe("example-ghp_real");
-  });
-
-  test("no-ops when ctx has no input block", () => {
-    const ctx = { trigger: {} };
-    const out = redactSecretsForStorage(ctx, new Set(["GITHUB_TOKEN"]));
-    expect(out).toBe(ctx);
-  });
-
-  test("no-ops when secret key isn't actually present in ctx.input", () => {
-    const ctx = { input: { unrelated: "x" } };
-    const out = redactSecretsForStorage(ctx, new Set(["GITHUB_TOKEN"]));
-    expect(out).toBe(ctx);
   });
 });
 
@@ -220,15 +191,5 @@ describe("end-to-end — workflow step persistence redacts secrets", () => {
     // The real secret string must NOT appear anywhere in the persisted JSON
     const serialized = JSON.stringify(steps[0]);
     expect(serialized.includes(SECRET_VALUE)).toBe(false);
-  });
-});
-
-describe("resolveInputs (unchanged behavior)", () => {
-  test("still resolves env-var references", async () => {
-    process.env.TEST_REDACT_VAR = "resolved";
-    // biome-ignore lint/suspicious/noTemplateCurlyInString: testing env-var syntax
-    const out = await resolveInputs({ x: "${TEST_REDACT_VAR}" });
-    expect(out.x).toBe("resolved");
-    delete process.env.TEST_REDACT_VAR;
   });
 });

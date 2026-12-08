@@ -143,7 +143,7 @@ function mergeFacts<
   return merged;
 }
 
-export function mergeProviderAccountTelemetry(
+function mergeProviderAccountTelemetry(
   stored: ProviderAccountTelemetry | null,
   reported?: ProviderAccountTelemetry,
   preferStoredOnTie = false,

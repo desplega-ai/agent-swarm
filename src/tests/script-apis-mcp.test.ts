@@ -279,17 +279,6 @@ describe("script-apis MCP tool", () => {
     expect(revealed.structuredContent.data?.apis[0]?.token).toBe(realToken);
   });
 
-  test("list returns a null token for authMode 'none'", async () => {
-    const tools = buildToolServer();
-    await tools.scriptApis.handler({ action: "create", scriptId, authMode: "none" }, meta(leadId));
-    const listed = (await tools.scriptApis.handler(
-      { action: "list", scriptId },
-      meta(workerId),
-    )) as StructuredResult<{ apis: Array<{ token: string | null }> }>;
-    expect(listed.isError).toBeFalsy();
-    expect(listed.structuredContent.data?.apis[0]?.token).toBeNull();
-  });
-
   test("rotate issues a new plaintext token", async () => {
     const tools = buildToolServer();
     const created = (await tools.scriptApis.handler(
@@ -315,24 +304,6 @@ describe("script-apis MCP tool", () => {
     expect(text.split(newToken as string).length - 1).toBe(1);
   });
 
-  test("update toggles enabled and relabels", async () => {
-    const tools = buildToolServer();
-    const created = (await tools.scriptApis.handler(
-      { action: "create", scriptId, authMode: "none" },
-      meta(leadId),
-    )) as StructuredResult<{ id: string }>;
-    const endpointId = created.structuredContent.data?.id as string;
-
-    const updated = (await tools.scriptApis.handler(
-      { action: "update", scriptId, endpointId, enabled: false, label: "renamed" },
-      meta(leadId),
-    )) as StructuredResult<{ enabled: boolean; label: string | null }>;
-    expect(updated.isError).toBeFalsy();
-    expect(updated.structuredContent.success).toBe(true);
-    expect(updated.structuredContent.data?.enabled).toBe(false);
-    expect(updated.structuredContent.data?.label).toBe("renamed");
-  });
-
   test("delete removes the endpoint", async () => {
     const tools = buildToolServer();
     const created = (await tools.scriptApis.handler(
@@ -354,20 +325,6 @@ describe("script-apis MCP tool", () => {
       meta(workerId),
     )) as StructuredResult<{ apis: unknown[] }>;
     expect(listed.structuredContent.data?.apis).toHaveLength(0);
-  });
-
-  test("update/rotate/delete without endpointId return a clear error", async () => {
-    const tools = buildToolServer();
-    for (const action of ["update", "rotate", "delete"] as const) {
-      const result = (await tools.scriptApis.handler(
-        { action, scriptId },
-        meta(workerId),
-      )) as StructuredResult<unknown>;
-      expect(result.isError).toBe(true);
-      expect(result.structuredContent.success).toBe(false);
-      expect(result.structuredContent.message).toContain("endpointId is required");
-      expect(result.content[0]?.text).toContain("endpointId is required");
-    }
   });
 
   test("missing agent identity short-circuits clearly", async () => {

@@ -74,7 +74,7 @@ export type IngestPayload = {
 };
 
 /** `<file>:<title>`, the tracker's stable spec identity. The scenario name is its file name. */
-export function scenarioResult(scenario: ScenarioResult): IngestPayload["results"][number] {
+function scenarioResult(scenario: ScenarioResult): IngestPayload["results"][number] {
   return {
     specId: `scripts/e2e/scenarios/${scenario.name}.ts:${scenario.name}`,
     title: scenario.name,
@@ -86,7 +86,7 @@ export function scenarioResult(scenario: ScenarioResult): IngestPayload["results
   };
 }
 
-export function coverageBlock(
+function coverageBlock(
   lcov: LineHits,
   exemptions: readonly string[],
   diff?: DiffResult,
@@ -121,7 +121,7 @@ export function coverageBlock(
   return block;
 }
 
-export function buildPayloads(
+function buildPayloads(
   shards: readonly E2eResult[],
   run: TrackerRun,
   coverage?: CoverageBlock,

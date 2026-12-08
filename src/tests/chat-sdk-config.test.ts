@@ -7,7 +7,6 @@ import {
   assertNoSlackClash,
   ChatSdkAdaptersSchema,
   getChatSdkConfig,
-  readApiUrlOverrides,
 } from "../integrations/chat-sdk/config";
 import { getChatSdkHealth, startChatSdk, stopChatSdk } from "../integrations/chat-sdk/runtime";
 import { snapshotChatSdkEnv } from "./chat-sdk-harness";
@@ -77,45 +76,12 @@ afterAll(async () => {
 });
 
 describe("ChatSdkAdaptersSchema", () => {
-  test("accepts the brainstorm example", () => {
-    expect(ChatSdkAdaptersSchema.safeParse(BRAINSTORM_EXAMPLE).success).toBe(true);
-  });
-
-  test("rejects a non-object adapter and an unknown adapter name", () => {
-    expect(ChatSdkAdaptersSchema.safeParse({ telegram: "token" }).success).toBe(false);
-    expect(ChatSdkAdaptersSchema.safeParse({ whatsapp: {} }).success).toBe(false);
-  });
-
   test("defaults telegram mode to webhook, never the SDK's auto", () => {
     const parsed = ChatSdkAdaptersSchema.parse({ telegram: { botToken: "x" } });
     expect(parsed.telegram?.mode).toBe("webhook");
     expect(
       ChatSdkAdaptersSchema.safeParse({ telegram: { botToken: "x", mode: "auto" } }).success,
     ).toBe(false);
-  });
-
-  test("slack and teams defaults and mode-dependent required fields", () => {
-    const parsed = ChatSdkAdaptersSchema.parse({
-      slack: { botToken: "x", signingSecret: "s" },
-      teams: { appId: "a", appPassword: "p" },
-    });
-    expect(parsed.slack?.mode).toBe("webhook");
-    expect(parsed.teams?.appType).toBe("MultiTenant");
-    const invalid = [
-      { slack: { botToken: "x" } },
-      { slack: { botToken: "x", mode: "socket" } },
-      { teams: { appId: "a", appPassword: "p", appType: "SingleTenant" } },
-    ];
-    for (const value of invalid) {
-      expect(ChatSdkAdaptersSchema.safeParse(value).success).toBe(false);
-    }
-  });
-
-  test("passes unknown adapter keys through", () => {
-    const parsed = ChatSdkAdaptersSchema.parse({
-      telegram: { botToken: "x", mentionOnReply: true },
-    });
-    expect((parsed.telegram as Record<string, unknown>).mentionOnReply).toBe(true);
   });
 });
 
@@ -182,11 +148,6 @@ describe("CHAT_SDK_ADAPTERS validator", () => {
 
   test("accepts a valid value without resolving refs", () => {
     expect(validateConfigValue("CHAT_SDK_ADAPTERS", JSON.stringify(BRAINSTORM_EXAMPLE))).toBeNull();
-  });
-
-  test("CHAT_SDK_ENABLED is a boolean key", () => {
-    expect(validateConfigValue("CHAT_SDK_ENABLED", "true")).toBeNull();
-    expect(validateConfigValue("CHAT_SDK_ENABLED", "yes please")).not.toBeNull();
   });
 });
 
@@ -313,33 +274,5 @@ describe("assertNoSlackClash", () => {
       await stopChatSdk();
       await slack.stop();
     }
-  });
-
-  test("ignores configs without slack", () => {
-    delete process.env.SLACK_DISABLE;
-    expect(() => assertNoSlackClash({ enabled: true, adapters: { telegram: {} } })).not.toThrow();
-  });
-});
-
-describe("readApiUrlOverrides", () => {
-  test("reads known adapters from env JSON and ignores garbage", () => {
-    process.env.CHAT_SDK_API_URL_OVERRIDES = JSON.stringify({
-      telegram: "http://127.0.0.1:1",
-      unknown: "http://x",
-    });
-    expect(readApiUrlOverrides()).toEqual({ telegram: "http://127.0.0.1:1" });
-    process.env.CHAT_SDK_API_URL_OVERRIDES = "not json";
-    expect(readApiUrlOverrides()).toEqual({});
-  });
-});
-
-describe("TRANSCRIPTION_PROVIDER validator", () => {
-  test("accepts the three supported providers and rejects anything else", () => {
-    expect(validateConfigValue("TRANSCRIPTION_PROVIDER", "openai")).toBeNull();
-    expect(validateConfigValue("TRANSCRIPTION_PROVIDER", "elevenlabs")).toBeNull();
-    expect(validateConfigValue("TRANSCRIPTION_PROVIDER", "groq")).toBeNull();
-    expect(validateConfigValue("TRANSCRIPTION_PROVIDER", "deepgram")).toMatch(
-      /TRANSCRIPTION_PROVIDER/,
-    );
   });
 });

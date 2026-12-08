@@ -11,13 +11,8 @@ import {
   OPENAI_COMPATIBLE_PROVIDERS,
   openAICompatibleBaseUrlVars,
   providerBaseUrl,
-  providerForModel,
-  withRegistryCatalogSections,
 } from "@desplega/model-catalog";
-import { buildCatalogEntries } from "../be/model-catalog-store";
-import { isKnownCatalogModel } from "../be/model-validation";
-import { buildModelsCatalog } from "../be/models-catalog";
-import { loadModelsDevCache, type ModelsDevCache } from "../be/modelsdev-cache";
+import type { ModelsDevCache } from "../be/modelsdev-cache";
 import snapshot from "../be/modelsdev-cache.json";
 import { applyProviderKeySplice, type OpencodeConfig } from "../providers/opencode-adapter";
 import { customProviderModelsBlock, writeSessionModelsJson } from "../providers/pi-mono-adapter";
@@ -33,12 +28,6 @@ const rawVercel = (raw.vercel?.models ?? {}) as Record<
 const chatIds = Object.keys(rawVercel).filter((id) => isAgentChatModel(rawVercel[id] ?? {}));
 
 describe("Vercel AI Gateway catalog", () => {
-  test("the snapshot carries non-chat rows, so the filter is exercised", () => {
-    expect(rawVercel["voyage/voyage-code-3"]).toBeDefined();
-    expect(chatIds.length).toBeGreaterThan(200);
-    expect(chatIds.length).toBeLessThan(Object.keys(rawVercel).length);
-  });
-
   test("pi lists every AI Gateway chat model, and no embedding or video model", () => {
     const block = customProviderModelsBlock(VERCEL);
     const ids = block.models.map((m) => m.id as string);
@@ -55,26 +44,6 @@ describe("Vercel AI Gateway catalog", () => {
       api: "openai-completions",
       apiKey: "$AI_GATEWAY_API_KEY",
     });
-  });
-
-  test("picker, live and validation catalogs drop non-chat Vercel rows", () => {
-    const merged = withRegistryCatalogSections(raw);
-    expect(Object.keys(merged.vercel?.models ?? {}).sort()).toEqual([...chatIds].sort());
-    // OpenRouter is not a registry provider and keeps its full section.
-    expect(Object.keys(merged.openrouter?.models ?? {}).length).toBe(
-      Object.keys(raw.openrouter?.models ?? {}).length,
-    );
-
-    const live = buildCatalogEntries(raw, 0).filter((e) => e.provider === "vercel");
-    expect(live.map((e) => e.modelId).sort()).toEqual([...chatIds].sort());
-
-    const cache = loadModelsDevCache();
-    if (!cache) throw new Error("snapshot missing");
-    const catalog = buildModelsCatalog(cache) as Parameters<typeof isKnownCatalogModel>[1];
-    expect(isKnownCatalogModel("vercel/zai/glm-5.3", catalog)).toBe(true);
-    expect(isKnownCatalogModel("vercel/anthropic/claude-sonnet-4.6", catalog)).toBe(true);
-    expect(isKnownCatalogModel("vercel/voyage/voyage-code-3", catalog)).toBe(false);
-    expect(providerForModel("vercel/moonshotai/kimi-k3")?.id).toBe("vercel");
   });
 });
 

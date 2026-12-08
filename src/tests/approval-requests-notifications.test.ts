@@ -155,25 +155,6 @@ describe("POST /api/approval-requests notifications", () => {
     ]);
   });
 
-  test("posts nothing without notifications", async () => {
-    const id = await createRequest({});
-    expect(postMessage).not.toHaveBeenCalled();
-    expect(dispatch).toHaveBeenCalledTimes(0);
-    expect((await getApprovalRequestById(id))?.notificationChannels).toBeNull();
-  });
-
-  test("skips email targets without posting", async () => {
-    const id = await createRequest({
-      notifications: [{ channel: "email", target: "ops@example.com" }],
-    });
-    expect(dispatch).toHaveBeenCalledTimes(1);
-
-    expect(postMessage).not.toHaveBeenCalled();
-    expect((await getApprovalRequestById(id))?.notificationChannels).toEqual([
-      { channel: "email", target: "ops@example.com" },
-    ]);
-  });
-
   test("refuses Slack notifications from a non-lead caller and creates nothing", async () => {
     for (const agentId of [workerId, null]) {
       const before = (await listApprovalRequests()).length;

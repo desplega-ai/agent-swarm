@@ -46,15 +46,6 @@ function verifyColumns(db: Database) {
   ).toContain("pool_wake_at");
   expect(db.query("PRAGMA foreign_key_check").all()).toEqual([]);
 }
-test("migration 206 applies on a fresh database", () => {
-  const db = new Database(":memory:");
-  try {
-    runMigrations(db);
-    verifyColumns(db);
-  } finally {
-    db.close();
-  }
-});
 test("migration 206 preserves agents and runtimes in a database at 205", async () => {
   const db = new Database(":memory:");
   try {

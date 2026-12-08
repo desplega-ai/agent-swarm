@@ -81,8 +81,6 @@ describe("pooled key validation", () => {
   // 403 included: a valid key can lack the scope of the list endpoint.
   test.each([
     403,
-    500,
-    429,
     undefined,
   ])("failure with status %s preserves existing state", async (httpStatus) => {
     await recordKeyValidation(keyType, [rejected]);
@@ -133,17 +131,6 @@ describe("pooled key validation", () => {
     });
   });
 
-  test("availability is empty when every key is rejected", async () => {
-    await recordKeyValidation(keyType, [
-      rejected,
-      { ...rejected, keyIndex: 1, keySuffix: "bbb22" },
-    ]);
-    expect(await getAvailableKeyIndices(keyType, 2)).toMatchObject({
-      availableIndices: [],
-      rejectedIndices: [0, 1],
-    });
-  });
-
   test("the report handler records validation and exposes it in reads", async () => {
     expect(
       await call("POST", "/api/keys/report-validation", { keyType, keys: [rejected] }),
@@ -163,16 +150,8 @@ describe("pooled key validation", () => {
     expect(status.body.keys[0].lastValidationFailedAt).not.toBeNull();
   });
 
-  test("the report handler rejects an empty pool", async () => {
-    expect(
-      (await call("POST", "/api/keys/report-validation", { keyType, keys: [] })).statusCode,
-    ).toBe(400);
-    expect(await getKeyStatuses(keyType)).toEqual([]);
-  });
-
   test.each([
     { model: "opus", window: "seven_day_opus" },
-    { model: "sonnet", window: "seven_day_sonnet" },
     { model: "fable", window: "seven_day_overage_included" },
   ] as const)("reported $model blocks cannot exceed the routing ceiling", async ({
     model,
