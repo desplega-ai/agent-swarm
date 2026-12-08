@@ -293,6 +293,101 @@ export const pageKit: Scenario = {
         );
       }
 
+      // ── A grouped chart in a narrow column draws every bar ────────────────────────────
+      const days = Array.from({ length: 30 }, (_, i) => `d${i + 1}`);
+      const groupedChart = (title: string) => ({
+        type: "Chart",
+        props: {
+          title,
+          chart: {
+            type: "bar",
+            categories: days,
+            series: [1, 2, 3, 4, 5].map((s) => ({
+              name: `S${s}`,
+              values: days.map((_, i) => i + s),
+            })),
+          },
+        },
+      });
+      const narrow = await createKitPage(session, `kit-narrow-${ctx.nonce}`, {
+        template: "report",
+        slots: {
+          header: { type: "Header", props: { title: "Narrow grouped bars" } },
+          sections: [
+            {
+              type: "Section",
+              props: { layout: "aside" },
+              children: [groupedChart("aside wide"), groupedChart("aside narrow")],
+            },
+          ],
+          aside: [groupedChart("rail")],
+        },
+      });
+      const narrowHtml = await served(ctx, narrow.id);
+      for (const title of ["aside wide", "aside narrow", "rail"]) {
+        const svg = narrowHtml.split(`aria-label="${title}"`)[1]?.split("</svg>")[0] ?? "";
+        const widths = [...svg.matchAll(/<rect [^>]*width="([-\d.]+)"/g)].map((m) => +m[1]!);
+        expect(
+          widths.length === 150 && widths.every((w) => w > 0),
+          `${title}: all 150 grouped bars have a positive width: ${widths.length} bars, min ${Math.min(...widths)}`,
+        );
+      }
+
+      // ── A target line sits at its value, below, at or above 0, in both orientations ─
+      const targets = [false, true].flatMap((horizontal) =>
+        [-5, 0, 7].map((value) => ({
+          horizontal,
+          value,
+          title: `target ${horizontal ? "h" : "v"} ${value}`,
+        })),
+      );
+      const targeted = await createKitPage(session, `kit-target-${ctx.nonce}`, {
+        template: "report",
+        slots: {
+          header: { type: "Header", props: { title: "Targets" } },
+          sections: [
+            {
+              type: "Section",
+              children: targets.map(({ horizontal, value, title }) => ({
+                type: "Chart",
+                props: {
+                  title,
+                  chart: {
+                    type: "bar",
+                    categories: ["a", "b"],
+                    series: [{ name: "S", values: [5, 10] }],
+                    horizontal,
+                    reference: { value, label: `Goal ${value}` },
+                  },
+                },
+              })),
+            },
+          ],
+        },
+      });
+      const targetedHtml = await served(ctx, targeted.id);
+      for (const { horizontal, value, title } of targets) {
+        const svg = targetedHtml.split(`aria-label="${title}"`)[1]?.split("</svg>")[0] ?? "";
+        const line = (cls: string) => {
+          const m = svg.match(
+            new RegExp(`<line class="${cls}" x1="([-\\d.]+)" x2="[-\\d.]+" y1="([-\\d.]+)"`),
+          );
+          return m ? (horizontal ? +m[1]! : +m[2]!) : Number.NaN;
+        };
+        const ten = svg.match(/width="([-\d.]+)" height="([-\d.]+)"[^>]*><title>b, S: 10</)!;
+        // Value units per viewBox unit, from the 10 bar; y grows downward, so v flips the sign.
+        const per = (horizontal ? +ten[1]! : -+ten[2]!) / 10;
+        const [ref, axis] = [line("ref"), line("axis")];
+        expect(
+          near(ref, axis + value * per),
+          `${title}: the target line sits at ${value}: ${JSON.stringify({ ref, axis, per })}`,
+        );
+        expect(
+          svg.includes(`class="reflabel"`) && svg.includes(`>Goal ${value}</text>`),
+          `${title}: the target label renders`,
+        );
+      }
+
       // ── The page theme still restyles a kit page ──────────────────────────────────────
       const themed = await createKitPage(
         session,

@@ -59,8 +59,11 @@ const f1 = (n: number) => n.toFixed(1);
 export function horizontalHeight(chart: KitChartSpec): number {
   const k = chart.stacked ? 1 : chart.series.length;
   const rowH = k === 1 ? (chart.stacked ? 40 : 34) : k * 11 + (k - 1) * 3 + 18;
-  return 4 + chart.categories.length * rowH + 2;
+  return horizontalTop(chart) + chart.categories.length * rowH + 2;
 }
+
+/** A reference label sits above the first row, so it never covers a bar. */
+const horizontalTop = (chart: KitChartSpec) => (chart.reference ? 20 : 4);
 
 function categoryGutter(chart: KitChartSpec, width: number): number {
   const longest = Math.max(...chart.categories.map((c) => c.length));
@@ -71,21 +74,35 @@ function horizontalBars(chart: KitChartSpec, width: number): string {
   const colors = seriesColors(chart.series);
   const left = categoryGutter(chart, width);
   const height = horizontalHeight(chart);
+  const top = horizontalTop(chart);
   const innerW = width - left - (chart.stacked ? 72 : 64);
   // Bars grow from value 0: positive to the right, negative to the left of the axis.
   const ends = chart.stacked
     ? chart.categories.flatMap((_, i) => stackEnds(chart.series, i))
     : chart.series.flatMap((s) => s.values);
+  if (chart.reference) ends.push(chart.reference.value);
   const min = Math.min(0, ...ends);
   const span = Math.max(0, ...ends) - min || 1;
   const x = (v: number) => left + ((v - min) / span) * innerW;
   const x0 = x(0);
-  const parts = [`<line class="axis" x1="${f1(x0)}" x2="${f1(x0)}" y1="4" y2="${height - 2}" />`];
+  const parts = [
+    `<line class="axis" x1="${f1(x0)}" x2="${f1(x0)}" y1="${top}" y2="${height - 2}" />`,
+  ];
+  if (chart.reference) {
+    const rx = x(chart.reference.value);
+    // The label reads away from the nearer edge, so it stays inside the viewBox.
+    const anchor =
+      rx > left + innerW / 2 ? `x="${f1(rx - 4)}" text-anchor="end"` : `x="${f1(rx + 4)}"`;
+    parts.push(
+      `<line class="ref" x1="${f1(rx)}" x2="${f1(rx)}" y1="${top - 6}" y2="${height - 2}" />`,
+      `<text class="reflabel" ${anchor} y="${top - 9}">${escapeHtml(chart.reference.label)}</text>`,
+    );
+  }
   if (chart.stacked) {
     const rowH = 40;
     const barH = 22;
     chart.categories.forEach((category, i) => {
-      const y = 4 + i * rowH + (rowH - barH) / 2;
+      const y = top + i * rowH + (rowH - barH) / 2;
       parts.push(
         `<text class="cat" x="${left - 10}" y="${y + barH / 2}" text-anchor="end" dominant-baseline="central">${escapeHtml(category)}</text>`,
       );
@@ -119,7 +136,7 @@ function horizontalBars(chart: KitChartSpec, width: number): string {
   const rowH = k === 1 ? 34 : k * barH + (k - 1) * 3 + 18;
   chart.categories.forEach((category, i) => {
     const groupH = k * barH + (k - 1) * 3;
-    const y0 = 4 + i * rowH + (rowH - groupH) / 2;
+    const y0 = top + i * rowH + (rowH - groupH) / 2;
     parts.push(
       `<text class="cat" x="${left - 10}" y="${y0 + groupH / 2}" text-anchor="end" dominant-baseline="central">${escapeHtml(category)}</text>`,
     );
@@ -173,7 +190,8 @@ function verticalChart(chart: KitChartSpec, width: number, height: number): stri
     isBar ? 0 : Number.NEGATIVE_INFINITY,
     chart.reference?.value ?? Number.NEGATIVE_INFINITY,
   );
-  const dataMin = chart.yMin ?? Math.min(0, ...values);
+  const dataMin =
+    chart.yMin ?? Math.min(0, ...values, chart.reference?.value ?? Number.POSITIVE_INFINITY);
   const { lo, hi, ticks, decimals } = niceTicks(dataMin, dataMax);
   const tick = (v: number) =>
     v.toLocaleString("en-US", { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
@@ -201,7 +219,9 @@ function verticalChart(chart: KitChartSpec, width: number, height: number): stri
   if (isBar) {
     const band = innerW / n;
     const groupW = Math.min(band * 0.64, (stacked ? 1 : k) * 44 + (k - 1) * 2);
-    const barW = stacked ? groupW : (groupW - (k - 1) * 2) / k;
+    // The gap shrinks with the group, so a narrow column still draws every bar.
+    const gap = stacked ? 0 : Math.min(2, groupW / (4 * k));
+    const barW = stacked ? groupW : (groupW - (k - 1) * gap) / k;
     chart.categories.forEach((category, i) => {
       const cx = left + band * i + band / 2;
       if (i % every === 0)
@@ -212,7 +232,7 @@ function verticalChart(chart: KitChartSpec, width: number, height: number): stri
       let neg = 0;
       chart.series.forEach((s, j) => {
         const v = s.values[i] ?? 0;
-        const x = stacked ? cx - groupW / 2 : cx - groupW / 2 + j * (barW + 2);
+        const x = stacked ? cx - groupW / 2 : cx - groupW / 2 + j * (barW + gap);
         // Positive segments stack up from 0, negative ones down from 0.
         const from = stacked ? (v < 0 ? neg : pos) : 0;
         const yTop = y(Math.max(from, from + v));
