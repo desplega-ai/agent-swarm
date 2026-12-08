@@ -11,6 +11,7 @@
  * real batched writer is wired at server boot in increment 2 (Phase 6);
  * until then the sink stays unset and `can()` still decides correctly.
  */
+import { isRbacEnabled } from "./admission";
 import { LEGACY_POLICY } from "./legacy-policy";
 import type { RbacCheck, RbacDecision } from "./types";
 
@@ -28,10 +29,28 @@ export function clearAuditSink(): void {
 
 export function can(check: RbacCheck): RbacDecision {
   const rule = LEGACY_POLICY[check.verb];
-  const decision: RbacDecision =
-    check.principal.kind !== "guest" && rule.evaluate(check.principal, check.resource)
+  let decision: RbacDecision;
+
+  if (check.principal.kind === "guest") {
+    decision = { allow: false, reason: rule.denyReason, missing: check.verb };
+  } else if (check.principal.kind === "user" && isRbacEnabled()) {
+    const { grant } = check.principal;
+    if (!grant || (!grant.grantsAll && !grant.verbs.has(check.verb))) {
+      decision = {
+        allow: false,
+        reason: `missing permission '${check.verb}'`,
+        missing: check.verb,
+      };
+    } else if (!rule.evaluate(check.principal, check.resource)) {
+      decision = { allow: false, reason: rule.denyReason, missing: check.verb };
+    } else {
+      decision = { allow: true };
+    }
+  } else {
+    decision = rule.evaluate(check.principal, check.resource)
       ? { allow: true }
       : { allow: false, reason: rule.denyReason, missing: check.verb };
+  }
 
   if (auditSink) {
     try {

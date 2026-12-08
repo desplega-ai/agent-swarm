@@ -220,8 +220,9 @@ describe("task tool ctx", () => {
     const owner = await createUser({ name: "Task Owner" });
     const foreignUser = await createUser({ name: "Foreign User" });
     const ownedTask = await createTaskExtended("owned", { requestedByUserId: owner.id });
+    const readOwnGrant = { grantsAll: false, verbs: new Set(["task.read.own" as const]) };
 
-    expect(assertOwnsTask(userCtx(owner), ownedTask)).toBeNull();
+    expect(assertOwnsTask(userCtx(owner, undefined, readOwnGrant), ownedTask)).toBeNull();
     expect(
       assertOwnsTask(
         ownerCtx({
@@ -237,7 +238,7 @@ describe("task tool ctx", () => {
     // CallToolResult — isError/content/structuredContent are only synthesized
     // by finalizeSwarmToolResult at the registrar boundary. Assert ok:false +
     // the real error text in `message` + the payload under `data`.
-    const forbidden = assertOwnsTask(userCtx(foreignUser), ownedTask);
+    const forbidden = assertOwnsTask(userCtx(foreignUser, undefined, readOwnGrant), ownedTask);
     expect(forbidden?.ok).toBe(false);
     expect(forbidden?.message).toContain("this task is not yours");
     expect((forbidden?.data as { code?: string })?.code).toBe("forbidden");

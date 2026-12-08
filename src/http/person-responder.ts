@@ -55,10 +55,6 @@ export async function approvalResponder(
   };
   const decision = can({ principal, verb, source: "http" });
   if (!decision.allow || !responder) return refused;
-  if (responder.kind === "user" && isRbacEnabled()) {
-    const grant = await getUserGrant(responder.user.id);
-    if (!grant.grantsAll && !grant.verbs.has(verb)) return refused;
-  }
   return { ok: true, responder };
 }
 
@@ -85,10 +81,9 @@ export async function userApprovalResponder(
   // a chat identity mapped to one must not answer either.
   if (!user || user.status !== "active" || user.mergedIntoUserId) return refused;
   const verb: PermissionVerb = "approval.respond";
-  if (!can({ principal: { kind: "user", userId }, verb, source: "http" }).allow) return refused;
-  if (isRbacEnabled()) {
-    const grant = await getUserGrant(userId);
-    if (!grant.grantsAll && !grant.verbs.has(verb)) return refused;
+  const grant = isRbacEnabled() ? await getUserGrant(userId) : undefined;
+  if (!can({ principal: { kind: "user", userId, grant }, verb, source: "http" }).allow) {
+    return refused;
   }
   return { ok: true, responder: { kind: "user", user } };
 }

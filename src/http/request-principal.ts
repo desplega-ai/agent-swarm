@@ -1,7 +1,14 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { getAgentById } from "../be/db";
+import { getUserGrant } from "../be/rbac-roles";
 import { workerWritesRestricted } from "../be/worker-write-restriction";
-import { can, type PermissionVerb, type RbacPrincipal, type RbacResource } from "../rbac";
+import {
+  can,
+  isRbacEnabled,
+  type PermissionVerb,
+  type RbacPrincipal,
+  type RbacResource,
+} from "../rbac";
 import {
   authUser,
   authUserId,
@@ -87,7 +94,11 @@ export async function resolvePrincipalFromAuth(
       }
       return { kind: "operator" };
     case "user":
-      return { kind: "user", userId: auth.userId };
+      return {
+        kind: "user",
+        userId: auth.userId,
+        grant: auth.grant ?? (isRbacEnabled() ? await getUserGrant(auth.userId) : undefined),
+      };
     case "guest":
     case "controller":
       return { kind: "guest" };
