@@ -741,10 +741,10 @@ RUN case "$TARGETARCH" in \
 # release tarball verified against SHA-512 from the official updater manifest.
 # Bump AGY_VERSION, AGY_BUILD, both SHA-512 pins and AGY_PINNED_VERSION in
 # src/providers/antigravity-adapter.ts together.
-ARG AGY_VERSION=1.5.25
-ARG AGY_BUILD=4542227695927296
-ARG AGY_SHA512_AMD64=b14aeb6be86ba4111ed327e18c6b7b624bb17d34dbf9d72b9e3abb77af7caf1108a45fe6f480764f1e95adeb684bc4112642bc0ce4d5a7637a6eef74edf85e0a
-ARG AGY_SHA512_ARM64=dc0b974affde9623b159eec34d72fd48f0d220538a7fa60c68ff78615e65b732a3e02069f0c46c3c7d25493a19f9a6da6fe60dd71d35dc3eb1dc5718b747d446
+ARG AGY_VERSION=1.5.26
+ARG AGY_BUILD=5842117080252416
+ARG AGY_SHA512_AMD64=329e6075826b130477140cc53d19c51dc92336d417283902d33414a0bef4e3fbc9c504c93d8c3174ed5e2449d9378edffefbaeaca0c0a1c40a4b2fb74fb7fe81
+ARG AGY_SHA512_ARM64=e4c21ab9f2d4e201f987eac13a57a984874d5ac5baea8f8aed7a976bd218f1a691c6cb6ac67aa9316f1653c4da83bc1df2d44748d00b4748cfe507ee5f0c7f4a
 RUN case "$TARGETARCH" in \
       amd64) agy_dir=linux-x64; agy_file=cli_linux_x64.tar.gz; agy_sha512="$AGY_SHA512_AMD64" ;; \
       arm64) agy_dir=linux-arm; agy_file=cli_linux_arm64.tar.gz; agy_sha512="$AGY_SHA512_ARM64" ;; \
@@ -766,9 +766,9 @@ RUN case "$TARGETARCH" in \
 # pinned SHA-512 and unpack it with node's zlib instead. The adapter disables
 # the auto-updater per session (GROK_DISABLE_AUTOUPDATER). Bump GROK_VERSION
 # and both pins together.
-ARG GROK_VERSION=1.0.104
-ARG GROK_SHA512_AMD64=d95e1579104476095a7bf9696fdffda4a315b193b4e6f606f486de805b1a66038af55cc77caed4920f1a6b652b1f2a9a1886c781372f238d70f58b2a84a8ab5c
-ARG GROK_SHA512_ARM64=6714f4910566c6f23047a5a67d6afdcd32a973e396d0fecf7bdc495fecf07958fbb2806bdb7d66d1307454fa74ad22084d2c2d5ba3a4905e65dbc33dfdd1164c
+ARG GROK_VERSION=1.0.106
+ARG GROK_SHA512_AMD64=658c76de83f1f5689c7c167533542bbc5b7b61d11d2dccf933c5d60afca9750ab1b0e1877b3e31acf39f41726ebe8a50ce451476f34ea19816d189fc2a1d849c
+ARG GROK_SHA512_ARM64=6bda34bdbc9c6f3e29e243d4165dc87a183cacb843b45272af12685c496e1833dce877f295bcd29a1c5bd578bf4d0c37469574c029771cbd89bbdd928b601008
 RUN case "$TARGETARCH" in \
       amd64) grok_platform=linux-x64; grok_sha512="$GROK_SHA512_AMD64" ;; \
       arm64) grok_platform=linux-arm64; grok_sha512="$GROK_SHA512_ARM64" ;; \
@@ -828,9 +828,9 @@ RUN curl -fsSL "https://registry.npmjs.org/@deepseek-ai/dsh/-/dsh-${DSH_VERSION}
 # Goose (Apache-2.0), the `goose` ACP target (`goose acp`): one static binary
 # from the GitHub release, verified against the release's SHA-256 digests.
 # Bump GOOSE_VERSION and both pins together.
-ARG GOOSE_VERSION=1.61.1
-ARG GOOSE_SHA256_AMD64=f578c76447adf07f561201f1984318accc8f907f53e8bc07c350fe31b9c4264b
-ARG GOOSE_SHA256_ARM64=f1ce19c3358df0b0270c844908bb08f5ca246f64692c5b95aeecbaa783dd925f
+ARG GOOSE_VERSION=1.62.0
+ARG GOOSE_SHA256_AMD64=816785d30921e8aa116e4492461f53af9d4e5719e769ffeb6e031c8bb78148e2
+ARG GOOSE_SHA256_ARM64=8e6a7b25c2ab982db8d6fde91f31f1e2d76ae80fb43ce3cb98f4ee9ecd8fbcd0
 RUN case "$TARGETARCH" in \
       amd64) goose_arch=x86_64; goose_sha256="$GOOSE_SHA256_AMD64" ;; \
       arm64) goose_arch=aarch64; goose_sha256="$GOOSE_SHA256_ARM64" ;; \
@@ -849,9 +849,9 @@ RUN case "$TARGETARCH" in \
 # (`kiro-cli-chat` is gone), and only that binary is extracted. Bump
 # KIRO_CLI_VERSION and both pins together. Proprietary (AWS): confirm its
 # licence before publishing.
-ARG KIRO_CLI_VERSION=3.8.2
-ARG KIRO_CLI_SHA256_AMD64=70f35929ff171198e99e498ef405c50f3a589b393c832623a4fe7a90b9963aa1
-ARG KIRO_CLI_SHA256_ARM64=9c7845697cb20c2024dcba38e73f330336a6d9aaad44b955da0495f7aff0c7b7
+ARG KIRO_CLI_VERSION=3.9.0
+ARG KIRO_CLI_SHA256_AMD64=384a367d0056297690050c01b6b89cb017878a06348584a1aa42658786644195
+ARG KIRO_CLI_SHA256_ARM64=bac55fb070ff22896ace197890b72a0cae6ea76d4ea724e9e0740be9077d4118
 RUN case "$TARGETARCH" in \
       amd64) kiro_arch=x86_64; kiro_sha256="$KIRO_CLI_SHA256_AMD64" ;; \
       arm64) kiro_arch=aarch64; kiro_sha256="$KIRO_CLI_SHA256_ARM64" ;; \
@@ -880,8 +880,8 @@ RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
 
 # Qwen Code (Apache-2.0), the `qwen` ACP target (`qwen --acp`). Its own prefix
 # keeps the ~120 MB bundle out of the shared global-deps layer. Lifecycle
-# scripts are not needed for ACP (verified on 0.29.5), so none run as root.
-ARG QWEN_CODE_VERSION=0.29.5
+# scripts are not needed for ACP (verified on 0.29.6), so none run as root.
+ARG QWEN_CODE_VERSION=0.29.6
 RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
       --prefix /opt/qwen-code --ignore-scripts --no-audit --no-fund \
       "@qwen-code/qwen-code@${QWEN_CODE_VERSION}" \
@@ -895,9 +895,9 @@ RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
 # "disabled". Bump AMP_VERSION, both SHA-512 pins and AMP_PACKAGE in
 # src/providers/amp-adapter.ts together. The vendor licence is proprietary
 # (https://ampcode.com/terms): confirm it before publishing this image.
-ARG AMP_VERSION=0.0.1796644840-g67469f
-ARG AMP_SHA512_AMD64=5b5220d719d804016c331448af68e1d852e3bac59d2f680c7fca93937a9d5d725e0a5b354b5521a5a041be51062e1213a969f46be19c84c8564e5320fa34dc74
-ARG AMP_SHA512_ARM64=5db15ec2673f855dcbdcc77997c282ff05e8d369ed98459a7f039afb7be53a96b904343a5461e08761919a2eaf34c890f6ddd3830fe952de1a3eb207662f97b0
+ARG AMP_VERSION=0.0.1796702438-g53683a
+ARG AMP_SHA512_AMD64=31d35c3e9a61ff5ba9cf740bab157018461933a071ee04e8b4a09b5e0b70b8c3eea240965a4ce16bbd27c57cd14aa4010542007e1efb62122dec3541a6edb078
+ARG AMP_SHA512_ARM64=f97b0caaa6e928cadffee674c0ee2f1f2fa04a96c613f479a522de0476c3823176cd97d0d995da9a1d78cd9a8f2eb01eb5b59c2ce052c98c536880ac0182ba52
 RUN case "$TARGETARCH" in \
       amd64) amp_platform=linux-x64; amp_sha512="$AMP_SHA512_AMD64" ;; \
       arm64) amp_platform=linux-arm64; amp_sha512="$AMP_SHA512_ARM64" ;; \
