@@ -52,6 +52,8 @@ import {
 } from "../be/db";
 import { repointTrackerSyncBySwarmId } from "../be/db-queries/tracker";
 import { withLoopPath } from "../be/event-loop-lag";
+import { resolveGroupForAgent } from "../be/model-group-resolution";
+import { checkProfileForAgent, runtimeReadsRepoSecrets } from "../be/model-profile-check";
 import { poolTaskRunsOnHarness } from "../be/model-validation";
 import {
   countActiveRuntimeInstancesForAgent,
@@ -79,6 +81,7 @@ import {
   resolveLeadOnlyRecoveryAssignment,
 } from "../tasks/worker-follow-up";
 import {
+  type Agent,
   type AgentTask,
   OPEN_TASK_STATUSES,
   SUPERSEDED_WORKFLOW_TASK_REASON,
@@ -1357,6 +1360,47 @@ async function escalateUnreclaimedResumes(findings: HeartbeatFindings): Promise<
 }
 
 /**
+ * Whether `agent` would run `task` when it claims it: the pool claim's own
+ * filter (`/api/poll`), so the sweep never assigns what the claim would refuse.
+ * The sweep has no request to read the runtime's config view from, so a task
+ * with a profile or a model group must pass with and without secret repo rows.
+ */
+async function agentRunsPoolTask(agent: Agent, task: AgentTask): Promise<boolean> {
+  if (!(await poolTaskRunsOnHarness(task, agent.harnessProvider ?? agent.provider ?? null))) {
+    return false;
+  }
+  if (!task.profile && !task.modelGroup) return true;
+  for (const includeRepoSecrets of new Set([true, runtimeReadsRepoSecrets(agent)])) {
+    const options = { vcsRepo: task.vcsRepo, includeRepoSecrets };
+    const ok = task.profile
+      ? (await checkProfileForAgent(agent.id, task.profile, { ...options, fallbacks: false }))
+          ?.ok !== false
+      : (await resolveGroupForAgent(task.modelGroup as string, agent.id, options)).kind !== "none";
+    if (!ok) return false;
+  }
+  return true;
+}
+
+/**
+ * The Lead a pooled lead-only task goes to: one that is eligible, runs the
+ * task's model and is reachable. Each Lead is read once, so the Lead that
+ * passed the checks is the Lead that gets the task. `waits` is true when the
+ * only Leads that pass are unreachable.
+ */
+async function leadForPooledLeadOnlyTask(
+  task: AgentTask,
+  leads: Agent[],
+): Promise<{ lead?: Agent; waits: boolean }> {
+  let waits = false;
+  for (const lead of leads) {
+    if (!isAgentEligibleForTask(lead, task) || !(await agentRunsPoolTask(lead, task))) continue;
+    if (await isAgentReachable(lead)) return { lead, waits: false };
+    waits = true;
+  }
+  return { waits };
+}
+
+/**
  * Routing-affinity Phase 3: escalate `unassigned` pool tasks that carry a
  * `routingAffinity` snapshot, have sat queued past
  * `POOL_AFFINITY_ESCALATION_MIN`, AND have ZERO eligible registered agents —
@@ -1381,30 +1425,28 @@ async function escalateStarvedPoolTasks(findings: HeartbeatFindings): Promise<vo
   // Lead-owned targets never actually claim pool work (getIdleWorkersWithCapacity
   // already excludes them), so exclude them here too — otherwise a Lead whose
   // role happens to match would falsely suppress escalation forever.
-  const registeredAgents = (await getAllAgents()).filter((a) => !a.isLead);
+  const allAgents = await getAllAgents();
+  const registeredAgents = allAgents.filter((a) => !a.isLead);
+  const leads = allAgents.filter((a) => a.isLead);
 
   for (const task of candidates) {
     // Only a Lead may take a lead-only task, and no Lead claims pool work, so the
     // worker scan below always finds it starved, and the Lead cannot act on a
     // reroute-decision for work it may not hand to a worker. Give the task itself
-    // to the Lead; while that Lead is unreachable it waits like any other task
-    // whose matching agent is offline.
+    // to a Lead that can run it; while that Lead is unreachable it waits like any
+    // other task whose matching agent is offline.
     if (task.routingAffinity?.leadOnly) {
-      const lead = await getLeadAgent();
-      if (
-        lead &&
-        isAgentEligibleForTask(lead, task) &&
-        (await poolTaskRunsOnHarness(task, lead.harnessProvider ?? lead.provider ?? null))
-      ) {
-        const { agentId } = await resolveLeadOnlyRecoveryAssignment(task, null);
-        if (agentId && (await assignUnassignedTaskPending(task.id, agentId))) {
-          findings.autoAssigned.push({ taskId: task.id, agentId });
+      const { lead, waits } = await leadForPooledLeadOnlyTask(task, leads);
+      if (lead) {
+        if (await assignUnassignedTaskPending(task.id, lead.id)) {
+          findings.autoAssigned.push({ taskId: task.id, agentId: lead.id });
           console.log(
-            `[Heartbeat] Assigned pooled lead-only task ${task.id.slice(0, 8)} to Lead ${agentId.slice(0, 8)}`,
+            `[Heartbeat] Assigned pooled lead-only task ${task.id.slice(0, 8)} to Lead ${lead.id.slice(0, 8)}`,
           );
         }
         continue;
       }
+      if (waits) continue;
     }
 
     let hasEligibleAgent = false;
