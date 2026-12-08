@@ -28,6 +28,8 @@ import {
   useContext,
   useEffect,
   useId,
+  useLayoutEffect,
+  useRef,
   useState,
 } from "react";
 import { Link } from "react-router-dom";
@@ -113,7 +115,18 @@ export const NEW_USE_CASE_HREF = `/sessions?seed=${encodeURIComponent(
   "Help me set up a new use case: what it should do, how often it runs, and where its outputs go.",
 )}`;
 
-function FavoritesView({
+function isElementVisible(el: HTMLButtonElement | null): el is HTMLButtonElement {
+  if (!el) return false;
+  let node: HTMLElement | null = el;
+  while (node) {
+    const style = window.getComputedStyle(node);
+    if (style.display === "none" || style.visibility === "hidden") return false;
+    node = node.parentElement;
+  }
+  return true;
+}
+
+export function FavoritesView({
   className,
   favorites,
   state,
@@ -135,6 +148,30 @@ function FavoritesView({
   compactRail?: boolean;
 }) {
   const railTitleId = useId();
+  const widgetToggleRef = useRef<HTMLButtonElement | null>(null);
+  const compactHeaderToggleRef = useRef<HTMLButtonElement | null>(null);
+  const railToggleRef = useRef<HTMLButtonElement | null>(null);
+  const restoreFocusRef = useRef(false);
+  const handleToggleCollapse = useCallback(() => {
+    restoreFocusRef.current = true;
+    onToggleCollapse?.();
+  }, [onToggleCollapse]);
+
+  // Preserve keyboard focus when collapsing or expanding swaps between HomeWidget
+  // and the slim vertical rail.
+  useLayoutEffect(() => {
+    if (!restoreFocusRef.current) return;
+    restoreFocusRef.current = false;
+    const target =
+      compactRail && collapsed
+        ? isElementVisible(railToggleRef.current)
+          ? railToggleRef.current
+          : isElementVisible(compactHeaderToggleRef.current)
+            ? compactHeaderToggleRef.current
+            : (railToggleRef.current ?? compactHeaderToggleRef.current)
+        : widgetToggleRef.current;
+    target?.focus({ preventScroll: true });
+  }, [compactRail, collapsed]);
   // `null` until the user toggles: `showAll` can resolve after the first render.
   const [toggled, setOpen] = useState<boolean | null>(null);
   const open = toggled ?? showAll;
@@ -181,8 +218,9 @@ function FavoritesView({
       >
         <header className="flex h-11 shrink-0 items-center gap-2 pl-2 pr-3 @5xl/home:hidden">
           <button
+            ref={compactHeaderToggleRef}
             type="button"
-            onClick={onToggleCollapse}
+            onClick={handleToggleCollapse}
             aria-expanded={false}
             aria-labelledby={railTitleId}
             data-slot="button"
@@ -202,8 +240,9 @@ function FavoritesView({
         <Tooltip>
           <TooltipTrigger asChild>
             <button
+              ref={railToggleRef}
               type="button"
-              onClick={onToggleCollapse}
+              onClick={handleToggleCollapse}
               aria-expanded={false}
               aria-label={
                 favorites.length > 0 ? `Expand Favorites (${favorites.length})` : "Expand Favorites"
@@ -236,7 +275,12 @@ function FavoritesView({
         title="Favorites"
         icon={<Star className="size-4 shrink-0 text-muted-foreground" aria-hidden />}
         meta={favorites.length > 0 ? <HomeWidgetCount>{favorites.length}</HomeWidgetCount> : null}
-        collapse={{ id: "favorites", collapsed, onToggle: onToggleCollapse }}
+        collapse={{
+          id: "favorites",
+          collapsed,
+          onToggle: handleToggleCollapse,
+          toggleRef: widgetToggleRef,
+        }}
         action={newUseCaseLink}
         footer={
           hidden > 0 ? (

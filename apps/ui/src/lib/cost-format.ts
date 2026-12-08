@@ -101,3 +101,14 @@ export function formatCost(
   if (typeof precision === "number") return formatUsdFixed(amount, precision);
   return formatAuto(amount);
 }
+
+/**
+ * Format a USD chart axis tick. Sub-cent ticks stay unrounded so low-cost
+ * charts keep distinct gridline labels ($0.0005, $0.00075, $0.001) while
+ * larger values use compact K/M formatting.
+ */
+export function formatCostChartTick(value: number): string {
+  if (!Number.isFinite(value) || value === 0) return "$0";
+  if (value > 0 && value < 0.01) return `$${Number(value.toPrecision(4))}`;
+  return formatCost(value, { precision: "compact" });
+}

@@ -10,7 +10,7 @@ import {
   YAxis,
 } from "recharts";
 import type { SessionCost, UsageSummaryDailyRow, UsageSummaryTotals } from "@/api/types";
-import { formatCost } from "@/lib/cost-format";
+import { formatCost, formatCostChartTick } from "@/lib/cost-format";
 import { rechartsTooltipStyle } from "@/lib/recharts-tooltip-style";
 import { formatCompactNumber, formatDuration } from "@/lib/utils";
 
@@ -184,7 +184,7 @@ export function UsageSummary(props: UsageSummaryProps) {
             />
             <YAxis
               tick={{ fontSize: 10, fill: "var(--color-muted-foreground)" }}
-              tickFormatter={(v) => formatCost(Number(v), { precision: "compact" })}
+              tickFormatter={(v) => formatCostChartTick(Number(v))}
               width={50}
             />
             <Tooltip

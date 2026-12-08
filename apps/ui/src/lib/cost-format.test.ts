@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { formatCost, formatUsdFixed } from "./cost-format";
+import { formatCost, formatCostChartTick, formatUsdFixed } from "./cost-format";
 
 describe("formatCost", () => {
   test("handles null, undefined, NaN, negative, and zero", () => {
@@ -48,5 +48,19 @@ describe("formatUsdFixed", () => {
     expect(formatUsdFixed(1500)).toBe("$1,500.00");
     expect(formatUsdFixed(43332.21)).toBe("$43,332.21");
     expect(formatUsdFixed(1500, 0)).toBe("$1,500");
+  });
+});
+
+describe("formatCostChartTick", () => {
+  test("keeps sub-cent chart ticks distinct and formats larger ticks compactly", () => {
+    expect(formatCostChartTick(0)).toBe("$0");
+    expect(formatCostChartTick(0.00025)).toBe("$0.00025");
+    expect(formatCostChartTick(0.0005)).toBe("$0.0005");
+    expect(formatCostChartTick(0.00075)).toBe("$0.00075");
+    expect(formatCostChartTick(0.001)).toBe("$0.001");
+    expect(formatCostChartTick(0.01)).toBe("$0.010");
+    expect(formatCostChartTick(12)).toBe("$12.0");
+    expect(formatCostChartTick(1500)).toBe("$1.5K");
+    expect(formatCostChartTick(2_500_000)).toBe("$2.5M");
   });
 });
