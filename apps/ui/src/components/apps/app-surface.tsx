@@ -663,6 +663,14 @@ export function AppSurface({
         : null,
     [assembled],
   );
+  // ...and its `sidebarFooter` subtree, a third root at the bottom of the sidebar.
+  const footerSpec = useMemo(
+    () =>
+      assembled.spec && assembled.footerRoot
+        ? { root: assembled.footerRoot, elements: assembled.spec.elements }
+        : null,
+    [assembled],
+  );
 
   // Named queries, each with the route params its `$param` filters need. A
   // query missing one is parked (not executed) and gets an explicit error slot.
@@ -1320,31 +1328,39 @@ export function AppSurface({
     Object.keys(pages).length > 1 &&
     activePageName !== defaultPage &&
     !shellItems?.some((item) => item.name === activePageName);
-  const pageCrumbs = showPageCrumbs ? (
-    <nav
-      aria-label="App pages"
-      className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground"
-      data-testid="app-page-crumbs"
-    >
-      <button
-        type="button"
-        className="truncate hover:text-foreground hover:underline"
-        // Same semantics as `app.navigate` to the default page: history PUSH
-        // (Back returns here), params dropped, only `?mode` carried over.
-        onClick={() =>
-          navigate(
-            `/apps/${encodeURIComponent(app.id)}${
-              modeParam ? `?${new URLSearchParams({ mode: modeParam })}` : ""
-            }`,
-          )
-        }
+  // In the sidebar header the crumbs replace the page title, so they take its size.
+  const crumbsFor = (inShell: boolean) =>
+    showPageCrumbs ? (
+      <nav
+        aria-label="App pages"
+        className={cn(
+          "flex min-w-0 items-center gap-1 text-muted-foreground",
+          inShell ? "shrink-0 text-sm" : "text-xs",
+        )}
+        data-testid="app-page-crumbs"
       >
-        {pages[defaultPage]?.title ?? defaultPage}
-      </button>
-      <ChevronRight className="size-3 shrink-0" />
-      <span className="truncate text-foreground">{activePage?.title ?? activePageName}</span>
-    </nav>
-  ) : null;
+        <button
+          type="button"
+          className="truncate hover:text-foreground hover:underline"
+          // Same semantics as `app.navigate` to the default page: history PUSH
+          // (Back returns here), params dropped, only `?mode` carried over.
+          onClick={() =>
+            navigate(
+              `/apps/${encodeURIComponent(app.id)}${
+                modeParam ? `?${new URLSearchParams({ mode: modeParam })}` : ""
+              }`,
+            )
+          }
+        >
+          {pages[defaultPage]?.title ?? defaultPage}
+        </button>
+        <ChevronRight className="size-3 shrink-0" />
+        <span className={cn("truncate text-foreground", inShell && "font-semibold")}>
+          {activePage?.title ?? activePageName}
+        </span>
+      </nav>
+    ) : null;
+  const pageCrumbs = crumbsFor(false);
 
   const surface = (
     <JsonRenderThemeProvider value={appThemeAttr ?? null}>
@@ -1386,14 +1402,30 @@ export function AppSurface({
                 items={shellItems}
                 activePage={activePageName}
                 onNavigate={(href) => navigate(href)}
-                // The dashboard header names the app in the default view only.
-                appName={mode === "default" ? undefined : app.name}
+                appName={app.name}
+                appDescription={app.description ?? undefined}
+                // The default view has no page header above the canvas: the app's own
+                // controls move into the shell header as icon buttons.
+                appActions={
+                  mode === "default" ? (
+                    <AppHeaderActions
+                      title={app.name}
+                      appIds={[...definitionsByApp.keys()]}
+                      settingsApp={app}
+                    />
+                  ) : null
+                }
                 title={activePage.title ?? activePageName}
                 description={activePage.description}
-                crumbs={pageCrumbs}
+                crumbs={crumbsFor(true) ?? undefined}
                 actions={
                   headerSpec ? (
                     <Renderer spec={headerSpec as never} registry={compiled.registry} />
+                  ) : null
+                }
+                footer={
+                  footerSpec ? (
+                    <Renderer spec={footerSpec as never} registry={compiled.registry} />
                   ) : null
                 }
                 surfaceClass={mode === "default" && !appThemeAttr ? "bg-card" : "bg-background"}
@@ -1439,7 +1471,7 @@ export function AppSurface({
         }}
         onInput={appVersion.markInteraction}
         onClickCapture={appVersion.markInteraction}
-        className="fixed inset-0 z-50 flex flex-col gap-4 overflow-y-auto bg-background p-4"
+        className="app-density fixed inset-0 z-50 flex flex-col gap-4 overflow-y-auto bg-background p-4"
         data-testid="app-runtime"
         data-theme={appThemeAttr}
       >
@@ -1473,7 +1505,10 @@ export function AppSurface({
           </Button>
         </div>
         {shellSurface ?? (
-          <div ref={scrollRef} className="flex flex-col flex-1 min-h-0 gap-4 overflow-y-auto p-4">
+          <div
+            ref={scrollRef}
+            className="app-density flex flex-col flex-1 min-h-0 gap-4 overflow-y-auto p-4"
+          >
             {surface}
           </div>
         )}
@@ -1492,23 +1527,23 @@ export function AppSurface({
       {/* The header (title, open-full/chromeless actions) stays fixed; ONLY
           the app canvas below scrolls. The gear is unconditional: even a
           schema-less app has the per-viewer theme override to offer. */}
-      <PageHeader
-        // A phone folds the actions into one "more" button beside the
-        // description (`PageActions`), so the row stays a single line.
-        title={app.name}
-        // One purpose line per screen: the sidebar header already shows the page's own
-        // description, so the app description (written for the Apps list) steps aside.
-        description={
-          shellSurface && activePage?.description ? undefined : (app.description ?? undefined)
-        }
-        action={
-          <AppHeaderActions
-            title={app.name}
-            appIds={[...definitionsByApp.keys()]}
-            settingsApp={app}
-          />
-        }
-      />
+      {/* A sidebar app names itself in its own sidebar and carries these controls
+          in its header, so only the plain canvas keeps the page header row. */}
+      {shellSurface ? null : (
+        <PageHeader
+          // A phone folds the actions into one "more" button beside the
+          // description (`PageActions`), so the row stays a single line.
+          title={app.name}
+          description={app.description ?? undefined}
+          action={
+            <AppHeaderActions
+              title={app.name}
+              appIds={[...definitionsByApp.keys()]}
+              settingsApp={app}
+            />
+          }
+        />
+      )}
       {/* Bordered, self-scrolling canvas so the app's limits are visible
           against the dashboard chrome. Default view only — full/chromeless
           own the whole viewport and need no frame. */}
@@ -1518,7 +1553,7 @@ export function AppSurface({
         className={cn(
           shellSurface
             ? "flex flex-1 min-h-0 overflow-hidden rounded-lg border border-border"
-            : "flex flex-col flex-1 min-h-0 gap-4 overflow-y-auto rounded-lg border border-border p-4",
+            : "app-density flex flex-col flex-1 min-h-0 gap-4 overflow-y-auto rounded-lg border border-border p-4",
           // Below md the canvas bleeds through `<main>`'s gutter to the screen
           // edges, so a phone gives the app its full width.
           "max-md:-mx-4 max-md:w-[calc(100%+2rem)] max-md:max-w-none max-md:rounded-none max-md:border-x-0",
@@ -1619,20 +1654,26 @@ function AppHeaderActions({
           </>
         }
       >
-        <div className="flex flex-wrap items-center gap-2">
-          <Link to="/apps" className="text-sm text-muted-foreground hover:underline">
-            All apps
-          </Link>
-          <Button asChild variant="outline" size="sm" title="Maximize within the dashboard">
-            <Link to={fullUrl}>
+        {/* Icon-only: these are app chrome, not the app's own actions, so they stay
+            quiet next to the page's buttons. The dashboard breadcrumb links All apps. */}
+        <div className="flex items-center gap-0.5">
+          <Button
+            asChild
+            variant="ghost"
+            size="icon"
+            className="size-8"
+            title="Open full: maximize within the dashboard"
+          >
+            <Link to={fullUrl} aria-label="Open full">
               <Maximize2 className="size-3.5" />
-              Open full
             </Link>
           </Button>
           <Button
-            variant="outline"
-            size="sm"
+            variant="ghost"
+            size="icon"
+            className="size-8"
             title="Copy a header-less URL for embedding this app"
+            aria-label="Copy chromeless link"
             onClick={() => copy(chromelessUrl)}
           >
             {copied ? (
@@ -1640,22 +1681,23 @@ function AppHeaderActions({
             ) : (
               <Copy className="size-3.5" />
             )}
-            {copied ? "Copied" : "Copy chromeless link"}
           </Button>
           <Button
-            variant="outline"
-            size="sm"
+            variant="ghost"
+            size="icon"
+            className="size-8"
             title="Re-read the app definition and re-run every query"
+            aria-label="Refresh app"
             disabled={refreshing}
             onClick={handleRefresh}
           >
             <RefreshCWIcon size={14} className={cn(refreshing && "animate-spin")} />
-            Refresh
           </Button>
           {settingsApp && (
             <Button
-              variant="outline"
+              variant="ghost"
               size="icon"
+              className="size-8"
               aria-label="App settings"
               title="Your settings for this app"
               data-testid="app-settings-open"

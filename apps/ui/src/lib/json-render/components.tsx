@@ -1070,9 +1070,6 @@ function normalizeSelectOptions(options: SelectOption[]): NormalizedSelectOption
   return normalized;
 }
 
-/** Past this many options a Select filters as you type unless told otherwise. */
-const SELECT_SEARCHABLE_AFTER = 8;
-
 function SelectFilterComponent({ props }: { props: SelectFilterProps }) {
   const { state, get, set } = useStateStore();
   const themeAttr = useJsonRenderThemeAttr();
@@ -1082,7 +1079,7 @@ function SelectFilterComponent({ props }: { props: SelectFilterProps }) {
   const clearable = props.clearable ?? true;
 
   const multiple = props.multiple === true;
-  const searchable = props.searchable ?? options.length > SELECT_SEARCHABLE_AFTER;
+  const searchable = props.searchable ?? true;
 
   const stored = getByPath(state, path);
   const value = typeof stored === "string" ? stored : "";
@@ -2583,7 +2580,10 @@ function TableComponent({ props }: { props: TableProps }) {
           )}
           columnSizing="flex"
           pagination={paginated}
-          rowHeight={props.density === "compact" ? 34 : undefined}
+          // Apps default to 34px rows (the dashboard's 42px only on `density: "comfortable"`).
+          rowHeight={
+            props.density === "comfortable" ? undefined : props.density === "compact" ? 30 : 34
+          }
           cellFocus={rowActions.length > 0 || hasRowClick}
           onCellKeyDown={rowActions.length > 0 || hasRowClick ? onCellKeyDown : undefined}
         />
@@ -2995,15 +2995,16 @@ function FormComponent({ props }: { props: FormProps }) {
 
   return (
     <form
-      // Capped at ~640px: a text input stretched across a 1400px canvas is hard to scan.
-      className="flex w-full max-w-2xl flex-col gap-4"
+      // Two columns from 768px: short fields pair up, multi-line and file fields
+      // span the row. Capped at ~900px so a pair never stretches across a wide canvas.
+      className="grid w-full max-w-4xl grid-cols-1 gap-x-4 gap-y-3 md:grid-cols-2"
       data-testid="json-render-form"
       onSubmit={(event) => {
         event.preventDefault();
         void submit();
       }}
     >
-      {props.title ? <h3 className={headingClass.h3}>{props.title}</h3> : null}
+      {props.title ? <h3 className={cn(headingClass.h3, "md:col-span-2")}>{props.title}</h3> : null}
       {fields.map((field) => {
         const inputId = `form-${props.id}-${field.name}`;
         const value = readField(field.name);
@@ -3014,6 +3015,12 @@ function FormComponent({ props }: { props: FormProps }) {
             label={field.label ?? field.name}
             htmlFor={inputId}
             required={field.required}
+            className={cn(
+              "min-w-0",
+              (field.span === "full" ||
+                (field.span !== "half" && (kind === "text" || kind === "file"))) &&
+                "md:col-span-2",
+            )}
           >
             {kind === "file" ? (
               <FormFileField
@@ -3043,21 +3050,15 @@ function FormComponent({ props }: { props: FormProps }) {
                 onCheckedChange={(checked) => set(`${basePath}/${field.name}`, checked)}
               />
             ) : kind === "enum" ? (
-              <Select
+              <SearchableSelect
+                id={inputId}
                 value={value === undefined || value === null ? "" : String(value)}
-                onValueChange={(next) => set(`${basePath}/${field.name}`, next)}
-              >
-                <SelectTrigger id={inputId} className="w-full">
-                  <SelectValue placeholder={field.placeholder ?? "Select…"} />
-                </SelectTrigger>
-                <SelectContent {...themeAttr}>
-                  {(field.options ?? []).map((option) => (
-                    <SelectItem key={option} value={option}>
-                      {option}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+                onChange={(next) => set(`${basePath}/${field.name}`, next)}
+                options={(field.options ?? []).map((option) => ({ value: option, label: option }))}
+                placeholder={field.placeholder ?? "Select…"}
+                contentAttrs={themeAttr}
+                triggerClassName="w-full min-w-0"
+              />
             ) : (
               <Input
                 id={inputId}
@@ -3071,11 +3072,11 @@ function FormComponent({ props }: { props: FormProps }) {
         );
       })}
       {validationError || submitError ? (
-        <AlertCallout tone="error" icon={AlertCircle}>
+        <AlertCallout tone="error" icon={AlertCircle} className="md:col-span-2">
           {validationError ?? submitError}
         </AlertCallout>
       ) : null}
-      <div>
+      <div className="md:col-span-2">
         <Button type="submit" disabled={submitting || blockedByConnection}>
           {submitting ? <Spinner className="size-3.5" /> : null}
           {props.submitLabel ?? "Submit"}
@@ -4373,12 +4374,22 @@ export const swarmComponents: Components<typeof swarmCatalog> = {
   },
   // App cards use 16px padding and a 12px header gap, not the dashboard card's 24px:
   // an app page holds many cards, and 24px around small content reads as empty.
+  // The title is body-size semibold: it labels the content, it is not a page heading.
   Card: ({ props, children }) => (
-    <UiCard className="gap-3 py-4">
+    <UiCard
+      className={cn(
+        "gap-3 py-4",
+        // Sticky inside the scrolling canvas; self-start so a grid cell does not stretch it.
+        props.sticky &&
+          "md:sticky md:top-0 md:max-h-[calc(100dvh-8rem)] md:w-full md:self-start md:overflow-y-auto",
+      )}
+    >
       {(props.title || props.description) && (
         <CardHeader className="gap-1 px-4">
-          {props.title && <CardTitle>{props.title}</CardTitle>}
-          {props.description && <CardDescription>{props.description}</CardDescription>}
+          {props.title && <CardTitle className="text-sm">{props.title}</CardTitle>}
+          {props.description && (
+            <CardDescription className="text-xs">{props.description}</CardDescription>
+          )}
         </CardHeader>
       )}
       <CardContent className="px-4">{children}</CardContent>

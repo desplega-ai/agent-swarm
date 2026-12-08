@@ -1,13 +1,13 @@
 /**
- * App shell for `layout: "sidebar"` swarm apps: a left sidebar listing the
- * app's pages and a fixed page header (title, description, actions slot)
- * over the scrolling page body. Below `md` the sidebar folds into a menu
+ * App shell for `layout: "sidebar"` swarm apps: a left sidebar (app name, the
+ * app's pages, an optional footer element) and a one-line page header (title
+ * or crumbs, description, page and app actions) over the scrolling page body. Below `md` the sidebar folds into a menu
  * button in the header. The runtime (`app-surface.tsx`) owns routing; this
  * file is layout only.
  */
 
 import { LayoutGrid, Menu } from "lucide-react";
-import type { ReactNode, Ref } from "react";
+import { type ReactNode, type Ref, useRef } from "react";
 import type { AppPageDef } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import {
@@ -67,10 +67,13 @@ export function AppShell({
   activePage,
   onNavigate,
   appName,
+  appDescription,
+  appActions,
   title,
   description,
   crumbs,
   actions,
+  footer,
   surfaceClass,
   scrollRef,
   children,
@@ -78,26 +81,39 @@ export function AppShell({
   items: ShellNavItem[];
   activePage: string;
   onNavigate: (href: string) => void;
-  /** Shown atop the sidebar where the dashboard header is absent (full, chromeless). */
-  appName?: string;
+  /** Named atop the sidebar (and above the page title on phones, where the sidebar folds). */
+  appName: string;
+  appDescription?: string;
+  /** App-level controls (open full, copy link, refresh, settings), right of the page actions. */
+  appActions?: ReactNode;
   title: string;
   description?: string;
+  /** Crumbs for a page the sidebar does not list; they end with the page title and replace it. */
   crumbs?: ReactNode;
   actions?: ReactNode;
+  /** The page's `sidebarFooter` element, pinned to the bottom of the sidebar. */
+  footer?: ReactNode;
   /** Background of the canvas, repeated on the header. */
   surfaceClass: string;
   scrollRef?: Ref<HTMLDivElement>;
   children: ReactNode;
 }) {
   const themeAttr = useJsonRenderThemeAttr();
+  // A page the sidebar does not list (a detail page) keeps the item the viewer
+  // came from highlighted, else the first item, so the sidebar never goes blank.
+  const lastListed = useRef<string | undefined>(undefined);
+  if (items.some((item) => item.name === activePage)) lastListed.current = activePage;
+  const highlighted = items.some((item) => item.name === activePage)
+    ? activePage
+    : (lastListed.current ?? items[0]?.name);
   const link = (item: ShellNavItem, className: string) => {
     const Icon = catalogIcon(item.icon) ?? LayoutGrid;
-    const active = item.name === activePage;
+    const active = item.name === highlighted;
     return (
       <a
         key={item.name}
         href={item.href}
-        aria-current={active ? "page" : undefined}
+        aria-current={item.name === activePage ? "page" : undefined}
         onClick={(event) => {
           // Plain click routes in-app; modified clicks keep the browser's new-tab behavior.
           if (!isPlainLeftClick(event)) return;
@@ -107,7 +123,7 @@ export function AppShell({
         className={cn(
           className,
           active
-            ? "bg-muted font-medium text-foreground"
+            ? "bg-accent font-medium text-foreground shadow-[inset_2px_0_0_var(--color-primary)]"
             : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
         )}
       >
@@ -118,28 +134,40 @@ export function AppShell({
   };
 
   return (
-    <div className="flex min-h-0 flex-1" data-testid="app-shell">
+    <div className="app-density flex min-h-0 min-w-0 flex-1" data-testid="app-shell">
       <nav
         aria-label="App pages"
-        className="hidden w-56 shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-border p-2 md:flex"
+        className="hidden w-[15rem] shrink-0 flex-col border-r border-border md:flex"
         data-testid="app-shell-sidebar"
       >
-        {appName ? (
-          <p className="truncate px-2 pt-1 pb-2 text-sm font-semibold">{appName}</p>
+        <div className="border-b border-border px-4 py-3" data-testid="app-shell-app">
+          <p className="truncate text-sm font-semibold">{appName}</p>
+          {appDescription ? (
+            <p className="line-clamp-2 text-xs text-muted-foreground" title={appDescription}>
+              {appDescription}
+            </p>
+          ) : null}
+        </div>
+        <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto p-2">
+          {items.map((item) =>
+            link(item, "flex items-center gap-2 rounded-md px-2 py-1.5 text-sm transition-colors"),
+          )}
+        </div>
+        {footer ? (
+          <div className="border-t border-border p-3" data-testid="app-shell-sidebar-footer">
+            {footer}
+          </div>
         ) : null}
-        {items.map((item) =>
-          link(item, "flex items-center gap-2 rounded-md px-2 py-1.5 text-sm transition-colors"),
-        )}
       </nav>
       <div className="flex min-w-0 flex-1 flex-col">
         <header
           className={cn(
-            "flex shrink-0 items-start justify-between gap-3 border-b border-border px-4 py-3",
+            "flex min-h-11 shrink-0 items-center justify-between gap-3 border-b border-border px-4 py-2",
             surfaceClass,
           )}
           data-testid="app-shell-header"
         >
-          <div className="flex min-w-0 items-start gap-2">
+          <div className="flex min-w-0 items-center gap-2">
             {items.length > 0 ? (
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
@@ -159,7 +187,7 @@ export function AppShell({
                       <DropdownMenuItem
                         key={item.name}
                         onSelect={() => onNavigate(item.href)}
-                        className={cn(item.name === activePage && "bg-muted font-medium")}
+                        className={cn(item.name === highlighted && "bg-muted font-medium")}
                         aria-current={item.name === activePage ? "page" : undefined}
                       >
                         <Icon aria-hidden className="size-4" />
@@ -170,15 +198,23 @@ export function AppShell({
                 </DropdownMenuContent>
               </DropdownMenu>
             ) : null}
-            <div className="min-w-0">
-              {crumbs}
-              <h2 className="truncate text-base font-semibold leading-8">{title}</h2>
-              {description ? <p className="text-xs text-muted-foreground">{description}</p> : null}
+            <div className="flex min-w-0 flex-col gap-x-3 md:flex-row md:items-baseline">
+              <p className="truncate text-xs text-muted-foreground md:hidden">{appName}</p>
+              {crumbs ?? <h2 className="shrink-0 truncate text-sm font-semibold">{title}</h2>}
+              {description ? (
+                <p className="truncate text-xs text-muted-foreground" title={description}>
+                  {description}
+                </p>
+              ) : null}
             </div>
           </div>
-          {actions ? (
+          {actions || appActions ? (
             <div className="flex shrink-0 items-center gap-2" data-testid="app-shell-actions">
               {actions}
+              {actions && appActions ? (
+                <span aria-hidden className="hidden h-5 w-px bg-border md:block" />
+              ) : null}
+              {appActions}
             </div>
           ) : null}
         </header>

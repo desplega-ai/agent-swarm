@@ -4458,6 +4458,8 @@ export interface AppPageDef {
   description?: string;
   /** Sidebar layout: element key rendered in the sticky header's actions slot. */
   headerActions?: string;
+  /** Sidebar layout: element key pinned to the bottom of the sidebar (desktop). */
+  sidebarFooter?: string;
   /** Sidebar layout: `false` leaves the page out of the sidebar. */
   nav?: boolean;
   /** Page-local state: initial values, read and written at `/local/<name>`. */

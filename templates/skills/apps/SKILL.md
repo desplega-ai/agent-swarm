@@ -497,15 +497,16 @@ Saved scripts use the generated SDK name `ctx.swarm.app_query({ appId, query, pa
 
 Drawer variant: declare a route param on the containing page, set the Drawer `props.param` to that literal param name, and use the same `app.navigate` shape targeting that page with the row id assigned to the Drawer's param. The Drawer then opens from route state without a separate action contract.
 
-App shell (`layout: "sidebar"` at the top level of the definition): every page renders inside a left sidebar that lists the app's pages and a sticky page header. Per page:
+App shell (`layout: "sidebar"` at the top level of the definition): every page renders inside a left sidebar (the app name and description on top, then the app's pages) and a one-line sticky page header. Per page:
 
 - `title`: the sidebar label and the header heading (defaults to the page name).
 - `icon`: one catalog icon name (the list under Component catalog) before the sidebar label; unknown names are rejected.
-- `description`: one line under the header title (at most 280 characters).
+- `description`: one muted line next to the header title (at most 280 characters). The header already shows `title` and `description`, so the page body starts with its content, not a `Heading` that repeats the title.
 - `headerActions`: the key of one element of this page, rendered in the header's actions slot (right side), e.g. a Refresh `Button` with `on.press: [{ "action": "app.refresh" }]` or a row `Stack` of buttons. It is a second root: it must exist in the page's `elements` and must NOT also be reachable from `root`. It shares the page's state and actions.
+- `sidebarFooter`: the key of one element of this page, pinned to the bottom of the sidebar on desktop (a sprint or SLA `Progress`, a status line, a short `Text`). Same rules as `headerActions`: it must exist in `elements` and not be reachable from `root`. To show the same footer on every page, give each page the element (or an `ElementRef`).
 - `nav: false`: leave the page out of the sidebar. Pages with a `required` param never list (they cannot open without it); open them with `app.navigate`.
 
-The sidebar lists pages in definition order and marks the current one. Below 768px it folds into a menu button at the left of the header. Crumbs back to the default page show in the header only on pages the sidebar does not list. The shell renders in every view mode: inside the bordered canvas (default view, under the dashboard header that names the app), under the slim bar in `?mode=full`, and as the whole viewport in `?mode=chromeless`, where the sidebar also shows the app name (it is the only navigation inside an iframe). `headerActions` and `nav` without `layout: "sidebar"` are rejected; `icon` and `description` are accepted and unused.
+The sidebar lists the default page first, then the rest in definition order, and marks the current one. On a page it does not list (a detail page), the item the viewer came from stays marked, and the header shows crumbs ("Epics › Epic") in place of the title. Below 768px the sidebar folds into a menu button at the left of the header. The shell renders in every view mode: inside the bordered canvas (default view, where the app's own controls sit as icon buttons at the right of the header), under the slim bar in `?mode=full`, and as the whole viewport in `?mode=chromeless`. `headerActions`, `sidebarFooter` and `nav` without `layout: "sidebar"` are rejected; `icon` and `description` are accepted and unused.
 
 ```json
 {
@@ -888,6 +889,8 @@ SearchInput, Select, NumberInput, Chips, and Tree are client-side controls: each
 
 Most people read apps on a laptop. Build for 1440px first, then check 375px.
 
+From 768px the app canvas runs on a dense scale: 13px body text, a spacing unit a fifth tighter than the dashboard's, 34px table rows. Design for it: a 1440px screen holds the key numbers, a filter row and 15+ table rows without scrolling. Phones keep the full-size scale.
+
 - One purpose line per screen. The app `description` is for the Apps list. On a page, use the page `description` (sidebar layout) or one `Text` lede, never both, and never restate the app description.
 - Each page has one primary object (a table, chart or log) that fills the width. Secondary detail goes in a `Drawer`, `Tabs` or a collapsible `Section`, not a second column of unequal length.
 - Numbers: `Metric` tiles only for numbers someone tracks over time, ideally with a `sparkline`, at most 4 per page. A count under ~5, or a count that only splits a table, goes in the table's filter chips or a `Text` line, not a tile. No tile strip on a detail page.
@@ -895,7 +898,9 @@ Most people read apps on a laptop. Build for 1440px first, then check 375px.
 - Logs, timelines and long tables scroll inside their own pane: chain `fill` from the root `Stack` so filters stay pinned.
 - Navigation: `layout: "sidebar"` only from 4 pages up; fewer pages use `Tabs` or links in the page. List pages in workflow order, overview first.
 - Tables: set `mobileFields` so the phone card list leads with the column people scan for. Pin the id and actions columns, and use `truncate: "middle"` for ids and paths. Leave the main text column without a `width` so it fills the row. Never show raw JSON in a column: project it to 2-3 named values.
-- Forms: a one-field "add" form fits inline or in a `Dialog`; a longer form gets its own `Card` without a description.
+- Forms: a one-field "add" form fits inline or in a `Dialog`; a longer form gets its own `Card` without a description. A `Form` lays out two columns on desktop: order fields so related short fields pair up (name and owner, start and end date, kind and mode), and keep `text` fields (full row) for prose. Use `span` to override. Long help belongs in the field `placeholder` or a side `Card`, not in the label. `enum` fields and `Select` are searchable by default; set `searchable: false` only for 2-3 options that read better as a plain dropdown (or use `Chips`).
+- Side panels: a short card next to a long table or log (recent activity, a summary, a legend) sets `sticky: true`, so it stays in view while the table scrolls.
+- Card titles are labels (body size, semibold), not headings. Put a `Heading` above a group of cards only when the page has several groups.
 - Copy: headings are labels, in sentence case. A button names its action ("Run tick now", not "Submit"). Every Table and list has an `emptyState` that says what fills it.
 - Restraint: a tone means a status, never decoration. One filled (default variant) button per view; the rest `outline` or `secondary`. No Card inside a Card.
 - A `PageFrame` page follows the Taste baseline of the `pages` skill, sized with container query units (see Gotchas).

@@ -1934,7 +1934,7 @@ function dateRangePropIssues(
 
 /**
  * Sidebar-layout page metadata: `icon` from the catalog icon set, and
- * `headerActions` / `nav` only where the sidebar layout renders them.
+ * `headerActions` / `sidebarFooter` / `nav` only where the sidebar layout renders them.
  */
 export function shellDefinitionIssues(
   definition: AppDefinition,
@@ -1949,7 +1949,7 @@ export function shellDefinitionIssues(
       issues.push(issue(appendPath(pagePath, "icon"), `unknown icon "${page.icon}"`));
     }
     if (!sidebar) {
-      for (const key of ["headerActions", "nav"] as const) {
+      for (const key of ["headerActions", "sidebarFooter", "nav"] as const) {
         if (page[key] !== undefined) {
           issues.push(
             issue(
@@ -2589,17 +2589,19 @@ export function validatePage(
     }
   };
   if (typeof root === "string") markReachable(root);
-  // The sidebar layout renders `headerActions` as a second root in the sticky
-  // page header, so its subtree is reachable too, but never also from `root`.
-  const headerActions = pageName ? definition.pages[pageName]?.headerActions : undefined;
-  if (headerActions !== undefined) {
-    const headerPath = appendPath(pagePath, "headerActions");
-    if (!Object.hasOwn(elements, headerActions)) {
-      issues.push(issue(headerPath, `element "${headerActions}" not found`));
-    } else if (reachable.has(headerActions)) {
-      issues.push(issue(headerPath, `element "${headerActions}" is already rendered from root`));
+  // The sidebar layout renders `headerActions` (sticky page header) and
+  // `sidebarFooter` (sidebar bottom) as extra roots, so their subtrees are
+  // reachable too, but never also from `root`.
+  for (const key of ["headerActions", "sidebarFooter"] as const) {
+    const extraRoot = pageName ? definition.pages[pageName]?.[key] : undefined;
+    if (extraRoot === undefined) continue;
+    const extraPath = appendPath(pagePath, key);
+    if (!Object.hasOwn(elements, extraRoot)) {
+      issues.push(issue(extraPath, `element "${extraRoot}" not found`));
+    } else if (reachable.has(extraRoot)) {
+      issues.push(issue(extraPath, `element "${extraRoot}" is already rendered from root`));
     } else {
-      markReachable(headerActions);
+      markReachable(extraRoot);
     }
   }
   for (const elementId of Object.keys(elements)) {

@@ -130,3 +130,36 @@ test("shellNavItems lists the default page first, then definition order", () => 
     "workflows",
   ]);
 });
+
+test("layout: sidebar names the app, pins the page's sidebarFooter, keeps a nav item lit on a detail page", async () => {
+  const text = (content: string) => ({ type: "Text", props: { content } });
+  const definition = {
+    layout: "sidebar",
+    defaultPage: "home",
+    pages: {
+      home: {
+        title: "Home",
+        root: "t",
+        sidebarFooter: "foot",
+        elements: { t: text("home body"), foot: text("Footer text") },
+      },
+      detail: { title: "Detail", nav: false, root: "t", elements: { t: text("detail body") } },
+    },
+  };
+  const home = await mountApp(definition);
+  const sidebar = home.querySelector('[data-testid="app-shell-sidebar"]');
+  expect(sidebar?.querySelector('[data-testid="app-shell-app"]')?.textContent).toContain("Factory");
+  expect(sidebar?.querySelector('[data-testid="app-shell-sidebar-footer"]')?.textContent).toContain(
+    "Footer text",
+  );
+
+  const detail = await mountApp(definition, { pageName: "detail" });
+  // The detail page is not listed, so the default page stays highlighted...
+  expect(detail.querySelector('[data-testid="app-shell-sidebar"] a.bg-accent')?.textContent).toBe(
+    "Home",
+  );
+  // ...and the header shows "Home › Detail" crumbs instead of a second "Detail" title.
+  const header = detail.querySelector('[data-testid="app-shell-header"]');
+  expect(header?.querySelector('[data-testid="app-page-crumbs"]')?.textContent).toContain("Detail");
+  expect(header?.querySelector("h2")).toBeNull();
+});

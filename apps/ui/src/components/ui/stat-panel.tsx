@@ -138,8 +138,10 @@ export function StatPanel({
             </p>
             <p
               className={cn(
-                "text-lg font-semibold",
-                compact && "leading-snug tabular-nums",
+                // App tiles: a word value ("active") at 18px reads as a heading, not a number.
+                compact
+                  ? "text-base leading-snug font-semibold tabular-nums"
+                  : "text-lg font-semibold",
                 colorValue && t.valueText ? t.valueText : null,
               )}
             >
