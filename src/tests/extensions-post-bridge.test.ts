@@ -559,6 +559,47 @@ describe("extension post bridge: new events", () => {
           author: "grace@acme.com",
         },
       },
+      {
+        // Payload copied from the check_run case in src/github/workflow-events.ts.
+        name: "github.check_run.completed",
+        data: {
+          repo: "acme/api",
+          name: "ci / test",
+          headSha: "abc123",
+          conclusion: "failure",
+          pullRequests: [7, 8],
+        },
+        expected: {
+          provider: "github",
+          kind: "check_run",
+          action: "completed",
+          repo: "acme/api",
+          title: "ci / test",
+          conclusion: "failure",
+          headSha: "abc123",
+          pullRequests: [7, 8],
+        },
+      },
+      {
+        // A check run still in progress has a null conclusion.
+        name: "github.check_run.created",
+        data: {
+          repo: "acme/api",
+          name: "ci / test",
+          headSha: "abc123",
+          conclusion: null,
+          pullRequests: [],
+        },
+        expected: {
+          provider: "github",
+          kind: "check_run",
+          action: "created",
+          repo: "acme/api",
+          title: "ci / test",
+          headSha: "abc123",
+          pullRequests: [],
+        },
+      },
     ];
 
     for (const { name, data, expected } of cases) {
@@ -575,7 +616,7 @@ describe("extension post bridge: new events", () => {
 
     test("names outside the provider and kind lists are ignored", async () => {
       await registerCapture("capture");
-      workflowEventBus.emit("github.check_run.completed", { repo: "acme/api" });
+      workflowEventBus.emit("github.check_suite.completed", { repo: "acme/api" });
       workflowEventBus.emit("github.pull_request", { repo: "acme/api" });
       workflowEventBus.emit("githubx.pull_request.opened", { repo: "acme/api" });
       workflowEventBus.emit("github.pull_request.opened", { number: 7 });

@@ -317,6 +317,7 @@ const VCS_KINDS: ReadonlySet<string> = new Set<VcsEventKind>([
   "note",
   "pull_request_review",
   "pipeline",
+  "check_run",
 ]);
 const VCS_PREFIXES = [...VCS_PROVIDERS].map((provider) => `${provider}.`);
 
@@ -334,19 +335,27 @@ async function bridgeVcsEvent(name: string, data: unknown): Promise<void> {
   const repo = text(source.repo);
   if (!parsed || !repo) return;
   const body = source.body;
+  const pullRequests = source.pullRequests;
   await dispatchPost(
     "post.vcs.event",
     compact<VcsEvent>({
       ...parsed,
       repo,
       number: count(source.number),
-      title: text(source.title),
+      // A check run has no title; its name stands in.
+      title: text(source.title) ?? text(source.name),
       body: typeof body === "string" || body === null ? body : undefined,
       author: text(source.user_login),
       url: text(source.html_url),
       merged: typeof source.merged === "boolean" ? source.merged : undefined,
       changedFiles: count(source.changed_files),
       reviewState: text(source.state),
+      conclusion: text(source.conclusion),
+      headSha: text(source.headSha),
+      pullRequests:
+        Array.isArray(pullRequests) && pullRequests.every((n) => typeof n === "number")
+          ? pullRequests
+          : undefined,
     }),
   );
 }
