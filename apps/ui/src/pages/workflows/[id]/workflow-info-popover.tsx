@@ -27,7 +27,7 @@ export function WorkflowInfoPopover({
 }: WorkflowInfoPopoverProps) {
   const [popoverOpen, setPopoverOpen] = useState(false);
   const [tooltipOpen, setTooltipOpen] = useState(false);
-  const suppressTooltipRef = useRef(false);
+  const suppressFocusTooltipRef = useRef(false);
 
   const trimmedDescription = description?.trim() || undefined;
   const hasMeta = Boolean(createdByAgentId || dir || vcsRepo);
@@ -37,19 +37,25 @@ export function WorkflowInfoPopover({
 
   const handlePopoverOpenChange = (next: boolean) => {
     if (!next) {
-      suppressTooltipRef.current = true;
       setTooltipOpen(false);
     }
     setPopoverOpen(next);
   };
 
+  const handleCloseAutoFocus = () => {
+    // Only suppress the synchronous focus-return tooltip fired when the popover
+    // returns focus to its trigger (e.g. Escape). Clear on the next microtask so
+    // dismissing via outside click never eats the next hover preview.
+    suppressFocusTooltipRef.current = true;
+    queueMicrotask(() => {
+      suppressFocusTooltipRef.current = false;
+    });
+  };
+
   const handleTooltipOpenChange = (next: boolean) => {
-    if (next && suppressTooltipRef.current) {
-      suppressTooltipRef.current = false;
+    if (next && suppressFocusTooltipRef.current) {
+      suppressFocusTooltipRef.current = false;
       return;
-    }
-    if (!next) {
-      suppressTooltipRef.current = false;
     }
     setTooltipOpen(next);
   };
@@ -70,6 +76,9 @@ export function WorkflowInfoPopover({
               aria-label="Workflow details"
               aria-expanded={popoverOpen}
               data-testid="workflow-info-trigger"
+              onPointerEnter={() => {
+                suppressFocusTooltipRef.current = false;
+              }}
               className="shrink-0 text-muted-foreground hover:text-foreground"
             >
               <Info className="h-4 w-4" />
@@ -86,6 +95,7 @@ export function WorkflowInfoPopover({
       </Tooltip>
       <PopoverContent
         align="start"
+        onCloseAutoFocus={handleCloseAutoFocus}
         className="w-96 max-w-[calc(100vw-2rem)] space-y-3 p-4"
         data-testid="workflow-info-popover"
       >

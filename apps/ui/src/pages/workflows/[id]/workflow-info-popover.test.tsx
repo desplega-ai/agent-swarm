@@ -120,4 +120,47 @@ describe("WorkflowInfoPopover", () => {
     expect(popover?.textContent).toContain("Created by");
     expect(popover?.textContent).toContain("lead-bot");
   });
+
+  test("shows the hover tooltip on the first hover after clicking outside to dismiss", async () => {
+    await mount(
+      <div>
+        <h1>Workflow heading</h1>
+        <WorkflowInfoPopover description="Triages pull requests and runs QA." />
+      </div>,
+    );
+
+    const trigger = document.querySelector<HTMLButtonElement>(
+      '[data-testid="workflow-info-trigger"]',
+    );
+    const heading = document.querySelector("h1");
+    expect(trigger).not.toBeNull();
+    expect(heading).not.toBeNull();
+
+    // Open popover by clicking trigger.
+    await act(async () => {
+      trigger?.click();
+    });
+    expect(document.querySelector('[data-testid="workflow-info-popover"]')).not.toBeNull();
+
+    // Dismiss by clicking outside on the page heading.
+    await act(async () => {
+      heading?.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true }));
+      heading?.click();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(document.querySelector('[data-testid="workflow-info-popover"]')).toBeNull();
+
+    // Hovering the trigger once should open the tooltip preview immediately.
+    await act(async () => {
+      trigger?.dispatchEvent(
+        new PointerEvent("pointerenter", { bubbles: true, pointerType: "mouse" }),
+      );
+      trigger?.dispatchEvent(
+        new PointerEvent("pointermove", { bubbles: true, pointerType: "mouse" }),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    const tooltip = document.querySelector('[data-slot="tooltip-content"]');
+    expect(tooltip?.textContent).toContain("Triages pull requests and runs QA.");
+  });
 });
