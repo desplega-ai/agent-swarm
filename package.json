@@ -198,7 +198,7 @@
     "seed:scripts": "bun scripts/seed-scripts.ts"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.9",
+    "@biomejs/biome": "^2.3.10",
     "@desplega.ai/slack-mock": "^0.8.0",
     "@desplega/model-catalog": "workspace:*",
     "@desplega/model-routing": "workspace:*",
