@@ -8,6 +8,7 @@ import type {
   CreateTaskOptions,
   SteeringSource,
   SteerMode,
+  WorkflowRunStatus,
 } from "../types";
 
 export type Runtime = "api" | "worker";
@@ -375,6 +376,27 @@ export interface TaskProgressEvent extends TaskEvent {
   progress: string;
 }
 
+export interface TaskSkippedEvent extends TaskEvent {
+  /** Why the task was skipped. */
+  reason: string;
+}
+
+/** A finished task was reopened in place. `task` is the reopened row. */
+export interface TaskReopenedEvent extends TaskEvent {
+  previousStatus: AgentTask["status"];
+  previousAgentId?: string;
+  previousFailureReason?: string;
+  /** The reason given for the reopen. */
+  reason?: string;
+}
+
+/** A workflow run, top-level or child, turned terminal. */
+export interface WorkflowRunFinishedEvent {
+  runId: string;
+  workflowId: string;
+  status: Exclude<WorkflowRunStatus, "running" | "waiting">;
+}
+
 export interface SlackMessageEvent {
   channelId: string;
   userId: string;
@@ -464,7 +486,9 @@ export type VcsEventKind =
   | "issue_comment"
   | "note"
   | "pull_request_review"
-  | "pipeline";
+  | "pipeline"
+  | "check_run"
+  | "work_item";
 
 /**
  * A webhook event from a connected code host. `action` is the provider's own
@@ -476,11 +500,19 @@ export interface VcsEvent {
   provider: VcsProvider;
   kind: VcsEventKind;
   action: string;
-  /** `owner/name` on GitHub and GitLab, `workspace/repo_slug` on Bitbucket, the repository URL on Azure DevOps. */
+  /**
+   * `owner/name` on GitHub and GitLab, `workspace/repo_slug` on Bitbucket, the repository URL on
+   * Azure DevOps, or the project name for an Azure DevOps work item.
+   */
   repo: string;
-  /** The PR, merge request, or issue number. Absent for a pipeline outside a merge request. */
+  /**
+   * The PR, merge request, issue, or work item number. Absent for a pipeline outside a merge
+   * request and for a check run.
+   */
   number?: number;
+  /** The title, or the check name on a check run. */
   title?: string;
+  /** The PR or issue body, or the comment text on an Azure DevOps work item comment. */
   body?: string | null;
   /** Login of the user behind the event. Set for pull requests, merge requests, and Azure DevOps comments. */
   author?: string;
@@ -489,6 +521,12 @@ export interface VcsEvent {
   changedFiles?: number;
   /** The review verdict, on a pull request review. */
   reviewState?: string;
+  /** Check run only: the conclusion once completed, such as `success` or `failure`. */
+  conclusion?: string;
+  /** Check run only: the commit the check ran on. */
+  headSha?: string;
+  /** Check run only: the open pull request numbers on that commit. */
+  pullRequests?: number[];
 }
 
 export interface ToolCallCompletedEvent extends ToolCallEvent {
@@ -546,6 +584,10 @@ export interface SwarmEventMap {
   "post.task.cancelled": { event: TaskEvent; modify: never; result: void };
   "post.task.superseded": { event: TaskSupersededEvent; modify: never; result: void };
   "post.task.progress": { event: TaskProgressEvent; modify: never; result: void };
+  "post.task.skipped": { event: TaskSkippedEvent; modify: never; result: void };
+  "post.task.reopened": { event: TaskReopenedEvent; modify: never; result: void };
+  "post.task.unassigned": { event: TaskEvent; modify: never; result: void };
+  "post.workflow.runFinished": { event: WorkflowRunFinishedEvent; modify: never; result: void };
   "post.slack.message": { event: SlackMessageEvent; modify: never; result: void };
   "post.chat.message": { event: ChatMessageEvent; modify: never; result: void };
   "post.approval.resolved": { event: ApprovalResolvedEvent; modify: never; result: void };

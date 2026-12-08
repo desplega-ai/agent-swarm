@@ -183,6 +183,9 @@ export function runContext(event: keyof SwarmEventMap, payload: unknown): RunCon
     case "post.approval.resolved":
       subject = `approval ${stringField(payload, "requestId") ?? "?"}: ${stringField(payload, "status") ?? "?"}`;
       break;
+    case "post.workflow.runFinished":
+      subject = `workflow run ${stringField(payload, "runId") ?? "?"}: ${stringField(payload, "status") ?? "?"}`;
+      break;
     case "post.task.budgetRefused":
       agentId = stringField(payload, "agentId");
       subject = `task ${stringField(payload, "task", "id") ?? "?"}: ${stringField(payload, "cause") ?? "?"} budget`;

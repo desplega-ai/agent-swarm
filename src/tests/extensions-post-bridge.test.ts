@@ -35,6 +35,10 @@ const NEW_EVENTS = [
   "post.kapso.message",
   "post.chat.message",
   "post.vcs.event",
+  "post.task.skipped",
+  "post.task.reopened",
+  "post.task.unassigned",
+  "post.workflow.runFinished",
 ] as const satisfies readonly (keyof SwarmEventMap)[];
 
 type Received = { extension: string; event: string; payload: unknown };
@@ -387,10 +391,13 @@ describe("extension post bridge: new events", () => {
 
   describe("post.vcs.event", () => {
     // Payloads copied from the emit sites in src/http/webhooks.ts.
+    type Payload = Record<string, unknown>;
+    // Task events read the task row by id, so their payloads are built from a fresh task.
     const cases: {
       name: string;
-      data: Record<string, unknown>;
-      expected: Record<string, unknown>;
+      event?: (typeof NEW_EVENTS)[number];
+      data: Payload | ((taskId: string) => Payload);
+      expected: Payload | ((taskId: string) => Payload);
     }[] = [
       {
         name: "github.pull_request.opened",
@@ -559,23 +566,168 @@ describe("extension post bridge: new events", () => {
           author: "grace@acme.com",
         },
       },
+      {
+        // Payload copied from the check_run case in src/github/workflow-events.ts.
+        name: "github.check_run.completed",
+        data: {
+          repo: "acme/api",
+          name: "ci / test",
+          headSha: "abc123",
+          conclusion: "failure",
+          pullRequests: [7, 8],
+        },
+        expected: {
+          provider: "github",
+          kind: "check_run",
+          action: "completed",
+          repo: "acme/api",
+          title: "ci / test",
+          conclusion: "failure",
+          headSha: "abc123",
+          pullRequests: [7, 8],
+        },
+      },
+      {
+        // A check run still in progress has a null conclusion.
+        name: "github.check_run.created",
+        data: {
+          repo: "acme/api",
+          name: "ci / test",
+          headSha: "abc123",
+          conclusion: null,
+          pullRequests: [],
+        },
+        expected: {
+          provider: "github",
+          kind: "check_run",
+          action: "created",
+          repo: "acme/api",
+          title: "ci / test",
+          headSha: "abc123",
+          pullRequests: [],
+        },
+      },
+      {
+        // Payloads copied from the emit sites in src/azure-devops/boards-sync.ts.
+        name: "azure-devops.work_item.assigned",
+        data: {
+          work_item_id: 42,
+          title: "Fix login",
+          project: "web",
+          action: "assigned",
+          assigned_to: "Swarm Bot <bot@acme.com>",
+          previous_assignee: null,
+          user_login: "ada@acme.com",
+        },
+        expected: {
+          provider: "azure-devops",
+          kind: "work_item",
+          action: "assigned",
+          repo: "web",
+          number: 42,
+          title: "Fix login",
+          author: "ada@acme.com",
+        },
+      },
+      {
+        name: "azure-devops.work_item.commented",
+        data: {
+          work_item_id: 42,
+          title: "Fix login",
+          project: "web",
+          action: "commented",
+          comment: "@Swarm Bot please look",
+          user_login: "Grace <grace@acme.com>",
+        },
+        expected: {
+          provider: "azure-devops",
+          kind: "work_item",
+          action: "commented",
+          repo: "web",
+          number: 42,
+          title: "Fix login",
+          body: "@Swarm Bot please look",
+          author: "Grace <grace@acme.com>",
+        },
+      },
+      // Payloads copied from the emit sites in src/be/db/tasks/write.ts, src/be/db/tasks/reopen.ts,
+      // src/be/db.ts, and src/be/db/workflow-runs.ts.
+      {
+        name: "task.skipped",
+        event: "post.task.skipped",
+        data: (taskId) => ({ taskId, failureReason: "not for me", agentId: null }),
+        expected: (taskId) => ({
+          task: expect.objectContaining({ id: taskId }),
+          reason: "not for me",
+        }),
+      },
+      {
+        name: "task.reopened",
+        event: "post.task.reopened",
+        data: (taskId) => ({
+          taskId,
+          previousStatus: "failed",
+          status: "pending",
+          agentId: "agent-2",
+          previousAgentId: "agent-1",
+          previousFailureReason: "crashed",
+          previousStatusKind: "error",
+          reason: null,
+        }),
+        expected: (taskId) => ({
+          task: expect.objectContaining({ id: taskId }),
+          previousStatus: "failed",
+          previousAgentId: "agent-1",
+          previousFailureReason: "crashed",
+        }),
+      },
+      {
+        name: "task.unassigned",
+        event: "post.task.unassigned",
+        data: (taskId) => ({ taskId }),
+        expected: (taskId) => ({ task: expect.objectContaining({ id: taskId }) }),
+      },
+      {
+        name: "workflow.run.finished",
+        event: "post.workflow.runFinished",
+        data: { runId: "run-1", workflowId: "wf-1", status: "cancelled" },
+        expected: { runId: "run-1", workflowId: "wf-1", status: "cancelled" },
+      },
     ];
 
-    for (const { name, data, expected } of cases) {
-      test(`${name} dispatches one typed VcsEvent`, async () => {
+    for (const { name, event = "post.vcs.event", data, expected } of cases) {
+      test(`${name} dispatches one typed ${event}`, async () => {
         await registerCapture("capture");
-        workflowEventBus.emit(name, data);
+        const taskId =
+          typeof data === "function"
+            ? (await createTaskExtended(`bridged ${name}`, { source: "api" })).id
+            : "";
+        workflowEventBus.emit(name, typeof data === "function" ? data(taskId) : data);
         await waitForEvents(1);
         await settle();
         expect(received).toEqual([
-          { extension: "capture", event: "post.vcs.event", payload: expected },
+          {
+            extension: "capture",
+            event,
+            payload: typeof expected === "function" ? expected(taskId) : expected,
+          },
         ]);
       });
     }
 
-    test("names outside the provider and kind lists are ignored", async () => {
+    test("unlisted names and malformed payloads are ignored", async () => {
       await registerCapture("capture");
-      workflowEventBus.emit("github.check_run.completed", { repo: "acme/api" });
+      const task = await createTaskExtended("not bridged", { source: "api" });
+      workflowEventBus.emit("github.check_suite.completed", { repo: "acme/api" });
+      // A work item names its project, not a repo.
+      workflowEventBus.emit("azure-devops.work_item.assigned", { repo: "web", work_item_id: 1 });
+      workflowEventBus.emit("workflow.child.finished", { childRunId: "run-2", parentStepId: "s" });
+      workflowEventBus.emit("workflow.run.finished", {
+        runId: "run-1",
+        workflowId: "wf-1",
+        status: "running",
+      });
+      workflowEventBus.emit("task.reopened", { taskId: task.id, status: "pending" });
       workflowEventBus.emit("github.pull_request", { repo: "acme/api" });
       workflowEventBus.emit("githubx.pull_request.opened", { repo: "acme/api" });
       workflowEventBus.emit("github.pull_request.opened", { number: 7 });
@@ -598,6 +750,11 @@ describe("extension post bridge: new events", () => {
           phoneNumberId: "pn-1",
           messageId: "wamid-1",
           text: "hola",
+        });
+        workflowEventBus.emit("workflow.run.finished", {
+          runId: "run-1",
+          workflowId: "wf-1",
+          status: "completed",
         });
         await settle();
         expect(received).toEqual([]);

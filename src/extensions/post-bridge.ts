@@ -7,9 +7,11 @@ import type {
   KapsoMessageEvent,
   TaskBlockedEvent,
   TaskBudgetRefusedEvent,
+  TaskReopenedEvent,
   VcsEvent,
   VcsEventKind,
   VcsProvider,
+  WorkflowRunFinishedEvent,
 } from "./contract";
 import { dispatchPost, extensionIdForAgent } from "./dispatcher";
 
@@ -117,6 +119,62 @@ const onTaskProgress = observed("task.progress", async (data) => {
     },
     { skipExtensionId: extensionIdForAgent(task.creatorAgentId) },
   );
+});
+
+const onTaskSkipped = observed("task.skipped", async (data) => {
+  const task = await taskFrom(data);
+  if (!task) return;
+  const reason = (data as { failureReason?: unknown }).failureReason;
+  await dispatchPost(
+    "post.task.skipped",
+    { task, reason: typeof reason === "string" ? reason : (task.failureReason ?? "") },
+    { skipExtensionId: extensionIdForAgent(task.creatorAgentId) },
+  );
+});
+
+const onTaskReopened = observed("task.reopened", async (data) => {
+  const task = await taskFrom(data);
+  if (!task) return;
+  const source = data as Record<string, unknown>;
+  const previousStatus = text(source.previousStatus);
+  if (!previousStatus) return;
+  await dispatchPost(
+    "post.task.reopened",
+    compact<TaskReopenedEvent>({
+      task,
+      previousStatus: previousStatus as TaskReopenedEvent["previousStatus"],
+      previousAgentId: text(source.previousAgentId),
+      previousFailureReason: text(source.previousFailureReason),
+      reason: text(source.reason),
+    }),
+    { skipExtensionId: extensionIdForAgent(task.creatorAgentId) },
+  );
+});
+
+const onTaskUnassigned = observed("task.unassigned", async (data) => {
+  const task = await taskFrom(data);
+  if (task)
+    await dispatchPost(
+      "post.task.unassigned",
+      { task },
+      { skipExtensionId: extensionIdForAgent(task.creatorAgentId) },
+    );
+});
+
+const WORKFLOW_RUN_TERMINAL_STATUSES: ReadonlySet<unknown> = new Set<
+  WorkflowRunFinishedEvent["status"]
+>(["completed", "failed", "cancelled", "skipped"]);
+
+const onWorkflowRunFinished = observed("workflow.run.finished", async (data) => {
+  const source = (data ?? {}) as Record<string, unknown>;
+  const runId = text(source.runId);
+  const workflowId = text(source.workflowId);
+  if (!runId || !workflowId || !WORKFLOW_RUN_TERMINAL_STATUSES.has(source.status)) return;
+  await dispatchPost("post.workflow.runFinished", {
+    runId,
+    workflowId,
+    status: source.status as WorkflowRunFinishedEvent["status"],
+  });
 });
 
 const onSlackMessage = observed("slack.message", async (data) => {
@@ -317,6 +375,8 @@ const VCS_KINDS: ReadonlySet<string> = new Set<VcsEventKind>([
   "note",
   "pull_request_review",
   "pipeline",
+  "check_run",
+  "work_item",
 ]);
 const VCS_PREFIXES = [...VCS_PROVIDERS].map((provider) => `${provider}.`);
 
@@ -331,22 +391,32 @@ function parseVcsEventName(name: string): Pick<VcsEvent, "provider" | "kind" | "
 async function bridgeVcsEvent(name: string, data: unknown): Promise<void> {
   const parsed = parseVcsEventName(name);
   const source = (data ?? {}) as Record<string, unknown>;
-  const repo = text(source.repo);
+  // An Azure DevOps work item names its project, its id, and its comment in its own fields.
+  const workItem = parsed?.kind === "work_item";
+  const repo = text(workItem ? source.project : source.repo);
   if (!parsed || !repo) return;
-  const body = source.body;
+  const body = workItem ? source.comment : source.body;
+  const pullRequests = source.pullRequests;
   await dispatchPost(
     "post.vcs.event",
     compact<VcsEvent>({
       ...parsed,
       repo,
-      number: count(source.number),
-      title: text(source.title),
+      number: count(workItem ? source.work_item_id : source.number),
+      // A check run has no title; its name stands in.
+      title: text(source.title) ?? text(source.name),
       body: typeof body === "string" || body === null ? body : undefined,
       author: text(source.user_login),
       url: text(source.html_url),
       merged: typeof source.merged === "boolean" ? source.merged : undefined,
       changedFiles: count(source.changed_files),
       reviewState: text(source.state),
+      conclusion: text(source.conclusion),
+      headSha: text(source.headSha),
+      pullRequests:
+        Array.isArray(pullRequests) && pullRequests.every((n) => typeof n === "number")
+          ? pullRequests
+          : undefined,
     }),
   );
 }
@@ -370,6 +440,10 @@ const BRIDGED_EVENTS: ReadonlyArray<readonly [string, (data: unknown) => void]> 
   ["task.cancelled", onTaskCancelled],
   ["task.superseded", onTaskSuperseded],
   ["task.progress", onTaskProgress],
+  ["task.skipped", onTaskSkipped],
+  ["task.reopened", onTaskReopened],
+  ["task.unassigned", onTaskUnassigned],
+  ["workflow.run.finished", onWorkflowRunFinished],
   ["slack.message", onSlackMessage],
   ["approval.resolved", onApprovalResolved],
   ["task.budget_refused", onTaskBudgetRefused],
