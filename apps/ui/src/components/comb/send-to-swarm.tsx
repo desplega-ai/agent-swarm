@@ -1,5 +1,5 @@
 import { Send, Undo2, X } from "lucide-react";
-import { useId, useMemo, useState } from "react";
+import { type ReactNode, useId, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { CombSendError } from "@/api/client";
@@ -13,7 +13,6 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
-  DialogClose,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -172,8 +171,8 @@ export function SendThreadButton({ file, thread }: { file: DrivePath; thread: Co
  * "Send to swarm" for a file: the primary button of the rail's send bar (the
  * bar shows the count). It offers the open root comments not sent yet and is
  * hidden when there are none. The dialog lets the human uncheck some and add
- * a note for the lead. A folder sends its checked comments through
- * `SendBatchDialog` (`FolderComments`).
+ * a note for the lead. Drive-wide sends use `SendBatchPanel` inside the
+ * unified `Comments` modal.
  */
 export function SendBatchButton({
   drive,
@@ -232,20 +231,11 @@ export function SendBatchButton({
   );
 }
 
-export function SendBatchDialog({
-  drive,
-  scopePath,
-  threads,
-  showPaths,
-  dismissal,
-  destination,
-  onSent,
-  onClose,
-}: {
+export interface SendBatchPanelProps {
   drive: Drive;
   scopePath: string;
   threads: CommentListEntry[];
-  /** List each comment's file (a folder batch). */
+  /** List each comment's file (a folder or drive batch). */
   showPaths: boolean;
   /**
    * The send tray's dismissed comments. Given: each comment, file, and the
@@ -254,18 +244,42 @@ export function SendBatchDialog({
    */
   dismissal?: DismissedSends;
   destination?: ReviewDestination;
+  /** Optional context banner above the comment list (for example a selection from Open comments). */
+  selectionNotice?: ReactNode;
   /** After a send that landed, with the ids the swarm took, before `onClose`. */
   onSent?: (sent: string[]) => void;
   onClose: () => void;
-}) {
+}
+
+/**
+ * Reusable batch send body + footer shared by the standalone `SendBatchDialog`
+ * (file rail, link preview) and the "Send to swarm" tab of the drive-wide
+ * `Comments` modal. Constrained to `min-w-0` and flex scrolling so long file
+ * paths and tall lists never overflow horizontally or clip the footer.
+ */
+export function SendBatchPanel({
+  drive,
+  scopePath,
+  threads,
+  showPaths,
+  dismissal,
+  destination,
+  selectionNotice,
+  onSent,
+  onClose,
+}: SendBatchPanelProps) {
   const send = useSendToSwarm(drive);
   const authorLabel = useAuthorLabel(drive);
-  // The list is fixed while the dialog is open. One send carries at most
-  // COMB_BATCH_MAX comments: the first ones start checked, the rest wait.
-  const [listed] = useState(threads);
   const hidden = dismissal?.ids ?? NO_IDS;
-  const active = listed.filter((thread) => !hidden.has(thread.id));
-  const dismissedHere = listed.filter((thread) => hidden.has(thread.id));
+  const active = useMemo(
+    () => threads.filter((thread) => !hidden.has(thread.id)),
+    [threads, hidden],
+  );
+  const dismissedHere = useMemo(
+    () => threads.filter((thread) => hidden.has(thread.id)),
+    [threads, hidden],
+  );
+  // One send carries at most COMB_BATCH_MAX comments: the first ones start checked, the rest wait.
   const [checked, setChecked] = useState(
     () =>
       new Set(
@@ -276,20 +290,24 @@ export function SendBatchDialog({
       ),
   );
   const selected = active.filter((thread) => checked.has(thread.id));
-  const full = checked.size >= COMB_BATCH_MAX;
+  const full = selected.length >= COMB_BATCH_MAX;
   // The last dismiss, for Undo.
   const [lastDismissed, setLastDismissed] = useState<string[]>([]);
-  // Opened with nothing left to send (the tray's "N dismissed"): list the dismissed ones.
+  // Opened with nothing left to send: expand the dismissed list right away.
   const [showDismissed, setShowDismissed] = useState(
     () => dismissedHere.length > 0 && active.length === 0,
   );
   const [note, setNote] = useState("");
   const noteId = useId();
 
-  // Checks or unchecks `ids`. Checking stops at COMB_BATCH_MAX.
+  // Checks or unchecks `ids`. Checking stops at COMB_BATCH_MAX active comments.
   const toggleMany = (ids: readonly string[], on: boolean) =>
     setChecked((current) => {
-      const next = new Set(current);
+      const activeIds = new Set(active.map((thread) => thread.id));
+      const next = new Set<string>();
+      for (const id of current) {
+        if (activeIds.has(id)) next.add(id);
+      }
       for (const id of ids) {
         if (!on) next.delete(id);
         else if (next.size < COMB_BATCH_MAX) next.add(id);
@@ -314,24 +332,24 @@ export function SendBatchDialog({
   const row = (thread: CommentListEntry) => {
     const on = checked.has(thread.id);
     return (
-      <li key={thread.id} className="flex items-start">
+      <li key={thread.id} className="flex min-w-0 items-start">
         <label className="hover-linger flex min-w-0 flex-1 items-start gap-2.5 px-3 py-2 transition-colors hover:bg-accent/50">
           <Checkbox
             checked={on}
             disabled={full && !on}
             onCheckedChange={(value) => toggleMany([thread.id], value === true)}
-            className="mt-0.5"
+            className="mt-0.5 shrink-0"
           />
-          <span className="flex min-w-0 flex-col gap-0.5">
+          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span className="flex min-w-0 items-baseline gap-1.5 text-xs text-muted-foreground">
-              <span className="truncate font-medium text-foreground">
+              <span className="min-w-0 truncate font-medium text-foreground">
                 {thread.authorDisplayName || authorLabel(thread.author)}
               </span>
-              <span className="shrink-0 font-mono text-[11px]">
+              <span className="shrink-0 font-mono text-meta">
                 {lineRangeLabel(thread.lineStart, thread.lineEnd) ?? "File"}
               </span>
             </span>
-            <span className="line-clamp-2 break-words text-sm">
+            <span className="line-clamp-2 min-w-0 text-sm wrap-anywhere">
               <SwarmMarkedText text={thread.body} />
             </span>
           </span>
@@ -352,37 +370,37 @@ export function SendBatchDialog({
     );
   };
 
-  const dismissedRow = (thread: CommentListEntry) => (
-    <li key={thread.id} className="flex items-start gap-2.5 px-3 py-2">
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5 text-muted-foreground">
-        <span className="truncate font-mono text-[11px]">
-          {showPaths ? `${commentCombPath(thread.path)} · ` : ""}
-          {lineRangeLabel(thread.lineStart, thread.lineEnd) ?? "File"}
+  const dismissedRow = (thread: CommentListEntry) => {
+    const path = commentCombPath(thread.path);
+    const line = lineRangeLabel(thread.lineStart, thread.lineEnd) ?? "File";
+    return (
+      <li key={thread.id} className="flex min-w-0 items-start gap-2.5 px-3 py-2">
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5 text-muted-foreground">
+          <span className="flex min-w-0 items-center gap-1.5 font-mono text-meta">
+            {showPaths ? (
+              <span className="min-w-0 truncate" title={path}>
+                {path}
+              </span>
+            ) : null}
+            <span className="shrink-0">{showPaths ? `· ${line}` : line}</span>
+          </span>
+          <span className="line-clamp-1 min-w-0 text-sm wrap-anywhere">
+            <SwarmMarkedText text={thread.body} />
+          </span>
         </span>
-        <span className="line-clamp-1 break-words text-sm">
-          <SwarmMarkedText text={thread.body} />
-        </span>
-      </span>
-      <Button size="xs" variant="ghost" className="shrink-0" onClick={() => restore([thread.id])}>
-        <Undo2 />
-        Restore
-      </Button>
-    </li>
-  );
+        <Button size="xs" variant="ghost" className="shrink-0" onClick={() => restore([thread.id])}>
+          <Undo2 />
+          Restore
+        </Button>
+      </li>
+    );
+  };
 
   return (
-    <Dialog open onOpenChange={(open) => (open ? undefined : onClose())}>
-      <DialogContent className="sm:max-w-lg">
-        <DialogHeader>
-          <DialogTitle>{destination ? `Send to ${destination.kind}` : "Send to swarm"}</DialogTitle>
-          <DialogDescription>
-            {destination
-              ? `Create one follow-up in “${destination.title}” with the checked comments.`
-              : "The lead gets one task with the checked comments."}{" "}
-            Each comment gets a reply with the task link.
-          </DialogDescription>
-        </DialogHeader>
-        <div className="max-h-80 overflow-y-auto rounded-lg border border-border">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-hidden">
+      {selectionNotice ? <div className="min-w-0 shrink-0">{selectionNotice}</div> : null}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-x-hidden overflow-y-auto">
+        <div className="min-w-0 overflow-hidden rounded-lg border border-border">
           {showPaths ? (
             // A batch from several files: one group per file, with a box for the whole file.
             groupByFile(active).map((group) => {
@@ -391,18 +409,22 @@ export function SendBatchDialog({
                 <section
                   key={group.path}
                   aria-label={group.path}
-                  className="border-b border-border-subtle last:border-b-0"
+                  className="min-w-0 border-b border-border-subtle last:border-b-0"
                 >
-                  <label className="flex items-center gap-2.5 bg-muted/40 px-3 py-1.5">
+                  <label className="flex min-w-0 items-center gap-2 bg-muted/40 px-3 py-1.5">
                     <Checkbox
                       aria-label={`Check the comments on ${group.path}`}
                       checked={selectionState(checked, ids)}
                       onCheckedChange={(on) => toggleMany(ids, on === true)}
+                      className="shrink-0"
                     />
-                    <span className="min-w-0 truncate font-mono text-xs text-muted-foreground">
+                    <span
+                      className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground"
+                      title={group.path}
+                    >
                       {group.path}
                     </span>
-                    <span className="ml-auto shrink-0 text-xs text-muted-foreground tabular-nums">
+                    <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">
                       {ids.length}
                     </span>
                     {dismissal ? (
@@ -422,14 +444,16 @@ export function SendBatchDialog({
                       </Button>
                     ) : null}
                   </label>
-                  <ul className="divide-y divide-border-subtle">
+                  <ul className="min-w-0 divide-y divide-border-subtle">
                     {group.threads.map((thread) => row(thread))}
                   </ul>
                 </section>
               );
             })
           ) : (
-            <ul className="divide-y divide-border-subtle">{active.map((thread) => row(thread))}</ul>
+            <ul className="min-w-0 divide-y divide-border-subtle">
+              {active.map((thread) => row(thread))}
+            </ul>
           )}
           {active.length === 0 ? (
             <p className="px-3 py-6 text-center text-sm text-muted-foreground">
@@ -438,102 +462,137 @@ export function SendBatchDialog({
           ) : null}
         </div>
         {dismissedHere.length > 0 ? (
-          <div className="flex flex-col gap-1.5">
-            <div className="flex items-center gap-1 text-xs text-muted-foreground">
-              <span className="tabular-nums">{dismissedHere.length} dismissed.</span>
+          <div className="flex min-w-0 flex-col gap-1.5">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
+              <span>
+                <span className="font-mono tabular-nums">{dismissedHere.length}</span> dismissed.
+              </span>
               <span>They stay on their files and are not sent.</span>
-              {lastDismissed.length > 0 ? (
+              <div className="ml-auto flex shrink-0 items-center gap-1">
+                {lastDismissed.length > 0 ? (
+                  <Button size="xs" variant="ghost" onClick={() => restore(lastDismissed)}>
+                    <Undo2 />
+                    Undo
+                  </Button>
+                ) : null}
                 <Button
                   size="xs"
                   variant="ghost"
-                  className="ml-auto"
-                  onClick={() => restore(lastDismissed)}
+                  aria-expanded={showDismissed}
+                  onClick={() => setShowDismissed((on) => !on)}
                 >
-                  <Undo2 />
-                  Undo
+                  {showDismissed ? "Hide" : "Show"}
                 </Button>
-              ) : null}
-              <Button
-                size="xs"
-                variant="ghost"
-                className={lastDismissed.length > 0 ? undefined : "ml-auto"}
-                aria-expanded={showDismissed}
-                onClick={() => setShowDismissed((on) => !on)}
-              >
-                {showDismissed ? "Hide" : "Show"}
-              </Button>
+              </div>
             </div>
             {showDismissed ? (
               <ul
                 aria-label="Dismissed comments"
-                className="max-h-40 divide-y divide-border-subtle overflow-y-auto rounded-lg border border-border"
+                className="min-w-0 divide-y divide-border-subtle overflow-hidden rounded-lg border border-border"
               >
                 {dismissedHere.map((thread) => dismissedRow(thread))}
               </ul>
             ) : null}
           </div>
         ) : null}
-        {active.length > COMB_BATCH_MAX ? (
-          <p className="text-xs text-muted-foreground">
-            Only the first {COMB_BATCH_MAX} are sent in one batch. Send again for the rest.
+      </div>
+      {active.length > COMB_BATCH_MAX ? (
+        <p className="shrink-0 text-xs text-muted-foreground">
+          Only the first {COMB_BATCH_MAX} are sent in one batch. Send again for the rest.
+        </p>
+      ) : null}
+      <div className="flex min-w-0 shrink-0 flex-col gap-1.5">
+        <label htmlFor={noteId} className="text-xs font-medium text-muted-foreground">
+          {destination ? "Follow-up instructions (optional)" : "Note for the lead (optional)"}
+        </label>
+        <Textarea
+          id={noteId}
+          value={note}
+          onChange={(event) => setNote(event.target.value)}
+          maxLength={COMB_NOTE_MAX}
+          rows={2}
+          placeholder="Context for all the comments, if any"
+          className="max-h-32 min-h-14 w-full min-w-0 text-sm"
+        />
+        {note.length > COMB_NOTE_MAX - 200 ? (
+          <p className="text-right font-mono text-xs text-muted-foreground tabular-nums">
+            {note.length} of {COMB_NOTE_MAX}
           </p>
         ) : null}
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor={noteId} className="text-xs font-medium text-muted-foreground">
-            {destination ? "Follow-up instructions (optional)" : "Note for the lead (optional)"}
-          </label>
-          <Textarea
-            id={noteId}
-            value={note}
-            onChange={(event) => setNote(event.target.value)}
-            maxLength={COMB_NOTE_MAX}
-            rows={2}
-            placeholder="Context for all the comments, if any"
-            className="max-h-40 min-h-14 text-sm"
-          />
-          {note.length > COMB_NOTE_MAX - 200 ? (
-            <p className="text-right text-xs text-muted-foreground tabular-nums">
-              {note.length} of {COMB_NOTE_MAX}
-            </p>
-          ) : null}
-        </div>
-        <DialogFooter>
-          {dismissal && active.length > 0 ? (
-            <Button
-              variant="ghost"
-              className="text-muted-foreground sm:mr-auto"
-              onClick={() => dismiss(active.map((thread) => thread.id))}
-            >
-              <X />
-              Dismiss all
-            </Button>
-          ) : null}
-          <DialogClose asChild>
-            <Button variant="ghost">Cancel</Button>
-          </DialogClose>
+      </div>
+      <DialogFooter className="min-w-0 shrink-0">
+        {dismissal && active.length > 0 ? (
           <Button
-            disabled={selected.length === 0 || send.isPending}
-            onClick={() =>
-              send.mutate(
-                {
-                  commentIds: selected.map((thread) => thread.id),
-                  scopePath,
-                  note: batchNote(note),
-                  parentTaskId: destination?.id,
-                },
-                {
-                  onSuccess: (result) => {
-                    onSent?.(result.sent);
-                    onClose();
-                  },
-                },
-              )
-            }
+            variant="ghost"
+            className="text-muted-foreground sm:mr-auto"
+            onClick={() => dismiss(active.map((thread) => thread.id))}
           >
-            <Send />
-            {send.isPending ? "Sending…" : `Send ${selected.length}`}
+            <X />
+            Dismiss all
           </Button>
-        </DialogFooter>
+        ) : null}
+        <Button variant="ghost" onClick={onClose}>
+          Cancel
+        </Button>
+        <Button
+          disabled={selected.length === 0 || send.isPending}
+          onClick={() =>
+            send.mutate(
+              {
+                commentIds: selected.map((thread) => thread.id),
+                scopePath,
+                note: batchNote(note),
+                parentTaskId: destination?.id,
+              },
+              {
+                onSuccess: (result) => {
+                  onSent?.(result.sent);
+                  onClose();
+                },
+              },
+            )
+          }
+        >
+          <Send />
+          {send.isPending ? "Sending…" : `Send ${selected.length}`}
+        </Button>
+      </DialogFooter>
+    </div>
+  );
+}
+
+export function SendBatchDialog({
+  drive,
+  scopePath,
+  threads,
+  showPaths,
+  dismissal,
+  destination,
+  onSent,
+  onClose,
+}: Omit<SendBatchPanelProps, "selectionNotice">) {
+  return (
+    <Dialog open onOpenChange={(open) => (open ? undefined : onClose())}>
+      <DialogContent className="flex max-h-[85dvh] flex-col overflow-hidden sm:max-w-lg">
+        <DialogHeader className="min-w-0 shrink-0">
+          <DialogTitle>{destination ? `Send to ${destination.kind}` : "Send to swarm"}</DialogTitle>
+          <DialogDescription>
+            {destination
+              ? `Create one follow-up in “${destination.title}” with the checked comments.`
+              : "The lead gets one task with the checked comments."}{" "}
+            Each comment gets a reply with the task link.
+          </DialogDescription>
+        </DialogHeader>
+        <SendBatchPanel
+          drive={drive}
+          scopePath={scopePath}
+          threads={threads}
+          showPaths={showPaths}
+          dismissal={dismissal}
+          destination={destination}
+          onSent={onSent}
+          onClose={onClose}
+        />
       </DialogContent>
     </Dialog>
   );
