@@ -1344,8 +1344,11 @@ jobs:
           df -h || true
           sudo dmesg | tail -50 || true
 
+      # Timings only balance the next run's shards, so an artifact-service
+      # outage here must never fail the gate; save-timings merges whatever landed.
       - name: Upload this shard's test timings
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-timings-${{ matrix.shard }}
