@@ -81,7 +81,8 @@ const dropOne = (list: unknown, fromEnd: boolean) =>
 /**
  * Cut `out` in place until it renders within `max` bytes. Sections give way in order, one
  * item at a time, oldest first, and `omitted` counts what each lost; then the diff fills
- * what is left on line boundaries. pr, base, head, latestReview and the totals are never cut.
+ * what is left on line boundaries. pr, base, head, latestVerdict and the totals are never cut.
+ * Every cut either removes something or returns false, so the loop always ends.
  */
 export function fitToBudget(out: any, fullDiff: string | null, max: number) {
   const omitted: Record<string, number> = {};
@@ -90,6 +91,7 @@ export function fitToBudget(out: any, fullDiff: string | null, max: number) {
   out.diffTruncated = false;
   out.fits = false;
   const reserve = fullDiff ? Math.min(DIFF_RESERVE, renderedBytes(fullDiff)) : 0;
+  let bodyCut = false;
   const cuts: Array<[string, () => boolean]> = [
     ["comments", () => dropOne(out.comments, false)],
     [
@@ -101,10 +103,15 @@ export function fitToBudget(out: any, fullDiff: string | null, max: number) {
         return true;
       },
     ],
-    ["body", () => typeof out.body === "string" && out.body.length > 500 && ((out.body = clip(out.body, 500)), true)],
-    ["files", () => dropOne(out.files, true)],
+    // One-shot: the clipped body is 501 chars, so a length test alone would "cut" it forever.
+    ["body", () => !bodyCut && typeof out.body === "string" && out.body.length > 500 && ((out.body = clip(out.body, 500)), (bodyCut = true))],
+    ["linkedIssues", () => dropOne(out.linkedIssues, true)],
+    ["files", () => dropOne(out.files, true) && ((out.filesComplete = false), true)],
     ["openThreads", () => dropOne(out.openThreads, false)],
     ["reviews", () => dropOne(out.reviews, false)],
+    ["conflictCandidateFiles", () => dropOne(out.ci?.conflictCandidateFiles, true)],
+    ["requiredChecks", () => dropOne(out.ci?.requiredChecks, true)],
+    ["labels", () => dropOne(out.labels, true)],
   ];
   for (const [name, cut] of cuts) {
     while (renderedBytes(out) + reserve > max && cut()) omitted[name] = (omitted[name] ?? 0) + 1;
@@ -194,6 +201,18 @@ query Reviews($owner: String!, $repo: String!, $number: Int!) {
   }
 }`;
 
+/**
+ * The newest review that carries a verdict. Replying on a review thread files an empty
+ * COMMENTED review, which must not hide the verdict posted before it.
+ */
+export function latestVerdict<T extends { state?: string; body?: string }>(reviews: T[]): T | null {
+  for (let i = reviews.length - 1; i >= 0; i--) {
+    const r = reviews[i];
+    if (r && (r.state !== "COMMENTED" || (r.body ?? "").trim() !== "")) return r;
+  }
+  return null;
+}
+
 function selfControls() {
   const cut = boundDiff("a\nbb\nccc\n", 6);
   const cases = {
@@ -242,6 +261,36 @@ function selfControls() {
         out.reviews[out.reviews.length - 1].n === 9
       );
     })(),
+    budgetProgressesPastBodyAndCutsAll: (() => {
+      const out = fitToBudget(
+        {
+          head: { sha: "abc" },
+          body: "b".repeat(5000),
+          linkedIssues: Array.from({ length: 20 }, (_, i) => ({ number: i, title: "t".repeat(225) })),
+          filesComplete: true,
+          files: Array.from({ length: 80 }, (_, i) => ({ path: `src/some/deep/dir/file-${i}.ts`, additions: 1 })),
+          labels: Array.from({ length: 30 }, (_, i) => "label-" + i),
+        },
+        "+line\n".repeat(2000),
+        DEFAULT_MAX_BYTES,
+      );
+      return (
+        out.fits &&
+        out.omitted.body === 1 &&
+        out.omitted.linkedIssues > 0 &&
+        // A cut file list is never reported complete.
+        out.omitted.files > 0 &&
+        out.filesComplete === false &&
+        out.diff !== null
+      );
+    })(),
+    verdictSkipsEmptyReply:
+      latestVerdict([
+        { state: "COMMENTED", body: "Changes needed" },
+        { state: "COMMENTED", body: "" },
+      ])?.body === "Changes needed" &&
+      latestVerdict([{ state: "APPROVED", body: "" }])?.state === "APPROVED" &&
+      latestVerdict([{ state: "COMMENTED", body: " " }]) === null,
   };
   return { ok: Object.values(cases).every(Boolean), cases };
 }
@@ -341,14 +390,15 @@ export default async function prReviewPrep(args: any, ctx: any) {
           body: clip(r.body, 3000),
         }))
     : null;
-  const latest = reviews?.[reviews.length - 1];
+  const verdict = reviews ? latestVerdict(reviews) : null;
 
   const out: any = {
     pr: `${ref.repo}#${ref.number}`,
     url: pr.html_url,
     base: { ref: pr.base?.ref ?? null, sha: pr.base?.sha ?? null },
     head: { ref: pr.head?.ref ?? null, sha: headSha || null, repo: pr.head?.repo?.full_name ?? null },
-    latestReview: latest ? { ...latest, body: clip(latest.body, 500) } : null,
+    // Null with reviewsOmittedEarlier > 0: the verdict is older than the newest 100 reviews.
+    latestVerdict: verdict ? { ...verdict, body: clip(verdict.body, 500) } : null,
     reviewsTotal: reviewConn?.totalCount ?? null,
     // Reviews older than the newest 100 that were never read.
     reviewsOmittedEarlier: reviewConn ? reviewConn.totalCount - (reviewConn.nodes ?? []).length : null,
