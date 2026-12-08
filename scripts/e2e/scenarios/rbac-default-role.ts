@@ -317,11 +317,14 @@ async function checkBootHeal(ctx: ScenarioContext) {
   // Postgres fixture staging boots SQLite first. Seed roleless users after the copy
   // so the Postgres API starts with the same state as the SQLite API.
   const seed = `
-    INSERT INTO users (id, name, "createdAt", "lastUpdatedAt") VALUES
-      ('roleless-a', 'Roleless A', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
-      ('roleless-b', 'Roleless B', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+    INSERT INTO users (id, name, status, "createdAt", "lastUpdatedAt") VALUES
+      ('roleless-0-suspended', 'Roleless Suspended', 'suspended', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+      ('roleless-a', 'Roleless A', 'active', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+      ('roleless-b', 'Roleless B', 'active', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+    INSERT INTO users (id, name, status, "mergedIntoUserId", "createdAt", "lastUpdatedAt") VALUES
+      ('roleless-1-merged', 'Roleless Merged', 'active', 'roleless-a', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
     DELETE FROM principal_roles WHERE "principalType" = 'user'
-      AND "principalId" IN ('roleless-a', 'roleless-b');
+      AND "principalId" IN ('roleless-0-suspended', 'roleless-1-merged', 'roleless-a', 'roleless-b');
   `;
   const dir =
     ctx.db.engine === "postgres" ? await mkdtemp(join(tmpdir(), "rbac-default-role-")) : null;
@@ -347,12 +350,14 @@ async function checkBootHeal(ctx: ScenarioContext) {
         FROM users u JOIN principal_roles pr ON pr."principalType" = 'user' AND pr."principalId" = u.id
         JOIN roles r ON r.id = pr."roleId"
         ORDER BY u.id`);
+      const byId = new Map(roles.map((row) => [row.id, row.role]));
+      const activeRoles = [byId.get("roleless-a"), byId.get("roleless-b")].sort();
       expect(
-        roles.length === 2 &&
-          new Set(roles.map(({ id }) => id)).size === 2 &&
-          roles.every(({ status }) => status === "active") &&
-          Bun.deepEquals(roles.map(({ role }) => role).sort(), ["admin", "viewer"]),
-        `boot heal on ${sut.db.engine} leaves one active admin and gives the other user viewer: ${JSON.stringify(roles)}`,
+        roles.length === 4 &&
+          byId.get("roleless-0-suspended") === "viewer" &&
+          byId.get("roleless-1-merged") === "viewer" &&
+          Bun.deepEquals(activeRoles, ["admin", "viewer"]),
+        `boot heal on ${sut.db.engine} skips suspended/merged users, leaves one active admin, and gives others viewer: ${JSON.stringify(roles)}`,
       );
     } finally {
       await sut.stop();

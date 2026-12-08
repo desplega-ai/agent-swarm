@@ -194,8 +194,11 @@ export async function applyDefaultRole(userId: string): Promise<void> {
 
 /** Repair one roleless user at boot: keep one active admin, otherwise never grant admin. */
 async function healRolelessUser(userId: string): Promise<void> {
-  const repo = rbacRepo();
-  if ((await repo.countOtherActiveGrantAllUsers(userId)) === 0) {
+  const storage = getStorage();
+  const repo = storage.repos.rbac;
+  const user = await storage.repos.users.findUserById(userId);
+  const canBootstrapAdmin = user?.status === "active" && !user.mergedIntoUserId;
+  if (canBootstrapAdmin && (await repo.countOtherActiveGrantAllUsers(userId)) === 0) {
     await repo.detachUserRole(userId, DEFAULT_ROLE_ID);
     await repo.attachUserRole(userId, ADMIN_ROLE_ID, null);
     return;
