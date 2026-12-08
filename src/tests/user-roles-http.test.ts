@@ -104,7 +104,7 @@ describe("PUT /api/users/{id}/roles", () => {
     const target = await newUser("target");
     const requester = await newUser("requester-user", ["requester"]);
     const viewer = await newUser("viewer-user", ["viewer"]);
-    const admin = await newUser("admin-user");
+    const admin = await newUser("admin-user", ["admin"]);
     expect((await putRoles(target.id, requester.token, ["viewer"])).status).toBe(403);
     expect((await putRoles(target.id, viewer.token, ["viewer"])).status).toBe(403);
     // The shared key acting as an agent is not the operator.
@@ -136,7 +136,7 @@ describe("PUT /api/users/{id}/roles", () => {
     expect((await putRoles(sole.id, key, ["viewer"])).status).toBe(409);
     expect((await listUserRoles(sole.id)).map((r) => r.name)).toEqual(["admin"]);
 
-    const second = await newUser("second-admin");
+    const second = await newUser("second-admin", ["admin"]);
     expect((await putRoles(sole.id, key, ["viewer"])).status).toBe(200);
     // second is now the sole active admin; a suspended admin may still be demoted.
     await client.run("UPDATE users SET status = 'suspended' WHERE id = ?", [second.id]);
@@ -152,7 +152,7 @@ describe("PUT /api/users/{id}/roles", () => {
       expect((await putRoles(user.id, key, roles)).status).toBe(400);
     }
     expect((await putRoles("missing-user", key, ["viewer"])).status).toBe(404);
-    expect((await listUserRoles(user.id)).map((r) => r.name)).toEqual(["admin"]);
+    expect((await listUserRoles(user.id)).map((r) => r.name)).toEqual(["requester"]);
   });
 
   test("agent rows in principal_roles are neither listed nor counted as admins", async () => {

@@ -134,6 +134,10 @@ beforeAll(async () => {
   writer = await createUser({ name: "Writer" });
   reader = await createUser({ name: "Reader" });
   const viewer = await createUser({ name: "Viewer" });
+  // Isolate session-sharing posture from RBAC role admission on worker/admin routes.
+  for (const user of [writer, reader, viewer]) {
+    await attachRole(user.id, "admin");
+  }
   const system = { kind: "system", id: "test" } as const;
   tokens.owner = (await mintToken(owner.id, "test", system)).plaintext;
   tokens.writer = (await mintToken(writer.id, "test", system)).plaintext;

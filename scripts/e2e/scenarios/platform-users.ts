@@ -844,6 +844,11 @@ export const platformUsersAccess: Scenario = {
     // ── mint, use, revoke an MCP token ───────────────────────────────────────
     const user = await createUser(ctx, "token-user");
     expectStatus(
+      await ctx.api("PUT", `/api/users/${user.id}/roles`, { body: { roles: ["admin"] } }),
+      [200],
+      "ensure token-user holds admin",
+    );
+    expectStatus(
       await ctx.api("POST", `/api/users/${user.id}/mcp-tokens`, { apiKey: null, body: {} }),
       [401],
       "mint unauth",
@@ -885,7 +890,7 @@ export const platformUsersAccess: Scenario = {
     );
     expect(
       asRecord(principal.grants).grantsAll === true,
-      "the default admin role grants everything",
+      "an admin user grants everything",
     );
     expect(
       Bun.deepEquals(asRecord(principal.grants).sections, operatorSections),
@@ -995,8 +1000,8 @@ export const platformUsersAccess: Scenario = {
     expect(
       asRecords(held.json, "roles")
         .map((r) => r.name)
-        .join() === "admin",
-      "a new user holds the admin role",
+        .join() === "requester",
+      "a new user holds the default requester role",
     );
     expectStatus(
       await ctx.api("GET", "/api/users/no-such-user/roles"),
@@ -1035,7 +1040,7 @@ export const platformUsersAccess: Scenario = {
       (await getUser(ctx, other.id)).recentEvents.some(
         (e) =>
           e.eventType === "profile_changed" &&
-          Bun.deepEquals(e.before, { rbacRoles: ["admin"] }, true) &&
+          Bun.deepEquals(e.before, { rbacRoles: ["requester"] }, true) &&
           Bun.deepEquals(e.after, { rbacRoles: ["viewer"] }, true),
       ),
       "the role change is on the identity timeline",
