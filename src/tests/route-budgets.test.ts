@@ -41,9 +41,9 @@ import { listenOnFreePort } from "./test-net";
 
 type Budget = { statements: number; bytes: number };
 
-/** Measured on main (2026-12-06). The ceilings below add the headroom. */
+/** Measured on main (2026-12-06; /ping and /context re-measured 2026-12-08 after #3991). The ceilings below add the headroom. */
 const MEASURED: Record<string, Budget> = {
-  "POST /ping": { statements: 4, bytes: 0 },
+  "POST /ping": { statements: 3, bytes: 0 },
   "GET /api/poll": { statements: 15, bytes: 16 },
   "GET /api/config/resolved": { statements: 2, bytes: 609 },
   "GET /api/keys/available": { statements: 2, bytes: 212 },
@@ -52,7 +52,7 @@ const MEASURED: Record<string, Budget> = {
   "GET /api/sessions": { statements: 4, bytes: 2449 },
   "GET /api/tasks": { statements: 1, bytes: 1891 },
   "POST /api/tasks/{id}/progress": { statements: 8, bytes: 16 },
-  "POST /api/tasks/{id}/context": { statements: 5, bytes: 63 },
+  "POST /api/tasks/{id}/context": { statements: 3, bytes: 63 },
   "POST /api/agents": { statements: 6, bytes: 654 },
 };
 
