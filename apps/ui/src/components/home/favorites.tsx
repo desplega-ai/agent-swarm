@@ -278,7 +278,7 @@ export function FavoritesView({
         collapse={{
           id: "favorites",
           collapsed,
-          onToggle: handleToggleCollapse,
+          onToggle: onToggleCollapse ? handleToggleCollapse : undefined,
           toggleRef: widgetToggleRef,
         }}
         action={newUseCaseLink}

@@ -98,4 +98,47 @@ describe("FavoritesView focus transfer", () => {
       container.remove();
     }
   });
+
+  test("falls back to HomeWidget uncontrolled collapse when onToggleCollapse is omitted", async () => {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    localStorage.removeItem("agent-swarm-home-collapsed:favorites");
+
+    try {
+      await act(async () => {
+        root.render(
+          <MemoryRouter>
+            <TooltipProvider>
+              <FavoritesView
+                favorites={[]}
+                state={{
+                  data: [],
+                  isLoading: false,
+                  isError: false,
+                  errorUpdateCount: 0,
+                  refetch: () => {},
+                }}
+              />
+            </TooltipProvider>
+          </MemoryRouter>,
+        );
+      });
+
+      const toggle = container.querySelector<HTMLButtonElement>("button[aria-expanded='true']");
+      expect(toggle).not.toBeNull();
+
+      await act(async () => {
+        toggle?.click();
+      });
+
+      expect(container.querySelector("button[aria-expanded='false']")).not.toBeNull();
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      localStorage.removeItem("agent-swarm-home-collapsed:favorites");
+      container.remove();
+    }
+  });
 });
