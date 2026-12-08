@@ -14,6 +14,11 @@ import type {
 import { useStatusContext } from "@/app/status-context";
 import { findAutomation, NeedsSetupBadge } from "@/components/automations/needs-setup-badge";
 import {
+  ScheduleTargetBadge,
+  ScheduleTypeBadge,
+  scheduleTargetLabel,
+} from "@/components/schedules/schedule-badges";
+import {
   ScheduleDialog,
   type ScheduleFormData,
   scheduleCreateInput,
@@ -39,10 +44,6 @@ import { modelTierLabel } from "@/lib/model-tiers";
 import { cronTimezone, describeCron, formatInterval, scheduleCadence } from "@/lib/schedule-format";
 import { formatSmartTime, formatUTCTime } from "@/lib/utils";
 import { formatUsd } from "@/pages/usage/usage-format";
-
-function targetLabel(targetType: ScheduledTaskTargetType | undefined): string {
-  return targetType === "workflow" ? "Workflow" : targetType === "script" ? "Script" : "Agent Task";
-}
 
 export default function SchedulesPage() {
   const navigate = useNavigate();
@@ -87,7 +88,7 @@ export default function SchedulesPage() {
           schedule.name,
           schedule.description,
           schedule.scheduleType === "one_time" ? "one-time" : "recurring",
-          targetLabel(schedule.targetType),
+          scheduleTargetLabel(schedule.targetType),
           scheduleCadence(schedule),
           schedule.cronExpression,
           schedule.model,
@@ -150,30 +151,20 @@ export default function SchedulesPage() {
         field: "scheduleType",
         headerName: "Type",
         context: HIDE_WHEN_COMPACT,
-        width: 110,
+        width: 124,
+        minWidth: 118,
         cellRenderer: (params: { value?: string }) => (
-          <Badge
-            variant="outline"
-            size="tag"
-            className={`${
-              params.value === "one_time"
-                ? "border-status-active/30 text-status-active-strong"
-                : "border-status-success/30 text-status-success-strong"
-            }`}
-          >
-            {params.value === "one_time" ? "One-time" : "Recurring"}
-          </Badge>
+          <ScheduleTypeBadge scheduleType={params.value} />
         ),
       },
       {
         field: "targetType",
         headerName: "Target",
         context: HIDE_WHEN_COMPACT,
-        width: 110,
+        width: 136,
+        minWidth: 128,
         cellRenderer: (params: { value?: ScheduledTaskTargetType }) => (
-          <Badge variant="outline" size="tag">
-            {targetLabel(params.value)}
-          </Badge>
+          <ScheduleTargetBadge targetType={params.value} />
         ),
       },
       {
@@ -485,7 +476,7 @@ export default function SchedulesPage() {
                     ? schedule.targetAgentId
                       ? (agentMap.get(schedule.targetAgentId) ?? "Unknown agent")
                       : "Pool"
-                    : targetLabel(schedule.targetType),
+                    : scheduleTargetLabel(schedule.targetType),
                   schedule.enabled && schedule.nextRunAt
                     ? `next ${formatSmartTime(schedule.nextRunAt)}`
                     : null,

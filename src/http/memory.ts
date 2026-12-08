@@ -810,7 +810,8 @@ async function ingestPrincipal(
 
 /** Whose rows a memory list may show. `seesAll` lifts the own-or-swarm filter. */
 function memoryListViewer(principal: RbacPrincipal): { agentId: string; seesAll: boolean } {
-  const seesAll = can({ principal, verb: "memory.read.any", source: "http" }).allow;
+  const seesAll =
+    principal.kind === "user" || can({ principal, verb: "memory.read.any", source: "http" }).allow;
   return { agentId: principal.kind === "agent" ? principal.agentId : "", seesAll };
 }
 

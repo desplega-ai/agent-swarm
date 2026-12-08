@@ -31,6 +31,7 @@ import { useUserEvents } from "@/api/hooks/use-users";
 import type { IdentityEvent } from "@/api/types";
 import { DataGrid } from "@/components/shared/data-grid";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { formatUsdFixed } from "@/lib/cost-format";
 import { formatRelative } from "@/lib/relative-time";
 import { cn } from "@/lib/utils";
 import { IntegrationIcon } from "../integration-icons";
@@ -201,10 +202,10 @@ function renderChange(e: IdentityEvent): ChangeRendering {
       primary: <span className="text-xs font-medium">Budget changed</span>,
       secondary: (
         <span className="font-mono text-[11px] text-muted-foreground">
-          {b == null ? "unlimited" : `$${Number(b).toFixed(2)}/day`}
+          {b == null ? "unlimited" : `${formatUsdFixed(Number(b))}/day`}
           <span className="text-muted-foreground/60"> → </span>
           <span className="text-foreground/80">
-            {a == null ? "unlimited" : `$${Number(a).toFixed(2)}/day`}
+            {a == null ? "unlimited" : `${formatUsdFixed(Number(a))}/day`}
           </span>
         </span>
       ),

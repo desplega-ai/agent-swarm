@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, mock, test } from "bun:test";
 import { createServer, type Server } from "node:http";
 import { connect } from "node:net";
+import type { LoadedExtension } from "../extensions/loader";
 import { listenOnFreePort } from "./test-net";
 
 // Events nothing handles (check_run, workflow_run, push, ...) are acknowledged
@@ -27,6 +28,7 @@ mock.module("../github", () => ({
 }));
 
 const { handleWebhooks } = await import("../http/webhooks");
+const { registerLoaded, unregister } = await import("../extensions/dispatcher");
 
 let server: Server;
 let baseUrl: string;
@@ -57,7 +59,7 @@ function post(event: string | null, body: string, signature: string | null) {
 }
 
 describe("GitHub webhook early ack", () => {
-  test("unhandled event is acked without a signature and never reaches its handler", async () => {
+  test("unhandled event is acked unread; a forwarded check_run is read", async () => {
     const logs: string[] = [];
     const origLog = console.log;
     console.log = (...a: unknown[]) => {
@@ -77,6 +79,27 @@ describe("GitHub webhook early ack", () => {
     expect(handleCheckRunCalls).toBe(0);
     expect(logs.some((l) => l.includes("[GitHub] Received"))).toBe(false);
     expect(logs.some((l) => l.includes("Invalid webhook signature"))).toBe(false);
+
+    // An extension on post.vcs.event receives check runs, so the body is read again.
+    registerLoaded({
+      record: { id: "ext-vcs" },
+      handlers: [{ event: "post.vcs.event", priority: 100, handler: () => {} }],
+    } as unknown as LoadedExtension);
+    try {
+      const forwarded = await post(
+        "check_run",
+        JSON.stringify({
+          action: "completed",
+          repository: { full_name: "acme/repo" },
+          check_run: { name: "ci", conclusion: "success", check_suite: { head_sha: "abc" } },
+        }),
+        GOOD_SIGNATURE,
+      );
+      expect(forwarded.status).toBe(200);
+    } finally {
+      unregister("ext-vcs");
+    }
+    expect(handleCheckRunCalls).toBe(1);
   });
 
   test("response arrives before a slow body finishes and the server stays healthy", async () => {

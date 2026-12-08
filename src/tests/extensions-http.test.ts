@@ -88,7 +88,12 @@ async function dispatch(
   const agentId = req.headers["x-agent-id"] as string | undefined;
   if (!(await handleCore(req, res, agentId, API_KEY))) {
     if (init.asUser) {
-      setRequestAuth(req, { kind: "user", userId: init.asUser, user: { id: init.asUser } as User });
+      setRequestAuth(req, {
+        kind: "user",
+        userId: init.asUser,
+        user: { id: init.asUser } as User,
+        grant: { grantsAll: true, verbs: new Set() },
+      });
     }
     const pathSegments = getPathSegments(path);
     const queryParams = parseQueryParams(path);

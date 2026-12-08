@@ -5,6 +5,7 @@ import { CombAccountMenu } from "@/components/comb/account-menu";
 import { CombBreadcrumbs } from "@/components/comb/breadcrumbs";
 import { CombLayoutProvider, useCombLayout } from "@/components/comb/comb-layout";
 import { ConnectCard } from "@/components/comb/connect-card";
+import { DriveCommentsButton } from "@/components/comb/drive-comments-modal";
 import { OpenInAgentFsButton } from "@/components/comb/file-actions";
 import { FileActions, FileSubtitle, FileTitle } from "@/components/comb/file-header";
 import { FileDialogsProvider } from "@/components/comb/file-menu";
@@ -12,7 +13,6 @@ import { FileView } from "@/components/comb/file-view";
 import { FolderView } from "@/components/comb/folder-view";
 import { CombPresenceProvider } from "@/components/comb/presence-context";
 import { CombSearchButton } from "@/components/comb/search-dialog";
-import { SendTrayButton } from "@/components/comb/send-tray";
 import { FullWidthButton, LeftPanel, LeftPanelSheet } from "@/components/comb/side-panels";
 import { EmptyState } from "@/components/shared/empty-state";
 import { PageSkeleton } from "@/components/shared/page-skeleton";
@@ -159,7 +159,7 @@ function CombWorkspace({ location }: { location: CombLocation }) {
         actions={file ? <FileActions file={file} /> : null}
         search={
           <>
-            <SendTrayButton drive={location} />
+            <DriveCommentsButton location={location} />
             <FullWidthButton />
             <CombSearchButton drive={location} />
           </>

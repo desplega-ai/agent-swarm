@@ -56,6 +56,20 @@
   white-space: nowrap;
 }
 
+/* Restore right alignment for numeric and right-aligned cells under flex layout */
+.ag-theme-quartz .ag-cell.ag-numeric-cell,
+.ag-theme-quartz .ag-cell.ag-right-aligned-cell {
+  justify-content: flex-end;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.ag-theme-quartz .ag-numeric-cell .ag-cell-value,
+.ag-theme-quartz .ag-right-aligned-cell .ag-cell-value {
+  justify-content: flex-end;
+  text-align: right;
+}
+
 /*
  * Quartz reserves `min-height: 150px` on the auto-height viewport, which leaves
  * a slab of dead space under a table narrowed to one or two rows. Applied only

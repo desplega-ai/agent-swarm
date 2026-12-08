@@ -190,6 +190,9 @@ export async function createAgent(
       maxTasks,
       provider: agent.provider ?? null,
       harnessProvider: agent.harnessProvider ?? null,
+      description: agent.description ?? null,
+      role: agent.role ?? null,
+      capabilities: JSON.stringify(agent.capabilities ?? []),
     });
   });
   if (!row) throw new Error("Failed to create agent");
