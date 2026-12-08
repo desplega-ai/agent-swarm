@@ -394,17 +394,19 @@ describe("a task's own profile", () => {
       // A cross-harness group hop judges its pool resume the same way, so it never
       // strands a resume on a worker whose runtime cannot read the key.
       const source = await worker("p-route-runtime-source", "codex");
-      // The resume keeps the source's role affinity: both workers share the role.
-      await getDbClient().run("UPDATE agents SET role = 'worker' WHERE id IN (?, ?)", [
-        w.id,
-        source.id,
-      ]);
+      // The resume drops the source's role (a worker with none still takes it) but keeps
+      // the capabilities the task's creator declared.
+      await getDbClient().run(
+        `UPDATE agents SET role = 'implementer', capabilities = '["widgets"]' WHERE id = ?`,
+        [source.id],
+      );
       await createModelGroup({ name: "hop-runtime", members: ["codex-sol", task.profile!] });
       const hopParent = {
         ...(await createTaskExtended("hop work", {
           agentId: source.id,
           modelGroup: "hop-runtime",
           vcsRepo: "acme/widgets",
+          routingAffinity: { capabilities: ["widgets"] },
         })),
         resolvedProfile: "codex-sol",
         modelSource: "profile:group",
@@ -412,6 +414,25 @@ describe("a task's own profile", () => {
       const hop = () =>
         nextFallback(hopParent, "model_window", { workspace: { latestChangeAt: null } });
       expect(await hop()).toMatchObject({ kind: "none" });
+      // After a same-harness retry the resume holds the source's snapshot; the hop reads
+      // back to the creator's `widgets`, and never needs the source's incidental `gpu`.
+      const retryParent = {
+        ...(await createTaskExtended("hop work retry", {
+          agentId: source.id,
+          parentTaskId: hopParent.id,
+          modelGroup: "hop-runtime",
+          vcsRepo: "acme/widgets",
+          routingAffinity: {
+            sourceAgentId: source.id,
+            role: "implementer",
+            capabilities: ["widgets", "gpu"],
+          },
+        })),
+        resolvedProfile: "codex-sol",
+        modelSource: "profile:group",
+      };
+      const retryHop = () =>
+        nextFallback(retryParent, "model_window", { workspace: { latestChangeAt: null } });
 
       // Control: the same key as a plain repo row reaches the runtime, and routes.
       await upsertSwarmConfig({
@@ -426,7 +447,13 @@ describe("a task's own profile", () => {
       const trigger = await callPoll(w.id, runtimeId);
       expect(trigger?.taskId).toBe(task.id);
       expect(trigger?.task.resolvedProfile).toBe("claude-secret-repo-key");
+      expect(await hop()).toMatchObject({ kind: "none" });
+      expect(await retryHop()).toMatchObject({ kind: "none" });
+      await getDbClient().run(`UPDATE agents SET capabilities = '["widgets"]' WHERE id = ?`, [
+        w.id,
+      ]);
       expect(await hop()).toMatchObject({ kind: "picked", profile: "claude-secret-repo-key" });
+      expect(await retryHop()).toMatchObject({ kind: "picked", profile: "claude-secret-repo-key" });
     } finally {
       await getDbClient().run("DELETE FROM runtime_instances");
       for (const [key, value] of Object.entries(saved)) {
