@@ -5,6 +5,7 @@ import {
 } from "../be/approval-sweeps";
 import { deleteExpiredConnectorCodes } from "../be/connector-codes";
 import {
+  assignUnassignedTaskPending,
   backfillSupersedeTaskResumeTaskId,
   buildRoutingAffinityFromAgent,
   cascadeFailDependents,
@@ -1383,6 +1384,29 @@ async function escalateStarvedPoolTasks(findings: HeartbeatFindings): Promise<vo
   const registeredAgents = (await getAllAgents()).filter((a) => !a.isLead);
 
   for (const task of candidates) {
+    // Only a Lead may take a lead-only task, and no Lead claims pool work, so the
+    // worker scan below always finds it starved, and the Lead cannot act on a
+    // reroute-decision for work it may not hand to a worker. Give the task itself
+    // to the Lead; while that Lead is unreachable it waits like any other task
+    // whose matching agent is offline.
+    if (task.routingAffinity?.leadOnly) {
+      const lead = await getLeadAgent();
+      if (
+        lead &&
+        isAgentEligibleForTask(lead, task) &&
+        (await poolTaskRunsOnHarness(task, lead.harnessProvider ?? lead.provider ?? null))
+      ) {
+        const { agentId } = await resolveLeadOnlyRecoveryAssignment(task, null);
+        if (agentId && (await assignUnassignedTaskPending(task.id, agentId))) {
+          findings.autoAssigned.push({ taskId: task.id, agentId });
+          console.log(
+            `[Heartbeat] Assigned pooled lead-only task ${task.id.slice(0, 8)} to Lead ${agentId.slice(0, 8)}`,
+          );
+        }
+        continue;
+      }
+    }
+
     let hasEligibleAgent = false;
     for (const agent of registeredAgents) {
       // Eligible means routable AND able to run the task's pinned model on its harness.

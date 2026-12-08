@@ -11,6 +11,7 @@ import {
   getPendingTaskForAgent,
   getTaskById,
   getUnassignedTaskIdsForAgent,
+  hasNonTerminalRerouteDecisionChild,
   initDb,
   isAgentEligibleForTask,
   updateAgentProfile,
@@ -840,6 +841,97 @@ describe("Pool Affinity", () => {
       expect(findings.escalatedReroutes[0]!.originalTaskId).toBe(starved.id);
       const decisionId = findings.escalatedReroutes[0]!.decisionTaskId;
       expect((await getTaskById(decisionId))!.agentId).toBe(lead.id);
+    });
+
+    // Only a Lead may take a lead-only task, and no Lead claims pool work. A
+    // reroute-decision for it cannot be acted on: the Lead may not hand
+    // lead-only work to a worker.
+    test("a pooled lead-only task goes to the reachable Lead instead of a reroute-decision", async () => {
+      const lead = await createAgent({
+        name: "starvation-lead-only",
+        isLead: true,
+        status: "idle",
+      });
+      await createAgent({ name: "starvation-lead-only-worker", isLead: false, status: "idle" });
+      const pooled = await createTaskExtended("Lead-only work nobody was assigned", {
+        routingAffinity: affinity({ leadOnly: true }),
+      });
+      expect(isAgentEligibleForTask(lead, pooled)).toBe(true);
+      const old = new Date(Date.now() - 20 * 60 * 1000).toISOString();
+      await getDbClient().run("UPDATE agent_tasks SET createdAt = ? WHERE id = ?", [
+        old,
+        pooled.id,
+      ]);
+
+      const findings = await codeLevelTriage();
+
+      expect(findings.escalatedReroutes.map((e) => e.originalTaskId)).not.toContain(pooled.id);
+      expect(await hasNonTerminalRerouteDecisionChild(pooled.id)).toBe(false);
+      expect(findings.autoAssigned).toContainEqual({ taskId: pooled.id, agentId: lead.id });
+      const after = await getTaskById(pooled.id);
+      expect(after?.status).toBe("pending");
+      expect(after?.agentId).toBe(lead.id);
+    });
+
+    test("a pooled lead-only task waits while its only Lead is offline", async () => {
+      await createAgent({ name: "starvation-lead-offline", isLead: true, status: "offline" });
+      const pooled = await createTaskExtended("Lead-only work while the Lead is away", {
+        routingAffinity: affinity({ leadOnly: true }),
+      });
+      const old = new Date(Date.now() - 20 * 60 * 1000).toISOString();
+      await getDbClient().run("UPDATE agent_tasks SET createdAt = ? WHERE id = ?", [
+        old,
+        pooled.id,
+      ]);
+
+      const findings = await codeLevelTriage();
+
+      expect(findings.escalatedReroutes.map((e) => e.originalTaskId)).not.toContain(pooled.id);
+      expect((await getTaskById(pooled.id))?.status).toBe("unassigned");
+    });
+
+    test("a pooled lead-only task no Lead can take is still escalated", async () => {
+      const lead = await createAgent({
+        name: "starvation-lead-caps",
+        isLead: true,
+        status: "idle",
+      });
+      const pooled = await createTaskExtended("Lead-only work needing a missing capability", {
+        routingAffinity: affinity({ leadOnly: true, capabilities: ["lead-rare-capability"] }),
+      });
+      expect(isAgentEligibleForTask(lead, pooled)).toBe(false);
+      const old = new Date(Date.now() - 20 * 60 * 1000).toISOString();
+      await getDbClient().run("UPDATE agent_tasks SET createdAt = ? WHERE id = ?", [
+        old,
+        pooled.id,
+      ]);
+
+      const findings = await codeLevelTriage();
+
+      expect(findings.escalatedReroutes.map((e) => e.originalTaskId)).toContain(pooled.id);
+    });
+
+    test("a pooled lead-only task pinned to a model the Lead's harness cannot run is still escalated", async () => {
+      await createAgent({
+        name: "starvation-lead-harness",
+        isLead: true,
+        status: "idle",
+        harnessProvider: "codex",
+      });
+      const pooled = await createTaskExtended("Lead-only work pinned to another harness's model", {
+        routingAffinity: affinity({ leadOnly: true }),
+        model: "claude-opus-4-5",
+      });
+      const old = new Date(Date.now() - 20 * 60 * 1000).toISOString();
+      await getDbClient().run("UPDATE agent_tasks SET createdAt = ? WHERE id = ?", [
+        old,
+        pooled.id,
+      ]);
+
+      const findings = await codeLevelTriage();
+
+      expect(findings.escalatedReroutes.map((e) => e.originalTaskId)).toContain(pooled.id);
+      expect((await getTaskById(pooled.id))?.status).toBe("unassigned");
     });
   });
 });
