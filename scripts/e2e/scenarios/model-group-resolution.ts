@@ -3,6 +3,7 @@ import { asRecord, asString, expect, expectStatus } from "../http";
 import type { Scenario } from "../run";
 import { expectToolError, expectToolOk, withMcp } from "./core-helpers";
 import { Cleanup, retireAgent } from "./platformb-helpers";
+import { triggerWorkflow, waitForStep } from "./workflow-helpers";
 
 /**
  * Model groups resolve per agent: create-time exclusivity and the pinned-agent
@@ -20,11 +21,15 @@ export const modelGroupResolution: Scenario = {
     const agents: string[] = [];
     const groups: string[] = [];
     const scheduleIds: string[] = [];
+    const workflowIds: string[] = [];
     cleanup.add("retire agents", async () => {
       for (const id of agents) await retireAgent(ctx, id);
     });
     cleanup.add("delete schedules", async () => {
       for (const id of scheduleIds) await ctx.api("DELETE", `/api/schedules/${id}`);
+    });
+    cleanup.add("delete workflows", async () => {
+      for (const id of workflowIds) await ctx.api("DELETE", `/api/workflows/${id}`);
     });
     cleanup.add("delete groups", async () => {
       // A group stays referenced by its tasks; the delete guard keeps those, so ignore 409s.
@@ -809,6 +814,57 @@ export const modelGroupResolution: Scenario = {
         String(asRecord(response.json).error).includes("config.modelGroup"),
         `Workflow error is ${String(asRecord(response.json).error)}`,
       );
+      const groupNode = (config: Record<string, unknown>) => ({
+        nodes: [{ id: "t", type: "agent-task", config: { template: "work", ...config } }],
+      });
+      response = await ctx.api("POST", "/api/workflows", {
+        body: {
+          name: `e2e-mgr-wf-both-${ctx.nonce}`,
+          definition: groupNode({ modelGroup: mixed, model: "gpt-5.5" }),
+        },
+      });
+      expectStatus(response, [400], "workflow node with modelGroup beside model");
+      response = await ctx.api("POST", "/api/workflows", {
+        body: {
+          name: `e2e-mgr-wf-${ctx.nonce}`,
+          definition: groupNode({ agentId: codexId, modelTier: "smol" }),
+        },
+      });
+      expectStatus(response, [201], "workflow node with a legacy tier");
+      const workflowId = asString(asRecord(response.json).id, "workflow id");
+      workflowIds.push(workflowId);
+
+      // An edited node moves from the tier to a group; a profile beside it is refused.
+      response = await ctx.api("PUT", `/api/workflows/${workflowId}`, {
+        body: {
+          definition: groupNode({ agentId: codexId, modelGroup: mixed, profile: "codex-smol" }),
+        },
+      });
+      expectStatus(response, [400], "edited node with modelGroup beside profile");
+      response = await ctx.api("PUT", `/api/workflows/${workflowId}`, {
+        body: { definition: groupNode({ agentId: codexId, modelGroup: mixed }) },
+      });
+      expectStatus(response, [200], "edited node takes a model group");
+      const run = await triggerWorkflow(ctx, workflowId);
+      const step = await waitForStep(ctx, run.runId, "t", "waiting");
+      const nodeTask = ctx.db.get<{
+        id: string;
+        modelGroup: string | null;
+        modelTier: string | null;
+      }>(
+        sql`SELECT id, "modelGroup", "modelTier" FROM agent_tasks WHERE "workflowRunStepId" = ${String(step.id)}`,
+      );
+      expect(
+        nodeTask?.modelGroup === mixed && nodeTask.modelTier === null,
+        `Node task is ${JSON.stringify(nodeTask)}`,
+      );
+      // The group resolves at claim, as for any task: the codex agent runs codex-smol.
+      const claimed = await claim(codexId, String(nodeTask?.id), "node task claim");
+      expect(
+        claimed.resolvedProfile === "codex-smol",
+        `Node task claimed with ${String(claimed.resolvedProfile)}`,
+      );
+      await ctx.api("POST", `/api/workflow-runs/${run.runId}/cancel`, { body: {} });
     });
   },
 };

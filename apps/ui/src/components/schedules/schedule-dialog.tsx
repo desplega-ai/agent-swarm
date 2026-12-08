@@ -7,6 +7,7 @@ import { useMemo, useState } from "react";
 import { useAgents } from "@/api/hooks/use-agents";
 import { useModelsCatalog } from "@/api/hooks/use-models-catalog";
 import type { useCreateSchedule } from "@/api/hooks/use-schedules";
+import { ModelPickSelect } from "@/components/schedules/model-pick-select";
 import {
   EMPTY_SCHEDULE_TARGET,
   isScheduleTargetInvalid,
@@ -57,6 +58,9 @@ export interface ScheduleFormData extends ScheduleTargetFormValue {
   timezone: string;
   model: string;
   modelTier: string;
+  /** Exclusive with `model`, `modelTier` and each other. */
+  profile: string;
+  modelGroup: string;
   enabled: boolean;
 }
 
@@ -75,6 +79,8 @@ export const emptyScheduleForm: ScheduleFormData = {
   timezone: "UTC",
   model: "",
   modelTier: "",
+  profile: "",
+  modelGroup: "",
   enabled: true,
 };
 
@@ -87,7 +93,8 @@ export function ScheduleDialog({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onSubmit: (data: ScheduleFormData) => void;
+  /** Rejects to keep the dialog open, showing the error with the values kept. */
+  onSubmit: (data: ScheduleFormData) => Promise<unknown>;
   editData?: ScheduleFormData | null;
   /** The Sessions group a new schedule starts in (the use-case Overview's "New schedule"). */
   initialKey?: string | null;
@@ -104,16 +111,33 @@ export function ScheduleDialog({
   const { userId } = useCurrentUser();
   const me = userId ?? null;
   const { targets, writeBlock } = useMyGroups(me);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
-  function handleSubmit(e: React.FormEvent) {
+  async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    onSubmit(form);
+    setSaving(true);
+    setSaveError(null);
+    try {
+      await onSubmit(form);
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : String(error));
+      return;
+    } finally {
+      setSaving(false);
+    }
     if (!editData) setForm({ ...emptyScheduleForm, key: initialKey });
     onOpenChange(false);
   }
 
+  // A save in flight holds the dialog open and its fields read-only: its completion
+  // closes the dialog, so it must never land on a draft typed after it was sent.
+  function close(next: boolean) {
+    if (!saving) onOpenChange(next);
+  }
+
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={close}>
       <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
         <form onSubmit={handleSubmit}>
           <DialogHeader>
@@ -122,7 +146,8 @@ export function ScheduleDialog({
               {editData ? "Update schedule configuration." : "Set up a recurring task schedule."}
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-4 py-4">
+          {/* inert too: Radix Select, Combobox and Switch ignore a disabled fieldset. */}
+          <fieldset disabled={saving} inert={saving} className="min-w-0 space-y-4 py-4">
             <div className="space-y-2">
               <Label>Name *</Label>
               <Input
@@ -201,11 +226,33 @@ export function ScheduleDialog({
                 onChange={(e) => setForm({ ...form, description: e.target.value })}
               />
             </div>
+            {/* Only an agent task uses it: a workflow node picks its own model. */}
+            {form.targetType === "agent-task" && (
+              <div className="space-y-2">
+                <Label>Model group or profile</Label>
+                <ModelPickSelect
+                  value={form}
+                  onChange={(pick) =>
+                    setForm({
+                      ...form,
+                      ...pick,
+                      ...((pick.profile || pick.modelGroup) && { model: "", modelTier: "" }),
+                    })
+                  }
+                />
+              </div>
+            )}
             <div className="space-y-2">
               <Label>Model Tier</Label>
               <Select
                 value={form.modelTier}
-                onValueChange={(v) => setForm({ ...form, modelTier: v === "_none" ? "" : v })}
+                onValueChange={(v) =>
+                  setForm({
+                    ...form,
+                    modelTier: v === "_none" ? "" : v,
+                    ...(v !== "_none" && { profile: "", modelGroup: "" }),
+                  })
+                }
               >
                 <SelectTrigger>
                   <SelectValue placeholder="Default" />
@@ -265,7 +312,9 @@ export function ScheduleDialog({
                 <Label>Model</Label>
                 <ModelCombobox
                   value={form.model}
-                  onChange={(model) => setForm({ ...form, model })}
+                  onChange={(model) =>
+                    setForm({ ...form, model, ...(model && { profile: "", modelGroup: "" }) })
+                  }
                   groups={modelGroups}
                   selected={findModelOption(form.model, modelGroups)}
                   placeholder="Default"
@@ -300,15 +349,20 @@ export function ScheduleDialog({
               />
               <Label htmlFor="schedule-enabled">Enabled</Label>
             </div>
-          </div>
+          </fieldset>
+          {saveError && (
+            <p role="alert" className="pb-4 text-sm text-destructive">
+              {saveError}
+            </p>
+          )}
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+            <Button type="button" variant="outline" onClick={() => close(false)}>
               Cancel
             </Button>
             <Button
               type="submit"
               className="bg-primary hover:bg-primary/90"
-              disabled={!form.name.trim() || isScheduleTargetInvalid(form)}
+              disabled={saving || !form.name.trim() || isScheduleTargetInvalid(form)}
             >
               {editData ? "Update" : "Create"}
             </Button>
@@ -346,6 +400,10 @@ export function scheduleCreateInput(data: ScheduleFormData): CreateScheduleInput
     ...(data.timezone !== "UTC" && { timezone: data.timezone }),
     ...(data.model && { model: data.model }),
     ...(data.modelTier && { modelTier: data.modelTier }),
+    ...(data.targetType === "agent-task" && {
+      ...(data.profile && { profile: data.profile }),
+      ...(data.modelGroup && { modelGroup: data.modelGroup }),
+    }),
     enabled: data.enabled,
   };
 }

@@ -246,12 +246,10 @@ export function SchedulesWidget({
           open
           initialKey={groupKey}
           onOpenChange={setCreating}
-          onSubmit={(data) =>
-            create.mutate(scheduleCreateInput(data), {
-              onSuccess: () => toast.success(`Created ${data.name}.`),
-              onError: (error) => toast.error(error.message),
-            })
-          }
+          onSubmit={async (data) => {
+            await create.mutateAsync(scheduleCreateInput(data));
+            toast.success(`Created ${data.name}.`);
+          }}
         />
       ) : null}
     </Widget>
