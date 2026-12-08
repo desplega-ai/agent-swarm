@@ -30,17 +30,40 @@ export interface FormatCostOptions {
 
 const DEFAULT_PLACEHOLDER = "—";
 
+const USD_2 = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+const COMPACT_1 = new Intl.NumberFormat("en-US", {
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1,
+});
+
+/** Format a non-negative USD amount with US thousands separators and exact decimal places. */
+export function formatUsdFixed(amount: number, digits = 2): string {
+  if (digits === 2) return USD_2.format(amount);
+  const clamped = Math.max(0, Math.min(20, Math.trunc(digits)));
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: "USD",
+    minimumFractionDigits: clamped,
+    maximumFractionDigits: clamped,
+  }).format(amount);
+}
+
 function formatAuto(amount: number): string {
-  // Sub-cent values: don't trust toFixed to render meaningfully — show a
+  // Sub-cent values: don't trust toFixed to render meaningfully. Show a
   // qualitative bucket so the column doesn't read as "$0.00" everywhere.
   if (amount > 0 && amount < 0.01) return "<$0.01";
   if (amount < 1) return `$${amount.toFixed(4)}`;
-  if (amount < 100) return `$${amount.toFixed(2)}`;
-  return `$${amount.toFixed(2)}`;
+  return USD_2.format(amount);
 }
 
 function formatCompact(amount: number): string {
-  if (amount >= 1_000_000) return `$${(amount / 1_000_000).toFixed(1)}M`;
+  if (amount >= 1_000_000) return `$${COMPACT_1.format(amount / 1_000_000)}M`;
   if (amount >= 1_000) return `$${(amount / 1_000).toFixed(1)}K`;
   if (amount >= 100) return `$${Math.round(amount)}`;
   if (amount >= 10) return `$${amount.toFixed(1)}`;
@@ -54,6 +77,7 @@ function formatCompact(amount: number): string {
  *
  * @example
  * formatCost(0.0125)                                  // "$0.0125"
+ * formatCost(43332.21)                                // "$43,332.21"
  * formatCost(0.0125, { precision: 'compact' })        // "$0.013"
  * formatCost(0.0125, { precision: 'precise' })        // "$0.012500"
  * formatCost(1500.5, { precision: 'compact' })        // "$1.5K"
@@ -73,7 +97,7 @@ export function formatCost(
   }
   const precision = opts.precision ?? "auto";
   if (precision === "compact") return formatCompact(amount);
-  if (precision === "precise") return `$${amount.toFixed(6)}`;
-  if (typeof precision === "number") return `$${amount.toFixed(precision)}`;
+  if (precision === "precise") return formatUsdFixed(amount, 6);
+  if (typeof precision === "number") return formatUsdFixed(amount, precision);
   return formatAuto(amount);
 }

@@ -367,7 +367,7 @@ function formatCompactNumber(value: number | undefined): string | undefined {
 function formatUsd(value: number | undefined): string | undefined {
   if (value === undefined) return undefined;
   if (value === 0) return "$0";
-  return new Intl.NumberFormat(undefined, {
+  return new Intl.NumberFormat("en-US", {
     style: "currency",
     currency: "USD",
     minimumFractionDigits: value < 0.01 ? 4 : 2,

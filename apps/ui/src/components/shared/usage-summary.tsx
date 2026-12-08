@@ -184,7 +184,7 @@ export function UsageSummary(props: UsageSummaryProps) {
             />
             <YAxis
               tick={{ fontSize: 10, fill: "var(--color-muted-foreground)" }}
-              tickFormatter={(v) => `$${v}`}
+              tickFormatter={(v) => formatCost(Number(v), { precision: "compact" })}
               width={50}
             />
             <Tooltip

@@ -30,6 +30,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useCurrentUser } from "@/contexts/current-user-context";
 import { useConfig } from "@/hooks/use-config";
 import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard";
@@ -90,7 +91,6 @@ export function HealthBadge({
     <button
       type="button"
       aria-label={`Swarm health: ${HEALTH_LABEL[health]}${devMode ? ", dev mode" : ""}`}
-      title={compact ? HEALTH_LABEL[health] : undefined}
       className={cn(
         "hit-area flex items-center gap-2 rounded-md px-2 py-1 text-xs",
         "hover:bg-accent transition-colors data-[state=open]:bg-accent",
@@ -121,7 +121,16 @@ export function HealthBadge({
         if (next) sendEvent({ event: "feature.used", properties: { feature: "health_popover" } });
       }}
     >
-      <PopoverTrigger asChild>{badge}</PopoverTrigger>
+      {compact ? (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <PopoverTrigger asChild>{badge}</PopoverTrigger>
+          </TooltipTrigger>
+          <TooltipContent side="bottom">{HEALTH_LABEL[health]}</TooltipContent>
+        </Tooltip>
+      ) : (
+        <PopoverTrigger asChild>{badge}</PopoverTrigger>
+      )}
       <PopoverContent
         align="end"
         aria-label="Swarm health"
