@@ -118,8 +118,8 @@ export const registerUserRolesTool = (server: McpServer) => {
         listRbacRoles(),
         user ? listUserRoles(user.id) : [],
       ]);
-      // These verbs are for agents or the operator: no role makes them usable by a person.
-      const noPerson = exclusion === "handler denies users" || exclusion === "no effect for a user";
+      // The handler refuses every person for these verbs: no role makes them usable.
+      const noPerson = exclusion === "handler denies users";
       const holdingRoles = noPerson
         ? []
         : catalog
@@ -132,7 +132,9 @@ export const registerUserRolesTool = (server: McpServer) => {
         ? "No person can use this permission. It is for agents or the operator."
         : exclusion === "grant-all only"
           ? "Admin only (grant-all)."
-          : exclusion;
+          : exclusion === "no effect for a user"
+            ? "No permission area grants it. Only a role with full access holds it."
+            : exclusion;
       const holds = userRoles.some((role) => holdingRoles.includes(role.name));
       // A suspended, invited or merged person cannot sign in, whatever roles they hold.
       const active = user?.status === "active" && !user.mergedIntoUserId;

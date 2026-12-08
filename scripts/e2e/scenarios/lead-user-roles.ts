@@ -36,6 +36,7 @@ export const leadUserRoles: Scenario = {
     const apiCatalog = await ctx.api("GET", "/api/rbac/roles");
     expectStatus(apiCatalog, [200], "read the REST role catalog");
 
+    let workflowId: string | undefined;
     const lead = await registerLead(ctx, "user-roles");
     const worker = await registerWorker(ctx, "user-roles");
     try {
@@ -155,6 +156,38 @@ export const leadUserRoles: Scenario = {
           [200],
           "reactivate the holder",
         );
+        // A verb outside the areas that a person with full access can still use.
+        expectStatus(
+          await ctx.api("PUT", `/api/users/${keeper.id}/roles`, { body: { roles: ["admin"] } }),
+          [200],
+          "make the keeper an admin",
+        );
+        const minted = await ctx.api("POST", `/api/users/${keeper.id}/mcp-tokens`, { body: {} });
+        expectStatus(minted, [200], "mint a token for the admin");
+        const adminKey = asString(asRecord(minted.json).plaintext, "admin token");
+        const workflow = await ctx.api("POST", "/api/workflows", {
+          apiKey: adminKey,
+          body: {
+            name: `lead-role-wf-${ctx.nonce}`,
+            definition: {
+              nodes: [{ id: "s", type: "script", config: { runtime: "bash", script: "true" } }],
+            },
+          },
+        });
+        expectStatus(workflow, [201], "an admin person creates a workflow");
+        workflowId = asString(asRecord(workflow.json).id, "workflow id");
+        const fullAccess = await expectToolOk(conn, "user-roles", {
+          action: "explain",
+          verb: "workflow.write.any",
+          userId: keeper.id,
+        });
+        expect(
+          Array.isArray(fullAccess.data.holdingRoles) &&
+            fullAccess.data.holdingRoles.includes("admin") &&
+            !fullAccess.data.holdingRoles.includes(name) &&
+            asRecord(fullAccess.data.user).usable === true,
+          "explain keeps admin for a verb that people with full access can use",
+        );
         const noPerson = await expectToolOk(conn, "user-roles", {
           action: "explain",
           verb: "models.profiles.write",
@@ -216,6 +249,7 @@ export const leadUserRoles: Scenario = {
         [200],
         "delete the custom role",
       );
+      if (workflowId) await ctx.api("DELETE", `/api/workflows/${workflowId}`);
       // People cannot be deleted. Demote the keeper unless it is the last admin.
       expectStatus(
         await ctx.api("PUT", `/api/users/${keeper.id}/roles`, { body: { roles: ["viewer"] } }),
