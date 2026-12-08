@@ -144,8 +144,8 @@ export function SessionConversation({
   const latestLeafTask = useMemo(() => {
     if (!detail) return null;
     const target = anyAgent
-      ? anyAgentComposerTarget(detail.chain)
-      : sessionComposerTarget(detail.chain);
+      ? anyAgentComposerTarget(detail.chain, detail.root.id)
+      : sessionComposerTarget(detail.chain, detail.root.id);
     return target ?? detail.root;
   }, [detail, anyAgent]);
 
