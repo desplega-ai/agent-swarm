@@ -1,5 +1,6 @@
-import { Background, Controls, ReactFlow } from "@xyflow/react";
-import { useMemo } from "react";
+import { Background, Controls, ReactFlow, useReactFlow } from "@xyflow/react";
+import { useReducedMotion } from "motion/react";
+import { useEffect, useMemo, useRef } from "react";
 import "@xyflow/react/dist/style.css";
 import type { WorkflowDefinition, WorkflowRunStep } from "@/api/types";
 import { useTheme } from "@/hooks/use-theme";
@@ -21,7 +22,29 @@ interface WorkflowGraphProps {
   steps?: WorkflowRunStep[];
   onNodeClick?: (nodeId: string) => void;
   selectedNodeId?: string | null;
+  /** Change this value (e.g. a sibling panel open flag) to refit the viewport after resize. */
+  fitViewTrigger?: unknown;
   className?: string;
+}
+
+function FitViewOnTrigger({ trigger }: { trigger: unknown }) {
+  const { fitView } = useReactFlow();
+  const reduceMotion = useReducedMotion();
+  const prevRef = useRef(trigger);
+
+  useEffect(() => {
+    if (prevRef.current === trigger) return;
+    prevRef.current = trigger;
+    // Wait for sibling panel width transitions (200ms open / 150ms close) to settle
+    // before measuring the canvas and refitting the graph.
+    const delayMs = reduceMotion ? 0 : 220;
+    const timer = setTimeout(() => {
+      void fitView({ padding: 0.2, duration: reduceMotion ? 0 : 200 });
+    }, delayMs);
+    return () => clearTimeout(timer);
+  }, [fitView, reduceMotion, trigger]);
+
+  return null;
 }
 
 export function WorkflowGraph({
@@ -29,6 +52,7 @@ export function WorkflowGraph({
   steps,
   onNodeClick,
   selectedNodeId,
+  fitViewTrigger,
   className,
 }: WorkflowGraphProps) {
   const { theme } = useTheme();
@@ -80,6 +104,7 @@ export function WorkflowGraph({
       >
         <Background gap={16} size={1} />
         <Controls showInteractive={false} />
+        {fitViewTrigger !== undefined && <FitViewOnTrigger trigger={fitViewTrigger} />}
       </ReactFlow>
     </div>
   );
