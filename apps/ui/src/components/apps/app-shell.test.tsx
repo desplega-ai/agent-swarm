@@ -29,6 +29,7 @@ const { TooltipProvider } = await import("@/components/ui/tooltip");
 const { ConfigContext } = await import("@/hooks/use-config");
 const { CurrentUserProvider } = await import("@/contexts/current-user-context");
 const { AppSurface } = await import("./app-surface");
+const { shellNavItems } = await import("./app-shell");
 
 const config = { apiUrl: "http://swarm.test", apiKey: "test" };
 const configValue = { config, activeConnection: null, connections: [] } as never;
@@ -102,4 +103,30 @@ test("layout: sidebar gives page components the app scope (a SessionThread can c
   const thread = host.querySelector('[data-testid="json-render-session-thread"]');
   expect(thread).not.toBeNull();
   expect(thread?.textContent).not.toContain("This chat only works on an app page.");
+});
+
+test("shellNavItems lists the default page first, then definition order", () => {
+  const page = (title: string, extra: Record<string, unknown> = {}) =>
+    ({ title, root: "root", elements: {}, ...extra }) as never;
+  const pages = {
+    skills: page("Skills"),
+    efforts: page("Efforts"),
+    overview: page("Overview"),
+    detail: page("Detail", { params: { id: { kind: "string", required: true } } }),
+    workflows: page("Workflows"),
+  };
+  const href = (name: string) => `/p/${name}`;
+  expect(shellNavItems(pages, href, "overview").map((item) => item.name)).toEqual([
+    "overview",
+    "skills",
+    "efforts",
+    "workflows",
+  ]);
+  // Without a default page the order is the definition order.
+  expect(shellNavItems(pages, href).map((item) => item.name)).toEqual([
+    "skills",
+    "efforts",
+    "overview",
+    "workflows",
+  ]);
 });

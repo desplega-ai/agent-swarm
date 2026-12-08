@@ -28,14 +28,24 @@ export interface ShellNavItem {
 }
 
 /**
- * Pages the sidebar lists, in definition order: every page except `nav: false`
- * ones and pages with a required param (they cannot open without one).
+ * Pages the sidebar lists: every page except `nav: false` ones and pages with a
+ * required param (they cannot open without one). The default page comes first,
+ * then the rest in definition order: a page added late to the definition must
+ * not push the app's landing page to the bottom of the list.
  */
 export function shellNavItems(
   pages: Record<string, AppPageDef>,
   hrefFor: (page: string) => string,
+  defaultPage?: string,
 ): ShellNavItem[] {
-  return Object.entries(pages)
+  const entries = Object.entries(pages);
+  const ordered = defaultPage
+    ? [
+        ...entries.filter(([name]) => name === defaultPage),
+        ...entries.filter(([name]) => name !== defaultPage),
+      ]
+    : entries;
+  return ordered
     .filter(
       ([, page]) =>
         page.nav !== false && !Object.values(page.params ?? {}).some((param) => param.required),

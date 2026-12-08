@@ -2047,8 +2047,16 @@ function TableComponent({ props }: { props: TableProps }) {
     };
   };
 
+  // When every column pins a `width`, the grid ends short of its border and leaves a dead
+  // strip. The last text-like column then stretches from its pinned width instead.
+  const stretchKey = columns.every((column) => column.width)
+    ? [...columns]
+        .reverse()
+        .find((column) => !(column.align === "end" || END_ALIGNED_KINDS.has(column.kind)))?.key
+    : undefined;
   const builtColumnDefs: ColDef<Record<string, unknown>>[] = columns.map((column) => {
     const template = column.format;
+    const pinnedWidth = column.key === stretchKey ? undefined : column.width;
     // A templated column renders its `{{field}}` text verbatim — `kind` only
     // drives a single-field column.
     const kind = template ? undefined : column.kind;
@@ -2072,9 +2080,9 @@ function TableComponent({ props }: { props: TableProps }) {
       // Explicit `width` pins a column; everything else stretches (`flex: 1`) from
       // a kind-appropriate floor. Never `sizeColumnsToFit` here — see the
       // `columnSizing="flex"` note on `DataGrid`.
-      width: column.width,
-      flex: column.width ? undefined : flexForKind(kind),
-      minWidth: column.width ? undefined : minWidthForKind(kind),
+      width: pinnedWidth,
+      flex: pinnedWidth ? undefined : flexForKind(kind),
+      minWidth: pinnedWidth ? undefined : (column.width ?? minWidthForKind(kind)),
       // Pinned columns survive horizontal scroll (id on the left, status on the
       // right) — the mobile answer for wide tables.
       pinned: column.pinned,
@@ -2797,6 +2805,7 @@ function MetricComponent({ props }: { props: MetricComponentProps }) {
     ) : undefined;
   return (
     <StatPanel
+      compact
       icon={catalogIcon(props.icon)}
       label={props.label}
       value={
@@ -2986,7 +2995,8 @@ function FormComponent({ props }: { props: FormProps }) {
 
   return (
     <form
-      className="flex flex-col gap-4"
+      // Capped at ~640px: a text input stretched across a 1400px canvas is hard to scan.
+      className="flex w-full max-w-2xl flex-col gap-4"
       data-testid="json-render-form"
       onSubmit={(event) => {
         event.preventDefault();
@@ -4361,15 +4371,17 @@ export const swarmComponents: Components<typeof swarmCatalog> = {
       </div>
     );
   },
+  // App cards use 16px padding and a 12px header gap, not the dashboard card's 24px:
+  // an app page holds many cards, and 24px around small content reads as empty.
   Card: ({ props, children }) => (
-    <UiCard>
+    <UiCard className="gap-3 py-4">
       {(props.title || props.description) && (
-        <CardHeader>
+        <CardHeader className="gap-1 px-4">
           {props.title && <CardTitle>{props.title}</CardTitle>}
           {props.description && <CardDescription>{props.description}</CardDescription>}
         </CardHeader>
       )}
-      <CardContent>{children}</CardContent>
+      <CardContent className="px-4">{children}</CardContent>
     </UiCard>
   ),
   Heading: ({ props }) => {
@@ -4413,6 +4425,8 @@ export const swarmComponents: Components<typeof swarmCatalog> = {
   Progress: ({ props }) => <ProgressComponent props={props} />,
   EmptyState: ({ props, emit }) => (
     <EmptyState
+      // Half the dashboard's page-level py-16: in an app it usually sits inside a card or pane.
+      className="py-8"
       icon={catalogIcon(props.icon) ?? Inbox}
       title={props.title}
       description={props.body}

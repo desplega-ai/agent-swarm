@@ -1312,7 +1312,7 @@ export function AppSurface({
       ? `/apps/${encodeURIComponent(app.id)}${modeParam ? `?${new URLSearchParams({ mode: modeParam })}` : ""}`
       : appPagePath(app.id, page, undefined, modeParam);
   const shellItems =
-    definition.layout === "sidebar" && activePage ? shellNavItems(pages, shellHref) : null;
+    definition.layout === "sidebar" && activePage ? shellNavItems(pages, shellHref, defaultPage) : null;
   const showPageCrumbs =
     Boolean(activePage) &&
     Object.keys(pages).length > 1 &&
@@ -1494,7 +1494,11 @@ export function AppSurface({
         // A phone folds the actions into one "more" button beside the
         // description (`PageActions`), so the row stays a single line.
         title={app.name}
-        description={app.description ?? undefined}
+        // One purpose line per screen: the sidebar header already shows the page's own
+        // description, so the app description (written for the Apps list) steps aside.
+        description={
+          shellSurface && activePage?.description ? undefined : (app.description ?? undefined)
+        }
         action={
           <AppHeaderActions
             title={app.name}

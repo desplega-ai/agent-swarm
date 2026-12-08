@@ -198,11 +198,20 @@ export function TimelineView({
   }
 
   return (
-    <div className="flex flex-col gap-4" data-testid="json-render-timeline">
+    // One continuous rail down the whole timeline: day labels sit on it as small
+    // markers instead of each day starting its own bordered list.
+    <div className="relative flex flex-col gap-1" data-testid="json-render-timeline">
+      <span aria-hidden className="absolute top-2 bottom-2 left-0 w-px bg-border" />
       {days.map((day) => (
         <section key={day.key} aria-label={day.label} data-testid="json-render-timeline-day">
-          <h4 className="mb-1.5 text-xs font-medium text-muted-foreground">{day.label}</h4>
-          <ol className="relative flex flex-col border-l border-border pl-0">
+          <h4 className="relative py-1 pl-4 text-xs font-medium text-muted-foreground">
+            <span
+              aria-hidden
+              className="absolute top-1/2 -left-[3px] size-1.5 -translate-y-1/2 rounded-full bg-muted-foreground/50"
+            />
+            {day.label}
+          </h4>
+          <ol className="relative flex flex-col pl-0">
             {day.entries.map(({ row, index, ms }) => {
               const status = props.statusField ? text(row[props.statusField]) : "";
               const tone = (props.tones?.[status] ?? "neutral") as BadgeTone;

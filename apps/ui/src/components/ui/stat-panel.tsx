@@ -95,6 +95,11 @@ export interface StatPanelProps {
   colorValue?: boolean;
   /** Full-width content under the tile's row (the json-render Metric sparkline). */
   footer?: ReactNode;
+  /**
+   * App tiles (json-render `Metric`): no Card padding, a smaller icon chip and
+   * tighter insets, so a tile is about as tall as its number (~60px, not ~100px).
+   */
+  compact?: boolean;
   className?: string;
 }
 
@@ -107,21 +112,22 @@ export function StatPanel({
   tone = "neutral",
   colorValue = false,
   footer,
+  compact = false,
   className,
 }: StatPanelProps) {
   const t = TONE_CLASSES[tone];
-  const rowClass = cn("flex gap-3", Icon ? "items-center" : "items-start");
-  const padClass = Icon ? "p-3" : "p-4";
+  const rowClass = cn("flex", compact ? "gap-2.5" : "gap-3", Icon ? "items-center" : "items-start");
+  const padClass = compact ? "px-3 py-2.5" : Icon ? "p-3" : "p-4";
   return (
     // Number-first tiles (no icon) drop the Card's own vertical padding and
     // top-align: label, value, and detail read as one block, about 96px tall.
-    <Card className={cn(!Icon && "py-0", className)}>
+    <Card className={cn((!Icon || compact) && "py-0", compact && "gap-0", className)}>
       <CardContent
         className={footer ? cn("flex flex-col gap-2", padClass) : cn(rowClass, padClass)}
       >
         <StatPanelRow footer={footer} className={rowClass}>
           {Icon ? (
-            <div className={cn("rounded-md p-2", t.iconBg)}>
+            <div className={cn("rounded-md", compact ? "p-1.5" : "p-2", t.iconBg)}>
               <Icon className={cn("h-4 w-4", t.iconText)} />
             </div>
           ) : null}
@@ -133,6 +139,7 @@ export function StatPanel({
             <p
               className={cn(
                 "text-lg font-semibold",
+                compact && "leading-snug tabular-nums",
                 colorValue && t.valueText ? t.valueText : null,
               )}
             >

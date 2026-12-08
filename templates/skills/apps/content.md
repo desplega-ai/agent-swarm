@@ -881,11 +881,16 @@ SearchInput, Select, NumberInput, Chips, and Tree are client-side controls: each
 
 ## Taste baseline
 
-People open apps on phones too. Check every page at 375px and 1280px wide.
+Most people read apps on a laptop. Build for 1440px first, then check 375px.
 
-- Structure: each page has one `Heading` with `level: "h1"` and a one-line `Text` lede, then `h2` headings or `Section`s. The first screen says what the page is for and shows its key numbers: `Metric` tiles in a `Grid` above the tables.
-- Layout: a `Stack` is the page spine. Every row `Stack` and `Split` sets `collapseBelow`, so it stacks on phones. Give `Grid` a bare column count (responsive by default), or a `base` of 1. `Metric` tiles are the exception: `columns: { "base": 2, "md": 4 }` keeps them two-up on phones, so the first screen shows the numbers and the start of the table. Drop a tile that repeats a number the lede already states.
-- Tables: set `mobileFields` so the phone card list leads with the column people scan for. Pin the id and actions columns, and use `truncate: "middle"` for ids and paths.
+- One purpose line per screen. The app `description` is for the Apps list. On a page, use the page `description` (sidebar layout) or one `Text` lede, never both, and never restate the app description.
+- Each page has one primary object (a table, chart or log) that fills the width. Secondary detail goes in a `Drawer`, `Tabs` or a collapsible `Section`, not a second column of unequal length.
+- Numbers: `Metric` tiles only for numbers someone tracks over time, ideally with a `sparkline`, at most 4 per page. A count under ~5, or a count that only splits a table, goes in the table's filter chips or a `Text` line, not a tile. No tile strip on a detail page.
+- Layout: a `Stack` is the page spine. Every row `Stack` and `Split` sets `collapseBelow`, so it stacks on phones. Give `Grid` a bare column count (responsive by default), or a `base` of 1.
+- Logs, timelines and long tables scroll inside their own pane: chain `fill` from the root `Stack` so filters stay pinned.
+- Navigation: `layout: "sidebar"` only from 4 pages up; fewer pages use `Tabs` or links in the page. List pages in workflow order, overview first.
+- Tables: set `mobileFields` so the phone card list leads with the column people scan for. Pin the id and actions columns, and use `truncate: "middle"` for ids and paths. Leave the main text column without a `width` so it fills the row. Never show raw JSON in a column: project it to 2-3 named values.
+- Forms: a one-field "add" form fits inline or in a `Dialog`; a longer form gets its own `Card` without a description.
 - Copy: headings are labels, in sentence case. A button names its action ("Run tick now", not "Submit"). Every Table and list has an `emptyState` that says what fills it.
 - Restraint: a tone means a status, never decoration. One filled (default variant) button per view; the rest `outline` or `secondary`. No Card inside a Card.
 - A `PageFrame` page follows the Taste baseline of the `pages` skill, sized with container query units (see Gotchas).
