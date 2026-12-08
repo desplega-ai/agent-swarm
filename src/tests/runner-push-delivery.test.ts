@@ -598,6 +598,15 @@ test("scheduling bounds idle waits by ping time and preserves capacity and drain
     poll: true,
     singlePoll: false,
   });
+  expect(
+    deliverySchedule({
+      ...options,
+      mode: "poll",
+      push: false,
+      activeCount: 2,
+      pollInterval: 50,
+    }).waitMs,
+  ).toBe(50);
   expect(shouldRunDeliveryLoop("poll", true)).toBe(true);
   expect(shouldRunDeliveryLoop(undefined, true)).toBe(true);
   expect(shouldRunDeliveryLoop("push", true)).toBe(false);

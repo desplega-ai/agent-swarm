@@ -943,6 +943,7 @@
         "workflow-engine-control",
         "workflow-retry-fanout",
         "workflow-retry-deadline",
+        "workflow-test-mode",
         "workflow-event-subscriber-isolation",
         "workflow-github-jira-event-triggers",
         "workflow-engine-cancel",

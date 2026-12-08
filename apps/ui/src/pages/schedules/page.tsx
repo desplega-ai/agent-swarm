@@ -67,7 +67,7 @@ export default function SchedulesPage() {
   }, [schedules]);
 
   function handleCreateSubmit(data: ScheduleFormData) {
-    createSchedule.mutate(scheduleCreateInput(data));
+    return createSchedule.mutateAsync(scheduleCreateInput(data));
   }
 
   const agentMap = useMemo(() => {
@@ -92,6 +92,8 @@ export default function SchedulesPage() {
           schedule.cronExpression,
           schedule.model,
           schedule.modelTier,
+          schedule.profile,
+          schedule.modelGroup,
           schedule.targetAgentId ? agentMap.get(schedule.targetAgentId) : "pool",
         ]),
         search,
@@ -249,6 +251,13 @@ export default function SchedulesPage() {
         width: 150,
         cellRenderer: (params: ICellRendererParams<ScheduledTaskSummary>) => {
           const data = params.data;
+          if (data?.modelGroup || data?.profile) {
+            return (
+              <Badge variant="outline" size="tag">
+                {data.modelGroup ? `group: ${data.modelGroup}` : `profile: ${data.profile}`}
+              </Badge>
+            );
+          }
           if (!data?.model && !data?.modelTier) return "—";
           return data.model ? (
             <span className="text-xs" title={data.model}>

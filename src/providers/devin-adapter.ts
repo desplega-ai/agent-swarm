@@ -23,6 +23,7 @@ import {
 } from "./devin-api";
 import { getOrCreatePlaybook } from "./devin-playbooks";
 import { resolveDevinPrompt } from "./devin-skill-resolver";
+import { toResult } from "./provider-result";
 import type {
   CostData,
   CredStatus,
@@ -306,18 +307,23 @@ class DevinSession implements ProviderSession {
     // would be misleading. `peakContextTokens` stays null for devin tasks,
     // which the UI surfaces as "not available" rather than "0".
 
-    let response: DevinSessionResponse;
-    try {
-      response = await getSession(this.orgId, this.devinApiKey, this._sessionId!);
-    } catch (err) {
+    const polled = await toResult(() => getSession(this.orgId, this.devinApiKey, this._sessionId!));
+    // Polls overlap (interval + immediate first poll): one that settled while
+    // this request was in flight owns the terminal result.
+    if (this.settled || this.aborted) return;
+    if (!polled.ok) {
       this.consecutivePollErrors += 1;
-      const message = err instanceof Error ? err.message : String(err);
+      const { kind, message } = polled.error;
       this.emit({
         type: "raw_stderr",
         content: `[devin] Poll error (${this.consecutivePollErrors}/${MAX_CONSECUTIVE_POLL_ERRORS}): ${message}\n`,
       });
-      if (this.consecutivePollErrors >= MAX_CONSECUTIVE_POLL_ERRORS) {
-        const reason = `Devin polling abandoned after ${MAX_CONSECUTIVE_POLL_ERRORS} consecutive errors. Last: ${message}`;
+      // An auth or bad-request answer will not change on the next poll.
+      if (kind === "permanent" || this.consecutivePollErrors >= MAX_CONSECUTIVE_POLL_ERRORS) {
+        const reason =
+          kind === "permanent"
+            ? `Devin polling abandoned on a non-retryable error: ${message}`
+            : `Devin polling abandoned after ${MAX_CONSECUTIVE_POLL_ERRORS} consecutive errors. Last: ${message}`;
         this.emit({ type: "error", message: reason });
         const cost = this.buildCostData(0, true);
         this.emit({ type: "result", cost, isError: true, errorCategory: "poll_failure" });
@@ -331,6 +337,7 @@ class DevinSession implements ProviderSession {
       }
       return;
     }
+    const response = polled.value;
     // Reset on successful poll.
     this.consecutivePollErrors = 0;
 
@@ -381,6 +388,7 @@ class DevinSession implements ProviderSession {
 
     // Fetch new conversation messages from Devin.
     await this.pollMessages();
+    if (this.settled || this.aborted) return;
 
     // Process status transitions.
     const statusChanged =

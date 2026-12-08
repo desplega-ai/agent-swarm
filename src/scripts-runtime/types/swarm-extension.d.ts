@@ -93,6 +93,7 @@ declare module "swarm-extension" {
             | "pool_empty";
           at: string;
           skipped?: { profile: string; reason: string }[] | undefined;
+          crossHarness?: true | undefined;
         }[]
       | undefined;
     scheduleId?: string | undefined;
@@ -288,6 +289,7 @@ declare module "swarm-extension" {
             | "pool_empty";
           at: string;
           skipped?: { profile: string; reason: string }[] | undefined;
+          crossHarness?: true | undefined;
         }[]
       | undefined;
     scheduleId?: string | undefined;

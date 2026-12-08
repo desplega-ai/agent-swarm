@@ -45,6 +45,10 @@ let pollResponse: MockSessionResponse = {
   updated_at: 1700000000,
 };
 
+/** When true, poll requests are parked in `heldPolls` until a test answers them. */
+let holdPolls = false;
+let heldPolls: ServerResponse[] = [];
+
 /** If set, the next N poll requests will respond with this error status. */
 let pollErrorResponse: { status: number; body: string } | null = null;
 let pollErrorCount = 0;
@@ -104,6 +108,10 @@ function handler(req: IncomingMessage, res: ServerResponse): void {
 
     // GET .../sessions/:id — poll
     if (method === "GET" && url.match(/\/v3\/organizations\/[^/]+\/sessions\/[^/]+$/)) {
+      if (holdPolls) {
+        heldPolls.push(res);
+        return;
+      }
       if (pollErrorResponse && pollErrorCount > 0) {
         pollErrorCount--;
         res.writeHead(pollErrorResponse.status, { "Content-Type": "application/json" });
@@ -220,6 +228,8 @@ beforeEach(() => {
   };
   pollErrorResponse = null;
   pollErrorCount = 0;
+  holdPolls = false;
+  heldPolls = [];
   lastCreateSessionBody = null;
   lastMessageRequest = null;
   messageErrorResponse = null;
@@ -443,6 +453,64 @@ describe("Polling loop — error and poll failures", () => {
     const stderrEvents = events.filter((e) => e.type === "raw_stderr");
     expect(stderrEvents.length).toBeGreaterThanOrEqual(1);
   });
+
+  test("a 401 poll settles with poll_failure on the first error", async () => {
+    pollErrorResponse = { status: 401, body: JSON.stringify({ error: "unauthorized" }) };
+    pollErrorCount = 20;
+
+    const adapter = new DevinAdapter();
+    const { events, result } = await runUntilSettled(adapter, testConfig());
+
+    expect(result.isError).toBe(true);
+    expect(result.failureReason).toContain("non-retryable error");
+    const pollErrors = events.filter(
+      (e) => e.type === "raw_stderr" && e.content.includes("Poll error"),
+    );
+    expect(pollErrors).toHaveLength(1);
+  });
+});
+
+describe("Polling loop — overlapping polls", () => {
+  const exitBody = () =>
+    JSON.stringify({ ...pollResponse, status: "exit", status_detail: "finished" });
+  const answer = (res: ServerResponse, status: number, body: string) => {
+    res.writeHead(status, { "Content-Type": "application/json" });
+    res.end(body);
+  };
+
+  async function waitForHeld(n: number): Promise<void> {
+    const deadline = Date.now() + 3_000;
+    while (heldPolls.length < n) {
+      if (Date.now() > deadline) throw new Error(`only ${heldPolls.length} polls held`);
+      await Bun.sleep(10);
+    }
+  }
+
+  for (const order of ["exit then 401", "401 then exit"] as const) {
+    test(`listeners get one terminal result (${order})`, async () => {
+      holdPolls = true;
+      const session = await new DevinAdapter().createSession(testConfig());
+      const events: ProviderEvent[] = [];
+      session.onEvent((e) => events.push(e));
+      await waitForHeld(2);
+
+      const [first, ...rest] = heldPolls.splice(0);
+      const unauthorized = JSON.stringify({ error: "unauthorized" });
+      if (order === "exit then 401") answer(first!, 200, exitBody());
+      else answer(first!, 401, unauthorized);
+      const result = await session.waitForCompletion();
+      // Answer the stale in-flight polls (and any that queued meanwhile) after settlement.
+      for (const res of [...rest, ...heldPolls.splice(0)]) {
+        if (order === "exit then 401") answer(res, 401, unauthorized);
+        else answer(res, 200, exitBody());
+      }
+      await Bun.sleep(150);
+
+      const results = events.filter((e) => e.type === "result");
+      expect(results).toHaveLength(1);
+      expect(result.isError).toBe(order === "401 then exit");
+    });
+  }
 });
 
 describe("DevinAdapter.canResume", () => {

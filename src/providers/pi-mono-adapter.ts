@@ -85,6 +85,7 @@ import type { CodexOAuthCredentials } from "./codex-oauth/types.js";
 import { readPkgVersion } from "./harness-version";
 import { createSwarmHooksExtension } from "./pi-mono-extension";
 import { McpHttpClient, type McpTool } from "./pi-mono-mcp-client";
+import { withRetry } from "./provider-result";
 import { applyReasoningEffort, type ReasoningEffort } from "./reasoning-effort";
 import { piPromptSkillName } from "./skill-invoke";
 import type {
@@ -2167,8 +2168,8 @@ export class PiMonoAdapter implements ProviderAdapter {
     let customTools: ToolDefinition[] = [];
     if (config.apiUrl && config.apiKey) {
       const maxAttempts = 3;
-      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-        try {
+      const discovered = await withRetry(
+        async () => {
           const mcpClient = new McpHttpClient(
             config.apiUrl,
             config.apiKey,
@@ -2188,30 +2189,38 @@ export class PiMonoAdapter implements ProviderAdapter {
           Object.assign(mcpClient.customHeaders, config.traceHeaders);
           await mcpClient.initialize();
           const tools = await mcpClient.listTools();
-          customTools = mcpToolsToDefinitions(mcpClient, tools, {
+          const definitions = mcpToolsToDefinitions(mcpClient, tools, {
             deferNonCore: deferTools,
             namespace: SWARM_TOOL_NAMESPACE,
           });
-          const deferredCount = deferTools ? tools.filter((t) => !isCoreSwarmTool(t)).length : 0;
-          console.log(
-            `\x1b[2m[${config.role}]\x1b[0m Discovered ${tools.length} MCP tools from swarm` +
-              (deferTools ? ` (${deferredCount} deferred behind tool_search)` : ""),
-          );
-          break;
-        } catch (err) {
-          const error = scrubSecrets(String(err));
-          if (attempt === maxAttempts) {
+          return { tools, definitions };
+        },
+        {
+          maxAttempts,
+          baseDelayMs: 500,
+          onRetry: (error, attempt, delayMs) =>
             console.warn(
-              `\x1b[33m[${config.role}] Failed to discover MCP tools after ${maxAttempts} attempts: ${error}\x1b[0m`,
-            );
-          } else {
-            const delayMs = 500 * 2 ** (attempt - 1);
-            console.warn(
-              `\x1b[33m[${config.role}] MCP setup attempt ${attempt}/${maxAttempts} failed: ${error}; retrying in ${delayMs}ms\x1b[0m`,
-            );
-            await Bun.sleep(delayMs);
-          }
-        }
+              `\x1b[33m[${config.role}] MCP setup attempt ${attempt}/${maxAttempts} failed: ${scrubSecrets(String(error.cause))}; retrying in ${delayMs}ms\x1b[0m`,
+            ),
+        },
+      );
+      if (discovered.ok) {
+        const { tools, definitions } = discovered.value;
+        customTools = definitions;
+        const deferredCount = deferTools ? tools.filter((t) => !isCoreSwarmTool(t)).length : 0;
+        console.log(
+          `\x1b[2m[${config.role}]\x1b[0m Discovered ${tools.length} MCP tools from swarm` +
+            (deferTools ? ` (${deferredCount} deferred behind tool_search)` : ""),
+        );
+      } else {
+        // A permanent error (401/403/4xx) stops after the first attempt.
+        const tried =
+          discovered.error.kind === "permanent"
+            ? "on a non-retryable error"
+            : `after ${maxAttempts} attempts`;
+        console.warn(
+          `\x1b[33m[${config.role}] Failed to discover MCP tools ${tried}: ${scrubSecrets(String(discovered.error.cause))}\x1b[0m`,
+        );
       }
     }
 
