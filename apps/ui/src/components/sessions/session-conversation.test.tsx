@@ -119,3 +119,30 @@ test("steerTarget any steers the running worker task", async () => {
   expect(composer).toMatchObject({ canSteer: true });
   expect((composer?.targetTask as AgentTask).id).toBe("worker");
 });
+
+test("a newer foreign dispatched lead root stays in the timeline but is never the composer target", async () => {
+  chain = [
+    task({ id: "root", isLeadTask: true, createdAt: "2026-11-05T00:00:00.000Z" }),
+    task({
+      id: "turn-2",
+      isLeadTask: true,
+      parentTaskId: "root",
+      createdAt: "2026-11-05T01:00:00.000Z",
+    }),
+    task({
+      id: "foreign-root",
+      status: "in_progress",
+      isLeadTask: true,
+      dispatchedByTaskId: "turn-2",
+      createdAt: "2026-11-05T02:00:00.000Z",
+    }),
+  ];
+  await render(<SessionConversation rootTaskId="root" timeline="turns" />);
+  expect(composer).toMatchObject({ canSteer: false });
+  expect((composer?.targetTask as AgentTask).id).toBe("turn-2");
+  expect((timeline?.chain as AgentTask[]).map((t) => t.id)).toEqual([
+    "root",
+    "turn-2",
+    "foreign-root",
+  ]);
+});

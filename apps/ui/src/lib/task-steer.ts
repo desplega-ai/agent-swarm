@@ -24,17 +24,45 @@ export function canSteerSessionTask(
 }
 
 /**
+ * Tasks in `chain` that belong to `rootTaskId`'s own `parentTaskId` tree.
+ * `GET /api/sessions/:id` merges dispatched tasks from other readable sessions
+ * into `chain` so they stay visible in the timeline; those foreign tasks must
+ * never become steer or follow-up targets for this session.
+ */
+function sessionOwnTasks<T extends Pick<AgentTask, "id" | "parentTaskId">>(
+  chain: readonly T[],
+  rootTaskId: string,
+): T[] {
+  const children = new Map<string, string[]>();
+  for (const task of chain) {
+    if (!task.parentTaskId) continue;
+    const list = children.get(task.parentTaskId);
+    if (list) list.push(task.id);
+    else children.set(task.parentTaskId, [task.id]);
+  }
+  const own = new Set<string>([rootTaskId]);
+  for (const id of own) {
+    for (const childId of children.get(id) ?? []) own.add(childId);
+  }
+  return chain.filter((task) => own.has(task.id));
+}
+
+/**
  * The task the Sessions composer talks to. The newest live lead task, so a
  * message steers the turn that is running even while a delegated worker
  * task is the newest in the chain. With none live, the newest lead task: the
  * message follows up on the Lead's last turn, not on a delegated worker task
  * or another agent's task, whose context the Lead never wrote. With no lead
- * task at all, the newest task. The new task joins the same session.
+ * task at all, the newest task. Only tasks in `rootTaskId`'s own parent chain
+ * are eligible, so foreign dispatched tasks never pull messages into another
+ * session.
  */
 export function sessionComposerTarget<
-  T extends Pick<AgentTask, "status" | "isLeadTask" | "createdAt">,
->(chain: readonly T[]): T | null {
-  const newestFirst = [...chain].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  T extends Pick<AgentTask, "id" | "parentTaskId" | "status" | "isLeadTask" | "createdAt">,
+>(chain: readonly T[], rootTaskId: string): T | null {
+  const newestFirst = [...sessionOwnTasks(chain, rootTaskId)].sort((a, b) =>
+    b.createdAt.localeCompare(a.createdAt),
+  );
   return (
     newestFirst.find((task) => canSteerSessionTask(task)) ??
     newestFirst.find((task) => task.isLeadTask) ??
@@ -76,14 +104,17 @@ export function isLeadReviewTask(task: Pick<AgentTask, "source" | "taskType">): 
 
 /**
  * The composer target under the "any agent" rule: the newest unfinished task
- * of any agent, else the newest task (the message follows up on it). A Lead
- * review is never the target while another task exists: an app page's
- * messages steer and chain off its own tasks, not the Lead's review of them.
+ * of any agent in `rootTaskId`'s own parent chain, else the newest own task
+ * (the message follows up on it). A Lead review is never the target while
+ * another own task exists: an app page's messages steer and chain off its own
+ * tasks, not the Lead's review of them or foreign dispatched tasks.
  */
 export function anyAgentComposerTarget<
-  T extends Pick<AgentTask, "status" | "createdAt" | "source" | "taskType">,
->(chain: readonly T[]): T | null {
-  const newestFirst = [...chain].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  T extends Pick<AgentTask, "id" | "parentTaskId" | "status" | "createdAt" | "source" | "taskType">,
+>(chain: readonly T[], rootTaskId: string): T | null {
+  const newestFirst = [...sessionOwnTasks(chain, rootTaskId)].sort((a, b) =>
+    b.createdAt.localeCompare(a.createdAt),
+  );
   const own = newestFirst.filter((task) => !isLeadReviewTask(task));
   const candidates = own.length > 0 ? own : newestFirst;
   return candidates.find((task) => canSteerAnyAgentTask(task)) ?? candidates[0] ?? null;
