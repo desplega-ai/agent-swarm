@@ -537,18 +537,28 @@ async function workStartedOnAgent(parent: FallbackParent): Promise<number | null
 
 /**
  * A cross-harness resume's routing affinity: only the capabilities the task's
- * creator declared, never the failed worker's role or capability snapshot.
+ * creator declared, never a failed worker's role or capability snapshot.
  * No worker on another harness shares that worker's identity (on a fresh
  * install no worker has a role at all), so a snapshot would strand the hop.
- * shortcut: a parent that is itself a resume carries a snapshot, whose
- * declared capabilities are already gone; walk the ancestors if that matters.
+ * A resume or retry carries a snapshot instead of the declared affinity, so
+ * this reads back past snapshots to the nearest declared one (none: no
+ * requirement). Null when that history is too long, an ancestor is gone or
+ * the oldest task holds a snapshot too: the requirement is then unknown and
+ * the work must not leave the agent.
  */
-function crossHarnessAffinity(parent: Pick<AgentTask, "routingAffinity">): RoutingAffinity {
-  const declared = parent.routingAffinity;
-  return {
-    capabilities:
-      declared && !declared.sourceAgentId && !declared.role ? declared.capabilities : [],
-  };
+async function crossHarnessAffinity(
+  parent: Pick<AgentTask, "parentTaskId" | "routingAffinity">,
+): Promise<RoutingAffinity | null> {
+  let task: Pick<AgentTask, "parentTaskId" | "routingAffinity"> = parent;
+  for (let depth = 0; ; depth++) {
+    const affinity = task.routingAffinity;
+    if (!affinity) return { capabilities: [] };
+    if (!affinity.sourceAgentId && !affinity.role) return { capabilities: affinity.capabilities };
+    if (!task.parentTaskId || depth === WORK_HISTORY_LIMIT) return null;
+    const ancestor = await getTaskById(task.parentTaskId);
+    if (!ancestor) return null;
+    task = ancestor;
+  }
 }
 
 /**
@@ -591,7 +601,15 @@ async function crossHarnessMember(
     };
   }
   // The resume as `createResumeFollowUp` writes it: the member as `profile`.
-  const routingAffinity = crossHarnessAffinity(parent);
+  const routingAffinity = await crossHarnessAffinity(parent);
+  if (!routingAffinity) {
+    return {
+      skipped: members.map((m) => ({
+        profile: m.profile,
+        reason: `other harness: the task's required capabilities are unknown (no declared affinity within ${WORK_HISTORY_LIMIT} ancestors)`,
+      })),
+    };
+  }
   const skipped: GroupMemberSkip[] = [];
   for (const member of members) {
     const resume = {
@@ -1240,7 +1258,8 @@ export async function createResumeFollowUp(args: {
         leadOnly: true,
       }
     : crossHarness
-      ? crossHarnessAffinity(parent)
+      ? // Unknown only if the history changed since the hop was picked: keep the snapshot gate.
+        ((await crossHarnessAffinity(parent)) ?? sourceAffinity)
       : sourceAffinity;
   const created = await createTaskExtended(followUpDescription, {
     agentId: preferredAgentId,

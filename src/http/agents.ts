@@ -163,7 +163,7 @@ const registerAgent = route({
     name: z.string().min(1),
     isLead: z.boolean().optional(),
     description: z.string().optional(),
-    role: z.string().optional(),
+    role: z.string().max(100).optional(),
     capabilities: z.array(z.string()).optional(),
     maxTasks: z.number().int().optional(),
     provider: ProviderNameSchema.optional(),

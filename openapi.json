@@ -17702,7 +17702,8 @@
                     "type": "string"
                   },
                   "role": {
-                    "type": "string"
+                    "type": "string",
+                    "maxLength": 100
                   },
                   "capabilities": {
                     "type": "array",

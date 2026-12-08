@@ -414,6 +414,25 @@ describe("a task's own profile", () => {
       const hop = () =>
         nextFallback(hopParent, "model_window", { workspace: { latestChangeAt: null } });
       expect(await hop()).toMatchObject({ kind: "none" });
+      // After a same-harness retry the resume holds the source's snapshot; the hop reads
+      // back to the creator's `widgets`, and never needs the source's incidental `gpu`.
+      const retryParent = {
+        ...(await createTaskExtended("hop work retry", {
+          agentId: source.id,
+          parentTaskId: hopParent.id,
+          modelGroup: "hop-runtime",
+          vcsRepo: "acme/widgets",
+          routingAffinity: {
+            sourceAgentId: source.id,
+            role: "implementer",
+            capabilities: ["widgets", "gpu"],
+          },
+        })),
+        resolvedProfile: "codex-sol",
+        modelSource: "profile:group",
+      };
+      const retryHop = () =>
+        nextFallback(retryParent, "model_window", { workspace: { latestChangeAt: null } });
 
       // Control: the same key as a plain repo row reaches the runtime, and routes.
       await upsertSwarmConfig({
@@ -429,10 +448,12 @@ describe("a task's own profile", () => {
       expect(trigger?.taskId).toBe(task.id);
       expect(trigger?.task.resolvedProfile).toBe("claude-secret-repo-key");
       expect(await hop()).toMatchObject({ kind: "none" });
+      expect(await retryHop()).toMatchObject({ kind: "none" });
       await getDbClient().run(`UPDATE agents SET capabilities = '["widgets"]' WHERE id = ?`, [
         w.id,
       ]);
       expect(await hop()).toMatchObject({ kind: "picked", profile: "claude-secret-repo-key" });
+      expect(await retryHop()).toMatchObject({ kind: "picked", profile: "claude-secret-repo-key" });
     } finally {
       await getDbClient().run("DELETE FROM runtime_instances");
       for (const [key, value] of Object.entries(saved)) {

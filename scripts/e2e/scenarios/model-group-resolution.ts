@@ -79,11 +79,23 @@ export const modelGroupResolution: Scenario = {
           JSON.stringify(registered.capabilities) === JSON.stringify(["e2e-mgr"]),
         `Registered agent lost its profile: ${JSON.stringify({ role: registered.role, capabilities: registered.capabilities })}`,
       );
+      // Registration takes the role limit every other role write has (routing affinity's too).
+      let response = await ctx.api("POST", "/api/agents", {
+        body: { name: `e2e-mgr-role100-${ctx.nonce}`, role: "r".repeat(100), status: "idle" },
+      });
+      expectStatus(response, [201], "register with a 100-character role");
+      const role100Id = String(asRecord(response.json).id);
+      agents.push(role100Id);
+      await retireAgent(ctx, role100Id);
+      response = await ctx.api("POST", "/api/agents", {
+        body: { name: `e2e-mgr-role101-${ctx.nonce}`, role: "r".repeat(101), status: "idle" },
+      });
+      expectStatus(response, [400], "register with a 101-character role");
       const mixed = await createGroup("mixed", ["claude-smol", "codex-smol"]);
       const claudeOnly = await createGroup("claude", ["claude-smol"]);
 
       // ===== create-time gates =====
-      let response = await ctx.api("POST", "/api/tasks", {
+      response = await ctx.api("POST", "/api/tasks", {
         body: {
           task: `mgr excl ${ctx.nonce}`,
           source: "api",
@@ -403,6 +415,91 @@ export const modelGroupResolution: Scenario = {
         }),
         [200],
         "finish the cross-harness resume",
+      );
+
+      // ===== cross-harness hop after a same-harness retry keeps the creator's capabilities =====
+      // The retry's affinity is the codex worker's snapshot; the hop reads back to the root's
+      // declared `widgets` and drops the snapshot's role and incidental `e2e-mgr`.
+      const setCapabilities = async (id: string, capabilities: string[]) =>
+        expectStatus(
+          await ctx.api("PUT", `/api/agents/${id}/profile`, {
+            agentId: id,
+            body: { capabilities },
+          }),
+          [200],
+          `give agent ${id} capabilities ${capabilities.join(",")}`,
+        );
+      await setCapabilities(codexId, ["e2e-mgr", "widgets"]);
+      const twoHop = await createGroup("twohop", ["codex-smol", "codex-regular", "claude-smol"]);
+      const twoHopId = await withMcp(ctx, claudeId, async (conn) => {
+        const sent = await expectToolOk(conn, "send-task", {
+          task: `mgr two-hop ${ctx.nonce}`,
+          agentId: codexId,
+          routingReason: "human_pinned",
+          routingNote: "e2e two-hop fixture on the codex worker",
+          modelGroup: twoHop,
+          requiredCapabilities: ["widgets"],
+        });
+        return asString(asRecord(sent.data.task).id, "two-hop task id");
+      });
+      await claim(codexId, twoHopId, "codex claims the two-hop task");
+      response = await ctx.api("POST", `/api/tasks/${twoHopId}/supersede`, {
+        agentId: codexId,
+        body: { reason: "provider_fallback", errorClass: "model_window" },
+      });
+      expectStatus(response, [200], "same-harness supersede of the two-hop task");
+      const twoHopRetryId = String(asRecord(response.json).resumeTaskId);
+      const twoHopRetry = asRecord((await ctx.api("GET", `/api/tasks/${twoHopRetryId}`)).json);
+      expect(
+        twoHopRetry.profile === "codex-regular" &&
+          asRecord(twoHopRetry.routingAffinity ?? {}).sourceAgentId === codexId,
+        `Same-harness retry is ${JSON.stringify({ profile: twoHopRetry.profile, routingAffinity: twoHopRetry.routingAffinity })}`,
+      );
+      await claim(codexId, twoHopRetryId, "codex claims the same-harness retry");
+      const retrySupersede = () =>
+        ctx.api("POST", `/api/tasks/${twoHopRetryId}/supersede`, {
+          agentId: codexId,
+          body: {
+            reason: "provider_fallback",
+            errorClass: "model_window",
+            workspace: { latestChangeAt: null },
+          },
+        });
+      // Failing control: the claude worker lacks `widgets`, so it is no claimer.
+      response = await retrySupersede();
+      expectStatus(response, [200], "cross-harness supersede without a widgets claude worker");
+      expect(
+        asRecord(response.json).kind === "noFallback" &&
+          String(asRecord(response.json).failureReason).includes(
+            "claude-smol (other harness: no claude worker the pool routes to",
+          ),
+        `A claude worker without widgets counted as the claimer: ${JSON.stringify(response.json).slice(0, 300)}`,
+      );
+      // Positive control: with `widgets` (still role reviewer) it takes the resume.
+      await setCapabilities(claudeId, ["e2e-mgr", "widgets"]);
+      response = await retrySupersede();
+      expectStatus(response, [200], "cross-harness supersede with a widgets claude worker");
+      expect(
+        asRecord(response.json).kind === "resumed",
+        `The two-hop task did not hop: ${String(asRecord(response.json).failureReason)}`,
+      );
+      const twoHopResumeId = String(asRecord(response.json).resumeTaskId);
+      const twoHopResume = asRecord((await ctx.api("GET", `/api/tasks/${twoHopResumeId}`)).json);
+      expect(
+        twoHopResume.status === "unassigned" &&
+          twoHopResume.profile === "claude-smol" &&
+          JSON.stringify(twoHopResume.routingAffinity) ===
+            JSON.stringify({ capabilities: ["widgets"] }),
+        `Two-hop resume is ${JSON.stringify({ status: twoHopResume.status, profile: twoHopResume.profile, routingAffinity: twoHopResume.routingAffinity })}`,
+      );
+      await claim(claudeId, twoHopResumeId, "claude claims the two-hop resume");
+      expectStatus(
+        await ctx.api("POST", `/api/tasks/${twoHopResumeId}/finish`, {
+          agentId: claudeId,
+          body: { status: "completed", output: "done" },
+        }),
+        [200],
+        "finish the two-hop resume",
       );
 
       // A history too long to read back to the work's start: the start is unknown, so even
