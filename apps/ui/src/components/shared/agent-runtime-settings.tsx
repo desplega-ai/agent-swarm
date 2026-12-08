@@ -482,7 +482,9 @@ export function AgentRuntimeSettings({ agent }: { agent: Agent }) {
   }
 
   function resetClaudeTransportToDefault() {
-    setPendingClaudeTransport(committedClaudeTransport === "inherit" ? null : "inherit");
+    setPendingClaudeTransport(
+      committedClaudeTransport === "inherit" && !updateRuntime.isPending ? null : "inherit",
+    );
   }
 
   function changeEditorHarness(next: EditorHarness) {
@@ -706,8 +708,9 @@ export function AgentRuntimeSettings({ agent }: { agent: Agent }) {
                 <TooltipTrigger asChild>
                   <button
                     type="button"
+                    disabled={updateRuntime.isPending || setHarnessProvider.isPending}
                     onClick={resetClaudeTransportToDefault}
-                    className="cursor-pointer text-xs leading-none text-muted-foreground hover:text-foreground hover:underline"
+                    className="cursor-pointer text-xs leading-none text-muted-foreground hover:text-foreground hover:underline disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:text-muted-foreground disabled:hover:no-underline"
                   >
                     Use default
                   </button>

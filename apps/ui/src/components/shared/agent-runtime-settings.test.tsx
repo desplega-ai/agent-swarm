@@ -37,15 +37,22 @@ const harnessSwitches: Array<Record<string, unknown>> = [];
 // later file importing another name fails to link.
 // The real hook modules import the API client, which reads `@/lib/config`.
 mock.module("@/lib/config", () => require("../../lib/config"));
+let updateRuntimePending = false;
+let deferRuntimeSaveSuccess = false;
+const pendingRuntimeSuccessCallbacks: Array<() => void> = [];
 mock.module("@/api/hooks/use-agents", () => ({
   ...require("../../api/hooks/use-agents"),
   useAgentRuntime: () => ({ data: runtimeMetadata, isError: runtimeError }),
   useUpdateAgentRuntime: () => ({
     mutate: (input: Record<string, unknown>, options?: { onSuccess?: () => void }) => {
       saves.push(input);
-      options?.onSuccess?.();
+      if (deferRuntimeSaveSuccess) {
+        if (options?.onSuccess) pendingRuntimeSuccessCallbacks.push(options.onSuccess);
+      } else {
+        options?.onSuccess?.();
+      }
     },
-    isPending: false,
+    isPending: updateRuntimePending,
   }),
   useSetAgentHarnessProvider: () => ({
     mutate: (input: Record<string, unknown>) => {
@@ -615,6 +622,9 @@ describe("AgentRuntimeSettings Claude harness and transport merge", () => {
     resolvedConfigs = [{ key: "MODEL_OVERRIDE", value: "claude-opus-5-5" }];
     runtimeMetadata = cliRuntime;
     runtimeError = false;
+    updateRuntimePending = false;
+    deferRuntimeSaveSuccess = false;
+    pendingRuntimeSuccessCallbacks.length = 0;
     envPresence = ALL_KEYS;
     saves.length = 0;
     document.body.innerHTML = "";
@@ -622,6 +632,9 @@ describe("AgentRuntimeSettings Claude harness and transport merge", () => {
     modelProfileChecks = {};
   });
   afterAll(() => {
+    updateRuntimePending = false;
+    deferRuntimeSaveSuccess = false;
+    pendingRuntimeSuccessCallbacks.length = 0;
     modelProfiles = [];
     modelProfileChecks = {};
   });
@@ -758,6 +771,35 @@ describe("AgentRuntimeSettings Claude harness and transport merge", () => {
       model: "claude-haiku-4-5",
     });
     expect(saves[1]).not.toHaveProperty("claude");
+    await view.unmount();
+  });
+
+  test("disables Use default while a runtime save is in flight and lets reset run after completion", async () => {
+    deferRuntimeSaveSuccess = true;
+    const view = await mountSettings("claude");
+    await pickSelect(view.container, "Claude CLI", "Claude SDK");
+    await save(view.container);
+    expect(saves).toHaveLength(1);
+    expect(saves[0]).toMatchObject({ harnessProvider: "claude", claude: { transport: "sdk" } });
+
+    // While the PATCH is in flight, Use default is disabled so it cannot silently drop the pin.
+    updateRuntimePending = true;
+    await view.rerender();
+    expect(useDefaultButton(view.container)?.disabled).toBe(true);
+    await click(useDefaultButton(view.container));
+
+    // Resolve the in-flight PATCH, then click Use default and save again: sends transport null.
+    updateRuntimePending = false;
+    deferRuntimeSaveSuccess = false;
+    await act(async () => {
+      for (const fn of pendingRuntimeSuccessCallbacks.splice(0)) fn();
+    });
+    await view.rerender();
+    expect(useDefaultButton(view.container)?.disabled).toBe(false);
+    await click(useDefaultButton(view.container));
+    await save(view.container);
+    expect(saves).toHaveLength(2);
+    expect(saves[1]).toMatchObject({ harnessProvider: "claude", claude: { transport: null } });
     await view.unmount();
   });
 
