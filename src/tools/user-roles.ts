@@ -10,7 +10,7 @@ import {
   OPERATOR_GRANTED_VERBS,
 } from "@/be/rbac-roles";
 import { findUserByEmail, findUserById } from "@/be/users";
-import { can, PermissionVerbSchema } from "@/rbac";
+import { can, LEGACY_POLICY, PermissionVerbSchema } from "@/rbac";
 import { AREAS, PERMISSION_AREA_MAP } from "@/rbac/permission-areas";
 import { DASHBOARD_SECTION_IDS } from "@/rbac/sections";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
@@ -118,8 +118,12 @@ export const registerUserRolesTool = (server: McpServer) => {
         listRbacRoles(),
         user ? listUserRoles(user.id) : [],
       ]);
-      // The handler refuses every person for these verbs: no role makes them usable.
-      const noPerson = exclusion === "handler denies users";
+      // No role makes these verbs usable by a person: the handler refuses people, or the
+      // second check of `can()` (the legacy rule) admits only agents or the operator.
+      const noPerson =
+        exclusion === "handler denies users" ||
+        (exclusion === "no effect for a user" &&
+          !LEGACY_POLICY[verb].evaluate({ kind: "user", userId: user?.id ?? "" }, undefined));
       const holdingRoles = noPerson
         ? []
         : catalog
@@ -133,7 +137,7 @@ export const registerUserRolesTool = (server: McpServer) => {
         : exclusion === "grant-all only"
           ? "Admin only (grant-all)."
           : exclusion === "no effect for a user"
-            ? "No permission area grants it. Only a role with full access holds it."
+            ? "No permission area grants it. Only a role with full access passes the permission check. The action can have other conditions."
             : exclusion;
       const holds = userRoles.some((role) => holdingRoles.includes(role.name));
       // A suspended, invited or merged person cannot sign in, whatever roles they hold.

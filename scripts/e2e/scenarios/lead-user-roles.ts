@@ -188,6 +188,19 @@ export const leadUserRoles: Scenario = {
             asRecord(fullAccess.data.user).usable === true,
           "explain keeps admin for a verb that people with full access can use",
         );
+        // The same class of verb, but its rule admits only the lead: no person, admin included.
+        const agentOnly = await expectToolOk(conn, "user-roles", {
+          action: "explain",
+          verb: "channel.delete",
+          userId: keeper.id,
+        });
+        expect(
+          Bun.deepEquals(agentOnly.data.holdingRoles, []) &&
+            asRecord(agentOnly.data.user).holds === false &&
+            asRecord(agentOnly.data.user).usable === false &&
+            String(agentOnly.data.excluded).startsWith("No person can use this permission"),
+          "explain lists no role for a lead-only verb, also for an admin",
+        );
         const noPerson = await expectToolOk(conn, "user-roles", {
           action: "explain",
           verb: "models.profiles.write",
