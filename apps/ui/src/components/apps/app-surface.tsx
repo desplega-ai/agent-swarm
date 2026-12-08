@@ -1312,7 +1312,9 @@ export function AppSurface({
       ? `/apps/${encodeURIComponent(app.id)}${modeParam ? `?${new URLSearchParams({ mode: modeParam })}` : ""}`
       : appPagePath(app.id, page, undefined, modeParam);
   const shellItems =
-    definition.layout === "sidebar" && activePage ? shellNavItems(pages, shellHref, defaultPage) : null;
+    definition.layout === "sidebar" && activePage
+      ? shellNavItems(pages, shellHref, defaultPage)
+      : null;
   const showPageCrumbs =
     Boolean(activePage) &&
     Object.keys(pages).length > 1 &&
