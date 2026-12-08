@@ -4071,21 +4071,6 @@ interface Trigger {
   resetAt?: string; // ISO 8601, next UTC midnight
 }
 
-const WORKER_PRODUCTION_POLL_INTERVAL_MS = 2000;
-
-/** Worker polling keeps its production cadence unless a disposable e2e stack opts into test mode. */
-export function resolveWorkerPollIntervalMs(env: NodeJS.ProcessEnv = process.env): number {
-  return resolveTestModePollIntervalMs(WORKER_PRODUCTION_POLL_INTERVAL_MS, env);
-}
-
-/** Budget-refusal backoff follows the worker's selected polling cadence, including test mode. */
-export function resolveWorkerBudgetBackoffMs(
-  consecutiveRefusals: number,
-  env: NodeJS.ProcessEnv = process.env,
-): number {
-  return computeBudgetBackoffMs(consecutiveRefusals, resolveWorkerPollIntervalMs(env));
-}
-
 /** Options for polling */
 export interface PollOptions {
   apiUrl: string;
@@ -7427,7 +7412,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
   console.log(`[${role}] Total system prompt length: ${resolvedSystemPrompt.length} chars`);
 
   // Constants for polling
-  const PollIntervalMs = resolveWorkerPollIntervalMs();
+  const PollIntervalMs = resolveTestModePollIntervalMs(2000);
   const PollTimeoutMs = 60000; // 1 minute timeout before retrying
 
   let iteration = 0;
@@ -8764,7 +8749,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
         // below — refusals are not empty polls.
         if (trigger.type === "budget_refused") {
           consecutiveBudgetRefusals++;
-          const backoffMs = resolveWorkerBudgetBackoffMs(consecutiveBudgetRefusals);
+          const backoffMs = computeBudgetBackoffMs(consecutiveBudgetRefusals, PollIntervalMs);
           const refusalPayload = JSON.stringify({
             event: "budget_refused",
             cause: trigger.cause,
