@@ -242,5 +242,17 @@ describe("task tool ctx", () => {
     expect(forbidden?.ok).toBe(false);
     expect(forbidden?.message).toContain("this task is not yours");
     expect((forbidden?.data as { code?: string })?.code).toBe("forbidden");
+
+    const previousRbacEnabled = process.env.RBAC_ENABLED;
+    process.env.RBAC_ENABLED = "true";
+    try {
+      const missingGrant = assertOwnsTask(userCtx(owner), ownedTask);
+      expect(missingGrant?.ok).toBe(false);
+      expect(missingGrant?.message).toContain("missing permission 'task.read.own'");
+      expect((missingGrant?.data as { code?: string })?.code).toBe("forbidden");
+    } finally {
+      if (previousRbacEnabled === undefined) delete process.env.RBAC_ENABLED;
+      else process.env.RBAC_ENABLED = previousRbacEnabled;
+    }
   });
 });

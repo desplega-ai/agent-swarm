@@ -691,6 +691,10 @@
       "description": "REST, Slack and AgentMail person creation use the configured default role once an active admin exists.",
       "scenarios": ["rbac-default-role"]
     },
+    "rbac-can-user-roles": {
+      "description": "Handler-level can() checks for user principals enforce role verbs and ownership over HTTP and user MCP while preserving RBAC_ENABLED=false behavior.",
+      "scenarios": ["rbac-can-user-roles"]
+    },
     "script-sandbox-identity": {
       "description": "Durable script runs and argsSchema extraction at upsert run user code under the native executor's sandbox identity, and both still complete.",
       "scenarios": ["script-sandbox-identity"]
