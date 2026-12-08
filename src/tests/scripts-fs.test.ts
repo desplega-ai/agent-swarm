@@ -269,7 +269,8 @@ function suite(name: string, makeExecutor: () => ScriptExecutor, spawns: boolean
         // A symlink alias and a recursive copy into / cannot reach /afs either.
         const alias = result.alias as { stderr: string; exitCode: number };
         expect(alias.exitCode).not.toBe(0);
-        expect(alias.stderr).toContain("agent-fs is not configured");
+        // ScratchFs still rejects the write; since just-bash 3.6.1 a redirect shows the ENOENT as bash's own text.
+        expect(alias.stderr).toContain("/tmp/link/alias.md: No such file or directory");
         expect(result.copied).toContain("agent-fs is not configured");
         expect(result.root).not.toContain("afs");
         expect(result.exists).toBe(false);
@@ -381,7 +382,8 @@ test("scratch symlinks, cp and mv cannot reach a reserved /afs", async () => {
   ]) {
     const result = await sh(command);
     expect(result.exitCode).not.toBe(0);
-    expect(result.stderr).toContain(notConfigured);
+    // Since just-bash 3.6.1 a redirect shows ScratchFs's ENOENT as bash's own text, not the reason.
+    expect(result.stderr).toContain("No such file or directory");
   }
   // just-bash's mkdir and cat report every error as "No such file or directory".
   expect((await sh("mkdir -p /tmp/root/afs")).exitCode).not.toBe(0);
