@@ -201,8 +201,8 @@ export function TimelineView({
   // event with the time in a fixed left column, a dot on a per-day rail, the
   // title taking the full width and the status at the right edge.
   return (
-    // A container: in a narrow pane (under 384px) the status pill steps aside and
-    // the colored dot carries the status, so the title keeps the width.
+    // A container: in a narrow pane (under 384px) the status pill moves under the
+    // title, so the title keeps the row's width.
     <div className="@container flex flex-col gap-3" data-testid="json-render-timeline">
       {days.map((day) => (
         <section key={day.key} aria-label={day.label} data-testid="json-render-timeline-day">
@@ -244,19 +244,30 @@ export function TimelineView({
                   </span>
                   <span className="flex min-w-0 flex-1 flex-col">
                     <span className="truncate text-sm">{text(row[props.titleField])}</span>
-                    {description ? (
-                      <span className="truncate text-xs text-muted-foreground" title={description}>
-                        {description}
+                    {status || description ? (
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        {/* Narrow pane: the pill moves under the title, still visible, so a
+                            custom icon or a missing tone never leaves events indistinguishable. */}
+                        {status ? (
+                          <span className="inline-flex shrink-0 @sm:hidden">
+                            {renderStatus(status, props.tones)}
+                          </span>
+                        ) : null}
+                        {description ? (
+                          <span
+                            className="truncate text-xs text-muted-foreground"
+                            title={description}
+                          >
+                            {description}
+                          </span>
+                        ) : null}
                       </span>
                     ) : null}
                   </span>
                   {status ? (
-                    <>
-                      <span className="sr-only @sm:hidden">{status}</span>
-                      <span className="hidden shrink-0 self-start @sm:inline-flex">
-                        {renderStatus(status, props.tones)}
-                      </span>
-                    </>
+                    <span className="hidden shrink-0 self-start @sm:inline-flex">
+                      {renderStatus(status, props.tones)}
+                    </span>
                   ) : null}
                 </>
               );

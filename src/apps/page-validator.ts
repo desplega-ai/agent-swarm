@@ -2578,32 +2578,50 @@ export function validatePage(
   };
   for (const elementId of Object.keys(elements)) visit(elementId);
 
-  const reachable = new Set<string>();
-  const markReachable = (elementId: string): void => {
-    if (reachable.has(elementId) || !Object.hasOwn(elements, elementId)) return;
-    reachable.add(elementId);
-    const rawElement = elements[elementId];
-    if (!isPlainObject(rawElement) || !Array.isArray(rawElement.children)) return;
-    for (const child of rawElement.children) {
-      if (typeof child === "string") markReachable(child);
-    }
-  };
-  if (typeof root === "string") markReachable(root);
   // The sidebar layout renders `headerActions` (sticky page header) and
-  // `sidebarFooter` (sidebar bottom) as extra roots, so their subtrees are
-  // reachable too, but never also from `root`.
+  // `sidebarFooter` (sidebar bottom) as extra roots. Each subtree must be
+  // disjoint from every other root's, in either nesting order, or one element
+  // renders twice.
+  const extraRoots: Array<["headerActions" | "sidebarFooter", string]> = [];
   for (const key of ["headerActions", "sidebarFooter"] as const) {
     const extraRoot = pageName ? definition.pages[pageName]?.[key] : undefined;
     if (extraRoot === undefined) continue;
-    const extraPath = appendPath(pagePath, key);
     if (!Object.hasOwn(elements, extraRoot)) {
-      issues.push(issue(extraPath, `element "${extraRoot}" not found`));
-    } else if (reachable.has(extraRoot)) {
-      issues.push(issue(extraPath, `element "${extraRoot}" is already rendered from root`));
+      issues.push(issue(appendPath(pagePath, key), `element "${extraRoot}" not found`));
     } else {
-      markReachable(extraRoot);
+      extraRoots.push([key, extraRoot]);
     }
   }
+  const subtree = (elementId: string, into = new Set<string>()): Set<string> => {
+    if (into.has(elementId) || !Object.hasOwn(elements, elementId)) return into;
+    into.add(elementId);
+    const rawElement = elements[elementId];
+    if (isPlainObject(rawElement) && Array.isArray(rawElement.children)) {
+      for (const child of rawElement.children) if (typeof child === "string") subtree(child, into);
+    }
+    return into;
+  };
+  const owners: Array<[string, Set<string>]> = [
+    ["root", typeof root === "string" ? subtree(root) : new Set()],
+    ...extraRoots.map(([key, id]): [string, Set<string>] => [key, subtree(id)]),
+  ];
+  for (const [index, [key, ids]] of owners.entries()) {
+    if (index === 0) continue;
+    const clash = owners
+      .filter(
+        ([, other], otherIndex) => otherIndex !== index && [...ids].some((id) => other.has(id)),
+      )
+      .map(([otherKey]) => otherKey);
+    if (clash.length > 0) {
+      issues.push(
+        issue(
+          appendPath(pagePath, key),
+          `element "${extraRoots[index - 1]?.[1]}" overlaps ${clash.join(" and ")}: an element can render in only one of root, headerActions and sidebarFooter`,
+        ),
+      );
+    }
+  }
+  const reachable = new Set(owners.flatMap(([, ids]) => [...ids]));
   for (const elementId of Object.keys(elements)) {
     if (!reachable.has(elementId)) {
       issues.push(issue(`${elementsPath}.${elementId}`, "element is not reachable from root"));

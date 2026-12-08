@@ -162,12 +162,14 @@ export function AppShell({
       <div className="flex min-w-0 flex-1 flex-col">
         <header
           className={cn(
-            "flex min-h-11 shrink-0 items-center justify-between gap-3 border-b border-border px-4 py-2",
+            // When title and actions do not fit one line, the actions wrap to their
+            // own row instead of squeezing the title to 0px or leaving the screen.
+            "flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-border px-4 py-2",
             surfaceClass,
           )}
           data-testid="app-shell-header"
         >
-          <div className="flex min-w-0 items-center gap-2">
+          <div className="flex min-w-[min(12rem,100%)] flex-1 items-center gap-2">
             {items.length > 0 ? (
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
@@ -209,7 +211,11 @@ export function AppShell({
             </div>
           </div>
           {actions || appActions ? (
-            <div className="flex shrink-0 items-center gap-2" data-testid="app-shell-actions">
+            <div
+              // A page-action Stack wraps and a too-long label ellipsizes, so every control stays on screen.
+              className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2 [&>*]:max-w-full [&>*]:flex-wrap [&>*]:justify-end [&_button]:max-w-full [&_button]:overflow-hidden [&_button]:text-ellipsis"
+              data-testid="app-shell-actions"
+            >
               {actions}
               {actions && appActions ? (
                 <span aria-hidden className="hidden h-5 w-px bg-border md:block" />
