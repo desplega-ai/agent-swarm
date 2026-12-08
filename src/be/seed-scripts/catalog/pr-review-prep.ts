@@ -201,14 +201,20 @@ query Reviews($owner: String!, $repo: String!, $number: Int!) {
   }
 }`;
 
+const VERDICT_MARKER = /^(\*\*)?(approve|changes needed|request changes|round cap)\b/i;
+
 /**
- * The newest review that carries a verdict. Replying on a review thread files an empty
- * COMMENTED review, which must not hide the verdict posted before it.
+ * The newest review that carries a verdict. A COMMENTED review counts only when its first
+ * non-empty line opens with a verdict marker: thread replies file empty ones, and an author
+ * note ("Addressed the comments") must not hide the verdict posted before it.
  */
 export function latestVerdict<T extends { state?: string; body?: string }>(reviews: T[]): T | null {
   for (let i = reviews.length - 1; i >= 0; i--) {
     const r = reviews[i];
-    if (r && (r.state !== "COMMENTED" || (r.body ?? "").trim() !== "")) return r;
+    if (!r) continue;
+    if (r.state !== "COMMENTED") return r;
+    const firstLine = (r.body ?? "").split("\n").find((l) => l.trim() !== "") ?? "";
+    if (VERDICT_MARKER.test(firstLine.trim())) return r;
   }
   return null;
 }
@@ -291,6 +297,13 @@ function selfControls() {
       ])?.body === "Changes needed" &&
       latestVerdict([{ state: "APPROVED", body: "" }])?.state === "APPROVED" &&
       latestVerdict([{ state: "COMMENTED", body: " " }]) === null,
+    verdictSkipsAuthorNote:
+      latestVerdict([
+        { state: "COMMENTED", body: "**Changes needed** at `117b020` · 1 blocking" },
+        { state: "COMMENTED", body: "Addressed the comments in this push." },
+      ])?.body?.startsWith("**Changes needed**") === true &&
+      latestVerdict([{ state: "COMMENTED", body: "\n**approve** at `3d4f34a`" }]) !== null &&
+      latestVerdict([{ state: "COMMENTED", body: "ROUND CAP: rethink the approach" }]) !== null,
   };
   return { ok: Object.values(cases).every(Boolean), cases };
 }
