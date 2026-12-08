@@ -185,7 +185,59 @@ describe("AgentFsProvider", () => {
     expect(new Headers(calls[0]?.init.headers).get("authorization")).toBe("Bearer af_test");
     expect(new Headers(calls[0]?.init.headers).get("if-none-match")).toBe("*");
     expect(new Headers(calls[0]?.init.headers).get("x-agent-fs-message")).toBe("upload");
+    expect(new Headers(calls[0]?.init.headers).has("x-agent-fs-message-encoding")).toBe(false);
     expect(calls[0]?.init.body).toBeInstanceOf(Uint8Array);
+  });
+
+  test("leaves an ASCII version message with a percent sign unencoded", async () => {
+    const calls: Headers[] = [];
+    const provider = new AgentFsProvider({
+      apiUrl: "http://agent-fs.test",
+      apiKey: "af_test",
+      orgId: "org-1",
+      driveId: "drive-1",
+      fetchImpl: (async (_url, init) => {
+        calls.push(new Headers(init?.headers));
+        return new Response('{"version":1}', { status: 200 });
+      }) as typeof fetch,
+    });
+
+    await provider.upload({ taskId: "task-1", name: "100%.pdf" }, new Uint8Array([1]), {
+      message: "Upload 100%.pdf for task task-1",
+    });
+
+    expect(calls[0]?.get("x-agent-fs-message")).toBe("Upload 100%.pdf for task task-1");
+    expect(calls[0]?.has("x-agent-fs-message-encoding")).toBe(false);
+  });
+
+  // `Headers.set` throws on a value beyond Latin-1, like the narrow no-break
+  // space macOS puts in screenshot names.
+  test.each([
+    ["a narrow no-break space", "Screenshot 2026-01-05 at 10.15.30\u202fAM.png"],
+    ["CJK characters", "報告書.pdf"],
+    ["a Latin-1 accent", "résumé.pdf"],
+    ["a percent sign next to an accent", "100% résumé.pdf"],
+  ])("uploads a file whose version message has %s", async (_, name) => {
+    const calls: Headers[] = [];
+    const provider = new AgentFsProvider({
+      apiUrl: "http://agent-fs.test",
+      apiKey: "af_test",
+      orgId: "org-1",
+      driveId: "drive-1",
+      fetchImpl: (async (_url, init) => {
+        calls.push(new Headers(init?.headers));
+        return new Response('{"version":1}', { status: 200 });
+      }) as typeof fetch,
+    });
+    const message = `Upload ${name} from Slack for task task-1`;
+
+    const result = await provider.upload({ taskId: "task-1", name }, new Uint8Array([1]), {
+      message,
+    });
+
+    expect(result.version).toBe("1");
+    expect(calls[0]?.get("x-agent-fs-message-encoding")).toBe("percent");
+    expect(decodeURIComponent(calls[0]?.get("x-agent-fs-message") ?? "")).toBe(message);
   });
 
   test.each([
