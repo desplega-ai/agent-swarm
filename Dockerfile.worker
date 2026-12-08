@@ -242,7 +242,7 @@ RUN mkdir -p /home/worker/.codex && \
 # build). The CLI, needed only by the ACP target, must run its postinstall to
 # fetch its platform binary, so it installs as `worker` into ~/.opencode.
 # One version for both: they ship from the same release.
-ARG OPENCODE_VERSION=2.4.5
+ARG OPENCODE_VERSION=2.4.6
 RUN NPM_CONFIG_CACHE=/tmp/npm-cache-worker \
     npm install -g --prefix /home/worker/.opencode @opencode/cli@${OPENCODE_VERSION} \
     && rm -rf /tmp/npm-cache-worker /home/worker/.npm \
@@ -895,9 +895,9 @@ RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
 # "disabled". Bump AMP_VERSION, both SHA-512 pins and AMP_PACKAGE in
 # src/providers/amp-adapter.ts together. The vendor licence is proprietary
 # (https://ampcode.com/terms): confirm it before publishing this image.
-ARG AMP_VERSION=0.0.1796702438-g53683a
-ARG AMP_SHA512_AMD64=31d35c3e9a61ff5ba9cf740bab157018461933a071ee04e8b4a09b5e0b70b8c3eea240965a4ce16bbd27c57cd14aa4010542007e1efb62122dec3541a6edb078
-ARG AMP_SHA512_ARM64=f97b0caaa6e928cadffee674c0ee2f1f2fa04a96c613f479a522de0476c3823176cd97d0d995da9a1d78cd9a8f2eb01eb5b59c2ce052c98c536880ac0182ba52
+ARG AMP_VERSION=0.0.1796731248-ga3960d
+ARG AMP_SHA512_AMD64=5826c7da980c06827772090a725ba7e574b746f62a804ec346fbdb7516057eee86084127567c95c0c530bdd61a5d3b2840a9f04bc4ab36ff03a583de1082d250
+ARG AMP_SHA512_ARM64=f10903d1849dd1b66606867ecdf582387b16a1d87de8f603a47ac880a0a5220788d05050bd811f9c67c0c1e5e17ea7f691c567ce10f5edabfcf857f9e69cf40d
 RUN case "$TARGETARCH" in \
       amd64) amp_platform=linux-x64; amp_sha512="$AMP_SHA512_AMD64" ;; \
       arm64) amp_platform=linux-arm64; amp_sha512="$AMP_SHA512_ARM64" ;; \
