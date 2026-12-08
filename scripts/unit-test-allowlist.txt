@@ -41,6 +41,7 @@ src/utils/config-env-export.ts  # key list the worker entrypoint copies; its ent
 src/tests/vcs-provider.test.ts  # worker VCS detection needs a remote URL and deployment env matrix the black-box API suite cannot drive
 src/tests/pi-mono-adapter.test.ts  # checking offline and refreshed model resolution needs control of the worker's Pi SDK catalog and session factory, which the contract E2E suite never starts
 src/providers/  # harness adapters, worker runtime
+src/tests/provider-result.test.ts  # Pi MCP discovery retry runs inside the worker harness; it drives the real MCP client with a fixture fetch the contract E2E suite cannot inject
 src/hooks/  # harness hooks, worker runtime
 src/prompts/  # prompt-template registry, worker runtime
 src/claude.ts  # Claude CLI launcher, worker runtime

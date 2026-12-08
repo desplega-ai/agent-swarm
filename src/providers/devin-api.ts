@@ -6,6 +6,8 @@
  * overridden via `DEVIN_API_BASE_URL` for testing or on-prem deployments.
  */
 
+import { HttpStatusError } from "./provider-result";
+
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
@@ -109,7 +111,10 @@ async function assertOk(res: Response, label: string): Promise<void> {
     } catch {
       // Ignore read errors.
     }
-    throw new Error(`[devin-api] ${label} failed: HTTP ${res.status} — ${body}`);
+    throw new HttpStatusError(
+      `[devin-api] ${label} failed: HTTP ${res.status} — ${body}`,
+      res.status,
+    );
   }
 }
 
