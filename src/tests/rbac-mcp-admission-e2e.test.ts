@@ -258,10 +258,18 @@ describe("RBAC admission over /mcp-user", () => {
     expectReadableToolResult(
       await mcpUserCall(server.base, empty.token, emptySid, "get-tasks", { limit: 10 }),
     );
-    expectToolSuccess(
-      await mcpUserCall(server.base, empty.token, emptySid, "get-task-details", {
+    const detailsDenied = await mcpUserCall(
+      server.base,
+      empty.token,
+      emptySid,
+      "get-task-details",
+      {
         taskId: emptyPendingTaskId,
-      }),
+      },
+    );
+    expect(detailsDenied.isError).toBe(true);
+    expect(JSON.stringify(detailsDenied.content ?? [])).toContain(
+      "Forbidden: missing permission 'task.read.own'",
     );
 
     const mcpRows = (
@@ -276,7 +284,7 @@ describe("RBAC admission over /mcp-user", () => {
               row.verb === "task.create.own" &&
               row.decision === "allow",
           ) &&
-          ["task.create.own", "task.cancel.own"].every((verb) =>
+          ["task.create.own", "task.cancel.own", "task.read.own"].every((verb) =>
             auditRows.some(
               (row) =>
                 row.principalId === empty.userId && row.decision === "deny" && row.verb === verb,
@@ -299,7 +307,7 @@ describe("RBAC admission over /mcp-user", () => {
       mcpRows
         .filter((row) => row.principalId === empty.userId && row.decision === "deny")
         .map((row) => row.verb),
-    ).toEqual(["task.create.own", "task.cancel.own"]);
+    ).toEqual(["task.create.own", "task.cancel.own", "task.read.own"]);
 
     await server.stop();
     server = undefined;
