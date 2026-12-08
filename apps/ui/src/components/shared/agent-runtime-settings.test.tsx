@@ -170,7 +170,8 @@ describe("AgentRuntimeSettings", () => {
       </TooltipProvider>,
     );
 
-    expect(html).toContain("Transport settings are unavailable");
+    expect(html).toContain("Claude runtime settings are unavailable");
+    expect(html).not.toContain("Claude transport");
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*>.*Save/s);
   });
 
@@ -600,6 +601,150 @@ describe("AgentRuntimeSettings model profile", () => {
     expect(saves.at(-1)?.harnessProvider).toBe("codex");
     expect(saves.at(-1)).not.toHaveProperty("profile");
     expect(saves.at(-1)).toHaveProperty("model");
+    await view.unmount();
+  });
+});
+
+describe("AgentRuntimeSettings Claude harness and transport merge", () => {
+  beforeEach(() => {
+    resolvedConfigs = [{ key: "MODEL_OVERRIDE", value: "claude-opus-5-5" }];
+    runtimeMetadata = cliRuntime;
+    runtimeError = false;
+    envPresence = ALL_KEYS;
+    saves.length = 0;
+    document.body.innerHTML = "";
+    modelProfiles = [modelProfileRow("claude-smart", "claude-opus-5-5", "high")];
+    modelProfileChecks = {};
+  });
+  afterAll(() => {
+    modelProfiles = [];
+    modelProfileChecks = {};
+  });
+
+  function harnessTrigger(container: HTMLElement): HTMLButtonElement | null {
+    return container.querySelector<HTMLButtonElement>('button[aria-label="Harness"]');
+  }
+
+  function saveButton(container: HTMLElement): HTMLButtonElement | undefined {
+    return [...container.querySelectorAll("button")].find((b) => b.textContent === "Save");
+  }
+
+  test("shows effective Claude CLI or SDK directly in Harness and removes the Transport field", async () => {
+    const cliView = await mountSettings("claude");
+    expect(harnessTrigger(cliView.container)?.textContent).toContain("Claude CLI");
+    expect(cliView.container.textContent).toContain("Inherited");
+    expect(cliView.container.querySelector('[aria-label="Claude transport"]')).toBeNull();
+    expect(
+      [...cliView.container.querySelectorAll("label")].map((l) => l.textContent),
+    ).not.toContain("Transport");
+    await cliView.unmount();
+
+    runtimeMetadata = {
+      claude: {
+        transport: "sdk",
+        effectiveTransport: "sdk",
+        inheritedTransport: "cli",
+        bridgeEffective: false,
+      },
+    };
+    const sdkView = await mountSettings("claude");
+    expect(harnessTrigger(sdkView.container)?.textContent).toContain("Claude SDK");
+    expect(sdkView.container.textContent).not.toContain("Inherited");
+    await sdkView.unmount();
+  });
+
+  test("editing Model without changing Harness omits claude so inherited transport stays unpinned", async () => {
+    const view = await mountSettings("claude");
+    await pickModel(view.container, "Claude Opus 5.5", "Claude Haiku 4.5");
+    await save(view.container);
+    expect(saves).toHaveLength(1);
+    expect(saves[0]).toMatchObject({
+      harnessProvider: "claude",
+      model: "claude-haiku-4-5",
+    });
+    expect(saves[0]).not.toHaveProperty("claude");
+    await view.unmount();
+  });
+
+  test("selecting Claude SDK or Claude CLI sends harnessProvider and claude.transport atomically", async () => {
+    resolvedConfigs = [{ key: "MODEL_OVERRIDE", value: "my-custom-claude" }];
+    const view = await mountSettings("claude");
+    await pickSelect(view.container, "Claude CLI", "Claude SDK");
+    expect(harnessTrigger(view.container)?.textContent).toContain("Claude SDK");
+    expect(view.container.textContent).not.toContain("Inherited");
+    await save(view.container);
+    expect(saves.at(-1)).toMatchObject({
+      harnessProvider: "claude",
+      model: "my-custom-claude",
+      allowCustomModel: true,
+      claude: { transport: "sdk" },
+    });
+    await view.unmount();
+
+    const codexView = await mountSettings("codex");
+    await pickSelect(codexView.container, "Codex", "Claude CLI");
+    await save(codexView.container);
+    expect(saves.at(-1)).toMatchObject({
+      harnessProvider: "claude",
+      claude: { transport: "cli" },
+    });
+    await codexView.unmount();
+  });
+
+  test("disables Claude SDK when Bridge is active and lets a conflicting agent switch to Claude CLI", async () => {
+    runtimeMetadata = {
+      claude: {
+        transport: null,
+        effectiveTransport: "sdk",
+        inheritedTransport: "sdk",
+        bridgeEffective: true,
+      },
+    };
+    const view = await mountSettings("claude");
+    expect(harnessTrigger(view.container)?.textContent).toContain("Claude SDK");
+    expect(harnessTrigger(view.container)?.getAttribute("aria-invalid")).toBe("true");
+    expect(view.container.textContent).toContain(
+      "Claude SDK conflicts with the Claude Bridge configuration",
+    );
+    expect(saveButton(view.container)?.disabled).toBe(true);
+
+    await click(harnessTrigger(view.container));
+    const sdkOption = [...document.querySelectorAll('[role="option"]')].find((o) =>
+      o.textContent?.includes("Claude SDK"),
+    );
+    expect(sdkOption?.getAttribute("data-disabled")).not.toBeNull();
+
+    const cliOption = [...document.querySelectorAll('[role="option"]')].find((o) =>
+      o.textContent?.includes("Claude CLI"),
+    );
+    await click(cliOption);
+
+    expect(harnessTrigger(view.container)?.textContent).toContain("Claude CLI");
+    expect(view.container.textContent).not.toContain(
+      "Claude SDK conflicts with the Claude Bridge configuration",
+    );
+    expect(saveButton(view.container)?.disabled).toBe(false);
+
+    await save(view.container);
+    expect(saves.at(-1)).toMatchObject({
+      harnessProvider: "claude",
+      claude: { transport: "cli" },
+    });
+    await view.unmount();
+  });
+
+  test("falls back to plain Claude on older APIs where runtime metadata returns null", async () => {
+    runtimeMetadata = null;
+    const view = await mountSettings("claude");
+    expect(harnessTrigger(view.container)?.textContent).toContain("Claude");
+    expect(harnessTrigger(view.container)?.textContent).not.toContain("Claude CLI");
+    expect(harnessTrigger(view.container)?.textContent).not.toContain("Claude SDK");
+    expect(view.container.textContent).toContain("Claude transport selection requires a newer API");
+    expect(saveButton(view.container)?.disabled).toBe(false);
+
+    await save(view.container);
+    expect(saves.at(-1)).toMatchObject({ harnessProvider: "claude" });
+    expect(saves.at(-1)).not.toHaveProperty("claude");
     await view.unmount();
   });
 });
