@@ -38,6 +38,7 @@ SDK allowlist instead), and HTTP REST routes are generally not gated.
   - [submit-improvement](#submit-improvement)
   - [resolve-user](#resolve-user)
   - [manage-user](#manage-user)
+  - [user-roles](#user-roles)
   - [db-query](#db-query)
   - [get-oauth-access-token](#get-oauth-access-token)
   - [data-query](#data-query)
@@ -490,6 +491,19 @@ Create, update, delete, or list user profiles in the user registry. Identities a
 | `metadata` | `object` | No | - | Free-form JSON metadata (null clears the field) |
 | `avatar` | `unknown` | No | - | Custom avatar, one of: { type: 'lucide', icon: '<kebab-case-lucide-name>', color?: '#RRGGBB' }; { type: 'url', url: 'https://…' } (https image, no credentials); { type: 'agent-fs', path: '/users/<id>/avatar.png', orgId?, driveId? } (an image in agent-fs; pass both IDs or neither for the swarm drive). Pass null to reset to initials. |
 | `comms` | `object` | No | - | Merge per key into metadata.comms, preserving omitted preferences and sibling metadata keys. A preference set to null removes only that preference; comms: null removes the whole comms object. When metadata is also provided, it is applied first and replaces the whole blob. |
+
+### user-roles
+
+**Inspect user roles**
+
+Read the user role catalog and default, inspect a person's grants, or explain a missing permission verb. Lead-only.
+
+| Parameter | Type | Required | Default | Description |
+|-----------|------|----------|---------|-------------|
+| `action` | `catalog \| user \| explain` | Yes | - | List roles, inspect a user, or explain a verb |
+| `userId` | `string` | No | - | User ID for user or explain |
+| `email` | `string` | No | - | User email for user or explain |
+| `verb` | `string` | No | - | Permission verb for explain |
 
 ### db-query
 
