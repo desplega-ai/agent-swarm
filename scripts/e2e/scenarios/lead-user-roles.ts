@@ -104,6 +104,8 @@ export const leadUserRoles: Scenario = {
           allowed.data.exists === true &&
             allowed.data.verb === "app.use" &&
             asRecord(allowed.data.user).holds === true &&
+            asRecord(allowed.data.user).usable === true &&
+            asRecord(allowed.data.user).status === "active" &&
             Array.isArray(allowed.data.holdingRoles) &&
             allowed.data.holdingRoles.includes(name),
           "explain finds the custom role and confirms the person holds the verb",
@@ -129,6 +131,38 @@ export const leadUserRoles: Scenario = {
             !denied.data.holdingRoles.includes(name) &&
             asRecord(denied.data.area).level === "manage",
           "explain finds a role that holds a missing Manage verb",
+        );
+        // A person who cannot sign in keeps the grant, but cannot use it.
+        for (const status of ["suspended", "invited"]) {
+          expectStatus(
+            await ctx.api("PATCH", `/api/users/${holder.id}`, { body: { status } }),
+            [200],
+            `set the holder to ${status}`,
+          );
+          const blocked = await expectToolOk(conn, "user-roles", {
+            action: "explain",
+            verb: "app.use",
+            userId: holder.id,
+          });
+          const person = asRecord(blocked.data.user);
+          expect(
+            person.status === status && person.holds === true && person.usable === false,
+            `explain reports a ${status} person as holding but not able to use the verb`,
+          );
+        }
+        expectStatus(
+          await ctx.api("PATCH", `/api/users/${holder.id}`, { body: { status: "active" } }),
+          [200],
+          "reactivate the holder",
+        );
+        const noPerson = await expectToolOk(conn, "user-roles", {
+          action: "explain",
+          verb: "models.profiles.write",
+        });
+        expect(
+          Bun.deepEquals(noPerson.data.holdingRoles, []) &&
+            String(noPerson.data.excluded).startsWith("No person can use this permission"),
+          "explain lists no role for a verb that the handler refuses for every person",
         );
         const adminOnly = await expectToolOk(conn, "user-roles", {
           action: "explain",

@@ -1023,11 +1023,12 @@ describe("buildCredStatusReport", () => {
       expect(snap.ready).toBe(true);
       expect(snap.satisfiedBy).toBe("env");
       expect(snap.liveTest).toMatchObject({ ok: true, error: null, latency_ms: 0 });
-      // The pi library can refresh its model catalog in the background: count only probes.
-      const probeCalls = fetchMock.mock.calls.filter(([url]) =>
-        /\/(key|models)$/.test(String(url)),
-      );
-      expect(probeCalls).toHaveLength(0);
+      // The pi library can refresh its model catalog from pi.dev in the background.
+      // Ignore only that: any other request is a probe.
+      const otherCalls = fetchMock.mock.calls
+        .map(([url]) => (url instanceof Request ? url.url : String(url)))
+        .filter((url) => !url.startsWith("https://pi.dev/api/models/"));
+      expect(otherCalls).toEqual([]);
     } finally {
       globalThis.fetch = realFetch;
     }

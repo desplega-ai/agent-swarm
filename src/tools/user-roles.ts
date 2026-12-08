@@ -118,10 +118,24 @@ export const registerUserRolesTool = (server: McpServer) => {
         listRbacRoles(),
         user ? listUserRoles(user.id) : [],
       ]);
-      const holdingRoles = catalog
-        // The same rule as admission: a grant-all role, or a role that stores the verb.
-        .filter((role) => (role.grantsAll && !requiresExplicitGrant) || role.verbs.includes(verb))
-        .map((role) => role.name);
+      // These verbs are for agents or the operator: no role makes them usable by a person.
+      const noPerson = exclusion === "handler denies users" || exclusion === "no effect for a user";
+      const holdingRoles = noPerson
+        ? []
+        : catalog
+            // The same rule as admission: a grant-all role, or a role that stores the verb.
+            .filter(
+              (role) => (role.grantsAll && !requiresExplicitGrant) || role.verbs.includes(verb),
+            )
+            .map((role) => role.name);
+      const excludedNote = noPerson
+        ? "No person can use this permission. It is for agents or the operator."
+        : exclusion === "grant-all only"
+          ? "Admin only (grant-all)."
+          : exclusion;
+      const holds = userRoles.some((role) => holdingRoles.includes(role.name));
+      // A suspended, invited or merged person cannot sign in, whatever roles they hold.
+      const active = user?.status === "active" && !user.mergedIntoUserId;
 
       const area = "area" in mapping ? AREAS.find((area) => area.id === mapping.area) : undefined;
       return toolOk(`Permission ${verb} is held by ${holdingRoles.length} role(s).`, {
@@ -138,12 +152,14 @@ export const registerUserRolesTool = (server: McpServer) => {
                   levelLabel: mapping.level === "view" ? (area?.viewLabel ?? "View") : "Manage",
                 },
               }
-            : { excluded: exclusion === "grant-all only" ? "Admin only (grant-all)." : exclusion }),
+            : { excluded: excludedNote }),
           ...(user && {
             user: {
               id: user.id,
               name: user.name,
-              holds: userRoles.some((role) => holdingRoles.includes(role.name)),
+              status: user.status,
+              holds,
+              usable: holds && active,
             },
           }),
         },

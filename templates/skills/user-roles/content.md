@@ -37,8 +37,8 @@ People, Roles, Secrets, and Debug are admin-only dashboard pages. Custom roles c
 
 1. Copy the verb from the HTTP 403 `Forbidden: admission: missing permission '<verb>'`.
 2. Call `user-roles` with `action: "explain"` and the `verb`. Read the roles that hold it and its area and level, or the reason no area grants it.
-3. Call `user-roles` with `action: "user"` and the person's `userId` or `email`. Check their status, roles, and grant. You can also give this identifier to `explain`.
-4. Tell the admin which role to assign or which area and level to set. For a grant outside the areas, explain the restriction the tool reports.
+3. Call `user-roles` with `action: "user"` and the person's `userId` or `email`. Check their status, roles, and grant. You can also give this identifier to `explain`: `holds` says that a role of theirs has the verb, and `usable` says that they can also sign in. A suspended or invited person cannot sign in, whatever roles they hold.
+4. Tell the admin which role to assign or which area and level to set. For a grant outside the areas, explain the restriction the tool reports. When no role holds the verb, the action is for agents or the operator: no role change helps.
 
 To assign a role, direct the admin to People → the person → Access or to `PUT /api/users/{id}/roles`.
 For custom role settings, direct them to Settings → Roles.
