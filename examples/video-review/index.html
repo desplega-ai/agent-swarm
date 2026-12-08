@@ -44,11 +44,13 @@ if (location.hostname === 'video-edit.agent-swarm.dev') {
 <style>
   :root { color-scheme: dark; --bg:#101113; --panel:#191b1f; --panel2:#14161a; --line:#2c2f36; --line2:#3d414b; --text:#e9eaed; --dim:#8d929c; --hint:#5d626c;
           --accent:#f59e0b; --accent-hover:#fbbf24; --accent-ink:#f59e0b; --btn:#24272d; --btn-hover:#2e323a; --ruler:#15171b; --lane:#22252b; --field:#0d0e10;
-          --pop:#23262c; --kbd:#1d1f24; --head:#fff; --veil:#101113f2; --toast-bg:#fff; --toast-fg:#111; --shadow:0 12px 32px #000b; --c:transparent; --bar:44px; }
+          --pop:#23262c; --kbd:#1d1f24; --head:#fff; --veil:#101113f2; --toast-bg:#fff; --toast-fg:#111; --shadow:0 12px 32px #000b;
+          --who:#2a2d34; --other-bg:#1e3a4a; --other-fg:#7dd3fc; --ok:#34d399; --bad:#fca5a5; --c:transparent; --bar:44px; }
   /* Light theme: the system setting, the button in the top bar, or ?theme=light. The picture area stays black in both themes. */
   :root[data-theme="light"] { color-scheme: light; --bg:#f5f5f2; --panel:#fff; --panel2:#fafaf8; --line:#e1e1dc; --line2:#c8c8c2; --text:#1b1c1f; --dim:#6a6e77; --hint:#9a9ea7;
           --accent:#f59e0b; --accent-hover:#fbbf24; --accent-ink:#b45309; --btn:#fff; --btn-hover:#efefeb; --ruler:#efefeb; --lane:#e9e9e4; --field:#fff;
-          --pop:#fff; --kbd:#f2f2ee; --head:#1b1c1f; --veil:#f5f5f2f2; --toast-bg:#1b1c1f; --toast-fg:#fff; --shadow:0 12px 32px #0003; }
+          --pop:#fff; --kbd:#f2f2ee; --head:#1b1c1f; --veil:#f5f5f2f2; --toast-bg:#1b1c1f; --toast-fg:#fff; --shadow:0 12px 32px #0003;
+          --who:#ecece7; --other-bg:#e0f2fe; --other-fg:#0369a1; --ok:#047857; --bad:#b91c1c; }
   :root[data-theme="light"] #list .when { color: color-mix(in srgb, var(--c) 55%, #111); }
   * { box-sizing: border-box; scrollbar-width: none; }
   *::-webkit-scrollbar { display: none; }
@@ -89,6 +91,8 @@ if (location.hostname === 'video-edit.agent-swarm.dev') {
   .stagewrap { flex: 1 1 0; min-height: 90px; container-type: size; display: grid; place-items: center; }
   .stage { position: relative; width: min(100cqw, 100cqh * var(--ar, 16 / 9)); aspect-ratio: var(--ar, 16 / 9); background: #000; border-radius: 6px; overflow: hidden; }
   .stage video { width: 100%; height: 100%; display: block; }
+  .stagewrap:fullscreen { background: #000; }
+  .stagewrap:fullscreen .stage { border-radius: 0; }
   .stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; touch-action: none; }
   #error { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center; color: #fca5a5; background: #000c; }
   #error[hidden] { display: none; }
@@ -152,6 +156,33 @@ if (location.hostname === 'video-edit.agent-swarm.dev') {
   #list .acts button { padding: 2px 8px; font-size: 12px; }
   #empty { color: var(--dim); padding: 6px 4px; }
 
+  /* authors, replies, resolved */
+  .who { font-size: 11px; border-radius: 8px; padding: 0 7px; background: var(--who); color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 150px; flex: none; }
+  .who.other { background: var(--other-bg); color: var(--other-fg); }
+  .replies { margin: 6px 0 0 2px; padding-left: 9px; border-left: 2px solid var(--line); display: flex; flex-direction: column; gap: 5px; }
+  .reply .rhead { display: flex; gap: 6px; align-items: center; font-size: 11px; color: var(--dim); }
+  .reply .rbody { white-space: pre-wrap; word-break: break-word; }
+  .reply .x { margin-left: auto; padding: 0 5px; font-size: 11px; line-height: 16px; background: none; border: none; color: var(--dim); }
+  .reply .x:hover { color: var(--text); background: none; }
+  .resolvedby { font-size: 11px; color: var(--ok); margin-left: auto; white-space: nowrap; }
+  #list li.resolved { opacity: .5; }
+  #list li.resolved:hover, #list li.resolved.sel { opacity: .85; }
+  #list li.resolved .body { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--text) 40%, transparent); }
+  .block.resolved { --c: var(--hint) !important; opacity: .55; }
+  .chip.resolved { opacity: .5; }
+  #reply { width: 100%; background: var(--field); color: var(--text); border: 1px solid var(--line); border-radius: 5px; padding: 6px 8px; font: inherit; }
+  #reply:focus { outline: 1px solid var(--accent); }
+  #reply[hidden] { display: none; }
+  #prefs { padding: 6px 14px; border-bottom: 1px solid var(--line); display: flex; gap: 8px; align-items: center; font-size: 12px; }
+  #prefs button { padding: 2px 8px; font-size: 12px; }
+  #me { max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #savestate { padding: 5px 14px; border-bottom: 1px solid var(--line); font-size: 12px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #savestate[hidden] { display: none; }
+  #savestate::before { content: ''; display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 7px; background: currentColor; }
+  #savestate.saved { color: var(--ok); }
+  #savestate.saving { color: var(--accent-ink); }
+  #savestate.error { color: var(--bad); white-space: normal; }
+
   #menu { position: fixed; z-index: 20; background: var(--pop); border: 1px solid var(--line2); border-radius: 7px; padding: 4px; min-width: 220px;
           box-shadow: var(--shadow); display: flex; flex-direction: column; }
   #menu[hidden] { display: none; }
@@ -208,7 +239,7 @@ if (location.hostname === 'video-edit.agent-swarm.dev') {
   <button id="theme"><svg class="ic sun" aria-hidden="true"><use href="#i-sun"/></svg><svg class="ic moon" aria-hidden="true"><use href="#i-moon"/></svg></button>
 </header>
 <main>
-  <div class="stagewrap">
+  <div class="stagewrap" id="stagewrap">
     <div class="stage" id="stage">
       <video id="video" playsinline preload="auto"></video>
       <canvas id="canvas"></canvas>
@@ -223,8 +254,9 @@ if (location.hostname === 'video-edit.agent-swarm.dev') {
     <button id="prev" title="Left arrow">-1 frame</button>
     <button id="next" title="Right arrow">+1 frame</button>
     <span id="tc" class="tc">0:00.00</span>
+    <button id="full" title="F">Full screen</button>
     <span class="grow"></span>
-    <label class="dim">Speed <select id="speed"><option value="1">1x</option><option value="0.5">0.5x</option><option value="0.25">0.25x</option></select></label>
+    <label class="dim">Speed<select id="speed"><option value="1">1x</option><option value="0.5">0.5x</option><option value="0.25">0.25x</option></select></label>
     <label class="dim">Volume <input id="vol" type="range" min="0" max="1" step="0.05" value="1" style="width:80px;vertical-align:middle"></label>
     <select id="source" title="Picture to review"></select>
     <button id="open" title="Open a video from this computer">Open video</button>
@@ -264,7 +296,9 @@ if (location.hostname === 'video-edit.agent-swarm.dev') {
     <b>Picture.</b> Drag to draw. Click to play or pause.<br>
     <b>Keys.</b> <kbd>Space</kbd> play, <kbd>&larr;</kbd> <kbd>&rarr;</kbd> frame (with <kbd>Shift</kbd>: second), <kbd>&uarr;</kbd> <kbd>&darr;</kbd> previous or next comment,
     <kbd>I</kbd> <kbd>O</kbd> range in and out, <kbd>P</kbd> <kbd>A</kbd> <kbd>B</kbd> pen, arrow, box, <kbd>C</kbd> write, <kbd>Cmd+Enter</kbd> finish the comment, <kbd>Delete</kbd> remove, <kbd>Esc</kbd> deselect,
-    <kbd>+</kbd> <kbd>-</kbd> <kbd>0</kbd> zoom, <kbd>Cmd+Z</kbd> undo.
+    <kbd>+</kbd> <kbd>-</kbd> <kbd>0</kbd> zoom, <kbd>F</kbd> full screen (again or <kbd>Esc</kbd> to leave), <kbd>Cmd+Z</kbd> undo.<br>
+    <b>Threads.</b> Select a comment, type in the reply box under the text, <kbd>Enter</kbd> sends. <kbd>R</kbd> resolves or reopens the selected comment.
+    "Load JSON" merges an export into the list. You can also drop the file on the page.
   </div>
 </main>
 
@@ -274,12 +308,21 @@ if (location.hostname === 'video-edit.agent-swarm.dev') {
     <button id="copy">Copy JSON</button>
     <button id="download">Download JSON</button>
   </header>
+  <div id="savestate" hidden></div>
+  <div id="prefs">
+    <button id="me" title="Your name on the comments and replies that you write here"></button>
+    <span class="grow"></span>
+    <button id="loadjson" title="Merge a review export (a JSON file) into this list">Load JSON</button>
+    <button id="hideres" title="Show or hide resolved comments"></button>
+  </div>
   <div id="editor">
     <div id="edhead"></div>
     <textarea id="text"></textarea>
+    <input id="reply" hidden autocomplete="off">
     <div class="row">
       <button id="clear">Clear marks</button>
       <button id="del">Delete</button>
+      <button id="resolve"></button>
       <span class="grow"></span>
       <button id="done" title="Cmd+Enter">Done &#8984;&#9166;</button>
     </div>
@@ -303,6 +346,7 @@ if (location.hostname === 'video-edit.agent-swarm.dev') {
   </div>
   <input id="file" type="file" accept="video/*,.mkv" hidden>
 </div>
+<input id="jsonfile" type="file" accept="application/json,.json" hidden>
 <div id="menu" hidden></div>
 <div id="toast"></div>
 
@@ -333,8 +377,14 @@ if (query.get('src')) {
 }
 const START = !SOURCES.length;   // nothing to load: show the start screen
 if (START) SOURCES.push({ version: 'none', label: 'No video', src: 'about:blank' });
-/** A file URL as a plain path, so the reader script can open the video. */
-const localPath = u => { try { const x = new URL(u); return x.protocol === 'file:' ? decodeURIComponent(x.pathname) : u; } catch { return u; } };
+/** A file URL as a plain path, so the reader script can open the video. serve.ts has each file at /fs/<absolute path>. */
+const localPath = u => {
+  try {
+    const x = new URL(u);
+    if (x.protocol === 'file:') return decodeURIComponent(x.pathname);
+    return x.origin === location.origin && x.pathname.startsWith('/fs/') ? decodeURIComponent(x.pathname.slice(3)) : u;
+  } catch { return u; }
+};
 const MARK_COLORS = ['#ff3b30', '#fbbf24', '#22d3ee', '#ffffff'];
 const PALETTE = ['#f59e0b', '#22d3ee', '#a78bfa', '#34d399', '#fb7185', '#60a5fa', '#f472b6', '#a3e635'];   // one colour per comment
 let STORE = PROJECT + '-review:';
@@ -343,9 +393,16 @@ const LANE = 30;
 const $ = id => document.getElementById(id);
 const video = $('video'), canvas = $('canvas'), ctx = canvas.getContext('2d'), textEl = $('text'), tl = $('tl'), inner = $('tlInner');
 
-// A comment: { id, inFrame, outFrame (both inside the range), text, strokes: [{ tool, color, width, frame, points }] }
+// A comment: { id, author, inFrame, outFrame (both inside the range), text, strokes: [{ tool, color, width, frame, points }],
+//   replies: [{ id, author, at, text }], resolved: { by, at } or null, from: { version, id } or null }.
+// In memory each comment has all these keys in this order (see norm), so two copies compare as JSON.
 let source = SOURCES[0];
 let comments = [];
+const stored = k => { try { return localStorage.getItem(k); } catch { return null; } };
+const keep = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
+const ME_KEY = 'video-review:author', HIDE_KEY = 'video-review:hide-resolved';
+let me = stored(ME_KEY) || 'reviewer';   // the name on the comments and replies that this browser writes
+let hideResolved = stored(HIDE_KEY) === '1';
 let selectedId = null, pendingIn = null;
 let tool = 'pen', markColor = MARK_COLORS[0], live = null, stopAt = null, drag = null, zoom = 1;
 let undoStack = [], redoStack = [], textSnapFor = null;
@@ -363,20 +420,43 @@ const rangeText = (a, b) => (a === b ? `${tc(a)} \u00b7 f${a}` : `${tc(a)} to ${
 
 // ---- comments ----
 const byId = id => comments.find(c => c.id === id);
-const colorOf = c => PALETTE[(c.id - 1) % PALETTE.length];
+const colorOf = c => { let h = 0; for (const ch of c.id) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return PALETTE[h % PALETTE.length]; };
 const numOf = c => comments.indexOf(c) + 1;
+const shown = () => (hideResolved ? comments.filter(c => !c.resolved) : comments);   // what the timeline, the list and the picture show
+const newId = p => p + Date.now().toString(36).slice(-4) + Math.random().toString(36).slice(2, 6);
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+function norm(c) {
+  return { id: String(c.id), author: c.author || null, inFrame: c.inFrame, outFrame: c.outFrame, text: c.text || '', strokes: c.strokes || [],
+           replies: (c.replies || []).map(r => ({ id: r.id, author: r.author || null, at: r.at || '', text: r.text || '' })),
+           resolved: c.resolved ? { by: c.resolved.by || null, at: c.resolved.at || '' } : null,
+           from: c.from ? { version: c.from.version, id: c.from.id } : null };
+}
+// A comment of a file. One without an id (a file from before threads) gets "n<number>": serve.ts and comment.ts use the same rule.
+const fromDisk = c => norm({ ...c, id: c.id || 'n' + c.n });
+const otherAuthor = a => !!a && a !== me;
+function whoTag(author) {
+  return author ? el('span', { className: 'who' + (otherAuthor(author) ? ' other' : ''), textContent: author, title: author }) : '';
+}
 const inRange = (c, f) => f >= c.inFrame && f <= c.outFrame;
 const anchor = c => clamp(c.strokes[0]?.frame ?? c.inFrame, c.inFrame, c.outFrame);   // the frame to show for a comment
 const marksText = c => (c.strokes.length ? c.strokes.length + (c.strokes.length === 1 ? ' mark' : ' marks') : '');
-const sortComments = () => comments.sort((a, b) => a.inFrame - b.inFrame || a.outFrame - b.outFrame || a.id - b.id);
+const byOrder = (a, b) => a.inFrame - b.inFrame || a.outFrame - b.outFrame || a.id.localeCompare(b.id);
+const sortComments = () => comments.sort(byOrder);
 
+// The browser keeps { comments, base, rev } for each version. base and rev: the file as the page read or wrote it
+// last (only with serve.ts, see the save section). An array is the format from before threads: comments only, with number ids.
 function load() {
-  try { comments = JSON.parse(localStorage.getItem(STORE + source.version) || '[]'); } catch { comments = []; }
+  let raw;
+  try { raw = JSON.parse(localStorage.getItem(STORE + source.version) || 'null'); } catch { raw = null; }
+  const old = Array.isArray(raw);
+  comments = (old ? raw : raw?.comments || []).map(c => norm(typeof c.id === 'number' ? { ...c, id: 'x' + c.id } : c));
+  st = { version: source.version, base: !old && Array.isArray(raw?.base) ? raw.base.map(norm) : null, rev: old ? null : raw?.rev ?? null, gen: 0 };
   sortComments();
 }
-function save() {
-  try { localStorage.setItem(STORE + source.version, JSON.stringify(comments)); } catch { toast('Could not save in this browser. Export the JSON.'); }
+function saveLocal() {
+  try { localStorage.setItem(STORE + source.version, JSON.stringify({ comments, base: st.base, rev: st.rev })); } catch { toast('Could not save in this browser. Export the JSON.'); }
 }
+function save() { saveLocal(); markDirty(); }
 function snapshot() { undoStack.push(JSON.stringify(comments)); if (undoStack.length > 100) undoStack.shift(); redoStack = []; }
 function restore(from, to, none) {
   if (!from.length) { toast(none); return; }
@@ -390,9 +470,21 @@ const undo = () => restore(undoStack, redoStack, 'Nothing to undo');
 const redo = () => restore(redoStack, undoStack, 'Nothing to redo');
 
 function addComment(a, b, text = '') {
-  const c = { id: Math.max(0, ...comments.map(x => x.id)) + 1, inFrame: Math.min(a, b), outFrame: Math.max(a, b), text, strokes: [] };
+  const c = norm({ id: newId('c'), author: me, inFrame: Math.min(a, b), outFrame: Math.max(a, b), text });
   comments.push(c); sortComments();
   return c;
+}
+function addReply(c, text) {
+  if (!text.trim()) return;
+  change(() => { c.replies.push({ id: newId('r'), author: me, at: new Date().toISOString(), text: text.trim() }); });
+}
+function deleteReply(c, r) { change(() => { c.replies = c.replies.filter(x => x.id !== r.id); }); }
+function toggleResolved(c) {
+  if (!c) return;
+  const was = !!c.resolved;
+  change(() => { c.resolved = was ? null : { by: me, at: new Date().toISOString() }; });
+  if (!was && hideResolved) select(null);
+  toast(was ? `Comment ${numOf(c)} is open again` : `Comment ${numOf(c)} resolved`);
 }
 function commit() { sortComments(); save(); renderAll(); }
 function change(fn) { snapshot(); fn(); commit(); }
@@ -434,13 +526,14 @@ function playRange(c) {
   if (c.outFrame > c.inFrame) { stopAt = c.outFrame; video.play(); }
 }
 function hop(d) {   // previous or next comment
-  if (!comments.length) return;
-  const i = comments.findIndex(c => c.id === selectedId), f = curFrame();
+  const list = shown();
+  if (!list.length) return;
+  const i = list.findIndex(c => c.id === selectedId), f = curFrame();
   let j;
-  if (i >= 0) j = clamp(i + d, 0, comments.length - 1);
-  else if (d > 0) j = comments.findIndex(c => c.inFrame > f);
-  else j = comments.findLastIndex(c => c.inFrame <= f);
-  if (j >= 0) select(comments[j].id, 'anchor');
+  if (i >= 0) j = clamp(i + d, 0, list.length - 1);
+  else if (d > 0) j = list.findIndex(c => c.inFrame > f);
+  else j = list.findLastIndex(c => c.inFrame <= f);
+  if (j >= 0) select(list[j].id, 'anchor');
 }
 function markIn() {
   const c = byId(selectedId), f = curFrame();
@@ -496,9 +589,9 @@ function badge(c) {   // the comment's number, next to its first mark
 function redraw() {
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   const f = curFrame();
-  for (const c of comments) {
+  for (const c of shown()) {
     if (!inRange(c, f) || !c.strokes.length) continue;
-    ctx.globalAlpha = selectedId == null || c.id === selectedId ? 1 : 0.4;
+    ctx.globalAlpha = (selectedId == null || c.id === selectedId ? 1 : 0.4) * (c.resolved && c.id !== selectedId ? 0.5 : 1);
     c.strokes.forEach(paint);
     badge(c);
   }
@@ -560,13 +653,14 @@ function renderRuler() {
 function renderBlocks() {
   const lanes = $('lanes'), W = inner.offsetWidth, N = frames(), ends = [];
   lanes.replaceChildren(); blockEls = new Map();
-  for (const c of comments) {
+  for (const c of shown()) {
     const x0 = c.inFrame / N * W, x1 = Math.max(x0 + 10, (c.outFrame + 1) / N * W);
     let lane = ends.findIndex(e => e + 2 <= x0);   // overlapping ranges go to the next lane
     if (lane < 0) lane = ends.length;
     ends[lane] = x1;
     const b = el('div', { className: 'block', title: c.text }, el('b', { textContent: numOf(c) }), el('span', { textContent: c.text.replace(/\s+/g, ' ') }));
     b.dataset.id = c.id;
+    if (c.resolved) b.classList.add('resolved');
     b.style.setProperty('--c', colorOf(c));
     b.style.top = (4 + lane * LANE + 2) + 'px';
     place(b, c);
@@ -575,7 +669,7 @@ function renderBlocks() {
     lanes.append(b); blockEls.set(c.id, b);
   }
   lanes.style.minHeight = ((ends.length + 1) * LANE + 8) + 'px';   // always one empty lane to start a new range
-  if (!comments.length) lanes.append(el('div', { className: 'tlhint', textContent: 'Drag here to make a range' }));
+  if (!shown().length) lanes.append(el('div', { className: 'tlhint', textContent: 'Drag here to make a range' }));
 }
 function renderPin() {
   $('pin').hidden = pendingIn == null;
@@ -611,7 +705,7 @@ inner.addEventListener('pointerdown', e => {
   inner.setPointerCapture(e.pointerId);
   video.pause(); stopAt = null;
   if (block) {
-    const c = byId(+block.dataset.id), r = block.getBoundingClientRect(), z = Math.min(7, r.width / 3), x = e.clientX - r.left;
+    const c = byId(block.dataset.id), r = block.getBoundingClientRect(), z = Math.min(7, r.width / 3), x = e.clientX - r.left;
     drag = { kind: x < z ? 'in' : x > r.width - z ? 'out' : 'move', id: c.id, x: e.clientX, f, a: c.inFrame, b: c.outFrame, marks: c.strokes.map(s => s.frame), moved: false };
   } else if (e.target.closest('.ruler')) {
     drag = { kind: 'scrub' }; seekFrame(f);
@@ -661,7 +755,7 @@ inner.addEventListener('contextmenu', e => {
   const f = frameAt(e.clientX), block = e.target.closest('.block');
   video.pause(); stopAt = null;
   if (block) {
-    const c = byId(+block.dataset.id), at = clamp(f, c.inFrame, c.outFrame);
+    const c = byId(block.dataset.id), at = clamp(f, c.inFrame, c.outFrame);
     select(c.id, at);
     showMenu(e.clientX, e.clientY, [
       ['Play range', () => playRange(c)],
@@ -673,6 +767,8 @@ inner.addEventListener('contextmenu', e => {
       [`One frame only (${tc(at)})`, () => change(() => { c.inFrame = c.outFrame = at; }), c.outFrame > c.inFrame],
       null,
       ['Write comment', () => textEl.focus()],
+      ['Reply', () => { $('reply').focus(); }],
+      [c.resolved ? 'Reopen' : 'Resolve', () => toggleResolved(c)],
       ['Clear marks', () => change(() => { c.strokes = []; }), c.strokes.length > 0],
       ['Delete comment', () => removeComment(c)],
     ]);
@@ -742,25 +838,38 @@ function renderTransport() {
 function renderEdHead() {
   const c = byId(selectedId), f = curFrame(), head = $('edhead');
   head.replaceChildren(...(c
-    ? [el('span', { className: 'num', textContent: numOf(c) }), el('span', { className: 'tc', textContent: rangeText(c.inFrame, c.outFrame) })]
+    ? [el('span', { className: 'num', textContent: numOf(c) }), el('span', { className: 'tc', textContent: rangeText(c.inFrame, c.outFrame) }), whoTag(c.author)]
     : [el('span', { textContent: 'New comment' }), el('span', { className: 'tc dim', textContent: `at ${tc(f)} \u00b7 f${f}` })]));
 }
 function renderList() {
   const list = $('list');
   list.replaceChildren(); cardEls = new Map();
-  $('count').textContent = comments.length ? '(' + comments.length + ')' : '';
-  if (!comments.length) list.append(el('div', { id: 'empty', textContent: 'No comments yet. Draw on the picture, type in the box above, or drag in the timeline.' }));
-  for (const c of comments) {
+  const open = comments.filter(c => !c.resolved).length, done = comments.length - open;
+  $('count').textContent = comments.length ? `(${open} open)` : '';
+  $('hideres').textContent = (hideResolved ? 'Show ' : 'Hide ') + (done ? `${done} resolved` : 'resolved');
+  $('hideres').disabled = !done && !hideResolved;
+  if (!shown().length) list.append(el('div', { id: 'empty', textContent: comments.length ? 'All comments are resolved.' : 'No comments yet. Draw on the picture, type in the box above, or drag in the timeline.' }));
+  const stop = fn => e => { e.stopPropagation(); fn(); };
+  for (const c of shown()) {
+    const replies = c.replies.length ? el('div', { className: 'replies' }, ...c.replies.map(r => el('div', { className: 'reply' },
+      el('div', { className: 'rhead' }, whoTag(r.author), el('span', { textContent: when(r.at) }),
+        r.author === me ? el('button', { className: 'x', textContent: '×', title: 'Delete this reply', onclick: stop(() => deleteReply(c, r)) }) : ''),
+      el('div', { className: 'rbody', textContent: r.text })))) : '';
     const li = el('li', null,
       el('div', { className: 'head' },
         el('span', { className: 'num', textContent: numOf(c) }),
         el('span', { className: 'when tc', textContent: rangeText(c.inFrame, c.outFrame) }),
+        whoTag(c.author),
         el('span', { className: 'now', textContent: 'playhead' })),
       el('div', { className: 'body' + (c.text ? '' : ' dim'), textContent: c.text || (c.strokes.length ? 'Drawing only' : 'No text yet') }),
+      replies,
       el('div', { className: 'acts' },
-        el('button', { textContent: 'Play', onclick: e => { e.stopPropagation(); playRange(c); } }),
-        el('button', { textContent: 'Delete', onclick: e => { e.stopPropagation(); removeComment(c); } }),
-        el('span', { className: 'dim', textContent: marksText(c) })));
+        el('button', { textContent: 'Play', onclick: stop(() => playRange(c)) }),
+        el('button', { textContent: c.resolved ? 'Reopen' : 'Resolve', onclick: stop(() => toggleResolved(c)) }),
+        el('button', { textContent: 'Delete', onclick: stop(() => removeComment(c)) }),
+        el('span', { className: 'dim', textContent: [marksText(c), c.from ? 'from ' + c.from.version : ''].filter(Boolean).join(' · ') }),
+        c.resolved ? el('span', { className: 'resolvedby', textContent: 'resolved by ' + (c.resolved.by || '?'), title: when(c.resolved.at) }) : ''));
+    if (c.resolved) li.classList.add('resolved');
     li.style.setProperty('--c', colorOf(c));
     li.onclick = () => select(c.id, 'anchor');
     li.onmouseenter = () => hover(c.id, true);
@@ -770,7 +879,7 @@ function renderList() {
 }
 // Which comments hold the playhead: shown on the timeline, in the list, and in the strip under the picture.
 function renderActive(force) {
-  const f = curFrame(), act = comments.filter(c => inRange(c, f)), key = act.map(c => c.id).join(',');
+  const f = curFrame(), act = shown().filter(c => inRange(c, f)), key = act.map(c => c.id).join(',');
   if (key === activeKey && !force) return;
   const first = key !== activeKey;
   activeKey = key;
@@ -780,7 +889,7 @@ function renderActive(force) {
   here.replaceChildren(el('span', { className: 'lbl', textContent: 'At this frame' }));
   if (!act.length) here.append(el('span', { className: 'dim', textContent: 'no comment' }));
   for (const c of act) {
-    const chip = el('button', { className: 'chip' + (c.id === selectedId ? ' sel' : ''), title: c.text, onclick: () => select(c.id) },
+    const chip = el('button', { className: 'chip' + (c.id === selectedId ? ' sel' : '') + (c.resolved ? ' resolved' : ''), title: c.text, onclick: () => select(c.id) },
       el('span', { className: 'num', textContent: numOf(c) }), el('span', { textContent: c.text.replace(/\s+/g, ' ') || (c.strokes.length ? 'Drawing only' : 'No text yet') }));
     chip.style.setProperty('--c', colorOf(c));
     here.append(chip);
@@ -800,8 +909,12 @@ function renderSelection(scroll) {
   renderEdHead();
   if (textEl.value !== (c ? c.text : '')) textEl.value = c ? c.text : '';
   textEl.placeholder = c ? 'Write the comment. Drag on the picture to add marks. Cmd+Enter when done.' : 'Type here or drag on the picture to start a comment at this frame. For a range, drag in the timeline.';
-  $('del').disabled = $('done').disabled = !c;
+  $('del').disabled = $('done').disabled = $('resolve').disabled = !c;
+  $('resolve').textContent = c?.resolved ? 'Reopen' : 'Resolve';
   $('clear').disabled = !c || !c.strokes.length;
+  $('reply').hidden = !c;
+  $('reply').placeholder = `Reply as ${me}. Enter sends.`;
+  if (!c) $('reply').value = '';
   redraw();
   if (c && scroll) {
     cardEls.get(c.id)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
@@ -810,6 +923,11 @@ function renderSelection(scroll) {
   }
 }
 function renderAll() { renderRuler(); renderBlocks(); renderList(); renderPin(); renderTransport(); renderSelection(false); }
+/** An ISO time as a short local time, for replies. */
+function when(iso) {
+  const d = new Date(iso);
+  return isNaN(d) ? '' : d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
 let toastTimer;
 function toast(msg) {
   $('toast').textContent = msg; $('toast').classList.add('show');
@@ -838,14 +956,17 @@ textEl.addEventListener('input', () => {
 // ---- export ----
 // inFrame and outFrame are both inside the range. startSec is the start of the in frame, endSec the end of the out frame.
 // Stroke points are fractions of the picture: [0,0] top left, [1,1] bottom right. `frame` is where the mark was drawn.
+// author, replies, resolved and from are in the export only when they have a value.
 function exportData() {
   return {
     tool: 'video-review', project: PROJECT, version: source.version, video: source.file || localPath(source.src).split('/').pop(),
     src: source.file || localPath(source.src), fps: FPS, frames: frames(),   // a chosen file has a name only: a page cannot read its path
     exportedAt: new Date().toISOString(),
     comments: comments.map((c, i) => ({
-      n: i + 1, in: tc(c.inFrame), out: tc(c.outFrame), inFrame: c.inFrame, outFrame: c.outFrame,
+      n: i + 1, id: c.id, ...(c.author ? { author: c.author } : {}),
+      in: tc(c.inFrame), out: tc(c.outFrame), inFrame: c.inFrame, outFrame: c.outFrame,
       startSec: +(c.inFrame / FPS).toFixed(3), endSec: +((c.outFrame + 1) / FPS).toFixed(3), text: c.text, strokes: c.strokes,
+      ...(c.replies.length ? { replies: c.replies } : {}), ...(c.resolved ? { resolved: c.resolved } : {}), ...(c.from ? { from: c.from } : {}),
     })),
   };
 }
@@ -864,9 +985,222 @@ function downloadJson() {
   toast(`Saved ${comments.length} comments to Downloads`);
 }
 
+// ---- merge ----
+/** Three-way merge by comment id. base: the file as this page read or wrote it last (null: not known).
+ *  local: this page. disk: the file now (an export that "Load JSON" reads, or the file of serve.ts).
+ *  A field that this page changed since base keeps the value of the page. The other fields take the file's value.
+ *  A comment that one side deleted is gone, unless the other side changed it. Replies merge as a set. */
+function merge3(base, local, disk) {
+  const B = new Map((base || []).map(c => [c.id, c])), D = new Map(disk.map(c => [c.id, c])), L = new Set(local.map(c => c.id));
+  const out = [];
+  for (const l of local) {
+    const b = B.get(l.id), d = D.get(l.id);
+    if (!d) { if (!b || !same(l, b)) out.push(l); continue; }
+    if (!b) {   // no common base: the fields of the file win. A field that the file has empty keeps the page's value.
+      const m = {};
+      for (const k of Object.keys(l)) m[k] = d[k] ?? l[k];
+      m.replies = mergeReplies(null, l.replies, d.replies);
+      out.push(m); continue;
+    }
+    const m = {};
+    for (const k of Object.keys(l)) m[k] = same(l[k], b[k]) ? d[k] : l[k];
+    m.replies = mergeReplies(b.replies, l.replies, d.replies);
+    out.push(m);
+  }
+  for (const d of disk) {
+    const b = B.get(d.id);
+    if (!L.has(d.id) && (!b || !same(b, d))) out.push(d);   // new in the file, or changed there after this page deleted it
+  }
+  return out.sort(byOrder);
+}
+function mergeReplies(base, local, disk) {
+  const B = new Set((base || []).map(r => r.id)), L = new Set(local.map(r => r.id)), D = new Set(disk.map(r => r.id));
+  return [...local, ...disk.filter(r => !L.has(r.id))]
+    .filter(r => !(B.has(r.id) && (!L.has(r.id) || !D.has(r.id))))
+    .sort((a, b) => a.at.localeCompare(b.at));
+}
+/** Comments from before threads have ids that the file does not know. Find each one in the file by range, text and marks. */
+function adopt(local, disk) {
+  const key = c => JSON.stringify([c.inFrame, c.outFrame, c.text, c.strokes]);
+  const taken = new Set(local.map(c => c.id));
+  return local.map(c => {
+    if (!/^x\d+$/.test(c.id)) return c;
+    const d = disk.find(x => !taken.has(x.id) && key(x) === key(c));
+    if (!d) return c;
+    taken.add(d.id);
+    return { ...c, id: d.id };
+  });
+}
+
+// ---- load an export ----
+// "Load JSON", or a .json file dropped on the page. The file merges into the list of this version by comment id:
+// the values of the file win, a comment that is only in the browser stays, replies of both sides stay. Cmd+Z takes
+// the load back. A file from before threads has no ids: its comments are found by range, text and marks.
+async function importJson(file) {
+  if (!file) return;
+  let data = null;
+  try { data = JSON.parse(await file.text()); } catch {}
+  if (!data || !Array.isArray(data.comments)) { toast('This file is not a review export'); return; }
+  if (!isFinite(video.duration)) { toast('Open the video first, then load its JSON'); return; }
+  const mine = exportData().video, theirs = String(data.video || '').split('/').pop();
+  if (theirs && mine && theirs !== mine && !confirm(`This export is for "${theirs}". Load it into the comments of "${mine}"?`)) return;
+  // Frame numbers of another frame rate keep their time.
+  const k = data.fps > 0 && data.fps !== FPS ? FPS / data.fps : 1, at = f => clamp(Math.floor(f * k + 1e-4), 0, lastFrame());
+  const disk = data.comments.filter(c => Number.isInteger(c?.inFrame) && Number.isInteger(c?.outFrame)).map((c, i) => fromDisk({
+    ...c, n: c.n ?? i + 1, inFrame: at(c.inFrame), outFrame: at(c.outFrame), strokes: (c.strokes || []).map(s => ({ ...s, frame: at(s.frame) })),
+  }));
+  const local = adopt(comments, disk), merged = merge3(null, local, disk);
+  if (same(merged, comments)) { toast(`${file.name} has nothing new`); return; }
+  const had = new Set(local.flatMap(c => [c.id, ...c.replies.map(r => r.id)]));
+  const newC = merged.filter(c => !had.has(c.id)).length, newR = merged.flatMap(c => c.replies).filter(r => !had.has(r.id)).length;
+  snapshot();
+  comments = merged;
+  if (!byId(selectedId)) selectedId = null;
+  textSnapFor = null;
+  commit();
+  const parts = [newC && `${newC} new comment${newC > 1 ? 's' : ''}`, newR && `${newR} new repl${newR > 1 ? 'ies' : 'y'}`].filter(Boolean);
+  toast(`Loaded ${file.name}: ${parts.join(', ') || 'changes in the comments'}`);
+}
+const isJson = f => !!f && (f.type === 'application/json' || /\.json$/i.test(f.name));
+
+// ---- save to disk (only with serve.ts) ----
+// `bun serve.ts <config.js>` serves this page on 127.0.0.1 and is the only writer of feedback-<version>.json.
+// The page sends its full list about 1 s after the last change, with the `rev` of the file that it knows (st.rev).
+// When an agent changed the file since then, the server answers 409 with the file: the page merges and sends again.
+// Every 2 s the page also reads the file, so replies of agents show up while the page is open.
+// A server from before threads (no `api` 2) gets the old behaviour: no rev, no merge, no reads.
+// On another host, from file://, and for a video file that you chose, there is no server: the comments stay in
+// localStorage and "Download JSON" makes the file.
+const API = ['127.0.0.1', 'localhost'].includes(location.hostname) ? '/api/feedback?version=' : null;
+let server = false;        // serve.ts answered
+let api2 = false;          // serve.ts has rev and merge
+let synced = null;         // the version whose file was read. Nothing goes to the server before that.
+let st = { version: null, base: null, rev: null, gen: 0 };   // the file as this page knows it (load sets it). gen: +1 on each merge.
+let dirty = false, saveTimer = null, syncTimer = null, pollTimer = null, sends = Promise.resolve(), inflight = 0, diskFile = '';
+const core = list => JSON.stringify(list.map(c => [c.inFrame, c.outFrame, c.text, c.strokes]));
+const diskName = () => diskFile.split('/').pop();
+function saveState(kind, msg) {
+  const s = $('savestate');
+  s.hidden = false; s.className = kind; s.textContent = msg; s.title = diskFile;
+}
+function markDirty() {
+  if (!server || synced !== source.version) return;
+  dirty = true;
+  saveState('saving', 'Saving to ' + diskName() + ' ...');
+  clearTimeout(saveTimer); saveTimer = setTimeout(flush, 1000);
+}
+// The body is made here, at once, so a change of version after this call cannot mix two versions.
+function flush(leaving) {
+  clearTimeout(saveTimer);
+  if (!dirty) return;
+  if (!isFinite(video.duration)) { saveTimer = setTimeout(flush, 1000); return; }   // the export needs the frame count
+  dirty = false;
+  const s = st, gen = s.gen, v = source.version, body = JSON.stringify(exportData(), null, 1), sent = JSON.parse(JSON.stringify(comments));
+  inflight++;
+  sends = sends.then(() => send(s, gen, v, body, sent, leaving === true)).finally(() => { inflight--; });
+}
+async function send(s, gen, v, body, sent, leaving) {
+  if (gen !== s.gen) return;   // a merge came after this body was made. The merge sends a newer body when necessary.
+  let error, again = false;
+  try {
+    // keepalive lets a small request finish after the tab closes. Chrome refuses it above 64 KB.
+    const r = await fetch(API + encodeURIComponent(v) + (api2 ? '&base=' + s.rev : ''),
+      { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body, keepalive: leaving && new Blob([body]).size < 60000 });
+    const j = await r.json().catch(() => ({}));
+    if (r.ok) {
+      if (api2) { s.base = sent; s.rev = j.rev; if (s === st) saveLocal(); }
+    } else if (r.status === 409 && j.conflict) {
+      if (s === st) applyDisk(j);   // the reader moved on: the next visit of that version merges
+      return;
+    } else error = j.error || 'HTTP ' + r.status;
+  } catch { error = 'The review server does not answer.'; again = true; }
+  if (s !== st) return;   // the reader moved on. The next visit of that version sends what is missing.
+  if (error) {
+    saveState('error', 'Not saved. ' + error);
+    if (again) { dirty = true; clearTimeout(saveTimer); saveTimer = setTimeout(flush, 5000); }
+  } else if (!dirty) saveState('saved', 'Saved to ' + diskName() + ' at ' + new Date().toLocaleTimeString());
+}
+/** Merge the file (a GET or 409 answer of serve.ts) into this page. Send the result when it differs from the file. */
+function applyDisk(j) {
+  const disk = (j.data?.comments || []).map(fromDisk);
+  const before = comments, local = st.base == null ? adopt(comments, disk) : comments;
+  const merged = merge3(st.base, local, disk);
+  st.base = disk; st.rev = j.rev; st.gen++;
+  if (!same(merged, before)) {
+    const had = new Set(before.flatMap(c => [c.id, ...c.replies.map(r => r.id)]));
+    const newC = merged.filter(c => !had.has(c.id)).length, newR = merged.flatMap(c => c.replies).filter(r => !had.has(r.id)).length;
+    comments = merged;
+    if (!byId(selectedId)) selectedId = null;
+    undoStack = []; redoStack = []; textSnapFor = null;   // an undo must not take back a change of the file
+    renderAll();
+    const parts = [newC && `${newC} new comment${newC > 1 ? 's' : ''}`, newR && `${newR} new repl${newR > 1 ? 'ies' : 'y'}`].filter(Boolean);
+    toast(parts.length ? `From ${diskName()}: ${parts.join(', ')}` : `${diskName()} changed. The page has the changes.`);
+  }
+  saveLocal();
+  if (!same(merged, disk)) { dirty = false; markDirty(); }
+  else if (!dirty) saveState('saved', j.data ? 'Saved in ' + diskName() : 'Saves to ' + diskName());
+}
+// On load and on each change of version: read the file of this version and merge it.
+async function syncFile() {
+  clearTimeout(syncTimer);
+  synced = null;
+  if (!API || source.file) { $('savestate').hidden = true; return; }
+  const v = source.version, hadLocal = comments.length > 0;
+  let j;
+  try {
+    const r = await fetch(API + encodeURIComponent(v), { cache: 'no-store' });
+    j = await r.json();
+    if (j.tool !== 'video-review') return;   // another web server: localStorage and the download only
+    server = true; api2 = j.api >= 2;
+    if (!r.ok) { if (v === source.version) saveState('error', 'Not saved. ' + j.error); return; }
+  } catch {
+    if (server && v === source.version) {
+      saveState('error', 'Not saved. The review server does not answer.');
+      syncTimer = setTimeout(syncFile, 5000);
+    }
+    return;
+  }
+  if (v !== source.version) return;
+  diskFile = j.file; synced = v;
+  if (api2) { applyDisk(j); return; }
+  // A server from before threads: the file loads into an empty browser, else the browser's list goes to the file.
+  const onDisk = (j.data?.comments || []).map(fromDisk);
+  if (onDisk.length && !hadLocal) {
+    const made = comments;   // made while the request was open
+    comments = onDisk;
+    for (const c of made) comments.push(c);
+    selectedId = null; textSnapFor = null; undoStack = []; redoStack = [];
+    sortComments(); saveLocal(); renderAll();
+    toast(`Loaded ${onDisk.length} comments from ${diskName()}`);
+    if (made.length) markDirty(); else saveState('saved', 'Loaded from ' + diskName());
+  } else if (comments.length && core(comments) !== core(onDisk)) markDirty();
+  else saveState('saved', j.data ? 'Saved in ' + diskName() : 'Saves to ' + diskName());
+}
+// Read the file every 2 s while nothing is waiting to be sent, so changes of agents show up.
+async function poll() {
+  clearTimeout(pollTimer); pollTimer = setTimeout(poll, 2000);
+  const busy = () => !api2 || synced !== source.version || dirty || inflight > 0 || drag || live || document.hidden;
+  if (busy()) return;
+  const v = source.version;
+  let j;
+  try {
+    const r = await fetch(API + encodeURIComponent(v), { cache: 'no-store' });
+    if (!r.ok) return;
+    j = await r.json();
+  } catch { return; }
+  if (v !== source.version || busy() || j.rev === st.rev) return;
+  applyDisk(j);
+}
+if (API) {
+  document.addEventListener('visibilitychange', () => { if (document.hidden) flush(true); else poll(); });
+  addEventListener('pagehide', () => flush(true));
+  pollTimer = setTimeout(poll, 2000);
+}
+
 // ---- wiring ----
 function setSource(i) {
   const t = video.currentTime || 0, sameTimeline = SOURCES[i].version === source.version;
+  flush(); dirty = false;   // the changes of the version that closes go to its file first
   source = SOURCES[i];
   $('error').hidden = true;
   video.src = source.src;
@@ -878,6 +1212,7 @@ function setSource(i) {
   }, { once: true });
   if (!sameTimeline) { selectedId = null; pendingIn = null; undoStack = []; redoStack = []; }
   load(); renderAll();
+  syncFile();
   document.title = TITLE + ': ' + source.label;
 }
 video.addEventListener('error', () => {
@@ -895,6 +1230,7 @@ if (query.get('fps') && !RATES.includes(FPS)) RATES.push(FPS);
 RATES.forEach(r => $('fps').append(el('option', { value: r, textContent: r + ' fps', selected: r === (+query.get('fps') || 30) })));
 function openFile(file) {
   if (!file) return;
+  flush(); dirty = false;   // with serve.ts: the changes of the version that closes go to its file first
   if (fileUrl) URL.revokeObjectURL(fileUrl);
   fileUrl = URL.createObjectURL(file);
   FPS = +$('fps').value;
@@ -921,7 +1257,10 @@ document.addEventListener('dragover', e => { if (hasFile(e)) e.preventDefault();
 document.addEventListener('drop', e => {
   if (!hasFile(e)) return;
   e.preventDefault(); dragDepth = 0; $('start').classList.remove('over');
-  openFile(e.dataTransfer.files[0]);
+  const f = e.dataTransfer.files[0];
+  if (!isJson(f)) { openFile(f); return; }
+  if (fileUrl || !START) $('start').hidden = true;   // a review export: merge it into the list of the open video
+  importJson(f);
 });
 $('source').onchange = e => { setSource(+e.target.value); e.target.blur(); };
 $('speed').onchange = e => { video.playbackRate = +e.target.value; e.target.blur(); };
@@ -942,6 +1281,29 @@ $('help').onclick = () => { $('helpbox').hidden = !$('helpbox').hidden; };
 $('clear').onclick = () => { const c = byId(selectedId); if (c) change(() => { c.strokes = []; }); };
 $('del').onclick = () => { const c = byId(selectedId); if (c) removeComment(c); };
 $('done').onclick = finish;
+$('resolve').onclick = () => toggleResolved(byId(selectedId));
+$('reply').addEventListener('focus', () => { video.pause(); stopAt = null; });
+$('reply').addEventListener('keydown', e => {
+  if (e.key !== 'Enter' || e.shiftKey || e.metaKey || e.ctrlKey || e.isComposing) return;
+  e.preventDefault();
+  const c = byId(selectedId);
+  if (c && e.target.value.trim()) { addReply(c, e.target.value); e.target.value = ''; toast(`Reply added to comment ${numOf(c)}`); }
+});
+function renderMe() { $('me').textContent = 'You: ' + me; }
+$('me').onclick = () => {
+  const name = prompt('Your name on the comments and replies that you write in this browser:', me);
+  if (!name || !name.trim()) return;
+  me = name.trim(); keep(ME_KEY, me);
+  renderMe(); renderAll();
+};
+$('hideres').onclick = () => {
+  hideResolved = !hideResolved; keep(HIDE_KEY, hideResolved ? '1' : '0');
+  if (hideResolved && byId(selectedId)?.resolved) selectedId = null;
+  renderAll();
+};
+renderMe();
+$('loadjson').onclick = () => $('jsonfile').click();
+$('jsonfile').onchange = e => { importJson(e.target.files[0]); e.target.value = ''; };
 $('copy').onclick = copyJson;
 $('download').onclick = downloadJson;
 // The button in the top bar changes the theme and saves the choice. ?theme= in the URL comes first on the next load (see the head).
@@ -966,6 +1328,16 @@ $('colors').firstChild.classList.add('on');
 setTool('pen');
 document.addEventListener('click', e => e.target.closest('button')?.blur());   // keep Space for play, not for the last button
 
+// Full screen shows the picture with its marks. Play, frame steps and drawing work as before.
+const inFull = () => document.fullscreenElement || document.webkitFullscreenElement;
+function fullScreen() {
+  const w = $('stagewrap');
+  if (inFull()) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+  else (w.requestFullscreen || w.webkitRequestFullscreen)?.call(w);
+}
+$('full').onclick = fullScreen;
+for (const ev of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(ev, fit);
+
 document.addEventListener('keydown', e => {
   const mod = e.metaKey || e.ctrlKey, typing = e.target.matches('textarea, input, select');
   if (mod && e.key === 'Enter') { finish(); e.preventDefault(); return; }
@@ -985,15 +1357,19 @@ document.addEventListener('keydown', e => {
   const keys = {
     ' ': toggle, ArrowLeft: () => step(e.shiftKey ? -FPS : -1), ArrowRight: () => step(e.shiftKey ? FPS : 1),
     ArrowUp: () => hop(-1), ArrowDown: () => hop(1), i: markIn, o: markOut, Backspace: del, Delete: del,
-    p: () => setTool('pen'), a: () => setTool('arrow'), b: () => setTool('rect'),
+    p: () => setTool('pen'), a: () => setTool('arrow'), b: () => setTool('rect'), r: () => toggleResolved(sel), f: fullScreen,
     '+': () => setZoom(zoom * 1.5), '=': () => setZoom(zoom * 1.5), '-': () => setZoom(zoom / 1.5), 0: () => setZoom(1),
   };
   const run = keys[e.key.length === 1 ? e.key.toLowerCase() : e.key];
   if (run) { run(); e.preventDefault(); }
 });
-// C moves to the comment box on key release, so the letter itself is not typed into the box
+// C moves to the comment box on key release, so the letter itself is not typed into the box.
+// In full screen the box is not on the screen: C leaves full screen first.
 document.addEventListener('keyup', e => {
-  if (e.key.toLowerCase() === 'c' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.target.matches('textarea, input, select')) textEl.focus();
+  if (e.key.toLowerCase() !== 'c' || e.metaKey || e.ctrlKey || e.altKey || e.target.matches('textarea, input, select')) return;
+  if (!inFull()) { textEl.focus(); return; }
+  for (const ev of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(ev, () => textEl.focus(), { once: true });
+  fullScreen();
 });
 
 let lastF = -1, lastPaused = null;
