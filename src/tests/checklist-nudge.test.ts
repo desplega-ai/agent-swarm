@@ -10,6 +10,7 @@ import {
   getTaskById,
   initDb,
 } from "../be/db";
+import { attachRole } from "../be/rbac-roles";
 import { handlePoll } from "../http/poll";
 import { getPathSegments, parseQueryParams } from "../http/utils";
 import type { AgentTask } from "../types";
@@ -58,6 +59,7 @@ beforeEach(async () => {
   process.env.CHAT_SDK_ADAPTERS = "{}";
   await getDbClient().run("DELETE FROM checklist_items");
   userId = (await createUser({ name: "Nudge requester" })).id;
+  await attachRole(userId, "admin");
   leadId = crypto.randomUUID();
   await createAgent({ id: leadId, name: leadId, isLead: true, status: "idle" });
 });
