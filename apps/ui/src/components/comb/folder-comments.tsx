@@ -1,8 +1,8 @@
-import { CheckCheck, Send, X } from "lucide-react";
-import { useMemo, useState } from "react";
+import { CheckCheck, Send, Undo2, X } from "lucide-react";
+import { useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
-import { isAccessDenied, useBulkResolve } from "@/api/hooks/use-agent-fs";
+import { isAccessDenied, useBulkResolve, useFolderThreads } from "@/api/hooks/use-agent-fs";
 import { SwarmMarkedText } from "@/components/comb/comment-thread";
 import { useAuthorLabel } from "@/components/comb/use-author-label";
 import { useCombServiceUserId } from "@/components/comb/use-comb-service-user";
@@ -38,6 +38,13 @@ import { useThreadSwarmStates } from "./use-thread-swarm-states";
 type Drive = { orgId: string; driveId: string };
 type ScopeFilter = "all" | "folder";
 
+interface UndoBatch {
+  key: number;
+  ids: string[];
+  label: string;
+}
+
+const NO_THREADS: CommentListEntry[] = [];
 const ROLE_NEEDED = "Resolving needs the editor role in this drive.";
 
 export interface OpenCommentsPanelProps {
@@ -75,19 +82,29 @@ export function OpenCommentsPanel({
 }: OpenCommentsPanelProps) {
   const hasSubfolder = Boolean(folderPath && folderPath !== "/");
   const [scope, setScope] = useState<ScopeFilter>("all");
-  const activeScopePath = hasSubfolder && scope === "folder" && folderPath ? folderPath : "/";
+  const inFolderScope = hasSubfolder && scope === "folder" && Boolean(folderPath);
+  const activeScopePath = inFolderScope && folderPath ? folderPath : "/";
+  // Query the selected subfolder prefix directly so a capped drive-wide list
+  // never hides older comments inside that subfolder.
+  const folderQuery = useFolderThreads(
+    { orgId: drive.orgId, driveId: drive.driveId, path: folderPath ?? "/" },
+    inFolderScope,
+  );
+  const scopedThreads = inFolderScope ? (folderQuery.data?.threads ?? NO_THREADS) : threads;
+  const scopedTruncated = inFolderScope ? (folderQuery.data?.truncated ?? false) : truncated;
+  const loadingScope = inFolderScope && folderQuery.isPending;
+
   const authorLabel = useAuthorLabel(drive);
   const serviceUserId = useCombServiceUserId();
-  const states = useThreadSwarmStates(threads);
+  const states = useThreadSwarmStates(scopedThreads);
   const bulk = useBulkResolve(drive);
   const [age, setAge] = useState<AgeFilter>("any");
   // agent-fs refused a resolve (no editor role): Resolve stays off for this modal open.
   const [denied, setDenied] = useState(false);
-
-  const scopedThreads = useMemo(() => {
-    if (activeScopePath === "/") return threads;
-    return threads.filter((thread) => commentCombPath(thread.path).startsWith(activeScopePath));
-  }, [threads, activeScopePath]);
+  // Keep Undo reachable inside the modal (the Radix overlay blocks clicks on outside toasts).
+  const batchSeq = useRef(0);
+  const undoneBatches = useRef(new Set<number>());
+  const [undoBatch, setUndoBatch] = useState<UndoBatch | null>(null);
 
   // The age filter reads the clock once per list change, not on every render.
   const shown = useMemo(() => {
@@ -108,6 +125,16 @@ export function OpenCommentsPanel({
   const picked = shown.filter((thread) => selected.has(thread.id));
   const sendable = eligibleForBatch(picked, serviceUserId);
   const busy = bulk.progress !== null;
+
+  const reopenBatch = async (ids: string[], key: number) => {
+    if (undoneBatches.current.has(key)) return;
+    undoneBatches.current.add(key);
+    setUndoBatch((current) => (current?.key === key ? null : current));
+    const undo = await bulk.run(ids, false);
+    const text = bulkSummary("Reopened", undo.done.length, undo.failed.length);
+    if (undo.failed.length > 0) toast.warning(text);
+    else toast.success(text);
+  };
 
   const resolve = async (ids: string[]) => {
     const { done, failed, skipped } = await bulk.run(ids, true);
@@ -132,19 +159,16 @@ export function OpenCommentsPanel({
       toast.error(summary, { description });
       return;
     }
+    const key = ++batchSeq.current;
+    setUndoBatch({ key, ids: done, label: summary });
     const show = failed.length > 0 ? toast.warning : toast.success;
     show(summary, {
       description,
-      // Long enough to reach Undo after a big batch.
+      // Long enough to reach Undo after a big batch once the modal closes.
       duration: 10_000,
       action: {
         label: "Undo",
-        onClick: () =>
-          void bulk.run(done, false).then((undo) => {
-            const text = bulkSummary("Reopened", undo.done.length, undo.failed.length);
-            if (undo.failed.length > 0) toast.warning(text);
-            else toast.success(text);
-          }),
+        onClick: () => void reopenBatch(done, key),
       },
     });
   };
@@ -230,14 +254,16 @@ export function OpenCommentsPanel({
           ) : (
             <>
               <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-                {shown.length === threads.length ? (
+                {loadingScope ? (
+                  "Loading…"
+                ) : shown.length === scopedThreads.length ? (
                   <>
-                    <span className="font-mono tabular-nums">{threads.length}</span> open
+                    <span className="font-mono tabular-nums">{scopedThreads.length}</span> open
                   </>
                 ) : (
                   <>
                     <span className="font-mono tabular-nums">{shown.length}</span> of{" "}
-                    <span className="font-mono tabular-nums">{threads.length}</span> open
+                    <span className="font-mono tabular-nums">{scopedThreads.length}</span> open
                   </>
                 )}
               </span>
@@ -283,20 +309,30 @@ export function OpenCommentsPanel({
           )}
         </header>
         <div className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto">
-          {truncated ? (
+          {scopedTruncated ? (
             <p className="px-3 pt-2 text-xs text-muted-foreground">
-              Showing the newest {threads.length.toLocaleString()} comments.
+              Showing the newest {scopedThreads.length.toLocaleString()} comments.
             </p>
           ) : null}
-          {threads.length === 0 ? (
+          {loadingScope ? (
+            <div className="flex items-center justify-center gap-2 px-3 py-8 text-sm text-muted-foreground">
+              <Spinner className="size-4" />
+              Loading folder comments…
+            </div>
+          ) : inFolderScope && folderQuery.error ? (
+            <p className="px-3 py-8 text-center text-sm text-status-error-strong">
+              Could not load folder comments.
+            </p>
+          ) : scopedThreads.length === 0 ? (
             <p className="px-3 py-8 text-center text-sm text-muted-foreground">
-              No open comments across this drive.
+              {inFolderScope
+                ? "No open comments in this folder."
+                : "No open comments across this drive."}
             </p>
           ) : shown.length === 0 ? (
             <p className="px-3 py-8 text-center text-sm text-muted-foreground">
-              {age !== "any"
-                ? `No open comments ${AGE_FILTERS.find((item) => item.value === age)?.label.toLowerCase()}.`
-                : "No open comments in this folder."}
+              No open comments {AGE_FILTERS.find((item) => item.value === age)?.label.toLowerCase()}
+              .
             </p>
           ) : null}
           {groups.map(([path, fileThreads]) => {
@@ -378,6 +414,28 @@ export function OpenCommentsPanel({
           })}
         </div>
       </div>
+      {undoBatch ? (
+        <output className="flex min-w-0 shrink-0 items-center gap-2 rounded-lg border border-border bg-muted/40 px-3 py-1.5 text-xs">
+          <span className="min-w-0 flex-1 truncate">{undoBatch.label}</span>
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={busy}
+            onClick={() => void reopenBatch(undoBatch.ids, undoBatch.key)}
+          >
+            <Undo2 />
+            Undo
+          </Button>
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            aria-label="Dismiss undo notice"
+            onClick={() => setUndoBatch(null)}
+          >
+            <X />
+          </Button>
+        </output>
+      ) : null}
       <DialogFooter className="min-w-0 shrink-0">
         <Button variant="ghost" onClick={onClose}>
           Close

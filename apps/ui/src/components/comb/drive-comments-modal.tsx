@@ -195,11 +195,7 @@ export function DriveCommentsModal({
         </DialogHeader>
         <Tabs
           value={tab}
-          onValueChange={(value) => {
-            const next = value as CommentsModalTab;
-            setTab(next);
-            if (next === "open") setCustomBatch(null);
-          }}
+          onValueChange={(value) => setTab(value as CommentsModalTab)}
           className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-hidden"
         >
           <TabsList className="grid w-full shrink-0 grid-cols-2">
@@ -220,9 +216,11 @@ export function DriveCommentsModal({
               ) : null}
             </TabsTrigger>
           </TabsList>
+          {/* Both tabs stay mounted so draft notes, unchecked selections, and filters survive tab switches. */}
           <TabsContent
             value="open"
-            className="mt-0 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+            forceMount
+            className="mt-0 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden data-[state=inactive]:hidden"
           >
             <OpenCommentsPanel
               drive={location}
@@ -241,7 +239,8 @@ export function DriveCommentsModal({
           </TabsContent>
           <TabsContent
             value="send"
-            className="mt-0 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+            forceMount
+            className="mt-0 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden data-[state=inactive]:hidden"
           >
             <SendBatchPanel
               key={sendKey}

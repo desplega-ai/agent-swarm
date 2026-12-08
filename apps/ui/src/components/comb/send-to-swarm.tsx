@@ -1,5 +1,5 @@
 import { Send, Undo2, X } from "lucide-react";
-import { type ReactNode, useId, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { CombSendError } from "@/api/client";
@@ -280,6 +280,7 @@ export function SendBatchPanel({
     [threads, hidden],
   );
   // One send carries at most COMB_BATCH_MAX comments: the first ones start checked, the rest wait.
+  const seeded = useRef(threads.length > 0);
   const [checked, setChecked] = useState(
     () =>
       new Set(
@@ -297,6 +298,17 @@ export function SendBatchPanel({
   const [showDismissed, setShowDismissed] = useState(
     () => dismissedHere.length > 0 && active.length === 0,
   );
+  // If force-mounted while the drive comments query was still pending, seed once when rows arrive.
+  useEffect(() => {
+    if (seeded.current || threads.length === 0) return;
+    seeded.current = true;
+    const initialActive = threads.filter((thread) => !hidden.has(thread.id));
+    const initialDismissed = threads.filter((thread) => hidden.has(thread.id));
+    setChecked(new Set(initialActive.slice(0, COMB_BATCH_MAX).map((thread) => thread.id)));
+    if (initialDismissed.length > 0 && initialActive.length === 0) {
+      setShowDismissed(true);
+    }
+  }, [threads, hidden]);
   const [note, setNote] = useState("");
   const noteId = useId();
 
@@ -400,7 +412,7 @@ export function SendBatchPanel({
     <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-hidden">
       {selectionNotice ? <div className="min-w-0 shrink-0">{selectionNotice}</div> : null}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-x-hidden overflow-y-auto">
-        <div className="min-w-0 overflow-hidden rounded-lg border border-border">
+        <div className="min-w-0 shrink-0 overflow-hidden rounded-lg border border-border">
           {showPaths ? (
             // A batch from several files: one group per file, with a box for the whole file.
             groupByFile(active).map((group) => {
@@ -462,7 +474,7 @@ export function SendBatchPanel({
           ) : null}
         </div>
         {dismissedHere.length > 0 ? (
-          <div className="flex min-w-0 flex-col gap-1.5">
+          <div className="flex min-w-0 shrink-0 flex-col gap-1.5">
             <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
               <span>
                 <span className="font-mono tabular-nums">{dismissedHere.length}</span> dismissed.
@@ -488,7 +500,7 @@ export function SendBatchPanel({
             {showDismissed ? (
               <ul
                 aria-label="Dismissed comments"
-                className="min-w-0 divide-y divide-border-subtle overflow-hidden rounded-lg border border-border"
+                className="min-w-0 shrink-0 divide-y divide-border-subtle overflow-hidden rounded-lg border border-border"
               >
                 {dismissedHere.map((thread) => dismissedRow(thread))}
               </ul>
