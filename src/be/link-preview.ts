@@ -154,10 +154,10 @@ export function parseOpenGraph(html: string, pageUrl: string): Omit<LinkPreview,
   };
 }
 
-/** Reads at most `max` bytes of a body as text, then cancels the rest. */
-async function readCapped(response: Response, max: number): Promise<string> {
+/** Reads at most `max` bytes of a body, then cancels the rest. */
+async function readCapped(response: Response, max: number): Promise<Uint8Array> {
   const reader = response.body?.getReader();
-  if (!reader) return "";
+  if (!reader) return new Uint8Array();
   const chunks: Uint8Array[] = [];
   let size = 0;
   while (size < max) {
@@ -167,7 +167,35 @@ async function readCapped(response: Response, max: number): Promise<string> {
     size += value.byteLength;
   }
   await reader.cancel().catch(() => {});
-  return new TextDecoder().decode(Buffer.concat(chunks).subarray(0, max));
+  return Buffer.concat(chunks).subarray(0, max);
+}
+
+// Byte-order marks, which outrank any declared charset.
+const BOMS: [label: string, ...bytes: number[]][] = [
+  ["utf-8", 0xef, 0xbb, 0xbf],
+  ["utf-16be", 0xfe, 0xff],
+  ["utf-16le", 0xff, 0xfe],
+];
+
+/**
+ * Decodes a page by its byte-order mark, else the charset its Content-Type names, else the one a
+ * `<meta>` in the first 1024 bytes declares, else as UTF-8. An unknown label reads as UTF-8, and
+ * so does a UTF-16 one in a `<meta>`, as in a browser: markup readable as ASCII is not UTF-16.
+ */
+function decodeHtml(bytes: Uint8Array, contentType: string): string {
+  const bom = BOMS.find(([, ...mark]) => mark.every((byte, i) => bytes[i] === byte))?.[0];
+  const declared = bom ?? /\bcharset\s*=\s*["']?([\w.:-]+)/i.exec(contentType)?.[1];
+  const head = declared ? "" : Buffer.from(bytes.subarray(0, 1024)).toString("latin1");
+  const label =
+    declared ?? /<meta\b[^>]*\bcharset\s*=\s*["']?([\w.:-]+)/i.exec(head)?.[1] ?? "utf-8";
+  try {
+    const decoder = new TextDecoder(label.toLowerCase() as Bun.Encoding, { fatal: false });
+    if (!declared && decoder.encoding.startsWith("utf-16")) return new TextDecoder().decode(bytes);
+    return decoder.decode(bytes);
+  } catch {
+    // TextDecoder throws a RangeError for a label it does not know.
+    return new TextDecoder().decode(bytes);
+  }
 }
 
 export interface LinkPreviewDeps {
@@ -219,7 +247,7 @@ export async function getLinkPreview(
       value = { url: key, ok: false, ...empty };
     } else {
       const parsed = parseOpenGraph(
-        await readCapped(response, MAX_HTML_BYTES),
+        decodeHtml(await readCapped(response, MAX_HTML_BYTES), type),
         response.url || key,
       );
       value = { url: key, ok: parsed.title !== null, ...parsed };
