@@ -1,0 +1,48 @@
+# User roles
+
+When RBAC is enabled, user roles gate REST and user MCP requests made with a person's user token.
+Requests made as the operator or as an agent use their own access rules.
+A person's profile Title grants no permissions.
+
+## Roles and pages
+
+- `admin` grants all user admission permissions. Some actions have additional checks.
+- `requester` can create and manage their own tasks and use apps.
+- `viewer` can read their own tasks and view apps. They can still edit their own checklist and favorites.
+- `auditor` adds read access to all users' tasks and sessions. Only the operator can add it, even for an admin.
+- `obs-lite-integration` adds task, workflow, and allowlisted script run permissions for an alerting service user.
+
+A person has one primary role and can hold extra roles. Admin, requester, viewer, and custom roles are primary roles.
+Custom roles use permission areas with levels None, View, and Manage where available. Apps labels View as Use.
+Each custom role lists the dashboard pages to show. Hiding a page only affects the dashboard. The server enforces permissions.
+
+`RBAC_DEFAULT_ROLE` sets the default for new people who join without an invite.
+Call `user-roles` with `action: "catalog"` for the configured and effective default and its source.
+The swarm preserves an active admin. Invites select a role and use `requester` by default.
+
+## Admin-only controls
+
+For people, these permissions require grant-all access regardless of custom role settings.
+
+- Role management (`user.role.manage`)
+- Agent setup scripts (`agent.setup-script.write`)
+- Repository clone and hook settings (`repo.exec-config.write`)
+- Extension management and activation (`extension.write`, `extension.activate`)
+- Swarm config writes and deletes (`config.write.any`, `config.delete.any`)
+- Model group changes (`models.groups.write`)
+
+People, Roles, Secrets, and Debug are admin-only dashboard pages. Custom roles cannot show them.
+
+## Explain a refusal
+
+1. Copy the verb from the HTTP 403 `Forbidden: admission: missing permission '<verb>'`.
+2. Call `user-roles` with `action: "explain"` and the `verb`. Read the roles that hold it and its area and level, or the reason no area grants it.
+3. Call `user-roles` with `action: "user"` and the person's `userId` or `email`. Check their status, roles, and grant. You can also give this identifier to `explain`.
+4. Tell the admin which role to assign or which area and level to set. For a grant outside the areas, explain the restriction the tool reports.
+
+To assign a role, direct the admin to People → the person → Access or to `PUT /api/users/{id}/roles`.
+For custom role settings, direct them to Settings → Roles.
+A change takes effect on the person's next request. Removing the last active admin returns HTTP 409 `last_admin`.
+
+The tool is read-only. You cannot change roles as the lead. Never claim you changed a role.
+Never advise anyone to share the operator key.
