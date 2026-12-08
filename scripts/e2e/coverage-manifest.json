@@ -300,6 +300,10 @@
       "description": "User identity, personal key creation, pending membership and unsupported agent-fs servers",
       "scenarios": ["platformb-fs-keys"]
     },
+    "agentfs-task-uploads": {
+      "description": "Task uploads through the agent-fs provider: the version message header for plain names, names beyond Latin-1 and names with a percent sign",
+      "scenarios": ["platformb-fs-agentfs-upload"]
+    },
     "agentfs-continue": {
       "description": "Continue with your swarm: origin allowlist, org match, a named key in the redirect fragment only, pending membership and unsupported agent-fs servers",
       "scenarios": ["platformb-fs-continue"]
