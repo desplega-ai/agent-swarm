@@ -17,6 +17,7 @@ import {
 import type { ModelProfile, SwarmModelGroup } from "@/api/types";
 import { DataGrid } from "@/components/shared/data-grid";
 import { EmptyState } from "@/components/shared/empty-state";
+import { HarnessIcon } from "@/components/shared/harness-icon";
 import { MobileList, MobileListRow } from "@/components/shared/mobile-list";
 import { PageSkeleton } from "@/components/shared/page-skeleton";
 import { REASONING_EFFORT_LABEL } from "@/components/shared/reasoning-effort-icon";
@@ -84,11 +85,24 @@ function effortText(profile: ModelProfile): string {
   return profile.effort ? REASONING_EFFORT_LABEL[profile.effort] : "Auto";
 }
 
-function NameCell({ name, subtitle }: { name: string; subtitle: string | null }) {
+function NameCell({
+  name,
+  subtitle,
+  harness,
+}: {
+  name: string;
+  subtitle: string | null;
+  harness?: string | null;
+}) {
   return (
-    <div className="leading-tight py-1">
+    <div className="leading-tight py-1 min-w-0">
       <div className="font-mono text-sm font-medium truncate">{name}</div>
-      {subtitle ? <div className="text-xs text-muted-foreground truncate">{subtitle}</div> : null}
+      {subtitle ? (
+        <div className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground min-w-0">
+          {harness ? <HarnessIcon harness={harness} className="size-3.5 shrink-0" /> : null}
+          <span className="truncate">{subtitle}</span>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -106,14 +120,23 @@ function NameChips({ names }: { names: string[] }) {
   );
 }
 
-function ProfilesTab({ readOnly, onForbidden }: { readOnly: boolean; onForbidden: () => void }) {
+function ProfilesTab({
+  harness,
+  editing,
+  onEditingChange,
+  readOnly,
+  onForbidden,
+}: {
+  harness: string;
+  editing: ModelProfile | null | undefined;
+  onEditingChange: (value: ModelProfile | null | undefined) => void;
+  readOnly: boolean;
+  onForbidden: () => void;
+}) {
   const isMobile = useIsMobile();
   const profiles = useModelProfiles();
   const update = useUpdateModelProfile();
   const remove = useDeleteModelProfile();
-  const [harness, setHarness] = useState(ALL_HARNESSES);
-  // `undefined` = closed, `null` = create, a profile = edit.
-  const [editing, setEditing] = useState<ModelProfile | null | undefined>(undefined);
   // Targets outlive `open`, so a title keeps its name while the dialog closes.
   const [resetting, setResetting] = useState<ModelProfile | null>(null);
   const [resetOpen, setResetOpen] = useState(false);
@@ -122,7 +145,6 @@ function ProfilesTab({ readOnly, onForbidden }: { readOnly: boolean; onForbidden
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const all = profiles.data ?? [];
-  const harnesses = [...new Set(all.map((profile) => profile.harness))];
   const rows = harness === ALL_HARNESSES ? all : all.filter((p) => p.harness === harness);
 
   function openReset(row: ModelProfile) {
@@ -139,7 +161,7 @@ function ProfilesTab({ readOnly, onForbidden }: { readOnly: boolean; onForbidden
   // A 403 closes every write dialog, so no enabled write button outlives the
   // read-only switch and the read-only notice is what the operator sees.
   function lockReadOnly() {
-    setEditing(undefined);
+    onEditingChange(undefined);
     setResetOpen(false);
     setDeleteOpen(false);
     onForbidden();
@@ -159,14 +181,15 @@ function ProfilesTab({ readOnly, onForbidden }: { readOnly: boolean; onForbidden
         // The harness sits under the name, so the grid fits beside the settings rail.
         headerName: "Name · harness",
         field: "name",
-        flex: 1.2,
-        minWidth: 170,
+        flex: 1.4,
+        minWidth: 190,
         tooltipValueGetter: (p) => p.data?.description ?? null,
         cellRenderer: (p: ICellRendererParams<ModelProfile>) =>
           p.data ? (
             <NameCell
               name={p.data.name}
               subtitle={HARNESS_LABEL[p.data.harness] ?? p.data.harness}
+              harness={p.data.harness}
             />
           ) : null,
       },
@@ -196,7 +219,7 @@ function ProfilesTab({ readOnly, onForbidden }: { readOnly: boolean; onForbidden
       {
         headerName: "Seed",
         colId: "seed",
-        width: 160,
+        width: 145,
         suppressSizeToFit: true,
         cellRenderer: (p: ICellRendererParams<ModelProfile>) =>
           p.data ? <SeedChip badge={profileSeedBadge(p.data)} /> : null,
@@ -300,31 +323,9 @@ function ProfilesTab({ readOnly, onForbidden }: { readOnly: boolean; onForbidden
   const defaults = resetting?.seed?.defaults;
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <Select value={harness} onValueChange={setHarness}>
-          <SelectTrigger className="w-48" aria-label="Harness">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value={ALL_HARNESSES}>All harnesses</SelectItem>
-            {harnesses.map((option) => (
-              <SelectItem key={option} value={option}>
-                {HARNESS_LABEL[option] ?? option}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        {readOnly ? null : (
-          <Button type="button" size="sm" onClick={() => setEditing(null)}>
-            <Plus className="h-4 w-4" />
-            New profile
-          </Button>
-        )}
-      </div>
-
+    <div className="flex flex-col flex-1 min-h-0 gap-4">
       {readOnly ? (
-        <AlertCallout tone="info" icon={AlertCircle}>
+        <AlertCallout tone="info" icon={AlertCircle} className="shrink-0">
           Read only: writing model profiles needs the operator API key.
         </AlertCallout>
       ) : null}
@@ -348,12 +349,15 @@ function ProfilesTab({ readOnly, onForbidden }: { readOnly: boolean; onForbidden
             return (
               <MobileListRow
                 key={profile.id}
-                onClick={readOnly ? undefined : () => setEditing(profile)}
+                onClick={readOnly ? undefined : () => onEditingChange(profile)}
                 title={profile.name}
                 titleLines={1}
                 status={badge ? <SeedChip badge={badge} /> : undefined}
                 meta={[
-                  HARNESS_LABEL[profile.harness] ?? profile.harness,
+                  <span key="harness" className="inline-flex items-center gap-1">
+                    <HarnessIcon harness={profile.harness} className="size-3 shrink-0" />
+                    <span>{HARNESS_LABEL[profile.harness] ?? profile.harness}</span>
+                  </span>,
                   profile.model,
                   effortText(profile),
                 ]}
@@ -366,7 +370,6 @@ function ProfilesTab({ readOnly, onForbidden }: { readOnly: boolean; onForbidden
         <DataGrid
           rowData={rows}
           columnDefs={columnDefs}
-          domLayout="autoHeight"
           pagination={false}
           emptyMessage="No profiles on this harness."
           rowHeight={56}
@@ -375,7 +378,7 @@ function ProfilesTab({ readOnly, onForbidden }: { readOnly: boolean; onForbidden
             // AG Grid sees the native click before React's stopPropagation.
             const target = event.event?.target as HTMLElement | null;
             if (readOnly || target?.closest("button")) return;
-            if (event.data) setEditing(event.data);
+            if (event.data) onEditingChange(event.data);
           }}
         />
       )}
@@ -386,7 +389,7 @@ function ProfilesTab({ readOnly, onForbidden }: { readOnly: boolean; onForbidden
           profile={editing}
           profiles={all}
           onOpenChange={(open) => {
-            if (!open) setEditing(undefined);
+            if (!open) onEditingChange(undefined);
           }}
           onForbidden={lockReadOnly}
         />
@@ -478,14 +481,22 @@ function ProfilesTab({ readOnly, onForbidden }: { readOnly: boolean; onForbidden
   );
 }
 
-function GroupsTab({ readOnly, onForbidden }: { readOnly: boolean; onForbidden: () => void }) {
+function GroupsTab({
+  editing,
+  onEditingChange,
+  readOnly,
+  onForbidden,
+}: {
+  editing: SwarmModelGroup | null | undefined;
+  onEditingChange: (value: SwarmModelGroup | null | undefined) => void;
+  readOnly: boolean;
+  onForbidden: () => void;
+}) {
   const isMobile = useIsMobile();
   const groups = useSwarmModelGroups();
   const profiles = useModelProfiles();
   const save = useSaveModelGroup();
   const remove = useDeleteModelGroup();
-  // `undefined` = closed, `null` = create, a group = edit.
-  const [editing, setEditing] = useState<SwarmModelGroup | null | undefined>(undefined);
   // Targets outlive `open`, so a title keeps its name while the dialog closes.
   const [resetting, setResetting] = useState<SwarmModelGroup | null>(null);
   const [resetOpen, setResetOpen] = useState(false);
@@ -506,7 +517,7 @@ function GroupsTab({ readOnly, onForbidden }: { readOnly: boolean; onForbidden: 
 
   // Same latch as the Profiles tab: a 403 closes every write dialog.
   function lockReadOnly() {
-    setEditing(undefined);
+    onEditingChange(undefined);
     setResetOpen(false);
     setDeleteOpen(false);
     onForbidden();
@@ -649,19 +660,12 @@ function GroupsTab({ readOnly, onForbidden }: { readOnly: boolean; onForbidden: 
   const defaults = resetting?.seed?.defaults;
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col flex-1 min-h-0 gap-4">
       {readOnly ? (
-        <AlertCallout tone="info" icon={AlertCircle}>
+        <AlertCallout tone="info" icon={AlertCircle} className="shrink-0">
           Read only: writing model groups needs an admin.
         </AlertCallout>
-      ) : (
-        <div className="flex justify-end">
-          <Button type="button" size="sm" onClick={() => setEditing(null)}>
-            <Plus className="h-4 w-4" />
-            New group
-          </Button>
-        </div>
-      )}
+      ) : null}
 
       {groups.error ? (
         <Alert variant="destructive">
@@ -680,7 +684,7 @@ function GroupsTab({ readOnly, onForbidden }: { readOnly: boolean; onForbidden: 
             return (
               <MobileListRow
                 key={group.id}
-                onClick={readOnly ? undefined : () => setEditing(group)}
+                onClick={readOnly ? undefined : () => onEditingChange(group)}
                 title={group.name}
                 titleLines={1}
                 status={badge ? <SeedChip badge={badge} /> : undefined}
@@ -694,7 +698,6 @@ function GroupsTab({ readOnly, onForbidden }: { readOnly: boolean; onForbidden: 
         <DataGrid
           rowData={rows}
           columnDefs={columnDefs}
-          domLayout="autoHeight"
           pagination={false}
           emptyMessage="No groups."
           rowHeight={56}
@@ -703,7 +706,7 @@ function GroupsTab({ readOnly, onForbidden }: { readOnly: boolean; onForbidden: 
             // AG Grid sees the native click before React's stopPropagation.
             const target = event.event?.target as HTMLElement | null;
             if (readOnly || target?.closest("button")) return;
-            if (event.data) setEditing(event.data);
+            if (event.data) onEditingChange(event.data);
           }}
         />
       )}
@@ -714,7 +717,7 @@ function GroupsTab({ readOnly, onForbidden }: { readOnly: boolean; onForbidden: 
           group={editing}
           profiles={profiles.data ?? []}
           onOpenChange={(open) => {
-            if (!open) setEditing(undefined);
+            if (!open) onEditingChange(undefined);
           }}
           onForbidden={lockReadOnly}
         />
@@ -806,16 +809,27 @@ function GroupsTab({ readOnly, onForbidden }: { readOnly: boolean; onForbidden: 
 
 /** Settings > Models: model profiles (`/api/model-profiles`) and groups (`/api/model-groups`). */
 export default function ModelsPage() {
+  const isMobile = useIsMobile();
   const [searchParams, setSearchParams] = useSearchParams();
   const tab = searchParams.get("tab") === "groups" ? "groups" : "profiles";
+  const profiles = useModelProfiles();
+  const harnesses = useMemo(
+    () => [...new Set((profiles.data ?? []).map((profile) => profile.harness))],
+    [profiles.data],
+  );
+  const [harness, setHarness] = useState(ALL_HARNESSES);
+  // `undefined` = closed, `null` = create, a row = edit.
+  const [editingProfile, setEditingProfile] = useState<ModelProfile | null | undefined>(undefined);
+  const [editingGroup, setEditingGroup] = useState<SwarmModelGroup | null | undefined>(undefined);
   // A 403 on a write turns that tab read-only. Separate latches: profile writes need the
   // operator key, group writes an admin, so an admin user's tab can lock on profiles only.
   const [readOnly, setReadOnly] = useState(false);
   const [groupsReadOnly, setGroupsReadOnly] = useState(false);
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className={isMobile ? "flex flex-col gap-4" : "flex flex-col flex-1 min-h-0 gap-4"}>
       <PageHeader
+        className="shrink-0"
         title="Models"
         description="Profiles name a harness, a model and an effort. Groups order profiles across harnesses."
       />
@@ -832,16 +846,68 @@ export default function ModelsPage() {
             { replace: true },
           )
         }
+        className={isMobile ? "flex flex-col gap-4" : "flex flex-col flex-1 min-h-0 gap-4"}
       >
-        <TabsList>
-          <TabsTrigger value="profiles">Profiles</TabsTrigger>
-          <TabsTrigger value="groups">Groups</TabsTrigger>
-        </TabsList>
-        <TabsContent value="profiles" className="pt-2">
-          <ProfilesTab readOnly={readOnly} onForbidden={() => setReadOnly(true)} />
+        <div className="sticky top-0 z-10 flex flex-wrap items-center gap-3 bg-background py-1 -my-1 shrink-0">
+          <TabsList className="shrink-0">
+            <TabsTrigger value="profiles">Profiles</TabsTrigger>
+            <TabsTrigger value="groups">Groups</TabsTrigger>
+          </TabsList>
+          {tab === "profiles" ? (
+            <Select value={harness} onValueChange={setHarness}>
+              <SelectTrigger className="w-48" aria-label="Harness">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={ALL_HARNESSES}>All harnesses</SelectItem>
+                {harnesses.map((option) => (
+                  <SelectItem key={option} value={option}>
+                    <HarnessIcon harness={option} className="size-3.5" />
+                    <span>{HARNESS_LABEL[option] ?? option}</span>
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          ) : null}
+          {tab === "profiles" && !readOnly ? (
+            <Button
+              type="button"
+              size="sm"
+              className="ml-auto h-9"
+              onClick={() => setEditingProfile(null)}
+            >
+              <Plus className="h-4 w-4" />
+              New profile
+            </Button>
+          ) : null}
+          {tab === "groups" && !groupsReadOnly ? (
+            <Button
+              type="button"
+              size="sm"
+              className="ml-auto h-9"
+              onClick={() => setEditingGroup(null)}
+            >
+              <Plus className="h-4 w-4" />
+              New group
+            </Button>
+          ) : null}
+        </div>
+        <TabsContent value="profiles" className="flex flex-col flex-1 min-h-0 mt-0">
+          <ProfilesTab
+            harness={harness}
+            editing={editingProfile}
+            onEditingChange={setEditingProfile}
+            readOnly={readOnly}
+            onForbidden={() => setReadOnly(true)}
+          />
         </TabsContent>
-        <TabsContent value="groups" className="pt-2">
-          <GroupsTab readOnly={groupsReadOnly} onForbidden={() => setGroupsReadOnly(true)} />
+        <TabsContent value="groups" className="flex flex-col flex-1 min-h-0 mt-0">
+          <GroupsTab
+            editing={editingGroup}
+            onEditingChange={setEditingGroup}
+            readOnly={groupsReadOnly}
+            onForbidden={() => setGroupsReadOnly(true)}
+          />
         </TabsContent>
       </Tabs>
     </div>

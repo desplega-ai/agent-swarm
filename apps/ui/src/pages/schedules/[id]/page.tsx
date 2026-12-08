@@ -20,6 +20,7 @@ import {
   ScheduleSavingsStats,
 } from "@/components/savings/schedule-savings";
 import { type ModelPick, ModelPickSelect } from "@/components/schedules/model-pick-select";
+import { ScheduleTargetBadge, ScheduleTypeBadge } from "@/components/schedules/schedule-badges";
 import {
   EMPTY_SCHEDULE_TARGET,
   isScheduleTargetInvalid,
@@ -222,24 +223,8 @@ export default function ScheduleDetailPage() {
 
   const headerBadges = (
     <>
-      <Badge
-        variant="outline"
-        size="tag"
-        className={`${
-          schedule.scheduleType === "one_time"
-            ? "border-status-active/30 text-status-active-strong"
-            : "border-status-success/30 text-status-success-strong"
-        }`}
-      >
-        {schedule.scheduleType === "one_time" ? "One-time" : "Recurring"}
-      </Badge>
-      <Badge variant="outline" size="tag">
-        {schedule.targetType === "workflow"
-          ? "Workflow"
-          : schedule.targetType === "script"
-            ? "Script"
-            : "Agent Task"}
-      </Badge>
+      <ScheduleTypeBadge scheduleType={schedule.scheduleType} />
+      <ScheduleTargetBadge targetType={schedule.targetType} />
       {schedule.taskType && (
         <Badge variant="outline" size="tag">
           {schedule.taskType}
@@ -560,7 +545,18 @@ export default function ScheduleDetailPage() {
                     <CardTitle className="text-sm text-muted-foreground">Linked Script</CardTitle>
                   </CardHeader>
                   <CardContent className="space-y-2">
-                    <p className="text-sm font-mono">{schedule.scriptName ?? "—"}</p>
+                    {linkedScript ? (
+                      <Link
+                        to={`/scripts/${linkedScript.id}`}
+                        className="inline-block text-sm font-mono text-primary hover:underline"
+                      >
+                        {schedule.scriptName ?? linkedScript.name}
+                      </Link>
+                    ) : schedule.scriptName ? (
+                      <p className="text-sm font-mono">{schedule.scriptName}</p>
+                    ) : (
+                      <p className="text-sm text-muted-foreground">No script linked.</p>
+                    )}
                     {schedule.scriptArgs && Object.keys(schedule.scriptArgs).length > 0 && (
                       <pre className="whitespace-pre-wrap text-xs font-mono leading-relaxed rounded-md bg-muted p-3 text-muted-foreground">
                         {JSON.stringify(schedule.scriptArgs, null, 2)}
@@ -647,7 +643,7 @@ export default function ScheduleDetailPage() {
                 {schedule.scriptName && (
                   <Relationship
                     label="Script"
-                    to={linkedScript ? `/scripts/${linkedScript.id}` : "#"}
+                    to={linkedScript ? `/scripts/${linkedScript.id}` : undefined}
                   >
                     {schedule.scriptName}
                   </Relationship>
