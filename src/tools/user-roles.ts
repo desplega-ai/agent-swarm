@@ -119,11 +119,8 @@ export const registerUserRolesTool = (server: McpServer) => {
         user ? listUserRoles(user.id) : [],
       ]);
       const holdingRoles = catalog
-        .filter(
-          (role) =>
-            (role.grantsAll && !requiresExplicitGrant) ||
-            (exclusion !== "grant-all only" && role.verbs.includes(verb)),
-        )
+        // The same rule as admission: a grant-all role, or a role that stores the verb.
+        .filter((role) => (role.grantsAll && !requiresExplicitGrant) || role.verbs.includes(verb))
         .map((role) => role.name);
 
       const area = "area" in mapping ? AREAS.find((area) => area.id === mapping.area) : undefined;

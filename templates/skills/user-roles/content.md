@@ -44,5 +44,6 @@ To assign a role, direct the admin to People → the person → Access or to `PU
 For custom role settings, direct them to Settings → Roles.
 A change takes effect on the person's next request. Removing the last active admin returns HTTP 409 `last_admin`.
 
+When the person who asks is not an admin, tell them which permission or role they need and that an admin must grant it.
 The tool is read-only. You cannot change roles as the lead. Never claim you changed a role.
 Never advise anyone to share the operator key.

@@ -772,8 +772,6 @@ function canonicalOverflowPayload(toolName: string, result: SwarmToolResult): st
 export const CTX_CONTROL_EXEMPT_TOOLS: ReadonlySet<string> = new Set([
   "kv-get",
   "script-get-types",
-  // The read-only role catalog must not write overflow rows.
-  "user-roles",
 ]);
 
 type ArrayTarget = {

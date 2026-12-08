@@ -23,6 +23,9 @@ export const leadUserRoles: Scenario = {
     });
     expectStatus(created, [201], "create a custom role");
     const roleId = asString(asRecord(created.json).id, "custom role id");
+    // On an empty database the first person is the only admin, and the swarm refuses to
+    // demote the last one. Create a person first, so the holder can take the custom role.
+    const keeper = await createUser(ctx, "Role Keeper", { email: `keeper-${email}` });
     const holder = await createUser(ctx, "Role Holder", { email });
     const rolesPath = `/api/users/${holder.id}/roles`;
     expectStatus(
@@ -178,6 +181,12 @@ export const leadUserRoles: Scenario = {
         await ctx.api("DELETE", `/api/rbac/roles/${roleId}`),
         [200],
         "delete the custom role",
+      );
+      // People cannot be deleted. Demote the keeper unless it is the last admin.
+      expectStatus(
+        await ctx.api("PUT", `/api/users/${keeper.id}/roles`, { body: { roles: ["viewer"] } }),
+        [200, 409],
+        "demote the keeper",
       );
     }
   },
