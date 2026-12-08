@@ -76,7 +76,9 @@ import { cn } from "@/lib/utils";
 
 /** Unset sentinel: no `REASONING_EFFORT_OVERRIDE` (harness-native default). */
 type EffortValue = ReasoningEffortLevel | "";
+type ClaudeTransportSelection = ClaudeTransport | "inherit";
 type ClaudeHarnessChoice = "claude:sdk" | "claude:cli";
+type ClaudeEditorHarness = ClaudeHarnessChoice | "claude:inherit";
 
 const RUNTIME_EDIT_MIN_VERSION = "1.77.2";
 const ACP_RUNTIME_EDIT_MIN_VERSION = "1.142.0";
@@ -103,7 +105,7 @@ function claudeHarnessLabel(transport: ClaudeTransport): string {
  * set it. The editor switches to it through PATCH /harness-provider instead,
  * which sets only the harness: model and effort do not apply.
  */
-type EditorHarness = LocalHarnessProvider | ClaudeHarnessChoice | "devin";
+type EditorHarness = LocalHarnessProvider | ClaudeEditorHarness | "devin";
 const DEVIN_CREDENTIAL_KEYS = ["DEVIN_API_KEY", "DEVIN_ORG_ID"];
 
 const CREDENTIAL_KEYS = [
@@ -232,10 +234,16 @@ export function AgentRuntimeSettings({ agent }: { agent: Agent }) {
   const [modelProfile, setModelProfile] = useState(() => configuredModelProfile(configs));
   const [customMode, setCustomMode] = useState(false);
   const [effort, setEffort] = useState<EffortValue>("");
-  // `null` keeps the persisted or inherited CLAUDE_TRANSPORT untouched on unrelated saves.
-  const [explicitClaudeTransport, setExplicitClaudeTransport] = useState<ClaudeTransport | null>(
-    null,
-  );
+  // Pending unsaved Claude transport edit. Cleared only on Save success or agent/harness switch,
+  // never on background runtime refetches, so edits survive refreshes and unrelated saves omit `claude`.
+  const [pendingClaudeTransport, setPendingClaudeTransport] =
+    useState<ClaudeTransportSelection | null>(null);
+  // Holds the transport just saved until `runtimeQuery.data` refetches past `fromServerKey`,
+  // avoiding a brief flicker back to stale server data after clearing `pendingClaudeTransport`.
+  const [savedClaudeTransport, setSavedClaudeTransport] = useState<{
+    transport: ClaudeTransportSelection;
+    fromServerKey: string | null;
+  } | null>(null);
   const [acpTarget, setAcpTarget] = useState<AcpTarget>(
     configuredAcpTarget(configs, initialHarness === "acp" ? "custom" : "opencode"),
   );
@@ -333,12 +341,26 @@ export function AgentRuntimeSettings({ agent }: { agent: Agent }) {
   );
   const acpModelOption = findModelOption(model, acpModelGroups);
   const latestModel = agent.credStatus?.latestModel ?? null;
-  const persistedClaudeTransport = runtimeQuery.data?.claude.transport;
+  const inheritedClaudeTransport = runtimeQuery.data?.claude.inheritedTransport ?? "cli";
+  const serverClaudeTransport: ClaudeTransportSelection | undefined = runtimeQuery.data
+    ? (runtimeQuery.data.claude.transport ?? "inherit")
+    : undefined;
+  const serverRuntimeKey = runtimeQuery.data
+    ? `${runtimeQuery.data.claude.transport ?? "inherit"}|${runtimeQuery.data.claude.effectiveTransport}|${runtimeQuery.data.claude.inheritedTransport}`
+    : null;
+  const committedClaudeTransport: ClaudeTransportSelection | undefined =
+    savedClaudeTransport !== null && savedClaudeTransport.fromServerKey === serverRuntimeKey
+      ? savedClaudeTransport.transport
+      : serverClaudeTransport;
+  const activeClaudeTransport: ClaudeTransportSelection | undefined =
+    pendingClaudeTransport ?? committedClaudeTransport;
   const effectiveClaudeTransport: ClaudeTransport | null =
-    explicitClaudeTransport ??
-    runtimeQuery.data?.claude.effectiveTransport ??
-    agent.claudeTransport ??
-    null;
+    activeClaudeTransport === "inherit"
+      ? (runtimeQuery.data?.claude.inheritedTransport ?? agent.claudeTransport ?? null)
+      : (activeClaudeTransport ??
+        runtimeQuery.data?.claude.effectiveTransport ??
+        agent.claudeTransport ??
+        null);
   const claudeBridgeEffective = runtimeQuery.data?.claude.bridgeEffective === true;
   const claudeBridgeConflict =
     claudeSelected && claudeBridgeEffective && effectiveClaudeTransport === "sdk";
@@ -349,13 +371,19 @@ export function AgentRuntimeSettings({ agent }: { agent: Agent }) {
     claudeSelected &&
     !claudeRuntimeUnsupported &&
     runtimeQuery.data != null &&
-    explicitClaudeTransport === null &&
-    persistedClaudeTransport === null;
+    activeClaudeTransport === "inherit";
+  const isPinnedClaudeTransport =
+    claudeSelected &&
+    !claudeRuntimeUnsupported &&
+    runtimeQuery.data != null &&
+    (activeClaudeTransport === "cli" || activeClaudeTransport === "sdk");
   const editorHarnessValue: EditorHarness = devinSelected
     ? "devin"
     : harness === "claude"
       ? !claudeRuntimeUnsupported && effectiveClaudeTransport
-        ? (`claude:${effectiveClaudeTransport}` as ClaudeHarnessChoice)
+        ? activeClaudeTransport === "inherit"
+          ? "claude:inherit"
+          : (`claude:${effectiveClaudeTransport}` as ClaudeHarnessChoice)
         : "claude"
       : harness;
   const editorHarnessTriggerLabel = devinSelected
@@ -427,25 +455,19 @@ export function AgentRuntimeSettings({ agent }: { agent: Agent }) {
   }, [snapshotLoaded, harness, groups, liveCatalog, model]);
 
   const lastAgentId = useRef(agent.id);
-  const lastRuntimeKey = useRef<string | null>(null);
-  const runtimeSyncKey = runtimeQuery.data
-    ? `${agent.id}|${agent.harnessProvider ?? ""}|${runtimeQuery.data.claude.transport ?? "inherit"}|${runtimeQuery.data.claude.effectiveTransport}`
-    : null;
 
   useEffect(() => {
     if (lastAgentId.current === agent.id) return;
     lastAgentId.current = agent.id;
-    lastRuntimeKey.current = null;
-    setExplicitClaudeTransport(null);
+    setPendingClaudeTransport(null);
+    setSavedClaudeTransport(null);
   }, [agent.id]);
 
   useEffect(() => {
-    if (runtimeSyncKey === null) return;
-    if (lastRuntimeKey.current !== null && lastRuntimeKey.current !== runtimeSyncKey) {
-      setExplicitClaudeTransport(null);
+    if (savedClaudeTransport !== null && serverRuntimeKey !== savedClaudeTransport.fromServerKey) {
+      setSavedClaudeTransport(null);
     }
-    lastRuntimeKey.current = runtimeSyncKey;
-  }, [runtimeSyncKey]);
+  }, [savedClaudeTransport, serverRuntimeKey]);
 
   // An effort the new (harness, model) pair cannot take resets to Auto rather
   // than silently becoming a neighbouring level.
@@ -459,21 +481,29 @@ export function AgentRuntimeSettings({ agent }: { agent: Agent }) {
     resetUnsupportedEffort(harness, nextModel);
   }
 
+  function resetClaudeTransportToDefault() {
+    setPendingClaudeTransport(committedClaudeTransport === "inherit" ? null : "inherit");
+  }
+
   function changeEditorHarness(next: EditorHarness) {
     if (next === "devin") {
       setDevinSelected(true);
-      setExplicitClaudeTransport(null);
+      setPendingClaudeTransport(null);
+      return;
+    }
+    if (next === "claude:inherit") {
+      resetClaudeTransportToDefault();
       return;
     }
     if (next === "claude:sdk" || next === "claude:cli") {
       const switchingIntoClaude = devinSelected || harness !== "claude";
       setDevinSelected(false);
-      setExplicitClaudeTransport(next === "claude:sdk" ? "sdk" : "cli");
+      setPendingClaudeTransport(next === "claude:sdk" ? "sdk" : "cli");
       if (switchingIntoClaude) changeHarness("claude");
       return;
     }
     setDevinSelected(false);
-    setExplicitClaudeTransport(null);
+    setPendingClaudeTransport(null);
     changeHarness(next);
   }
 
@@ -523,6 +553,10 @@ export function AgentRuntimeSettings({ agent }: { agent: Agent }) {
     if (modelProfileFails) return;
     if (acpSelected && acpTarget === "custom" && !acpCommand.trim()) return;
     if (claudeBridgeConflict || claudeRuntimeUnavailable) return;
+    const submittedClaudeTransport =
+      harness === "claude" && !claudeRuntimeUnsupported ? pendingClaudeTransport : null;
+    const submittedServerClaudeTransport = serverClaudeTransport;
+    const submittedServerRuntimeKey = serverRuntimeKey;
     updateRuntime.mutate(
       {
         id: agent.id,
@@ -557,21 +591,28 @@ export function AgentRuntimeSettings({ agent }: { agent: Agent }) {
                   : { target: acpTarget },
             }
           : {}),
-        ...(harness === "claude" && !claudeRuntimeUnsupported && explicitClaudeTransport !== null
+        ...(submittedClaudeTransport !== null
           ? {
               claude: {
-                transport: explicitClaudeTransport,
+                transport: submittedClaudeTransport === "inherit" ? null : submittedClaudeTransport,
               },
             }
           : {}),
       },
       {
         onSuccess: () => {
-          if (
-            explicitClaudeTransport !== null &&
-            persistedClaudeTransport === explicitClaudeTransport
-          ) {
-            setExplicitClaudeTransport(null);
+          if (submittedClaudeTransport !== null) {
+            setSavedClaudeTransport(
+              submittedClaudeTransport !== submittedServerClaudeTransport
+                ? {
+                    transport: submittedClaudeTransport,
+                    fromServerKey: submittedServerRuntimeKey,
+                  }
+                : null,
+            );
+            setPendingClaudeTransport((current) =>
+              current === submittedClaudeTransport ? null : current,
+            );
           }
           savedToast();
         },
@@ -656,8 +697,24 @@ export function AgentRuntimeSettings({ agent }: { agent: Agent }) {
                   </span>
                 </TooltipTrigger>
                 <TooltipContent side="top" className="max-w-64">
-                  Inherited from swarm config. Pick Claude SDK or Claude CLI to override for this
-                  agent.
+                  Inheriting {claudeHarnessLabel(inheritedClaudeTransport)} from swarm config. Pick
+                  Claude SDK or Claude CLI to pin for this agent.
+                </TooltipContent>
+              </Tooltip>
+            ) : isPinnedClaudeTransport ? (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <button
+                    type="button"
+                    onClick={resetClaudeTransportToDefault}
+                    className="cursor-pointer text-xs leading-none text-muted-foreground hover:text-foreground hover:underline"
+                  >
+                    Use default
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent side="top" className="max-w-64">
+                  Clear override and inherit {claudeHarnessLabel(inheritedClaudeTransport)} from
+                  swarm config.
                 </TooltipContent>
               </Tooltip>
             ) : null}

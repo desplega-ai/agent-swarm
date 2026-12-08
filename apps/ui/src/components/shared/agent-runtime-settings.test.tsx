@@ -41,8 +41,9 @@ mock.module("@/api/hooks/use-agents", () => ({
   ...require("../../api/hooks/use-agents"),
   useAgentRuntime: () => ({ data: runtimeMetadata, isError: runtimeError }),
   useUpdateAgentRuntime: () => ({
-    mutate: (input: Record<string, unknown>) => {
+    mutate: (input: Record<string, unknown>, options?: { onSuccess?: () => void }) => {
       saves.push(input);
+      options?.onSuccess?.();
     },
     isPending: false,
   }),
@@ -207,35 +208,39 @@ async function mountSettings(harness: string, credStatus?: Agent["credStatus"]) 
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
-  await act(async () => {
-    root.render(
-      // The profile select links to Settings > Models.
-      <MemoryRouter>
-        <GrantsContext.Provider
-          value={viewerGrants ?? { operatorTab: true, pending: false, grants: undefined }}
-        >
-          <TooltipProvider>
-            <AgentRuntimeSettings
-              agent={
-                {
-                  id: "agent-1",
-                  name: "Worker",
-                  isLead: false,
-                  status: "idle",
-                  harnessProvider: harness,
-                  credStatus,
-                  createdAt: "",
-                  lastUpdatedAt: "",
-                } as Agent
-              }
-            />
-          </TooltipProvider>
-        </GrantsContext.Provider>
-      </MemoryRouter>,
-    );
-  });
+  const render = async (nextHarness = harness, nextCredStatus = credStatus) => {
+    await act(async () => {
+      root.render(
+        // The profile select links to Settings > Models.
+        <MemoryRouter>
+          <GrantsContext.Provider
+            value={viewerGrants ?? { operatorTab: true, pending: false, grants: undefined }}
+          >
+            <TooltipProvider>
+              <AgentRuntimeSettings
+                agent={
+                  {
+                    id: "agent-1",
+                    name: "Worker",
+                    isLead: false,
+                    status: "idle",
+                    harnessProvider: nextHarness,
+                    credStatus: nextCredStatus,
+                    createdAt: "",
+                    lastUpdatedAt: "",
+                  } as Agent
+                }
+              />
+            </TooltipProvider>
+          </GrantsContext.Provider>
+        </MemoryRouter>,
+      );
+    });
+  };
+  await render();
   return {
     container,
+    rerender: render,
     unmount: async () => {
       await act(async () => root.unmount());
       container.remove();
@@ -629,10 +634,15 @@ describe("AgentRuntimeSettings Claude harness and transport merge", () => {
     return [...container.querySelectorAll("button")].find((b) => b.textContent === "Save");
   }
 
+  function useDefaultButton(container: HTMLElement): HTMLButtonElement | undefined {
+    return [...container.querySelectorAll("button")].find((b) => b.textContent === "Use default");
+  }
+
   test("shows effective Claude CLI or SDK directly in Harness and removes the Transport field", async () => {
     const cliView = await mountSettings("claude");
     expect(harnessTrigger(cliView.container)?.textContent).toContain("Claude CLI");
     expect(cliView.container.textContent).toContain("Inherited");
+    expect(useDefaultButton(cliView.container)).toBeUndefined();
     expect(cliView.container.querySelector('[aria-label="Claude transport"]')).toBeNull();
     expect(
       [...cliView.container.querySelectorAll("label")].map((l) => l.textContent),
@@ -650,7 +660,105 @@ describe("AgentRuntimeSettings Claude harness and transport merge", () => {
     const sdkView = await mountSettings("claude");
     expect(harnessTrigger(sdkView.container)?.textContent).toContain("Claude SDK");
     expect(sdkView.container.textContent).not.toContain("Inherited");
+    expect(useDefaultButton(sdkView.container)).toBeDefined();
     await sdkView.unmount();
+  });
+
+  test("picking Claude CLI while inheriting CLI explicitly pins claude.transport to cli", async () => {
+    const view = await mountSettings("claude");
+    expect(view.container.textContent).toContain("Inherited");
+    await pickSelect(view.container, "Claude CLI", "Claude CLI");
+    expect(view.container.textContent).not.toContain("Inherited");
+    expect(useDefaultButton(view.container)).toBeDefined();
+    await save(view.container);
+    expect(saves).toHaveLength(1);
+    expect(saves[0]).toMatchObject({
+      harnessProvider: "claude",
+      claude: { transport: "cli" },
+    });
+    await view.unmount();
+  });
+
+  test("Use default clears a pinned Claude override by sending claude.transport null", async () => {
+    runtimeMetadata = {
+      claude: {
+        transport: "sdk",
+        effectiveTransport: "sdk",
+        inheritedTransport: "cli",
+        bridgeEffective: false,
+      },
+    };
+    const view = await mountSettings("claude");
+    expect(harnessTrigger(view.container)?.textContent).toContain("Claude SDK");
+    await click(useDefaultButton(view.container));
+    expect(harnessTrigger(view.container)?.textContent).toContain("Claude CLI");
+    expect(view.container.textContent).toContain("Inherited");
+    await save(view.container);
+    expect(saves).toHaveLength(1);
+    expect(saves[0]).toMatchObject({
+      harnessProvider: "claude",
+      claude: { transport: null },
+    });
+    await view.unmount();
+
+    // Clearing a CLI override when Bridge is active and the inherited default is SDK flags the conflict.
+    saves.length = 0;
+    runtimeMetadata = {
+      claude: {
+        transport: "cli",
+        effectiveTransport: "cli",
+        inheritedTransport: "sdk",
+        bridgeEffective: true,
+      },
+    };
+    const bridgeView = await mountSettings("claude");
+    expect(saveButton(bridgeView.container)?.disabled).toBe(false);
+    await click(useDefaultButton(bridgeView.container));
+    expect(harnessTrigger(bridgeView.container)?.textContent).toContain("Claude SDK");
+    expect(bridgeView.container.textContent).toContain(
+      "Claude SDK conflicts with the Claude Bridge configuration",
+    );
+    expect(saveButton(bridgeView.container)?.disabled).toBe(true);
+    await bridgeView.unmount();
+  });
+
+  test("preserves an unsaved transport pin across runtime refetches and clears dirty state on save", async () => {
+    const view = await mountSettings("claude");
+    await pickSelect(view.container, "Claude CLI", "Claude SDK");
+
+    // Swarm default flips to SDK before Save: the explicit pin must survive the refetch.
+    runtimeMetadata = {
+      claude: {
+        transport: null,
+        effectiveTransport: "sdk",
+        inheritedTransport: "sdk",
+        bridgeEffective: false,
+      },
+    };
+    await view.rerender();
+    expect(view.container.textContent).not.toContain("Inherited");
+    expect(useDefaultButton(view.container)).toBeDefined();
+
+    await save(view.container);
+    expect(saves).toHaveLength(1);
+    expect(saves[0]).toMatchObject({
+      harnessProvider: "claude",
+      claude: { transport: "sdk" },
+    });
+
+    // Before the runtime query refreshes, a follow-up model-only save must keep showing SDK
+    // and omit `claude` instead of resending the transport override.
+    expect(harnessTrigger(view.container)?.textContent).toContain("Claude SDK");
+    expect(useDefaultButton(view.container)).toBeDefined();
+    await pickModel(view.container, "Claude Opus 5.5", "Claude Haiku 4.5");
+    await save(view.container);
+    expect(saves).toHaveLength(2);
+    expect(saves[1]).toMatchObject({
+      harnessProvider: "claude",
+      model: "claude-haiku-4-5",
+    });
+    expect(saves[1]).not.toHaveProperty("claude");
+    await view.unmount();
   });
 
   test("editing Model without changing Harness omits claude so inherited transport stays unpinned", async () => {
