@@ -1,6 +1,6 @@
-import { Background, Controls, ReactFlow, useReactFlow } from "@xyflow/react";
+import { Background, Controls, ReactFlow, useReactFlow, useStore } from "@xyflow/react";
 import { useReducedMotion } from "motion/react";
-import { type RefObject, useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import "@xyflow/react/dist/style.css";
 import type { WorkflowDefinition, WorkflowRunStep } from "@/api/types";
 import { useTheme } from "@/hooks/use-theme";
@@ -27,93 +27,54 @@ interface WorkflowGraphProps {
   className?: string;
 }
 
-function FitViewOnTrigger({
-  trigger,
-  containerRef,
-}: {
-  trigger: unknown;
-  containerRef: RefObject<HTMLDivElement | null>;
-}) {
+function FitViewOnTrigger({ trigger }: { trigger: unknown }) {
   const { fitView } = useReactFlow();
+  const rfWidth = useStore((s) => s.width);
   const reduceMotion = useReducedMotion();
   const prevTriggerRef = useRef(trigger);
-  const observedWidthRef = useRef<number | null>(null);
-
-  // Keep the latest settled canvas width so a trigger change knows whether
-  // layout already shifted synchronously (reduced-motion open) or is still
-  // waiting for an exit fade/tween (reduced-motion close, normal motion).
-  useEffect(() => {
-    const el = containerRef.current;
-    if (!el) return;
-    observedWidthRef.current = el.clientWidth;
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => {
-      observedWidthRef.current = el.clientWidth;
-    });
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [containerRef]);
+  const lastWidthRef = useRef(rfWidth);
+  const pendingRef = useRef(false);
+  const sawResizeRef = useRef(false);
 
   useEffect(() => {
-    if (prevTriggerRef.current === trigger) return;
-    prevTriggerRef.current = trigger;
-
-    const el = containerRef.current;
-    if (!el) return;
-
-    const duration = reduceMotion ? 0 : 200;
-    const settleMs = reduceMotion ? 32 : 60;
-    const baselineWidth = observedWidthRef.current ?? el.clientWidth;
-
-    let settleTimer: ReturnType<typeof setTimeout> | null = null;
-    let deadlineTimer: ReturnType<typeof setTimeout> | null = null;
-    let resizeObserver: ResizeObserver | null = null;
-
-    const stop = () => {
-      if (settleTimer !== null) clearTimeout(settleTimer);
-      if (deadlineTimer !== null) clearTimeout(deadlineTimer);
-      settleTimer = null;
-      deadlineTimer = null;
-      resizeObserver?.disconnect();
-      resizeObserver = null;
-    };
-
-    const scheduleFit = () => {
-      if (settleTimer !== null) clearTimeout(settleTimer);
-      settleTimer = setTimeout(() => {
-        stop();
-        observedWidthRef.current = el.clientWidth;
-        void fitView({ padding: 0.2, duration });
-      }, settleMs);
-    };
-
-    if (typeof ResizeObserver === "undefined") {
-      // Fallback for environments without ResizeObserver: wait past AnimatedReveal's 200ms tween.
-      settleTimer = setTimeout(() => {
-        stop();
-        void fitView({ padding: 0.2, duration });
-      }, 220);
-      return stop;
+    if (prevTriggerRef.current !== trigger) {
+      prevTriggerRef.current = trigger;
+      pendingRef.current = true;
+      sawResizeRef.current = false;
     }
 
-    // If width already changed synchronously on commit (e.g. reduced-motion open),
-    // schedule a short settle so ReactFlow's internal ResizeObserver syncs first.
-    if (el.clientWidth !== baselineWidth) {
-      scheduleFit();
-    }
-
-    resizeObserver = new ResizeObserver(() => {
-      if (el.clientWidth !== baselineWidth) {
-        scheduleFit();
+    const widthChanged = rfWidth > 0 && rfWidth !== lastWidthRef.current;
+    if (widthChanged) {
+      lastWidthRef.current = rfWidth;
+      if (pendingRef.current) {
+        sawResizeRef.current = true;
       }
-    });
-    resizeObserver.observe(el);
+    }
 
-    // Stop listening if the container width never changes.
-    deadlineTimer = setTimeout(stop, 600);
+    if (!pendingRef.current || !sawResizeRef.current) return;
 
-    return stop;
-  }, [containerRef, fitView, reduceMotion, trigger]);
+    // Under reduced motion, refit immediately with duration 0 as soon as ReactFlow's
+    // own store width updates (so `fitView` is guaranteed to read the new width, even
+    // after AnimatedReveal's exit opacity fade unmounts under heavy CPU load). Keep
+    // `pendingRef` armed briefly in case a secondary layout shift (e.g. scrollbar) lands.
+    if (reduceMotion) {
+      void fitView({ padding: 0.2, duration: 0 });
+      const settle = setTimeout(() => {
+        pendingRef.current = false;
+        sawResizeRef.current = false;
+      }, 80);
+      return () => clearTimeout(settle);
+    }
+
+    // Under normal motion, AnimatedReveal animates width across frames (200ms open /
+    // 150ms close). Wait until ReactFlow's store width settles, then refit smoothly.
+    const timer = setTimeout(() => {
+      pendingRef.current = false;
+      sawResizeRef.current = false;
+      void fitView({ padding: 0.2, duration: 200 });
+    }, 120);
+    return () => clearTimeout(timer);
+  }, [fitView, reduceMotion, rfWidth, trigger]);
 
   return null;
 }
@@ -127,7 +88,6 @@ export function WorkflowGraph({
   className,
 }: WorkflowGraphProps) {
   const { theme } = useTheme();
-  const containerRef = useRef<HTMLDivElement>(null);
   const { nodes, edges } = useMemo(() => {
     const graph = toReactFlowGraph(definition, steps);
     // A selected synthetic `foreach` child step highlights the parent node it fanned out from.
@@ -160,10 +120,7 @@ export function WorkflowGraph({
   }, [definition, steps, selectedNodeId]);
 
   return (
-    <div
-      ref={containerRef}
-      className={cn("min-h-[400px] h-[500px] rounded-lg border bg-card", className)}
-    >
+    <div className={cn("min-h-[400px] h-[500px] rounded-lg border bg-card", className)}>
       <ReactFlow
         nodes={nodes}
         edges={edges}
@@ -179,9 +136,7 @@ export function WorkflowGraph({
       >
         <Background gap={16} size={1} />
         <Controls showInteractive={false} />
-        {fitViewTrigger !== undefined && (
-          <FitViewOnTrigger trigger={fitViewTrigger} containerRef={containerRef} />
-        )}
+        {fitViewTrigger !== undefined && <FitViewOnTrigger trigger={fitViewTrigger} />}
       </ReactFlow>
     </div>
   );
