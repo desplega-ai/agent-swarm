@@ -884,7 +884,7 @@ SearchInput, Select, NumberInput, Chips, and Tree are client-side controls: each
 
 Most people read apps on a laptop. Build for 1440px first, then check 375px.
 
-From 768px the app canvas runs on a dense scale: 13px body text, a spacing unit a fifth tighter than the dashboard's, 34px table rows. Design for it: a 1440px screen holds the key numbers, a filter row and 15+ table rows without scrolling. Phones keep the full-size scale.
+From 768px the app canvas runs a step denser than the dashboard: 13.5px body text, a spacing unit a tenth tighter, 38px table rows. Design for it: a 1440px screen holds the key numbers, a filter row and 12+ table rows without scrolling. Phones keep the full-size scale.
 
 - One purpose line per screen. The app `description` is for the Apps list. On a page, use the page `description` (sidebar layout) or one `Text` lede, never both, and never restate the app description.
 - Each page has one primary object (a table, chart or log) that fills the width. Secondary detail goes in a `Drawer`, `Tabs` or a collapsible `Section`, not a second column of unequal length.

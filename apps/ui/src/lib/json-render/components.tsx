@@ -2580,9 +2580,9 @@ function TableComponent({ props }: { props: TableProps }) {
           )}
           columnSizing="flex"
           pagination={paginated}
-          // Apps default to 34px rows (the dashboard's 42px only on `density: "comfortable"`).
+          // Apps default to 38px rows (the dashboard's 42px only on `density: "comfortable"`).
           rowHeight={
-            props.density === "comfortable" ? undefined : props.density === "compact" ? 30 : 34
+            props.density === "comfortable" ? undefined : props.density === "compact" ? 32 : 38
           }
           cellFocus={rowActions.length > 0 || hasRowClick}
           onCellKeyDown={rowActions.length > 0 || hasRowClick ? onCellKeyDown : undefined}
@@ -2793,14 +2793,23 @@ function MetricComponent({ props }: { props: MetricComponentProps }) {
   const TrendIcon = trendStyle?.icon;
   const detail =
     trend || props.detail ? (
-      <span className="inline-flex flex-wrap items-center gap-x-1.5">
+      // One line. With a trend the detail moves into the trend's tooltip, so a
+      // tile reads label, value, trend; alone it ellipsizes (full text on hover).
+      <span className="flex min-w-0 items-center">
         {trend && trendStyle && TrendIcon ? (
-          <span className={cn("inline-flex items-center gap-1 font-medium", trendStyle.text)}>
-            <TrendIcon aria-hidden className="size-3" />
-            {trend.label}
-          </span>
-        ) : null}
-        {props.detail ? <span>{props.detail}</span> : null}
+          <Tip
+            content={props.detail}
+            className={cn("inline-flex min-w-0 items-center gap-1 font-medium", trendStyle.text)}
+          >
+            <TrendIcon aria-hidden className="size-3 shrink-0" />
+            <span className="truncate">{trend.label}</span>
+            {props.detail ? <span className="sr-only">{props.detail}</span> : null}
+          </Tip>
+        ) : (
+          <OverflowTip content={props.detail} className="min-w-0 truncate">
+            {props.detail}
+          </OverflowTip>
+        )}
       </span>
     ) : undefined;
   return (

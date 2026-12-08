@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { catalogIcon } from "@/lib/json-render/icons";
 import { useJsonRenderThemeAttr } from "@/lib/json-render/theme-scope";
+import { OverflowTip } from "@/lib/json-render/tip";
 import { cn } from "@/lib/utils";
 
 export interface ShellNavItem {
@@ -134,18 +135,28 @@ export function AppShell({
   };
 
   return (
-    <div className="app-density flex min-h-0 min-w-0 flex-1" data-testid="app-shell">
+    <div
+      className="app-density flex min-h-0 min-w-0 flex-1 [--app-shell-header-h:3rem]"
+      data-testid="app-shell"
+    >
       <nav
         aria-label="App pages"
         className="hidden w-[15rem] shrink-0 flex-col border-r border-border md:flex"
         data-testid="app-shell-sidebar"
       >
-        <div className="border-b border-border px-4 py-3" data-testid="app-shell-app">
+        {/* Same height as the page header, so the two bottom borders form one line. */}
+        <div
+          className="flex h-[var(--app-shell-header-h)] shrink-0 flex-col justify-center border-b border-border px-4"
+          data-testid="app-shell-app"
+        >
           <p className="truncate text-sm font-semibold">{appName}</p>
           {appDescription ? (
-            <p className="line-clamp-2 text-xs text-muted-foreground" title={appDescription}>
+            <OverflowTip
+              content={appDescription}
+              className="block truncate text-xs text-muted-foreground"
+            >
               {appDescription}
-            </p>
+            </OverflowTip>
           ) : null}
         </div>
         <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto p-2">
@@ -164,7 +175,7 @@ export function AppShell({
           className={cn(
             // When title and actions do not fit one line, the actions wrap to their
             // own row instead of squeezing the title to 0px or leaving the screen.
-            "flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-border px-4 py-2",
+            "flex min-h-[var(--app-shell-header-h)] shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-border px-4 py-2",
             surfaceClass,
           )}
           data-testid="app-shell-header"
@@ -212,8 +223,10 @@ export function AppShell({
           </div>
           {actions || appActions ? (
             <div
-              // A page-action Stack wraps and a too-long label ellipsizes, so every control stays on screen.
-              className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2 [&>*]:max-w-full [&>*]:flex-wrap [&>*]:justify-end [&_button]:max-w-full [&_button]:overflow-hidden [&_button]:text-ellipsis"
+              // The page-action Stack lays out as one centered row (a column Stack would
+              // stack "Updated …" over its button); it wraps and a too-long label
+              // ellipsizes, so every control stays on screen.
+              className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2 [&>*]:max-w-full [&>*]:flex-row! [&>*]:flex-wrap [&>*]:items-center! [&>*]:justify-end [&_button]:max-w-full [&_button]:overflow-hidden [&_button]:text-ellipsis"
               data-testid="app-shell-actions"
             >
               {actions}

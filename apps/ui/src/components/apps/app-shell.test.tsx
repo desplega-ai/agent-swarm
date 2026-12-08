@@ -163,3 +163,80 @@ test("layout: sidebar names the app, pins the page's sidebarFooter, keeps a nav 
   expect(header?.querySelector('[data-testid="app-page-crumbs"]')?.textContent).toContain("Detail");
   expect(header?.querySelector("h2")).toBeNull();
 });
+
+test("full mode frames the app under a slim bar with exit and open-chromeless links", async () => {
+  const definition = {
+    layout: "sidebar",
+    defaultPage: "home",
+    pages: {
+      home: {
+        title: "Home",
+        root: "t",
+        elements: { t: { type: "Text", props: { content: "x" } } },
+      },
+    },
+  };
+  const host = await mountApp(definition, { mode: "full" });
+  // The app keeps its `app-runtime` test id on the frame root.
+  const frame = host.querySelector('[data-testid="app-runtime"]');
+  expect(
+    frame?.querySelector('[data-testid="full-screen-frame-body"] [data-testid="app-shell"]'),
+  ).not.toBeNull();
+  const exit = frame?.querySelector('a[aria-label="Exit full screen"]');
+  const open = frame?.querySelector('a[aria-label="Open chromeless in a new tab"]');
+  expect(exit?.getAttribute("href")).toBe("/");
+  expect(open?.getAttribute("href")).toBe("/?mode=chromeless");
+  expect(open?.getAttribute("target")).toBe("_blank");
+});
+
+test("default view: the app's icon buttons carry an accessible name and no native title", async () => {
+  const definition = {
+    layout: "sidebar",
+    defaultPage: "home",
+    pages: {
+      home: {
+        title: "Home",
+        root: "t",
+        elements: { t: { type: "Text", props: { content: "x" } } },
+      },
+    },
+  };
+  const header = (await mountApp(definition)).querySelector('[data-testid="app-shell-header"]');
+  const labels = [...(header?.querySelectorAll("[aria-label]") ?? [])].map((el) =>
+    el.getAttribute("aria-label"),
+  );
+  expect(labels).toEqual(
+    expect.arrayContaining(["Open full", "Copy chromeless link", "Refresh app", "App settings"]),
+  );
+  expect(header?.querySelector("[title]")).toBeNull();
+});
+
+test("Metric keeps trend and detail on one line: with a trend the detail moves to its tooltip", async () => {
+  const metric = (props: Record<string, unknown>) => ({
+    type: "Metric",
+    props: { label: "Spend", value: "$17.05", detail: "Jev batches, token inference", ...props },
+  });
+  const definition = {
+    pages: {
+      main: {
+        root: "g",
+        elements: {
+          g: { type: "Stack", props: {}, children: ["a", "b"] },
+          a: metric({ trend: { direction: "down", label: "-51% vs prior 7d" } }),
+          b: metric({ label: "Plain" }),
+        },
+      },
+    },
+  };
+  const host = await mountApp(definition);
+  const tiles = [...host.querySelectorAll('[data-slot="card"]')];
+  const [withTrend, plain] = tiles.slice(-2);
+  // The detail is only screen-reader text next to the trend, not a second visible line.
+  expect(withTrend?.querySelector(".sr-only")?.textContent).toBe("Jev batches, token inference");
+  expect(withTrend?.textContent).toContain("-51% vs prior 7d");
+  // Without a trend the detail is one ellipsized line.
+  const detail = [...(plain?.querySelectorAll(".truncate") ?? [])].find(
+    (el) => el.textContent === "Jev batches, token inference",
+  );
+  expect(detail).toBeDefined();
+});

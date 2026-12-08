@@ -96,8 +96,9 @@ export interface StatPanelProps {
   /** Full-width content under the tile's row (the json-render Metric sparkline). */
   footer?: ReactNode;
   /**
-   * App tiles (json-render `Metric`): no Card padding, a smaller icon chip and
-   * tighter insets, so a tile is about as tall as its number (~60px, not ~100px).
+   * App tiles (json-render `Metric`): no Card padding and a smaller icon chip,
+   * with room between label, value and detail; the caller keeps the detail to
+   * one line.
    */
   compact?: boolean;
   className?: string;
@@ -117,13 +118,17 @@ export function StatPanel({
 }: StatPanelProps) {
   const t = TONE_CLASSES[tone];
   const rowClass = cn("flex", compact ? "gap-2.5" : "gap-3", Icon ? "items-center" : "items-start");
-  const padClass = compact ? "px-3 py-2.5" : Icon ? "p-3" : "p-4";
+  const padClass = compact ? "px-4 py-3.5" : Icon ? "p-3" : "p-4";
   return (
     // Number-first tiles (no icon) drop the Card's own vertical padding and
     // top-align: label, value, and detail read as one block, about 96px tall.
     <Card className={cn((!Icon || compact) && "py-0", compact && "gap-0", className)}>
       <CardContent
-        className={footer ? cn("flex flex-col gap-2", padClass) : cn(rowClass, padClass)}
+        className={
+          footer
+            ? cn("flex flex-col", compact ? "gap-3" : "gap-2", padClass)
+            : cn(rowClass, padClass)
+        }
       >
         <StatPanelRow footer={footer} className={rowClass}>
           {Icon ? (
@@ -131,7 +136,7 @@ export function StatPanel({
               <Icon className={cn("h-4 w-4", t.iconText)} />
             </div>
           ) : null}
-          <div className="min-w-0">
+          <div className={cn("min-w-0", compact && "flex flex-1 flex-col gap-1")}>
             <p className="flex items-center gap-1 text-xs text-muted-foreground">
               <span className="truncate">{label}</span>
               {info ? <InfoTip content={info} /> : null}
@@ -147,7 +152,7 @@ export function StatPanel({
             >
               {value}
             </p>
-            {detail ? <p className="text-xs text-muted-foreground">{detail}</p> : null}
+            {detail ? <p className="min-w-0 text-xs text-muted-foreground">{detail}</p> : null}
           </div>
         </StatPanelRow>
         {footer}

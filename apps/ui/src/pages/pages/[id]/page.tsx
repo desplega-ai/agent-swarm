@@ -35,17 +35,8 @@ import {
   Lock,
   Maximize2,
   MessageSquarePlus,
-  Minimize2,
 } from "lucide-react";
-import {
-  type ComponentProps,
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { api } from "@/api/client";
@@ -57,6 +48,8 @@ import type { PageListItem, PageMetadata } from "@/api/types";
 import { UpgradeRequired } from "@/components/feature-gate/upgrade-required";
 import { ActionSheetItem } from "@/components/sessions-v2/mobile/action-sheet";
 import { FavoriteButton } from "@/components/shared/favorite-button";
+import { FullScreenFrame } from "@/components/shared/full-screen-frame";
+import { HeaderIconButton } from "@/components/shared/header-icon-button";
 import { PageActions } from "@/components/shared/page-actions";
 import {
   showVersionUpdatedToast,
@@ -69,7 +62,6 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { PageHeader } from "@/components/ui/page-header";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useLocalToggle } from "@/hooks/use-local-toggle";
 import { useTheme } from "@/hooks/use-theme";
 import { useVersionedValue } from "@/hooks/use-versioned-value";
@@ -148,10 +140,10 @@ function pageContentRevision(page: PageListItem): string {
   return JSON.stringify(Object.entries(page).filter(([key]) => !ignored.has(key)));
 }
 
-/** SPA route for the page, keeping the forwarded params and toggling `mode=full`. */
-function pageRoute(id: string, frameQuery: string, full: boolean): string {
+/** SPA route for the page, keeping the forwarded params and setting `mode`. */
+function pageRoute(id: string, frameQuery: string, mode: "full" | "chromeless" | null): string {
   const params = new URLSearchParams(frameQuery);
-  if (full) params.set("mode", "full");
+  if (mode) params.set("mode", mode);
   const query = params.toString();
   return `/pages/${id}${query ? `?${query}` : ""}`;
 }
@@ -745,9 +737,10 @@ export default function ArtifactPage() {
       data={data}
       frameQuery={themedFrameQuery}
       iframeRef={iframeRef}
-      className={chromeless ? FRAME_CHROMELESS_CLASS : fullMode ? undefined : FRAME_FILL_CLASS}
+      // Full mode's frame draws the border, so the body fills it like chromeless.
+      className={chromeless || fullMode ? FRAME_CHROMELESS_CLASS : FRAME_FILL_CLASS}
       revision={`${frameInstance}-${frameRevision}`}
-      bare={chromeless}
+      bare={chromeless || fullMode}
     />
   );
 
@@ -763,27 +756,19 @@ export default function ArtifactPage() {
   }
 
   if (fullMode) {
-    // Maximize: render the page body as a fixed-position overlay on top of
-    // the normal SPA chrome. Slim header row (title left, exit button right)
-    // sits above the body, not overlapping — so iframe / JSON content gets
-    // the full remaining viewport.
+    // Maximize: the page body fills a rounded frame over the SPA chrome, under
+    // a slim bar (title, open chromeless, exit).
     return (
-      <div ref={pageVersion.scopeRef} className="fixed inset-0 z-50 flex flex-col bg-background">
-        <div className="flex items-center justify-between gap-3 border-b border-border bg-card px-4 py-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="truncate text-sm font-medium">{data.title}</span>
-            <span className="font-mono text-[10px] text-muted-foreground">{data.authMode}</span>
-          </div>
-          <Button asChild variant="outline" size="sm">
-            <Link to={pageRoute(pageId!, frameQuery, false)}>
-              <Minimize2 className="size-3.5" />
-              Exit full
-            </Link>
-          </Button>
-        </div>
-        <div className="flex-1 min-h-0 overflow-auto p-4">{body}</div>
+      <FullScreenFrame
+        ref={pageVersion.scopeRef}
+        title={data.title}
+        meta={data.authMode}
+        exitTo={pageRoute(pageId!, frameQuery, null)}
+        chromelessHref={pageRoute(pageId!, frameQuery, "chromeless")}
+      >
+        {body}
         <FeedbackConfirmDialog bridge={feedbackBridge} />
-      </div>
+      </FullScreenFrame>
     );
   }
 
@@ -828,29 +813,6 @@ export default function ArtifactPage() {
 
 // ─── Header extras ─────────────────────────────────────────────────────────
 
-/** Icon-only header action: its label is both the tooltip and the accessible name. */
-function HeaderIconButton({
-  label,
-  tooltip,
-  className,
-  ...props
-}: ComponentProps<typeof Button> & { label: string; tooltip?: ReactNode }) {
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label={label}
-          className={cn("h-7 w-7", className)}
-          {...props}
-        />
-      </TooltipTrigger>
-      <TooltipContent>{tooltip ?? label}</TooltipContent>
-    </Tooltip>
-  );
-}
-
 /**
  * The header's icon actions. "Open" pops `/p/:id` (the canonical API-served
  * URL) in a new tab. For password mode, opening the link triggers the
@@ -890,7 +852,7 @@ function PageHeaderActions({
   // whatever filter, theme and mode the page is showing.
   const href = getPageHtmlUrl(id) + themedFrameQuery;
   const navigate = useNavigate();
-  const fullRoute = pageRoute(id, frameQuery, true);
+  const fullRoute = pageRoute(id, frameQuery, "full");
   return (
     <>
       <PageActions

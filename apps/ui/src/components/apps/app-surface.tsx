@@ -67,7 +67,6 @@ import {
   Copy,
   LayoutGrid,
   Maximize2,
-  Minimize2,
   RefreshCw,
   Settings,
 } from "lucide-react";
@@ -101,13 +100,14 @@ import {
 import { RefreshCWIcon } from "@/components/icons/refresh-cw";
 import { SettingsIcon } from "@/components/icons/settings";
 import { ActionSheetItem } from "@/components/sessions-v2/mobile/action-sheet";
+import { FullScreenFrame } from "@/components/shared/full-screen-frame";
+import { HeaderIconButton } from "@/components/shared/header-icon-button";
 import { PageActions } from "@/components/shared/page-actions";
 import {
   showVersionUpdatedToast,
   useVersionUpdateToast,
 } from "@/components/shared/version-update-notice";
 import { AlertCallout } from "@/components/ui/alert-callout";
-import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/page-header";
 import { useCurrentUser } from "@/contexts/current-user-context";
 import { useAppRealtime } from "@/hooks/use-app-realtime";
@@ -1480,30 +1480,21 @@ export function AppSurface({
     );
   }
 
-  // Full: same overlay, plus a slim identity/exit bar (mirrors pages/:id).
+  // Full: the app in a rounded frame under a slim title bar (shared with pages/:id).
   if (mode === "full") {
     return (
-      <div
+      <FullScreenFrame
         ref={appVersion.scopeRef}
         onInput={appVersion.markInteraction}
         onClickCapture={appVersion.markInteraction}
-        className="fixed inset-0 z-50 flex flex-col bg-background"
         data-testid="app-runtime"
         data-theme={appThemeAttr}
+        title={app.name}
+        icon={<LayoutGrid className="size-3.5 shrink-0 text-muted-foreground" />}
+        // Both keep the CURRENT page (and its params), not the default page.
+        exitTo={urlWithMode(location, null)}
+        chromelessHref={urlWithMode(location, "chromeless")}
       >
-        <div className="flex items-center justify-between gap-3 border-b border-border bg-card px-4 py-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <LayoutGrid className="size-3.5 shrink-0 text-muted-foreground" />
-            <span className="truncate text-sm font-medium">{app.name}</span>
-          </div>
-          <Button asChild variant="outline" size="sm">
-            {/* Exits full mode on the CURRENT page, not back to defaultPage. */}
-            <Link to={urlWithMode(location, null)}>
-              <Minimize2 className="size-3.5" />
-              Exit full
-            </Link>
-          </Button>
-        </div>
         {shellSurface ?? (
           <div
             ref={scrollRef}
@@ -1512,7 +1503,7 @@ export function AppSurface({
             {surface}
           </div>
         )}
-      </div>
+      </FullScreenFrame>
     );
   }
 
@@ -1657,23 +1648,14 @@ function AppHeaderActions({
         {/* Icon-only: these are app chrome, not the app's own actions, so they stay
             quiet next to the page's buttons. The dashboard breadcrumb links All apps. */}
         <div className="flex items-center gap-0.5">
-          <Button
-            asChild
-            variant="ghost"
-            size="icon"
-            className="size-8"
-            title="Open full: maximize within the dashboard"
-          >
-            <Link to={fullUrl} aria-label="Open full">
+          <HeaderIconButton asChild label="Open full" tooltip="Full screen">
+            <Link to={fullUrl}>
               <Maximize2 className="size-3.5" />
             </Link>
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="size-8"
-            title="Copy a header-less URL for embedding this app"
-            aria-label="Copy chromeless link"
+          </HeaderIconButton>
+          <HeaderIconButton
+            label="Copy chromeless link"
+            tooltip={copied ? "Copied" : "Copy a header-less link for embedding"}
             onClick={() => copy(chromelessUrl)}
           >
             {copied ? (
@@ -1681,30 +1663,24 @@ function AppHeaderActions({
             ) : (
               <Copy className="size-3.5" />
             )}
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="size-8"
-            title="Re-read the app definition and re-run every query"
-            aria-label="Refresh app"
+          </HeaderIconButton>
+          <HeaderIconButton
+            label="Refresh app"
+            tooltip="Reload the app and re-run its queries"
             disabled={refreshing}
             onClick={handleRefresh}
           >
             <RefreshCWIcon size={14} className={cn(refreshing && "animate-spin")} />
-          </Button>
+          </HeaderIconButton>
           {settingsApp && (
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-8"
-              aria-label="App settings"
-              title="Your settings for this app"
+            <HeaderIconButton
+              label="App settings"
+              tooltip="Your settings for this app"
               data-testid="app-settings-open"
               onClick={() => setSettingsOpen(true)}
             >
               <SettingsIcon size={14} />
-            </Button>
+            </HeaderIconButton>
           )}
         </div>
       </PageActions>
