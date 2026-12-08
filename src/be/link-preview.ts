@@ -44,6 +44,7 @@ export function assertPreviewUrl(raw: string): URL {
   }
 }
 
+// Named references that show up in titles and descriptions; any other name stays as written.
 const ENTITIES: Record<string, string> = {
   amp: "&",
   lt: "<",
@@ -51,8 +52,46 @@ const ENTITIES: Record<string, string> = {
   quot: '"',
   apos: "'",
   nbsp: " ",
+  ndash: "–",
+  mdash: "—",
+  hellip: "…",
+  lsquo: "‘",
+  rsquo: "’",
+  ldquo: "“",
+  rdquo: "”",
+  laquo: "«",
+  raquo: "»",
+  bull: "•",
+  middot: "·",
+  copy: "©",
+  reg: "®",
+  trade: "™",
+  euro: "€",
+  szlig: "ß",
 };
 
+// &eacute;, &Uuml;, &ccedil; and the other Latin-1 accented letters: the letter plus a
+// combining mark, for the letters HTML names with that mark.
+const MARKS: Record<string, [mark: string, letters: string]> = {
+  acute: ["\u0301", "aeiouyAEIOUY"],
+  grave: ["\u0300", "aeiouAEIOU"],
+  circ: ["\u0302", "aeiouAEIOU"],
+  uml: ["\u0308", "aeiouyAEIOUY"],
+  tilde: ["\u0303", "anoANO"],
+  cedil: ["\u0327", "cC"],
+  ring: ["\u030a", "aA"],
+};
+
+function namedEntity(name: string): string | undefined {
+  const [, letter = "", mark = ""] =
+    /^([a-zA-Z])(acute|grave|circ|uml|tilde|cedil|ring)$/.exec(name) ?? [];
+  const [combining, letters] = MARKS[mark] ?? [];
+  if (combining && letters?.includes(letter)) return `${letter}${combining}`.normalize("NFC");
+  const key = name.toLowerCase();
+  return Object.hasOwn(ENTITIES, key) ? ENTITIES[key] : undefined;
+}
+
+/** Decodes numeric and common named character references, in one pass. */
 function decodeEntities(value: string): string {
   return value.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (whole, code: string) => {
     if (code[0] === "#") {
@@ -62,7 +101,7 @@ function decodeEntities(value: string): string {
           : Number(code.slice(1));
       return Number.isFinite(n) && n > 0 && n < 0x110000 ? String.fromCodePoint(n) : whole;
     }
-    return ENTITIES[code.toLowerCase()] ?? whole;
+    return namedEntity(code) ?? whole;
   });
 }
 
@@ -76,9 +115,16 @@ function clean(value: string | undefined, max: number): string | null {
 /** The `og:` / `twitter:` / `description` metadata and `<title>` of an HTML document. */
 export function parseOpenGraph(html: string, pageUrl: string): Omit<LinkPreview, "url" | "ok"> {
   const meta = new Map<string, string>();
-  for (const tag of html.matchAll(/<meta\b[^>]*>/gi)) {
+  // As in a browser, a quote opens a value only right after '=': a quoted '>' stays in the tag,
+  // a stray quote does not swallow the next tag, and an unclosed value runs to the next matching
+  // quote or the end. A tag the end cuts off is skipped. The scan stops only at '>' or the end, so
+  // it never backtracks, and an attribute name starts at a name boundary: both stay linear.
+  for (const tag of html.matchAll(/<meta\b(?:[^>"'=]+|=\s*(?:"[^"]*"?|'[^']*'?)?|["'])*/gi)) {
+    if (html[tag.index + tag[0].length] !== ">") continue;
     const attrs = new Map<string, string>();
-    for (const attr of tag[0].matchAll(/([a-z:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/gi)) {
+    for (const attr of tag[0].matchAll(
+      /(?<![a-z:-])([a-z:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi,
+    )) {
       attrs.set((attr[1] ?? "").toLowerCase(), attr[2] ?? attr[3] ?? attr[4] ?? "");
     }
     const key = (attrs.get("property") ?? attrs.get("name") ?? "").toLowerCase();
@@ -108,10 +154,10 @@ export function parseOpenGraph(html: string, pageUrl: string): Omit<LinkPreview,
   };
 }
 
-/** Reads at most `max` bytes of a body as text, then cancels the rest. */
-async function readCapped(response: Response, max: number): Promise<string> {
+/** Reads at most `max` bytes of a body, then cancels the rest. */
+async function readCapped(response: Response, max: number): Promise<Uint8Array> {
   const reader = response.body?.getReader();
-  if (!reader) return "";
+  if (!reader) return new Uint8Array();
   const chunks: Uint8Array[] = [];
   let size = 0;
   while (size < max) {
@@ -121,7 +167,35 @@ async function readCapped(response: Response, max: number): Promise<string> {
     size += value.byteLength;
   }
   await reader.cancel().catch(() => {});
-  return new TextDecoder().decode(Buffer.concat(chunks).subarray(0, max));
+  return Buffer.concat(chunks).subarray(0, max);
+}
+
+// Byte-order marks, which outrank any declared charset.
+const BOMS: [label: string, ...bytes: number[]][] = [
+  ["utf-8", 0xef, 0xbb, 0xbf],
+  ["utf-16be", 0xfe, 0xff],
+  ["utf-16le", 0xff, 0xfe],
+];
+
+/**
+ * Decodes a page by its byte-order mark, else the charset its Content-Type names, else the one a
+ * `<meta>` in the first 1024 bytes declares, else as UTF-8. An unknown label reads as UTF-8, and
+ * so does a UTF-16 one in a `<meta>`, as in a browser: markup readable as ASCII is not UTF-16.
+ */
+function decodeHtml(bytes: Uint8Array, contentType: string): string {
+  const bom = BOMS.find(([, ...mark]) => mark.every((byte, i) => bytes[i] === byte))?.[0];
+  const declared = bom ?? /\bcharset\s*=\s*["']?([\w.:-]+)/i.exec(contentType)?.[1];
+  const head = declared ? "" : Buffer.from(bytes.subarray(0, 1024)).toString("latin1");
+  const label =
+    declared ?? /<meta\b[^>]*\bcharset\s*=\s*["']?([\w.:-]+)/i.exec(head)?.[1] ?? "utf-8";
+  try {
+    const decoder = new TextDecoder(label.toLowerCase() as Bun.Encoding, { fatal: false });
+    if (!declared && decoder.encoding.startsWith("utf-16")) return new TextDecoder().decode(bytes);
+    return decoder.decode(bytes);
+  } catch {
+    // TextDecoder throws a RangeError for a label it does not know.
+    return new TextDecoder().decode(bytes);
+  }
 }
 
 export interface LinkPreviewDeps {
@@ -173,7 +247,7 @@ export async function getLinkPreview(
       value = { url: key, ok: false, ...empty };
     } else {
       const parsed = parseOpenGraph(
-        await readCapped(response, MAX_HTML_BYTES),
+        decodeHtml(await readCapped(response, MAX_HTML_BYTES), type),
         response.url || key,
       );
       value = { url: key, ok: parsed.title !== null, ...parsed };
