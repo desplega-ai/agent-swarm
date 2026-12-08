@@ -142,6 +142,15 @@ async function createUserToken(name: string): Promise<{ id: string; token: strin
   });
   expect(create.status).toBe(200);
   const created = (await create.json()) as { user: { id: string } };
+  const promote = await fetch(`${BASE}/api/users/${created.user.id}/roles`, {
+    method: "PUT",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${API_KEY}`,
+    },
+    body: JSON.stringify({ roles: ["admin"] }),
+  });
+  expect(promote.status).toBe(200);
   const mint = await fetch(`${BASE}/api/users/${created.user.id}/mcp-tokens`, {
     method: "POST",
     headers: {
