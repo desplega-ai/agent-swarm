@@ -138,6 +138,7 @@ import { refreshSkillsIfChanged } from "../utils/skills-refresh.ts";
 import { guardSpawnModel } from "../utils/spawn-model-guard.ts";
 import { isSteeringEnabled } from "../utils/steering-enabled.ts";
 import { interpolate } from "../utils/template.ts";
+import { resolveTestModePollIntervalMs } from "../utils/test-mode.ts";
 import {
   TELEMETRY_OMITTED,
   telemetryOmitsToolResult,
@@ -7459,7 +7460,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
   console.log(`[${role}] Total system prompt length: ${resolvedSystemPrompt.length} chars`);
 
   // Constants for polling
-  const PollIntervalMs = 2000; // 2 seconds between polls
+  const PollIntervalMs = resolveTestModePollIntervalMs(2000);
   const PollTimeoutMs = 60000; // 1 minute timeout before retrying
 
   let iteration = 0;
