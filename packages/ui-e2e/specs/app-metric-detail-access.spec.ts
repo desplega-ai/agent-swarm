@@ -91,10 +91,12 @@ test.describe("on an emulated iPhone 15", () => {
     test.skip(!seed, "remote run without seed");
     await withApp(api, "e2e-metric-touch", async (id) => {
       await page.goto(`/apps/${id}`);
-      const trend = page.getByText("+12% vs prior 7d");
+      const trend = page
+        .locator('[data-slot="card"]')
+        .getByText("+12% vs prior 7d", { exact: true });
       await trend.tap();
       await expect(tip(page)).toBeVisible();
-      await expect(tip(page)).toContainText("one per PR head");
+      await expect(tip(page)).toContainText("+12% vs prior 7d · one per PR head");
       await trend.tap();
       await expect(tip(page)).toHaveCount(0);
 

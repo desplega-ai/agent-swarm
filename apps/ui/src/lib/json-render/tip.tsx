@@ -49,30 +49,20 @@ export function Tip({
   children,
   className,
   side,
-  interactive = false,
 }: {
   content: ReactNode;
   children: ReactNode;
   className?: string;
   side?: "top" | "right" | "bottom" | "left";
-  /**
-   * The tip holds text shown nowhere else: the trigger becomes a tab stop and
-   * a tap toggles it, so keyboard and touch users reach the text too.
-   */
-  interactive?: boolean;
 }) {
   const themeAttr = useJsonRenderThemeAttr();
-  const [open, setOpen] = useState(false);
   // The tree keeps its shape when the content comes and goes (a tip that waits for a
   // measurement), so a child inside is never remounted: closed instead of unwrapped.
   const empty = isEmpty(content);
-  const tap = useTapToggle(open, setOpen, () => !empty);
   return (
-    <Tooltip open={empty ? false : open} onOpenChange={setOpen}>
+    <Tooltip open={empty ? false : undefined}>
       <TooltipTrigger asChild>
-        <span className={className} {...(interactive && !empty ? { tabIndex: 0, ...tap } : {})}>
-          {children}
-        </span>
+        <span className={className}>{children}</span>
       </TooltipTrigger>
       <TooltipContent side={side} className={TIP_CONTENT_CLASS} {...themeAttr}>
         {content}

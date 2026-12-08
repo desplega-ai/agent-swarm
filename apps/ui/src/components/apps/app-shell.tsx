@@ -149,8 +149,9 @@ export function AppShell({
         data-testid="app-shell-sidebar"
       >
         <div className="min-w-0 border-b border-border px-4" data-testid="app-shell-app">
-          {/* One header row tall at the top, so the name lines up with the page title. */}
-          <div className="flex h-[var(--app-shell-header-h)] flex-col justify-center">
+          {/* One header row tall at the top (minus the border, so a one-row header
+              is not pushed 1px taller), so the name lines up with the page title. */}
+          <div className="flex h-[calc(var(--app-shell-header-h)-1px)] flex-col justify-center">
             <p className="truncate text-sm font-semibold">{appName}</p>
             {appDescription ? (
               <OverflowTip
