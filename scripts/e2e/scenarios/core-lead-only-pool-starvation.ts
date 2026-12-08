@@ -79,7 +79,7 @@ export const coreLeadOnlyPoolStarvation: Scenario = {
             scope: "agent",
             scopeId: claudeLead,
             key: "ANTHROPIC_API_KEY",
-            value: `sk-ant-e2e-${ctx.nonce}-aaaa`,
+            value: `sk-ant-${crypto.randomUUID().replaceAll("-", "")}aaaaa`,
             isSecret: true,
           },
         }),

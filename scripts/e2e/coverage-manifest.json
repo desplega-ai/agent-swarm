@@ -505,6 +505,10 @@
       "description": "A real codex worker against the mock Responses API: the task outputSchema reaches the request in strict mode, a prose turn gets one reprompt that completes or fails the task, and a task without a schema sends none",
       "scenarios": ["codex-structured-output"]
     },
+    "lead-only-pool-starvation": {
+      "description": "A lead-only task left in the pool: the starvation sweep assigns it to a Lead that can run it, leaves it queued while that Lead is offline, and keeps the reroute decision when no Lead can take it",
+      "scenarios": ["core-lead-only-pool-starvation"]
+    },
     "model-harness-guard": {
       "description": "Explicit model and harness pairs are validated on task create",
       "scenarios": ["model-harness-guard"]
