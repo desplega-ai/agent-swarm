@@ -62,7 +62,6 @@ import { useRuntimePoolsGate } from "@/lib/runtime-pools";
 import { SESSIONS_V2_MIN_VERSION } from "@/lib/sessions-v2";
 import { ADMIN_ONLY_PAGE, canSeeWithGrants, type PageId, useGrantsState } from "@/lib/use-can";
 import { cn, formatCompactNumber } from "@/lib/utils";
-import { CombSidebarPins } from "./comb-sidebar-pins";
 import { SwarmSwitcher } from "./swarm-switcher";
 
 /** The imperative surface every vendored animated icon exposes. */
@@ -741,6 +740,11 @@ function SidebarBrandRow({
   );
 }
 
+function isNavPathActive(activePath: string, itemPath: string): boolean {
+  if (itemPath === "/") return activePath === "/";
+  return activePath === itemPath || activePath.startsWith(`${itemPath}/`);
+}
+
 export function AppSidebar() {
   const location = useLocation();
   // An integration page highlights the Connect page that lists it.
@@ -854,8 +858,7 @@ export function AppSidebar() {
                   <SidebarGroupContent>
                     <SidebarMenu>
                       {items.map((item) => {
-                        const isActive =
-                          item.path === "/" ? activePath === "/" : activePath.startsWith(item.path);
+                        const isActive = isNavPathActive(activePath, item.path);
                         if (isHidden(item)) return null;
                         const badge = badges[item.path];
                         return (
@@ -871,9 +874,6 @@ export function AppSidebar() {
                             />
                             {/* Live count: auto-hidden when icon-collapsed. */}
                             {badge != null && <SidebarMenuBadge>{badge}</SidebarMenuBadge>}
-                            {item.requires === "comb" && (
-                              <CombSidebarPins comb={status?.agent_fs?.comb} />
-                            )}
                           </SidebarMenuItem>
                         );
                       })}
@@ -887,8 +887,7 @@ export function AppSidebar() {
                 <SidebarGroupContent>
                   <SidebarMenu>
                     {items.map((item) => {
-                      const isActive =
-                        item.path === "/" ? activePath === "/" : activePath.startsWith(item.path);
+                      const isActive = isNavPathActive(activePath, item.path);
                       if (isHidden(item)) return null;
                       return (
                         <SidebarMenuItem key={item.path}>
@@ -918,7 +917,7 @@ export function AppSidebar() {
               <FooterNavItem
                 key={item.path}
                 item={{ ...item, flyout }}
-                isActive={activePath.startsWith(item.path)}
+                isActive={isNavPathActive(activePath, item.path)}
                 badge={badges[item.path]}
                 entryBadges={{ "/people": badges["/people"] }}
               />

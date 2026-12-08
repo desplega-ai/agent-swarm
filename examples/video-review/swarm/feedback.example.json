@@ -1,6 +1,6 @@
 {
  "tool": "video-review",
- "schema": 1,
+ "schema": 2,
  "video": "/videos/launch/teaser-v3.mp4",
  "feedbackFile": "/videos/launch/.review/teaser-v3.feedback.json",
  "name": "teaser-v3.mp4",
@@ -8,18 +8,25 @@
  "frames": 409,
  "durationSec": 13.633,
  "videoEtag": "\"<etag of the cut that was reviewed>\"",
- "updatedAt": "2026-11-19T11:51:50.877Z",
+ "rev": 7,
+ "updatedAt": "2026-11-19T12:40:02.118Z",
  "updatedBy": "<who saved>",
  "comments": [
   {
-   "id": 1, "inFrame": 45, "outFrame": 45, "in": "0:01.50", "out": "0:01.50", "startSec": 1.5, "endSec": 1.533,
+   "n": 1, "id": "c8f2k1xq", "author": "<reviewer>",
+   "in": "0:01.50", "out": "0:01.50", "inFrame": 45, "outFrame": 45, "startSec": 1.5, "endSec": 1.533,
    "text": "Title card holds too long. Cut about 10 frames.",
    "strokes": [],
+   "replies": [
+    { "id": "r3m9d0pa", "author": "<agent>", "at": "2026-11-19T12:31:10.000Z", "text": "Cut 10 frames in teaser-v4.mp4. Check 0:01.2." }
+   ],
+   "resolved": { "by": "<reviewer>", "at": "2026-11-19T12:40:02.118Z" },
    "createdAt": "2026-11-19T11:50:14.327Z",
    "sentIn": 1
   },
   {
-   "id": 2, "inFrame": 150, "outFrame": 150, "in": "0:05.00", "out": "0:05.00", "startSec": 5, "endSec": 5.033,
+   "n": 2, "id": "c8f3a7ne", "author": "<reviewer>",
+   "in": "0:05.00", "out": "0:05.00", "inFrame": 150, "outFrame": 150, "startSec": 5, "endSec": 5.033,
    "text": "Logo sits off-center here. Nudge it right to the arrow.",
    "strokes": [
     { "tool": "arrow", "color": "#ff3b30", "width": 0.005, "frame": 150, "points": [[0.2992, 0.6994], [0.4493, 0.4993]] }
@@ -28,7 +35,8 @@
    "sentIn": 1
   },
   {
-   "id": 3, "inFrame": 380, "outFrame": 380, "in": "0:12.67", "out": "0:12.67", "startSec": 12.667, "endSec": 12.7,
+   "n": 3, "id": "c8g0w2hv", "author": "<reviewer>",
+   "in": "0:12.67", "out": "0:12.67", "inFrame": 380, "outFrame": 380, "startSec": 12.667, "endSec": 12.7,
    "text": "End card: hold the logo 1s longer.",
    "strokes": [],
    "createdAt": "2026-11-19T11:51:50.877Z"
@@ -42,7 +50,7 @@
    "sentAt": "2026-11-19T11:51:25.641Z",
    "note": "First pass",
    "videoEtag": "\"<etag>\"",
-   "comments": [ { "n": 1, "inFrame": 45, "outFrame": 45, "text": "Title card holds too long. Cut about 10 frames.", "strokes": [] } ]
+   "comments": [ { "n": 1, "id": "c8f2k1xq", "inFrame": 45, "outFrame": 45, "text": "Title card holds too long. Cut about 10 frames.", "strokes": [] } ]
   }
  ],
  "thread": { "rootTaskId": "<task id of round 1>", "parentTaskId": null }

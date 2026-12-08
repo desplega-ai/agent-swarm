@@ -1009,7 +1009,7 @@ describe("buildCredStatusReport", () => {
 
   test("pi: a Google model with only GEMINI_API_KEY gives a successful presence-only live test", async () => {
     const realFetch = globalThis.fetch;
-    const fetchMock = mock(async () => {
+    const fetchMock = mock(async (_url: string | URL | Request) => {
       throw new Error("a presence-only credential must not issue a live probe");
     });
     globalThis.fetch = fetchMock as typeof fetch;
@@ -1023,7 +1023,12 @@ describe("buildCredStatusReport", () => {
       expect(snap.ready).toBe(true);
       expect(snap.satisfiedBy).toBe("env");
       expect(snap.liveTest).toMatchObject({ ok: true, error: null, latency_ms: 0 });
-      expect(fetchMock).not.toHaveBeenCalled();
+      // The pi library can refresh its model catalog from pi.dev in the background.
+      // Ignore only that: any other request is a probe.
+      const otherCalls = fetchMock.mock.calls
+        .map(([url]) => (url instanceof Request ? url.url : String(url)))
+        .filter((url) => !url.startsWith("https://pi.dev/api/models/"));
+      expect(otherCalls).toEqual([]);
     } finally {
       globalThis.fetch = realFetch;
     }

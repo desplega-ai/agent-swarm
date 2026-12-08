@@ -411,32 +411,34 @@ function PasswordHtmlFrame({ id, title, frameQuery, iframeRef, className, revisi
   }
 
   return (
-    <Card className="max-w-md">
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <Lock className="h-4 w-4" />
-          Password required
-        </CardTitle>
-      </CardHeader>
-      <CardContent>
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div className="space-y-2">
-            <Label htmlFor="page-password">Password</Label>
-            <Input
-              id="page-password"
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              autoFocus
-              required
-            />
-          </div>
-          <Button type="submit" className="w-full">
-            Unlock
-          </Button>
-        </form>
-      </CardContent>
-    </Card>
+    <div className="flex min-h-[24rem] w-full flex-1 items-center justify-center p-4">
+      <Card className="w-full max-w-md">
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <Lock className="h-4 w-4" />
+            Password required
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          <form onSubmit={handleSubmit} className="space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="page-password">Password</Label>
+              <Input
+                id="page-password"
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                autoFocus
+                required
+              />
+            </div>
+            <Button type="submit" className="w-full">
+              Unlock
+            </Button>
+          </form>
+        </CardContent>
+      </Card>
+    </div>
   );
 }
 
@@ -781,7 +783,7 @@ export default function ArtifactPage() {
             </Link>
           </Button>
         </div>
-        <div className="flex-1 min-h-0 overflow-auto p-4">{body}</div>
+        <div className="flex flex-1 flex-col min-h-0 overflow-auto p-4">{body}</div>
         <FeedbackConfirmDialog bridge={feedbackBridge} />
       </div>
     );

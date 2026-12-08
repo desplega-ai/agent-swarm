@@ -5,6 +5,7 @@
  * `can()` is pure: callers pass the rows they already fetched (agent, task,
  * resource metadata); the engine never touches the DB.
  */
+import type { AdmissionGrant } from "./admission";
 import type { PermissionVerb } from "./permissions";
 
 export type RbacPrincipal =
@@ -15,7 +16,7 @@ export type RbacPrincipal =
 /** The principals a legacy rule evaluates. `can()` denies a guest before any rule runs. */
 export type RbacRulePrincipal =
   | { kind: "agent"; agentId: string; isLead: boolean }
-  | { kind: "user"; userId: string }
+  | { kind: "user"; userId: string; grant?: AdmissionGrant }
   /** Shared swarm key (operator bearer). */
   | { kind: "operator" };
 

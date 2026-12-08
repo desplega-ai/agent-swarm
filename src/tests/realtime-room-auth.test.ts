@@ -161,7 +161,11 @@ describe("realtime room namespace guards", () => {
     ).toEqual({ allow: true });
     expect(
       can({
-        principal: { kind: "user", userId: "user-1" },
+        principal: {
+          kind: "user",
+          userId: "user-1",
+          grant: { grantsAll: false, verbs: new Set(["comb.presence"]) },
+        },
         verb: "comb.presence",
         resource,
         source: "http",
