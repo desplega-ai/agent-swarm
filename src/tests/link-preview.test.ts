@@ -40,6 +40,44 @@ describe("parseOpenGraph", () => {
       siteName: null,
     });
   });
+
+  test("keeps a > inside an attribute and decodes common named entities", () => {
+    const parsed = parseOpenGraph(
+      `<meta property="og:title" content="A > B: why"><meta property="og:description" content="Caf&eacute; &mdash; caf&#233; &hellip;">`,
+      "https://example.com/",
+    );
+    expect(parsed.title).toBe("A > B: why");
+    expect(parsed.description).toBe("Café — café …");
+  });
+
+  test("decodes once and leaves an unknown name as written", () => {
+    const parsed = parseOpenGraph(
+      `<meta property="og:title" content="&amp;lt;b&amp;gt; &#xC9;T&Eacute; &bogus; &qacute; &etilde; &constructor;">`,
+      "https://example.com/",
+    );
+    expect(parsed.title).toBe("&lt;b&gt; ÉTÉ &bogus; &qacute; &etilde; &constructor;");
+  });
+
+  test("opens a quoted value only after '=', like a browser", () => {
+    const parsed = parseOpenGraph(
+      `<meta name="description" content="foo""><meta property="og:title" content=it's><meta property="og:site_name" content="cut`,
+      "https://example.com/",
+    );
+    expect(parsed).toMatchObject({ title: "it's", description: "foo", siteName: null });
+  });
+
+  test("parses hostile <meta> floods in linear time", () => {
+    const started = performance.now();
+    for (const page of [
+      `<meta "${"a".repeat(40_000)}>`,
+      '<meta "'.repeat(30_000),
+      "<meta content=it's ".repeat(10_000),
+    ]) {
+      expect(parseOpenGraph(page, "https://example.com/").title).toBeNull();
+    }
+    // A few ms here; each page took seconds with a quadratic scan.
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
 });
 
 describe("getLinkPreview", () => {
