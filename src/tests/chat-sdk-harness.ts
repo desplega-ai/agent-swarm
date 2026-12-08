@@ -66,6 +66,8 @@ export async function startTelegramHarness(bufferMs = 60_000): Promise<TelegramH
 
 export interface RocketChatHarness {
   calls: Array<{ path: string; body: Record<string, unknown> }>;
+  roomTypes: Map<string, "c" | "p" | "d">;
+  roomInfoCalls: Array<{ roomId: string; token: string | null; userId: string | null }>;
   /** Synthetic platform state, including reactions from people. */
   reactions: Map<string, Map<string, Set<string>>>;
   respond?: (path: string, body: Record<string, unknown>) => Response | undefined;
@@ -77,7 +79,13 @@ export async function startRocketChatHarness(): Promise<RocketChatHarness> {
   const restoreEnv = snapshotChatSdkEnv();
   const calls: RocketChatHarness["calls"] = [];
   const reactions: RocketChatHarness["reactions"] = new Map();
-  const harness: RocketChatHarness = { calls, reactions, stop: async () => {} };
+  const harness: RocketChatHarness = {
+    calls,
+    reactions,
+    roomTypes: new Map(),
+    roomInfoCalls: [],
+    stop: async () => {},
+  };
   const mock = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -117,7 +125,18 @@ export async function startRocketChatHarness(): Promise<RocketChatHarness> {
         return Response.json({ success: true, messages: [], count: 0, offset: 0, total: 0 });
       }
       if (path === "/api/v1/rooms.info") {
-        return Response.json({ success: true, room: { _id: "room", t: "c", name: "general" } });
+        const roomId = new URL(request.url).searchParams.get("roomId") ?? "";
+        harness.roomInfoCalls.push({
+          roomId,
+          token: request.headers.get("x-auth-token"),
+          userId: request.headers.get("x-user-id"),
+        });
+        const injected = harness.respond?.(path, { roomId });
+        if (injected) return injected;
+        return Response.json({
+          success: true,
+          room: { _id: roomId, t: harness.roomTypes.get(roomId) ?? "c", name: "general" },
+        });
       }
       return Response.json({ success: false }, { status: 404 });
     },

@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, timingSafeEqual } from "node:crypto";
 import {
   AdapterRateLimitError,
@@ -66,7 +67,10 @@ interface RequestOptions {
   body?: unknown;
   query?: Record<string, string | number | undefined>;
   signal?: AbortSignal;
+  suppressErrorDetails?: boolean;
 }
+
+class InvalidInboundTargetError extends ValidationError {}
 
 /**
  * Rocket.Chat adapter for Chat SDK.
@@ -99,6 +103,15 @@ export class RocketChatAdapter implements Adapter<RocketChatThreadId, RocketChat
   protected chat: ChatInstance | null = null;
   protected _botUserId: string;
   protected _userName: string;
+  // Chat SDK calls isDM synchronously during asynchronous dispatch. Keep the
+  // authenticated room fact scoped to this delivery, never in a persistent cache.
+  private readonly inboundRoom = new AsyncLocalStorage<{ roomId: string; isDM: boolean }>();
+  private generation = 0;
+
+  isDM(threadId: string): boolean {
+    const room = this.inboundRoom.getStore();
+    return room?.roomId === this.decodeThreadId(threadId).roomId && room.isDM;
+  }
 
   /** Bot username used for @-mention detection. */
   get userName(): string {
@@ -149,7 +162,13 @@ export class RocketChatAdapter implements Adapter<RocketChatThreadId, RocketChat
   }
 
   async initialize(chat: ChatInstance): Promise<void> {
+    this.generation++;
     this.chat = chat;
+  }
+
+  async disconnect(): Promise<void> {
+    this.generation++;
+    this.chat = null;
   }
 
   /**
@@ -219,9 +238,12 @@ export class RocketChatAdapter implements Adapter<RocketChatThreadId, RocketChat
     if (!response.ok) {
       // Reaction failures are diagnostics only: never log or forward protected
       // platform bodies, which may echo credentials or a user's text.
-      if (path === "/chat.react") {
+      if (options.suppressErrorDetails || path === "/chat.react") {
         await response.body?.cancel();
-        throw new NetworkError("rocketchat", `Reaction HTTP refusal (${response.status}).`);
+        throw new NetworkError(
+          "rocketchat",
+          `${path === "/chat.react" ? "Reaction" : "API"} HTTP refusal (${response.status}).`,
+        );
       }
       await this.throwApiError(response, method, path);
     }
@@ -304,12 +326,55 @@ export class RocketChatAdapter implements Adapter<RocketChatThreadId, RocketChat
       return new Response("ok", { status: 200 });
     }
 
-    const message = this.buildMessageFromWebhook(payload);
-    // `void` marks the fire-and-forget. processMessage catches
-    // its own errors and registers the work with `options.waitUntil`.
-    void this.chat.processMessage(this, message.threadId, message, options);
+    let message: Message<RocketChatRawMessage>;
+    try {
+      message = this.buildMessageFromWebhook(payload);
+    } catch (error) {
+      if (!(error instanceof InvalidInboundTargetError)) throw error;
+      return new Response("Invalid message target", { status: 400 });
+    }
+    // Register admission before its first await: shutdown drains metadata and
+    // dispatch before flushing buffers. A spent drain budget invalidates this
+    // delivery through disconnect(), even if the transport completes later.
+    const admission = this.admitMessage(message, options);
+    options?.waitUntil?.(admission.then((result) => result.processing));
+    return (await admission).response;
+  }
 
-    return new Response("ok", { status: 200 });
+  private async admitMessage(
+    message: Message<RocketChatRawMessage>,
+    options?: WebhookOptions,
+  ): Promise<{ response: Response; processing?: Promise<void> }> {
+    const chat = this.chat;
+    const generation = this.generation;
+    const roomId = message.raw.roomId;
+    let isDM: boolean;
+    try {
+      const info = await this.request<RocketChatRoomInfoResponse>("GET", "/rooms.info", {
+        query: { roomId },
+        signal: AbortSignal.timeout(1_000),
+        suppressErrorDetails: true,
+      });
+      if (
+        info?.success !== true ||
+        info.room?._id !== roomId ||
+        !["c", "p", "d"].includes(info.room.t)
+      ) {
+        return { response: new Response("Room metadata unavailable", { status: 503 }) };
+      }
+      isDM = info.room.t === "d";
+    } catch {
+      // Metadata may contain protected platform bodies. No guessing, logging
+      // those bodies or admission on failure; the webhook can be retried later.
+      return { response: new Response("Room metadata unavailable", { status: 503 }) };
+    }
+    if (!chat || chat !== this.chat || generation !== this.generation) {
+      return { response: new Response("Adapter unavailable", { status: 503 }) };
+    }
+    const processing = this.inboundRoom.run({ roomId, isDM }, () =>
+      chat.processMessage(this, message.threadId, message, options),
+    );
+    return { response: new Response("ok", { status: 200 }), processing };
   }
 
   /**
@@ -338,7 +403,7 @@ export class RocketChatAdapter implements Adapter<RocketChatThreadId, RocketChat
         _id: payload.user_id,
         username: payload.user_name,
       },
-      ...(payload.tmid ? { tmid: payload.tmid } : {}),
+      ...(payload.tmid !== undefined ? { tmid: payload.tmid } : {}),
     };
     return this.buildMessage({ message, roomId: payload.channel_id });
   }
@@ -356,9 +421,22 @@ export class RocketChatAdapter implements Adapter<RocketChatThreadId, RocketChat
 
   protected buildMessage(raw: RocketChatRawMessage): Message<RocketChatRawMessage> {
     const { message } = raw;
+    // A new ask starts its own thread; replies keep the existing root. Never
+    // turn an unavailable or malformed inbound anchor into a room-level reply.
+    const tmid = message.tmid ?? message._id;
+    if (
+      [raw.roomId, message._id, tmid].some(
+        (value) => typeof value !== "string" || !/^[^:\s]+$/.test(value),
+      )
+    ) {
+      throw new InvalidInboundTargetError(
+        "rocketchat",
+        "A valid message thread anchor is required.",
+      );
+    }
     const threadId = this.encodeThreadId({
       roomId: raw.roomId,
-      ...(message.tmid ? { tmid: message.tmid } : {}),
+      tmid,
     });
     const { formatted, text } = this.formatConverter.parseIncoming(message.msg);
 

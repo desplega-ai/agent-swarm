@@ -1,14 +1,30 @@
 import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
 import { unlink } from "node:fs/promises";
-import { closeDb, completeTask, createAgent, getDbClient, initDb } from "../be/db";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import {
+  closeDb,
+  completeTask,
+  createAgent,
+  deleteKv,
+  failTask,
+  getDbClient,
+  getTaskById,
+  initDb,
+  upsertKv,
+} from "../be/db";
 import { installExtension } from "../be/extensions/db";
 import { enableExtension, stopExtensionRuntime } from "../extensions/lifecycle";
 import { drainBackground } from "../integrations/chat-sdk/background";
+import { postChatMessage } from "../integrations/chat-sdk/outbound";
 import { processPendingChatRelays, stopChatRelayWatcher } from "../integrations/chat-sdk/relay";
+import { CHAT_CHANNELS_NAMESPACE, routeChatMessage } from "../integrations/chat-sdk/router";
 import { getChatInstance, startChatSdk, stopChatSdk } from "../integrations/chat-sdk/runtime";
 import { chatSdkContextKey } from "../tasks/context-key";
+import { registerChatReplyTool } from "../tools/chat-reply";
+import type { Agent } from "../types";
 import {
   flushChatBuffers,
+  postChatWebhook,
   postRocketChatUpdate,
   type RocketChatHarness,
   rocketChatUpdate,
@@ -18,6 +34,8 @@ import { loadBundleFixture } from "./fixtures/extensions/load";
 
 const DB = "./test-chat-sdk-reactions.sqlite";
 let harness: RocketChatHarness;
+let lead: Agent;
+let worker: Agent;
 async function removeDb() {
   for (const suffix of ["", "-wal", "-shm"]) await unlink(`${DB}${suffix}`).catch(() => {});
 }
@@ -35,7 +53,8 @@ const reactions = (messageId: string) =>
 beforeAll(async () => {
   await removeDb();
   initDb(DB);
-  await createAgent({ name: "AckLead", isLead: true, status: "idle" });
+  lead = await createAgent({ name: "AckLead", isLead: true, status: "idle" });
+  worker = await createAgent({ name: "ThreadWorker", isLead: false, status: "idle" });
   harness = await startRocketChatHarness();
   await stopChatRelayWatcher();
 });
@@ -47,14 +66,667 @@ afterAll(async () => {
 
 test("wrong token and self messages have no task, reaction or warning", async () => {
   const before = harness.calls.length;
+  const metadataBefore = harness.roomInfoCalls.length;
   expect((await postRocketChatUpdate(rocketChatUpdate("wrong", { token: "wrong" }))).status).toBe(
     401,
   );
   await postRocketChatUpdate(rocketChatUpdate("self", { user_id: "rc-bot" }));
   await flushChatBuffers();
   expect(harness.calls.slice(before)).toEqual([]);
+  expect(harness.roomInfoCalls).toHaveLength(metadataBefore);
   expect(await tasks("thread-wrong")).toEqual([]);
 });
+
+// Do not use the fixture's default tmid here: a real new room ask has none.
+for (const role of ["lead", "worker"] as const) {
+  for (const nested of [false, true]) {
+    test(`${role}: ${nested ? "nested" : "top-level"} ask keeps questions, status, cards and every final chunk in its thread`, async () => {
+      const messageId = `native-${role}-${nested}`;
+      const root = nested ? `root-${messageId}` : messageId;
+      const agent = role === "lead" ? lead : worker;
+      const before = harness.calls.length;
+      expect(
+        (
+          await postRocketChatUpdate(
+            rocketChatUpdate(messageId, {
+              tmid: nested ? root : undefined,
+              text: role === "lead" ? "@swarm plan it" : `@swarm swarm#${worker.id} plan it`,
+            }),
+          )
+        ).status,
+      ).toBe(200);
+      await flushChatBuffers();
+      // Receipt remains reaction-only: no extra acceptance post.
+      expect(
+        harness.calls.slice(before).filter((call) => call.path === "/api/v1/chat.postMessage"),
+      ).toEqual([]);
+      expect(reactions(messageId)).toHaveLength(1);
+      const rows = await tasks(root);
+      expect(rows).toHaveLength(1);
+      const task = (await getTaskById(rows[0]!.id))!;
+      expect(task.agentId).toBe(agent.id);
+      expect(task.mentionMessageId).toBe(messageId);
+      expect(task.mentionChannelId).toBe("rocketchat:room");
+      expect(task.contextKey).toBe(chatSdkContextKey(`rocketchat:room:${root}`));
+
+      const server = new McpServer({ name: "native-thread-test", version: "1.0.0" });
+      registerChatReplyTool(server);
+      const tool = (
+        server as unknown as {
+          _registeredTools: Record<
+            string,
+            { handler: (args: unknown, extra: unknown) => Promise<unknown> }
+          >;
+        }
+      )._registeredTools["chat-reply"]!;
+      const reply = async (args: Record<string, unknown>, agentId = agent.id) =>
+        (await tool.handler(args, {
+          sessionId: "native-thread-test",
+          requestInfo: { headers: { "x-agent-id": agentId, "x-source-task-id": task.id } },
+        })) as { structuredContent: { success: boolean; threadId?: string } };
+      for (const text of ["Working on the request.", "Which branch should I use?"]) {
+        const result = await reply({ text });
+        expect(result.structuredContent.success).toBe(true);
+        expect(result.structuredContent.threadId).toBe(`rocketchat:room:${root}`);
+      }
+      expect(
+        (
+          await reply({
+            card: {
+              root: "card",
+              elements: {
+                card: { type: "Card", props: { title: "Progress report" }, children: [] },
+              },
+            },
+          })
+        ).structuredContent.success,
+      ).toBe(true);
+      // The fix must not let a worker reply through another agent's task.
+      const sentBeforeDenied = harness.calls.length;
+      expect(
+        (await reply({ text: "Not my task" }, role === "lead" ? worker.id : lead.id))
+          .structuredContent.success,
+      ).toBe(false);
+      expect(harness.calls).toHaveLength(sentBeforeDenied);
+
+      await completeTask(task.id, "Final result.\n".repeat(900));
+      const beforeFinal = harness.calls.length;
+      await processPendingChatRelays();
+      const finalPosts = harness.calls
+        .slice(beforeFinal)
+        .filter((call) => call.path === "/api/v1/chat.postMessage");
+      expect(finalPosts.length).toBeGreaterThan(1);
+      const posts = harness.calls
+        .slice(before)
+        .filter((call) => call.path === "/api/v1/chat.postMessage");
+      expect(posts.length).toBe(3 + finalPosts.length);
+      for (const { body } of posts) {
+        expect(body.roomId).toBe("room");
+        expect(body.tmid).toBe(root);
+      }
+    });
+  }
+}
+
+test("independent top-level asks have isolated buffers and subscriptions; nested replies keep worker continuity", async () => {
+  await postRocketChatUpdate(
+    rocketChatUpdate("isolated-worker", {
+      tmid: undefined,
+      text: `@swarm swarm#${worker.id} first request`,
+    }),
+  );
+  await postRocketChatUpdate(
+    rocketChatUpdate("isolated-lead", {
+      tmid: undefined,
+      text: "@swarm second request",
+    }),
+  );
+  await flushChatBuffers();
+  const [first] = await tasks("isolated-worker");
+  const [second] = await tasks("isolated-lead");
+  expect(first).toBeDefined();
+  expect(second).toBeDefined();
+  expect((await getTaskById(first!.id))?.agentId).toBe(worker.id);
+  expect((await getTaskById(second!.id))?.agentId).toBe(lead.id);
+  const chat = getChatInstance("rocketchat")!;
+  expect(await chat.thread("rocketchat:room:isolated-worker").isSubscribed()).toBe(true);
+  expect(await chat.thread("rocketchat:room:isolated-lead").isSubscribed()).toBe(true);
+  expect(await chat.thread("rocketchat:room").isSubscribed()).toBe(false);
+
+  // No mention or routing token: only the subscribed original thread can deliver it.
+  await postRocketChatUpdate(
+    rocketChatUpdate("isolated-follow-up", {
+      tmid: "isolated-worker",
+      text: "also include the checks",
+    }),
+  );
+  await flushChatBuffers();
+  const followUps = (await tasks("isolated-worker")).filter((row) => row.id !== first!.id);
+  expect(followUps).toHaveLength(1);
+  expect(await getTaskById(followUps[0]!.id)).toMatchObject({
+    agentId: worker.id,
+    parentTaskId: first!.id,
+    dependsOn: [first!.id],
+    mentionMessageId: "isolated-follow-up",
+    mentionChannelId: "rocketchat:room",
+    routingReason: "continuity",
+  });
+  expect(await tasks("isolated-lead")).toHaveLength(1);
+});
+
+test("a root reaction warning and failed result stay threaded; a missing anchor never falls back to the room", async () => {
+  const before = harness.calls.length;
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  harness.respond = (path) =>
+    path === "/api/v1/chat.react" ? Response.json({ success: false }) : undefined;
+  try {
+    await postRocketChatUpdate(rocketChatUpdate("warning-root", { tmid: undefined }));
+    await flushChatBuffers();
+    const [task] = await tasks("warning-root");
+    expect(task).toBeDefined();
+    const warnings = harness.calls
+      .slice(before)
+      .filter((call) => call.path === "/api/v1/chat.postMessage");
+    expect(warnings.map((call) => call.body)).toEqual([
+      {
+        roomId: "room",
+        tmid: "warning-root",
+        text: "Could not confirm the reaction. Your request was accepted.",
+      },
+    ]);
+    harness.respond = undefined;
+    await failTask(task!.id, "Synthetic failure");
+    await processPendingChatRelays();
+    const posts = harness.calls
+      .slice(before)
+      .filter((call) => call.path === "/api/v1/chat.postMessage");
+    expect(posts).toHaveLength(2);
+    expect(String(posts[1]!.body.text)).toContain("Task failed.");
+    expect(posts.every((call) => call.body.tmid === "warning-root")).toBe(true);
+
+    harness.respond = (path) =>
+      path === "/api/v1/chat.postMessage"
+        ? Response.json({ error: "anchor gone" }, { status: 404 })
+        : undefined;
+    const beforeRefusal = harness.calls.length;
+    await expect(
+      postChatMessage({
+        adapter: "rocketchat",
+        threadId: "rocketchat:room:warning-root",
+        text: "No room fallback",
+      }),
+    ).rejects.toThrow();
+    expect(harness.calls.slice(beforeRefusal).map((call) => call.body.tmid)).toEqual([
+      "warning-root",
+    ]);
+  } finally {
+    harness.respond = undefined;
+    warn.mockRestore();
+  }
+});
+
+test("an explicit room chat-post remains a room post", async () => {
+  const before = harness.calls.length;
+  const sent = await postChatMessage({
+    adapter: "rocketchat",
+    channelId: "rocketchat:room",
+    text: "Room announcement",
+  });
+  expect(sent.channelId).toBe("rocketchat:room");
+  expect(harness.calls.slice(before).map((call) => call.body)).toEqual([
+    {
+      roomId: "room",
+      text: "Room announcement",
+    },
+  ]);
+});
+
+test("malformed webhook anchors produce no task, receipt or room fallback", async () => {
+  const before = harness.calls.length;
+  const metadataBefore = harness.roomInfoCalls.length;
+  for (const extra of [
+    { message_id: undefined, tmid: undefined },
+    { message_id: "", tmid: undefined },
+    { message_id: "bad:anchor", tmid: undefined },
+    { tmid: "" },
+    { tmid: "bad:anchor" },
+    { message_id: undefined, tmid: "valid-root" },
+    { channel_id: "" },
+    { channel_id: "bad:room" },
+  ]) {
+    const response = await postRocketChatUpdate(rocketChatUpdate("invalid-anchor", extra));
+    expect(response.status).toBe(400);
+    expect(response.body).not.toContain("bad:anchor");
+  }
+  await flushChatBuffers();
+  expect(harness.calls).toHaveLength(before);
+  expect(harness.roomInfoCalls).toHaveLength(metadataBefore);
+  expect(await tasks("invalid-anchor")).toEqual([]);
+});
+
+test("a legacy group subscription does not admit unmentioned new roots", async () => {
+  const chat = getChatInstance("rocketchat")!;
+  const room = chat.thread("rocketchat:room");
+  await room.subscribe();
+  const before = harness.calls.length;
+  try {
+    await postRocketChatUpdate(
+      rocketChatUpdate("plain-new-root", {
+        tmid: undefined,
+        text: "an unmentioned top-level follow-up",
+      }),
+    );
+    await flushChatBuffers();
+    expect(await tasks("plain-new-root")).toEqual([]);
+    expect(harness.calls).toHaveLength(before);
+  } finally {
+    await room.unsubscribe();
+  }
+});
+
+for (const role of ["lead", "worker"] as const) {
+  test(`${role}: trusted DM metadata admits cold and repeated plain roots, retaining nested continuity`, async () => {
+    const roomId = `dm-${role}`;
+    const agent = role === "lead" ? lead : worker;
+    harness.roomTypes.set(roomId, "d");
+    if (role === "worker") {
+      await upsertKv({
+        namespace: CHAT_CHANNELS_NAMESPACE,
+        key: `rocketchat:${roomId}`,
+        value: { agentId: worker.id },
+        valueType: "json",
+      });
+    }
+    const before = harness.calls.length;
+    const roots = [`${roomId}-first`, `${roomId}-second`];
+    for (const root of roots) {
+      expect(
+        (
+          await postRocketChatUpdate(
+            rocketChatUpdate(root, {
+              channel_id: roomId,
+              tmid: undefined,
+              text: "plan the sprint",
+            }),
+          )
+        ).status,
+      ).toBe(200);
+    }
+    await flushChatBuffers();
+    for (const root of roots) {
+      const rows = await getDbClient().query<{ id: string }>(
+        "SELECT id FROM agent_tasks WHERE contextKey = ? AND source = 'chat'",
+        [chatSdkContextKey(`rocketchat:${roomId}:${root}`)],
+      );
+      expect(rows).toHaveLength(1);
+      const task = (await getTaskById(rows[0]!.id))!;
+      expect(task.agentId).toBe(agent.id);
+      expect(task.mentionChannelId).toBe(`rocketchat:${roomId}`);
+      expect(task.parentTaskId).toBeUndefined();
+      await completeTask(task.id, "DM result");
+    }
+    await processPendingChatRelays();
+    const posts = harness.calls
+      .slice(before)
+      .filter((call) => call.path === "/api/v1/chat.postMessage");
+    expect(posts).toHaveLength(2);
+    expect(posts.map((call) => call.body.tmid).sort()).toEqual([...roots].sort());
+    expect(posts.every((call) => call.body.roomId === roomId)).toBe(true);
+    expect(harness.roomInfoCalls.filter((call) => call.roomId === roomId)).toEqual(
+      roots.map(() => ({ roomId, token: "rc-token", userId: "rc-bot" })),
+    );
+
+    // Remove the explicit mapping so the nested message proves continuity alone.
+    if (role === "worker") await deleteKv(CHAT_CHANNELS_NAMESPACE, `rocketchat:${roomId}`);
+    expect(
+      (
+        await postRocketChatUpdate(
+          rocketChatUpdate(`${roomId}-follow-up`, {
+            channel_id: roomId,
+            tmid: roots[0],
+            text: "also include the checks",
+          }),
+        )
+      ).status,
+    ).toBe(200);
+    await flushChatBuffers();
+    const rows = await getDbClient().query<{ id: string }>(
+      "SELECT id FROM agent_tasks WHERE mentionMessageId = ?",
+      [`${roomId}-follow-up`],
+    );
+    expect(rows).toHaveLength(1);
+    expect(await getTaskById(rows[0]!.id)).toMatchObject({
+      agentId: agent.id,
+      routingReason: "continuity",
+      contextKey: chatSdkContextKey(`rocketchat:${roomId}:${roots[0]}`),
+    });
+  });
+}
+
+test("DM classification is isolated from concurrent public and private group deliveries", async () => {
+  harness.roomTypes.set("concurrent-dm", "d");
+  harness.roomTypes.set("concurrent-private", "p");
+  await Promise.all(
+    ["concurrent-dm", "concurrent-public", "concurrent-private"].map(async (roomId) => {
+      const response = await postRocketChatUpdate(
+        rocketChatUpdate(roomId, {
+          channel_id: roomId,
+          tmid: undefined,
+          text: "plain request",
+          // Untrusted webhook hints must not determine DM classification.
+          channel_name: "direct",
+          room_type: "d",
+        }),
+      );
+      expect(response.status).toBe(200);
+    }),
+  );
+  await flushChatBuffers();
+  for (const roomId of ["concurrent-dm", "concurrent-public", "concurrent-private"]) {
+    const rows = await getDbClient().query<{ id: string }>(
+      "SELECT id FROM agent_tasks WHERE contextKey = ?",
+      [chatSdkContextKey(`rocketchat:${roomId}:${roomId}`)],
+    );
+    expect(rows).toHaveLength(roomId === "concurrent-dm" ? 1 : 0);
+  }
+  expect(
+    getChatInstance("rocketchat")!
+      .getAdapter("rocketchat")
+      .isDM?.("rocketchat:concurrent-dm:concurrent-dm"),
+  ).toBe(false);
+});
+
+test("trusted DM admission preserves explicit workflow channel routing", async () => {
+  const channelId = "rocketchat:dm-workflow";
+  await upsertKv({
+    namespace: CHAT_CHANNELS_NAMESPACE,
+    key: channelId,
+    value: { workflowId: "dm-workflow" },
+    valueType: "json",
+  });
+  try {
+    const context = {
+      adapter: "rocketchat",
+      channelId,
+      threadId: `${channelId}:new-ask`,
+      botMentioned: false,
+    };
+    expect(await routeChatMessage("run it", { ...context, isDirectMessage: true })).toEqual({
+      kind: "workflow",
+      workflowId: "dm-workflow",
+    });
+    expect(await routeChatMessage("run it", { ...context, isDirectMessage: false })).toBeNull();
+  } finally {
+    await deleteKv(CHAT_CHANNELS_NAMESPACE, channelId);
+  }
+});
+
+test("verified DM facts survive delayed identity resolution and overlapping same-room delivery", async () => {
+  const chat = getChatInstance("rocketchat")!;
+  type Identity = (args: { message: { id: string } }) => Promise<null>;
+  const internal = chat as unknown as { _identity?: Identity };
+  const previous = internal._identity;
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let entered!: () => void;
+  const waiting = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  internal._identity = async ({ message }) => {
+    if (message.id === "held-identity") {
+      entered();
+      await held;
+    }
+    return null;
+  };
+  harness.roomTypes.set("identity-dm", "d");
+  try {
+    // Deliberately do not drain background while the identity resolver is held.
+    const response = await postChatWebhook(
+      "rocketchat",
+      JSON.stringify(
+        rocketChatUpdate("held-identity", {
+          channel_id: "identity-dm",
+          tmid: undefined,
+          text: "first plain ask",
+        }),
+      ),
+      { "content-type": "application/json" },
+    );
+    expect(response.status).toBe(200);
+    await waiting;
+    await postChatWebhook(
+      "rocketchat",
+      JSON.stringify(
+        rocketChatUpdate("overlap-identity", {
+          channel_id: "identity-dm",
+          tmid: undefined,
+          text: "second plain ask",
+        }),
+      ),
+      { "content-type": "application/json" },
+    );
+    release();
+    expect(await drainBackground(5_000)).toBe(true);
+    await flushChatBuffers();
+    for (const messageId of ["held-identity", "overlap-identity"]) {
+      const rows = await getDbClient().query<{ id: string }>(
+        "SELECT id FROM agent_tasks WHERE contextKey = ?",
+        [chatSdkContextKey(`rocketchat:identity-dm:${messageId}`)],
+      );
+      expect(rows).toHaveLength(1);
+    }
+  } finally {
+    release();
+    await drainBackground(5_000);
+    internal._identity = previous;
+  }
+});
+
+for (const replace of [false, true]) {
+  test(`metadata completing after ${replace ? "adapter replacement" : "shutdown"} cannot dispatch stale ingress`, async () => {
+    const original = globalThis.fetch;
+    const oldAdapter = getChatInstance("rocketchat")!.getAdapter("rocketchat");
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let entered!: () => void;
+    const waiting = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    globalThis.fetch = Object.assign(
+      async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+        if (new URL(String(input)).pathname !== "/api/v1/rooms.info") return original(input, init);
+        entered();
+        await held;
+        return Response.json({ success: true, room: { _id: "room", t: "d" } });
+      },
+      original,
+    );
+    const before = harness.calls.length;
+    const root = `stale-metadata-${replace}`;
+    const pending = postChatWebhook(
+      "rocketchat",
+      JSON.stringify(
+        rocketChatUpdate(root, {
+          tmid: undefined,
+          text: "@swarm stale request",
+        }),
+      ),
+      { "content-type": "application/json" },
+    );
+    try {
+      await waiting;
+      // Bound shutdown independently of the held transport. No agent polling.
+      await stopChatSdk(25);
+      if (replace) {
+        await startChatSdk();
+        await stopChatRelayWatcher();
+        expect(getChatInstance("rocketchat")!.getAdapter("rocketchat")).not.toBe(oldAdapter);
+      }
+      release();
+      expect((await pending).status).toBe(503);
+      expect(await drainBackground(5_000)).toBe(true);
+      await flushChatBuffers();
+      expect(await tasks(root)).toEqual([]);
+      expect(harness.calls).toHaveLength(before);
+    } finally {
+      release();
+      await pending;
+      globalThis.fetch = original;
+      if (!getChatInstance("rocketchat")) {
+        await startChatSdk();
+        await stopChatRelayWatcher();
+      }
+    }
+  });
+}
+
+test("shutdown drains admission through delayed processing before its buffer flush", async () => {
+  const original = globalThis.fetch;
+  const chat = getChatInstance("rocketchat")!;
+  type Identity = (args: { message: { id: string } }) => Promise<null>;
+  const internal = chat as unknown as { _identity?: Identity };
+  const previous = internal._identity;
+  let releaseMetadata!: () => void;
+  let metadataEntered!: () => void;
+  let releaseIdentity!: () => void;
+  let identityEntered!: () => void;
+  const metadata = new Promise<void>((resolve) => {
+    releaseMetadata = resolve;
+  });
+  const metadataWaiting = new Promise<void>((resolve) => {
+    metadataEntered = resolve;
+  });
+  const identity = new Promise<void>((resolve) => {
+    releaseIdentity = resolve;
+  });
+  const identityWaiting = new Promise<void>((resolve) => {
+    identityEntered = resolve;
+  });
+  internal._identity = async () => {
+    identityEntered();
+    await identity;
+    return null;
+  };
+  globalThis.fetch = Object.assign(
+    async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      if (new URL(String(input)).pathname !== "/api/v1/rooms.info") return original(input, init);
+      metadataEntered();
+      await metadata;
+      return Response.json({ success: true, room: { _id: "room", t: "d" } });
+    },
+    original,
+  );
+  const pending = postChatWebhook(
+    "rocketchat",
+    JSON.stringify(
+      rocketChatUpdate("drained-metadata", {
+        tmid: undefined,
+        text: "persist this request",
+      }),
+    ),
+    { "content-type": "application/json" },
+  );
+  let stopped: Promise<void> | undefined;
+  try {
+    await metadataWaiting;
+    stopped = stopChatSdk();
+    releaseMetadata();
+    await identityWaiting;
+    // HTTP ACK is not held behind identity processing, but shutdown must be.
+    expect((await pending).status).toBe(200);
+    releaseIdentity();
+    await stopped;
+    expect(await drainBackground(5_000)).toBe(true);
+    expect(await tasks("drained-metadata")).toHaveLength(1);
+  } finally {
+    releaseMetadata();
+    releaseIdentity();
+    await pending;
+    await stopped;
+    globalThis.fetch = original;
+    internal._identity = previous;
+    await startChatSdk();
+    await stopChatRelayWatcher();
+  }
+});
+
+test("room metadata has a deadline, no retry, and never exposes protected refusal bodies", async () => {
+  const original = globalThis.fetch;
+  let attempts = 0;
+  let signal: AbortSignal | undefined;
+  const before = harness.calls.length;
+  const adapter = getChatInstance("rocketchat")!.getAdapter("rocketchat");
+  const logger = (adapter as unknown as { logger: { debug: (...args: unknown[]) => void } }).logger;
+  const debug = spyOn(logger, "debug");
+  globalThis.fetch = Object.assign(
+    async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      if (new URL(String(input)).pathname !== "/api/v1/rooms.info") return original(input, init);
+      attempts++;
+      signal = init?.signal ?? undefined;
+      if (!signal) throw new Error("Metadata request has no deadline");
+      await new Promise((_, reject) => {
+        signal!.addEventListener("abort", () => reject(signal!.reason), { once: true });
+      });
+      return Response.json({});
+    },
+    original,
+  );
+  try {
+    expect((await postRocketChatUpdate(rocketChatUpdate("metadata-timeout"))).status).toBe(503);
+    expect(attempts).toBe(1);
+    expect(signal?.aborted).toBe(true);
+    globalThis.fetch = original;
+    harness.respond = (path) =>
+      path === "/api/v1/rooms.info"
+        ? new Response("protected-platform-body", { status: 401 })
+        : undefined;
+    const response = await postRocketChatUpdate(rocketChatUpdate("protected-metadata"));
+    expect(response.status).toBe(503);
+    expect(response.body).not.toContain("protected-platform-body");
+    expect(debug.mock.calls.flat().join(" ")).not.toContain("protected-platform-body");
+    await flushChatBuffers();
+    expect(harness.calls).toHaveLength(before);
+  } finally {
+    globalThis.fetch = original;
+    harness.respond = undefined;
+    debug.mockRestore();
+  }
+});
+
+for (const failure of ["401", "500", "mismatch", "unknown", "refused", "malformed"] as const) {
+  test(`room metadata ${failure}: retryable refusal with no admission or fallback`, async () => {
+    const before = harness.calls.length;
+    harness.respond = (path) => {
+      if (path !== "/api/v1/rooms.info") return;
+      if (failure === "401" || failure === "500")
+        return Response.json({}, { status: Number(failure) });
+      if (failure === "malformed") return new Response("not JSON");
+      return Response.json({
+        success: failure !== "refused",
+        room: {
+          _id: failure === "mismatch" ? "different-room" : "room",
+          t: failure === "unknown" ? "l" : "d",
+        },
+      });
+    };
+    try {
+      const response = await postRocketChatUpdate(
+        rocketChatUpdate(`metadata-${failure}`, { tmid: undefined }),
+      );
+      expect(response.status).toBe(503);
+      await flushChatBuffers();
+      expect(await tasks(`metadata-${failure}`)).toEqual([]);
+      expect(harness.calls).toHaveLength(before);
+    } finally {
+      harness.respond = undefined;
+    }
+  });
+}
 
 test("blocked admission creates neither provisional reaction nor warning", async () => {
   const bundle = await loadBundleFixture("minimal");
