@@ -603,7 +603,7 @@ Trim backups and heartbeat drafts use the assigned worker's default agent-fs dri
           "dreaming-v2-skills"
         ],
         "priority": 50,
-        "template": "dreaming-v2 run {{runId}}: skills lane (a skillify + b skill-refactor). DRY RUN = {{dryRun}}.\n\nApproved actions (use ONLY lane \"skillify\"/\"skill-refactor\" with tier \"auto\"; ignore everything else): {{s}}\n\nFor each action, in id order:\n0. Idempotency: if kv-get namespace \"dreaming-v2\" key \"preimage:{{runId}}:<actionId>\" already exists, this action was already handled by an earlier dispatch of this node. Re-read the skill and report it; do not write again.\n1. skill-update: skill-get the CURRENT full SKILL.md. If systemDefault is true, STOP for this action: status \"refused\", note \"systemDefault locked\". Write the complete revised document (frontmatter + body, not a partial), <= 500 lines, description <= 1024 chars. Before writing, kv-set namespace \"dreaming-v2\" key \"preimage:{{runId}}:<actionId>\" to {skillId, version, content} of the current row.\n2. skill-create: skill-search first; if a skill already covers >= 70% of it, convert to an update of that skill (note it). Otherwise skill-create scope \"swarm\" and skill-install ONLY for the agents in target.installFor. Add the line \"created by dreaming-v2 run {{runId}}, action <id>\" at the end of the body so provenance survives.\n3. After every write, re-read with skill-get and record the version before and after and the sha256 of the re-read content. success:true is NOT proof: a write is \"applied\" only if the version increased (update) or the row exists (create) AND the re-read content contains your change.\nIf DRY RUN is true: do all reads, draft the full content, call NO write tool (including kv-set), and return status \"dry-run\" with the draft's sha256.\n\nReturn ONLY JSON {results:[{actionId, status: \"applied\"|\"refused\"|\"held\"|\"dry-run\", skillId, name, versionBefore, versionAfter, contentSha256, installedFor, preimageKey, note}]}.",
+        "template": "dreaming-v2 run {{runId}}: skills lane (a skillify + b skill-refactor). DRY RUN = {{dryRun}}.\n\nApproved actions (use ONLY lane \"skillify\"/\"skill-refactor\" with tier \"auto\"; ignore everything else): {{s}}\n\nFor each action, in id order:\n0. Idempotency: if kv-get namespace \"dreaming-v2\" key \"preimage:{{runId}}:<actionId>\" already exists, this action was already handled by an earlier dispatch of this node. Re-read the skill and report it; do not write again.\n1. skill-update: skill-get the CURRENT full SKILL.md. If systemDefault is true, STOP for this action: status \"refused\", note \"systemDefault locked\". Write the complete revised document (frontmatter + body, not a partial), description <= 1024 chars.\n1a. Line budget: SKILL.md loads in full on every invocation, so aim for <= 500 lines; the cap is soft. If the revision would exceed it, never delete rules to fit. Move reference-grade detail (examples, long procedures, tables, rare edge cases) into bundled files: curl -s -m 30 -X PUT \"$MCP_BASE_URL/api/skills/<skillId>/files/references/<topic>.md\" -H \"Authorization: Bearer ${AGENT_SWARM_API_KEY:-$API_KEY}\" -H \"X-Agent-ID: $AGENT_ID\" -H \"Content-Type: application/json\" -d '{\"content\":\"...\",\"mimeType\":\"text/markdown\"}', then leave one line in SKILL.md naming the file and when to read it (skill-get-file). Read a file first with the same URL via GET (404 = new). Going past 500 lines is fine only for rules that must fire on every invocation; say so in note.\n1b. Before writing, kv-set namespace \"dreaming-v2\" key \"preimage:{{runId}}:<actionId>\" to {skillId, version, content, files:{<path>: <prior content or null>}} of the current row and every file you will write. After a file PUT, re-read it by GET and record {path, contentSha256} in files; it counts as applied only if the content matches.\n2. skill-create: skill-search first; if a skill already covers >= 70% of it, convert to an update of that skill (note it). Otherwise skill-create scope \"swarm\" and skill-install ONLY for the agents in target.installFor. Add the line \"created by dreaming-v2 run {{runId}}, action <id>\" at the end of the body so provenance survives.\n3. After every write, re-read with skill-get and record the version before and after and the sha256 of the re-read content. success:true is NOT proof: a write is \"applied\" only if the version increased (update) or the row exists (create) AND the re-read content contains your change.\nIf DRY RUN is true: do all reads, draft the full content, call NO write tool (including kv-set), and return status \"dry-run\" with the draft's sha256.\n\nReturn ONLY JSON {results:[{actionId, status: \"applied\"|\"refused\"|\"held\"|\"dry-run\", skillId, name, versionBefore, versionAfter, contentSha256, files:[{path, contentSha256}], installedFor, preimageKey, note}]}.",
         "outputSchema": {
           "type": "object",
           "required": [
@@ -645,6 +645,23 @@ Trim backups and heartbeat drafts use the assigned worker's default agent-fs dri
                   },
                   "contentSha256": {
                     "type": "string"
+                  },
+                  "files": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "path"
+                      ],
+                      "properties": {
+                        "path": {
+                          "type": "string"
+                        },
+                        "contentSha256": {
+                          "type": "string"
+                        }
+                      }
+                    }
                   },
                   "installedFor": {
                     "type": "array",

@@ -151,6 +151,71 @@ export function skillClaimDetail(version: unknown, cSha: string, r: any): string
   const hOk = !r.contentSha256 || cSha === r.contentSha256;
   return vOk && hOk ? null : `version ${version} vs ${r.versionAfter}; sha ${cSha.slice(0, 12)} vs ${String(r.contentSha256 ?? "").slice(0, 12)}`;
 }
+export type SkillFileClaim = { path: string; contentSha256?: string; content?: string };
+const normSkillFilePath = (p: unknown) =>
+  String(p ?? "")
+    .trim()
+    .replace(/\\/g, "/")
+    .replace(/^(\.\/|\/)+/, "");
+export function parseSkillFileClaims(raw: unknown): SkillFileClaim[] {
+  if (Array.isArray(raw)) {
+    return raw.map((item) => {
+      if (typeof item === "string") return { path: normSkillFilePath(item) };
+      if (item && typeof item === "object") {
+        const o = item as Record<string, unknown>;
+        const hash = o.contentSha256 ?? o.sha256;
+        const contentSha256 = typeof hash === "string" && hash.trim() ? hash.trim() : undefined;
+        const content = typeof o.content === "string" ? o.content : undefined;
+        return { path: normSkillFilePath(o.path), ...(contentSha256 ? { contentSha256 } : {}), ...(content !== undefined ? { content } : {}) };
+      }
+      return { path: "" };
+    });
+  }
+  if (raw && typeof raw === "object") {
+    return Object.entries(raw as Record<string, unknown>).map(([k, v]) => {
+      const hash = typeof v === "string" ? v : v && typeof v === "object" ? ((v as any).contentSha256 ?? (v as any).sha256) : undefined;
+      const contentSha256 = typeof hash === "string" && hash.trim() ? hash.trim() : undefined;
+      const content = v && typeof v === "object" && typeof (v as any).content === "string" ? (v as any).content : undefined;
+      return { path: normSkillFilePath(k), ...(contentSha256 ? { contentSha256 } : {}), ...(content !== undefined ? { content } : {}) };
+    });
+  }
+  return [];
+}
+// One bundled skill-file claim against the re-read skill_files row: null when the row exists and
+// (if a sha256 was claimed) its stored bytes match, else the mismatch detail.
+export function skillFileClaimDetail(claim: SkillFileClaim, exists: boolean, actualSha: string | null): string | null {
+  if (!claim.path) return "file claim missing path";
+  if (!exists) return `file ${claim.path} missing`;
+  if (claim.contentSha256 && actualSha !== claim.contentSha256) {
+    return `file ${claim.path}: sha ${String(actualSha ?? "").slice(0, 12)} vs ${claim.contentSha256.slice(0, 12)}`;
+  }
+  return null;
+}
+// A skill_files row written in the run window is claimed if (skillId, path) was declared by an applied action,
+// concurrent if the parent skill is systemDefault (deploy sync), and unclaimed otherwise.
+export function skillFileUnclaimed(r: { skillId: unknown; path: unknown; systemDefault?: unknown }, claimed: Set<string>): "claimed" | "concurrent" | "unclaimed" {
+  if (claimed.has(`${String(r.skillId ?? "")}:${normSkillFilePath(r.path)}`)) return "claimed";
+  if (Number(r.systemDefault)) return "concurrent";
+  return "unclaimed";
+}
+function skillFileControls() {
+  const claimed = new Set(["s1:references/a.md"]);
+  const shaA = "a".repeat(64);
+  const shaB = "b".repeat(64);
+  const cases: Array<[string, boolean]> = [
+    ["file+ exists and sha matches -> confirmed", skillFileClaimDetail({ path: "references/a.md", contentSha256: shaA }, true, shaA) === null],
+    ["file+ exists with no sha claimed -> confirmed", skillFileClaimDetail({ path: "references/a.md" }, true, shaA) === null],
+    ["file- missing row -> mismatch", (skillFileClaimDetail({ path: "references/a.md", contentSha256: shaA }, false, null) ?? "").includes("missing")],
+    ["file- sha differs -> mismatch", (skillFileClaimDetail({ path: "references/a.md", contentSha256: shaA }, true, shaB) ?? "").includes("sha")],
+    ["file- empty path -> mismatch", (skillFileClaimDetail({ path: "" }, true, shaA) ?? "").includes("missing path")],
+    ["write+ claimed skill file -> claimed", skillFileUnclaimed({ skillId: "s1", path: "references/a.md", systemDefault: 0 }, claimed) === "claimed"],
+    ["write+ systemDefault skill file -> concurrent", skillFileUnclaimed({ skillId: "s2", path: "references/sys.md", systemDefault: 1 }, claimed) === "concurrent"],
+    ["write- unclaimed file on claimed skill -> unclaimed", skillFileUnclaimed({ skillId: "s1", path: "references/extra.md", systemDefault: 0 }, claimed) === "unclaimed"],
+    ["write- unclaimed file on other skill -> unclaimed", skillFileUnclaimed({ skillId: "s3", path: "references/other.md", systemDefault: 0 }, claimed) === "unclaimed"],
+  ];
+  const results = cases.map(([name, pass]) => ({ name, pass }));
+  return { ok: results.every((r) => r.pass), results };
+}
 function renameEditControls() {
   const edit = { actionId: "E", kind: "memory-edit", target: { memoryIds: ["m1"] } };
   const ren = { actionId: "R", kind: "memory-rename", target: { memoryIds: ["m0", "m1"], name: "new-name" } };
@@ -411,6 +476,19 @@ export default async function (args: unknown, ctx: ScriptContext) {
     ).map(
       ({ hx, ...r }: any) => ({ ...r, plain: String(r.content ?? ""), content: legacyRead ? String(r.content ?? "") : decodeHex(hx) }),
     );
+  const readSkillFile = async (label: string, skillId: unknown, path: string) =>
+    (
+      await q(
+        label,
+        {
+          sqlite: `SELECT path, content, hex(CAST(content AS BLOB)) AS hx FROM skill_files WHERE "skillId" = $1 AND path = $2`,
+          postgres: `SELECT path, content, encode(convert_to(content, 'UTF8'), 'hex') AS hx FROM skill_files WHERE "skillId" = $1 AND path = $2`,
+        },
+        [String(skillId ?? ""), path],
+      )
+    ).map(
+      ({ hx, ...r }: any) => ({ ...r, plain: String(r.content ?? ""), content: legacyRead ? String(r.content ?? "") : decodeHex(hx) }),
+    );
   // Pre-image body on the same side as readMemory (legacyRead: plain `content` on both sides).
   const preOf = (m: any) => (legacyRead ? String(m?.content ?? "") : preBody(m));
   // Read control, every run. A secret-looking memory gets an append edit, then is reverted to its pre-image. The
@@ -457,13 +535,22 @@ export default async function (args: unknown, ctx: ScriptContext) {
       // v11 skills lane: the fixture as a skill body claimed at its stored sha confirms on the hex read, mismatches on
       // the plain read (v10), and a bogus claim still flags.
       const claim = { versionAfter: 3, contentSha256: await sha(fx) };
+      const fileClaim: SkillFileClaim = { path: "references/fixture.md", contentSha256: claim.contentSha256 };
       const hexSha = await sha(hexRead);
+      const plainSha = await sha(plain);
       c.skillRead = {
         hex: skillClaimDetail(3, hexSha, claim) ?? "confirmed",
-        plainV10: skillClaimDetail(3, await sha(plain), claim) ?? "confirmed",
+        plainV10: skillClaimDetail(3, plainSha, claim) ?? "confirmed",
         bogus: skillClaimDetail(3, hexSha, { ...claim, contentSha256: "0".repeat(64) }) ?? "confirmed",
+        fileHex: skillFileClaimDetail(fileClaim, true, hexSha) ?? "confirmed",
+        filePlain: skillFileClaimDetail(fileClaim, true, plainSha) ?? "confirmed",
       };
-      c.skillRead.ok = c.skillRead.hex === "confirmed" && c.skillRead.plainV10 !== "confirmed" && c.skillRead.bogus !== "confirmed";
+      c.skillRead.ok =
+        c.skillRead.hex === "confirmed" &&
+        c.skillRead.plainV10 !== "confirmed" &&
+        c.skillRead.bogus !== "confirmed" &&
+        c.skillRead.fileHex === "confirmed" &&
+        c.skillRead.filePlain !== "confirmed";
       c.ok = c.positive.ok && c.legacyRead.ok && c.preImagePlain.ok && c.skillRead.ok;
     } catch (e: any) {
       c.error = String(e?.message ?? e).slice(0, 200);
@@ -533,6 +620,7 @@ export default async function (args: unknown, ctx: ScriptContext) {
   // 1. Skills claims.
   const skillResults: any[] = Array.isArray(skills?.results) ? skills.results : [];
   const claimedSkillIds = new Set<string>();
+  const claimedSkillFiles = new Set<string>();
   for (const r of skillResults) {
     if (r?.status !== "applied") continue;
     if (r.skillId) claimedSkillIds.add(String(r.skillId));
@@ -543,8 +631,29 @@ export default async function (args: unknown, ctx: ScriptContext) {
     }
     const cSha = await sha(s[0].content);
     const detail = skillClaimDetail(s[0].version, cSha, r);
-    if (!detail) confirmed.push({ actionId: r.actionId, lane: "skills", skillId: r.skillId, version: Number(s[0].version), contentSha256: cSha });
-    else claimMismatch.push({ actionId: r.actionId, lane: "skills", detail });
+    const fileClaims = parseSkillFileClaims(r.files);
+    const fileMismatches: string[] = [];
+    const confirmedFiles: Array<{ path: string; contentSha256: string }> = [];
+    for (const fc of fileClaims) {
+      if (r.skillId && fc.path) claimedSkillFiles.add(`${String(r.skillId)}:${fc.path}`);
+      const sf = fc.path ? await readSkillFile("skillFileClaim", r.skillId, fc.path) : [];
+      const fSha = sf.length ? await sha(sf[0].content) : null;
+      const expected = !fc.contentSha256 && typeof fc.content === "string" ? { ...fc, contentSha256: await sha(fc.content) } : fc;
+      const fDetail = skillFileClaimDetail(expected, sf.length > 0, fSha);
+      if (fDetail) fileMismatches.push(fDetail);
+      else if (fSha !== null) confirmedFiles.push({ path: fc.path, contentSha256: fSha });
+    }
+    const details = [detail, ...fileMismatches].filter((x): x is string => Boolean(x));
+    if (!details.length) {
+      confirmed.push({
+        actionId: r.actionId,
+        lane: "skills",
+        skillId: r.skillId,
+        version: Number(s[0].version),
+        contentSha256: cSha,
+        ...(confirmedFiles.length ? { files: confirmedFiles } : {}),
+      });
+    } else claimMismatch.push({ actionId: r.actionId, lane: "skills", detail: details.join("; ") });
   }
 
   // Apply claims are re-checked against the database, not trusted.
@@ -717,6 +826,26 @@ export default async function (args: unknown, ctx: ScriptContext) {
     unclaimed.push(item);
     if (dry) dryRunViolations.push({ kind: "skill-write", ...item });
   }
+  const sf = await q(
+    "skillFileWrites",
+    `SELECT sf.id, sf."skillId", s.name AS "skillName", s."systemDefault", sf.path, sf."lastUpdatedAt"
+     FROM skill_files sf JOIN skills s ON s.id = sf."skillId"
+     WHERE sf."lastUpdatedAt" >= $1
+     ORDER BY sf."lastUpdatedAt", sf.id`,
+    [sinceIso],
+  );
+  for (const r of sf) {
+    if (r.lastUpdatedAt > untilIso) continue;
+    const cls = skillFileUnclaimed(r, claimedSkillFiles);
+    if (cls === "claimed") continue;
+    const item = { table: "skill_files", id: r.id, skillId: r.skillId, skillName: r.skillName, path: r.path, lastUpdatedAt: r.lastUpdatedAt };
+    if (cls === "concurrent") {
+      concurrent.push({ ...item, note: "systemDefault (deploy sync)" });
+      continue;
+    }
+    unclaimed.push(item);
+    if (dry) dryRunViolations.push({ kind: "skill-file-write", ...item });
+  }
   const memTaskClause = taskIds.length
     ? `OR ("sourceTaskId" IN (${inList(taskIds.length, 2)}) AND source NOT IN (${inList(AUTO_MEMORY_SOURCES.length, 2 + taskIds.length)}))`
     : "";
@@ -759,8 +888,8 @@ export default async function (args: unknown, ctx: ScriptContext) {
   // trimmed / drifted are expected later rewrites and do not fail the run; reverted does.
   const survival = { prevRunId: null as string | null, checked: 0, survived: 0, trimmed: [] as any[], drifted: [] as any[], reverted: [] as any[] };
   const syntheticSurvival = { prevRunId: null as string | null, checked: 0, survived: 0, trimmed: [] as any[], drifted: [] as any[], reverted: [] as any[] };
-  const controls: any = { survival: survivalControls(), lineage: lineageControls(), hb: hbControls(), memEdit: memEditControls(), renameEdit: renameEditControls(), read: readControl };
-  controls.ok = controls.survival.ok && controls.lineage.ok && controls.hb.ok && controls.memEdit.ok && controls.renameEdit.ok && controls.read.ok;
+  const controls: any = { survival: survivalControls(), lineage: lineageControls(), hb: hbControls(), memEdit: memEditControls(), renameEdit: renameEditControls(), skillFile: skillFileControls(), read: readControl };
+  controls.ok = controls.survival.ok && controls.lineage.ok && controls.hb.ok && controls.memEdit.ok && controls.renameEdit.ok && controls.skillFile.ok && controls.read.ok;
   try {
     const last: any = await ctx.swarm.kv_getOrNull({ namespace: NS, key: "last-run" });
     const prev = replay && typeof a.prevRunId === "string" && a.prevRunId ? a.prevRunId : last?.value ? String(last.value) : "";
@@ -959,7 +1088,7 @@ export default async function (args: unknown, ctx: ScriptContext) {
 
   // 5. Ledger (live only).
   let ledgerKey: string | null = null;
-  if (!controls.survival.ok || !controls.lineage.ok || !controls.hb.ok || !controls.memEdit.ok || !controls.renameEdit.ok) errors.push("controls: classifier self-test failed");
+  if (!controls.survival.ok || !controls.lineage.ok || !controls.hb.ok || !controls.memEdit.ok || !controls.renameEdit.ok || !controls.skillFile.ok) errors.push("controls: classifier self-test failed");
   if (!controls.read.ok) errors.push("controls: memory hex-read self-test failed");
   const ok = claimMismatch.length === 0 && unclaimed.length === 0 && dryRunViolations.length === 0 && errors.length === 0;
   if (!dry && !replay && runId) {
