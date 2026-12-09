@@ -315,16 +315,22 @@ export const knowledgePages: Scenario = {
         headers: { Accept: "text/html", "Sec-Fetch-Dest": "document" },
       });
       expectStatus(response, [401], "browser request to password page returns 401 HTML form");
+      const initialErrorEl = response.text.match(
+        /<p\s+id="unlock-error"([^>]*)>([\s\S]*?)<\/p>/,
+      );
       expect(
         response.headers.get("www-authenticate") === null &&
           (response.headers.get("content-type") ?? "").includes("text/html") &&
           response.text.includes("Password required") &&
           response.text.includes(`/p/${locked.id}/unlock`) &&
-          response.text.includes(`/p/${locked.id}.json`) &&
-          response.text.includes("blocked the page session cookie") &&
+          response.text.includes('searchParams.set("unlocked", "1")') &&
+          !response.text.includes(`/p/${locked.id}.json`) &&
+          initialErrorEl !== null &&
+          /\bhidden\b/.test(initialErrorEl[1] ?? "") &&
+          (initialErrorEl[2] ?? "").trim() === "" &&
           !response.text.includes(`${marker}-locked`) &&
           !response.text.includes("Password page"),
-        "browser password prompt renders HTML without WWW-Authenticate or page leak",
+        "browser password prompt renders HTML with hidden empty #unlock-error, unlocked=1 redirect, and no JSON pre-fetch",
       );
       response = await ctx.api("GET", `/p/${locked.id}?key=wrong`, {
         apiKey: null,
@@ -400,24 +406,49 @@ export const knowledgePages: Scenario = {
           formUnlockCookies.startsWith(`page_session_${locked.id}=`),
         "form unlock redirects to /p/:id?unlocked=1 and sets cookie",
       );
-      // Following the redirect without the cookie (blocked cookies) explains why unlock looped.
+      // Following the redirect without the cookie (blocked cookies) shows a visible #unlock-error warning.
       response = await ctx.api("GET", formUnlockLocation!, {
         apiKey: null,
         headers: { Accept: "text/html" },
       });
       expectStatus(response, [401], "blocked cookies after form unlock return 401 HTML explanation");
+      const cookieErrorEl = response.text.match(/<p\s+id="unlock-error"([^>]*)>([\s\S]*?)<\/p>/);
       expect(
         response.headers.get("www-authenticate") === null &&
-          response.text.includes("blocked the page session cookie"),
-        "blocked cookies prompt explains why the session cookie is missing",
+          cookieErrorEl !== null &&
+          !/\bhidden\b/.test(cookieErrorEl[1] ?? "") &&
+          (cookieErrorEl[2] ?? "").includes("blocked the page session cookie"),
+        "blocked cookies prompt renders a visible #unlock-error explaining why the session cookie is missing",
       );
-      // Following the redirect with the cookie renders the unlocked page.
+      // Following the redirect with the cookie renders the unlocked page and adds exactly one view.
+      const viewsBeforeOpen =
+        ctx.db.get<{ view_count: number }>(
+          sql`SELECT view_count FROM pages WHERE id = ${locked.id}`,
+        )?.view_count ?? 0;
+      const jsUnlock = await ctx.api("POST", `/p/${locked.id}/unlock`, {
+        apiKey: null,
+        body: { password },
+      });
+      expectStatus(jsUnlock, [200], "direct JS unlock succeeds before opening page");
+      expect(
+        (ctx.db.get<{ view_count: number }>(
+          sql`SELECT view_count FROM pages WHERE id = ${locked.id}`,
+        )?.view_count ?? -1) === viewsBeforeOpen,
+        "POST /p/:id/unlock alone must not increment view_count",
+      );
       response = await ctx.api("GET", formUnlockLocation!, {
         apiKey: null,
-        headers: { Accept: "text/html", Cookie: formUnlockCookies },
+        headers: { Accept: "text/html", Cookie: cookieHeader(jsUnlock.headers) },
       });
-      expectStatus(response, [200], "form unlock redirect with cookie renders the unlocked page");
+      expectStatus(response, [200], "unlock redirect with cookie renders the unlocked page");
       expect(response.text.includes(`${marker}-locked`), "unlocked page renders after redirect");
+      expect(
+        (ctx.db.get<{ view_count: number }>(
+          sql`SELECT view_count FROM pages WHERE id = ${locked.id}`,
+        )?.view_count ?? -1) ===
+          viewsBeforeOpen + 1,
+        "unlocking and opening the page must add exactly one view",
+      );
       response = await ctx.api("POST", `/p/${pub.id}/unlock`, {
         apiKey: null,
         body: { password: "anything" },

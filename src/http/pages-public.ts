@@ -591,10 +591,7 @@ const COOKIE_BLOCKED_ERROR =
 function renderPasswordPromptHtml(pageId: string, errorMessage?: string): string {
   const encodedId = encodeURIComponent(pageId);
   const unlockAction = `/p/${encodedId}/unlock`;
-  const probeUrl = `/p/${encodedId}.json`;
   const safeActionJson = JSON.stringify(unlockAction).replace(/</g, "\\u003c");
-  const safeProbeJson = JSON.stringify(probeUrl).replace(/</g, "\\u003c");
-  const safeCookieErrorJson = JSON.stringify(COOKIE_BLOCKED_ERROR).replace(/</g, "\\u003c");
   const initialError = errorMessage ? escapeHtml(errorMessage) : "";
   const errorHidden = errorMessage ? "" : " hidden";
   return `<!doctype html>
@@ -782,21 +779,11 @@ function renderPasswordPromptHtml(pageId: string, errorMessage?: string): string
           })
             .then(function (res) {
               if (res.ok) {
-                return fetch(${safeProbeJson}, { credentials: "same-origin" }).then(function (probe) {
-                  if (probe.ok) {
-                    var next = new URL(window.location.href);
-                    next.searchParams.delete("key");
-                    next.searchParams.delete("unlocked");
-                    window.location.replace(next.toString());
-                    return null;
-                  }
-                  errorEl.textContent = ${safeCookieErrorJson};
-                  errorEl.hidden = false;
-                  submitBtn.disabled = false;
-                  submitBtn.textContent = "Unlock";
-                  input.focus();
-                  return null;
-                });
+                var next = new URL(window.location.href);
+                next.searchParams.delete("key");
+                next.searchParams.set("unlocked", "1");
+                window.location.replace(next.toString());
+                return null;
               }
               return res.json().catch(function () { return {}; }).then(function (data) {
                 var msg = (data && data.error === "incorrect password")
