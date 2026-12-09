@@ -232,6 +232,10 @@
         "class": "jsonb",
         "evidence": "db.ts:3003 INSERT options.outputSchema ? JSON.stringify(...) : null; no other writer"
       },
+      "ownerDeleted": {
+        "class": "bigint",
+        "evidence": "migration 425 INTEGER/bigint NOT NULL DEFAULT 0; set to 1 in clearTaskRequestedByUserBatch when deleting an owner"
+      },
       "peakContextTokens": {
         "class": "bigint",
         "evidence": "src/be/db.ts:11007 SET peakContextTokens = MAX(COALESCE(peakContextTokens,0), ?) token count (scalar MAX -> GREATEST on PG)"
@@ -2244,6 +2248,10 @@
       "openTaskCount": {
         "class": "bigint",
         "evidence": "/tmp/m3/triggers.sql session_task_insert/session_root_columns/session_summary_recompute_apply (migrations 253/259)/session_task_open: openTaskCount + (status NOT IN ...) / +1/-1, COUNT(*)"
+      },
+      "ownerDeleted": {
+        "class": "bigint",
+        "evidence": "migration 425 INTEGER/bigint NOT NULL DEFAULT 0; set to 1 in clearTaskRequestedByUserBatch when deleting a root owner"
       },
       "pendingApprovalCount": {
         "class": "bigint",
