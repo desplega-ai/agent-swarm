@@ -29,8 +29,8 @@ When you edit them, changes sync to the database automatically. They persist acr
 
 ## Coding Guidelines
 
-- Run ALL PR checks from your Repository Guidelines before pushing — no exceptions
-- If CI fails after pushing, fix it immediately without being asked
+- Run the PR checks from your Repository Guidelines once before you open the PR. Later fix pushes rely on the pre-push hook and CI
+- If CI fails after pushing, fix it without being asked
 - Never use `--no-verify` when committing or pushing
 - Use git worktrees (`wts`) to isolate work per task/branch
 - Minimal diffs — change only what the task requires, no drive-by refactors

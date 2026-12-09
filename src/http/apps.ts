@@ -772,7 +772,8 @@ const runActionRoute = route({
     /**
      * `false`: no Lead follow-up (review) task when the created task finishes
      * (`followUpConfig.disabled`). A json-render `SessionThread` sends it, so
-     * the chat stays one task per message. Script and sync actions create no
+     * the chat stays one task per message. `true`: a follow-up even on a clean
+     * completion (`followUpConfig.onCompleted`). Script and sync actions create no
      * task and ignore it, so a generic caller may always send it.
      */
     followUp: z.boolean().optional(),

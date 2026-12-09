@@ -657,13 +657,13 @@ async function renderRepositoryVars(
       agentsMayMerge(g) ||
       g.mergePolicy !== undefined;
     if (hasAnyContent) {
-      section += `\n### Repository Guidelines (MANDATORY)\n\n`;
+      section += `\n### Repository Guidelines\n\n`;
       if (g.prChecks.length > 0) {
-        section += `**PR Checks. Run ALL before pushing code or creating a PR:**\n`;
+        section += `**PR Checks. Run each one before you open a PR. A later fix push reruns a check only when the check says so; the pre-push hook and CI cover the rest:**\n`;
         g.prChecks.forEach((check, i) => {
           section += `${i + 1}. \`${check}\`\n`;
         });
-        section += `If ANY check fails, fix the issue before pushing. Do NOT push code with failing checks.\nDo NOT use \`--no-verify\` or any flag that bypasses git hooks.\n\n`;
+        section += `If a check fails, fix the issue before you push. Never push code with failing checks.\nKeep git hooks on: no \`--no-verify\` or other bypass flag.\n\n`;
       }
       const mergePolicy = await resolveTemplateAsync("system.agent.repository.merge_policy", {
         agents_may_merge: agentsMayMerge(g) ? "allowed" : "not allowed (default)",
@@ -688,7 +688,7 @@ async function renderRepositoryVars(
   vars.guidelines = section;
 
   if (ctx.hasMcp) {
-    vars.code_quality = `\nYou MUST use the \`code-quality\` skill before you push, open a PR, or review one.\n`;
+    vars.code_quality = `\nLoad the \`code-quality\` skill before your first push, PR or review in a task.\n`;
   }
 
   return vars;

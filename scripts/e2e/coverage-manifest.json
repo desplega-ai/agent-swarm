@@ -982,8 +982,12 @@
       "scenarios": ["workflow-savings"]
     },
     "workflow-schedules": {
-      "description": "Schedule CRUD over HTTP and MCP, run-now, validation, and subscriber failures on recurring schedules",
-      "scenarios": ["workflow-schedules", "workflow-schedule-subscriber-isolation"]
+      "description": "Schedule CRUD over HTTP and MCP, run-now, validation, scheduleId run filtering, and subscriber failures on recurring schedules",
+      "scenarios": [
+        "workflow-schedules",
+        "workflow-schedule-subscriber-isolation",
+        "schedule-runs-filtering"
+      ]
     },
     "schedule-target-owner": {
       "description": "Worker workflow and schedule writes follow the human-only worker write setting. Existing schedule ownership checks apply when the restriction is off.",

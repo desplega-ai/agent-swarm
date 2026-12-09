@@ -222,6 +222,7 @@ import type {
   WorkflowRun,
   WorkflowRunParent,
   WorkflowRunSlimWithSteps,
+  WorkflowRunStatus,
   WorkflowRunStep,
   WorkflowRunStepSlim,
   WorkflowRunSummary,
@@ -1945,10 +1946,15 @@ class ApiClient {
     return res.json();
   }
   // Workflows
-  async fetchWorkflows(filters?: { key?: string; keyPrefix?: string }): Promise<WorkflowsResponse> {
+  async fetchWorkflows(filters?: {
+    key?: string;
+    keyPrefix?: string;
+    scheduleId?: string;
+  }): Promise<WorkflowsResponse> {
     const params = new URLSearchParams();
     if (filters?.key) params.set("key", filters.key);
     if (filters?.keyPrefix) params.set("keyPrefix", filters.keyPrefix);
+    if (filters?.scheduleId) params.set("scheduleId", filters.scheduleId);
     const qs = params.toString();
     const url = `${this.getBaseUrl()}/api/workflows${qs ? `?${qs}` : ""}`;
     const res = await fetch(url, { headers: this.getHeaders() });
@@ -2040,16 +2046,65 @@ class ApiClient {
 
   async fetchWorkflowRuns(
     workflowId: string,
-    options: { limit?: number; offset?: number } = {},
+    options: {
+      limit?: number;
+      offset?: number;
+      scheduleId?: string;
+      status?: WorkflowRunStatus;
+    } = {},
   ): Promise<WorkflowRunsPage> {
     const query = new URLSearchParams();
     if (options.limit !== undefined) query.set("limit", String(options.limit));
     if (options.offset !== undefined) query.set("offset", String(options.offset));
+    if (options.scheduleId) query.set("scheduleId", options.scheduleId);
+    if (options.status) query.set("status", options.status);
     const qs = query.size > 0 ? `?${query}` : "";
     const url = `${this.getBaseUrl()}/api/workflows/${workflowId}/runs${qs}`;
     const res = await fetch(url, { headers: this.getHeaders() });
     if (!res.ok) throw new Error(`Failed to fetch workflow runs: ${res.status}`);
     return res.json();
+  }
+
+  /**
+   * Fetch schedule-filtered runs across multiple workflows bound to the same
+   * schedule, returning merged runs sorted newest-first alongside the summed total.
+   */
+  async fetchMultiWorkflowRuns(
+    workflowIds: string[],
+    options: { scheduleId: string; limit: number },
+  ): Promise<{ runs: WorkflowRunSummary[]; total: number; capped: boolean }> {
+    if (workflowIds.length === 0) return { runs: [], total: 0, capped: false };
+    const results: WorkflowRunsPage[] = [];
+    let next = 0;
+    let failed = false;
+    const worker = async () => {
+      while (!failed && next < workflowIds.length) {
+        const i = next++;
+        try {
+          results[i] = await this.fetchWorkflowRuns(workflowIds[i], {
+            limit: options.limit,
+            offset: 0,
+            scheduleId: options.scheduleId,
+          });
+        } catch (err) {
+          failed = true;
+          throw err;
+        }
+      }
+    };
+    const concurrency = Math.min(ALL_WORKFLOW_RUNS_CONCURRENCY, workflowIds.length);
+    const settled = await Promise.allSettled(Array.from({ length: concurrency }, worker));
+    const rejected = settled.find((result) => result.status === "rejected");
+    if (rejected) throw rejected.reason;
+
+    const runs = results.flatMap((result) => result.runs);
+    const total = results.reduce((sum, result) => sum + result.page.total, 0);
+    const capped = results.some((result) => result.page.hasMore);
+    runs.sort((a, b) => {
+      const diff = new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime();
+      return diff !== 0 ? diff : b.id.localeCompare(a.id);
+    });
+    return { runs, total, capped };
   }
 
   /**
@@ -2133,6 +2188,7 @@ class ApiClient {
     scriptName?: string;
     objectScriptId?: string;
     objectId?: string;
+    scheduleId?: string;
     limit?: number;
     offset?: number;
   }): Promise<ScriptRunsResponse> {
@@ -2142,6 +2198,7 @@ class ApiClient {
     if (filters?.scriptName) params.set("scriptName", filters.scriptName);
     if (filters?.objectScriptId) params.set("objectScriptId", filters.objectScriptId);
     if (filters?.objectId) params.set("objectId", filters.objectId);
+    if (filters?.scheduleId) params.set("scheduleId", filters.scheduleId);
     if (filters?.limit) params.set("limit", String(filters.limit));
     if (filters?.offset) params.set("offset", String(filters.offset));
     const suffix = params.toString() ? `?${params.toString()}` : "";

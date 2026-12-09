@@ -794,6 +794,8 @@ export default extension;
     const apiTask = await createTaskExtended("API work", {
       agentId: worker.id,
       source: "api",
+      // A person waits on an email thread, so a clean completion still gets a follow-up.
+      contextKey: "task:agentmail:thread-1",
     });
     await startTask(apiTask.id);
     const completedApi = await completeTask(apiTask.id, "done by API");
@@ -815,6 +817,8 @@ export default extension;
     const secondSlackTask = await createTaskExtended("Second Slack work", {
       agentId: worker.id,
       source: "slack",
+      // A person waits on an email thread, so a clean completion still gets a follow-up.
+      contextKey: "task:agentmail:thread-1",
     });
     await startTask(secondSlackTask.id);
     const secondCompletedSlack = await completeTask(secondSlackTask.id, "done after disable");
@@ -898,6 +902,8 @@ export default extension;
     const task = await createTaskExtended("Invalid follow-up source", {
       agentId: worker.id,
       source: "api",
+      // A person waits on an email thread, so a clean completion still gets a follow-up.
+      contextKey: "task:agentmail:thread-1",
     });
     await startTask(task.id);
     const completed = await completeTask(task.id, "done");

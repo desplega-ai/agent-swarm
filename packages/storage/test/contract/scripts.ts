@@ -588,8 +588,42 @@ export function scriptsContract(engine: ContractEngine): void {
         objectId: null,
         objectMethod: null,
         workflowRunId: null,
+        scheduleId: "sched-a",
       });
-      expect(await repo.findScriptRun("r4")).toMatchObject({ status: "running", finishedAt: null });
+      await repo.insertInlineScriptRun({
+        id: "r5",
+        agentId: "ag",
+        scriptName: "action",
+        sourceHash: "h1",
+        args: "{}",
+        status: "completed",
+        output: null,
+        error: null,
+        startedAt: T1,
+        finishedAt: T1,
+        requestedByUserId: null,
+        created_by: null,
+        updated_by: null,
+        apiEndpointId: null,
+        sourceStepId: null,
+        parentScriptRunId: null,
+        objectScriptId: null,
+        objectId: null,
+        objectMethod: null,
+        workflowRunId: null,
+        scheduleId: "sched-b",
+      });
+      expect(await repo.findScriptRun("r4")).toMatchObject({
+        status: "running",
+        finishedAt: null,
+        scheduleId: "sched-a",
+      });
+      expect(await repo.listScriptRuns({ scheduleId: "sched-a" }, 10, 0)).toMatchObject([
+        { id: "r4", scheduleId: "sched-a" },
+      ]);
+      expect(await repo.countScriptRuns({ scheduleId: "sched-a" })).toBe(1);
+      expect(await repo.countScriptRuns({ scheduleId: "sched-b" })).toBe(1);
+      expect(await repo.countScriptRuns({ scheduleId: "sched-missing" })).toBe(0);
       expect(await repo.countActiveScriptRuns()).toBe(2);
       expect((await repo.listActiveScriptRuns()).map((r) => r.id)).toEqual(["r1", "r2"]);
       expect(await repo.updateScriptRun("r1", {})).toBe(0);

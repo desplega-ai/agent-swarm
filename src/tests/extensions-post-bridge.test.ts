@@ -600,6 +600,49 @@ describe("extension post bridge: new events", () => {
           pullRequests: [],
         },
       },
+      {
+        // Payloads copied from the emit sites in src/azure-devops/boards-sync.ts.
+        name: "azure-devops.work_item.assigned",
+        data: {
+          work_item_id: 42,
+          title: "Fix login",
+          project: "web",
+          action: "assigned",
+          assigned_to: "Swarm Bot <bot@acme.com>",
+          previous_assignee: null,
+          user_login: "ada@acme.com",
+        },
+        expected: {
+          provider: "azure-devops",
+          kind: "work_item",
+          action: "assigned",
+          repo: "web",
+          number: 42,
+          title: "Fix login",
+          author: "ada@acme.com",
+        },
+      },
+      {
+        name: "azure-devops.work_item.commented",
+        data: {
+          work_item_id: 42,
+          title: "Fix login",
+          project: "web",
+          action: "commented",
+          comment: "@Swarm Bot please look",
+          user_login: "Grace <grace@acme.com>",
+        },
+        expected: {
+          provider: "azure-devops",
+          kind: "work_item",
+          action: "commented",
+          repo: "web",
+          number: 42,
+          title: "Fix login",
+          body: "@Swarm Bot please look",
+          author: "Grace <grace@acme.com>",
+        },
+      },
     ];
 
     for (const { name, data, expected } of cases) {
@@ -617,6 +660,8 @@ describe("extension post bridge: new events", () => {
     test("names outside the provider and kind lists are ignored", async () => {
       await registerCapture("capture");
       workflowEventBus.emit("github.check_suite.completed", { repo: "acme/api" });
+      // A work item names its project, not a repo.
+      workflowEventBus.emit("azure-devops.work_item.assigned", { repo: "web", work_item_id: 1 });
       workflowEventBus.emit("github.pull_request", { repo: "acme/api" });
       workflowEventBus.emit("githubx.pull_request.opened", { repo: "acme/api" });
       workflowEventBus.emit("github.pull_request.opened", { number: 7 });

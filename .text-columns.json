@@ -2667,6 +2667,9 @@
     "workflowRunId": {
       "exempt": "identifier"
     },
+    "scheduleId": {
+      "exempt": "identifier"
+    },
     "objectScriptId": {
       "exempt": "identifier"
     },
@@ -4015,6 +4018,9 @@
     },
     "principal": {
       "exempt": "server-built WorkflowRunPrincipal JSON: agent ids plus the workflow name, which workflows.name already exempts"
+    },
+    "scheduleId": {
+      "exempt": "identifier"
     }
   },
   "workflow_versions": {

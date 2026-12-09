@@ -96,6 +96,8 @@ export function useRunScheduleNow() {
       queryClient.invalidateQueries({ queryKey: ["scheduled-tasks"] });
       queryClient.invalidateQueries({ queryKey: ["scheduled-task"] });
       queryClient.invalidateQueries({ queryKey: ["tasks"] });
+      queryClient.invalidateQueries({ queryKey: ["workflow-runs"] });
+      queryClient.invalidateQueries({ queryKey: ["script-runs"] });
       // The run is a new session in the schedule's Sessions group.
       queryClient.invalidateQueries({ queryKey: ["sessions"] });
       queryClient.invalidateQueries({ queryKey: SESSION_TREE_KEY });

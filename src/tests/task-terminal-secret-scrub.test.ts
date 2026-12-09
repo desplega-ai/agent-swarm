@@ -62,8 +62,12 @@ afterAll(() => {
   }
 });
 
-async function startedTask(text: string, taskType?: string): Promise<AgentTask> {
-  const task = await createTaskExtended(text, { agentId: worker.id, taskType });
+async function startedTask(
+  text: string,
+  taskType?: string,
+  followUpConfig?: AgentTask["followUpConfig"],
+): Promise<AgentTask> {
+  const task = await createTaskExtended(text, { agentId: worker.id, taskType, followUpConfig });
   await startTask(task.id);
   return task;
 }
@@ -162,7 +166,10 @@ describe("terminal task writes scrub secrets", () => {
 
 describe("runTaskTerminalEffects scrubs completion memory and the Lead follow-up", () => {
   test("completed research task: agent and swarm memory, FTS, embedding, follow-up", async () => {
-    const dbTask = await startedTask("research placeholder", "research");
+    // A clean completion creates a follow-up only on request, so ask for one.
+    const dbTask = await startedTask("research placeholder", "research", {
+      onCompleted: "Review the lookup.",
+    });
     // Raw task text as a caller might hold it; the chokepoint must scrub it.
     const task: AgentTask = { ...dbTask, task: `Look up ${secret.value} in the vault` };
     embedInputs.length = 0;

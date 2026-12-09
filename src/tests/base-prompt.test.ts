@@ -297,9 +297,7 @@ describe("getBasePrompt: slack section", () => {
     enableSlack();
     const result = await getBasePrompt(minimalArgs);
     expect(result).toContain(SLACK_HEADER);
-    expect(result).toContain(
-      "You MUST use the `slack-interaction` skill before you post to Slack.",
-    );
+    expect(result).toContain("Load the `slack-interaction` skill before you post to Slack.");
   });
 
   test("drops the section when server capabilities omit slack", async () => {
@@ -494,14 +492,14 @@ describe("getTaskContextPrompt: repository section", () => {
         },
       },
     });
-    expect(result).toContain("### Repository Guidelines (MANDATORY)");
+    expect(result).toContain("### Repository Guidelines\n");
     expect(result).toContain("`bun run lint`");
     expect(result).toContain("`bun run tsc:check`");
     expect(result).toContain("Agent hand-merge: not allowed (default)");
     expect(result).not.toContain("Swarm auto-merge");
     expect(result).toContain("CI green");
     expect(result).toContain("Flag any new env var without docs");
-    expect(result).toContain("Do NOT push code with failing checks.");
+    expect(result).toContain("Never push code with failing checks.");
   });
 
   test("allowMerge true renders the merge policy even with empty arrays", async () => {
@@ -512,7 +510,7 @@ describe("getTaskContextPrompt: repository section", () => {
         guidelines: { prChecks: [], mergeChecks: [], allowMerge: true, review: [] },
       },
     });
-    expect(result).toContain("### Repository Guidelines (MANDATORY)");
+    expect(result).toContain("### Repository Guidelines\n");
     expect(result).toContain("Agent hand-merge: allowed");
   });
 
@@ -565,7 +563,7 @@ describe("getTaskContextPrompt: repository section", () => {
         },
       },
     });
-    expect(result).toContain("### Repository Guidelines (MANDATORY)");
+    expect(result).toContain("### Repository Guidelines\n");
     expect(result).toContain("`bun run lint`");
     expect(result).not.toContain(CLONE_SENTENCE);
     expect(result).not.toContain("Repo rules here.");

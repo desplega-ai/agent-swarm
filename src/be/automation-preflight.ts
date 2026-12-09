@@ -2,7 +2,7 @@ import type { AutomationIntegrationId, ScheduledTask, Workflow } from "@/types";
 import { isSlackConfigured } from "../slack/config";
 import { isEnvFlagEnabled } from "../utils/env-flag";
 import { scrubSecrets } from "../utils/secret-scrubber";
-import { emitRunFinished } from "./db/workflow-runs";
+import { emitRunFinished, scheduleIdFromTriggerData } from "./db/workflow-runs";
 import { getOAuthApp, hasOAuthTokens } from "./db-queries/oauth";
 import { scrubJsonValue } from "./scrub-json";
 import { getStorage } from "./storage";
@@ -387,9 +387,10 @@ export async function recordSchedulePreflightFailure(
 }
 
 /**
- * Create and finish at most one failed top-level preflight run per workflow
- * and UTC day. `recorded` is true when the caller should alert: this call
- * inserted the run and no child failure run of the workflow came first today.
+ * Create and finish at most one failed top-level preflight run per workflow,
+ * schedule (or unscheduled trigger), and UTC day. `recorded` is true when the
+ * caller should alert: this call inserted the run and no other setup failure
+ * run of the workflow (across any schedule or child run) came first today.
  */
 export async function recordWorkflowPreflightFailure(input: {
   workflowId: string;
@@ -397,18 +398,25 @@ export async function recordWorkflowPreflightFailure(input: {
   triggerData: unknown;
   failureReason: string;
   createdBy?: string;
+  scheduleId?: string;
   now?: Date;
 }): Promise<{ runId: string; recorded: boolean }> {
   const now = input.now ?? new Date();
   const bounds = utcDayBounds(now);
   const workflows = getStorage().repos.workflows;
+  const scheduleId =
+    input.scheduleId ??
+    (input.triggerType === "schedule" ? scheduleIdFromTriggerData(input.triggerData) : null);
   return await getStorage().transaction(async () => {
-    // Child runs record their own linked failure (`startWorkflowExecution`);
-    // a top-level trigger never reuses one.
+    // Scope top-level setup-failure reuse by schedule so distinct schedules
+    // hitting the same broken workflow each retain their own failed run row,
+    // while `isFirstWorkflowPreflightFailureToday` still deduplicates alerts
+    // once per workflow per UTC day.
     const existingId = await workflows.findFirstTopLevelSetupFailureRunId(
       input.workflowId,
       bounds.start,
       bounds.end,
+      scheduleId,
     );
     if (existingId) return { runId: existingId, recorded: false };
 
@@ -422,6 +430,7 @@ export async function recordWorkflowPreflightFailure(input: {
       error: scrubSecrets(input.failureReason),
       createdBy: input.createdBy ?? null,
       now: timestamp,
+      scheduleId,
     });
     emitRunFinished(runId, input.workflowId, "failed");
     // Claimed in this transaction, which also sees every child failure run
